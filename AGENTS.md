@@ -281,11 +281,13 @@ venv/bin/pyinstaller mediavault.spec --clean --noconfirm  # Бинарник
 ## ЗАВИСИМОСТИ
 
 ### Python (из requirements.txt)
-- Flask, flask-compress
-- Pillow (миниатюры AVIF)
+- Flask (веб-фреймворк)
 - requests (HTTP к внешним API)
-- pyjwt (JWT для аутентификации)
-- python-dotenv
+- Pillow (миниатюры AVIF)
+- keyring (шифрование ключей API)
+- SecretStorage (бэкенд keyring для Linux)
+- beautifulsoup4 (парсинг HTML)
+- lxml (XML/HTML парсер, бэкенд для beautifulsoup4)
 
 ### Системные
 - FFmpeg (миниатюры видео)

@@ -373,7 +373,7 @@ venv/bin/pyinstaller mediavault.spec --clean --noconfirm
 ./dist/mediavault/mediavault --bind 127.0.0.1
 ```
 
-**Что внутри бинарника:** Python + Flask + Pillow + requests + keyring, все шаблоны (17 .html), вся статика (CSS/JS/Three.js/шрифты).
+**Что внутри бинарника:** Python + Flask + Pillow + requests + keyring + beautifulsoup4 + lxml, все шаблоны (17 .html), вся статика (CSS/JS/Three.js/шрифты).
 
 **Что НЕ встроено:** FFmpeg/FFprobe — используются из системы (через `$PATH`). Установи: `sudo apt install ffmpeg`. База и настройки — те же `~/.local/share/MediaVault/` и `~/.config/MediaVault/`.
 

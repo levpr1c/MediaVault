@@ -13,7 +13,7 @@ a = Analysis(
     ],
     hiddenimports=[
         'PIL._tkinter_finder',
-    ] + collect_submodules('keyring.backends'),
+    ] + collect_submodules('keyring.backends') + collect_submodules('bs4') + collect_submodules('lxml'),
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

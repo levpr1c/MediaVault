@@ -385,6 +385,7 @@ LOCALE = {
         'contentSearchSelectSource': 'Select at least one source',
         'contentSearchAiFilter': 'Hide AI',
         'contentSearchStorageEmpty': 'Storage appears empty — your drive may not be mounted',
+        'storageEmptyVaultLocked': 'Your Cryptomator vault is not decrypted — mount is empty',
         'contentSearchDownload': 'Download from {site}',
         'contentSearchViewComics': 'View Comics',
         'downloadStarted': 'Download started',
@@ -728,6 +729,7 @@ LOCALE = {
         'settingsFolder': 'Папка',
         'settingsMountOk': 'Накопитель в порядке',
         'settingsMountFail': 'Накопитель не подключён или пуст',
+        'storageEmptyVaultLocked': 'Ваше Cryptomator-хранилище не расшифровано — монтирование пусто',
         'settingsDefaultFolderFilter': 'Фильтр папок по умолчанию',
         'settingsFolderFilterDesc': 'Выберите какие папки показывать в галерее по умолчанию. Снимите все для All.',
         # ── Home page ──
@@ -3380,7 +3382,11 @@ def api_mount_check():
         entries = os.listdir(media_dir)
         has_content = any(not e.startswith('.') for e in entries)
         if not has_content:
-            return jsonify({'mounted': True, 'empty': True, 'message': _('contentSearchStorageEmpty')})
+            if 'Cryptomator' in media_dir:
+                msg = _('storageEmptyVaultLocked')
+            else:
+                msg = _('contentSearchStorageEmpty')
+            return jsonify({'mounted': True, 'empty': True, 'message': msg})
         return jsonify({'mounted': True, 'empty': False})
     except Exception as e:
         return jsonify({'mounted': False, 'empty': True, 'message': str(e)})
@@ -4107,6 +4113,10 @@ def _quick_scan(force=False):
 
             # Stale records: DB entries whose files no longer exist on disk
             stale = all_db_paths - seen_paths
+            # Guard: if media_dir appears empty (vault locked / drive unmounted), skip stale deletion
+            if stale and _is_dir_empty(media_dir):
+                log_warning('quick_scan: media_dir "%s" appears empty/unmounted — skip stale record deletion (preserving %d DB records)', media_dir, len(stale))
+                stale = set()
             if stale:
                 log_info_yellow('quick_scan: %d stale DB records (files not on disk); trying relocate first', len(stale))
                 for path in stale:
@@ -4212,6 +4222,10 @@ def _full_scan():
             with _scan_progress_lock:
                 _scan_progress['total_folders'] = total_ops
 
+            # Guard: if media_dir appears empty (vault locked), skip stale deletion
+            if paths_to_delete and _is_dir_empty(media_dir):
+                log_warning('full_scan: media_dir "%s" appears empty/unmounted — skip deletion of %d stale records', media_dir, len(paths_to_delete))
+                paths_to_delete = set()
             if paths_to_delete:
                 log_info_yellow('full_scan: %d stale DB records (files not found on disk)',
                                  len(paths_to_delete))

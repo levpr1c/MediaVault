@@ -236,11 +236,13 @@ var AdminDashboard = (function() {
       Promise.all([
         _api('/api/settings'),
         _api('/api/credential_status'),
-        _api('/api/admin/backends/status').catch(function() { return {}; })
+        _api('/api/admin/backends/status').catch(function() { return {}; }),
+        _api('/api/admin/plugin-credentials').catch(function() { return {credentials: []}; })
       ]).then(function(results) {
         self._settings = results[0];
         self._cred = results[1];
         self._backendStatus = results[2] || {};
+        self._pluginCreds = results[3];
         self._renderForm(body);
       }).catch(function(e) { _errorFallback(body, e); });
     },
@@ -340,6 +342,33 @@ var AdminDashboard = (function() {
         });
         html += '</div>';
       }
+      // Plugin credentials
+      var pluginCreds = this._pluginCreds && this._pluginCreds.credentials;
+      if (pluginCreds && pluginCreds.length > 0) {
+        pluginCreds.forEach(function(plugin) {
+          var site = plugin.site;
+          var fields = plugin.fields || {};
+          var fieldKeys = Object.keys(fields);
+          html += '<div class="backend-card" data-plugin="' + _esc(site) + '">' +
+            '<div class="backend-card-header">' +
+            '<div class="backend-card-site">' +
+            '<span class="backend-card-name">' + _esc(site.charAt(0).toUpperCase() + site.slice(1)) + '</span>' +
+            '</div></div>';
+          if (fieldKeys.length > 0) {
+            html += '<div class="backend-card-credentials">';
+            fieldKeys.forEach(function(fk) {
+              var fieldMeta = fields[fk];
+              var label = fieldMeta.label || fk;
+              var inputType = fieldMeta.type === 'password' ? 'password' : 'text';
+              var val = (s.plugin_credentials && s.plugin_credentials[site] && s.plugin_credentials[site][fk]) || '';
+              html += '<div class="backend-field-wrap"><label class="admin-field-label">' + _esc(label) + '</label>' +
+                '<input class="admin-field-input" id="adm' + site + fk + '" data-plugin-field="' + _esc(fk) + '" type="' + inputType + '" value="' + _esc(val) + '" placeholder="' + _esc(label) + '"></div>';
+            });
+            html += '</div>';
+          }
+          html += '</div>';
+        });
+      }
       html +=
         '<button class="btn btn-primary" onclick="AdminDashboard._saveApiKeys()" style="margin-top:12px"><span data-i18n="settingsSaveStart">' + _t('settingsSaveStart') + '</span></button>' +
         '</div>';
@@ -392,6 +421,8 @@ var AdminDashboard = (function() {
         '<th>Name</th>' +
         '<th>Version</th>' +
         '<th>Author</th>' +
+        '<th>Type</th>' +
+        '<th>Status</th>' +
         '<th style="text-align:center"><span data-i18n="pluginsEnabled">' + _t('pluginsEnabled') + '</span></th>' +
         '</tr></thead><tbody>';
       plugins.forEach(function(p) {
@@ -399,6 +430,8 @@ var AdminDashboard = (function() {
           '<td><strong>' + _esc(p.name) + '</strong>' + (p.description ? '<br><span style="font-size:11px;color:var(--text2)">' + _esc(p.description) + '</span>' : '') + '</td>' +
           '<td>' + _esc(p.version || '-') + '</td>' +
           '<td>' + _esc(p.author || '-') + '</td>' +
+          '<td>' + _esc(p.plugin_type || 'both') + '</td>' +
+          '<td><span style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;background:' + (p.status === 'loaded' ? 'color-mix(in srgb, var(--success) 20%, transparent)' : 'color-mix(in srgb, var(--danger) 20%, transparent)') + ';color:' + (p.status === 'loaded' ? 'var(--success)' : 'var(--danger)') + '">' + _esc(p.status || 'unknown') + '</span></td>' +
           '<td style="text-align:center">' +
           '<label class="toggle-switch"><input type="checkbox" ' + (p.enabled ? 'checked' : '') + ' data-plugin-name="' + _esc(p.name) + '"><span class="toggle-slider"></span></label>' +
           '</td></tr>';
@@ -1060,6 +1093,14 @@ var AdminDashboard = (function() {
       fetch_backend[sel.dataset.site] = sel.value;
     });
     data.fetch_backend = fetch_backend;
+    data.plugin_credentials = {};
+    document.querySelectorAll('.backend-card[data-plugin]').forEach(function(card) {
+      var site = card.dataset.plugin;
+      data.plugin_credentials[site] = {};
+      card.querySelectorAll('input[data-plugin-field]').forEach(function(input) {
+        data.plugin_credentials[site][input.dataset.pluginField] = input.value;
+      });
+    });
     _saveSettings(data);
   }
 

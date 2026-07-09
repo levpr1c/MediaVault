@@ -1,7 +1,7 @@
 # MediaVault — База знаний
 
-**Сгенерировано:** 2026-06-30
-**Ветка:** v1.4
+**Сгенерировано:** 2026-07-09
+**Ветка:** v1.4.2
 **Стек:** Flask SPA + Vanilla JS + SQLite
 
 ## ОБЗОР
@@ -18,7 +18,7 @@ MediaVault/
 ├── src/                          # Бэкенд: Flask (web_app.py ~7.7к строк)
 │   ├── web_app.py                # 121+ роутов, SQLite, 7671 строк
 │   ├── credential_store.py       # Хранилище ключей API (keyring / файл)
-│   ├── plugins/                  # Система плагинов (2 модуля)
+│   ├── plugins/                  # Система плагинов (3 модуля)
 │   └── backends/                 # Бэкенды: api_raw.py + gallerydl.py
 ├── static/
 │   ├── shared/                   # Общие JS модули (13 файлов)
@@ -95,13 +95,13 @@ MediaVault/
 | Прямые API (NHentai) | `src/backends/api_raw.py` | `api_raw_nhentai` |
 | Галерея MV | `static/mediavault/mediavault.js` | `init()`, `onSidebarTagClick` |
 | Лайтбокс | `static/shared/lightbox.js` | `Lightbox` класс |
-| CM: поиск контента | `static/content/content-search.js` | `doSearch()`, `showLightbox()`, R34/Dan/NH/EH |
+| CM: поиск контента | `static/content/content-search.js` | `doSearch()`, `showLightbox()`, R34/Dan/NH/EH + плагины (hentailive, joyreactor) |
 | CM: теги комиксов | `static/content/comics-tags.js` | `comicsTagsRender()`, drag-n-drop |
 | CM: CRUD комиксов | `static/content/comics.js` | `comicsRender()`, `addComic()` |
 | CM: роутинг SPA | `static/content/main.js` | `init()`, `loadSection()`, роуты |
 | CM: массовое тегирование | `static/content/tags.js` | Тегирование файлов |
 | CM: NHentai поиск | `static/content/nhentai_search.js` | Поиск манги |
-| Админка | `static/admin/admin.js` | `init()`, 6 секций (Users, DB, API, Scan, Mount, Plugins) |
+| Админка | `static/admin/admin.js` | `init()`, 7 секций (Users, DB, API, Scan, Mount, Plugins, API Keys) |
 | Общие утилиты | `static/shared/utils.js` | `Shared.*`, `_i18nData` |
 | Сетка карточек | `static/shared/grid-renderer.js` | `comicCardHTML()`, `buildComicsGridHTML()` |
 | Иконки | `static/shared/icons.js` | `SiteIcons.getIcon` |
@@ -190,6 +190,7 @@ MediaVault/
 | `GET /api/tags/autocomplete` | Автодополнение тегов |
 | `GET /api/nhentai/search` | Поиск по NHentai API |
 | `GET /api/ehentai/gallery` | Галерея E-Hentai |
+| `GET /api/admin/plugin-credentials` | Credential schema для плагинов |
 | `GET /api/credential_status` | Статус ключей API |
 | `POST /api/pick_folder` | Выбор папки |
 | `GET /api/similar` | Похожие файлы |
@@ -212,6 +213,8 @@ MediaVault/
 | `mediavault.js` | модуль | `static/mediavault/` | Галерея MV |
 | `api_raw.py` | модуль | `src/backends/` | Прямые NHentai API запросы |
 | `credential_store.py` | модуль | `src/` | Хранилище ключей (keyring) |
+| `BasePlugin` | класс | `src/plugins/interface.py` | Базовый класс плагинов (plugin.json, get_pages, get_gallery_type) |
+| `PluginManager` | класс | `src/plugins/__init__.py` | Загрузчик и менеджер плагинов |
 
 ## КОНВЕНЦИИ
 
@@ -272,11 +275,15 @@ venv/bin/pyinstaller mediavault.spec --clean --noconfirm  # Бинарник
 - `grid-auto-rows: minmax(267px, auto)` нужно на `.cm-comics-tags-grid-inner`
   (фикс бага перекрытия рядов в CSS Grid)
 - Нет pytest, ruff, flake8, CI/CD, Docker. Весь тест — `test.py`
-- Админка: 6 секций (Users, Database, API Keys, Scan, Mount, Plugins)
+- Админка: 7 секций (Users, Database, API Keys, Scan, Mount, Plugins)
 - Content Search: unified API с `tags_by_category` для цветных категорий тегов
 - NHentai manga download: скачивает все страницы в `Downloads/nhentai/{gid}/`
 - Lightbox `downloadLabelFn` опция: динамическая подпись кнопки скачивания
 - Три саб-приложения: MV (read-only), CM (admin), Admin
+- **v1.4.2:** Плагины стали generic — plugin_type (search/gallery/both), gallery_type (manga/single), plugin credentials на странице API Keys
+- **v1.4.2:** `_sourcesTypes[source]` используется для gallery detection вместо `file._source === 'hentailive'`
+- **v1.4.2:** GET /api/admin/plugin-credentials отдаёт credential schema плагинов
+- **v1.4.2:** POST /api/settings принимает plugin_credentials для плагинов
 
 ## ЗАВИСИМОСТИ
 

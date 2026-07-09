@@ -1064,6 +1064,13 @@ def save_settings(s):
                     _credential_store.set(f'api:{site}:{k}', val)
                 else:
                     _credential_store.delete(f'api:{site}:{k}')
+        plugin_cred = s.get('plugin_credentials', {})
+        for site, fields in plugin_cred.items():
+            for field_key, field_val in fields.items():
+                if field_val:
+                    _credential_store.set(f'plugin:{site}:{field_key}', field_val)
+                else:
+                    _credential_store.delete(f'plugin:{site}:{field_key}')
     # remove any leftover flat keys
     for k in ('r34_uid', 'r34_key', 'dan_login', 'dan_key', 'nh_key', 'eh_key'):
         s.pop(k, None)
@@ -2162,7 +2169,13 @@ def api_content_search():
             raw = plugin_results.get('results', [])
             results[s] = {
                 'results': [
-                    {**r, '_source': s, '_sourceUrl': r.get('url', '')}
+                    {
+                        **r,
+                        '_source': s,
+                        '_sourceUrl': r.get('url', ''),
+                        'file_url': r.get('file_url', r.get('url', '')),
+                        'preview_url': r.get('preview_url', r.get('thumbnail', '')),
+                    }
                     for r in raw
                 ],
                 'total': plugin_results.get('total', 0),
@@ -2260,17 +2273,18 @@ def api_content_mgmt_plugin_sources():
             meta = {**info['metadata'], **instance_meta}
             search_sites = meta.get('search_sites', []) or [name]
             for site_id in search_sites:
-                # Detect gallery-type plugins (container has scraper.get_pages)
+                # Detect gallery-type plugins (scraper.get_pages or direct get_pages)
                 is_gallery = False
                 if instance:
                     try:
-                        is_gallery = hasattr(instance, 'scraper') and hasattr(instance.scraper, 'get_pages')
+                        is_gallery = (hasattr(instance, 'scraper') and hasattr(instance.scraper, 'get_pages')) or hasattr(instance, 'get_pages')
                     except Exception:
                         pass
                 sources.append({
                     'id': site_id,
                     'label': meta.get('description', site_id),
                     'type': 'gallery' if is_gallery else 'single',
+                    'gallery_type': meta.get('gallery_type', 'manga') if is_gallery else None,
                 })
     return jsonify({'sources': sources})
 
@@ -2310,11 +2324,26 @@ def api_content_search_plugin_gallery():
         return jsonify({'error': 'site and url required'}), 400
 
     _, instance = _get_plugin_for_site(site)
-    if not instance or not hasattr(instance, 'scraper') or not instance.scraper:
+    if not instance:
         return jsonify({'error': f'plugin for site "{site}" not available'}), 503
 
+    # Support both scraper.get_pages() and direct get_pages()
+    get_pages_fn = None
+    get_details_fn = None
+    if hasattr(instance, 'scraper') and instance.scraper and hasattr(instance.scraper, 'get_pages'):
+        get_pages_fn = instance.scraper.get_pages
+        if hasattr(instance.scraper, 'get_details'):
+            get_details_fn = instance.scraper.get_details
+    elif hasattr(instance, 'get_pages'):
+        get_pages_fn = instance.get_pages
+        if hasattr(instance, 'get_details'):
+            get_details_fn = instance.get_details
+
+    if not get_pages_fn:
+        return jsonify({'error': f'plugin for site "{site}" does not support gallery'}), 503
+
     try:
-        pages = instance.scraper.get_pages(manga_url)
+        pages = get_pages_fn(manga_url)
         if not pages:
             return jsonify({'error': 'no pages found for this manga'}), 404
 
@@ -2322,10 +2351,11 @@ def api_content_search_plugin_gallery():
 
         # Also get details for metadata (title, tags, description)
         details = None
-        try:
-            details = instance.scraper.get_details(manga_url)
-        except Exception:
-            pass
+        if get_details_fn:
+            try:
+                details = get_details_fn(manga_url)
+            except Exception:
+                pass
 
         return jsonify({
             'success': True,
@@ -3483,6 +3513,8 @@ def api_settings():
     old_media_dir = s.get('media_dir', '')
     if 'credentials' in data:
         s['credentials'] = data['credentials']
+    if 'plugin_credentials' in data:
+        s['plugin_credentials'] = data['plugin_credentials']
     # backward compat: accept old flat keys, convert to per-site
     for old_k, site, cred_k in [('r34_uid', 'rule34', 'uid'), ('r34_key', 'rule34', 'key'),
                                  ('dan_login', 'danbooru', 'login'), ('dan_key', 'danbooru', 'key'),
@@ -4515,9 +4547,48 @@ def api_admin_plugins():
             'version': meta.get('version', ''),
             'author': meta.get('author', ''),
             'description': meta.get('description', ''),
+            'plugin_type': meta.get('plugin_type', 'both'),
+            'status': 'loaded' if is_enabled else 'disabled',
             'enabled': is_enabled,
         })
     return jsonify({'plugins': result})
+
+
+@app.route('/api/admin/plugin-credentials')
+@admin_required
+@api_error_handler
+def api_admin_plugin_credentials():
+    """List plugin credential fields with site-prefixed names."""
+    plugins_dir = os.path.join(_DB_DIR, 'plugins')
+    if not os.path.isdir(plugins_dir):
+        return jsonify({'credentials': []})
+    credentials = []
+    for entry in os.scandir(plugins_dir):
+        if not entry.is_dir():
+            continue
+        plugin_json_path = os.path.join(entry.path, 'plugin.json')
+        if not os.path.isfile(plugin_json_path):
+            continue
+        try:
+            with open(plugin_json_path, 'r', encoding='utf-8') as f:
+                meta = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            continue
+        raw_fields = meta.get('credential_fields', {}) or {}
+        if not raw_fields:
+            raw_fields = meta.get('settings', {}) or {}
+        if not raw_fields:
+            continue
+        name = meta.get('name') or entry.name
+        fields = {}
+        for key, field_def in raw_fields.items():
+            prefixed_key = f'{name}_{key}'
+            fields[prefixed_key] = field_def
+        credentials.append({
+            'site': name,
+            'fields': fields,
+        })
+    return jsonify({'credentials': credentials})
 
 
 @app.route('/api/admin/plugins/<name>/toggle', methods=['POST'])

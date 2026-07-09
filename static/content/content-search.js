@@ -402,7 +402,7 @@ function cardHTML(r) {
   var sourceLabel = _sourceLabels[r._source] || r._source
   var truncatedTags = tagsStr.length > 80 ? tagsStr.slice(0, 80) + '...' : tagsStr
   var imgTag = imgSrc ? '<img src="' + esc(imgSrc) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : ''
-  return '<div class="file-card"' + (r._source === 'nhentai' || r._source === 'hentailive' ? ' data-gid="' + esc(r.id) + '"' : '') + '>' +
+  return '<div class="file-card"' + (r._source === 'nhentai' || _sourcesTypes[r._source] === 'gallery' ? ' data-gid="' + esc(r.id) + '"' : '') + '>' +
     '<div class="file-card-thumb">' + imgTag + '</div>' +
     '<div class="file-card-body">' +
     '<div class="file-card-content">' +
@@ -509,7 +509,7 @@ try {
           });
         });
         return;
-      } else if (file._source === 'hentailive' && file._gid) {
+      } else if (_sourcesTypes[file._source] === 'gallery' && file._gid) {
         var payload = {
           source: 'hentailive',
           url: file._galleryUrl || '',
@@ -594,7 +594,7 @@ try {
         }
         buildMangaViewer(file, media, lb);
         return true;
-      } else if (file._source === 'hentailive' && file._gid && file._galleryUrl) {
+      } else if (_sourcesTypes[file._source] === 'gallery' && file._gid && file._galleryUrl) {
         var doFetchGallery = function(cb) {
           fetch('/api/content-mgmt/search/plugin-gallery?site=hentailive&url=' + encodeURIComponent(file._galleryUrl))
             .then(function(r) { return r.json(); })
@@ -813,7 +813,7 @@ function showLightbox(index) {
       item._numPages = r.pages || 1;
       item._galleryTitle = r.title || '';
       item._pageUrls = r.page_urls || [];
-    } else if (r._source === 'hentailive') {
+    } else if (_sourcesTypes[r._source] === 'gallery') {
       item._gid = r.id;
       item._galleryUrl = r.url || '';
       item._numPages = r.chapters_count || 1;

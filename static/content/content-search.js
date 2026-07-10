@@ -558,6 +558,8 @@ try {
     onRenderMedia: function(file, media, lb) {
       var oldViewer = document.getElementById(lb._id('MangaViewer'));
       if (oldViewer && oldViewer._kbCleanup) { oldViewer._kbCleanup(); }
+      var oldGal = document.getElementById(lb._id('GalleryViewer'));
+      if (oldGal && oldGal._kbCleanup) { oldGal._kbCleanup(); }
       // NHentai multi-page manga viewer
       if (file._gid && file._mid) {
         var doFetchGallery = function(cb) {
@@ -620,7 +622,17 @@ try {
           });
           return false;
         }
-        buildMangaViewer(file, media, lb);
+        // NOTE: 'joyreactor' должен совпадать с id/name из plugin.json плагина.
+        if (file._source === 'joyreactor') {
+          if (file._pageUrls.length === 1) {
+            // Single image → default lightbox rendering
+            file.path = file._pageUrls[0] || file.path;
+            return false;
+          }
+          buildGalleryViewer(file, media, lb);
+        } else {
+          buildMangaViewer(file, media, lb);
+        }
         return true;
       }
       return false;
@@ -746,6 +758,108 @@ function buildMangaViewer(file, media, lb) {
 
   var kbHandler = function(e) {
     var v = document.getElementById(lb._id('MangaViewer'));
+    if (!v) return;
+    if (e.key === 'PageUp') { e.preventDefault(); goToSpread(currentSpread - 1); }
+    if (e.key === 'PageDown') { e.preventDefault(); goToSpread(currentSpread + 1); }
+  };
+  document.addEventListener('keydown', kbHandler);
+  viewerEl._kbCleanup = function() { document.removeEventListener('keydown', kbHandler); };
+}
+
+// Proportional-width gallery viewer for JoyReactor posts (no lazy loading)
+function buildGalleryViewer(file, media, lb) {
+  var totalPages = file._pageUrls.length;
+  var totalSpreads = Math.ceil(totalPages / 2);
+  var currentSpread = 0;
+
+  media.innerHTML =
+    '<div class="lb-manga-viewer" id="' + lb._id('GalleryViewer') + '">' +
+      '<div class="manga-track" id="' + lb._id('GalleryTrack') + '"></div>' +
+      '<button class="manga-nav manga-prev" id="' + lb._id('GalleryPrev') + '"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M15 18l-6-6 6-6"/></svg></button>' +
+      '<button class="manga-nav manga-next" id="' + lb._id('GalleryNext') + '"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M9 18l6-6-6-6"/></svg></button>' +
+      '<span class="manga-counter" id="' + lb._id('GalleryCounter') + '">1 / ' + totalSpreads + '</span>' +
+    '</div>';
+
+  var viewerEl = document.getElementById(lb._id('GalleryViewer'));
+  var track = document.getElementById(lb._id('GalleryTrack'));
+  var prevBtn = document.getElementById(lb._id('GalleryPrev'));
+  var nextBtn = document.getElementById(lb._id('GalleryNext'));
+  var counterEl = document.getElementById(lb._id('GalleryCounter'));
+
+  viewerEl.style.cssText = 'width:100%;height:100%;position:relative;display:flex;overflow:hidden';
+  track.style.cssText = 'display:flex;height:100%;gap:3px;transition:transform .25s cubic-bezier(.4,0,.2,1)';
+  prevBtn.style.cssText = 'position:absolute;top:50%;left:8px;transform:translateY(-50%);z-index:10;background:rgba(0,0,0,.5);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s';
+  nextBtn.style.cssText = 'position:absolute;top:50%;right:8px;transform:translateY(-50%);z-index:10;background:rgba(0,0,0,.5);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s';
+  counterEl.style.cssText = 'position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:10;background:rgba(0,0,0,.7);color:#fff;padding:4px 14px;border-radius:12px;font-size:13px;font-weight:600;pointer-events:none';
+
+  lb._sizeLb(Math.min(window.innerWidth - 60, 1400), window.innerHeight * 0.92);
+  media.style.overflow = 'hidden';
+
+  function createMediaElement(url, type, poster) {
+    if (type === 'video') {
+      var el = document.createElement('video');
+      el.src = url;
+      el.poster = poster || '';
+      el.controls = true;
+      el.preload = 'auto';
+      el.style.cssText = 'min-width:0;max-width:100%;height:100%;object-fit:contain;border-radius:2px';
+      return el;
+    }
+    var el = document.createElement('img');
+    el.src = url;
+    el.style.cssText = 'min-width:0;max-width:100%;height:100%;object-fit:contain;border-radius:2px';
+    return el;
+  }
+
+  function loadSpreads() {
+    for (var i = 0; i < totalPages; i += 2) {
+      var spread = document.createElement('div');
+      spread.className = 'manga-spread';
+      spread.style.cssText = 'flex:0 0 100%;height:100%;display:flex;justify-content:center;align-items:center;gap:3px';
+      var idx1 = i;
+      if (idx1 < totalPages) {
+        var el1 = createMediaElement(file._pageUrls[idx1], file._pageTypes && file._pageTypes[idx1], file._pagePosters && file._pagePosters[idx1]);
+        spread.appendChild(el1);
+      }
+      var idx2 = i + 1;
+      if (idx2 < totalPages) {
+        var el2 = createMediaElement(file._pageUrls[idx2], file._pageTypes && file._pageTypes[idx2], file._pagePosters && file._pagePosters[idx2]);
+        spread.appendChild(el2);
+      }
+      track.appendChild(spread);
+    }
+  }
+
+  function goToSpread(idx) {
+    if (idx < 0) idx = 0;
+    if (idx >= totalSpreads) idx = totalSpreads - 1;
+    if (idx === currentSpread) return;
+    currentSpread = idx;
+    track.style.transform = 'translateX(-' + (idx * 100) + '%)';
+    updateCounter();
+  }
+
+  function updateCounter() {
+    var pageStart = currentSpread * 2 + 1;
+    var pageEnd = Math.min(pageStart + 1, totalPages);
+    var label = pageStart === pageEnd ? pageStart + ' / ' + totalPages : pageStart + '-' + pageEnd + ' / ' + totalPages;
+    counterEl.textContent = label;
+    var posEl = lb._el('Position');
+    if (posEl) posEl.textContent = label;
+  }
+
+  loadSpreads();
+  updateCounter();
+
+  prevBtn.addEventListener('click', function() { goToSpread(currentSpread - 1); });
+  nextBtn.addEventListener('click', function() { goToSpread(currentSpread + 1); });
+  prevBtn.addEventListener('mouseenter', function() { this.style.background = 'rgba(0,0,0,.8)'; });
+  prevBtn.addEventListener('mouseleave', function() { this.style.background = 'rgba(0,0,0,.5)'; });
+  nextBtn.addEventListener('mouseenter', function() { this.style.background = 'rgba(0,0,0,.8)'; });
+  nextBtn.addEventListener('mouseleave', function() { this.style.background = 'rgba(0,0,0,.5)'; });
+
+  var kbHandler = function(e) {
+    var v = document.getElementById(lb._id('GalleryViewer'));
     if (!v) return;
     if (e.key === 'PageUp') { e.preventDefault(); goToSpread(currentSpread - 1); }
     if (e.key === 'PageDown') { e.preventDefault(); goToSpread(currentSpread + 1); }

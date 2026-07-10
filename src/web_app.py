@@ -3222,8 +3222,8 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
     with ThreadPoolExecutor(max_workers=4) as pool:
         futs = {}
         for p in pages:
-            n = p.page_number
-            img_url = p.image_url
+            n = p['page_number'] if isinstance(p, dict) else p.page_number
+            img_url = p['image_url'] if isinstance(p, dict) else p.image_url
             if '/manganew_thumbs/' in img_url:
                 img_url = re.sub(r'img(\d)\.imgschan\.xyz/manganew_thumbs/', r'mimg\1.imgschan.xyz/manganew/', img_url)
             ext = img_url.rsplit('.', 1)[-1].split('?')[0] if '.' in img_url else 'jpg'

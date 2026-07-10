@@ -417,7 +417,7 @@ var AdminDashboard = (function() {
         return;
       }
       var html = '<div class="admin-card"><div class="admin-card-header"><span class="admin-card-title"><span data-i18n="navPlugins">' + _t('navPlugins') + '</span></span></div><div class="admin-table-wrap">' +
-        '<table class="admin-table"><thead><tr>' +
+        '<table class="admin-table admin-table-plugins"><thead><tr>' +
         '<th>Name</th>' +
         '<th>Version</th>' +
         '<th>Author</th>' +

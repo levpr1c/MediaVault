@@ -6,6 +6,7 @@ Design matches MediaVault (index.html) dark/light theme.
 
 import hashlib, io, json, logging, math, os, re, secrets, shutil, sqlite3, subprocess, sys, time, threading, urllib.parse
 from functools import wraps
+from types import SimpleNamespace
 
 import requests
 from flask import Flask, jsonify, render_template, request, send_file, abort, Response, stream_with_context, redirect, session
@@ -218,17 +219,17 @@ def _start_background_task(task_type, fn, *args, **kwargs):
 # ── Plugin helpers (generic, no hardcoded plugin names) ──
 
 def _get_plugin_for_site(site_name):
-    """Find loaded plugin that handles given site name.
-
-    Returns:
-        tuple (plugin_name: str | None, instance: BasePlugin | None)
-    """
     loaded_plugins = app.extensions.get('plugins_loaded', {})
+    pm = app.extensions.get('plugin_manager')
     for pname, instance in loaded_plugins.items():
         try:
             meta = instance.get_metadata()
             if site_name in meta.get('search_sites', []):
                 return pname, instance
+            if pm:
+                pm_meta = pm.get_metadata(pname)
+                if site_name in pm_meta.get('search_sites', []):
+                    return pname, instance
         except Exception:
             continue
     return None, None
@@ -2347,25 +2348,39 @@ def api_content_search_plugin_gallery():
         if not pages:
             return jsonify({'error': 'no pages found for this manga'}), 404
 
-        page_urls = [p.image_url for p in pages]
+        page_urls = [p.get('image_url', '') for p in pages]
+        page_types = [p.get('type', 'image') for p in pages]
+        page_posters = [p.get('preview_url', '') for p in pages]
 
-        # Also get details for metadata (title, tags, description)
-        details = None
+        details_obj = None
         if get_details_fn:
             try:
                 details = get_details_fn(manga_url)
+                if isinstance(details, dict):
+                    inner = details.get('details') or details
+                    details_obj = SimpleNamespace(
+                        title=inner.get('title', ''),
+                        tags=inner.get('tags', []),
+                        description=inner.get('description', ''),
+                        author=inner.get('author', ''),
+                        cover_url=inner.get('cover_url', ''),
+                    )
+                elif details:
+                    details_obj = details
             except Exception:
                 pass
 
         return jsonify({
             'success': True,
             'page_urls': page_urls,
+            'page_types': page_types,
+            'page_posters': page_posters,
             'num_pages': len(pages),
-            'title': details.title if details else '',
-            'tags': details.tags if details else [],
-            'description': details.description if details else '',
-            'author': details.author if details else '',
-            'cover_url': details.cover_url if details else '',
+            'title': details_obj.title if details_obj else '',
+            'tags': details_obj.tags if details_obj else [],
+            'description': details_obj.description if details_obj else '',
+            'author': details_obj.author if details_obj else '',
+            'cover_url': details_obj.cover_url if details_obj else '',
         })
     except Exception as e:
         log_error('[plugin-gallery] error site=%s: %s', site, e)
@@ -7705,6 +7720,7 @@ def main():
             from plugins import PluginManager
             pm = PluginManager(plugins_dir)
             settings = load_settings()
+            app.settings = settings
             enabled_map = settings.get('plugins_enabled', {})
             discovered = pm.discover()
             for meta in discovered:

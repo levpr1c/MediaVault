@@ -644,3 +644,26 @@
   transform: translateX(18px);
   background: #fff;
 }
+
+/* ─── PLUGINS TABLE OVERRIDE ─── */
+/* Plugins table has 6 columns (Name, Version, Author, Type, Status, toggle);
+   the generic .admin-table nth-child(1-3) width rules total 100%, which
+   collapsed columns 4-6 to 0px. Override for plugins table only. */
+.admin-table.admin-table-plugins {
+  table-layout: auto;
+}
+.admin-table.admin-table-plugins th,
+.admin-table.admin-table-plugins td {
+  width: auto;
+  white-space: nowrap;
+  text-align: left;
+}
+.admin-table.admin-table-plugins th:nth-child(1),
+.admin-table.admin-table-plugins td:nth-child(1) {
+  width: auto;
+  white-space: normal;
+}
+.admin-table.admin-table-plugins th:last-child,
+.admin-table.admin-table-plugins td:last-child {
+  text-align: center;
+}

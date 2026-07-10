@@ -1,0 +1,80 @@
+- generic [active] [ref=f5e1]:
+  - generic [ref=f5e2]: "Хранилище файлов пусто: /home/mediavault/.local/share/Cryptomator/mnt/Encrypted files. Возможно, накопитель не подключён."
+  - generic [ref=f5e10]:
+    - generic [ref=f5e11]:
+      - generic [ref=f5e12]:
+        - heading "CONTENT-MGMT" [level=1] [ref=f5e13]
+        - navigation [ref=f5e14]:
+          - generic [ref=f5e15]:
+            - generic [ref=f5e16]:
+              - button "ПОИСК ТЕГОВ" [ref=f5e17] [cursor=pointer]
+              - generic:
+                - link "Ручной" [ref=f5e22] [cursor=pointer]:
+                  - /url: /content-mgmt/tags-manual
+                - link "Авто" [ref=f5e27] [cursor=pointer]:
+                  - /url: /content-mgmt/tags-auto
+            - generic [ref=f5e32]:
+              - button "ТЕГИ" [ref=f5e33] [cursor=pointer]
+              - generic:
+                - link "Управление" [ref=f5e36] [cursor=pointer]:
+                  - /url: /content-mgmt/tags-manage
+                - link "Группы" [ref=f5e39] [cursor=pointer]:
+                  - /url: /content-mgmt/tags-group
+            - generic [ref=f5e44]:
+              - button "КОМИКСЫ" [ref=f5e45] [cursor=pointer]
+              - generic:
+                - link "Редактор" [ref=f5e50] [cursor=pointer]:
+                  - /url: /content-mgmt/comics-edit
+                - link "Теги комиксов" [ref=f5e55] [cursor=pointer]:
+                  - /url: /content-mgmt/comics-tags
+            - generic [ref=f5e60]:
+              - button "ПОИСК" [ref=f5e61] [cursor=pointer]
+              - generic:
+                - link "Изображения" [ref=f5e66] [cursor=pointer]:
+                  - /url: /content-mgmt/search
+                - link "КОМИКСЫ" [ref=f5e72] [cursor=pointer]:
+                  - /url: /content-mgmt/search?site=nhentai
+        - navigation
+        - generic [ref=f5e77]:
+          - button "Switch theme" [ref=f5e78] [cursor=pointer]
+          - button "EN" [ref=f5e81] [cursor=pointer]
+          - link "Home" [ref=f5e85] [cursor=pointer]:
+            - /url: /
+      - generic [ref=f5e90]:
+        - generic [ref=f5e91]:
+          - generic [ref=f5e92]: Source
+          - generic [ref=f5e93] [cursor=pointer]:
+            - checkbox "Rule34" [checked] [ref=f5e94]
+            - generic [ref=f5e95]: Rule34
+          - generic [ref=f5e96] [cursor=pointer]:
+            - checkbox "Danbooru" [checked] [ref=f5e97]
+            - generic [ref=f5e98]: Danbooru
+          - generic [ref=f5e99] [cursor=pointer]:
+            - checkbox "NHentai" [ref=f5e100]
+            - generic [ref=f5e101]: NHentai
+          - generic [ref=f5e102] [cursor=pointer]:
+            - checkbox "E-Hentai" [ref=f5e103]
+            - generic [ref=f5e104]: E-Hentai
+          - generic "Exclude AI-generated content" [ref=f5e105] [cursor=pointer]: Без AI
+        - generic [ref=f5e108]:
+          - generic [ref=f5e109]: "Страница:"
+          - button "20" [ref=f5e110] [cursor=pointer]
+          - button "30" [ref=f5e111] [cursor=pointer]
+          - button "50" [ref=f5e112] [cursor=pointer]
+    - main [ref=f5e115]:
+      - generic [ref=f5e116]:
+        - textbox "Search all sites by tag…" [ref=f5e118]
+        - button "Search" [ref=f5e119] [cursor=pointer]
+      - generic [ref=f5e120]:
+        - generic [ref=f5e121] [cursor=pointer]: Rule34
+        - generic [ref=f5e124] [cursor=pointer]: Danbooru
+        - generic [ref=f5e127] [cursor=pointer]: NHentai
+        - generic [ref=f5e130] [cursor=pointer]: E-Hentai
+        - generic [ref=f5e133]:
+          - generic [ref=f5e134] [cursor=pointer]: Парсер для hentaichan.live / x9.h-chan.me
+          - generic [ref=f5e137] [cursor=pointer]: Парсер для JoyReactor (joyreactor.cc)
+        - generic "Exclude AI-generated content" [ref=f5e140] [cursor=pointer]: Без AI
+        - generic [ref=f5e144]:
+          - button "20" [ref=f5e145] [cursor=pointer]
+          - button "30" [ref=f5e146] [cursor=pointer]
+          - button "50" [ref=f5e147] [cursor=pointer]

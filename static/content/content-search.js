@@ -511,7 +511,7 @@ try {
         return;
       } else if (_sourcesTypes[file._source] === 'gallery' && file._gid) {
         var payload = {
-          source: 'hentailive',
+          source: file._source,
           url: file._galleryUrl || '',
           title: file._galleryTitle || '',
           tags: file.tags || '',
@@ -596,7 +596,7 @@ try {
         return true;
       } else if (_sourcesTypes[file._source] === 'gallery' && file._gid && file._galleryUrl) {
         var doFetchGallery = function(cb) {
-          fetch('/api/content-mgmt/search/plugin-gallery?site=hentailive&url=' + encodeURIComponent(file._galleryUrl))
+          fetch('/api/content-mgmt/search/plugin-gallery?site=' + encodeURIComponent(file._source) + '&url=' + encodeURIComponent(file._galleryUrl))
             .then(function(r) { return r.json(); })
             .then(function(meta) {
               if (!meta || meta.error) { cb && cb(); return; }
@@ -604,6 +604,8 @@ try {
               file._displayName = meta.title || file._displayName;
               if (meta.page_urls && meta.page_urls.length) {
                 file._pageUrls = meta.page_urls;
+                file._pageTypes = meta.page_types || [];
+                file._pagePosters = meta.page_posters || [];
                 file._numPages = meta.num_pages || meta.page_urls.length;
                 if (meta.tags && meta.tags.length) file.tags = meta.tags.join(', ');
               }
@@ -663,6 +665,23 @@ function buildMangaViewer(file, media, lb) {
   lb._sizeLb(Math.min(window.innerWidth - 60, 1400), window.innerHeight * 0.92);
   media.style.overflow = 'hidden';
 
+  function createMediaElement(url, type, poster) {
+    if (type === 'video') {
+      var vid = document.createElement('video');
+      vid.src = url;
+      vid.poster = poster || '';
+      vid.controls = true;
+      vid.preload = 'none';
+      vid.style.cssText = 'max-height:100%;max-width:calc(50% - 2px);object-fit:contain;border-radius:2px';
+      return vid;
+    }
+    var img = document.createElement('img');
+    img.src = url;
+    img.style.cssText = 'max-height:100%;max-width:calc(50% - 2px);object-fit:contain;border-radius:2px';
+    img.loading = 'lazy';
+    return img;
+  }
+
   function loadSpreads() {
     if (loadedUpTo >= totalPages) return;
     var start = loadedUpTo;
@@ -673,19 +692,21 @@ function buildMangaViewer(file, media, lb) {
       spread.style.cssText = 'flex:0 0 100%;height:100%;display:flex;justify-content:center;align-items:center;gap:3px';
       var idx1 = start + i;
       if (idx1 < totalPages) {
-        var img1 = document.createElement('img');
-        img1.src = file._pageUrls[idx1];
-        img1.style.cssText = 'max-height:100%;max-width:calc(50% - 2px);object-fit:contain;border-radius:2px';
-        img1.loading = 'lazy';
-        spread.appendChild(img1);
+        var el1 = createMediaElement(
+          file._pageUrls[idx1],
+          file._pageTypes && file._pageTypes[idx1],
+          file._pagePosters && file._pagePosters[idx1]
+        );
+        spread.appendChild(el1);
       }
       var idx2 = start + i + 1;
       if (idx2 < totalPages) {
-        var img2 = document.createElement('img');
-        img2.src = file._pageUrls[idx2];
-        img2.style.cssText = 'max-height:100%;max-width:calc(50% - 2px);object-fit:contain;border-radius:2px';
-        img2.loading = 'lazy';
-        spread.appendChild(img2);
+        var el2 = createMediaElement(
+          file._pageUrls[idx2],
+          file._pageTypes && file._pageTypes[idx2],
+          file._pagePosters && file._pagePosters[idx2]
+        );
+        spread.appendChild(el2);
       }
       track.appendChild(spread);
     }

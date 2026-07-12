@@ -465,6 +465,13 @@ var Lightbox = (function() {
       var vw = file.width || 16;
       var vh = file.height || 9;
       this._sizeLb(vw, vh);
+      var video = media.querySelector('video');
+      var self = this;
+      video.onerror = function() {
+        media.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;color:#aaa;font-size:14px;padding:40px;gap:8px"><span style="font-size:20px">\u26A0</span> Failed to load video</div>';
+        self._sizeLb(400, 200);
+        self._resetHideTimer();
+      };
     } else {
       if (toolbar) toolbar.style.display = 'flex';
       media.innerHTML += '<img src="' + mediaUrl + '" class="zoom-fit" alt="' + this._esc(file.name || '') + '">';

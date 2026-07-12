@@ -20,7 +20,7 @@ Shared.notify = function(msg, type) {
   if (!container) {
     container = document.createElement('div');
     container.id = 'toastContainer';
-    container.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:9999;display:flex;flex-direction:column;gap:8px;pointer-events:none';
+    container.style.cssText = 'position:fixed;bottom:24px;right:24px;z-index:10002;display:flex;flex-direction:column;gap:8px;pointer-events:none';
     document.body.appendChild(container);
   }
   var toast = document.createElement('div');
@@ -1016,7 +1016,7 @@ Shared.getColumnCount = function(gallery) {
   var style = getComputedStyle(gallery);
   var colW = parseFloat(style.columnWidth);
   if (!colW || colW <= 0) {
-    var items = gallery.querySelectorAll('.file-card');
+    var items = gallery.querySelectorAll('.file-card, .shared-grid-item');
     if (items.length < 2) return 1;
     var firstRect = items[0].getBoundingClientRect();
     for (var i = 1; i < items.length; i++) {

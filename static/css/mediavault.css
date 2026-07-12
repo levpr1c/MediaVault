@@ -58,12 +58,14 @@ aside{width:260px;flex-shrink:0;min-width:0;background:var(--surface);border-rig
 
 /* ─── ГАЛЕРЕЯ ─── */
 #gallery{--shared-grid-col-width:var(--thumb-col-width,220px)}
-#gallery.shared-grid{column-width:var(--thumb-col-width,220px);column-gap:8px;flex:none;align-content:flex-start}
-#gallery.shared-grid .file-card{display:inline-block;width:100%;margin-bottom:8px;break-inside:avoid}
-#gallery.shared-grid.shared-grid-fixed{column-width:auto;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+#gallery.shared-grid{display:flex;flex-direction:row;gap:8px;align-items:flex-start;flex:none}
+#gallery.shared-grid .gallery-column{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+#gallery.shared-grid .file-card{width:100%;margin-bottom:0}
+#gallery.shared-grid.shared-grid-fixed{flex-wrap:wrap;gap:8px;justify-content:center}
 #gallery.shared-grid.shared-grid-fixed .file-card{width:var(--thumb-col-width,220px);margin-bottom:0}
+#gallery.shared-grid.shared-grid-fixed .gallery-column{flex:none;width:var(--thumb-col-width,220px)}
+#gallery.few-items.shared-grid .gallery-column{flex:none;width:var(--thumb-col-width,220px)}
 #gallery.few-items.shared-grid .file-card{width:var(--thumb-col-width,220px);margin-bottom:0}
-#gallery.few-items.shared-grid.shared-grid-fixed .file-card{width:var(--thumb-col-width,220px)}
 .gallery-empty{grid-column:1/-1;text-align:center;padding:60px 20px;color:var(--text2)}
 .gallery-empty h2{font-size:20px;margin-bottom:8px;font-weight:500;font-family:var(--font-heading)}
 .gallery-empty p{font-size:14px}
@@ -280,8 +282,8 @@ aside{width:260px;flex-shrink:0;min-width:0;background:var(--surface);border-rig
   .tool-btn-icon{padding:4px;min-width:28px}
   .file-card{border-radius:6px;margin-bottom:6px}
   .file-card.selected::after{border-radius:6px}
-  #gallery.shared-grid{column-width:140px;column-gap:6px}
-  #gallery.shared-grid .file-card{max-width:100%;margin-bottom:6px}
+  #gallery.shared-grid{gap:6px}
+  #gallery.shared-grid .file-card{max-width:100%}
   #gallery.shared-grid.shared-grid-fixed{gap:6px}
   #gallery.fixed{gap:6px}
   #gallery.scroll{gap:4px}
@@ -299,8 +301,8 @@ aside{width:260px;flex-shrink:0;min-width:0;background:var(--surface);border-rig
 /* ═══════════════════════════════════════ МОБИЛЬНАЯ ВЁРСТКА (<480px) — компактная галерея ═══════════════════════════════════════ */
 @media(max-width:480px){
   #mvMain{padding:8px}
-  #gallery.shared-grid{column-width:120px;column-gap:4px}
-  #gallery.shared-grid .file-card{max-width:100%;margin-bottom:4px}
+  #gallery.shared-grid{gap:4px}
+  #gallery.shared-grid .file-card{max-width:100%}
   #gallery.scroll .file-card-thumb{width:100px;min-height:70px}
   .file-card-thumb{min-height:40px;font-size:24px}
 }

@@ -63,6 +63,9 @@ var SharedGrid = (function() {
         this._opts.getItemHtml(this._items[i], i) + '</div>';
     }
     c.insertAdjacentHTML('beforeend', html);
+    if (this._opts.layout !== 'grid') {
+      Shared.reorderGalleryDOM(c, '.shared-grid-item');
+    }
   };
 
   SharedGrid.prototype.setLoading = function(show) {

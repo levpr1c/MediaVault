@@ -330,18 +330,38 @@ var MediaVaultGallery = (function() {
       gallery.className = 'shared-grid' + (isGrid ? ' shared-grid-fixed' : '');
     }
 
-    gallery.innerHTML = visible.map(buildGalleryItemHtml).join('');
-
-    // Reorder DOM for masonry visual order
     if (_layoutMode === 'columns') {
-      Shared.reorderGalleryDOM(gallery, '.file-card');
+      // JS column-splitting: guaranteed row-major order regardless of card heights
+      // CSS columns + reorderDOM can't guarantee row-major with variable-height cards
+      var _htmls = visible.map(buildGalleryItemHtml);
+      var _cols = calcColumnCount();
+      if (_cols <= 1 || _htmls.length === 0) {
+        gallery.innerHTML = _htmls.join('');
+      } else {
+        gallery.innerHTML = '';
+        var _colArrays = [];
+        for (var _ci = 0; _ci < _cols; _ci++) _colArrays.push([]);
+        _htmls.forEach(function(h, i) { _colArrays[i % _cols].push(h); });
+        for (var _ci = 0; _ci < _cols; _ci++) {
+          var _col = document.createElement('div');
+          _col.className = 'gallery-column';
+          _col.innerHTML = _colArrays[_ci].join('');
+          gallery.appendChild(_col);
+        }
+      }
+    } else {
+      gallery.innerHTML = visible.map(buildGalleryItemHtml).join('');
     }
 
     rebuildPathIndex(_filteredData);
 
-    var cols = getColumnCount();
-    if (_layoutMode === 'columns' && visible.length > 0 && visible.length < cols * 1.5) {
-      gallery.classList.add('few-items');
+    if (_layoutMode === 'columns') {
+      var _fewCols = calcColumnCount();
+      if (visible.length > 0 && visible.length < _fewCols * 1.5) {
+        gallery.classList.add('few-items');
+      } else {
+        gallery.classList.remove('few-items');
+      }
     } else {
       gallery.classList.remove('few-items');
     }
@@ -358,6 +378,7 @@ var MediaVaultGallery = (function() {
     var tagChips = MediaVaultTags.renderTagChips(file.tags, 5);
     var ext = (file.name || '').split('.').pop().toLowerCase();
     var isVideo = ['mp4','webm','mov','avi','mkv'].indexOf(ext) !== -1;
+    var isGif = ext === 'gif';
     var thumbUrl = MediaVaultAPI.thumbnailUrl(file.path);
     var selected = _selectedPaths.has(file.path) ? ' selected' : '';
     var selectOverlay = _selectMode ? '<div class="select-overlay">' + (_selectedPaths.has(file.path) ? '\u2713' : '') + '</div>' : '';
@@ -368,9 +389,10 @@ var MediaVaultGallery = (function() {
     var orientAttr = orient ? ' data-orient="' + orient + '"' : '';
     var tagsHtml = isVideo ? '<span class="video-label">\u25B6 ' + ext.toUpperCase() + '</span>' : (tagChips || '');
     var videoBadge = isVideo ? '<svg class="file-card-video-badge" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>' : '';
+    var gifBadge = isGif ? '<span class="file-card-gif-badge" style="position:absolute;bottom:6px;right:6px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;font-weight:600;padding:2px 6px;border-radius:4px;backdrop-filter:blur(4px);z-index:2">GIF</span>' : '';
     return '<div class="file-card' + selected + '" data-path="' + Shared.esc(file.path) + '"' + orientAttr + '>' +
       '<div class="file-card-thumb" data-src="' + thumbUrl + '">' + selectOverlay +
-      '<div class="file-card-spinner"></div>' + videoBadge + '</div>' +
+      '<div class="file-card-spinner"></div>' + videoBadge + gifBadge + '</div>' +
       '<div class="file-card-body">' +
       '<div class="file-card-bg" style="--thumb:url(' + thumbUrl + ')"></div>' +
       '<div class="file-card-content">' +
@@ -530,6 +552,15 @@ var MediaVaultGallery = (function() {
   // Вычисление количества колонок в masonry-раскладке
   function getColumnCount() {
     return Shared.getColumnCount(document.getElementById('gallery'));
+  }
+
+  // Вычисление кол-ва колонок для JS column-splitting (на основе ширины контейнера)
+  function calcColumnCount() {
+    var g = document.getElementById('gallery');
+    var w = g.offsetWidth;
+    var size = parseInt(getComputedStyle(g).getPropertyValue('--thumb-col-width')) || 220;
+    var gap = 8;
+    return Math.max(1, Math.round((w + gap) / (size + gap)));
   }
 
   // Отрисовка элементов пагинации (кнопки prev/next, номера страниц)

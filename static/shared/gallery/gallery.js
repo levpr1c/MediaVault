@@ -468,27 +468,6 @@ var MediaVaultGallery = (function() {
       updateBulkBar();
       return;
     }
-    // Use visual DOM order for lightbox navigation (matches what user sees on screen).
-    // With variable-height cards in flex columns, visual order != data index order.
-    // getVisualOrder() sorts DOM elements by screen position (top→left), giving
-    // true row-major visual reading order regardless of card heights or column distribution.
-    var _vPaths = Shared.getVisualOrder(document.getElementById('gallery'), '.file-card');
-    if (_vPaths.length > 0 && _pathIndex) {
-      var _vData = [];
-      var _clickVi = -1;
-      for (var _vi = 0; _vi < _vPaths.length; _vi++) {
-        var _entry = _pathIndex.get(_vPaths[_vi]);
-        if (_entry) {
-          _vData.push(_entry[1]);
-          if (_vPaths[_vi] === path) _clickVi = _vData.length - 1;
-        }
-      }
-      if (_clickVi >= 0) {
-        MediaVaultLightbox.open(_clickVi, _vData);
-        return;
-      }
-    }
-    // Fallback: open in data order
     var actualIdx = _filteredData.findIndex(function(f) { return f.path === path; });
     if (actualIdx < 0) return;
     MediaVaultLightbox.open(actualIdx, _filteredData);

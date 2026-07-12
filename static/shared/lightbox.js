@@ -408,10 +408,7 @@ var Lightbox = (function() {
     if (this._tagPanel) this._renderPanel(file);
     var pos = this._el('Position');
     if (pos) {
-      var visOrder = this._getVisualOrderFn();
-      var curPath = file && file.path;
-      var visIdx = curPath ? visOrder.indexOf(curPath) : -1;
-      pos.textContent = (visIdx >= 0 ? visIdx + 1 : this._index + 1) + ' / ' + (visOrder.length || this._data.length);
+      pos.textContent = (this._index + 1) + ' / ' + this._data.length;
     }
   };
 
@@ -629,34 +626,19 @@ var Lightbox = (function() {
   /* ─── NAVIGATION ─── */
 
   Lightbox.prototype._prev = function() {
-    var paths = this._getVisualOrderFn();
-    if (!paths || paths.length === 0) {
-      // Fallback: navigate by data array order
-      if (this._index > 0) { this._index--; this._renderContent(true); }
-      return;
+    if (this._index > 0) {
+      this._index--;
+      this._renderContent(true);
+      if (this._onNavigate) this._onNavigate(-1, this._data[this._index]);
     }
-    var curPath = this._data[this._index].path;
-    var curPos = paths.indexOf(curPath);
-    if (curPos > 0) {
-      var idx = this._data.findIndex(function(r) { return r.path === paths[curPos - 1]; });
-      if (idx >= 0) { this._index = idx; this._renderContent(true); }
-    }
-    if (this._onNavigate) this._onNavigate(-1, this._data[this._index]);
   };
 
   Lightbox.prototype._next = function() {
-    var paths = this._getVisualOrderFn();
-    if (!paths || paths.length === 0) {
-      if (this._index < this._data.length - 1) { this._index++; this._renderContent(true); }
-      return;
+    if (this._index < this._data.length - 1) {
+      this._index++;
+      this._renderContent(true);
+      if (this._onNavigate) this._onNavigate(1, this._data[this._index]);
     }
-    var curPath = this._data[this._index].path;
-    var curPos = paths.indexOf(curPath);
-    if (curPos < paths.length - 1) {
-      var idx = this._data.findIndex(function(r) { return r.path === paths[curPos + 1]; });
-      if (idx >= 0) { this._index = idx; this._renderContent(true); }
-    }
-    if (this._onNavigate) this._onNavigate(1, this._data[this._index]);
   };
 
   /* ─── SIZING ─── */

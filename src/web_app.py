@@ -4655,7 +4655,7 @@ def _folder_sql_clause(ft, settings):
         return ('(path LIKE ? OR path LIKE ?)', [fdir + '/%', dl_dir + '/nhentai/%'])
     if ft == 'downloads':
         dl_dir = settings.get('downloads_dir', 'Downloads')
-        return ("(folder_type = 'downloads' AND path NOT LIKE ?)", [dl_dir + '/nhentai/%'])
+        return ("(folder_type = 'downloads' AND (path LIKE ? OR path LIKE ?))", [f'{dl_dir}/Rule34/%', f'{dl_dir}/Danbooru/%'])
     return ('1=0', [])
 
 # Загрузка галереи с пагинацией. Параметры: page, per_page. Возвращает список файлов с тегами.
@@ -4723,7 +4723,7 @@ def api_gallery():
             elif ft == 'comics':
                 c = db.execute('SELECT COUNT(*) FROM files WHERE path LIKE ? OR path LIKE ?', [comics_dir + '/%', downloads_dir + '/nhentai/%']).fetchone()[0]
             else:
-                c = db.execute("SELECT COUNT(*) FROM files WHERE folder_type = 'downloads' AND path NOT LIKE ?", [downloads_dir + '/nhentai/%']).fetchone()[0]
+                c = db.execute("SELECT COUNT(*) FROM files WHERE folder_type = 'downloads' AND (path LIKE ? OR path LIKE ?)", [f'{downloads_dir}/Rule34/%', f'{downloads_dir}/Danbooru/%']).fetchone()[0]
             if c > 0:
                 folder_counts[ft] = c
         log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',

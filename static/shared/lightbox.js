@@ -447,7 +447,7 @@ var Lightbox = (function() {
         '<div class="lb-nav-zone right" id="' + this._id('NavRight') + '"></div>';
 
     var mediaUrl = this._mediaUrlFn(file.path);
-    var ext = file.name ? file.name.split('.').pop().toLowerCase() : (file.path || '').split('.').pop().toLowerCase();
+    var ext = (file.path || file.name || '').split('.').pop().toLowerCase();
     var isVideo = ['mp4','webm','mov','avi','mkv'].indexOf(ext) !== -1;
 
     var toolbar = this._el('Toolbar');

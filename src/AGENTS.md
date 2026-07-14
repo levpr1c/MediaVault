@@ -1,13 +1,13 @@
 # src/ — Бэкенд
 
 **Стек:** Flask + SQLite + Python 3
-**LOC:** ~8945 (web_app.py 7671, credential_store.py 124, backends/ ~871, plugins/ ~279)
+**LOC:** ~9050 (web_app.py 7772, credential_store.py 124, backends/ ~871, plugins/ ~279)
 
 ## Файлы
 
 | Файл | LOC | Роль |
 |------|-----|------|
-| `web_app.py` | 7671 | Весь бэкенд: 121+ роутов, SQLite, аутентификация, API |
+| `web_app.py` | 7772 | Весь бэкенд: 121+ роутов, SQLite, аутентификация, API |
 | `credential_store.py` | 124 | Хранилище API ключей (keyring/plain text) |
 | `backends/api_raw.py` | 372 | Прямые HTTP запросы к NHentai API |
 | `backends/gallerydl.py` | 455 | CLI субпроцесс gallery-dl |
@@ -128,7 +128,7 @@
 
 ### Бэкенд — узкие места
 
-1. **Монолит**: `web_app.py` 7671 строк, все роуты в одном файле. Рефакторинг:
+1. **Монолит**: `web_app.py` 7772 строк, все роуты в одном файле. Рефакторинг:
    - Flask Blueprints по группам: `auth`, `media`, `tags`, `comics`, `content_search`, `admin`
    - Вынести SQL-запросы в отдельные `models/` (по таблицам)
    - Вынести бизнес-логику в `services/`
@@ -144,6 +144,10 @@
 6. **gallery-dl**: Вызывается как CLI subprocess — нет мониторинга прогресса, нет таймаутов.
 
 7. **Прямые HTTP запросы**: `api_raw_nhentai()` без retry-логики и rate limiting.
+
+8. **Удалён `server/`**: Директория `server/` (v2 рефакторинг с Blueprints/Peewee) удалена — содержала только `.pyc` артефакты, исходных `.py` файлов не было.
+
+9. **isinstance для JoyReactor**: В `_bg_download_plugin` (строка 3225) добавлена проверка `isinstance(p, dict)` — `n = p['page_number'] if isinstance(p, dict) else p.page_number`. JoyReactor возвращает страницы как dict, а не как объект.
 
 ### Что улучшить в первую очередь
 

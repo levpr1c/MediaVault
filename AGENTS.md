@@ -1,6 +1,6 @@
 # MediaVault — База знаний
 
-**Сгенерировано:** 2026-07-09
+**Сгенерировано:** 2026-07-15
 **Ветка:** v1.4.2
 **Стек:** Flask SPA + Vanilla JS + SQLite
 
@@ -16,7 +16,7 @@ Admin (/admin).
 ```
 MediaVault/
 ├── src/                          # Бэкенд: Flask (web_app.py ~7.7к строк)
-│   ├── web_app.py                # 121+ роутов, SQLite, 7671 строк
+│   ├── web_app.py                # 121+ роутов, SQLite, 7772 строк
 │   ├── credential_store.py       # Хранилище ключей API (keyring / файл)
 │   ├── plugins/                  # Система плагинов (3 модуля)
 │   └── backends/                 # Бэкенды: api_raw.py + gallerydl.py
@@ -199,7 +199,7 @@ MediaVault/
 
 | Символ | Тип | Файл | Роль |
 |--------|-----|------|------|
-| `web_app.py` | модуль | `src/` | 7.7к строк, весь бэкенд |
+| `web_app.py` | модуль | `src/` | 7772 строк, весь бэкенд |
 | `Lightbox` | класс | `static/shared/lightbox.js` | Просмотрщик с зумом, навигацией, тегами |
 | `Shared.*` | модуль | `static/shared/utils.js` | Хелперы (hexToRgba, parseTags, getColumnCount) |
 | `SiteIcons.getIcon` | модуль | `static/shared/icons.js` | Все SVG иконки проекта |
@@ -284,6 +284,9 @@ venv/bin/pyinstaller mediavault.spec --clean --noconfirm  # Бинарник
 - **v1.4.2:** `_sourcesTypes[source]` используется для gallery detection вместо `file._source === 'hentailive'`
 - **v1.4.2:** GET /api/admin/plugin-credentials отдаёт credential schema плагинов
 - **v1.4.2:** POST /api/settings принимает plugin_credentials для плагинов
+- **check.py** был объединён с `test.py` — `test.py` содержит все проверки, docstring внутри всё ещё говорит `check.py`
+- **v1.4.2:** `buildGalleryViewer()` в `content-search.js` (строка 774) — просмотрщик для многокартиночных постов JoyReactor с пропорциональным отображением, навигацией prev/next
+- **v2 миграция:** `docs/TECH-STACK-REVIEW.md` планирует Hono + Svelte 5 + Bun, но `frontend/` артефакты содержали **Solid.js** + Vite + TypeScript (`frontend/` и `server/` удалены как незавершённая миграция)
 
 ## ЗАВИСИМОСТИ
 
@@ -350,6 +353,11 @@ venv/bin/pyinstaller mediavault.spec --clean --noconfirm  # Бинарник
 9. **Дубликаты LOCALE ключей** — `navAdmin`/`userRoleAdmin` → "Admin" и др.
 10. **CSS `!important` в `mediavault.css`** — разрешён только там, но это костыль
 11. **Нет Docker-образа** — хотя AUR пакет есть
+12. **`!important` violations** — 21 использование `!important` в CSS-файлах за пределами `mediavault.css`:
+    - `shared.css` (11), `content.css` (7), `admin.css` (2), `content-search.css` (1)
+    - По конвенции `!important` разрешён только в `mediavault.css`
+13. **Пустые `catch(e) {}` блоки** — 20+ пустых catch по всему JS-фронтенду (запрещено конвенцией):
+    - `utils.js` (10), `gallery/gallery.js` (12), `lightbox.js`, `admin.js`, и др.
 
 ## НАПРАВЛЕНИЯ ДЛЯ УЛУЧШЕНИЙ (для AI-планирования)
 

@@ -37,3 +37,5 @@ tmp/
 
 # OpenCode session state
 .omo/
+
+.playwright-mcp/

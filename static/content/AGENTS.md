@@ -1,13 +1,13 @@
 # static/content/ — Content Management SPA
 
-**LOC:** ~2486 (8 файлов + поддиректория tags-manage/)
+**LOC:** ~2625 (8 файлов + поддиректория tags-manage/)
 **Роль:** Административная панель управления контентом (/content-mgmt/)
 
 ## Файлы
 
 | Файл | LOC | Роль |
 |------|-----|------|
-| `content-search.js` | 957 | Поиск по Rule34/Danbooru/NHentai/E-Hentai/HentaiLive |
+| `content-search.js` | 1096 | Поиск по Rule34/Danbooru/NHentai/E-Hentai/HentaiLive |
 | `tags-manage/tags-manage.js` | 500 | Тегирование отдельных файлов |
 | `comics-tags.js` | 240 | Drag-n-drop теги для комиксов |
 | `tags.js` | 236 | Массовое тегирование файлов |

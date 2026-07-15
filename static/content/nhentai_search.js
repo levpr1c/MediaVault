@@ -58,7 +58,7 @@ async function doSearch(page = 1) {
     loading.style.display = 'none'
 
     if (data.error) {
-      console.error(`[NHentai] server error: ${data.error}`)
+      MV_LOGGER.error('[NHentai] server error: ' + data.error)
       grid.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${esc(data.error)}</div>`
       return
     }
@@ -77,7 +77,7 @@ async function doSearch(page = 1) {
     if (e.name === 'AbortError' || signal.aborted) {
       return
     }
-    console.error(`[NHentai] fetch error: ${e.message}`, e)
+    MV_LOGGER.error('[NHentai] fetch error: ' + e.message + ' ' + e)
     loading.style.display = 'none'
     grid.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${esc(e.message)}</div>`
   }

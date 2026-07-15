@@ -129,7 +129,7 @@ function _attachEvents(body, signal) {
         })
       }
       _lbCbInstance.open(0, pages)
-    }).catch(function(e) { console.warn('Lightbox open failed:', e) })
+    }).catch(function(e) { MV_LOGGER.warn('[comics-tags] Lightbox open failed: ' + e) })
   }, { signal })
 
   document.getElementById('cmScanBtn')?.addEventListener('click', _startCmScan, { signal })

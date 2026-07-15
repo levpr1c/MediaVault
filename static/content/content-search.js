@@ -418,13 +418,27 @@ function computePreviewLayout(fps) {
 }
 
 // JoyReactor multi-file preview: build the preview grid HTML
+function getLayoutRatio(layout) {
+  var map = {
+    single: 16/10,
+    '2v':   16/10,
+    '2h':    4/5,
+    '2mix':  4/3,
+    '3v':   16/9,
+    '2v1h':  4/3,
+    '1v2h':  3/4,
+    '3h':    3/5,
+    grid:     1
+  };
+  return map[layout] || 4/3;
+}
 function buildPreviewGrid(layout, fps) {
   if (layout === 'single') {
     var fp = fps[0]
     var src = fp.preview_url || fp.url || ''
     return src ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="jr-preview" onerror="this.style.display=\'none\'">' : ''
   }
-  var html = '<div class="jr-preview-grid" data-layout="' + layout + '">'
+  var ratio = getLayoutRatio(layout); var html = '<div class="jr-preview-grid" data-layout="' + layout + '" style="aspect-ratio:' + ratio + '">'
   var showCount = layout === 'grid' ? 3 : fps.length
   var moreCount = layout === 'grid' ? fps.length - 3 : 0
   for (var i = 0; i < showCount; i++) {
@@ -738,6 +752,7 @@ try {
           return false;
         }
         buildMangaViewer(file, media, lb);
+        renderMetadata(lb, file);
         return true;
       } else if (_sourcesTypes[file._source] === 'gallery' && file._gid && file._galleryUrl) {
         var doFetchGallery = function(cb) {
@@ -796,12 +811,14 @@ try {
               media.innerHTML = '';
               media.appendChild(imgEl);
             }
+            renderMetadata(lb, file);
             return true;
           }
           buildGalleryViewer(file, media, lb);
         } else {
           buildMangaViewer(file, media, lb);
         }
+        renderMetadata(lb, file);
         return true;
       }
       return false;
@@ -811,7 +828,7 @@ try {
     }
   })
 } catch(e) {
-  console.warn('[content-search] Lightbox init failed:', e)
+  MV_LOGGER.warn('[content-search] Lightbox init failed: ' + e)
   csLightbox = { close: function(){}, open: function(){} }
 }
 
@@ -1022,7 +1039,7 @@ function buildGalleryViewer(file, media, lb) {
       var colCount = pages[p].length;
       pageDiv.style.cssText = 'flex:0 0 100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;overflow:hidden;padding:4px 8px';
       var itemsDiv = document.createElement('div');
-      itemsDiv.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:3px;max-height:100%;width:100%';
+      itemsDiv.style.cssText = 'display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px;max-height:100%;width:100%';
       for (var j = 0; j < pages[p].length; j++) {
         var idx = pages[p][j];
         var el = createMediaElement(
@@ -1031,8 +1048,10 @@ function buildGalleryViewer(file, media, lb) {
           file._pagePosters && file._pagePosters[idx]
         );
         if (colCount > 1) {
-          el.style.maxHeight = Math.floor(100 / colCount) + '%';
+          el.style.maxWidth = Math.floor(100 / colCount) + '%';
+          el.style.maxHeight = '100%';
         } else {
+          el.style.maxWidth = '100%';
           el.style.maxHeight = '100%';
         }
         itemsDiv.appendChild(el);
@@ -1271,7 +1290,7 @@ fetch('/api/content-mgmt/plugin-sources').then(function(r) { return r.json() }).
     _sourcesTypes[ps.id] = ps.type || 'single';
   });
   sourceCbs = document.querySelectorAll('.cs-source input');
-}).catch(function(e) { console.warn('[content-search] plugin sources fetch failed:', e); });
+}).catch(function(e) { MV_LOGGER.warn('[content-search] plugin sources fetch failed: ' + e); });
 
 // Init: read URL params
 var params = new URLSearchParams(window.location.search)
@@ -1319,7 +1338,7 @@ try {
     }
   })
 } catch(e) {
-  console.warn('[content-search] MobileSearch.register failed:', e)
+  MV_LOGGER.warn('[content-search] MobileSearch.register failed: ' + e)
 }
 
 // Mobile drawer: populate source checkboxes + AI filter toggle

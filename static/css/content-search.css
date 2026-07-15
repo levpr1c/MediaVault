@@ -339,7 +339,8 @@
   display: grid;
   gap: 2px;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 4 / 3;
+  background: var(--surface1, #1a1a2e);
   position: relative;
   overflow: hidden;
 }
@@ -357,7 +358,7 @@
 .jr-preview {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 2px;
 }
 
@@ -427,9 +428,48 @@
   .cs-grid.shared-grid .file-card-thumb img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+  object-fit: cover;
   }
   .cs-search-box .mobile-search-hide { display: block !important; }
   .cs-pagination-bar .page-prev-next span { display: none; }
   .cs-pagination-bar .page-prev-next { padding: 4px 8px; min-height: 28px; }
+}
+
+/* ─── Lightbox metadata panel ─── */
+.lb-metadata {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  margin: 2px 0 4px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.lb-meta-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.lb-meta-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.lb-meta-author {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lb-meta-date {
+  font-size: 11px;
+  color: var(--text2);
+  line-height: 1.3;
 }

@@ -301,6 +301,7 @@ class ApiRawBackend:
                         'sample_url': p.get('sample_url', ''),
                         'width': int(p.get('width', 0) or 0),
                         'height': int(p.get('height', 0) or 0),
+                        'created_at': p.get('created_at', ''),
                         'source': 'rule34',
                     })
                 return {'results': results, 'total': total}
@@ -364,6 +365,7 @@ class ApiRawBackend:
                         'large_file_url': p.get('large_file_url', '') or fu,
                         'width': p.get('image_width', 0),
                         'height': p.get('image_height', 0),
+                        'created_at': p.get('created_at', ''),
                         'source': 'danbooru',
                     })
                 return {'results': results, 'total': total}

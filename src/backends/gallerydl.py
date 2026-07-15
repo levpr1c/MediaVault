@@ -211,6 +211,7 @@ class GalleryDlBackend:
                     'height': data.get('image_height', 0),
                     'rating': data.get('rating', ''),
                     'score': data.get('score', 0),
+                    'created_at': str(data.get('date', '') or data.get('created_at', '')),
                     'source': 'danbooru',
                 })
             return {'results': results, 'total': len(results)}
@@ -244,6 +245,7 @@ class GalleryDlBackend:
                         'sample_url': p.get('sample_url', ''),
                         'width': p.get('width', 0),
                         'height': p.get('height', 0),
+                        'created_at': str(p.get('created_at', '')),
                         'source': 'rule34',
                     })
                 return {'results': results, 'total': len(results)}

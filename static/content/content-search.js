@@ -1103,6 +1103,21 @@ function updateNhCategories(lb, tbc) {
   }
 }
 
+function _enrichItemWithMetadata(item, r) {
+  // Extract author, avatar_url, created_at from result based on source
+  var author = r.author || '';
+  var avatar = r.avatar_url || '';
+  var date = r.created_at || '';
+
+  // For JoyReactor: author and avatar_url come directly from the search result
+  // For Danbooru: author comes from tag_artist parsing (already done in C.1 backend)
+  // For Rule34/NHentai: author comes from tag parsing (already done in C.1 backend)
+
+  if (author) item._author = author;
+  if (avatar) item._avatarUrl = avatar;
+  if (date) item._createdAt = date;
+}
+
 function showLightbox(index) {
   var tagToCat = {};
   var catNames = {};
@@ -1135,6 +1150,10 @@ function showLightbox(index) {
     }
     if (!path && _sourcesTypes[r._source] === 'gallery') {
       path = r.url || ' '
+    }
+    // B.1b: proxy raw CDN URLs for JoyReactor posts to avoid watermarks
+    if (r._source === 'joyreactor' && path && path.startsWith('http') && !path.startsWith('/api/')) {
+      path = '/api/plugins/joyreactor/proxy?url=' + encodeURIComponent(path);
     }
     var srcSite = _sourceSiteLabels[r._source] || r._source
     var srcUrl = r._sourceUrl || r.url || ''
@@ -1173,9 +1192,61 @@ function showLightbox(index) {
       item._numPages = r.pages || 1;
       item._galleryTitle = r.title || '';
     }
+    _enrichItemWithMetadata(item, r);
     return item
   })
   csLightbox.open(index, items)
+  // Render metadata after lightbox DOM is ready
+  setTimeout(function() {
+    if (items[index]) renderMetadata(csLightbox, items[index]);
+  }, 0);
+}
+
+function renderMetadata(lb, file) {
+  var panel = lb._el('Panel');
+  var header = panel && panel.querySelector('.lb-header');
+  if (!header) return;
+
+  var existing = header.querySelector('.lb-metadata');
+  if (existing) existing.remove();
+
+  var author = file._author;
+  var avatarUrl = file._avatarUrl;
+  var date = file._createdAt;
+
+  if (!author && !date) return;
+
+  var html = '<div class="lb-metadata">';
+  if (avatarUrl) {
+    html += '<img class="lb-meta-avatar" src="' + avatarUrl.replace(/"/g, '&quot;') + '" alt="" loading="lazy">';
+  }
+  if (author) {
+    html += '<div><div class="lb-meta-author">' + esc(author) + '</div>';
+    if (date) {
+      var d = new Date(date);
+      if (!isNaN(d.getTime())) {
+        html += '<div class="lb-meta-date">' + d.toLocaleDateString(undefined, {year:'numeric',month:'short',day:'numeric'}) + '</div>';
+      } else {
+        html += '<div class="lb-meta-date">' + esc(date) + '</div>';
+      }
+    }
+    html += '</div>';
+  } else if (date) {
+    var d2 = new Date(date);
+    if (!isNaN(d2.getTime())) {
+      html += '<div class="lb-meta-date">' + d2.toLocaleDateString(undefined, {year:'numeric',month:'short',day:'numeric'}) + '</div>';
+    } else {
+      html += '<div class="lb-meta-date">' + esc(date) + '</div>';
+    }
+  }
+  html += '</div>';
+
+  var title = header.querySelector('h3');
+  if (title) {
+    title.insertAdjacentHTML('afterend', html);
+  } else {
+    header.insertAdjacentHTML('beforeend', html);
+  }
 }
 
 // Fetch plugin search sources and add checkboxes dynamically

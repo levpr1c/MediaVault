@@ -2244,6 +2244,36 @@ def api_content_search():
             if uncategorized:
                 tags_by_cat['uncategorized'] = uncategorized
             r['tags_by_category'] = tags_by_cat
+            # Extract author + ensure created_at for lightbox metadata
+            if site_key == 'danbooru':
+                artists = r.get('tag_artist') or []
+                r['author'] = artists[0] if artists else ''
+                r.setdefault('created_at', '')
+            elif site_key == 'rule34':
+                tags = r.get('tags', [])
+                author = ''
+                for tag in tags:
+                    if isinstance(tag, str) and tag.startswith('author:'):
+                        author = tag[len('author:'):].strip()
+                        break
+                r['author'] = author
+                r.setdefault('created_at', '')
+            elif site_key == 'nhentai':
+                artist_tags = r.get('tag_artist') or []
+                if artist_tags:
+                    r['author'] = artist_tags[0] if isinstance(artist_tags, list) else str(artist_tags)
+                else:
+                    tags = r.get('tags', [])
+                    author = ''
+                    for tag in tags:
+                        if isinstance(tag, str) and tag.startswith('artist:'):
+                            author = tag.split(':', 1)[1].strip()
+                            break
+                    r['author'] = author
+                r.setdefault('created_at', '')
+            else:
+                r.setdefault('author', '')
+                r.setdefault('created_at', '')
     log_debug('[ContentSearch API] done: query="%s" total=%d', q, total)
     resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
     if nh_key_warning:

@@ -4,7 +4,7 @@ tagfetch web — standalone Flask app for fetching tags from boorus.
 Design matches MediaVault (index.html) dark/light theme.
 """
 
-import hashlib, io, json, logging, math, os, re, secrets, shutil, sqlite3, subprocess, sys, time, threading, urllib.parse
+import hashlib, io, json, logging, logging.handlers, math, os, re, secrets, shutil, sqlite3, subprocess, sys, time, threading, urllib.parse
 from functools import wraps
 from types import SimpleNamespace
 
@@ -19,11 +19,22 @@ from backends import fetch_tags, get_backend
 
 # ── Логирование ──
 LOG = logging.getLogger('mediavault')
-_LOG_FORMAT = logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
+_LOG_FORMAT = logging.Formatter('%(asctime)s [MV] [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
 _LOG_SH = logging.StreamHandler(sys.stdout)
 _LOG_SH.setFormatter(_LOG_FORMAT)
 LOG.addHandler(_LOG_SH)
-DEBUG_MODE = False
+
+try:
+    _LOG_FH = logging.handlers.RotatingFileHandler(
+        os.path.join(os.path.expanduser('~/.local/share/MediaVault'), 'mediavault.log'),
+        maxBytes=5*1024*1024, backupCount=3
+    )
+    _LOG_FH.setFormatter(_LOG_FORMAT)
+    LOG.addHandler(_LOG_FH)
+except Exception:
+    pass  # file logging is optional
+
+LOG_LEVEL = 'info'  # 'info' | 'warning' | 'debug'
 
 _ANSI_RESET = '\033[0m'
 _ANSI_GREEN = '\033[92m'
@@ -31,24 +42,29 @@ _ANSI_RED = '\033[91m'
 _ANSI_YELLOW = '\033[93m'
 _ANSI_CYAN = '\033[96m'
 
-# Включает подробное логирование для отладки
-def _enable_debug_logging():
-    global DEBUG_MODE
-    DEBUG_MODE = True
-    LOG.setLevel(logging.DEBUG)
-    LOG.debug('Debug logging enabled')
+# Устанавливает уровень логирования
+def _set_log_level(level):
+    global LOG_LEVEL
+    if level not in ('info', 'warning', 'debug'):
+        level = 'info'
+    LOG_LEVEL = level
+    LOG.setLevel({
+        'info': logging.INFO,
+        'warning': logging.WARNING,
+        'debug': logging.DEBUG
+    }[level])
 
-# Логирует отладочное сообщение (только в режиме DEBUG)
+# Логирует отладочное сообщение (только в режиме debug)
 def log_debug(msg, *args):
-    if DEBUG_MODE:
+    if LOG_LEVEL == 'debug':
         LOG.debug(msg, *args)
 
 def log_debug_green(msg, *args):
-    if DEBUG_MODE:
+    if LOG_LEVEL == 'debug':
         LOG.debug(_ANSI_GREEN + msg + _ANSI_RESET, *args)
 
 def log_debug_red(msg, *args):
-    if DEBUG_MODE:
+    if LOG_LEVEL == 'debug':
         LOG.debug(_ANSI_RED + msg + _ANSI_RESET, *args)
 
 # Логирует информационное сообщение
@@ -77,13 +93,21 @@ def log_warning(msg, *args):
 def log_request(method, path, query, status):
     full = path + ('?' + query if query else '')
     if status < 300:
-        log_info_green('%s %s → %d', method, full, status)
+        log_debug_green('%s %s → %d', method, full, status)
     elif status < 400:
-        log_info_cyan('%s %s → %d', method, full, status)
+        log_debug_cyan('%s %s → %d', method, full, status)
     elif status < 500:
-        log_info_yellow('%s %s → %d', method, full, status)
+        log_debug_yellow('%s %s → %d', method, full, status)
     else:
-        log_info_red('%s %s → %d', method, full, status)
+        log_debug_red('%s %s → %d', method, full, status)
+
+def log_debug_cyan(msg, *args):
+    if LOG_LEVEL == 'debug':
+        LOG.debug(_ANSI_CYAN + msg + _ANSI_RESET, *args)
+
+def log_debug_yellow(msg, *args):
+    if LOG_LEVEL == 'debug':
+        LOG.debug(_ANSI_YELLOW + msg + _ANSI_RESET, *args)
 
 # Флаг сканирования + блокировка — предотвращает конкурентные сканы
 _scan_lock = threading.Lock()
@@ -1035,7 +1059,7 @@ def load_settings():
         with open(SETTINGS_FILE) as f:
             s = json.load(f)
     except Exception:
-        s = {'media_dir': '', 'theme': 'dark', 'effects': True, 'three_bg': True, 'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '', 'fetch_backend': {}, 'browser_cache': 'default', 'gallery_dir': 'Gallery', 'comics_dir': 'Comics', 'downloads_dir': 'Downloads'}
+        s = {'media_dir': '', 'theme': 'dark', 'effects': True, 'three_bg': True, 'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '', 'fetch_backend': {}, 'browser_cache': 'default', 'gallery_dir': 'Gallery', 'comics_dir': 'Comics', 'downloads_dir': 'Downloads', 'log_level': 'info'}
     # migrate old flat keys → per-site credentials + replenish from keyring
     s = credential_store.migrate_old_keys(_credential_store, s)
     s.setdefault('fetch_backend', {})
@@ -1044,6 +1068,7 @@ def load_settings():
     s.setdefault('gallery_dir', 'Gallery')
     s.setdefault('comics_dir', 'Comics')
     s.setdefault('downloads_dir', 'Downloads')
+    s.setdefault('log_level', 'info')
     return s
 
 def save_settings(s):
@@ -1276,10 +1301,10 @@ def _regen_all_thumbnails():
         failed = 0
         _thumb_regen_progress = {'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'all'}
         _thumb_regen_cancel = False
-        log_info('_regen_all_thumbnails: regenerating %d thumbnails', total)
+        log_debug('_regen_all_thumbnails: regenerating %d thumbnails', total)
         for i, row in enumerate(files):
             if _thumb_regen_cancel:
-                log_info('_regen_all_thumbnails: cancelled at %d/%d', i, total)
+                log_debug('_regen_all_thumbnails: cancelled at %d/%d', i, total)
                 break
             full = os.path.join(media_dir, row[0]) if media_dir else row[0]
             t0 = time.time()
@@ -1303,7 +1328,7 @@ def _regen_all_thumbnails():
                 log_debug('_regen_all_thumbnails [%d/%d] SKIP (not found) (%.2fs) %s', i + 1, total, elapsed, row[0])
             _thumb_regen_progress['current'] = i + 1
             _thumb_regen_progress['skipped'] = skipped
-        log_info('_regen_all_thumbnails: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
+        log_debug('_regen_all_thumbnails: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
     except Exception as e:
         log_error('_regen_all_thumbnails error: %s', e)
     finally:
@@ -1781,7 +1806,7 @@ def api_error_handler(f):
             qs = request.query_string.decode()
             log_error('API error in %s: %s', f.__name__, e)
             log_error('  Request: %s %s?%s', request.method, path, qs)
-            if DEBUG_MODE:
+            if LOG_LEVEL == 'debug':
                 import traceback
                 log_debug('  Traceback:\n%s', traceback.format_exc())
             return jsonify({'error': str(e)}), 500
@@ -2716,7 +2741,7 @@ def api_content_search_download_manga():
         first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
 
-        log_info('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
+        log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
                  n, len(page_urls), w, h, stat.st_size / 1024, len(auto_set))
 
         existing = find_file_in_db(rel_path)
@@ -2950,7 +2975,7 @@ def _bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=Fals
             all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
         all_tags.update(api_tags)
         tags_str = ','.join(sorted(all_tags))
-        log_info('[BgTask] manga gid=%s: merged %d API tags with frontend tags -> %d total', gid, len(api_tags), len(all_tags))
+        log_debug('[BgTask] manga gid=%s: merged %d API tags with frontend tags -> %d total', gid, len(api_tags), len(all_tags))
     if not page_urls:
         for i in range(1, num_pages + 1):
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
@@ -2980,14 +3005,14 @@ def _bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=Fals
                 f.result()
                 downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
                 done = len(downloaded)
-                log_info('[BgTask] manga gid=%s: page %d/%d downloaded (%d/%d)',
+                log_debug('[BgTask] manga gid=%s: page %d/%d downloaded (%d/%d)',
                          gid, n, total_pages, done, total_pages)
             except Exception as e:
                 log_error('[BgTask] manga gid=%s: page %d FAILED: %s', gid, n, e)
                 errors += 1
 
     count = 0
-    log_info('[BgTask] manga gid=%s: saving %d pages to DB...', gid, len(downloaded))
+    log_debug('[BgTask] manga gid=%s: saving %d pages to DB...', gid, len(downloaded))
     for n in sorted(downloaded):
         target_path, filename, ext = downloaded[n]
         rel_path = os.path.relpath(target_path, media_dir)
@@ -3305,7 +3330,7 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic
                     with open(target_path, 'wb') as fout:
                         fout.write(img_data)
                     downloaded[n] = (target_path, filename, ext)
-                    log_info('[BgTask] plugin site=%s manga=%s: page %d OK', site, manga_id_str, n)
+                    log_debug('[BgTask] plugin site=%s manga=%s: page %d OK', site, manga_id_str, n)
                 else:
                     log_error('[BgTask] plugin site=%s manga=%s: page %d EMPTY', site, manga_id_str, n)
                     errors += 1
@@ -3314,7 +3339,7 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic
                 errors += 1
 
     count = 0
-    log_info('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
+    log_debug('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
 
     has_video = any(t in ('video',) for t in page_types.values())
     all_images = all(t in ('image', 'gif', '') for t in page_types.values())
@@ -3626,6 +3651,9 @@ def api_settings():
     for k in ('media_dir', 'theme', 'three_bg', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir'):
         if k in data:
             s[k] = os.path.expanduser(data[k]) if k == 'media_dir' else data[k]
+    if 'log_level' in data:
+        s['log_level'] = data['log_level']
+        _set_log_level(data['log_level'])
     save_settings(s)
     settings = load_settings()
     _api_cache = {}
@@ -4141,7 +4169,7 @@ def _quick_scan(force=False):
     """
     global _scan_in_progress, _scan_lock
     if not _scan_lock.acquire(blocking=False):
-        log_info('quick_scan: scan already in progress, skipping')
+        log_debug('quick_scan: scan already in progress, skipping')
         return (0, 0)
     _scan_in_progress = True
 
@@ -4158,7 +4186,7 @@ def _quick_scan(force=False):
     try:
         media_dir = settings.get('media_dir', '')
         if not media_dir:
-            log_info('quick_scan: no media_dir set')
+            log_debug('quick_scan: no media_dir set')
             with _scan_progress_lock:
                 _scan_progress['status'] = 'idle'
             return (0, 0)
@@ -4170,7 +4198,7 @@ def _quick_scan(force=False):
         prev_dir = s.get('startup_scan_dir', '')
 
         if not force and prev_dir == media_dir and current_count == prev_count:
-            log_info('quick_scan: file count unchanged (%d), skipping', current_count)
+            log_debug('quick_scan: file count unchanged (%d), skipping', current_count)
             with _scan_progress_lock:
                 _scan_progress['status'] = 'idle'
             return (0, 0)
@@ -4252,13 +4280,13 @@ def _quick_scan(force=False):
                 log_warning('quick_scan: media_dir "%s" appears empty/unmounted — skip stale record deletion (preserving %d DB records)', media_dir, len(stale))
                 stale = set()
             if stale:
-                log_info_yellow('quick_scan: %d stale DB records (files not on disk); trying relocate first', len(stale))
+                log_debug_yellow('quick_scan: %d stale DB records (files not on disk); trying relocate first', len(stale))
                 for path in stale:
                     basename = os.path.basename(path)
                     new_rel = name_to_rel.get(basename)
                     if new_rel:
                         db.execute('UPDATE files SET path = ? WHERE path = ?', [new_rel, path])
-                        log_info('[Relocate quick_scan] %s → %s', path, new_rel)
+                        log_debug('[Relocate quick_scan] %s → %s', path, new_rel)
                     else:
                         _remove_stale_record(db, path, 'quick_scan: file not found on disk')
                     stale_count += 1
@@ -4295,7 +4323,7 @@ def _full_scan():
     """
     global _scan_in_progress, _scan_lock
     if not _scan_lock.acquire(blocking=False):
-        log_info('full_scan: scan already in progress, skipping')
+        log_debug('full_scan: scan already in progress, skipping')
         return (0, 0, 0, 0)
     _scan_in_progress = True
     with _scan_progress_lock:
@@ -4314,7 +4342,7 @@ def _full_scan():
     try:
         media_dir = settings.get('media_dir', '')
         if not media_dir:
-            log_info('full_scan: no media_dir set')
+            log_debug('full_scan: no media_dir set')
             with _scan_progress_lock:
                 _scan_progress['status'] = 'idle'
             return (0, 0, 0, 0)
@@ -4342,7 +4370,7 @@ def _full_scan():
             _scan_progress['folders_done'] = 0
             _scan_progress['current_folder'] = 'Comparing with database...'
 
-        log_info('full_scan: found %d files on disk', total_files)
+        log_debug('full_scan: found %d files on disk', total_files)
 
         _ensure_db_schema()
         db = _db_conn()
@@ -4361,9 +4389,9 @@ def _full_scan():
                 log_warning('full_scan: media_dir "%s" appears empty/unmounted — skip deletion of %d stale records', media_dir, len(paths_to_delete))
                 paths_to_delete = set()
             if paths_to_delete:
-                log_info_yellow('full_scan: %d stale DB records (files not found on disk)',
+                log_debug_yellow('full_scan: %d stale DB records (files not found on disk)',
                                  len(paths_to_delete))
-            log_info('full_scan: %d to delete (stale), %d to update, %d to insert (total ops: %d)',
+            log_debug('full_scan: %d to delete (stale), %d to update, %d to insert (total ops: %d)',
                      len(paths_to_delete), len(paths_to_update), len(paths_to_insert), total_ops)
 
             # Move detection: match deleted files to inserted files by phash
@@ -4493,13 +4521,13 @@ def _full_scan():
 @admin_required
 @api_error_handler
 def api_rescan_full():
-    log_info('rescan_full: full rescan requested')
+    log_debug('rescan_full: full rescan requested')
     media_dir = settings.get('media_dir', '')
     if not media_dir:
-        log_info('rescan_full: no media_dir set')
+        log_debug('rescan_full: no media_dir set')
         return jsonify({'ok': False, 'error': 'no media_dir'}), 400
     if _scan_in_progress:
-        log_info('rescan_full: scan already in progress')
+        log_debug('rescan_full: scan already in progress')
         return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
     threading.Thread(target=_full_scan, daemon=True).start()
     return jsonify({'ok': True, 'async': True})
@@ -4509,14 +4537,14 @@ def api_rescan_full():
 @admin_required
 @api_error_handler
 def api_scan_folder():
-    log_info('scan_folder: manual scan requested')
+    log_debug('scan_folder: manual scan requested')
     media_dir = settings.get('media_dir', '')
     if not media_dir:
-        log_info('scan_folder: no media_dir set')
+        log_debug('scan_folder: no media_dir set')
         return jsonify({'ok': False, 'error': 'no media_dir'}), 400
-    log_info('scan_folder: media_dir=%s', media_dir)
+    log_debug('scan_folder: media_dir=%s', media_dir)
     if _scan_in_progress:
-        log_info('scan_folder: scan already in progress')
+        log_debug('scan_folder: scan already in progress')
         return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
     threading.Thread(target=_quick_scan, args=(True,), daemon=True).start()
     return jsonify({'ok': True, 'async': True})
@@ -4889,15 +4917,15 @@ def api_browse():
 def api_media():
     filepath = request.args.get('path', '')
     if not filepath:
-        log_info_yellow('api_media: missing path')
+        log_debug_yellow('api_media: missing path')
         abort(404)
     safe = _safe_media_path(filepath, allow_restricted=True)
     if not safe or not os.path.exists(safe):
         safe = _relocate_or_clean(filepath)
         if not safe:
-            log_info_yellow('api_media: not found path=%s', filepath)
+            log_debug_yellow('api_media: not found path=%s', filepath)
             abort(404)
-        log_info_green('api_media: relocated path=%s → %s', filepath, safe)
+        log_debug_green('api_media: relocated path=%s → %s', filepath, safe)
     ext = os.path.splitext(safe)[1].lower()
     resp = send_file(safe, conditional=True)
     resp.headers['Cache-Control'] = _cache_control_header()
@@ -4916,13 +4944,13 @@ def api_media():
 def api_thumbnail():
     filepath = request.args.get('path', '')
     if not filepath:
-        log_info_yellow('api_thumbnail: missing path')
+        log_debug_yellow('api_thumbnail: missing path')
         abort(404)
     safe = _safe_media_path(filepath, allow_restricted=True)
     if not safe or not os.path.exists(safe):
         safe = _relocate_or_clean(filepath)
         if not safe:
-            log_info_yellow('api_thumbnail: not found path=%s', filepath)
+            log_debug_yellow('api_thumbnail: not found path=%s', filepath)
             abort(404)
     data = _get_thumbnail(safe)
     if data:
@@ -5608,7 +5636,7 @@ def api_auto_scan():
     paths = data.get('paths', [])
     total_all = len(paths)
     if not paths:
-        log_info('auto_scan: no paths provided, walking media_dir')
+        log_debug('auto_scan: no paths provided, walking media_dir')
         all_files = []
         for root, dirs, files in os.walk(media_dir):
             dirs[:] = [d for d in dirs if not d.startswith('.')]
@@ -5619,10 +5647,10 @@ def api_auto_scan():
         total_all = len(all_files)
         if scan_type == 'comics':
             paths = [p for p in all_files if p.startswith('Comics/') or p.startswith('Downloads/nHentai/')]
-            log_info('auto_scan[comics]: found %d files out of %d total', len(paths), total_all)
+            log_debug('auto_scan[comics]: found %d files out of %d total', len(paths), total_all)
         else:
             paths = [p for p in all_files if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')]
-            log_info('auto_scan[gallery]: found %d files (total %d with Comics/nHentai)', len(paths), total_all)
+            log_debug('auto_scan[gallery]: found %d files (total %d with Comics/nHentai)', len(paths), total_all)
     _ensure_db_schema()
     _ensure_auto_scan_table()
     _ensure_scan_results_table()
@@ -5911,7 +5939,7 @@ def _comics_auto_tagfetch_bg(media_dir):
                     _scan_progress['current_folder'] = rel_path
 
             saved += 1
-            log_info('comics_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
+            log_debug('comics_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
 
         except Exception as e:
             log_error('comics_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
@@ -6002,7 +6030,7 @@ def _comics_auto_create_bg(media_dir):
             finally:
                 db.close()
             if existing:
-                log_info('comics_auto_create[%d/%d] SKIP %s — already in DB', idx, len(folders), folder_rel)
+                log_debug('comics_auto_create[%d/%d] SKIP %s — already in DB', idx, len(folders), folder_rel)
                 skipped += 1
                 continue
 
@@ -6032,7 +6060,7 @@ def _comics_auto_create_bg(media_dir):
                     meta_source_id = meta.get('source_id') or ''
                     meta_tags_list = meta.get('tags') or []
                     meta_tbc = meta.get('tags_by_category') or {}
-                    log_info('comics_auto_create[%d/%d] metadata.json found in %s: title=%s',
+                    log_debug('comics_auto_create[%d/%d] metadata.json found in %s: title=%s',
                              idx, len(folders), folder_rel, meta_title)
                 except Exception as e:
                     log_error('comics_auto_create[%d/%d] metadata.json parse error %s: %s',
@@ -6077,7 +6105,7 @@ def _comics_auto_create_bg(media_dir):
                                    [tag, cat_name, 'auto', int(time.time())])
                 db.commit()
                 created += 1
-                log_info('comics_auto_create[%d/%d] CREATED comic=%d title=%s pages=%d tags=%d meta_json=%d',
+                log_debug('comics_auto_create[%d/%d] CREATED comic=%d title=%s pages=%d tags=%d meta_json=%d',
                          idx, len(folders), comic_id, meta_title, len(rel_paths), len(tags_set), 1 if os.path.exists(meta_path) else 0)
             except Exception as e:
                 log_error('comics_auto_create[%d/%d] DB ERROR %s: %s', idx, len(folders), folder_rel, e)
@@ -6135,7 +6163,7 @@ def _comics_enrich_metadata_bg(media_dir):
             finally:
                 db2.close()
             if not page:
-                log_info('comics_enrich_metadata[%d/%d] SKIP id=%d — no pages', idx, total, comic_id)
+                log_debug('comics_enrich_metadata[%d/%d] SKIP id=%d — no pages', idx, total, comic_id)
                 continue
 
             folder = os.path.dirname(os.path.join(media_dir, page[0]))
@@ -6155,7 +6183,7 @@ def _comics_enrich_metadata_bg(media_dir):
                 if gid_candidate:
                     source_id = gid_candidate
                     source = 'nhentai'
-                    log_info('comics_enrich_metadata[%d/%d] extracted gid=%s from folder name %s',
+                    log_debug('comics_enrich_metadata[%d/%d] extracted gid=%s from folder name %s',
                              idx, total, source_id, folder_basename)
 
             nhentai_tags = []
@@ -6362,7 +6390,7 @@ def _comics_enrich_metadata_bg(media_dir):
                 except Exception as e:
                     log_error('comics_enrich_metadata[%d/%d] plugin tag_category_members error for source=%s: %s', idx, total, source, e)
 
-            log_info('comics_enrich_metadata[%d/%d] OK id=%d title=%s tags=%d nhentai=%d meta=%s',
+            log_debug('comics_enrich_metadata[%d/%d] OK id=%d title=%s tags=%d nhentai=%d meta=%s',
                      idx, total, comic_id, title, len(all_tags), len(nhentai_tags),
                      'updated' if existing_meta else 'created')
             processed += 1
@@ -6543,7 +6571,7 @@ def _gallery_auto_tagfetch_bg(media_dir):
                     _scan_progress['current_folder'] = rel_path
 
             saved += 1
-            log_info('gallery_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
+            log_debug('gallery_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
         except Exception as e:
             log_error('gallery_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
             errors += 1
@@ -6677,7 +6705,7 @@ def _regen_missing_thumbnails():
         generated = 0
         skipped = 0
         _thumb_regen_progress = {'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'missing'}
-        log_info('_regen_missing_thumbnails: checking %d files', total)
+        log_debug('_regen_missing_thumbnails: checking %d files', total)
         for i, row in enumerate(files):
             full = os.path.join(media_dir, row[0]) if media_dir else row[0]
             if os.path.exists(full):
@@ -6690,7 +6718,7 @@ def _regen_missing_thumbnails():
                 skipped += 1
             _thumb_regen_progress['current'] = i + 1
             _thumb_regen_progress['skipped'] = skipped
-        log_info('_regen_missing_thumbnails: %d generated, %d skipped / %d total', generated, skipped, total)
+        log_debug('_regen_missing_thumbnails: %d generated, %d skipped / %d total', generated, skipped, total)
     except Exception as e:
         log_error('_regen_missing_thumbnails error: %s', e)
     finally:
@@ -6735,13 +6763,13 @@ def api_regen_thumbnails_stream():
             _thumb_regen_progress = {'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'all'}
             _thumb_regen_cancel = False
 
-            log_info('regen_thumbnails/stream: regenerating %d thumbnails', total)
+            log_debug('regen_thumbnails/stream: regenerating %d thumbnails', total)
             yield f'data: {json.dumps({"type": "start", "total": total})}\n\n'
 
             for i, row in enumerate(files):
                 if _thumb_regen_cancel:
                     yield f'data: {json.dumps({"type": "cancelled", "current": i, "total": total, "generated": generated, "skipped": skipped, "failed": failed})}\n\n'
-                    log_info('regen_thumbnails/stream: cancelled at %d/%d', i, total)
+                    log_debug('regen_thumbnails/stream: cancelled at %d/%d', i, total)
                     return
 
                 full = os.path.join(media_dir, row[0]) if media_dir else row[0]
@@ -6776,7 +6804,7 @@ def api_regen_thumbnails_stream():
                 yield f'data: {json.dumps({"type": "progress", "current": i + 1, "total": total, "status": status, "path": row[0], "generated": generated, "skipped": skipped, "failed": failed})}\n\n'
 
             yield f'data: {json.dumps({"type": "done", "total": total, "generated": generated, "skipped": skipped, "failed": failed})}\n\n'
-            log_info('regen_thumbnails/stream: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
+            log_debug('regen_thumbnails/stream: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
         except GeneratorExit:
             pass
         except Exception as e:
@@ -7026,7 +7054,7 @@ def api_deduplicate():
                         merged = ','.join(sorted(set(merged.split(',') + dup_tags.split(','))))
                     else:
                         merged = dup_tags
-                log_info('dedup: merging %s -> %s', path, prev_path)
+                log_debug('dedup: merging %s -> %s', path, prev_path)
                 db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, prev_path])
                 remove.append(path)
             else:
@@ -7136,9 +7164,9 @@ def api_find_duplicates():
                 else:
                     stale_found += 1
         if relocated:
-            log_info_yellow('find-duplicates: relocated %d files by basename', relocated)
+            log_debug_yellow('find-duplicates: relocated %d files by basename', relocated)
         if stale_found:
-            log_info_yellow('find-duplicates: removed %d stale DB records (not found anywhere)', stale_found)
+            log_debug_yellow('find-duplicates: removed %d stale DB records (not found anywhere)', stale_found)
         rows = valid_rows
 
         # Auto-compute phash for files missing it (images only)
@@ -7257,7 +7285,7 @@ def _find_sample_originals_task(task_id):
                 _remove_stale_record(db, path, 'find-originals: sample file not on disk')
                 stale_count += 1
         if stale_count:
-            log_info_yellow('find-originals: removed %d stale sample_ records', stale_count)
+            log_debug_yellow('find-originals: removed %d stale sample_ records', stale_count)
             db.commit()
         rows = valid_rows
 
@@ -7773,11 +7801,12 @@ def main():
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=5050)
-    parser.add_argument('--debug', action='store_true')
+    parser.add_argument('--debug', nargs='?', const='debug', default='info',
+                        choices=['info', 'warning', 'debug'],
+                        help='Log level: info|warning|debug (default: info, --debug without value = debug)')
     parser.add_argument('--bind', default='127.0.0.1', help='Interface to bind (default: 127.0.0.1)')
     args, _ = parser.parse_known_args()
-    if args.debug:
-        _enable_debug_logging()
+    _set_log_level(args.debug)
 
     # Сохраняем secret_key между перезапусками
     global app
@@ -7791,14 +7820,15 @@ def main():
     _ensure_db_schema()
     _ensure_admin_user()
 
-    if args.debug:
+    if args.debug == 'debug':
         from werkzeug.debug import get_pin_and_cookie_name
         pin, _ = get_pin_and_cookie_name(app)
         if pin:
             LOG.info(' * Debugger PIN: %s', pin)
-        log_info('MediaVault starting on port %d (debug=%s)', args.port, args.debug)
-    else:
-        log_info('MediaVault starting on port %d (debug=%s)', args.port, args.debug)
+    saved_level = s.get('log_level', 'info')
+    if args.debug == 'info' and saved_level != 'info':
+        _set_log_level(saved_level)
+    log_info('MediaVault starting on port %d (log_level=%s)', args.port, LOG_LEVEL)
 
     # Инициализация хранилища API-ключей (GNOME Keyring / VaultStore / plain)
     init_credential_store()
@@ -7863,16 +7893,16 @@ def main():
             pass
 
     # Фоновое сканирование + открытие браузера (пропускаем reloader parent)
-    if not args.debug or os.environ.get('WERKZEUG_RUN_MAIN'):
+    if args.debug != 'debug' or os.environ.get('WERKZEUG_RUN_MAIN'):
         threading.Thread(target=_quick_scan, daemon=True).start()
         # browser auto-open disabled
 
-    use_reloader = args.debug and not getattr(sys, 'frozen', False)
-    if getattr(sys, 'frozen', False) and args.debug:
+    use_reloader = args.debug == 'debug' and not getattr(sys, 'frozen', False)
+    if getattr(sys, 'frozen', False) and args.debug == 'debug':
         app.run(host=args.bind, port=args.port, debug=True, use_reloader=False,
                 use_debugger=False, use_evalex=False, threaded=True)
     else:
-        app.run(host=args.bind, port=args.port, debug=args.debug, use_reloader=use_reloader, threaded=True)
+        app.run(host=args.bind, port=args.port, debug=(args.debug == 'debug'), use_reloader=use_reloader, threaded=True)
 
 if __name__ == '__main__':
     main()

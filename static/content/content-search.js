@@ -395,40 +395,22 @@ if (nextBtnBottom) {
   })
 }
 
-// JoyReactor multi-file preview: classify layout from file_previews
+// JoyReactor multi-file preview: classify layout by file count
 function computePreviewLayout(fps) {
-  var verticals = [], horizontals = [], squares = []
-  fps.forEach(function(fp) {
-    var w = fp.width || 1
-    var h = fp.height || 1
-    if (h > w * 1.1) verticals.push(fp)
-    else if (w > h * 1.1) horizontals.push(fp)
-    else squares.push(fp)
-  })
-  var total = fps.length
-  if (total === 1) return 'single'
-  if (total === 2 && verticals.length === 2) return '2v'
-  if (total === 2 && horizontals.length === 2) return '2h'
-  if (total === 2) return '2mix'
-  if (total === 3 && verticals.length === 3) return '3v'
-  if (total === 3 && verticals.length === 2 && horizontals.length === 1) return '2v1h'
-  if (total === 3 && verticals.length === 1 && horizontals.length === 2) return '1v2h'
-  if (total === 3 && horizontals.length === 3) return '3h'
-  return 'grid'
+  var total = fps.length;
+  if (total === 1) return 'single';
+  if (total === 2) return 'c2';
+  if (total === 3) return 'c3';
+  return 'grid';
 }
 
-// JoyReactor multi-file preview: build the preview grid HTML
+// JoyReactor multi-file preview: aspect ratio by file count
 function getLayoutRatio(layout) {
   var map = {
-    single: 16/10,
-    '2v':   16/10,
-    '2h':    16/10,
-    '2mix':  4/3,
-    '3v':   16/9,
-    '2v1h':  4/3,
-    '1v2h':  3/4,
-    '3h':    16/9,
-    grid:     1
+    single: 16/10,  // 1 image
+    c2:     16/10,  // 2 files side by side
+    c3:     16/9,   // 3 files in a row
+    grid:      1    // 4+ files in 2x2 grid
   };
   return map[layout] || 4/3;
 }
@@ -439,15 +421,12 @@ function buildPreviewGrid(layout, fps) {
     return src ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="jr-preview" onerror="this.style.display=\'none\'">' : ''
   }
   var ratio = getLayoutRatio(layout); var html = '<div class="jr-preview-grid" data-layout="' + layout + '" style="aspect-ratio:' + ratio + '">'
-  var showCount = layout === 'grid' ? 3 : fps.length
-  var moreCount = layout === 'grid' ? fps.length - 3 : 0
+  var showCount = Math.min(fps.length, 3);
+  var moreCount = fps.length > 3 ? fps.length - 3 : 0;
   for (var i = 0; i < showCount; i++) {
     var fi = fps[i]
     var src = fi.preview_url || fi.url || ''
     var cls = 'jr-preview'
-    if (fi.width && fi.height) {
-      cls += fi.height > fi.width * 1.1 ? ' vertical' : (fi.width > fi.height * 1.1 ? ' horizontal' : ' square')
-    }
     html += src
       ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="' + cls + '" onerror="this.style.display=\'none\'">'
       : '<div class="jr-preview-placeholder"></div>'
@@ -954,147 +933,27 @@ function buildMangaViewer(file, media, lb) {
 
 // Single-page gallery viewer for JoyReactor multi-file posts (1 image/video per page)
 function buildGalleryViewer(file, media, lb) {
-  var totalFiles = file._pageUrls.length;
-  var viewportW = window.innerWidth - 60;
-  var viewportH = window.innerHeight * 0.92;
-  var maxPageH = viewportH;
-  var hasDims = file._pageWidths && file._pageHeights && file._pageWidths.length === totalFiles;
-
-  var pages = [[]];
-  var currentH = 0;
-  for (var i = 0; i < totalFiles; i++) {
-    var w = hasDims ? (file._pageWidths[i] || 1) : 1;
-    var h = hasDims ? (file._pageHeights[i] || 1) : 1;
-    var ratio = h / w;
-    var estH = ratio > 1.2 ? maxPageH * 0.8 : maxPageH * 0.45;
-    if (currentH + estH > maxPageH && pages[pages.length - 1].length > 0) {
-      pages.push([]);
-      currentH = 0;
-    }
-    pages[pages.length - 1].push(i);
-    currentH += estH;
-  }
-  var totalPages = pages.length;
-  var currentPage = 0;
-
-  media.innerHTML =
-    '<div class="lb-manga-viewer" id="' + lb._id('GalleryViewer') + '">' +
-      '<div class="manga-track" id="' + lb._id('GalleryTrack') + '"></div>' +
-      '<button class="manga-nav manga-prev" id="' + lb._id('GalleryPrev') + '"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M15 18l-6-6 6-6"/></svg></button>' +
-      '<button class="manga-nav manga-next" id="' + lb._id('GalleryNext') + '"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M9 18l6-6-6-6"/></svg></button>' +
-      '<span class="manga-counter" id="' + lb._id('GalleryCounter') + '">1 / ' + totalPages + '</span>' +
-    '</div>';
-
-  var viewerEl = document.getElementById(lb._id('GalleryViewer'));
-  var track = document.getElementById(lb._id('GalleryTrack'));
-  var prevBtn = document.getElementById(lb._id('GalleryPrev'));
-  var nextBtn = document.getElementById(lb._id('GalleryNext'));
-  var counterEl = document.getElementById(lb._id('GalleryCounter'));
-
-  viewerEl.style.cssText = 'width:100%;height:100%;position:relative;display:flex;overflow:hidden';
-  track.style.cssText = 'display:flex;height:100%;gap:3px;transition:transform .25s cubic-bezier(.4,0,.2,1)';
-  prevBtn.style.cssText = 'position:absolute;top:50%;left:8px;transform:translateY(-50%);z-index:10;background:rgba(0,0,0,.5);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s';
-  nextBtn.style.cssText = 'position:absolute;top:50%;right:8px;transform:translateY(-50%);z-index:10;background:rgba(0,0,0,.5);border:none;color:#fff;width:40px;height:40px;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s';
-  counterEl.style.cssText = 'position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:10;background:rgba(0,0,0,.7);color:#fff;padding:4px 14px;border-radius:12px;font-size:13px;font-weight:600;pointer-events:none';
-
-  lb._sizeLb(Math.min(viewportW, 900), Math.min(viewportH, 800));
-  media.style.overflow = 'hidden';
-
-  function createMediaElement(url, type, poster) {
+  media.innerHTML = '';
+  media.style.cssText = 'display:flex;flex-direction:row;flex-wrap:wrap;align-items:flex-start;justify-content:center;gap:6px;overflow-y:auto;padding:8px;width:100%;height:100%';
+  for (var i = 0; i < file._pageUrls.length; i++) {
+    var url = file._pageUrls[i];
+    var type = file._pageTypes && file._pageTypes[i];
+    var poster = file._pagePosters && file._pagePosters[i];
+    var el;
     if (type === 'video') {
-      var vid = document.createElement('video');
-      vid.src = url;
-      vid.poster = poster || '';
-      vid.controls = true;
-      vid.preload = 'none';
-      vid.style.cssText = 'min-width:0;max-width:100%;height:auto;max-height:100%;object-fit:contain;border-radius:2px';
-      vid.onerror = function() {
-        vid.controls = false;
-        vid.style.display = 'none';
-        var fb = document.createElement('div');
-        fb.textContent = '\u26A0 Failed to load video';
-        fb.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-secondary,#888);font-size:14px';
-        vid.parentNode && vid.parentNode.appendChild(fb);
-      };
-      return vid;
+      el = document.createElement('video');
+      el.src = url;
+      el.poster = poster || '';
+      el.controls = true;
+      el.preload = 'none';
+    } else {
+      el = document.createElement('img');
+      el.src = url;
+      el.loading = 'lazy';
     }
-    var img = document.createElement('img');
-    img.src = url;
-    img.style.cssText = 'min-width:0;max-width:100%;height:auto;max-height:100%;object-fit:contain;border-radius:2px';
-    img.loading = 'lazy';
-    img.onerror = function() {
-      img.style.display = 'none';
-      var fb = document.createElement('div');
-      fb.textContent = '\u26A0 Failed to load image';
-      fb.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-secondary,#888);font-size:14px';
-      img.parentNode && img.parentNode.appendChild(fb);
-    };
-    return img;
+    el.style.cssText = 'max-width:100%;max-height:85vh;width:auto;height:auto;object-fit:contain;border-radius:4px;flex:0 1 auto';
+    media.appendChild(el);
   }
-
-  function loadPages() {
-    for (var p = 0; p < pages.length; p++) {
-      var pageDiv = document.createElement('div');
-      pageDiv.className = 'manga-spread';
-      var colCount = pages[p].length;
-      pageDiv.style.cssText = 'flex:0 0 100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;overflow:hidden;padding:4px 8px';
-      var itemsDiv = document.createElement('div');
-      itemsDiv.style.cssText = 'display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px;max-height:100%;width:100%';
-      for (var j = 0; j < pages[p].length; j++) {
-        var idx = pages[p][j];
-        var el = createMediaElement(
-          file._pageUrls[idx],
-          file._pageTypes && file._pageTypes[idx],
-          file._pagePosters && file._pagePosters[idx]
-        );
-        if (colCount > 1) {
-          el.style.maxWidth = Math.floor(100 / colCount) + '%';
-          el.style.maxHeight = '100%';
-        } else {
-          el.style.maxWidth = '100%';
-          el.style.maxHeight = '100%';
-        }
-        itemsDiv.appendChild(el);
-      }
-      pageDiv.appendChild(itemsDiv);
-      track.appendChild(pageDiv);
-    }
-  }
-
-  function goToPage(idx) {
-    if (idx < 0) idx = 0;
-    if (idx >= totalPages) idx = totalPages - 1;
-    if (idx === currentPage) return;
-    currentPage = idx;
-    track.style.transform = 'translateX(-' + (idx * 100) + '%)';
-    updateCounter();
-  }
-
-  function updateCounter() {
-    var label = (currentPage + 1) + ' / ' + totalPages;
-    counterEl.textContent = label;
-    var posEl = lb._el('Position');
-    if (posEl) posEl.textContent = label;
-  }
-
-  loadPages();
-  updateCounter();
-
-  prevBtn.addEventListener('click', function() { goToPage(currentPage - 1); });
-  nextBtn.addEventListener('click', function() { goToPage(currentPage + 1); });
-  prevBtn.addEventListener('mouseenter', function() { this.style.background = 'rgba(0,0,0,.8)'; });
-  prevBtn.addEventListener('mouseleave', function() { this.style.background = 'rgba(0,0,0,.5)'; });
-  nextBtn.addEventListener('mouseenter', function() { this.style.background = 'rgba(0,0,0,.8)'; });
-  nextBtn.addEventListener('mouseleave', function() { this.style.background = 'rgba(0,0,0,.5)'; });
-
-  var kbHandler = function(e) {
-    var v = document.getElementById(lb._id('GalleryViewer'));
-    if (!v) return;
-    if (e.key === 'PageUp') { e.preventDefault(); goToPage(currentPage - 1); }
-    if (e.key === 'PageDown') { e.preventDefault(); goToPage(currentPage + 1); }
-  };
-  document.addEventListener('keydown', kbHandler);
-  viewerEl._kbCleanup = function() { document.removeEventListener('keydown', kbHandler); };
 }
 
 function updateNhCategories(lb, tbc) {
@@ -1222,50 +1081,53 @@ function showLightbox(index) {
 }
 
 function renderMetadata(lb, file) {
-  var panel = lb._el('Panel');
-  var header = panel && panel.querySelector('.lb-header');
-  if (!header) return;
+  // Defer to survive _renderPanel() which replaces panel.innerHTML after _renderMedia
+  setTimeout(function() {
+    var panel = lb._el('Panel');
+    var header = panel && panel.querySelector('.lb-header');
+    if (!header) return;
 
-  var existing = header.querySelector('.lb-metadata');
-  if (existing) existing.remove();
+    var existing = header.querySelector('.lb-metadata');
+    if (existing) existing.remove();
 
-  var author = file._author;
-  var avatarUrl = file._avatarUrl;
-  var date = file._createdAt;
+    var author = file._author;
+    var avatarUrl = file._avatarUrl;
+    var date = file._createdAt;
 
-  if (!author && !date) return;
+    if (!author && !date) return;
 
-  var html = '<div class="lb-metadata">';
-  if (avatarUrl) {
-    html += '<img class="lb-meta-avatar" src="' + avatarUrl.replace(/"/g, '&quot;') + '" alt="" loading="lazy">';
-  }
-  if (author) {
-    html += '<div><div class="lb-meta-author">' + esc(author) + '</div>';
-    if (date) {
-      var d = new Date(date);
-      if (!isNaN(d.getTime())) {
-        html += '<div class="lb-meta-date">' + d.toLocaleDateString(undefined, {year:'numeric',month:'short',day:'numeric'}) + '</div>';
+    var html = '<div class="lb-metadata">';
+    if (avatarUrl) {
+      html += '<img class="lb-meta-avatar" src="' + avatarUrl.replace(/"/g, '&quot;') + '" alt="" loading="lazy">';
+    }
+    if (author) {
+      html += '<div><div class="lb-meta-author">' + esc(author) + '</div>';
+      if (date) {
+        var d = new Date(date);
+        if (!isNaN(d.getTime())) {
+          html += '<div class="lb-meta-date">' + d.toLocaleDateString(undefined, {year:'numeric',month:'short',day:'numeric'}) + '</div>';
+        } else {
+          html += '<div class="lb-meta-date">' + esc(date) + '</div>';
+        }
+      }
+      html += '</div>';
+    } else if (date) {
+      var d2 = new Date(date);
+      if (!isNaN(d2.getTime())) {
+        html += '<div class="lb-meta-date">' + d2.toLocaleDateString(undefined, {year:'numeric',month:'short',day:'numeric'}) + '</div>';
       } else {
         html += '<div class="lb-meta-date">' + esc(date) + '</div>';
       }
     }
     html += '</div>';
-  } else if (date) {
-    var d2 = new Date(date);
-    if (!isNaN(d2.getTime())) {
-      html += '<div class="lb-meta-date">' + d2.toLocaleDateString(undefined, {year:'numeric',month:'short',day:'numeric'}) + '</div>';
-    } else {
-      html += '<div class="lb-meta-date">' + esc(date) + '</div>';
-    }
-  }
-  html += '</div>';
 
-  var title = header.querySelector('h3');
-  if (title) {
-    title.insertAdjacentHTML('afterend', html);
-  } else {
-    header.insertAdjacentHTML('beforeend', html);
-  }
+    var title = header.querySelector('h3');
+    if (title) {
+      title.insertAdjacentHTML('afterend', html);
+    } else {
+      header.insertAdjacentHTML('beforeend', html);
+    }
+  }, 0);
 }
 
 // Fetch plugin search sources and add checkboxes dynamically

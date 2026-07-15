@@ -422,12 +422,12 @@ function getLayoutRatio(layout) {
   var map = {
     single: 16/10,
     '2v':   16/10,
-    '2h':    4/5,
+    '2h':    16/10,
     '2mix':  4/3,
     '3v':   16/9,
     '2v1h':  4/3,
     '1v2h':  3/4,
-    '3h':    3/5,
+    '3h':    16/9,
     grid:     1
   };
   return map[layout] || 4/3;

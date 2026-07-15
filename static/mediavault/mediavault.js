@@ -74,7 +74,8 @@ var MediaVault = (function() {
       MediaVaultGallery.setSearchQuery(tag);
       MediaVaultGallery.applyFilter();
     }
-    document.getElementById('categorizedTagsList').addEventListener('click', onSidebarTagClick);
+    var catTagsEl = document.getElementById('categorizedTagsList');
+    if (catTagsEl) catTagsEl.addEventListener('click', onSidebarTagClick);
     var catTagsMobile = document.getElementById('categorizedTagsMobile');
     if (catTagsMobile) catTagsMobile.addEventListener('click', onSidebarTagClick);
     var popTagsEl = document.getElementById('contextualPopularTags');

@@ -37,12 +37,12 @@ body{padding-top:44px}
 #scrollView .page-wrap{display:none}
 #scrollView.single-mode .page-wrap{flex:1;align-self:stretch}
 #scrollView.single-mode .page-wrap.active{display:flex;align-items:center;justify-content:center;height:100%}
-#scrollView.single-mode .page-wrap.active img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+#scrollView.single-mode .page-wrap.active img,#scrollView.single-mode .page-wrap.active video{max-width:100%;max-height:100%;object-fit:contain;display:block}
 #scrollView.spread-mode .page-wrap{flex:1;align-self:stretch}
 #scrollView.spread-mode .page-wrap.active{display:flex;align-items:center;justify-content:center;height:100%}
-#scrollView.spread-mode .page-wrap.active img{max-width:100%;max-height:100%;object-fit:contain;display:block;padding:0 1px}
+#scrollView.spread-mode .page-wrap.active img,#scrollView.spread-mode .page-wrap.active video{max-width:100%;max-height:100%;object-fit:contain;display:block;padding:0 1px}
 #scrollView.scroll-mode .page-wrap{display:flex;align-items:center;justify-content:center;width:100%;padding:4px 0}
-#scrollView.scroll-mode .page-wrap img{max-width:100%;display:block}
+#scrollView.scroll-mode .page-wrap img,#scrollView.scroll-mode .page-wrap video{max-width:100%;display:block}
 #pageCounter{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:60;background:rgba(30,30,30,.85);border-radius:12px;font-size:13px;border:1px solid var(--border);display:flex;align-items:center;gap:4px;padding:2px 8px;transition:opacity .3s;user-select:none;backdrop-filter:blur(4px)}
 [data-theme="light"] #pageCounter{background:rgba(255,255,255,.85)}
 #pageCounter.hidden{opacity:0;pointer-events:none}
@@ -339,11 +339,23 @@ function onScroll() {
   });
 }
 
+function isVideoPage(path) {
+  try {
+    var decoded = decodeURIComponent(path).toLowerCase();
+    return /\.(webm|mp4|mov|avi|mkv)$/.test(decoded);
+  } catch(e) { return false; }
+}
+
 function buildPages() {
   var container = document.getElementById('scrollView');
   var html = '';
   for (var i = 0; i < _pages.length; i++) {
-    html += '<div class="page-wrap" id="page-' + i + '"><img src="/api/media?path=' + _pages[i].path + '" alt="Page ' + (i + 1) + '"></div>';
+    var url = '/api/media?path=' + _pages[i].path;
+    if (isVideoPage(_pages[i].path)) {
+      html += '<div class="page-wrap" id="page-' + i + '"><video src="' + url + '" controls playsinline preload="metadata"></video></div>';
+    } else {
+      html += '<div class="page-wrap" id="page-' + i + '"><img src="' + url + '" alt="Page ' + (i + 1) + '"></div>';
+    }
   }
   container.innerHTML = html;
 }

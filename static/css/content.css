@@ -786,3 +786,74 @@ body { overflow: hidden; }
 #comicsAddModal .comic-modal-footer .btn-primary:hover { background: var(--accent-hover); }
 #comicsAddModal .comic-modal-footer .btn-primary:disabled { opacity: .5; cursor: default; }
 
+/* ─── JOYREACTOR DOWNLOAD MODAL ─── */
+.dl-modal-overlay {
+  display: none; position: fixed; inset: 0; z-index: 99999;
+  align-items: center; justify-content: center;
+}
+.dl-modal-overlay.open { display: flex; flex-direction: row; padding: 20px; }
+.dl-modal-overlay > .overlay-bg {
+  position: absolute; inset: 0; background: rgba(0,0,0,.5);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.dl-modal {
+  position: relative; z-index: 1; width: min(460px, calc(100vw - 40px));
+  background: var(--surface); border-radius: 16px;
+  box-shadow: 0 8px 40px var(--shadow); overflow: hidden;
+}
+.dl-modal-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 20px; border-bottom: 1px solid var(--border);
+}
+.dl-modal-header h2 { font-size: 17px; font-weight: 700; margin: 0; }
+.dl-modal-close {
+  display: flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; background: none; border: none;
+  color: var(--text2); cursor: pointer; border-radius: 10px;
+  transition: all .15s; font-size: 20px; line-height: 1;
+}
+.dl-modal-close:hover { background: rgba(220,50,50,.12); color: #ff4444; }
+.dl-modal-body { padding: 20px; }
+.dl-modal-desc { font-size: 14px; color: var(--text2); margin: 0 0 16px; }
+.dl-modal-actions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 0; }
+.dl-modal-actions button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 16px;
+  border: 2px solid var(--border); border-radius: 12px; background: var(--bg);
+  color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
+  transition: all .15s; font-family: var(--font-btn);
+}
+.dl-modal-actions button:hover { border-color: var(--accent); background: var(--accent-glow); }
+.dl-modal-actions button.active { border-color: var(--accent); background: var(--accent-glow); }
+.dl-modal-pack-options { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.dl-modal-pack-options label {
+  display: block; font-size: 11px; font-weight: 700; color: var(--text2);
+  margin-bottom: 6px; text-transform: uppercase; letter-spacing: .6px;
+}
+.dl-modal-pack-options input[type="text"] {
+  width: 100%; padding: 10px 14px; border: 2px solid var(--border);
+  border-radius: 10px; background: var(--bg); color: var(--text);
+  font-size: 14px; font-weight: 500; transition: border-color .15s;
+}
+.dl-modal-pack-options input[type="text"]:focus { outline: none; border-color: var(--accent); }
+.dl-modal-footer {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 14px 20px; border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.dl-modal-footer .btn {
+  padding: 10px 18px; border-radius: 10px; border: none;
+  background: var(--accent); color: var(--on-accent, #fff);
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  font-family: var(--font-btn); transition: all .15s;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.dl-modal-footer .btn:hover { filter: brightness(1.12); }
+.dl-modal-footer .btn.active { box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px rgba(0,0,0,.15); }
+.dl-modal-cancel {
+  padding: 8px 18px; border-radius: 10px; border: none;
+  background: var(--surface2); color: var(--text2); font-size: 13px;
+  font-weight: 600; cursor: pointer; font-family: var(--font-btn);
+  transition: all .15s;
+}
+.dl-modal-cancel:hover { background: var(--border); color: var(--text); }
+

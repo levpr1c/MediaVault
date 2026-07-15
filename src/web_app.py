@@ -3119,6 +3119,8 @@ def api_content_search_download_plugin_async():
     manga_url = (data.get('url') or '').strip()
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
+    request_comic = data.get('request_comic', True)
+    comic_title = (data.get('comic_title') or '').strip()
     if not site or not manga_url:
         return jsonify({'error': 'site and url required'}), 400
 
@@ -3126,15 +3128,17 @@ def api_content_search_download_plugin_async():
     if not instance or not hasattr(instance, 'scraper') or not instance.scraper:
         return jsonify({'error': f'plugin for site "{site}" not available'}), 503
 
-    task_id = _start_background_task(site, _bg_download_plugin, site, manga_url, title, tags_str, instance.scraper)
+    task_id = _start_background_task(site, _bg_download_plugin, site, manga_url, title, tags_str, instance.scraper, request_comic, comic_title)
     return jsonify({'task_id': task_id})
 
 
-def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
+def _bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=False, comic_title=''):
     """Background task: download all pages of a plugin manga (e.g. hentailive).
 
     Follows the same pattern as _bg_download_manga().
     site — plugin search_site name (e.g. 'hentailive'), used for folder/source resolution.
+    request_comic — if True and all downloaded files are images, create a comics entry.
+    comic_title — optional custom title for the comics entry.
     """
     s = load_settings()
     media_dir = s.get('media_dir', '')
@@ -3165,19 +3169,7 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
         manga_id = manga_id.rsplit('.', 1)[0]
     manga_id_str = str(manga_id)
 
-    # Create target directory: <media_dir>/<downloads_dir>/<download_folder>/<safe_title>_<id>/
-    safe_title = ''
-    if title:
-        safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80]
-    folder_name = f"{safe_title}_{manga_id_str}" if safe_title else manga_id_str
-    target_dir = os.path.join(media_dir, dl_dir, download_folder, folder_name)
-    os.makedirs(target_dir, exist_ok=True)
-
-    log_info('[BgTask] plugin site=%s manga=%s: target dir=%s, pages=%d', site, manga_id_str, target_dir, len(pages))
-
-    _ensure_db_schema()
-
-    # Get tags for indexing
+    # Get tags for indexing (need early for folder naming)
     all_tags = set()
     if tags_str:
         for t in tags_str.split(','):
@@ -3188,28 +3180,62 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
     # Try to get details for richer tags
     api_tags = []
     details = None
-    try:
-        details = scraper.get_details(manga_url)
-        if details:
-            if details.tags:
-                api_tags = list(details.tags)
-                for t in api_tags:
-                    if t:
-                        all_tags.add(t)
-            if details.author:
-                author_tag = 'author:' + details.author.replace(' ', '_')
+    details = scraper.get_details(manga_url)
+    if details:
+        inner = details.get('details') if isinstance(details, dict) else details
+        if inner and inner.get('tags'):
+            api_tags = []
+            for t in (inner.get('tags', []) or []):
+                tag_name = t.get('name', '') if isinstance(t, dict) else t
+                if tag_name:
+                    all_tags.add(tag_name)
+                    api_tags.append(tag_name)
+        if inner and inner.get('author'):
+            author_val = inner['author']
+            if isinstance(author_val, dict):
+                author_name = author_val.get('username', '') or author_val.get('name', '')
+            else:
+                author_name = author_val
+            if author_name:
+                author_tag = 'author:' + author_name.replace(' ', '_')
                 all_tags.add(author_tag)
                 api_tags.append(author_tag)
-            if details.series:
-                series_tag = 'series:' + details.series.replace(' ', '_')
+        if inner and inner.get('series'):
+            series_val = inner['series']
+            if isinstance(series_val, dict):
+                series_name = series_val.get('name', '') or series_val.get('title', '')
+            else:
+                series_name = series_val
+            if series_name:
+                series_tag = 'series:' + series_name.replace(' ', '_')
                 all_tags.add(series_tag)
                 api_tags.append(series_tag)
-            if details.translator:
-                translator_tag = 'translator:' + details.translator.replace(' ', '_')
+        if inner and inner.get('translator'):
+            translator_val = inner['translator']
+            if isinstance(translator_val, dict):
+                translator_name = translator_val.get('name', '') or translator_val.get('username', '')
+            else:
+                translator_name = translator_val
+            if translator_name:
+                translator_tag = 'translator:' + translator_name.replace(' ', '_')
                 all_tags.add(translator_tag)
                 api_tags.append(translator_tag)
-    except Exception:
-        pass
+
+    def _slugify_tag(tag):
+        return re.sub(r'[^\w\s-]', '', tag).strip().replace(' ', '-')[:50]
+
+    sorted_tags = sorted(all_tags)
+    tag_slugs = [_slugify_tag(t) for t in sorted_tags[:3] if _slugify_tag(t)]
+    if tag_slugs:
+        folder_name = '-'.join(tag_slugs) + '-' + manga_id_str
+    else:
+        folder_name = manga_id_str
+    target_dir = os.path.join(media_dir, dl_dir, download_folder, folder_name)
+    os.makedirs(target_dir, exist_ok=True)
+
+    log_info('[BgTask] plugin site=%s manga=%s: target dir=%s, pages=%d', site, manga_id_str, target_dir, len(pages))
+
+    _ensure_db_schema()
 
     merged_tags_str = ','.join(sorted(all_tags))
 
@@ -3218,17 +3244,24 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
 
     downloaded = {}
     errors = 0
+    page_types = {}
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futs = {}
         for p in pages:
             n = p['page_number'] if isinstance(p, dict) else p.page_number
-            img_url = p['image_url'] if isinstance(p, dict) else p.image_url
+            page_content_type = ''
+            if isinstance(p, dict):
+                page_content_type = (p.get('type') or p.get('content_type') or '').lower()
+            img_url = p.get('cdn_url') if isinstance(p, dict) else getattr(p, 'cdn_url', None) or ''
+            if not img_url:
+                img_url = p['image_url'] if isinstance(p, dict) else p.image_url
             if '/manganew_thumbs/' in img_url:
                 img_url = re.sub(r'img(\d)\.imgschan\.xyz/manganew_thumbs/', r'mimg\1.imgschan.xyz/manganew/', img_url)
             ext = img_url.rsplit('.', 1)[-1].split('?')[0] if '.' in img_url else 'jpg'
             filename = f"{n}.{ext}"
             target_path = os.path.join(target_dir, filename)
+            page_types[n] = page_content_type
             if os.path.exists(target_path):
                 downloaded[n] = (target_path, filename, ext)
                 continue
@@ -3252,6 +3285,10 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
 
     count = 0
     log_info('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
+
+    has_video = any(t in ('video',) for t in page_types.values())
+    all_images = all(t in ('image', 'gif', '') for t in page_types.values())
+    should_create_comic = request_comic and len(downloaded) > 1 and all_images
 
     # Single connection for all DB ops to avoid "database is locked" from thread contention
     db = _db_conn()
@@ -3284,10 +3321,11 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
                 db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
                            [merged, w or 0, h or 0, rel_path])
             else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
                 db.execute(
-                    'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                    'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                     [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                     int(time.time()), folder_type])
+                     int(time.time()), folder_type, phash])
             if api_tags:
                 for tag in api_tags:
                     db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
@@ -3321,36 +3359,55 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
             except Exception:
                 pass
 
-        try:
-            sorted_pages = sorted(
-                os.path.relpath(os.path.join(target_dir, f), media_dir)
-                for f in os.listdir(target_dir)
-                if os.path.isfile(os.path.join(target_dir, f)) and f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'))
-            )
-            sorted_pages.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
-            metadata = {
-                'version': 1,
-                'title': title or f'{download_folder} #{manga_id_str}',
-                'source': site,
-                'source_id': manga_id_str,
-                'source_url': manga_url,
-                'author': details.author if details and details.author else '',
-                'series': details.series if details and details.series else '',
-                'translator': details.translator if details and details.translator else '',
-                'tags': sorted(all_tags),
-                'cover': sorted_pages[0] if sorted_pages else None,
-                'pages': sorted_pages,
-                'download_date': int(time.time()),
-            }
-            with open(os.path.join(target_dir, 'metadata.json'), 'w', encoding='utf-8') as mf:
-                json.dump(metadata, mf, ensure_ascii=False, indent=2)
-            log_info('[BgTask] plugin site=%s manga=%s: metadata.json created', site, manga_id_str)
-        except Exception as e:
-            log_error('[BgTask] metadata.json creation failed for plugin site=%s manga=%s: %s', site, manga_id_str, e)
+        if request_comic:
+            try:
+                sorted_pages = sorted(
+                    os.path.relpath(os.path.join(target_dir, f), media_dir)
+                    for f in os.listdir(target_dir)
+                    if os.path.isfile(os.path.join(target_dir, f)) and f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'))
+                )
+                sorted_pages.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                meta_author = ''
+                meta_series = ''
+                meta_translator = ''
+                if inner:
+                    author_val = inner.get('author', '')
+                    if isinstance(author_val, dict):
+                        meta_author = author_val.get('username', '') or author_val.get('name', '')
+                    else:
+                        meta_author = author_val or ''
+                    series_val = inner.get('series', '')
+                    if isinstance(series_val, dict):
+                        meta_series = series_val.get('name', '') or series_val.get('title', '')
+                    else:
+                        meta_series = series_val or ''
+                    translator_val = inner.get('translator', '')
+                    if isinstance(translator_val, dict):
+                        meta_translator = translator_val.get('name', '') or translator_val.get('username', '')
+                    else:
+                        meta_translator = translator_val or ''
+                metadata = {
+                    'version': 1,
+                    'title': title or f'{download_folder} #{manga_id_str}',
+                    'source': site,
+                    'source_id': manga_id_str,
+                    'source_url': manga_url,
+                    'author': meta_author,
+                    'series': meta_series,
+                    'translator': meta_translator,
+                    'tags': sorted(all_tags),
+                    'cover': sorted_pages[0] if sorted_pages else None,
+                    'pages': sorted_pages,
+                    'download_date': int(time.time()),
+                }
+                with open(os.path.join(target_dir, 'metadata.json'), 'w', encoding='utf-8') as mf:
+                    json.dump(metadata, mf, ensure_ascii=False, indent=2)
+                log_info('[BgTask] plugin site=%s manga=%s: metadata.json created', site, manga_id_str)
+            except Exception as e:
+                log_error('[BgTask] metadata.json creation failed for plugin site=%s manga=%s: %s', site, manga_id_str, e)
 
-        # Auto-create comics entry (same connection)
         comics_id = None
-        if count > 0:
+        if should_create_comic and count > 0:
             try:
                 existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
                                       [site, manga_id_str]).fetchone()
@@ -3361,7 +3418,7 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
                     db.commit()
                     log_info('[BgTask] plugin site=%s manga=%s: comics already exists id=%d, updated tags', site, manga_id_str, comics_id)
                 else:
-                    comics_title = title or f'{download_folder} #{manga_id_str}'
+                    resolved_comic_title = comic_title or title or f'{download_folder} #{manga_id_str}'
                     _img_exts = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif')
                     pages_rel = sorted(
                         os.path.relpath(os.path.join(target_dir, f), media_dir)
@@ -3372,14 +3429,14 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper):
                     cover = pages_rel[0] if pages_rel else None
                     c = db.execute(
                         'INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
-                        [comics_title, cover, site, manga_id_str, merged_tags_str or None])
+                        [resolved_comic_title, cover, site, manga_id_str, merged_tags_str or None])
                     comics_id = c.lastrowid
                     for i, p in enumerate(pages_rel):
                         db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
                                    [comics_id, i + 1, p])
                     db.commit()
                     log_info('[BgTask] plugin site=%s manga=%s: comics created id=%d title="%s" pages=%d tags=%d',
-                             site, manga_id_str, comics_id, comics_title, len(pages_rel), len(all_tags))
+                             site, manga_id_str, comics_id, resolved_comic_title, len(pages_rel), len(all_tags))
             except Exception as e:
                 log_error('[BgTask] Comics auto-create failed for plugin site=%s manga=%s: %s', site, manga_id_str, e)
     finally:
@@ -6110,20 +6167,39 @@ def _comics_enrich_metadata_bg(media_dir):
                             manga_url = source_id
                         details = instance.scraper.get_details(manga_url)
                         if details:
-                            if details.author:
-                                plugin_extra_fields['author'] = details.author
-                                t = 'author:' + details.author
-                                plugin_extra_tags[t] = 'artist'
-                            if details.series:
-                                plugin_extra_fields['series'] = details.series
-                                t = 'series:' + details.series
-                                plugin_extra_tags[t] = 'copyright'
-                            if details.translator:
-                                plugin_extra_fields['translator'] = details.translator
-                                t = 'translator:' + details.translator
-                                plugin_extra_tags[t] = 'translator'
-                            if hasattr(details, 'url') and details.url:
-                                plugin_extra_fields['source_url'] = details.url
+                            inner = details.get('details') if isinstance(details, dict) else details
+                            if inner and inner.get('author'):
+                                author_val = inner['author']
+                                if isinstance(author_val, dict):
+                                    author_name = author_val.get('username', '') or author_val.get('name', '')
+                                else:
+                                    author_name = author_val
+                                if author_name:
+                                    plugin_extra_fields['author'] = author_name
+                                    t = 'author:' + author_name
+                                    plugin_extra_tags[t] = 'artist'
+                            if inner and inner.get('series'):
+                                series_val = inner['series']
+                                if isinstance(series_val, dict):
+                                    series_name = series_val.get('name', '') or series_val.get('title', '')
+                                else:
+                                    series_name = series_val
+                                if series_name:
+                                    plugin_extra_fields['series'] = series_name
+                                    t = 'series:' + series_name
+                                    plugin_extra_tags[t] = 'copyright'
+                            if inner and inner.get('translator'):
+                                translator_val = inner['translator']
+                                if isinstance(translator_val, dict):
+                                    translator_name = translator_val.get('name', '') or translator_val.get('username', '')
+                                else:
+                                    translator_name = translator_val
+                                if translator_name:
+                                    plugin_extra_fields['translator'] = translator_name
+                                    t = 'translator:' + translator_name
+                                    plugin_extra_tags[t] = 'translator'
+                            if inner and inner.get('url'):
+                                plugin_extra_fields['source_url'] = inner['url']
                     except Exception as e:
                         log_error('comics_enrich_metadata[%d/%d] plugin fetch error for source=%s id=%s: %s',
                                   idx, total, source, source_id, e)

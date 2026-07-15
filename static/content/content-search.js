@@ -694,6 +694,7 @@ try {
       if (oldViewer && oldViewer._kbCleanup) { oldViewer._kbCleanup(); }
       var oldGal = document.getElementById(lb._id('GalleryViewer'));
       if (oldGal && oldGal._kbCleanup) { oldGal._kbCleanup(); }
+      if (media._kbCleanup) { media._kbCleanup(); }
       // NHentai multi-page manga viewer
       if (file._gid && file._mid) {
         var doFetchGallery = function(cb) {
@@ -931,29 +932,82 @@ function buildMangaViewer(file, media, lb) {
   viewerEl._kbCleanup = function() { document.removeEventListener('keydown', kbHandler); };
 }
 
-// Single-page gallery viewer for JoyReactor multi-file posts (1 image/video per page)
+// JoyReactor multi-file gallery: 2 files per spread, side by side, full height
 function buildGalleryViewer(file, media, lb) {
+  var total = file._pageUrls.length;
+  var numSpreads = Math.ceil(total / 2);
+  var curSpread = 0;
+
   media.innerHTML = '';
-  media.style.cssText = 'display:flex;flex-direction:row;flex-wrap:wrap;align-items:flex-start;justify-content:center;gap:6px;overflow-y:auto;padding:8px;width:100%;height:100%';
-  for (var i = 0; i < file._pageUrls.length; i++) {
-    var url = file._pageUrls[i];
-    var type = file._pageTypes && file._pageTypes[i];
-    var poster = file._pagePosters && file._pagePosters[i];
-    var el;
-    if (type === 'video') {
-      el = document.createElement('video');
-      el.src = url;
-      el.poster = poster || '';
-      el.controls = true;
-      el.preload = 'none';
-    } else {
-      el = document.createElement('img');
-      el.src = url;
-      el.loading = 'lazy';
+  media.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden';
+
+  var track = document.createElement('div');
+  track.style.cssText = 'display:flex;height:100%;transition:transform .25s cubic-bezier(.4,0,.2,1)';
+  media.appendChild(track);
+
+  for (var s = 0; s < numSpreads; s++) {
+    var spread = document.createElement('div');
+    var start = s * 2;
+    var end = Math.min(start + 2, total);
+    var cnt = end - start;
+    spread.style.cssText = 'flex:0 0 100%;height:100%;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;padding:0 4px;box-sizing:border-box';
+    for (var i = start; i < end; i++) {
+      var url = file._pageUrls[i];
+      var type = file._pageTypes && file._pageTypes[i];
+      var poster = file._pagePosters && file._pagePosters[i];
+      var el;
+      if (type === 'video') {
+        el = document.createElement('video');
+        el.src = url;
+        el.poster = poster || '';
+        el.controls = true;
+        el.preload = 'none';
+      } else {
+        el = document.createElement('img');
+        el.src = url;
+        el.loading = 'lazy';
+      }
+      el.style.cssText = 'flex:1 1 ' + (cnt === 1 ? '100%' : '50%') + ';min-width:0;height:100%;object-fit:contain;border-radius:2px';
+      spread.appendChild(el);
     }
-    el.style.cssText = 'max-width:100%;max-height:85vh;width:auto;height:auto;object-fit:contain;border-radius:4px;flex:0 1 auto';
-    media.appendChild(el);
+    track.appendChild(spread);
   }
+
+  function goTo(idx) {
+    if (idx < 0) idx = 0;
+    if (idx >= numSpreads) idx = numSpreads - 1;
+    curSpread = idx;
+    track.style.transform = 'translateX(-' + (idx * 100) + '%)';
+    if (counter) counter.textContent = (curSpread + 1) + ' / ' + numSpreads;
+  }
+
+  var counter = null;
+  if (numSpreads > 1) {
+    counter = document.createElement('div');
+    counter.textContent = '1 / ' + numSpreads;
+    counter.style.cssText = 'position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.55);color:#fff;padding:3px 10px;border-radius:10px;font-size:12px;pointer-events:none;z-index:5;font-family:sans-serif';
+    media.appendChild(counter);
+  }
+
+  // Capture-phase keyboard: intercept before lightbox handler
+  var kb = function(e) {
+    if (e.key === 'PageUp' && curSpread > 0) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      goTo(curSpread - 1);
+      return;
+    }
+    if (e.key === 'PageDown' && curSpread < numSpreads - 1) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      goTo(curSpread + 1);
+      return;
+    }
+  };
+  document.addEventListener('keydown', kb, true);
+  media._kbCleanup = function() {
+    document.removeEventListener('keydown', kb, true);
+  };
 }
 
 function updateNhCategories(lb, tbc) {

@@ -2425,6 +2425,9 @@ def api_content_search_plugin_gallery():
             except Exception:
                 pass
 
+        meta = instance.get_metadata()
+        gallery_type = meta.get('gallery_type', 'manga')
+
         return jsonify({
             'success': True,
             'page_urls': page_urls,
@@ -2436,6 +2439,7 @@ def api_content_search_plugin_gallery():
             'description': details_obj.description if details_obj else '',
             'author': details_obj.author if details_obj else '',
             'cover_url': details_obj.cover_url if details_obj else '',
+            'gallery_type': gallery_type,
         })
     except Exception as e:
         log_error('[plugin-gallery] error site=%s: %s', site, e)
@@ -3311,7 +3315,7 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic
             img_url = p.get('cdn_url') if isinstance(p, dict) else getattr(p, 'cdn_url', None) or ''
             if not img_url:
                 img_url = p['image_url'] if isinstance(p, dict) else p.image_url
-            if '/manganew_thumbs/' in img_url:
+            if site == 'joyreactor' and '/manganew_thumbs/' in img_url:
                 img_url = re.sub(r'img(\d)\.imgschan\.xyz/manganew_thumbs/', r'mimg\1.imgschan.xyz/manganew/', img_url)
             ext = img_url.rsplit('.', 1)[-1].split('?')[0] if '.' in img_url else 'jpg'
             filename = f"{n}.{ext}"

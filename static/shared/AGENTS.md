@@ -1,7 +1,6 @@
 # static/shared/ — Общие JS модули
 
-**LOC:** ~4600 (17 файлов + 3 поддиректории)
-**Используется:** во всех трёх саб-приложениях (MV, CM, Admin)
+**LOC:** ~4600 (17 файлов + 3 поддиректории) | **Используется:** во всех саб-приложениях (MV, CM, Admin)
 
 ## Файлы
 
@@ -27,7 +26,7 @@
 
 ## Ключевые символы
 
-### utils.js
+### utils.js — `Shared.*` API
 - `Shared.hexToRgba(hex, alpha)` — конвертация цвета
 - `Shared.parseTags(str)` — парсинг строки тегов
 - `Shared.getColumnCount()` — количество колонок (responsive)
@@ -35,85 +34,51 @@
 - `Shared.getVisualOrder()` — визуальный порядок элементов
 - `Shared.debounce(fn, ms)` — debounce
 - `Shared.escHtml(s)` — экранирование HTML
-- `_i18nData` — глобальный объект локализации
+- `Shared.notify(msg, type)` — toast уведомления
+- `Shared.t(key, params)` — i18n lookup с `{param}` подстановкой
+- `Shared.applyI18n()` — применение i18n к DOM элементам
+- `_i18nData` — глобальный объект локализации (en/ru)
 
-### lightbox.js
-- `class Lightbox` — основной класс
-  - `constructor(opts)` — создание с опциями
-  - `open(index)` — открыть
-  - `close()` — закрыть
-  - `next()` / `prev()` — навигация
-  - `_sizeLb()` — изменение размера (в т.ч. LB_PANEL_W для панели тегов)
-  - `_renderTags()` — рендер тегов
-  - `_attachEvents()` / `_detachEvents()` — события
-  - `_keydown()` — клавиатурная навигация
-- Опции: arrowNav, tagPanel, downloadLabelFn, etc.
+### lightbox.js — `Lightbox` класс
+- `constructor(opts)` — создание с опциями (arrowNav, tagPanel, downloadLabelFn)
+- `open(index)` / `close()` — открытие/закрытие
+- `next()` / `prev()` — навигация
+- `_sizeLb()` — изменение размера
+- `_renderTags()` — рендер тегов
+- `_attachEvents()` / `_detachEvents()` — события
 - **Важно:** всегда оборачивать `new Lightbox()` и `close()` в try-catch
 
 ### icons.js
-- `SiteIcons.getIcon(name)` — возвращает inline SVG строку
-- Иконки: search, close, menu, settings, admin, tag, download, и т.д.
+- `SiteIcons.getIcon(name)` — inline SVG строка
 
 ### grid-renderer.js
 - `buildLeftPanelHtml(searchPlaceholder)` — левая панель
 - `renderLeftTags(container, cats, searchQ, opts)` — теги слева
-- `setupDragEvents(body, signal, opts)` — drag events
 - `comicCardHTML(comic)` — HTML карточки комикса
 - `buildComicsGridHTML(comics)` — HTML сетки комиксов
 
 ### find-originals.js
 - Поиск оригиналов (более высокое разрешение) через внешние API
-- Отображение прогресса
-- Кнопка отмены
 
 ### mobile-search.js
 - `MobileSearch.register()` — **бросает "is not a function"**, обёрнуто в try-catch
-- Мобильный поиск с выдвижной панелью
-
-### comics/comics.js
-- CRUD операции: create, read, update, delete комиксов
-- Рендер списка комиксов в grid/masonry
-- Модальные окна для создания/редактирования
 
 ### gallery/gallery.js
-- Галерея MV (рендер, фильтры, layout переключение)
-- Masonry/Grid/List layouts
-- Фильтрация по тегам и имени
-- Пагинация
+- `MediaVaultGallery.init()` — рендер, фильтры, layout переключение
+- Masonry/Grid/List layouts, пагинация
 
-## ТЕХДОЛГ И УЛУЧШЕНИЯ (для AI-ревью)
+### comics/comics.js
+- CRUD операции, рендер списка, модальные окна
 
-### Shared модули — узкие места
+## ТЕХДОЛГ
 
-1. **Lightbox — самый сложный модуль (~1500 строк)**
-   - Вся логика: навигация, зум, теги, клавиатура — в одном классе
-   - Нужно разбить: `LightboxView`, `LightboxTags`, `LightboxZoom`
-   - `downloadLabelFn` — опция костыль, лучше strategy pattern
-   - **Важно**: `new Lightbox()` и `.close()` всегда в try-catch — иначе краш
-
-2. **Нет TypeScript**: все модули на Vanilla JS — типы теряются, рефакторить страшно
-
-3. **Нет тестов**: ни одного unit-теста на JS модули
-
-4. **`MobileSearch.register()` падает**: залечено try-catch, но root cause не исправлен
-
-5. **Иконки через `SiteIcons.getIcon()`**: все SVG инлайном в JS — хорошо для производительности, но нельзя tree-shake
-
-6. **Нет системы уведомлений** — `notifications.js` был удалён, уведомления через примитивный toast
-
-7. **Дублирование `comics.js`**: существует и в `shared/comics/`, и в `content/comics.js` — разная реализация
-
-### Что улучшить
-
-| Задача | Сложность | Эффект |
-|--------|-----------|--------|
-| Разбить Lightbox на sub-классы | Высокая | Читаемость, тестируемость |
-| Добавить Jest/Vitest для shared модулей | Средняя | Безопасность рефакторинга |
-| Починить `MobileSearch.register()` | Низкая | Убрать try-catch костыль |
-| Добавить очередь уведомлений | Низкая | UX — не терять уведомления |
-| Объединить `comics.js` (shared + content) | Средняя | Убрать дублирование |
+1. **Lightbox — самый сложный модуль (~1100 строк)** — разбить на sub-классы
+2. **`MobileSearch.register()` падает** — root cause не исправлен
+3. **Дублирование `comics.js`** — существует и в `shared/comics/`, и в `content/comics.js`
+4. **Нет тестов** — ни одного unit-теста на JS модули
+5. **Нет системы уведомлений** — `notifications.js` был удалён
 
 ### Что НЕ трогать
 - `Shared.*` — стабильный API, менять только с обратной совместимостью
-- `SiteIcons.getIcon` — все иконки в одном месте, это удобно
-- `_i18nData` — глобальная переменная, но работает. Рефакторинг только если переходить на i18n library
+- `SiteIcons.getIcon` — все иконки в одном месте
+- `_i18nData` — глобальная переменная, рефакторинг только при переходе на i18n library

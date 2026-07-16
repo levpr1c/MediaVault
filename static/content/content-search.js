@@ -399,18 +399,17 @@ function buildPreviewGrid(fps) {
   if (!fps || fps.length === 0) return '';
   var fp = fps[0];
   var src = fp.preview_url || fp.url || '';
-  return src ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="jr-preview" onerror="this.style.display=\'none\'">' : '';
+  return src ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="cs-preview" onerror="this.style.display=\'none\'">' : '';
 }
 
 // Card HTML — MV .file-card style with multi-file preview support
 function cardHTML(r) {
   var fps = r.file_previews && r.file_previews.length > 0 ? r.file_previews : null
-  var isJR = r._source === 'joyreactor'
   var previewHtml = ''
   var fileCount = r.file_count || (fps ? fps.length : 1)
   var hasVideo = fps ? fps.some(function(fp) { return fp.type === 'video' }) : false
-  var moreCount = (isJR && fps && fps.length > 1) ? fps.length - 1 : 0;
-  if (isJR && fps && fps.length > 0) {
+  var moreCount = (fps && fps.length > 1 && _sourcesTypes[r._source] === 'gallery') ? fps.length - 1 : 0;
+  if (fps && fps.length > 0 && _sourcesTypes[r._source] === 'gallery') {
     previewHtml = buildPreviewGrid(fps)
   } else {
     var imgSrc = r.preview_url || r.large_file_url || r.sample_url || r.thumbnail || r.file_url || ''
@@ -419,10 +418,10 @@ function cardHTML(r) {
   var tagsStr = Array.isArray(r.tags) ? r.tags.join(', ') : (r.tags || '')
   var sourceLabel = _sourceLabels[r._source] || r._source
   var truncatedTags = tagsStr.length > 80 ? tagsStr.slice(0, 80) + '...' : tagsStr
-  var fcBadge = (!isJR && fileCount > 1) ? '<span class="fc-badge">' + fileCount + ' files</span>' : ''
+  var fcBadge = (_sourcesTypes[r._source] !== 'gallery' && fileCount > 1) ? '<span class="fc-badge">' + fileCount + ' files</span>' : ''
   var vidBadge = hasVideo ? '<span class="vid-badge"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg></span>' : ''
-  var moreHtml = moreCount > 0 ? '<div class="jr-more-files">+' + moreCount + ' more files</div>' : ''
-  return '<div class="file-card"' + (isJR || _sourcesTypes[r._source] === 'gallery' ? ' data-gid="' + esc(r.id) + '"' : '') + '>' +
+  var moreHtml = moreCount > 0 ? '<div class="cs-more-files">+' + moreCount + ' more files</div>' : ''
+  return '<div class="file-card"' + (_sourcesTypes[r._source] === 'gallery' ? ' data-gid="' + esc(r.id) + '"' : '') + '>' +
     '<div class="file-card-thumb">' +
       previewHtml +
       fcBadge +
@@ -509,7 +508,7 @@ try {
         });
       }
 
-      function _showJRDownloadModal(payload, imageCount) {
+      function _showPluginDownloadModal(payload, imageCount) {
         var existing = document.getElementById('jrDownloadModal');
         if (existing) existing.remove();
 
@@ -626,8 +625,8 @@ try {
           tags: file.tags || '',
         };
 
-        if (file._source === 'joyreactor' && file._pageUrls && file._pageUrls.length > 1) {
-          _showJRDownloadModal(payload, file._pageUrls.length);
+        if (_sourcesTypes[file._source] === 'gallery' && file._pageUrls && file._pageUrls.length > 1) {
+          _showPluginDownloadModal(payload, file._pageUrls.length);
           return;
         }
 
@@ -714,6 +713,7 @@ try {
                 file._numPages = meta.num_pages || meta.page_urls.length;
                 if (meta.tags && meta.tags.length) file.tags = meta.tags.map(function(t) { return typeof t === 'string' ? t : t.name; }).join(', ');
               }
+              file._galleryType = meta.gallery_type || 'manga';
               cb && cb();
             })
             .catch(function() { cb && cb(); });
@@ -727,8 +727,7 @@ try {
           });
           return false;
         }
-        // NOTE: 'joyreactor' должен совпадать с id/name из plugin.json плагина.
-        if (file._source === 'joyreactor') {
+        if (_sourcesTypes[file._source] === 'gallery') {
           if (file._pageUrls.length === 1) {
             var pageType = (file._pageTypes || [])[0];
             if (pageType === 'video') {
@@ -759,7 +758,12 @@ try {
             renderMetadata(lb, file);
             return true;
           }
-          buildGalleryViewer(file, media, lb);
+          // Multi-page: choose viewer based on gallery_type
+          if (file._galleryType === 'spread') {
+            buildGalleryViewer(file, media, lb);
+          } else {
+            buildMangaViewer(file, media, lb);
+          }
         } else {
           buildMangaViewer(file, media, lb);
         }
@@ -897,7 +901,7 @@ function buildMangaViewer(file, media, lb) {
   viewerEl._kbCleanup = function() { document.removeEventListener('keydown', kbHandler); };
 }
 
-// JoyReactor multi-file gallery: 2 files per spread, side by side, full height
+// Spread gallery viewer: 2 files per spread, side by side, full height
 function buildGalleryViewer(file, media, lb) {
   var total = file._pageUrls.length;
   var numSpreads = Math.ceil(total / 2);
@@ -1131,7 +1135,7 @@ function _enrichItemWithMetadata(item, r) {
   var avatar = r.avatar_url || '';
   var date = r.created_at || '';
 
-  // For JoyReactor: author and avatar_url come directly from the search result
+  // For gallery plugins: author and avatar_url come directly from the search result
   // For Danbooru: author comes from tag_artist parsing (already done in C.1 backend)
   // For Rule34/NHentai: author comes from tag parsing (already done in C.1 backend)
 
@@ -1173,9 +1177,9 @@ function showLightbox(index) {
     if (!path && _sourcesTypes[r._source] === 'gallery') {
       path = r.url || ' '
     }
-    // B.1b: proxy raw CDN URLs for JoyReactor posts to avoid watermarks
-    if (r._source === 'joyreactor' && path && path.startsWith('http') && !path.startsWith('/api/')) {
-      path = '/api/plugins/joyreactor/proxy?url=' + encodeURIComponent(path);
+    // B.1b: proxy raw CDN URLs for gallery plugins to avoid watermarks
+    if (_sourcesTypes[r._source] === 'gallery' && path && path.startsWith('http') && !path.startsWith('/api/')) {
+      path = '/api/plugins/' + r._source + '/proxy?url=' + encodeURIComponent(path);
     }
     var srcSite = _sourceSiteLabels[r._source] || r._source
     var srcUrl = r._sourceUrl || r.url || ''

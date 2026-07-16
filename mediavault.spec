@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """MediaVault v1.4.0 — PyInstaller spec."""
 
+from PyInstaller.building.datastruct import Tree
 from PyInstaller.utils.hooks import collect_submodules
 
 a = Analysis(
@@ -8,8 +9,8 @@ a = Analysis(
     pathex=['src'],
     binaries=[],
     datas=[
-        ('templates', 'templates'),
-        ('static', 'static'),
+        Tree('static', excludes=['**/AGENTS.md']),
+        Tree('templates', excludes=['**/AGENTS.md']),
     ],
     hiddenimports=[
         'PIL._tkinter_finder',

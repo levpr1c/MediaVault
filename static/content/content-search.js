@@ -395,47 +395,11 @@ if (nextBtnBottom) {
   })
 }
 
-// JoyReactor multi-file preview: classify layout by file count
-function computePreviewLayout(fps) {
-  var total = fps.length;
-  if (total === 1) return 'single';
-  if (total === 2) return 'c2';
-  if (total === 3) return 'c3';
-  return 'grid';
-}
-
-// JoyReactor multi-file preview: aspect ratio by file count
-function getLayoutRatio(layout) {
-  var map = {
-    single: 16/10,  // 1 image
-    c2:     16/10,  // 2 files side by side
-    c3:     16/9,   // 3 files in a row
-    grid:      1    // 4+ files in 2x2 grid
-  };
-  return map[layout] || 4/3;
-}
-function buildPreviewGrid(layout, fps) {
-  if (layout === 'single') {
-    var fp = fps[0]
-    var src = fp.preview_url || fp.url || ''
-    return src ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="jr-preview" onerror="this.style.display=\'none\'">' : ''
-  }
-  var ratio = getLayoutRatio(layout); var html = '<div class="jr-preview-grid" data-layout="' + layout + '" style="aspect-ratio:' + ratio + '">'
-  var showCount = Math.min(fps.length, 3);
-  var moreCount = fps.length > 3 ? fps.length - 3 : 0;
-  for (var i = 0; i < showCount; i++) {
-    var fi = fps[i]
-    var src = fi.preview_url || fi.url || ''
-    var cls = 'jr-preview'
-    html += src
-      ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="' + cls + '" onerror="this.style.display=\'none\'">'
-      : '<div class="jr-preview-placeholder"></div>'
-  }
-  if (moreCount > 0) {
-    html += '<div class="jr-expand-overlay">+' + moreCount + ' more</div>'
-  }
-  html += '</div>'
-  return html
+function buildPreviewGrid(fps) {
+  if (!fps || fps.length === 0) return '';
+  var fp = fps[0];
+  var src = fp.preview_url || fp.url || '';
+  return src ? '<img src="' + esc(src) + '" alt="" loading="lazy" class="jr-preview" onerror="this.style.display=\'none\'">' : '';
 }
 
 // Card HTML — MV .file-card style with multi-file preview support
@@ -445,9 +409,9 @@ function cardHTML(r) {
   var previewHtml = ''
   var fileCount = r.file_count || (fps ? fps.length : 1)
   var hasVideo = fps ? fps.some(function(fp) { return fp.type === 'video' }) : false
+  var moreCount = (isJR && fps && fps.length > 1) ? fps.length - 1 : 0;
   if (isJR && fps && fps.length > 0) {
-    var layout = computePreviewLayout(fps)
-    previewHtml = buildPreviewGrid(layout, fps)
+    previewHtml = buildPreviewGrid(fps)
   } else {
     var imgSrc = r.preview_url || r.large_file_url || r.sample_url || r.thumbnail || r.file_url || ''
     previewHtml = imgSrc ? '<img src="' + esc(imgSrc) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : ''
@@ -455,8 +419,9 @@ function cardHTML(r) {
   var tagsStr = Array.isArray(r.tags) ? r.tags.join(', ') : (r.tags || '')
   var sourceLabel = _sourceLabels[r._source] || r._source
   var truncatedTags = tagsStr.length > 80 ? tagsStr.slice(0, 80) + '...' : tagsStr
-  var fcBadge = fileCount > 1 ? '<span class="fc-badge">' + fileCount + ' files</span>' : ''
+  var fcBadge = (!isJR && fileCount > 1) ? '<span class="fc-badge">' + fileCount + ' files</span>' : ''
   var vidBadge = hasVideo ? '<span class="vid-badge"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg></span>' : ''
+  var moreHtml = moreCount > 0 ? '<div class="jr-more-files">+' + moreCount + ' more files</div>' : ''
   return '<div class="file-card"' + (isJR || _sourcesTypes[r._source] === 'gallery' ? ' data-gid="' + esc(r.id) + '"' : '') + '>' +
     '<div class="file-card-thumb">' +
       previewHtml +
@@ -469,7 +434,7 @@ function cardHTML(r) {
     '<div class="file-card-tags">' +
     '<span class="tag-chip" style="font-size:10px;padding:1px 5px;border-radius:4px;background:var(--surface2);color:var(--text2)">' + esc(truncatedTags || 'no tags') + '</span>' +
     '</div>' +
-    '</div></div></div>'
+    '</div>' + moreHtml + '</div></div>'
 }
 
 // Skeleton
@@ -950,7 +915,7 @@ function buildGalleryViewer(file, media, lb) {
     var start = s * 2;
     var end = Math.min(start + 2, total);
     var cnt = end - start;
-    spread.style.cssText = 'flex:0 0 100%;height:100%;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;padding:0 4px;box-sizing:border-box';
+    spread.style.cssText = 'flex:0 0 100%;height:100%;display:flex;flex-direction:row;align-items:center;justify-content:center;box-sizing:border-box';
     for (var i = start; i < end; i++) {
       var url = file._pageUrls[i];
       var type = file._pageTypes && file._pageTypes[i];
@@ -965,12 +930,80 @@ function buildGalleryViewer(file, media, lb) {
       } else {
         el = document.createElement('img');
         el.src = url;
-        el.loading = 'lazy';
+        el.loading = 'eager';
       }
-      el.style.cssText = 'flex:1 1 ' + (cnt === 1 ? '100%' : '50%') + ';min-width:0;height:100%;object-fit:contain;border-radius:2px';
+      el.style.cssText = 'max-height:100%;max-width:calc(50% - 2px);object-fit:contain;flex:none;display:block';
       spread.appendChild(el);
     }
     track.appendChild(spread);
+  }
+
+  function fitLb() {
+    var spread = track.children[curSpread];
+    if (!spread) return;
+    var imgs = spread.querySelectorAll('img');
+    var sumAspect = 0;
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      if (img.naturalWidth && img.naturalHeight) {
+        sumAspect += img.naturalWidth / img.naturalHeight;
+      }
+    }
+    if (sumAspect > 0) {
+      // Calculate proportional width at viewport height, DON'T constrain to maxW
+      var boxH = window.innerHeight * 0.9;
+      var mediaW = boxH * sumAspect;
+      var panelEl = lb._el('Panel');
+      var panelW = panelEl ? panelEl.offsetWidth : 0;
+      var box = document.querySelector('#' + lb._id('Overlay') + ' .lightbox-content');
+      if (box) {
+        box.style.width = (mediaW + panelW) + 'px';
+        box.style.height = boxH + 'px';
+      }
+    }
+  }
+
+  function layoutCurrentSpread() {
+    var spread = track.children[curSpread];
+    if (!spread) return;
+    var imgs = spread.querySelectorAll('img');
+    if (imgs.length === 0) return;
+    var availW = spread.clientWidth;
+    var availH = spread.clientHeight;
+    if (availW <= 0 || availH <= 0) return;
+    
+    var items = [];
+    var sumAspect = 0;
+    
+    for (var i = 0; i < imgs.length; i++) {
+      var el = imgs[i];
+      var iw = el.naturalWidth || 100;
+      var ih = el.naturalHeight || 100;
+      if (iw <= 0 || ih <= 0) return;
+      sumAspect += iw / ih;
+      items.push({el: el, iw: iw, ih: ih});
+    }
+    
+    if (items.length === 0) return;
+    
+    // Single image: let CSS handle it with max-width constraint
+    if (items.length === 1) {
+      items[0].el.style.cssText = 'height:100%;width:auto;object-fit:contain;flex:none;display:block;max-width:100%';
+      return;
+    }
+    
+    // Multiple images: use sum of aspect ratios (same as fitLb)
+    var needH = Math.min(availH - 2, (availW - 4) / sumAspect);
+    
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var w = needH * (item.iw / item.ih);
+      item.el.style.width = w + 'px';
+      item.el.style.height = needH + 'px';
+      item.el.style.flex = 'none';
+      item.el.style.maxWidth = 'none';
+      item.el.style.maxHeight = 'none';
+    }
   }
 
   function goTo(idx) {
@@ -979,7 +1012,41 @@ function buildGalleryViewer(file, media, lb) {
     curSpread = idx;
     track.style.transform = 'translateX(-' + (idx * 100) + '%)';
     if (counter) counter.textContent = (curSpread + 1) + ' / ' + numSpreads;
+    // Hide spread until images load, then show + resize once
+    var spread = track.children[curSpread];
+    if (spread) {
+      spread.style.opacity = '0';
+      var imgs = spread.querySelectorAll('img');
+      var need = imgs.length, done = 0;
+      var scheduled = false;
+      if (need === 0) { spread.style.opacity = ''; fitLb(); return; }
+      var onDone = function() { if (scheduled) return; done++; if (done >= need) { scheduled = true; (function tryLb() { fitLb(); requestAnimationFrame(function(){ layoutCurrentSpread(); var _all = true; for (var _i = 0; _i < imgs.length; _i++) { if (imgs[_i] instanceof HTMLImageElement && imgs[_i].complete && !imgs[_i].naturalWidth) { _all = false; break; } } if (_all) { spread.style.opacity = ''; } else { requestAnimationFrame(tryLb); } }); })(); } };
+      for (var i = 0; i < need; i++) {
+        imgs[i].onload = onDone;
+        imgs[i].onerror = onDone;
+        if (imgs[i].complete) { done++; }
+      }
+      if (done >= need && !scheduled) { scheduled = true; (function tryLb() { fitLb(); requestAnimationFrame(function(){ layoutCurrentSpread(); var _all = true; for (var _i = 0; _i < imgs.length; _i++) { if (imgs[_i] instanceof HTMLImageElement && imgs[_i].complete && !imgs[_i].naturalWidth) { _all = false; break; } } if (_all) { spread.style.opacity = ''; } else { requestAnimationFrame(tryLb); } }); })(); }
+    }
   }
+
+  // Hide first spread until images load, then show + resize
+  (function() {
+    var first = track.children[0];
+    if (!first) return;
+    first.style.opacity = '0';
+    var imgs = first.querySelectorAll('img');
+    var need = imgs.length, done = 0;
+    var scheduled = false;
+    if (need === 0) { first.style.opacity = ''; fitLb(); return; }
+    var onDone = function() { if (scheduled) return; done++; if (done >= need) { scheduled = true; (function tryLb() { fitLb(); requestAnimationFrame(function(){ layoutCurrentSpread(); var _all = true; for (var _i = 0; _i < imgs.length; _i++) { if (imgs[_i] instanceof HTMLImageElement && imgs[_i].complete && !imgs[_i].naturalWidth) { _all = false; break; } } if (_all) { first.style.opacity = ''; } else { requestAnimationFrame(tryLb); } }); })(); } };
+    for (var i = 0; i < need; i++) {
+      imgs[i].onload = onDone;
+      imgs[i].onerror = onDone;
+      if (imgs[i].complete) { done++; }
+    }
+    if (done >= need && !scheduled) { scheduled = true; (function tryLb() { fitLb(); requestAnimationFrame(function(){ layoutCurrentSpread(); var _all = true; for (var _i = 0; _i < imgs.length; _i++) { if (imgs[_i] instanceof HTMLImageElement && imgs[_i].complete && !imgs[_i].naturalWidth) { _all = false; break; } } if (_all) { first.style.opacity = ''; } else { requestAnimationFrame(tryLb); } }); })(); }
+  })();
 
   var counter = null;
   if (numSpreads > 1) {
@@ -987,6 +1054,19 @@ function buildGalleryViewer(file, media, lb) {
     counter.textContent = '1 / ' + numSpreads;
     counter.style.cssText = 'position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.55);color:#fff;padding:3px 10px;border-radius:10px;font-size:12px;pointer-events:none;z-index:5;font-family:sans-serif';
     media.appendChild(counter);
+  }
+
+  // Click zones for spread navigation
+  if (numSpreads > 1) {
+    var prevZone = document.createElement('div');
+    prevZone.style.cssText = 'position:absolute;left:0;top:0;width:33%;height:100%;cursor:w-resize;z-index:2';
+    prevZone.addEventListener('click', function(e) { e.stopPropagation(); goTo(curSpread - 1); });
+    media.appendChild(prevZone);
+
+    var nextZone = document.createElement('div');
+    nextZone.style.cssText = 'position:absolute;right:0;top:0;width:33%;height:100%;cursor:e-resize;z-index:2';
+    nextZone.addEventListener('click', function(e) { e.stopPropagation(); goTo(curSpread + 1); });
+    media.appendChild(nextZone);
   }
 
   // Capture-phase keyboard: intercept before lightbox handler
@@ -1005,8 +1085,18 @@ function buildGalleryViewer(file, media, lb) {
     }
   };
   document.addEventListener('keydown', kb, true);
+
+  var onResize = function() {
+    fitLb();
+    layoutCurrentSpread();
+  };
+  window.addEventListener('resize', onResize);
+
+  var _origCleanup = media._kbCleanup || function(){};
   media._kbCleanup = function() {
+    _origCleanup();
     document.removeEventListener('keydown', kb, true);
+    window.removeEventListener('resize', onResize);
   };
 }
 

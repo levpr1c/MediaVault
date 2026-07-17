@@ -4289,8 +4289,11 @@ def _quick_scan(force=False):
                     basename = os.path.basename(path)
                     new_rel = name_to_rel.get(basename)
                     if new_rel:
-                        db.execute('UPDATE files SET path = ? WHERE path = ?', [new_rel, path])
-                        log_debug('[Relocate quick_scan] %s → %s', path, new_rel)
+                        try:
+                            db.execute('UPDATE files SET path = ? WHERE path = ?', [new_rel, path])
+                            log_debug('[Relocate quick_scan] %s → %s', path, new_rel)
+                        except Exception:
+                            _remove_stale_record(db, path, 'quick_scan: relocation target already in DB')
                     else:
                         _remove_stale_record(db, path, 'quick_scan: file not found on disk')
                     stale_count += 1
@@ -4774,7 +4777,18 @@ def _folder_sql_clause(ft, settings):
         return ('(path LIKE ? OR path LIKE ?)', [fdir + '/%', dl_dir + '/nhentai/%'])
     if ft == 'downloads':
         dl_dir = settings.get('downloads_dir', 'Downloads')
-        return ("(folder_type = 'downloads' AND (path LIKE ? OR path LIKE ?))", [f'{dl_dir}/Rule34/%', f'{dl_dir}/Danbooru/%'])
+        seen_folders = set()
+        like_patterns = []
+        for builtin in ('Rule34', 'Danbooru'):
+            like_patterns.append(f'{dl_dir}/{builtin}/%')
+            seen_folders.add(builtin)
+        plugin_site_folders = _get_plugin_site_folders()
+        for site_name, dl_folder in plugin_site_folders.items():
+            if dl_folder and dl_folder not in seen_folders:
+                like_patterns.append(f'{dl_dir}/{dl_folder}/%')
+                seen_folders.add(dl_folder)
+        placeholders = ' OR '.join(['path LIKE ?'] * len(like_patterns))
+        return (f"(folder_type = 'downloads' AND ({placeholders}))", like_patterns)
     return ('1=0', [])
 
 # Загрузка галереи с пагинацией. Параметры: page, per_page. Возвращает список файлов с тегами.

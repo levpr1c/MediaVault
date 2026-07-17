@@ -7923,4 +7923,6 @@ def main():
         app.run(host=args.bind, port=args.port, debug=(args.debug == 'debug'), use_reloader=use_reloader, threaded=True)
 
 if __name__ == '__main__':
-    main()
+    from app import create_app
+    application = create_app()
+    application.run(host='0.0.0.0', port=5050, debug=True)

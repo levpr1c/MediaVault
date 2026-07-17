@@ -71,6 +71,11 @@
 - `PluginManager` — загрузчик: `discover()`, `get_search_plugins()`, `get_gallery_plugins()`
 - Плагины: `plugin_type` (search/gallery/both), `gallery_type` (manga/single)
 
+## ПРАВИЛА
+
+- **Коммиты на русском:** коммиты пишем на русском языке
+- **Универсальность плагинов:** при работе с плагинами код должен быть универсальным и не упоминать названия конкретных плагинов в коде MediaVault
+
 ## ТЕХДОЛГ
 
 1. **Монолит `web_app.py`** — Flask Blueprints по группам: auth, media, tags, comics, content_search, admin

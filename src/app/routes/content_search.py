@@ -1,0 +1,883 @@
+"""Blueprint content_search: 13 API-роутов поиска и загрузки контента.
+
+Миграция из web_app.py (строки 2107-3578).
+"""
+
+import os
+import re
+import time
+import math
+import json
+from types import SimpleNamespace
+
+import requests
+from flask import Blueprint, jsonify, request, current_app, session
+
+from ..helpers import log_info, log_debug, log_error, log_debug_red
+from ..database import (
+    _ensure_db_schema, get_db, _ensure_categories, _NHENTAI_TYPE_MAP,
+)
+from ..auth import admin_required, auth_required, api_error_handler
+from ..i18n import _t
+from ..plugins import get_plugin_for_site, get_plugin_download_folder
+from ..config import SETTINGS_FILE
+from ..tasks.content_search import (
+    start_background_task, download_tasks, download_tasks_lock,
+    bg_download_file, bg_download_manga, bg_download_plugin, dl_plugin_page,
+    _get_auto_tags, _get_image_dimensions, _get_aspect_ratio_tag,
+    _get_file_type, _compute_dhash,
+)
+
+content_search = Blueprint('content_search', __name__)
+
+
+def _load_settings():
+    """Ленивый импорт load_settings из web_app."""
+    from web_app import load_settings
+    return load_settings()
+
+
+def _find_file_in_db(path):
+    """Ленивый импорт find_file_in_db из web_app."""
+    from web_app import find_file_in_db
+    return find_file_in_db(path)
+
+
+@content_search.route('/api/content-mgmt/search')
+@admin_required
+@api_error_handler
+def api_content_search():
+    """API: parallel search across selected sites."""
+    q = request.args.get('q', '').strip()
+    page = request.args.get('page', 1, type=int)
+    sites_param = request.args.get('sites', 'r34,dan,nhentai,eh')
+    filter_ai = request.args.get('filter_ai', '0') == '1'
+    if not q:
+        return jsonify({'error': 'no query'}), 400
+    from backends import search_tags
+    import concurrent.futures
+    site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai'}
+
+    plugin_site_map = {}
+    pm = current_app.extensions.get('plugin_manager')
+    loaded_plugins = current_app.extensions.get('plugins_loaded', {})
+    if pm:
+        _loaded = pm.list_loaded()
+        for info in _loaded:
+            if 'search' not in info.get('methods', []):
+                continue
+            instance = loaded_plugins.get(info['name'])
+            instance_meta = {}
+            if instance and hasattr(instance, 'get_metadata'):
+                try:
+                    instance_meta = instance.get_metadata()
+                except Exception:
+                    pass
+            meta = {**info['metadata'], **instance_meta}
+            search_sites = meta.get('search_sites', []) or [info['name']]
+            if instance and hasattr(instance, 'search'):
+                for sid in search_sites:
+                    plugin_site_map[sid] = instance
+
+    all_site_keys = set(site_map.keys()) | set(plugin_site_map.keys())
+    requested_sites = sites_param.split(',') if sites_param else []
+    standard_sites = [site_map[s] for s in requested_sites if s in site_map]
+    plugin_sites = [s for s in requested_sites if s in plugin_site_map]
+
+    results = {}
+    total = 0
+    log_debug('[ContentSearch API] query="%s" standard=%s plugins=%s page=%d filter_ai=%d', q, standard_sites, plugin_sites, page, filter_ai)
+    settings = _load_settings()
+    nh_has_key = bool(settings.get('credentials', {}).get('nhentai', {}).get('key', ''))
+    nh_key_warning = False
+    if 'nhentai' in standard_sites:
+        fb = settings.get('fetch_backend', {})
+        nh_backend = fb.get('nhentai') or 'gallerydl'
+        if nh_backend == 'api_raw':
+            log_debug('[NHentai] using api_raw backend (public API v2)')
+        log_debug('[NHentai] key_exists=%s backend=%s', nh_has_key, nh_backend)
+
+    if standard_sites:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(standard_sites)) as exc:
+            fut = {}
+            for s in standard_sites:
+                site_q = q
+                if filter_ai and s == 'rule34':
+                    site_q = q + ' -ai_generated -ai -ai_assisted'
+                if s == 'nhentai':
+                    log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
+                fut[s] = exc.submit(search_tags, s, site_q, page, settings)
+            for s in standard_sites:
+                try:
+                    results[s] = fut[s].result(timeout=30)
+                    n = len(results[s].get('results', []))
+                    total += results[s].get('total', n)
+                    if s == 'nhentai':
+                        log_debug('[NHentai] response: %d results total=%d', n, results[s].get('total', n))
+                    log_debug('[ContentSearch API] %s: %d results', s, n)
+                except Exception as e:
+                    results[s] = {'results': [], 'total': 0}
+                    if s == 'nhentai':
+                        log_debug_red('[NHentai] search ERROR: %s', e)
+                    log_debug_red('[ContentSearch API] %s ERROR: %s', s, e)
+
+    for s in plugin_sites:
+        instance = plugin_site_map[s]
+        try:
+            plugin_results = instance.search(q, page=page)
+            raw = plugin_results.get('results', [])
+            results[s] = {
+                'results': [
+                    {
+                        **r,
+                        '_source': s,
+                        '_sourceUrl': r.get('url', ''),
+                        'file_url': r.get('file_url', r.get('url', '')),
+                        'preview_url': r.get('preview_url', r.get('thumbnail', '')),
+                    }
+                    for r in raw
+                ],
+                'total': plugin_results.get('total', 0),
+            }
+            total += results[s]['total']
+            log_debug('[ContentSearch API] plugin %s: %d results', s, results[s]['total'])
+        except Exception as e:
+            results[s] = {'results': [], 'total': 0}
+            log_debug_red('[ContentSearch API] plugin %s ERROR: %s', s, e)
+
+    cat_fields = {
+        'tag_artist': 'artist',
+        'tag_character': 'character',
+        'tag_copyright': 'copyright',
+        'tag_translator': 'translator',
+        'tag_general': 'general',
+        'tag_meta': 'meta',
+        'tag_language': 'language',
+        'tag_category': 'category',
+    }
+    cat_colors = {
+        'artist': '#ff4444',
+        'character': '#44cc44',
+        'copyright': '#4488ff',
+        'translator': '#ff8800',
+        'general': '#cccccc',
+        'meta': '#999999',
+        'language': '#ffaa00',
+        'category': '#aa66ff',
+        'uncategorized': '#666666',
+    }
+    db_cat_map = {}
+    try:
+        _ensure_db_schema()
+        db = get_db()
+        db_rows = db.execute('SELECT tag_name, category FROM tag_category_members').fetchall()
+        color_rows = db.execute('SELECT name, color FROM tag_categories').fetchall()
+        db.close()
+        for tag_name, cat_name in db_rows:
+            db_cat_map[tag_name] = cat_name
+        for cat_name, color in color_rows:
+            cat_colors[cat_name] = color
+    except Exception:
+        pass
+    for site_key, site_data in results.items():
+        items = site_data.get('results', [])
+        for r in items:
+            all_categorized = set()
+            tags_by_cat = {}
+            for field, cat_name in cat_fields.items():
+                tags = r.get(field, [])
+                if tags:
+                    tags_by_cat[cat_name] = tags
+                    for t in tags:
+                        all_categorized.add(t)
+            remaining = [t for t in r.get('tags', []) if t not in all_categorized]
+            uncategorized = []
+            for t in remaining:
+                db_cat = db_cat_map.get(t)
+                if db_cat:
+                    tags_by_cat.setdefault(db_cat, []).append(t)
+                else:
+                    uncategorized.append(t)
+            if uncategorized:
+                tags_by_cat['uncategorized'] = uncategorized
+            r['tags_by_category'] = tags_by_cat
+            if site_key == 'danbooru':
+                artists = r.get('tag_artist') or []
+                r['author'] = artists[0] if artists else ''
+                r.setdefault('created_at', '')
+            elif site_key == 'rule34':
+                tags = r.get('tags', [])
+                author = ''
+                for tag in tags:
+                    if isinstance(tag, str) and tag.startswith('author:'):
+                        author = tag[len('author:'):].strip()
+                        break
+                r['author'] = author
+                r.setdefault('created_at', '')
+            elif site_key == 'nhentai':
+                artist_tags = r.get('tag_artist') or []
+                if artist_tags:
+                    r['author'] = artist_tags[0] if isinstance(artist_tags, list) else str(artist_tags)
+                else:
+                    tags = r.get('tags', [])
+                    author = ''
+                    for tag in tags:
+                        if isinstance(tag, str) and tag.startswith('artist:'):
+                            author = tag.split(':', 1)[1].strip()
+                            break
+                    r['author'] = author
+                r.setdefault('created_at', '')
+            else:
+                r.setdefault('author', '')
+                r.setdefault('created_at', '')
+    log_debug('[ContentSearch API] done: query="%s" total=%d', q, total)
+    resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
+    if nh_key_warning:
+        resp['nhentai_warning'] = True
+    return jsonify(resp)
+
+
+@content_search.route('/api/content-mgmt/plugin-sources')
+@admin_required
+@api_error_handler
+def api_content_mgmt_plugin_sources():
+    """Return search sources from loaded plugins that have search() capability."""
+    sources = []
+    pm = current_app.extensions.get('plugin_manager')
+    loaded_plugins = current_app.extensions.get('plugins_loaded', {})
+    if pm:
+        for info in pm.list_loaded():
+            if 'search' not in info.get('methods', []):
+                continue
+            name = info['name']
+            instance = loaded_plugins.get(name)
+            instance_meta = {}
+            if instance:
+                try:
+                    instance_meta = instance.get_metadata()
+                except Exception:
+                    pass
+            meta = {**info['metadata'], **instance_meta}
+            search_sites = meta.get('search_sites', []) or [name]
+            for site_id in search_sites:
+                is_gallery = False
+                if instance:
+                    try:
+                        is_gallery = (hasattr(instance, 'scraper') and hasattr(instance.scraper, 'get_pages')) or hasattr(instance, 'get_pages')
+                    except Exception:
+                        pass
+                sources.append({
+                    'id': site_id,
+                    'label': meta.get('description', site_id),
+                    'type': 'gallery' if is_gallery else 'single',
+                    'gallery_type': meta.get('gallery_type', 'manga') if is_gallery else None,
+                })
+    return jsonify({'sources': sources})
+
+
+@content_search.route('/api/content-mgmt/search/nhentai-gallery')
+@admin_required
+@api_error_handler
+def api_content_search_nhentai_gallery():
+    """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
+    gid = request.args.get('gid', '').strip()
+    if not gid or not gid.isdigit():
+        return jsonify({'error': 'invalid gid'}), 400
+    settings = _load_settings()
+    backend_name = (settings.get('fetch_backend', {}) or {}).get('nhentai', 'api_raw')
+    if backend_name == 'gallerydl':
+        from backends.gallerydl import GalleryDlBackend
+        backend = GalleryDlBackend()
+        meta = backend.fetch_gallery(gid, settings)
+    else:
+        from backends.api_raw import ApiRawBackend
+        backend = ApiRawBackend()
+        meta = backend._fetch_nhentai(gid, settings)
+    if not meta or not meta.get('media_id'):
+        return jsonify({'error': 'gallery not found'}), 404
+    return jsonify(meta)
+
+
+@content_search.route('/api/content-mgmt/search/plugin-gallery')
+@admin_required
+@api_error_handler
+def api_content_search_plugin_gallery():
+    """Fetch manga gallery pages via plugin scraper."""
+    site = request.args.get('site', '') or request.args.get('source', '')
+    manga_url = request.args.get('url', '')
+    if not site or not manga_url:
+        return jsonify({'error': 'site and url required'}), 400
+
+    _, instance = get_plugin_for_site(site)
+    if not instance:
+        return jsonify({'error': f'plugin for site "{site}" not available'}), 503
+
+    get_pages_fn = None
+    get_details_fn = None
+    if hasattr(instance, 'scraper') and instance.scraper and hasattr(instance.scraper, 'get_pages'):
+        get_pages_fn = instance.scraper.get_pages
+        if hasattr(instance.scraper, 'get_details'):
+            get_details_fn = instance.scraper.get_details
+    elif hasattr(instance, 'get_pages'):
+        get_pages_fn = instance.get_pages
+        if hasattr(instance, 'get_details'):
+            get_details_fn = instance.get_details
+
+    if not get_pages_fn:
+        return jsonify({'error': f'plugin for site "{site}" does not support gallery'}), 503
+
+    try:
+        pages = get_pages_fn(manga_url)
+        if not pages:
+            return jsonify({'error': 'no pages found for this manga'}), 404
+
+        page_urls = [p.get('image_url', '') for p in pages]
+        page_types = [p.get('type', 'image') for p in pages]
+        page_posters = [p.get('preview_url', '') for p in pages]
+
+        details_obj = None
+        if get_details_fn:
+            try:
+                details = get_details_fn(manga_url)
+                if isinstance(details, dict):
+                    inner = details.get('details') or details
+                    details_obj = SimpleNamespace(
+                        title=inner.get('title', ''),
+                        tags=inner.get('tags', []),
+                        description=inner.get('description', ''),
+                        author=inner.get('author', ''),
+                        cover_url=inner.get('cover_url', ''),
+                    )
+                elif details:
+                    details_obj = details
+            except Exception:
+                pass
+
+        meta = instance.get_metadata()
+        gallery_type = meta.get('gallery_type', 'manga')
+
+        return jsonify({
+            'success': True,
+            'page_urls': page_urls,
+            'page_types': page_types,
+            'page_posters': page_posters,
+            'num_pages': len(pages),
+            'title': details_obj.title if details_obj else '',
+            'tags': details_obj.tags if details_obj else [],
+            'description': details_obj.description if details_obj else '',
+            'author': details_obj.author if details_obj else '',
+            'cover_url': details_obj.cover_url if details_obj else '',
+            'gallery_type': gallery_type,
+        })
+    except Exception as e:
+        log_error('[plugin-gallery] error site=%s: %s', site, e)
+        return jsonify({'error': str(e)}), 500
+
+
+@content_search.route('/api/content-mgmt/search/download', methods=['GET', 'POST'])
+@auth_required
+@api_error_handler
+def api_content_search_download():
+    """Download a remote file to the gallery directory and save tags to DB."""
+    if request.method == 'POST':
+        data = request.get_json()
+        if data is None:
+            return jsonify({'error': 'no data'}), 400
+        url = (data.get('url') or '').strip()
+        source = (data.get('source') or '').strip()
+        tags_str = (data.get('tags') or '').strip()
+        tags_by_category = data.get('tags_by_category') or {}
+    else:
+        url = request.args.get('url', '').strip()
+        source = request.args.get('source', '').strip()
+        tags_str = request.args.get('tags', '').strip()
+        tags_by_category = {}
+
+    if not url or not source:
+        return jsonify({'error': 'Missing url or source'}), 400
+
+    settings = _load_settings()
+    media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        return jsonify({'error': 'Media directory not configured'}), 400
+
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        return jsonify({'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')}), 400
+
+    if not re.match(r'^[a-zA-Z0-9]+$', source):
+        return jsonify({'error': 'Invalid source name'}), 400
+
+    _SOURCE_FOLDER = {
+        'r34': 'Rule34', 'dan': 'Danbooru',
+        'nhentai': 'nHentai', 'eh': 'E-Hentai',
+    }
+    plugin_folder = get_plugin_download_folder(source)
+    source = plugin_folder or _SOURCE_FOLDER.get(source, source.lower())
+    dl_dir = settings.get('downloads_dir', 'Downloads')
+    target_dir = os.path.join(media_dir, dl_dir, source)
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+    except Exception as e:
+        return jsonify({'error': 'Cannot create directory: ' + str(e)}), 500
+
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    filename = os.path.basename(parsed.path) or 'download'
+    filename = os.path.basename(filename)
+    target_path = os.path.join(target_dir, filename)
+
+    was_downloaded = False
+    if not os.path.exists(target_path):
+        try:
+            r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+            r.raise_for_status()
+            with open(target_path, 'wb') as f:
+                for chunk in r.iter_content(chunk_size=8192):
+                    f.write(chunk)
+            log_info('[ContentSearch] Downloaded: %s -> %s', url, target_path)
+            was_downloaded = True
+        except Exception as e:
+            return jsonify({'error': 'Download failed: ' + str(e)}), 500
+
+    rel_path = os.path.relpath(target_path, media_dir)
+    _ensure_db_schema()
+
+    if tags_str:
+        existing = _find_file_in_db(rel_path)
+        ext = os.path.splitext(target_path)[1].lower()
+        ftype = _get_file_type(ext)
+        auto_tags = _get_auto_tags(target_path)
+        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
+        for t in tags_str.split(','):
+            t = t.strip()
+            if t:
+                auto_set.add(t)
+        stat = os.stat(target_path)
+        name = os.path.basename(rel_path)
+        width = height = 0
+        if ftype == 'image':
+            width, height = _get_image_dimensions(target_path)
+        ar_tag = _get_aspect_ratio_tag(width, height) if width and height else ''
+        if ar_tag:
+            auto_set.add(ar_tag)
+        merged = ','.join(sorted(auto_set))
+        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+        gd = settings.get('gallery_dir', 'Gallery')
+        cd = settings.get('comics_dir', 'Comics')
+        dd = settings.get('downloads_dir', 'Downloads')
+        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+        db = get_db()
+        if existing:
+            existing_tags = existing['tags'] or ''
+            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+            existing_set.update(auto_set)
+            merged = ','.join(sorted(existing_set))
+            db.execute('UPDATE files SET tags=?, width=?, height=?, mtime=? WHERE path=?',
+                       [merged, width or existing.get('width', 0), height or existing.get('height', 0),
+                        int(os.path.getmtime(target_path)), rel_path])
+        else:
+            db.execute(
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [rel_path, name, ftype, stat.st_size, int(stat.st_mtime), merged, width, height,
+                 int(time.time()), folder_type]
+            )
+        db.commit()
+        db.close()
+        log_info('[ContentSearch] Saved tags for %s: %d tags', rel_path, len(auto_set))
+
+    if tags_by_category and source.lower() in ('danbooru', 'dan'):
+        dan_result = {}
+        for short_cat, tag_list in tags_by_category.items():
+            if isinstance(tag_list, list):
+                dan_result['tag_' + short_cat] = tag_list
+        _ensure_categories(dan_result)
+
+    return jsonify({'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)})
+
+
+@content_search.route('/api/content-mgmt/search/check-manga-dir')
+@auth_required
+@api_error_handler
+def api_content_search_check_manga_dir():
+    """Check if a manga folder already exists for this gid."""
+    gid = request.args.get('gid', '').strip()
+    media_id = request.args.get('media_id', '').strip()
+    title = request.args.get('title', '').strip()
+    if not gid:
+        return jsonify({'error': 'Missing gid'}), 400
+
+    s = _load_settings()
+    media_dir = s.get('media_dir', '')
+    dl_dir = s.get('downloads_dir', 'Downloads')
+    folder_name = str(gid)
+    if title:
+        safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80]
+        if safe_title:
+            folder_name = safe_title + '_' + str(gid)
+    target_dir = os.path.join(media_dir, dl_dir, 'nHentai', folder_name) if media_dir else ''
+    dir_exists = bool(target_dir and os.path.isdir(target_dir) and os.listdir(target_dir))
+
+    existing_comics = None
+    try:
+        db = get_db()
+        row = db.execute('SELECT id, title FROM comics WHERE source=? AND source_id=?',
+                         ['nhentai', str(gid)]).fetchone()
+        if row:
+            existing_comics = {'id': row[0], 'title': row[1]}
+        db.close()
+    except Exception:
+        pass
+
+    return jsonify({
+        'exists': dir_exists,
+        'dir': target_dir if media_dir else '',
+        'comics': existing_comics
+    })
+
+
+@content_search.route('/api/content-mgmt/search/download-manga', methods=['POST'])
+@auth_required
+@api_error_handler
+def api_content_search_download_manga():
+    """Download all pages of an NHentai gallery into a subfolder."""
+    data = request.get_json()
+    if data is None:
+        return jsonify({'error': 'no data'}), 400
+
+    source = (data.get('source') or '').strip()
+    gid = data.get('gid')
+    media_id = data.get('media_id')
+    num_pages = int(data.get('num_pages') or 1)
+    title = (data.get('title') or '').strip()
+    tags_str = (data.get('tags') or '').strip()
+
+    if not gid or not media_id:
+        return jsonify({'error': 'Missing gid or media_id'}), 400
+
+    settings = _load_settings()
+    media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        return jsonify({'error': 'Media directory not configured'}), 400
+
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        return jsonify({'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')}), 400
+
+    dl_dir = settings.get('downloads_dir', 'Downloads')
+    folder_name = str(gid)
+    if title:
+        safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80]
+        if safe_title:
+            folder_name = safe_title + '_' + str(gid)
+    target_dir = os.path.join(media_dir, dl_dir, 'nHentai', folder_name)
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+    except Exception as e:
+        return jsonify({'error': 'Cannot create directory: ' + str(e)}), 500
+
+    _ensure_db_schema()
+    gd = settings.get('gallery_dir', 'Gallery')
+    cd = settings.get('comics_dir', 'Comics')
+    dd = settings.get('downloads_dir', 'Downloads')
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    page_urls = []
+    api_tags = []
+    api_tag_types = {}
+    try:
+        r = requests.get(f'https://nhentai.net/api/v2/galleries/{gid}',
+                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
+        if r.status_code == 200:
+            d = r.json()
+            for t in d.get('tags', []):
+                name = t.get('name', '')
+                ttype = t.get('type', 'tag')
+                if name:
+                    api_tags.append(name)
+                    api_tag_types[name] = ttype
+            pages = d.get('pages', [])
+            for i, pg in enumerate(pages, 1):
+                path = pg.get('path', '')
+                if path:
+                    page_urls.append(f"https://i.nhentai.net/{path}")
+    except Exception:
+        pass
+
+    if api_tags:
+        all_tags = set()
+        if tags_str:
+            all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
+        all_tags.update(api_tags)
+        tags_str = ','.join(sorted(all_tags))
+
+    if not page_urls:
+        for i in range(1, num_pages + 1):
+            page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
+
+    log_info('[ContentSearch] Manga start: gid=%s title="%s" pages=%d dir=%s',
+             gid, title or '(no title)', len(page_urls), target_dir)
+
+    def _dl_page(url, path):
+        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
+        r.raise_for_status()
+        with open(path, 'wb') as f:
+            f.write(r.content)
+
+    downloaded = {}
+    errors = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {}
+        for n, url in enumerate(page_urls, 1):
+            ext = url.rsplit('.', 1)[-1]
+            filename = str(n) + '.' + ext
+            target_path = os.path.join(target_dir, filename)
+            if os.path.exists(target_path):
+                downloaded[n] = (target_path, filename, ext)
+                continue
+            futs[pool.submit(_dl_page, url, target_path)] = (n, filename, ext)
+
+        for f in as_completed(futs):
+            n, filename, ext = futs[f]
+            try:
+                f.result()
+                downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
+            except Exception as e:
+                log_error('[ContentSearch] manga page %d FAILED: %s', n, e)
+                errors += 1
+
+    count = 0
+    for n in sorted(downloaded):
+        target_path, filename, ext = downloaded[n]
+        rel_path = os.path.relpath(target_path, media_dir)
+        ftype = 'image'
+        auto_tags = _get_auto_tags(target_path)
+        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
+        for t in tags_str.split(','):
+            t = t.strip()
+            if t:
+                auto_set.add(t)
+        stat = os.stat(target_path)
+        w, h = _get_image_dimensions(target_path)
+
+        ar_tag = _get_aspect_ratio_tag(w, h) if w and h else ''
+        if ar_tag:
+            auto_set.add(ar_tag)
+        merged = ','.join(sorted(auto_set))
+        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+
+        log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
+                 n, len(page_urls), w, h, stat.st_size / 1024, len(auto_set))
+
+        existing = _find_file_in_db(rel_path)
+        db = get_db()
+        if existing:
+            existing_tags = existing['tags'] or ''
+            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+            existing_set.update(auto_set)
+            merged = ','.join(sorted(existing_set))
+            db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
+                       [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
+        else:
+            db.execute(
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
+                 int(time.time()), folder_type]
+            )
+        if api_tags:
+            for tag in api_tags:
+                db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
+                           [rel_path, tag, 'nhentai'])
+        db.commit()
+        db.close()
+        count += 1
+
+    log_info('[ContentSearch] Manga downloaded: gid=%s, %d pages, %d errors', gid, count, errors)
+
+    comics_id = None
+    if count > 0:
+        try:
+            db = get_db()
+            existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
+                                  ['nhentai', str(gid)]).fetchone()
+            if existing:
+                comics_id = existing[0]
+                log_info('[ContentSearch] manga gid=%s: comics already exists id=%d, skipping', gid, comics_id)
+                db.close()
+            else:
+                pages_rel = sorted(
+                    os.path.relpath(os.path.join(target_dir, f), media_dir)
+                    for f in os.listdir(target_dir)
+                    if os.path.isfile(os.path.join(target_dir, f))
+                )
+                pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                comics_title = title or 'NHentai #' + str(gid)
+                cover = pages_rel[0] if pages_rel else None
+                c = db.execute('INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
+                               [comics_title, cover, 'nhentai', str(gid), tags_str or None])
+                comics_id = c.lastrowid
+                for i, p in enumerate(pages_rel):
+                    db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
+                               [comics_id, i + 1, p])
+                db.commit()
+                if api_tags and api_tag_types:
+                    try:
+                        for ntype, cat in _NHENTAI_TYPE_MAP.items():
+                            db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
+                                       [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
+                        for tag_name in api_tags:
+                            ntype = api_tag_types.get(tag_name, 'tag')
+                            cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
+                            db.execute("""
+                                INSERT INTO tag_category_members (tag_name, category, source, last_updated)
+                                VALUES (?, ?, 'nhentai', ?)
+                                ON CONFLICT(tag_name) DO UPDATE SET
+                                    category = excluded.category,
+                                    source = 'nhentai',
+                                    last_updated = excluded.last_updated
+                            """, [tag_name, cat, int(time.time())])
+                        db.commit()
+                        log_info('[ContentSearch] manga gid=%s: inserted %d tags into tag_category_members',
+                                 gid, len(api_tags))
+                    except Exception as e:
+                        log_error('[ContentSearch] Failed to insert NHentai categories for gid=%s: %s', gid, e)
+                db.close()
+                log_info('[ContentSearch] Comics auto-created: id=%d title="%s" pages=%d', comics_id, comics_title, len(pages_rel))
+        except Exception as e:
+            log_error('[ContentSearch] Comics auto-create failed: %s', e)
+
+    return jsonify({'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id})
+
+
+@content_search.route('/api/content-mgmt/search/download-async', methods=['POST'])
+@auth_required
+@api_error_handler
+def api_content_search_download_async():
+    """Start a single-file download in background. Returns task_id immediately."""
+    data = request.get_json()
+    if data is None:
+        return jsonify({'error': 'no data'}), 400
+    url = (data.get('url') or '').strip()
+    source = (data.get('source') or '').strip()
+    tags_str = (data.get('tags') or '').strip()
+    tags_by_category = data.get('tags_by_category') or {}
+    if not url or not source:
+        return jsonify({'error': 'Missing url or source'}), 400
+
+    task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category)
+    return jsonify({'task_id': task_id})
+
+
+@content_search.route('/api/content-mgmt/search/download-manga-async', methods=['POST'])
+@auth_required
+@api_error_handler
+def api_content_search_download_manga_async():
+    """Start a manga download in background. Returns task_id immediately."""
+    data = request.get_json()
+    if data is None:
+        return jsonify({'error': 'no data'}), 400
+    gid = data.get('gid')
+    media_id = data.get('media_id')
+    num_pages = int(data.get('num_pages') or 1)
+    title = (data.get('title') or '').strip()
+    tags_str = (data.get('tags') or '').strip()
+    overwrite = data.get('overwrite') is True
+    if not gid or not media_id:
+        return jsonify({'error': 'Missing gid or media_id'}), 400
+
+    task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
+    return jsonify({'task_id': task_id})
+
+
+@content_search.route('/api/content-mgmt/search/download-plugin-async', methods=['POST'])
+@admin_required
+@api_error_handler
+def api_content_search_download_plugin_async():
+    """Start async download of plugin manga pages. Returns task_id."""
+    data = request.get_json()
+    if data is None:
+        return jsonify({'error': 'no data'}), 400
+    site = (data.get('site') or data.get('source') or '').strip()
+    manga_url = (data.get('url') or '').strip()
+    title = (data.get('title') or '').strip()
+    tags_str = (data.get('tags') or '').strip()
+    request_comic = data.get('request_comic', True)
+    comic_title = (data.get('comic_title') or '').strip()
+    if not site or not manga_url:
+        return jsonify({'error': 'site and url required'}), 400
+
+    _, instance = get_plugin_for_site(site)
+    if not instance or not hasattr(instance, 'scraper') or not instance.scraper:
+        return jsonify({'error': f'plugin for site "{site}" not available'}), 503
+
+    task_id = start_background_task(site, bg_download_plugin, site, manga_url, title, tags_str, instance.scraper, request_comic, comic_title)
+    return jsonify({'task_id': task_id})
+
+
+@content_search.route('/api/content-mgmt/search/task/<task_id>')
+@auth_required
+@api_error_handler
+def api_content_search_task_status(task_id):
+    """Return status of a background download task."""
+    with download_tasks_lock:
+        t = download_tasks.get(task_id)
+        if not t:
+            return jsonify({'error': 'task not found'}), 404
+        return jsonify({
+            'type': t['type'], 'status': t['status'],
+            'progress': t['progress'], 'total': t['total'], 'errors': t['errors'],
+            'message': t.get('message', ''),
+            'result': t.get('result_data')
+        })
+
+
+@content_search.route('/api/mount-check')
+@auth_required
+@api_error_handler
+def api_mount_check():
+    """Check if media_dir is mounted (has files)."""
+    settings = _load_settings()
+    media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        return jsonify({'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')})
+    if not os.path.isdir(media_dir):
+        return jsonify({'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')})
+    try:
+        entries = os.listdir(media_dir)
+        has_content = any(not e.startswith('.') for e in entries)
+        if not has_content:
+            if 'Cryptomator' in media_dir:
+                msg = _t('storageEmptyVaultLocked')
+            else:
+                msg = _t('contentSearchStorageEmpty')
+            return jsonify({'mounted': True, 'empty': True, 'message': msg})
+        return jsonify({'mounted': True, 'empty': False})
+    except Exception as e:
+        return jsonify({'mounted': False, 'empty': True, 'message': str(e)})
+
+
+@content_search.route('/api/content-mgmt/search/create-folders', methods=['POST'])
+@admin_required
+@api_error_handler
+def api_content_search_create_folders():
+    """Create Gallery/, Comics/, Downloads/ subdirs in media_dir."""
+    settings = _load_settings()
+    media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        return jsonify({'error': 'media_dir not configured'}), 400
+    if not os.path.isdir(media_dir):
+        return jsonify({'error': 'media_dir does not exist'}), 400
+    created = []
+    existing = []
+    for sub in [settings.get('gallery_dir', 'Gallery'), settings.get('comics_dir', 'Comics'), settings.get('downloads_dir', 'Downloads')]:
+        path = os.path.join(media_dir, sub)
+        try:
+            if os.path.isdir(path):
+                existing.append(sub)
+            else:
+                os.makedirs(path, exist_ok=True)
+                created.append(sub)
+        except Exception as e:
+            return jsonify({'error': 'Cannot create ' + sub + ': ' + str(e)}), 500
+    log_info('[ContentSearch] Folders: created=%s existing=%s', ', '.join(created) or '-', ', '.join(existing) or '-')
+    return jsonify({'ok': True, 'created': created, 'existing': existing})

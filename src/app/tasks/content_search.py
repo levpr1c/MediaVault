@@ -1,0 +1,763 @@
+"""Background задачи загрузки контента.
+
+Экспорт: bg_download_file, bg_download_manga, bg_download_plugin, dl_plugin_page,
+         start_background_task, download_tasks, download_tasks_lock
+"""
+
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import math
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urlparse
+
+import requests
+
+from ..helpers import log_info, log_debug, log_error, log_debug_red
+from ..database import (
+    _ensure_db_schema, _ensure_categories, _NHENTAI_TYPE_MAP, get_db,
+)
+from ..config import (
+    _IMAGE_EXTS, _VIDEO_EXTS, _AUDIO_EXTS, _AUTO_TAG_MAP,
+)
+
+
+def _load_settings():
+    """Ленивый импорт load_settings из web_app (избегаем циклических импортов)."""
+    from web_app import load_settings
+    return load_settings()
+
+
+# ── Background download manager ──
+
+download_tasks = {}
+download_tasks_lock = threading.Lock()
+
+
+def start_background_task(task_type, fn, *args, **kwargs):
+    """Запускает background задачу. Возвращает task_id."""
+    task_id = secrets.token_hex(8)
+    with download_tasks_lock:
+        download_tasks[task_id] = {
+            'type': task_type, 'status': 'running',
+            'progress': 0, 'total': 0, 'errors': 0,
+            'message': '', 'result_data': None
+        }
+    log_info('[BgTask] start task_id=%s type=%s fn=%s', task_id, task_type, fn.__name__)
+    def _run():
+        try:
+            result = fn(*args, **kwargs)
+            if isinstance(result, tuple):
+                result = result[0]
+            with download_tasks_lock:
+                t = download_tasks[task_id]
+                t['status'] = 'completed'
+                t['result_data'] = result if isinstance(result, dict) else None
+            log_info('[BgTask] completed task_id=%s type=%s', task_id, task_type)
+        except Exception as e:
+            with download_tasks_lock:
+                t = download_tasks.get(task_id, {})
+                t['status'] = 'failed'
+                t['message'] = str(e)
+            log_error('[BgTask] FAILED task_id=%s type=%s: %s', task_id, task_type, e)
+    threading.Thread(target=_run, daemon=True).start()
+    return task_id
+
+
+def _find_file_in_db(path):
+    """Ленивый импорт find_file_in_db из web_app."""
+    from web_app import find_file_in_db
+    return find_file_in_db(path)
+
+
+# ── Функции, дублированные из web_app (пока не вынесены в app.*) ──
+
+def _video_has_audio(filepath):
+    """Проверяет наличие аудиодорожки через ffprobe."""
+    ffprobe = shutil.which('ffprobe')
+    if not ffprobe:
+        return False
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+             '-show_entries', 'stream=codec_type', '-of', 'csv=p=0',
+             filepath],
+            capture_output=True, text=True, timeout=5
+        )
+        return result.returncode == 0 and result.stdout.strip() == 'audio'
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        return False
+
+
+def _get_auto_tags(filepath):
+    """Return auto-tags based on file extension + audio detection for video."""
+    ext = os.path.splitext(filepath)[1].lower()
+    tags = _AUTO_TAG_MAP.get(ext, '')
+    if ext in _VIDEO_EXTS and tags:
+        if _video_has_audio(filepath):
+            tags += ',sound'
+    return tags
+
+
+def _get_aspect_ratio_tag(width, height):
+    """Return aspect ratio tag like '16:9', '4:3' from width/height."""
+    if not width or not height:
+        return ''
+    try:
+        g = math.gcd(width, height)
+        return f'{width // g}:{height // g}'
+    except Exception:
+        return ''
+
+
+def _get_file_type(ext):
+    """Returns 'image', 'video', 'audio', or 'other' based on file extension."""
+    if ext in _IMAGE_EXTS:
+        return 'image'
+    if ext in _VIDEO_EXTS:
+        return 'video'
+    if ext in _AUDIO_EXTS:
+        return 'audio'
+    return 'other'
+
+
+def _get_image_dimensions(filepath):
+    """Returns (width, height) tuple or (0, 0) for non-image files."""
+    try:
+        from PIL import Image
+        with Image.open(filepath) as img:
+            return img.width, img.height
+    except Exception:
+        return 0, 0
+
+
+def _compute_dhash(filepath):
+    """Compute difference hash (dHash) for an image file."""
+    try:
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = None
+        with Image.open(filepath) as img:
+            gray = img.convert('L')
+            small = gray.resize((9, 8), Image.LANCZOS)
+            bits = []
+            for y in range(8):
+                for x in range(8):
+                    bits.append('1' if small.getpixel((x, y)) > small.getpixel((x + 1, y)) else '0')
+            hex_str = hex(int(''.join(bits), 2))[2:]
+            return hex_str.zfill(16)
+    except Exception:
+        return ''
+
+
+# ── Background задачи ──
+
+def bg_download_file(url, source, tags_str, tags_by_category):
+    """Download helper that returns dict or raises on error."""
+    s = _load_settings()
+    media_dir = s.get('media_dir', '')
+    if not media_dir:
+        raise ValueError('Media directory not configured')
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        raise ValueError('storage_empty')
+    if not re.match(r'^[a-zA-Z0-9]+$', source):
+        raise ValueError('Invalid source name')
+
+    _SOURCE_FOLDER = {'r34': 'Rule34', 'dan': 'Danbooru', 'nhentai': 'nHentai', 'eh': 'E-Hentai'}
+    source = _SOURCE_FOLDER.get(source, source.lower())
+    dl_dir = s.get('downloads_dir', 'Downloads')
+    target_dir = os.path.join(media_dir, dl_dir, source)
+    os.makedirs(target_dir, exist_ok=True)
+
+    filename = os.path.basename(urlparse(url).path) or 'download'
+    filename = os.path.basename(filename)
+    target_path = os.path.join(target_dir, filename)
+
+    was_downloaded = False
+    if not os.path.exists(target_path):
+        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+        r.raise_for_status()
+        with open(target_path, 'wb') as f:
+            for chunk in r.iter_content(chunk_size=8192):
+                f.write(chunk)
+        was_downloaded = True
+
+    _ensure_db_schema()
+    if tags_str:
+        rel_path = os.path.relpath(target_path, media_dir)
+        existing = _find_file_in_db(rel_path)
+        ext = os.path.splitext(target_path)[1].lower()
+        ftype = _get_file_type(ext)
+        auto_tags = _get_auto_tags(target_path)
+        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
+        for t in tags_str.split(','):
+            t = t.strip()
+            if t:
+                auto_set.add(t)
+        stat = os.stat(target_path)
+        width = height = 0
+        if ftype == 'image':
+            width, height = _get_image_dimensions(target_path)
+        ar_tag = _get_aspect_ratio_tag(width, height) if width and height else ''
+        if ar_tag:
+            auto_set.add(ar_tag)
+        merged = ','.join(sorted(auto_set))
+        gd = s.get('gallery_dir', 'Gallery')
+        cd = s.get('comics_dir', 'Comics')
+        dd = s.get('downloads_dir', 'Downloads')
+        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+        db = get_db()
+        if existing:
+            existing_tags = existing['tags'] or ''
+            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+            existing_set.update(auto_set)
+            merged = ','.join(sorted(existing_set))
+            db.execute('UPDATE files SET tags=?, width=?, height=?, mtime=? WHERE path=?',
+                       [merged, width or existing.get('width', 0), height or existing.get('height', 0),
+                        int(os.path.getmtime(target_path)), rel_path])
+        else:
+            db.execute(
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [rel_path, os.path.basename(rel_path), ftype, stat.st_size, int(stat.st_mtime), merged, width, height,
+                 int(time.time()), folder_type])
+        db.commit()
+        db.close()
+
+    if tags_by_category and source.lower() in ('danbooru', 'dan'):
+        dr = {}
+        for sc, tl in tags_by_category.items():
+            if isinstance(tl, list):
+                dr['tag_' + sc] = tl
+        _ensure_categories(dr)
+
+    return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
+
+
+def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False):
+    """Download helper for manga that returns dict or raises on error."""
+    s = _load_settings()
+    media_dir = s.get('media_dir', '')
+    if not media_dir:
+        raise ValueError('Media directory not configured')
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        raise ValueError('storage_empty')
+
+    dl_dir = s.get('downloads_dir', 'Downloads')
+    folder_name = str(gid)
+    if title:
+        safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80]
+        if safe_title:
+            folder_name = safe_title + '_' + str(gid)
+    target_dir = os.path.join(media_dir, dl_dir, 'nHentai', folder_name)
+
+    # If overwrite requested, delete existing files
+    if overwrite and os.path.isdir(target_dir):
+        for f in os.listdir(target_dir):
+            fp = os.path.join(target_dir, f)
+            try:
+                if os.path.isfile(fp):
+                    os.remove(fp)
+            except Exception:
+                pass
+        log_info('[BgTask] manga gid=%s: cleared existing files for re-download', gid)
+
+    os.makedirs(target_dir, exist_ok=True)
+
+    _ensure_db_schema()
+    gd = s.get('gallery_dir', 'Gallery')
+    cd = s.get('comics_dir', 'Comics')
+    dd = s.get('downloads_dir', 'Downloads')
+
+    page_urls = []
+    api_tags = []
+    api_tag_types = {}
+    try:
+        r = requests.get(f'https://nhentai.net/api/v2/galleries/{gid}',
+                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
+        if r.status_code == 200:
+            d = r.json()
+            for t in d.get('tags', []):
+                name = t.get('name', '')
+                ttype = t.get('type', 'tag')
+                if name:
+                    api_tags.append(name)
+                    api_tag_types[name] = ttype
+            pages = d.get('pages', [])
+            for i, pg in enumerate(pages, 1):
+                path = pg.get('path', '')
+                if path:
+                    page_urls.append(f"https://i.nhentai.net/{path}")
+    except Exception:
+        pass
+    # Merge frontend tags with API tags
+    if api_tags:
+        all_tags = set()
+        if tags_str:
+            all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
+        all_tags.update(api_tags)
+        tags_str = ','.join(sorted(all_tags))
+        log_debug('[BgTask] manga gid=%s: merged %d API tags with frontend tags -> %d total', gid, len(api_tags), len(all_tags))
+    if not page_urls:
+        for i in range(1, num_pages + 1):
+            page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
+
+    def _dl(url, path):
+        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
+        r.raise_for_status()
+        with open(path, 'wb') as f:
+            f.write(r.content)
+
+    downloaded = {}
+    errors = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {}
+        for n, url in enumerate(page_urls, 1):
+            ext = url.rsplit('.', 1)[-1]
+            filename = str(n) + '.' + ext
+            target_path = os.path.join(target_dir, filename)
+            if os.path.exists(target_path):
+                downloaded[n] = (target_path, filename, ext)
+                continue
+            futs[pool.submit(_dl, url, target_path)] = (n, filename, ext)
+        total_pages = len(page_urls)
+        for f in as_completed(futs):
+            n, filename, ext = futs[f]
+            try:
+                f.result()
+                downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
+                done = len(downloaded)
+                log_debug('[BgTask] manga gid=%s: page %d/%d downloaded (%d/%d)',
+                         gid, n, total_pages, done, total_pages)
+            except Exception as e:
+                log_error('[BgTask] manga gid=%s: page %d FAILED: %s', gid, n, e)
+                errors += 1
+
+    count = 0
+    log_debug('[BgTask] manga gid=%s: saving %d pages to DB...', gid, len(downloaded))
+    for n in sorted(downloaded):
+        target_path, filename, ext = downloaded[n]
+        rel_path = os.path.relpath(target_path, media_dir)
+        ftype = 'image'
+        auto_tags = _get_auto_tags(target_path)
+        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
+        for t in tags_str.split(','):
+            t = t.strip()
+            if t:
+                auto_set.add(t)
+        stat = os.stat(target_path)
+        w, h = _get_image_dimensions(target_path)
+        ar_tag = _get_aspect_ratio_tag(w, h) if w and h else ''
+        if ar_tag:
+            auto_set.add(ar_tag)
+        merged = ','.join(sorted(auto_set))
+        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+        existing = _find_file_in_db(rel_path)
+        db = get_db()
+        if existing:
+            existing_tags = existing['tags'] or ''
+            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+            existing_set.update(auto_set)
+            merged = ','.join(sorted(existing_set))
+            db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
+                       [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
+        else:
+            db.execute(
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
+                 int(time.time()), folder_type])
+        # Save individual tags to file_tags table
+        if api_tags:
+            for tag in api_tags:
+                db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
+                           [rel_path, tag, 'nhentai'])
+        db.commit()
+        db.close()
+        count += 1
+
+    comics_id = None
+    if count > 0:
+        try:
+            db = get_db()
+            existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
+                                  ['nhentai', str(gid)]).fetchone()
+            if existing:
+                comics_id = existing[0]
+                if tags_str:
+                    db.execute('UPDATE comics SET tags=? WHERE id=?', [tags_str, comics_id])
+                db.commit()
+                log_info('[BgTask] manga gid=%s: comics already exists id=%d, updated tags', gid, comics_id)
+                db.close()
+            else:
+                comics_title = title or 'NHentai #' + str(gid)
+                pages_rel = sorted(
+                    os.path.relpath(os.path.join(target_dir, f), media_dir)
+                    for f in os.listdir(target_dir)
+                    if os.path.isfile(os.path.join(target_dir, f))
+                )
+                pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                cover = pages_rel[0] if pages_rel else None
+                c = db.execute('INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
+                               [comics_title, cover, 'nhentai', str(gid), tags_str or None])
+                comics_id = c.lastrowid
+                for i, p in enumerate(pages_rel):
+                    db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
+                               [comics_id, i + 1, p])
+                db.commit()
+                log_info('[BgTask] manga gid=%s: comics created id=%d title="%s" pages=%d tags=%d',
+                         gid, comics_id, comics_title, len(pages_rel), len(api_tags))
+        except Exception as e:
+            log_error('[BgTask] Comics auto-create failed for gid=%s: %s', gid, e)
+
+    # Insert NHentai tags into tag_category_members for left panel
+    if api_tags and api_tag_types:
+        try:
+            db = get_db()
+            for ntype, cat in _NHENTAI_TYPE_MAP.items():
+                db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
+                           [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
+            for tag_name in api_tags:
+                ntype = api_tag_types.get(tag_name, 'tag')
+                cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
+                db.execute("""
+                    INSERT INTO tag_category_members (tag_name, category, source, last_updated)
+                    VALUES (?, ?, 'nhentai', ?)
+                    ON CONFLICT(tag_name) DO UPDATE SET
+                        category = excluded.category,
+                        source = 'nhentai',
+                        last_updated = excluded.last_updated
+                """, [tag_name, cat, int(time.time())])
+            db.commit()
+            db.close()
+            log_info('[BgTask] manga gid=%s: inserted %d tags into tag_category_members',
+                     gid, len(api_tags))
+        except Exception as e:
+            log_error('[BgTask] Failed to insert NHentai categories for gid=%s: %s', gid, e)
+
+    return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
+
+
+def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=False, comic_title=''):
+    """Background task: download all pages of a plugin manga.
+
+    site — plugin search_site name (e.g. 'hentailive'), used for folder/source resolution.
+    request_comic — if True and all downloaded files are images, create a comics entry.
+    comic_title — optional custom title for the comics entry.
+    """
+    from ..plugins import get_plugin_download_folder
+
+    s = _load_settings()
+    media_dir = s.get('media_dir', '')
+    if not media_dir:
+        raise ValueError('Media directory not configured')
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        raise ValueError('storage_empty')
+
+    if not scraper:
+        raise ValueError(f'scraper for site "{site}" not available')
+
+    dl_dir = s.get('downloads_dir', 'Downloads')
+    gd = s.get('gallery_dir', 'Gallery')
+    cd = s.get('comics_dir', 'Comics')
+    dd = s.get('downloads_dir', 'Downloads')
+
+    # Resolve download folder from plugin metadata (generic, no hardcoded names)
+    download_folder = get_plugin_download_folder(site) or site.capitalize()
+
+    # Get pages via scraper
+    pages = scraper.get_pages(manga_url)
+    if not pages:
+        raise ValueError('no pages returned from scraper')
+
+    # Extract manga ID from URL
+    manga_id = scraper._extract_manga_id(manga_url) or manga_url.rstrip('/').rsplit('/', 1)[-1]
+    if manga_id and manga_id.endswith('.html'):
+        manga_id = manga_id.rsplit('.', 1)[0]
+    manga_id_str = str(manga_id)
+
+    # Get tags for indexing (need early for folder naming)
+    all_tags = set()
+    if tags_str:
+        for t in tags_str.split(','):
+            t = t.strip()
+            if t:
+                all_tags.add(t)
+
+    # Try to get details for richer tags
+    api_tags = []
+    details = None
+    details = scraper.get_details(manga_url)
+    if details:
+        inner = details.get('details') if isinstance(details, dict) else details
+        if inner and inner.get('tags'):
+            api_tags = []
+            for t in (inner.get('tags', []) or []):
+                tag_name = t.get('name', '') if isinstance(t, dict) else t
+                if tag_name:
+                    all_tags.add(tag_name)
+                    api_tags.append(tag_name)
+        if inner and inner.get('author'):
+            author_val = inner['author']
+            if isinstance(author_val, dict):
+                author_name = author_val.get('username', '') or author_val.get('name', '')
+            else:
+                author_name = author_val
+            if author_name:
+                author_tag = 'author:' + author_name.replace(' ', '_')
+                all_tags.add(author_tag)
+                api_tags.append(author_tag)
+        if inner and inner.get('series'):
+            series_val = inner['series']
+            if isinstance(series_val, dict):
+                series_name = series_val.get('name', '') or series_val.get('title', '')
+            else:
+                series_name = series_val
+            if series_name:
+                series_tag = 'series:' + series_name.replace(' ', '_')
+                all_tags.add(series_tag)
+                api_tags.append(series_tag)
+        if inner and inner.get('translator'):
+            translator_val = inner['translator']
+            if isinstance(translator_val, dict):
+                translator_name = translator_val.get('name', '') or translator_val.get('username', '')
+            else:
+                translator_name = translator_val
+            if translator_name:
+                translator_tag = 'translator:' + translator_name.replace(' ', '_')
+                all_tags.add(translator_tag)
+                api_tags.append(translator_tag)
+
+    def _slugify_tag(tag):
+        return re.sub(r'[^\w\s-]', '', tag).strip().replace(' ', '-')[:50]
+
+    sorted_tags = sorted(all_tags)
+    tag_slugs = [_slugify_tag(t) for t in sorted_tags[:3] if _slugify_tag(t)]
+    if tag_slugs:
+        folder_name = '-'.join(tag_slugs) + '-' + manga_id_str
+    else:
+        folder_name = manga_id_str
+    target_dir = os.path.join(media_dir, dl_dir, download_folder, folder_name)
+    os.makedirs(target_dir, exist_ok=True)
+
+    log_info('[BgTask] plugin site=%s manga=%s: target dir=%s, pages=%d', site, manga_id_str, target_dir, len(pages))
+
+    _ensure_db_schema()
+
+    merged_tags_str = ','.join(sorted(all_tags))
+
+    # Download pages concurrently
+    downloaded = {}
+    errors = 0
+    page_types = {}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {}
+        for p in pages:
+            n = p['page_number'] if isinstance(p, dict) else p.page_number
+            page_content_type = ''
+            if isinstance(p, dict):
+                page_content_type = (p.get('type') or p.get('content_type') or '').lower()
+            img_url = p.get('cdn_url') if isinstance(p, dict) else getattr(p, 'cdn_url', None) or ''
+            if not img_url:
+                img_url = p['image_url'] if isinstance(p, dict) else p.image_url
+            if site == 'joyreactor' and '/manganew_thumbs/' in img_url:
+                img_url = re.sub(r'img(\d)\.imgschan\.xyz/manganew_thumbs/', r'mimg\1.imgschan.xyz/manganew/', img_url)
+            ext = img_url.rsplit('.', 1)[-1].split('?')[0] if '.' in img_url else 'jpg'
+            filename = f"{n}.{ext}"
+            target_path = os.path.join(target_dir, filename)
+            page_types[n] = page_content_type
+            if os.path.exists(target_path):
+                downloaded[n] = (target_path, filename, ext)
+                continue
+            futs[pool.submit(dl_plugin_page, scraper, img_url, site)] = (n, filename, ext, target_path)
+
+        for f in as_completed(futs):
+            n, filename, ext, target_path = futs[f]
+            try:
+                img_data = f.result()
+                if img_data:
+                    with open(target_path, 'wb') as fout:
+                        fout.write(img_data)
+                    downloaded[n] = (target_path, filename, ext)
+                    log_debug('[BgTask] plugin site=%s manga=%s: page %d OK', site, manga_id_str, n)
+                else:
+                    log_error('[BgTask] plugin site=%s manga=%s: page %d EMPTY', site, manga_id_str, n)
+                    errors += 1
+            except Exception as e:
+                log_error('[BgTask] plugin site=%s manga=%s: page %d FAILED: %s', site, manga_id_str, n, e)
+                errors += 1
+
+    count = 0
+    log_debug('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
+
+    has_video = any(t in ('video',) for t in page_types.values())
+    all_images = all(t in ('image', 'gif', '') for t in page_types.values())
+    should_create_comic = request_comic and len(downloaded) > 1 and all_images
+
+    # Single connection for all DB ops to avoid "database is locked" from thread contention
+    db = get_db()
+    try:
+        for n in sorted(downloaded):
+            target_path, filename, ext = downloaded[n]
+            rel_path = os.path.relpath(target_path, media_dir)
+            ftype = 'image'
+            auto_tags = _get_auto_tags(target_path)
+            auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
+            for t in merged_tags_str.split(','):
+                t = t.strip()
+                if t:
+                    auto_set.add(t)
+            stat = os.stat(target_path)
+            w, h = _get_image_dimensions(target_path)
+            ar_tag = _get_aspect_ratio_tag(w, h) if w and h else ''
+            if ar_tag:
+                auto_set.add(ar_tag)
+            merged = ','.join(sorted(auto_set))
+            first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+            folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+
+            existing_row = db.execute('SELECT tags FROM files WHERE path=?', [rel_path]).fetchone()
+            if existing_row:
+                existing_tags = existing_row[0] or ''
+                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+                existing_set.update(auto_set)
+                merged = ','.join(sorted(existing_set))
+                db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
+                           [merged, w or 0, h or 0, rel_path])
+            else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
+                db.execute(
+                    'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                    [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
+                     int(time.time()), folder_type, phash])
+            if api_tags:
+                for tag in api_tags:
+                    db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
+                               [rel_path, tag, site])
+            count += 1
+
+            # Commit every 10 pages to keep WAL manageable
+            if count % 10 == 0:
+                db.commit()
+
+        db.commit()
+
+        # Insert tags into tag_category_members for category-aware display in lightbox
+        if api_tags:
+            try:
+                for ttag in api_tags:
+                    cat_name = 'general'
+                    if ttag.startswith('author:'):
+                        cat_name = 'artist'
+                    elif ttag.startswith('series:'):
+                        cat_name = 'copyright'
+                    elif ttag.startswith('translator:'):
+                        cat_name = 'translator'
+                    db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
+                               [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
+                    db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(tag_name) DO UPDATE SET
+                            category = excluded.category, last_updated = excluded.last_updated""",
+                               [ttag, cat_name, site, int(time.time())])
+            except Exception:
+                pass
+
+        if request_comic:
+            try:
+                sorted_pages = sorted(
+                    os.path.relpath(os.path.join(target_dir, f), media_dir)
+                    for f in os.listdir(target_dir)
+                    if os.path.isfile(os.path.join(target_dir, f)) and f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'))
+                )
+                sorted_pages.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                meta_author = ''
+                meta_series = ''
+                meta_translator = ''
+                if inner:
+                    author_val = inner.get('author', '')
+                    if isinstance(author_val, dict):
+                        meta_author = author_val.get('username', '') or author_val.get('name', '')
+                    else:
+                        meta_author = author_val or ''
+                    series_val = inner.get('series', '')
+                    if isinstance(series_val, dict):
+                        meta_series = series_val.get('name', '') or series_val.get('title', '')
+                    else:
+                        meta_series = series_val or ''
+                    translator_val = inner.get('translator', '')
+                    if isinstance(translator_val, dict):
+                        meta_translator = translator_val.get('name', '') or translator_val.get('username', '')
+                    else:
+                        meta_translator = translator_val or ''
+                metadata = {
+                    'version': 1,
+                    'title': title or f'{download_folder} #{manga_id_str}',
+                    'source': site,
+                    'source_id': manga_id_str,
+                    'source_url': manga_url,
+                    'author': meta_author,
+                    'series': meta_series,
+                    'translator': meta_translator,
+                    'tags': sorted(all_tags),
+                    'cover': sorted_pages[0] if sorted_pages else None,
+                    'pages': sorted_pages,
+                    'download_date': int(time.time()),
+                }
+                with open(os.path.join(target_dir, 'metadata.json'), 'w', encoding='utf-8') as mf:
+                    json.dump(metadata, mf, ensure_ascii=False, indent=2)
+                log_info('[BgTask] plugin site=%s manga=%s: metadata.json created', site, manga_id_str)
+            except Exception as e:
+                log_error('[BgTask] metadata.json creation failed for plugin site=%s manga=%s: %s', site, manga_id_str, e)
+
+        comics_id = None
+        if should_create_comic and count > 0:
+            try:
+                existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
+                                      [site, manga_id_str]).fetchone()
+                if existing:
+                    comics_id = existing[0]
+                    if merged_tags_str:
+                        db.execute('UPDATE comics SET tags=? WHERE id=?', [merged_tags_str, comics_id])
+                    db.commit()
+                    log_info('[BgTask] plugin site=%s manga=%s: comics already exists id=%d, updated tags', site, manga_id_str, comics_id)
+                else:
+                    resolved_comic_title = comic_title or title or f'{download_folder} #{manga_id_str}'
+                    _img_exts = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif')
+                    pages_rel = sorted(
+                        os.path.relpath(os.path.join(target_dir, f), media_dir)
+                        for f in os.listdir(target_dir)
+                        if os.path.isfile(os.path.join(target_dir, f)) and f.lower().endswith(_img_exts)
+                    )
+                    pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                    cover = pages_rel[0] if pages_rel else None
+                    c = db.execute(
+                        'INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
+                        [resolved_comic_title, cover, site, manga_id_str, merged_tags_str or None])
+                    comics_id = c.lastrowid
+                    for i, p in enumerate(pages_rel):
+                        db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
+                                   [comics_id, i + 1, p])
+                    db.commit()
+                    log_info('[BgTask] plugin site=%s manga=%s: comics created id=%d title="%s" pages=%d tags=%d',
+                             site, manga_id_str, comics_id, resolved_comic_title, len(pages_rel), len(all_tags))
+            except Exception as e:
+                log_error('[BgTask] Comics auto-create failed for plugin site=%s manga=%s: %s', site, manga_id_str, e)
+    finally:
+        db.close()
+
+    return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
+
+
+def dl_plugin_page(scraper, img_url, site='plugin'):
+    """Download one page image via plugin scraper. Returns bytes or None."""
+    try:
+        return scraper.download_image(img_url)
+    except Exception as e:
+        log_error('[plugin] site=%s download failed: %s: %s', site, img_url, e)
+        return None

@@ -3,9 +3,11 @@
 Экспорт: _DB_PATH, _DB_DIR, SETTINGS_DIR, SETTINGS_FILE, _basedir,
          _IMAGE_EXTS, _VIDEO_EXTS, _AUDIO_EXTS, _MEDIA_EXTS,
          _AUTO_TAG_MAP, _THUMB_LARGE, _THUMB_XL, _THUMB_RATIO_LIMIT,
-         META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA
+         META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA,
+         load_settings, save_settings
 """
 
+import json
 import os
 import re
 import sys
@@ -62,3 +64,42 @@ _AUTO_TAG_MAP = {
 _THUMB_LARGE = 360            # normal aspect ratio thumbnails
 _THUMB_XL = 600               # extra large for panoramic / very tall images
 _THUMB_RATIO_LIMIT = 21 / 9   # images beyond this ratio get cropped to 21:9 and XL size
+
+
+# ── Настройки (load/save) ──
+
+_DEFAULT_SETTINGS = {
+    'media_dir': '', 'theme': 'dark', 'effects': True, 'three_bg': True,
+    'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '',
+    'fetch_backend': {}, 'browser_cache': 'default',
+    'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
+    'downloads_dir': 'Downloads', 'log_level': 'info',
+}
+
+
+def load_settings() -> dict:
+    """Загружает настройки из файла или возвращает defaults."""
+    try:
+        with open(SETTINGS_FILE) as f:
+            s = json.load(f)
+    except Exception:
+        s = dict(_DEFAULT_SETTINGS)
+    s.setdefault('fetch_backend', {})
+    s.setdefault('browser_cache', 'default')
+    s.setdefault('three_bg', True)
+    s.setdefault('gallery_dir', 'Gallery')
+    s.setdefault('comics_dir', 'Comics')
+    s.setdefault('downloads_dir', 'Downloads')
+    s.setdefault('log_level', 'info')
+    return s
+
+
+def save_settings(s: dict) -> None:
+    """Сохраняет настройки в файл."""
+    os.makedirs(SETTINGS_DIR, exist_ok=True)
+    with open(SETTINGS_FILE, 'w') as f:
+        json.dump(s, f, indent=2)
+    try:
+        os.chmod(SETTINGS_FILE, 0o600)
+    except OSError:
+        pass

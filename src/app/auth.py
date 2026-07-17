@@ -1,6 +1,7 @@
 """Декораторы аутентификации для Flask.
 
-Экспорт: admin_required, auth_required, api_error_handler
+Экспорт: admin_required, auth_required, api_error_handler,
+         _has_users, _invalidate_users_cache
 """
 
 from functools import wraps
@@ -10,17 +11,28 @@ from werkzeug.exceptions import HTTPException
 
 from .helpers import log_error, log_debug, LOG_LEVEL
 
+_has_users_cached = None  # None=unchecked, True/False=has users
+
+
+def _invalidate_users_cache() -> None:
+    """Сброс кэша проверки наличия пользователей."""
+    global _has_users_cached
+    _has_users_cached = None
+
 
 def _has_users() -> bool:
-    """Проверяет, есть ли в БД хотя бы один пользователь."""
-    try:
-        from .database import get_db
-        db = get_db()
-        row = db.execute('SELECT COUNT(*) FROM users').fetchone()
-        db.close()
-        return bool(row and row[0] > 0)
-    except Exception:
-        return False
+    """Проверяет, есть ли в БД хотя бы один пользователь (с кэшированием)."""
+    global _has_users_cached
+    if _has_users_cached is None:
+        try:
+            from .database import get_db
+            db = get_db()
+            row = db.execute('SELECT COUNT(*) FROM users').fetchone()
+            db.close()
+            _has_users_cached = bool(row and row[0] > 0)
+        except Exception:
+            return False
+    return bool(_has_users_cached)
 
 
 def _auth_required():

@@ -14,6 +14,16 @@ from .database import _ensure_db_schema, get_db
 from .auth import admin_required, auth_required, api_error_handler
 from .i18n import inject_i18n, _t
 from .plugins import init_plugins, get_plugin_site_folders
+from .routes import auth_bp, admin_bp
+from .routes.misc import misc_bp
+from .routes.media import media_bp
+from .routes.pages import pages_bp
+from .routes.tags import tags_bp
+from .routes.tagfetch import tagfetch_bp
+from .routes.content_search import content_search
+from .routes.db_mgmt import db_mgmt_bp
+from .routes.dedup import dedup_bp
+from .routes.comics import comics_bp
 
 import logging
 
@@ -79,6 +89,19 @@ def create_app(settings: dict | None = None) -> Flask:
 
     # ── Инициализация плагинов ──
     init_plugins(app)
+
+    # ── Blueprints ──
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(admin_bp)
+    app.register_blueprint(misc_bp)
+    app.register_blueprint(media_bp)
+    app.register_blueprint(pages_bp)
+    app.register_blueprint(tags_bp)
+    app.register_blueprint(tagfetch_bp)
+    app.register_blueprint(content_search)
+    app.register_blueprint(db_mgmt_bp)
+    app.register_blueprint(dedup_bp)
+    app.register_blueprint(comics_bp)
 
     return app
 

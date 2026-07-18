@@ -17,7 +17,7 @@ import sys
 if getattr(sys, 'frozen', False):
     _basedir = sys._MEIPASS  # type: ignore[attr-defined]
 else:
-    _basedir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _basedir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # ── Путь к БД ──
 

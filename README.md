@@ -18,6 +18,16 @@ mediavault
 
 FFmpeg and GNOME Keyring are handled automatically by the package.
 
+### Quick start with uv
+
+```bash
+git clone https://github.com/levpr1c/MediaVault
+cd MediaVault
+uv sync
+uv run python src/run.py
+# → http://localhost:5050
+```
+
 ### Manual (any distro)
 
 ```bash
@@ -55,11 +65,11 @@ Optional — `python3-keyring` for storing API keys in system keychain (GNOME Ke
 
 | Layer | Technology |
 |-------|-----------|
-| Server | Python / Flask (single file, ~7700 lines) |
-| Database | SQLite (`~/.local/share/MediaVault/MediaVaultDataBase.db`) |
-| Templates | Jinja2 (17 files) |
-| Frontend | Vanilla JS (33 ES + IIFE modules) |
-| Styles | CSS (8 files) |
+| Server | Python / FastAPI + Granian (Rust ASGI) |
+| Database | SQLite + SQLAlchemy 2.x async + Alembic |
+| HTTP client | httpx |
+| Frontend | Vanilla JS + Vue 3 (new components) |
+| Styles | CSS (8 files) + Tailwind CSS v4 (new components) |
 | Thumbnails | AVIF (Pillow for images, FFmpeg for video) |
 
 ## Architecture highlights

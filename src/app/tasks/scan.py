@@ -21,6 +21,7 @@ from ..helpers import (
     log_debug, log_debug_green, log_debug_red, log_debug_yellow,
     log_error, log_info, log_info_green, log_warning,
 )
+from ..services.content_classifier import classify_content_full
 
 IMAGE_EXTS = _IMAGE_EXTS
 VIDEO_EXTS = _VIDEO_EXTS
@@ -363,9 +364,10 @@ def quick_scan(force=False):
                         dl_dir = s.get('downloads_dir', 'Downloads')
                         folder_type = {gallery_dir: 'gallery', comics_dir: 'comics', dl_dir: 'downloads'}.get(first_dir, 'gallery')
                         phash = compute_dhash(full) if ftype == 'image' else ''
+                        cf = classify_content_full(None, None, merged)
                         db.execute(
-                            'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                            [rel, f, ftype, size, mtime, merged, w, h, int(time.time()), folder_type, phash]
+                            'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, content_rating, content_class, source_site) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                            [rel, f, ftype, size, mtime, merged, w, h, int(time.time()), folder_type, phash, cf['content_rating'], cf['content_class'], cf['source_site']]
                         )
                         count += 1
                     except Exception as e:
@@ -580,9 +582,10 @@ def full_scan():
                         dl_dir = s.get('downloads_dir', 'Downloads')
                         folder_type = {gallery_dir: 'gallery', comics_dir: 'comics', dl_dir: 'downloads'}.get(first_dir, 'gallery')
                         phash = compute_dhash(full) if ftype == 'image' else ''
+                        cf = classify_content_full(None, None, merged)
                         db.execute(
-                            'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                            [rel, fname, ftype, size, mtime, merged, w, h, int(time.time()), folder_type, phash]
+                            'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, content_rating, content_class, source_site) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                            [rel, fname, ftype, size, mtime, merged, w, h, int(time.time()), folder_type, phash, cf['content_rating'], cf['content_class'], cf['source_site']]
                         )
                         added += 1
                     except Exception as e:

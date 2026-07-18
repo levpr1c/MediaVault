@@ -2,7 +2,7 @@
 // MV Gallery Lightbox — uses shared Lightbox with tag panel
 // ============================================================
 var MediaVaultLightbox = (function() {
-  var _mvInstance = new Lightbox({
+  var _mvInstance = new window.Lightbox({
     prefix: 'lb',
     tagPanel: true,
     mediaUrlFn: function(path) { return MediaVaultAPI.mediaUrl(path); },

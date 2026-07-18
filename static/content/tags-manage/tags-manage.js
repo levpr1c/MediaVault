@@ -474,7 +474,7 @@ function assignTag(path, tag) {
 
 function viewFile(path) {
   if (!_lbInstance) {
-    _lbInstance = new Lightbox({
+    _lbInstance = new window.Lightbox({
       prefix: 'cm',
       tagPanel: true,
       onSaveTags: function(path, tags) {

@@ -457,7 +457,7 @@ _csGrid = new SharedGrid(grid, {
 // Shared Lightbox
 var csLightbox;
 try {
-  csLightbox = new Lightbox({
+  csLightbox = new window.Lightbox({
     prefix: 'cs',
     tagPanel: true,
     readonly: true,

@@ -147,7 +147,7 @@ var FindOriginals = (function() {
     });
     var idx = sampleIdx || 0;
     if (!_lbInstance) {
-      _lbInstance = new Lightbox({
+      _lbInstance = new window.Lightbox({
         prefix: 'fo',
         tagPanel: false,
         arrowNav: true,

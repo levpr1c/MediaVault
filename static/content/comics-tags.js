@@ -121,7 +121,7 @@ function _attachEvents(body, signal) {
         }
       })
       if (!_lbCbInstance) {
-        _lbCbInstance = new Lightbox({
+        _lbCbInstance = new window.Lightbox({
           prefix: 'cmct',
           tagPanel: false,
           arrowNav: true,

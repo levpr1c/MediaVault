@@ -173,7 +173,7 @@ var TagfetchAuto = (function() {
     if (!_autoLb) {
       try { if (typeof Lightbox === 'undefined') return; } catch(e) { return; }
       try {
-        _autoLb = new Lightbox({
+        _autoLb = new window.Lightbox({
           prefix: 'auto',
           tagPanel: false,
           mediaUrlFn: function(path) { return MediaVaultAPI.mediaUrl(path); }

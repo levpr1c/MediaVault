@@ -1,4 +1,4 @@
-"""PluginManager инициализация: загрузка плагинов, реестр в app.extensions.
+"""PluginManager инициализация: загрузка плагинов, реестр в app.state.
 
 Экспорт: init_plugins, get_plugin_site_folders, get_plugin_download_folder, get_plugin_for_site
 """
@@ -171,7 +171,7 @@ class FlaskCompatApp:
 
 
 def init_plugins(app) -> None:
-    """Загружает плагины и регистрирует в app.extensions['plugins_loaded'].
+    """Загружает плагины и регистрирует в app.state.plugins_loaded / app.state.plugin_manager.
 
     Для FastAPI: оборачивает app в FlaskCompatApp, чтобы плагины могли
     использовать Flask-style @app.route() и flask.request.
@@ -211,14 +211,17 @@ def init_plugins(app) -> None:
         except Exception as e:
             log_error('Ошибка загрузки плагинов: %s', e)
 
-    app.extensions['plugins_loaded'] = loaded
-    app.extensions['plugin_manager'] = pm
+    app.state.plugins_loaded = loaded
+    app.state.plugin_manager = pm
 
 
 def _get_extensions() -> dict:
     """Get extensions dict from the stored _app ref or fallback."""
-    if _app is not None and hasattr(_app, 'extensions'):
-        return _app.extensions
+    if _app is not None and hasattr(_app, 'state'):
+        return {
+            'plugins_loaded': getattr(_app.state, 'plugins_loaded', {}),
+            'plugin_manager': getattr(_app.state, 'plugin_manager', None),
+        }
     return {}
 
 
@@ -226,11 +229,13 @@ def get_plugin_site_folders(app=None) -> dict[str, str]:
     """Build dict {site_name: download_folder} from all loaded plugins.
 
     Универсальный — не упоминает названия конкретных плагинов.
-    Читает из app.extensions['plugins_loaded'].
     """
-    ext = _get_extensions() if app is None else app.extensions
+    if app is not None:
+        loaded_plugins = getattr(getattr(app, 'state', None), 'plugins_loaded', {})
+    else:
+        ext = _get_extensions()
+        loaded_plugins = ext.get('plugins_loaded', {})
     result = {}
-    loaded_plugins = ext.get('plugins_loaded', {})
     for _pname, instance in loaded_plugins.items():
         try:
             meta = instance.get_metadata()
@@ -249,9 +254,14 @@ def get_plugin_for_site(site_name: str, app=None):
     Возвращает (name, instance) или (None, None).
     Универсальный — не упоминает названия конкретных плагинов.
     """
-    ext = _get_extensions() if app is None else app.extensions
-    loaded_plugins = ext.get('plugins_loaded', {})
-    pm = ext.get('plugin_manager')
+    if app is not None:
+        state = getattr(app, 'state', None)
+        loaded_plugins = getattr(state, 'plugins_loaded', {})
+        pm = getattr(state, 'plugin_manager', None)
+    else:
+        ext = _get_extensions()
+        loaded_plugins = ext.get('plugins_loaded', {})
+        pm = ext.get('plugin_manager')
     for pname, instance in loaded_plugins.items():
         try:
             meta = instance.get_metadata()

@@ -10,6 +10,7 @@ import secrets
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.templating import Jinja2Templates
 
@@ -128,8 +129,25 @@ def create_app(settings: dict | None = None) -> FastAPI:
         https_only=False,
     )
 
-    # ── Extensions shims (for plugins, content_search, etc.) ──
-    app.extensions = {}
+    class AuthRedirectMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            path = request.url.path
+            if (path.startswith('/api/') or path.startswith('/static/')
+                or path == '/login' or path == '/favicon.ico'
+                or path.startswith('/thumbs/')):
+                return await call_next(request)
+
+            from .auth import _has_users
+            if not _has_users():
+                return await call_next(request)
+
+            if not request.session.get('authenticated'):
+                from fastapi.responses import RedirectResponse
+                return RedirectResponse('/login', status_code=303)
+
+            return await call_next(request)
+
+    app.add_middleware(AuthRedirectMiddleware)
 
     # ── Config shims (for plugins.py) ──
     app.config = {
@@ -144,6 +162,10 @@ def create_app(settings: dict | None = None) -> FastAPI:
         app.state.settings = settings
     else:
         app.state.settings = _load_default_settings()
+
+    # ── Plugin state (used instead of app.extensions) ──
+    app.state.plugin_manager = None
+    app.state.plugins_loaded = {}
 
     # ── Exception handlers ──
     from starlette.exceptions import HTTPException as StarletteHTTPException

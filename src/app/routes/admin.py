@@ -292,3 +292,18 @@ async def api_admin_backends_status(request: Request, user: dict = Depends(requi
         else:
             result[name] = True
     return result
+
+
+@admin_router.get('/api/admin/plugin-credentials')
+async def api_admin_plugin_credentials(request: Request, user: dict = Depends(require_admin)):
+    pm = getattr(request.app.state, 'plugin_manager', None)
+    if not pm:
+        return {'credentials': {}}
+
+    schemas = {}
+    for info in pm.list_loaded():
+        name = info['name']
+        cred_schema = info.get('credential_schema', {})
+        if cred_schema:
+            schemas[name] = cred_schema
+    return {'credentials': schemas}

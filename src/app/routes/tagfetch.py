@@ -6,6 +6,7 @@ All web_app dependencies imported lazily via _wa() to avoid circular imports.
 Export: tagfetch_router
 """
 
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -18,6 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..auth import _admin_required
+from ..config import API_DELAY
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
@@ -35,6 +37,7 @@ from ..helpers import (
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
 
 tagfetch_router = APIRouter()
+_db_lock = threading.Lock()
 
 
 def _wa():
@@ -1277,6 +1280,69 @@ async def api_save_all_fetched(request: Request):
     return {'results': results, 'saved': saved_count, 'total': len(paths)}
 
 
+def _do_lookup(item):
+    """Thread worker: does ONLY HTTP lookups, returns result dict. NO DB access."""
+    from backends import fetch_tags as _fetch_tags
+
+    rel_path = item['rel_path']
+    filepath = item['filepath']
+    md5 = item['md5']
+    fname_md5 = item.get('fname_md5')
+    settings = item['settings']
+
+    r34_result = _fetch_tags('rule34', md5, settings)
+    time.sleep(API_DELAY)
+    dan_result = _fetch_tags('danbooru', md5, settings)
+    time.sleep(API_DELAY)
+
+    r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+    dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+    # Content MD5 fallback if filename-MD5 only hit one site
+    if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
+        content_md5 = None
+        with contextlib.suppress(Exception):
+            import hashlib
+            h = hashlib.md5()
+            with open(filepath, 'rb') as f:
+                for chunk in iter(lambda: f.read(8192), b''):
+                    h.update(chunk)
+            content_md5 = h.hexdigest()
+        if content_md5 and content_md5 != fname_md5:
+            log_debug('auto_scan filename MD5 only found %s, trying content MD5 %s for %s',
+                      'dan' if dan_tags else 'r34', content_md5, rel_path)
+            if not r34_tags:
+                r34_result = _fetch_tags('rule34', content_md5, settings)
+                time.sleep(API_DELAY)
+            if not dan_tags:
+                dan_result = _fetch_tags('danbooru', content_md5, settings)
+                time.sleep(API_DELAY)
+            r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+            dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+    # Filename MD5 fallback
+    if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
+        log_debug('auto_scan trying filename MD5 %s for %s', fname_md5, rel_path)
+        r34_result = _fetch_tags('rule34', fname_md5, settings)
+        time.sleep(API_DELAY)
+        dan_result = _fetch_tags('danbooru', fname_md5, settings)
+        time.sleep(API_DELAY)
+        r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+        dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+    all_tags = list(set(r34_tags + dan_tags))
+
+    return {
+        'rel_path': rel_path,
+        'r34_result': r34_result,
+        'dan_result': dan_result,
+        'r34_tags': r34_tags,
+        'dan_tags': dan_tags,
+        'all_tags': all_tags,
+        'has_tags': bool(all_tags),
+    }
+
+
 # SSE-поток: получает пути, ищет теги на Rule34+Danbooru, отдаёт прогресс.
 @tagfetch_router.post('/api/auto_scan')
 async def api_auto_scan(request: Request):
@@ -1340,6 +1406,11 @@ async def api_auto_scan(request: Request):
             errors = 0
             skipped = 0
             total = len(paths)
+
+            api_cache, md5_cache = wa.get_caches()
+            settings = wa.settings
+
+            items_to_lookup = []
             for idx, rel_path in enumerate(paths, 1):
                 try:
                     filepath = wa._safe_media_path(rel_path)
@@ -1348,118 +1419,101 @@ async def api_auto_scan(request: Request):
                         skipped += 1
                         continue
 
-                    # Already in DB with non-meta tags? skip
                     existing = wa.find_file_in_db(rel_path)
                     if existing and _has_non_meta_tags(existing['tags']):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "has_tags"})}\n\n'
                         skipped += 1
                         continue
 
-                    # Already checked and no API tags found? skip
                     if wa._was_tags_not_found(rel_path):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "no_tags_found"})}\n\n'
                         skipped += 1
                         continue
 
-                    # Already auto-scanned? skip
                     if wa._is_auto_scanned(rel_path):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "already_scanned"})}\n\n'
                         skipped += 1
                         continue
 
-                    api_cache, md5_cache = wa.get_caches()
                     fname_md5 = wa._md5_from_filename(os.path.basename(rel_path))
                     md5 = md5_cache.get(rel_path)
                     if not md5:
                         md5 = fname_md5 or wa.compute_md5(filepath)
                         md5_cache[rel_path] = md5
 
-                    r34_result = wa.fetch_tags('rule34', md5, wa.settings)
-                    time.sleep(wa.API_DELAY)
-                    api_cache[f'{md5}_r34'] = r34_result
-                    dan_result = wa.fetch_tags('danbooru', md5, wa.settings)
-                    time.sleep(wa.API_DELAY)
-                    api_cache[f'{md5}_dan'] = dan_result
-
-                    r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                    dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
-
-                    # If MD5 from filename and only one site found tags → try content MD5 for the other
-                    if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-                        content_md5 = wa.compute_md5(filepath)
-                        if content_md5 != fname_md5:
-                            log_debug('auto_scan[%d/%d] filename MD5 only found %s, trying content MD5 %s for %s',
-                                      idx, total, 'dan' if dan_tags else 'r34', content_md5, rel_path)
-                            if not r34_tags:
-                                r34_result = wa.fetch_tags('rule34', content_md5, wa.settings)
-                                time.sleep(wa.API_DELAY)
-                                api_cache[f'{content_md5}_r34'] = r34_result
-                            if not dan_tags:
-                                dan_result = wa.fetch_tags('danbooru', content_md5, wa.settings)
-                                time.sleep(wa.API_DELAY)
-                                api_cache[f'{content_md5}_dan'] = dan_result
-                            r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                            dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
-
-                    # If nothing found yet and MD5 wasn't from filename → try filename MD5
-                    if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-                        log_debug('auto_scan[%d/%d] trying filename MD5 %s for %s', idx, total, fname_md5, rel_path)
-                        r34_result = wa.fetch_tags('rule34', fname_md5, wa.settings)
-                        time.sleep(wa.API_DELAY)
-                        api_cache[f'{fname_md5}_r34'] = r34_result
-                        dan_result = wa.fetch_tags('danbooru', fname_md5, wa.settings)
-                        time.sleep(wa.API_DELAY)
-                        api_cache[f'{fname_md5}_dan'] = dan_result
-                        r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                        dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
-
-                    all_tags = list(set(r34_tags + dan_tags))
-                    has_tags = bool(all_tags)
-
-                    # Categorise tags (no files table save — save happens via Save All button)
-                    if dan_result:
-                        _ensure_categories(dan_result)
-                    if r34_tags:
-                        _ensure_r34_categories(r34_tags)
-
-                    wa._mark_auto_scanned(rel_path)
-                    if has_tags:
-                        wa._mark_tags_found(rel_path)
-                    else:
-                        wa._mark_tags_not_found(rel_path)
-
-                    found_count = len(all_tags)
-
-                    w, h = wa._get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
-
-                    tag_colors = {}
-                    with contextlib.suppress(Exception):
-                        tag_colors, _ = wa._get_tag_categories()
-
-                    result_data = {
-                        "type": "progress", "index": idx, "total": total,
-                        "status": "ok" if has_tags else "no_tags",
-                        "path": rel_path, "name": os.path.basename(rel_path),
-                        "found": found_count,
-                        "width": w, "height": h,
-                        "tag_colors": tag_colors,
-                        "dan_artist": dan_result.get('tag_artist', []) if isinstance(dan_result, dict) else [],
-                        "dan_character": dan_result.get('tag_character', []) if isinstance(dan_result, dict) else [],
-                        "dan_copyright": dan_result.get('tag_copyright', []) if isinstance(dan_result, dict) else [],
-                        "dan_meta": dan_result.get('tag_meta', []) if isinstance(dan_result, dict) else [],
-                        "dan_general": dan_result.get('tag_general', []) if isinstance(dan_result, dict) else [],
-                        "r34_tags": r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                    }
-                    yield f'data: {json.dumps(result_data)}\n\n'
-                    if found_count > 0:
-                        log_debug_green('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
-                    else:
-                        log_debug_red('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
-                    saved += 1
+                    items_to_lookup.append({
+                        'rel_path': rel_path,
+                        'filepath': filepath,
+                        'md5': md5,
+                        'fname_md5': fname_md5,
+                        'idx': idx,
+                        'settings': settings,
+                    })
 
                 except Exception as e:
-                    log_error('auto_scan[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
+                    log_error('auto_scan[%d/%d] ERROR (pre-filter) %s: %s', idx, total, rel_path, e)
                     errors += 1
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+                futures = {}
+                for item in items_to_lookup:
+                    future = executor.submit(_do_lookup, item)
+                    futures[future] = item
+                    time.sleep(API_DELAY)
+
+                for future in concurrent.futures.as_completed(futures):
+                    item = futures[future]
+                    idx = item['idx']
+                    rel_path = item['rel_path']
+                    filepath = item['filepath']
+                    try:
+                        result = future.result()
+
+                        with _db_lock:
+                            _ensure_categories(result['dan_result'])
+                            if result['r34_tags']:
+                                _ensure_r34_categories(result['r34_tags'])
+                            wa._mark_auto_scanned(rel_path)
+                            if result['has_tags']:
+                                wa._mark_tags_found(rel_path)
+                            else:
+                                wa._mark_tags_not_found(rel_path)
+
+                        found_count = len(result['all_tags'])
+
+                        w, h = wa._get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
+
+                        tag_colors = {}
+                        with contextlib.suppress(Exception):
+                            tag_colors, _ = wa._get_tag_categories()
+
+                        r34_result = result['r34_result']
+                        dan_result = result['dan_result']
+
+                        result_data = {
+                            "type": "progress", "index": idx, "total": total,
+                            "status": "ok" if result['has_tags'] else "no_tags",
+                            "path": rel_path, "name": os.path.basename(rel_path),
+                            "found": found_count,
+                            "width": w, "height": h,
+                            "tag_colors": tag_colors,
+                            "dan_artist": dan_result.get('tag_artist', []) if isinstance(dan_result, dict) else [],
+                            "dan_character": dan_result.get('tag_character', []) if isinstance(dan_result, dict) else [],
+                            "dan_copyright": dan_result.get('tag_copyright', []) if isinstance(dan_result, dict) else [],
+                            "dan_meta": dan_result.get('tag_meta', []) if isinstance(dan_result, dict) else [],
+                            "dan_general": dan_result.get('tag_general', []) if isinstance(dan_result, dict) else [],
+                            "r34_tags": r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+                        }
+                        yield f'data: {json.dumps(result_data)}\n\n'
+                        if found_count > 0:
+                            log_debug_green('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                        else:
+                            log_debug_red('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                        saved += 1
+
+                    except Exception as e:
+                        log_error('auto_scan[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
+                        errors += 1
 
             yield f'data: {json.dumps({"type": "done", "saved": saved, "errors": errors, "skipped": skipped, "total": total})}\n\n'
             log_info('auto_scan done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)

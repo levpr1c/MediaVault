@@ -26,11 +26,12 @@ from .config import _DB_PATH, _ensure_db_dir
 # ── Соединение с БД (sync) ──
 
 def get_db():
-    """Открывает соединение с БД (создаёт папку при необходимости)."""
+    """Opens a DB connection with WAL mode and generous busy timeout."""
     _ensure_db_dir()
-    conn = sqlite3.connect(_DB_PATH)
+    conn = sqlite3.connect(_DB_PATH, timeout=30)
     conn.execute('PRAGMA journal_mode=WAL')
-    conn.execute('PRAGMA busy_timeout=15000')
+    conn.execute('PRAGMA busy_timeout=30000')
+    conn.execute('PRAGMA synchronous=NORMAL')
     return conn
 
 
@@ -51,7 +52,7 @@ def _build_async_db_url() -> str:
 async_engine = create_async_engine(
     _build_async_db_url(),
     echo=False,
-    connect_args={'timeout': 15},
+    connect_args={'timeout': 30},
 )
 
 async_session_factory = async_sessionmaker(

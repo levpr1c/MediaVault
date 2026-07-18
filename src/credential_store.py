@@ -4,8 +4,8 @@ Credential store for API keys — GNOME Keyring backend only.
 Falls back to plain JSON in settings.json if keyring unavailable.
 """
 
+import contextlib
 import logging
-import sys
 
 LOG = logging.getLogger('mediavault')
 
@@ -44,10 +44,8 @@ class KeyringStore:
             LOG.error('KeyringStore.set(%s) failed: %s', key, exc)
 
     def delete(self, key: str):
-        try:
+        with contextlib.suppress(Exception):
             keyring.delete_password(self._SERVICE, key)
-        except Exception:
-            pass
 
     @staticmethod
     def name() -> str:
@@ -102,7 +100,6 @@ def migrate_old_keys(ks: KeyringStore | None, s: dict) -> dict:
     # 2. Migrate old keyring keys, delete after transfer
     if ks:
         for old_key, (site, cred_key) in _OLD_KEY_MAP.items():
-            new_key = f'api:{site}:{cred_key}'
             val = ks.get('api:' + old_key)
             if val:
                 if not cred.get(site, {}).get(cred_key):

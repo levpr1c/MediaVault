@@ -7,14 +7,15 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import logging
-from typing import Any, Callable
+import os
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import Request as StarletteRequest
-from fastapi.responses import JSONResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
-from .helpers import log_info, log_info_green, log_error
+from .helpers import log_error, log_info, log_info_green
 
 # Module-level ref to FastAPI app, set by init_plugins()
 _app = None

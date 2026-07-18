@@ -9,22 +9,34 @@ import threading
 import time
 
 import httpx
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-
-from ..auth import require_admin, require_auth, _admin_required
-from ..config import UA
-from ..database import get_db, _has_non_meta_tags
-from ..helpers import (
-    log_debug, log_debug_red, log_debug_yellow, log_info, log_info_green,
-    log_error, log_warning, _set_log_level,
-)
-from .. import render_template
 
 import web_app
 from web_app import (
-    load_settings, save_settings, LOCALE, credential_store,
-    _quick_scan, fetch_rule34, fetch_danbooru, _remove_stale_record,
+    LOCALE,
+    _quick_scan,
+    _remove_stale_record,
+    credential_store,
+    fetch_danbooru,
+    fetch_rule34,
+    load_settings,
+    save_settings,
+)
+
+from .. import render_template
+from ..auth import _admin_required, require_admin, require_auth
+from ..config import UA
+from ..database import _has_non_meta_tags, get_db
+from ..helpers import (
+    _set_log_level,
+    log_debug,
+    log_debug_red,
+    log_debug_yellow,
+    log_error,
+    log_info,
+    log_info_green,
+    log_warning,
 )
 
 misc_router = APIRouter()

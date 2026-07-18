@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import time
@@ -20,9 +21,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from .config import _DB_PATH, _DB_DIR, _ensure_db_dir
-from .helpers import log_debug_green, log_debug_red
-
+from .config import _DB_PATH, _ensure_db_dir
 
 # ── Соединение с БД (sync) ──
 
@@ -37,10 +36,8 @@ def get_db():
 
 def close_db(conn):
     """Закрывает соединение с БД."""
-    try:
+    with contextlib.suppress(Exception):
         conn.close()
-    except Exception:
-        pass
 
 
 # ── Async SQLAlchemy engine ──
@@ -255,18 +252,12 @@ def _ensure_db_schema():
             "ALTER TABLE comics ADD COLUMN source_id TEXT DEFAULT ''",
             "ALTER TABLE files ADD COLUMN phash TEXT DEFAULT ''",
         ]:
-            try:
+            with contextlib.suppress(Exception):
                 db.execute(attempt)
-            except Exception:
-                pass  # колонка уже существует
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE comics ADD COLUMN tags TEXT DEFAULT ''")
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             db.execute('CREATE INDEX IF NOT EXISTS idx_files_phash ON files(phash)')
-        except Exception:
-            pass
         db.execute("CREATE TABLE IF NOT EXISTS file_tags (path TEXT NOT NULL, tag TEXT NOT NULL, source TEXT DEFAULT 'nhentai', PRIMARY KEY (path, tag))")
         db.commit()
         db.close()

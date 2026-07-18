@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 # ── Tag heuristics ──
 
 NSFW_TAGS: frozenset[str] = frozenset({
@@ -49,8 +47,8 @@ RATING_SFW: frozenset[str] = frozenset({
 
 
 def classify_content(
-    source_site: Optional[str],
-    rating: Optional[str],
+    source_site: str | None,
+    rating: str | None,
     tags: list[str] | str,
 ) -> str:
     """Определить content_class по source_site + rating + tags.
@@ -98,10 +96,10 @@ def classify_content(
 
 
 def classify_content_full(
-    source_site: Optional[str],
-    rating: Optional[str],
+    source_site: str | None,
+    rating: str | None,
     tags: list[str] | str,
-) -> dict[str, Optional[str]]:
+) -> dict[str, str | None]:
     """Полная классификация: возвращает content_class + content_rating + source_site.
 
     Returns:

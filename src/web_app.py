@@ -4,18 +4,45 @@ tagfetch web — standalone Flask app for fetching tags from boorus.
 Design matches MediaVault (index.html) dark/light theme.
 """
 
-import hashlib, io, json, logging, logging.handlers, math, os, re, secrets, shutil, sqlite3, subprocess, sys, time, threading, urllib.parse
+import contextlib
+import hashlib
+import io
+import json
+import logging
+import logging.handlers
+import math
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
 from functools import wraps
 from types import SimpleNamespace
 
 import httpx
-from flask import Flask, jsonify, render_template, request, send_file, abort, Response, stream_with_context, redirect, session
+from flask import (
+    Flask,
+    Response,
+    abort,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    stream_with_context,
+)
 from PIL import Image
-from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import credential_store
-from backends import fetch_tags, get_backend
+from backends import fetch_tags
 
 # ── Логирование ──
 LOG = logging.getLogger('mediavault')
@@ -274,7 +301,7 @@ def _get_plugin_site_folders():
     """Build dict {site_name: download_folder} from all loaded plugins with download_folder set."""
     result = {}
     loaded_plugins = app.extensions.get('plugins_loaded', {})
-    for pname, instance in loaded_plugins.items():
+    for _pname, instance in loaded_plugins.items():
         try:
             meta = instance.get_metadata()
             dl_folder = meta.get('download_folder', '')
@@ -471,7 +498,6 @@ LOCALE = {
         'importFailed': 'Import failed',
         'manage': 'Manage',
         'groups': 'Groups',
-        'comicsTags': 'Comics Tags',
         'singlePage': 'Single page',
         'spread': 'Spread',
         'scrollMode': 'Scroll',
@@ -795,7 +821,6 @@ LOCALE = {
         'importFailed': 'Ошибка импорта',
         'manage': 'Управление',
         'groups': 'Группы',
-        'comicsTags': 'Теги комиксов',
         'singlePage': 'Одна страница',
         'spread': 'Разворот',
         'scrollMode': 'Лента',
@@ -909,7 +934,6 @@ LOCALE = {
         'uncategorized': 'Без категории',
         # ── Settings page ──
         'exportDb': 'Экспорт БД',
-        'dbImport': 'Импорт БД',
         'cleanThumbCache': 'Очистить кэш превью',
         'regenAllThumbs': 'Перегенерировать все превью',
         'genMissingThumbs': 'Сгенерировать недостающие',
@@ -1103,10 +1127,8 @@ def save_settings(s):
     os.makedirs(SETTINGS_DIR, exist_ok=True)
     with open(SETTINGS_FILE, 'w') as f:
         json.dump(s, f, indent=2)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(SETTINGS_FILE, 0o600)
-    except OSError:
-        pass
 
 def _cache_control_header():
     mode = settings.get('browser_cache', 'default')
@@ -1127,10 +1149,7 @@ _RESTRICTED_FOLDERS = ['nhentai', 'comics']
 
 def _is_restricted_path(path):
     parts = path.replace('\\', '/').lower().split('/')
-    for folder in _RESTRICTED_FOLDERS:
-        if folder in parts:
-            return True
-    return False
+    return any(folder in parts for folder in _RESTRICTED_FOLDERS)
 
 # Безопасно резолвит путь к файлу: абсолютный напрямую, относительный через media_dir
 def _safe_media_path(requested_path, allow_restricted=False):
@@ -1176,14 +1195,15 @@ def _make_thumbnail_bytes(filepath):
     ext = os.path.splitext(filepath)[1].lower()
     if ext in _VIDEO_EXTS:
         try:
-            import subprocess, tempfile
+            import subprocess
+            import tempfile
             t0 = time.time()
             fd, tmp = tempfile.mkstemp(suffix='.avif')
             os.close(fd)
             env = {**os.environ, 'FONTCONFIG_PATH': '/etc/fonts'}
             r = subprocess.run(
                 ['ffmpeg', '-y', '-i', filepath, '-vframes', '1', '-vf',
-                 'scale=%d:-1' % _THUMB_LARGE, '-c:v', 'libsvtav1',
+                 f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
                  '-preset', '10', '-crf', '30', tmp],
                 capture_output=True, timeout=30, env=env)
             elapsed = time.time() - t0
@@ -1207,7 +1227,7 @@ def _make_thumbnail_bytes(filepath):
         t0 = time.time()
         img = Image.open(filepath)
         w, h = img.size
-        orig_res = '%dx%d' % (w, h)
+        orig_res = f'{w}x{h}'
         if w > 0 and h > 0:
             hw = h / w
             wh = w / h
@@ -1504,9 +1524,8 @@ def _get_auto_tags(filepath):
     """Return auto-tags based on file extension + audio detection for video."""
     ext = os.path.splitext(filepath)[1].lower()
     tags = _AUTO_TAG_MAP.get(ext, '')
-    if ext in _VIDEO_EXTS and tags:
-        if _video_has_audio(filepath):
-            tags += ',sound'
+    if ext in _VIDEO_EXTS and tags and _video_has_audio(filepath):
+        tags += ',sound'
     return tags
 
 # Проверяет наличие аудиодорожки в видеофайле через ffprobe (если доступен)
@@ -1560,7 +1579,7 @@ def _is_dir_empty(path):
 def _count_media_files(media_dir):
     """Fast walk counting media files (no Pillow, no DB). Skips hidden dirs/files."""
     count = 0
-    for root, dirs, files in os.walk(media_dir):
+    for _root, dirs, files in os.walk(media_dir):
         dirs[:] = [d for d in dirs if not d.startswith('.')]
         for f in files:
             if f.startswith('.'):
@@ -1585,54 +1604,32 @@ def _ensure_db_schema():
         db.execute('CREATE TABLE IF NOT EXISTS comic_pages (id INTEGER PRIMARY KEY AUTOINCREMENT, comic_id INTEGER NOT NULL, page_number INTEGER NOT NULL, file_path TEXT NOT NULL, FOREIGN KEY (comic_id) REFERENCES comics(id) ON DELETE CASCADE)')
         db.execute('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT DEFAULT \'user\', created_at INTEGER DEFAULT (strftime(\'%s\', \'now\')))')
         # Миграция: добавляем колонку source в tag_category_members, если её нет
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE tag_category_members ADD COLUMN source TEXT DEFAULT 'auto'")
-        except Exception:
-            pass  # колонка уже существует
         # Миграция: добавляем колонку folder_type в files, если её нет
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE files ADD COLUMN folder_type TEXT DEFAULT 'gallery'")
-        except Exception:
-            pass  # колонка уже существует
         # Миграция 3.4: site_id, last_updated, data в tag_category_members
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE tag_category_members ADD COLUMN site_id TEXT DEFAULT ''")
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE tag_category_members ADD COLUMN last_updated INTEGER DEFAULT 0")
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE tag_category_members ADD COLUMN data TEXT DEFAULT '{}'")
-        except Exception:
-            pass
         # Миграция: добавляем колонки source и source_id в comics
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE comics ADD COLUMN source TEXT DEFAULT ''")
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE comics ADD COLUMN source_id TEXT DEFAULT ''")
-        except Exception:
-            pass
         # Миграция: phash для дедупликации
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE files ADD COLUMN phash TEXT DEFAULT ''")
-        except Exception:
-            pass
         # Индекс для phash
-        try:
+        with contextlib.suppress(Exception):
             db.execute('CREATE INDEX IF NOT EXISTS idx_files_phash ON files(phash)')
-        except Exception:
-            pass
-        except Exception:
-            pass
         # Миграция: tags column for comics
-        try:
+        with contextlib.suppress(Exception):
             db.execute("ALTER TABLE comics ADD COLUMN tags TEXT DEFAULT ''")
-        except Exception:
-            pass
         # Tables for normalized tag storage (used by nhentai manga downloads)
         db.execute('CREATE TABLE IF NOT EXISTS file_tags (path TEXT NOT NULL, tag TEXT NOT NULL, source TEXT DEFAULT \'nhentai\', PRIMARY KEY (path, tag))')
         db.commit()
@@ -2116,8 +2113,9 @@ def api_content_search():
     filter_ai = request.args.get('filter_ai', '0') == '1'
     if not q:
         return jsonify({'error': 'no query'}), 400
-    from backends import search_tags
     import concurrent.futures
+
+    from backends import search_tags
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai'}
 
     # Discover plugin search sources dynamically
@@ -2133,17 +2131,15 @@ def api_content_search():
             instance = loaded_plugins.get(info['name'])
             instance_meta = {}
             if instance and hasattr(instance, 'get_metadata'):
-                try:
+                with contextlib.suppress(Exception):
                     instance_meta = instance.get_metadata()
-                except Exception:
-                    pass
             meta = {**info['metadata'], **instance_meta}
             search_sites = meta.get('search_sites', []) or [info['name']]
             if instance and hasattr(instance, 'search'):
                 for sid in search_sites:
                     plugin_site_map[sid] = instance
 
-    all_site_keys = set(site_map.keys()) | set(plugin_site_map.keys())
+    set(site_map.keys()) | set(plugin_site_map.keys())
     requested_sites = sites_param.split(',') if sites_param else []
     standard_sites = [site_map[s] for s in requested_sites if s in site_map]
     plugin_sites = [s for s in requested_sites if s in plugin_site_map]
@@ -2322,20 +2318,16 @@ def api_content_mgmt_plugin_sources():
             instance = loaded_plugins.get(name)
             instance_meta = {}
             if instance:
-                try:
+                with contextlib.suppress(Exception):
                     instance_meta = instance.get_metadata()
-                except Exception:
-                    pass
             meta = {**info['metadata'], **instance_meta}
             search_sites = meta.get('search_sites', []) or [name]
             for site_id in search_sites:
                 # Detect gallery-type plugins (scraper.get_pages or direct get_pages)
                 is_gallery = False
                 if instance:
-                    try:
+                    with contextlib.suppress(Exception):
                         is_gallery = (hasattr(instance, 'scraper') and hasattr(instance.scraper, 'get_pages')) or hasattr(instance, 'get_pages')
-                    except Exception:
-                        pass
                 sources.append({
                     'id': site_id,
                     'label': meta.get('description', site_id),
@@ -2575,7 +2567,7 @@ def api_content_search_download():
 def api_content_search_check_manga_dir():
     """Check if a manga folder already exists for this gid."""
     gid = request.args.get('gid', '').strip()
-    media_id = request.args.get('media_id', '').strip()
+    request.args.get('media_id', '').strip()
     title = request.args.get('title', '').strip()
     if not gid:
         return jsonify({'error': 'Missing gid'}), 400
@@ -2617,7 +2609,7 @@ def api_content_search_download_manga():
     if data is None:
         return jsonify({'error': 'no data'}), 400
 
-    source = (data.get('source') or '').strip()
+    (data.get('source') or '').strip()
     gid = data.get('gid')
     media_id = data.get('media_id')
     num_pages = int(data.get('num_pages') or 1)
@@ -2671,7 +2663,7 @@ def api_content_search_download_manga():
                     api_tags.append(name)
                     api_tag_types[name] = ttype
             pages = d.get('pages', [])
-            for i, pg in enumerate(pages, 1):
+            for _i, pg in enumerate(pages, 1):
                 path = pg.get('path', '')
                 if path:
                     page_urls.append(f"https://i.nhentai.net/{path}")
@@ -2804,7 +2796,7 @@ def api_content_search_download_manga():
                 # Insert NHentai tags into tag_category_members for left panel
                 if api_tags and api_tag_types:
                     try:
-                        for ntype, cat in _NHENTAI_TYPE_MAP.items():
+                        for _ntype, cat in _NHENTAI_TYPE_MAP.items():
                             db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                                        [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
                         for tag_name in api_tags:
@@ -2966,7 +2958,7 @@ def _bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=Fals
                     api_tags.append(name)
                     api_tag_types[name] = ttype
             pages = d.get('pages', [])
-            for i, pg in enumerate(pages, 1):
+            for _i, pg in enumerate(pages, 1):
                 path = pg.get('path', '')
                 if path:
                     page_urls.append(f"https://i.nhentai.net/{path}")
@@ -3102,7 +3094,7 @@ def _bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=Fals
     if api_tags and api_tag_types:
         try:
             db = _db_conn()
-            for ntype, cat in _NHENTAI_TYPE_MAP.items():
+            for _ntype, cat in _NHENTAI_TYPE_MAP.items():
                 db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                            [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
             for tag_name in api_tags:
@@ -3345,7 +3337,7 @@ def _bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic
     count = 0
     log_debug('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
 
-    has_video = any(t in ('video',) for t in page_types.values())
+    any(t in ('video',) for t in page_types.values())
     all_images = all(t in ('image', 'gif', '') for t in page_types.values())
     should_create_comic = request_comic and len(downloaded) > 1 and all_images
 
@@ -4214,7 +4206,7 @@ def _quick_scan(force=False):
             first_level = [d for d in os.listdir(media_dir) if os.path.isdir(os.path.join(media_dir, d)) and not d.startswith('.')]
             with _scan_progress_lock:
                 _scan_progress['total_folders'] = len(first_level)
-        except:
+        except Exception:
             pass
 
         _ensure_db_schema()
@@ -4707,7 +4699,7 @@ def api_admin_plugin_credentials():
         if not os.path.isfile(plugin_json_path):
             continue
         try:
-            with open(plugin_json_path, 'r', encoding='utf-8') as f:
+            with open(plugin_json_path, encoding='utf-8') as f:
                 meta = json.load(f)
         except (json.JSONDecodeError, OSError):
             continue
@@ -4761,7 +4753,7 @@ def api_admin_backends_status():
         if hasattr(backend, 'is_available'):
             try:
                 result[name] = backend.is_available()
-            except:
+            except Exception:
                 result[name] = False
         else:
             result[name] = True
@@ -4783,7 +4775,7 @@ def _folder_sql_clause(ft, settings):
             like_patterns.append(f'{dl_dir}/{builtin}/%')
             seen_folders.add(builtin)
         plugin_site_folders = _get_plugin_site_folders()
-        for site_name, dl_folder in plugin_site_folders.items():
+        for _site_name, dl_folder in plugin_site_folders.items():
             if dl_folder and dl_folder not in seen_folders:
                 like_patterns.append(f'{dl_dir}/{dl_folder}/%')
                 seen_folders.add(dl_folder)
@@ -5134,10 +5126,8 @@ def api_fetch_file():
 
     # Save Danbooru categories to DB on fetch (for color-coded display)
     if isinstance(dan_result, dict) and dan_result.get('tags'):
-        try:
+        with contextlib.suppress(Exception):
             _ensure_categories(dan_result)
-        except Exception:
-            pass
     tag_categories = {}
     db_tags = ''
     if os.path.exists(_DB_PATH):
@@ -5659,7 +5649,8 @@ def api_auto_scan():
         for root, dirs, files in os.walk(media_dir):
             dirs[:] = [d for d in dirs if not d.startswith('.')]
             for f in files:
-                if f.startswith('.'): continue
+                if f.startswith('.'):
+                    continue
                 rel = os.path.relpath(os.path.join(root, f), media_dir)
                 all_files.append(rel)
         total_all = len(all_files)
@@ -5782,10 +5773,8 @@ def api_auto_scan():
                     w, h = _get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
 
                     tag_colors = {}
-                    try:
+                    with contextlib.suppress(Exception):
                         tag_colors, _ = _get_tag_categories()
-                    except Exception:
-                        pass
 
                     result_data = {
                         "type": "progress", "index": idx, "total": total,
@@ -5835,7 +5824,8 @@ def _comics_auto_tagfetch_bg(media_dir):
     for root, dirs, files in os.walk(media_dir):
         dirs[:] = [d for d in dirs if not d.startswith('.')]
         for f in files:
-            if f.startswith('.'): continue
+            if f.startswith('.'):
+                continue
             rel = os.path.relpath(os.path.join(root, f), media_dir)
             if rel.startswith('Comics/') or rel.startswith('Downloads/nHentai/'):
                 all_files.append(rel)
@@ -6071,7 +6061,7 @@ def _comics_auto_create_bg(media_dir):
             meta_tbc = {}
             if os.path.exists(meta_path):
                 try:
-                    with open(meta_path, 'r', encoding='utf-8') as mf:
+                    with open(meta_path, encoding='utf-8') as mf:
                         meta = json.load(mf)
                     meta_title = (meta.get('title') or '').strip() or folder_name
                     meta_source = meta.get('source') or meta_source
@@ -6234,7 +6224,7 @@ def _comics_enrich_metadata_bg(media_dir):
                         manga_url = None
                         if os.path.exists(meta_path):
                             try:
-                                with open(meta_path, 'r', encoding='utf-8') as mf:
+                                with open(meta_path, encoding='utf-8') as mf:
                                     old_meta = json.load(mf)
                                 manga_url = old_meta.get('source_url', '')
                             except Exception:
@@ -6326,7 +6316,7 @@ def _comics_enrich_metadata_bg(media_dir):
             existing_meta = os.path.exists(meta_path)
             if existing_meta:
                 try:
-                    with open(meta_path, 'r', encoding='utf-8') as mf:
+                    with open(meta_path, encoding='utf-8') as mf:
                         old_meta = json.load(mf)
                     for preserved_key in ('author', 'series', 'translator', 'source_url', 'download_date'):
                         if preserved_key in old_meta and preserved_key not in metadata:
@@ -6349,7 +6339,7 @@ def _comics_enrich_metadata_bg(media_dir):
                 update_fields.append('tags=?')
                 update_vals.append(new_tags_str)
             # Save source/source_id if extracted from folder name
-            orig_source, orig_source_id = row[3], row[4]
+            _orig_source, orig_source_id = row[3], row[4]
             if not orig_source_id and source_id:
                 update_fields.append('source=?')
                 update_vals.append(source)
@@ -6469,7 +6459,8 @@ def _gallery_auto_tagfetch_bg(media_dir):
     for root, dirs, files in os.walk(media_dir):
         dirs[:] = [d for d in dirs if not d.startswith('.')]
         for f in files:
-            if f.startswith('.'): continue
+            if f.startswith('.'):
+                continue
             rel = os.path.relpath(os.path.join(root, f), media_dir)
             if rel.startswith('Comics/') or rel.startswith('Downloads/nHentai/'):
                 continue
@@ -7422,13 +7413,13 @@ def api_download_original():
             return jsonify({'error': f'HTTP {r.status_code}'}), 400
         ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'
         filename = f'{md5}{ext}'
-        
+
         # Map source to download directory (same logic as content-search)
         source_map = {'r34': 'Rule34', 'dan': 'Danbooru', 'nhentai': 'nHentai', 'eh': 'E-Hentai'}
         source_dir = source_map.get(source.lower(), source.lower())
         if not source_dir or source_dir == 'unknown':
             source_dir = 'unknown'
-        
+
         dl_dir = settings.get('downloads_dir', 'Downloads')
         rel_dir = os.path.join(dl_dir, source_dir)
         rel_path = os.path.join(rel_dir, filename)
@@ -7513,7 +7504,8 @@ def api_comics_list():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
     finally:
-        if db: db.close()
+        if db:
+            db.close()
 
 # Создание нового комикса из списка файлов.
 @app.route('/api/comics/add', methods=['POST'])
@@ -7531,7 +7523,7 @@ def api_comics_add():
         return jsonify({'error': 'at least one file required'}), 400
     try:
         db = _db_conn()
-        media_dir = settings.get('media_dir', '')
+        settings.get('media_dir', '')
         cover = data.get('cover_path') or (paths[0] if paths else None)
         source = data.get('source', '')
         source_id = data.get('source_id', '')
@@ -7779,7 +7771,7 @@ def api_comics_metadata_import():
             db.close()
             return jsonify({'error': 'metadata.json not found in ' + folder}), 404
 
-        with open(meta_path, 'r', encoding='utf-8') as f:
+        with open(meta_path, encoding='utf-8') as f:
             meta = json.load(f)
 
         title = meta.get('title', '').strip() or row[1]

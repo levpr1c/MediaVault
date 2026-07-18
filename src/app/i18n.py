@@ -197,7 +197,6 @@ LOCALE = {
         'importFailed': 'Import failed',
         'manage': 'Manage',
         'groups': 'Groups',
-        'comicsTags': 'Comics Tags',
         'singlePage': 'Single page',
         'spread': 'Spread',
         'scrollMode': 'Scroll',
@@ -521,7 +520,6 @@ LOCALE = {
         'importFailed': 'Ошибка импорта',
         'manage': 'Управление',
         'groups': 'Группы',
-        'comicsTags': 'Теги комиксов',
         'singlePage': 'Одна страница',
         'spread': 'Разворот',
         'scrollMode': 'Лента',
@@ -635,7 +633,6 @@ LOCALE = {
         'uncategorized': 'Без категории',
         # ── Settings page ──
         'exportDb': 'Экспорт БД',
-        'dbImport': 'Импорт БД',
         'cleanThumbCache': 'Очистить кэш превью',
         'regenAllThumbs': 'Перегенерировать все превью',
         'genMissingThumbs': 'Сгенерировать недостающие',
@@ -681,7 +678,7 @@ def _t(key: str, lang: str | None = None) -> str:
     return LOCALE.get(lang, {}).get(key, LOCALE['en'].get(key, key))
 
 
-def get_lang(request: 'Request | None' = None) -> str:
+def get_lang(request: Request | None = None) -> str:
     """Возвращает язык из cookie запроса.
 
     В FastAPI передавайте request явно.
@@ -691,7 +688,7 @@ def get_lang(request: 'Request | None' = None) -> str:
     return 'en'
 
 
-def inject_i18n(request: 'Request') -> dict:
+def inject_i18n(request: Request) -> dict:
     """Контекст для шаблонов: добавляет _() и lang."""
     lang = get_lang(request)
     return dict(_=lambda key: _t(key, lang), lang=lang)

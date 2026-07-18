@@ -132,7 +132,4 @@ def path_safety(path: str) -> str:
 def is_restricted_path(path: str) -> bool:
     """Проверяет, не попадает ли путь в ограниченные папки (nhentai, comics)."""
     parts = path.replace('\\', '/').lower().split('/')
-    for folder in _RESTRICTED_FOLDERS:
-        if folder in parts:
-            return True
-    return False
+    return any(folder in parts for folder in _RESTRICTED_FOLDERS)

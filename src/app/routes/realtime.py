@@ -1,20 +1,21 @@
-"""Realtime SSE endpoints: scan-progress streaming.
+"""Realtime endpoints: scan-progress streaming (SSE + WebSocket).
 
 Экспорт: realtime_router
 
 FastAPI StreamingResponse с Server-Sent Events для live-обновлений
-прогресса сканирования. Поддерживает множественные подключения —
-каждый клиент получает свой progress stream через asyncio.Queue.
+прогресса сканирования. WebSocket endpoint для альтернативного
+клиента. Поддерживает множественные подключения — каждый клиент
+получает свой progress stream через asyncio.Queue.
 """
 
 import asyncio
 import json
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
-from ..helpers import log_debug, log_info, log_error
+from ..helpers import log_error, log_info
 
 realtime_router = APIRouter()
 
@@ -131,7 +132,7 @@ async def _scan_progress_stream(request: Request) -> AsyncGenerator[str, None]:
                 # Ждём обновления или heartbeat timeout
                 progress = await asyncio.wait_for(q.get(), timeout=15.0)
                 yield _format_sse(progress)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 # Heartbeat — keeps connection alive through proxies
                 yield ': heartbeat\n\n'
     except asyncio.CancelledError:
@@ -166,3 +167,45 @@ async def api_scan_progress_sse(request: Request):
             'X-Accel-Buffering': 'no',
         },
     )
+
+
+# ── WebSocket Endpoint ────────────────────────────────────
+
+
+@realtime_router.websocket('/ws/scan')
+async def websocket_scan_progress(websocket: WebSocket) -> None:
+    """WebSocket endpoint: live scan progress stream.
+
+    Альтернатива SSE — отправляет тот же прогресс через WebSocket.
+    Формат сообщений идентичен SSE: JSON dict.
+
+    Usage (JS):
+        const ws = new WebSocket(`ws://${location.host}/api/ws/scan`);
+        ws.onmessage = (e) => { const data = JSON.parse(e.data); ... };
+    """
+    await websocket.accept()
+    q = await _broadcaster.subscribe()
+    try:
+        # Отправляем текущий статус сразу при подключении
+        current = _broadcaster._get_progress()
+        await websocket.send_json(current)
+
+        while True:
+            try:
+                progress = await asyncio.wait_for(q.get(), timeout=15.0)
+                await websocket.send_json(progress)
+            except TimeoutError:
+                # Heartbeat — keeps connection alive
+                await websocket.send_json({'status': 'ping'})
+    except WebSocketDisconnect:
+        pass
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        log_error('realtime: websocket error: %s', e)
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+    finally:
+        await _broadcaster.unsubscribe(q)

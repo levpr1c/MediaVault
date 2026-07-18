@@ -8,13 +8,12 @@
 import asyncio
 import os
 from concurrent.futures import ProcessPoolExecutor
-from typing import Optional
 
 from ..helpers import log_debug
 
 # ── Глобальный пул процессов ──
 
-_pool: Optional[ProcessPoolExecutor] = None
+_pool: ProcessPoolExecutor | None = None
 
 
 def get_pool() -> ProcessPoolExecutor:
@@ -51,7 +50,7 @@ def _generate_thumbnail_sync(filepath: str) -> bytes | None:
 
     from PIL import Image
 
-    from ..config import _THUMB_LARGE, _THUMB_XL, _THUMB_RATIO_LIMIT, _VIDEO_EXTS
+    from ..config import _THUMB_LARGE, _THUMB_RATIO_LIMIT, _THUMB_XL, _VIDEO_EXTS
 
     ext = os.path.splitext(filepath)[1].lower()
 
@@ -64,7 +63,7 @@ def _generate_thumbnail_sync(filepath: str) -> bytes | None:
             env = {**os.environ, 'FONTCONFIG_PATH': '/etc/fonts'}
             r = subprocess.run(
                 ['ffmpeg', '-y', '-i', filepath, '-vframes', '1', '-vf',
-                 'scale=%d:-1' % _THUMB_LARGE, '-c:v', 'libsvtav1',
+                 f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
                  '-preset', '10', '-crf', '30', tmp],
                 capture_output=True, timeout=30, env=env)
             elapsed = time.time() - t0
@@ -89,7 +88,7 @@ def _generate_thumbnail_sync(filepath: str) -> bytes | None:
         t0 = time.time()
         img = Image.open(filepath)
         w, h = img.size
-        orig_res = '%dx%d' % (w, h)
+        orig_res = f'{w}x{h}'
         max_size = _THUMB_LARGE
         if w > 0 and h > 0:
             hw = h / w

@@ -3,15 +3,14 @@
 Экспорт: media_router
 """
 
+import contextlib
 import hashlib
-import io
 import os
 import re
-import sqlite3
 import threading
 import time
 
-from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
 
@@ -185,7 +184,7 @@ def _folder_sql_clause(ft: str, settings: dict) -> tuple[str, list]:
             like_patterns.append(f'{dl_dir}/{builtin}/%')
             seen_folders.add(builtin)
         plugin_site_folders = get_plugin_site_folders()
-        for site_name, dl_folder in plugin_site_folders.items():
+        for _site_name, dl_folder in plugin_site_folders.items():
             if dl_folder and dl_folder not in seen_folders:
                 like_patterns.append(f'{dl_dir}/{dl_folder}/%')
                 seen_folders.add(dl_folder)
@@ -695,10 +694,8 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
                         time.sleep(API_DELAY)
     # Save Danbooru categories to DB on fetch
     if isinstance(dan_result, dict) and dan_result.get('tags'):
-        try:
+        with contextlib.suppress(Exception):
             _ensure_categories(dan_result)
-        except Exception:
-            pass
     tag_categories = {}
     db_tags = ''
     if os.path.exists(_DB_PATH):

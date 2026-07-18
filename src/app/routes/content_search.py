@@ -4,31 +4,38 @@
 Миграция из web_app.py (строки 2107-3578).
 """
 
+import contextlib
 import os
 import re
 import time
-import math
-import json
 from types import SimpleNamespace
 
 import httpx
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from ..helpers import log_info, log_debug, log_error, log_debug_red
-from ..database import (
-    _ensure_db_schema, get_db, _ensure_categories, _NHENTAI_TYPE_MAP,
-)
 from ..auth import require_admin, require_auth
+from ..database import (
+    _NHENTAI_TYPE_MAP,
+    _ensure_categories,
+    _ensure_db_schema,
+    get_db,
+)
+from ..helpers import log_debug, log_debug_red, log_error, log_info
 from ..i18n import _t
-from ..plugins import get_plugin_for_site, get_plugin_download_folder
-from ..config import SETTINGS_FILE
+from ..plugins import get_plugin_download_folder, get_plugin_for_site
 from ..services.booru_client import BooruClientFactory
 from ..tasks.content_search import (
-    start_background_task, download_tasks, download_tasks_lock,
-    bg_download_file, bg_download_manga, bg_download_plugin, dl_plugin_page,
-    _get_auto_tags, _get_image_dimensions, _get_aspect_ratio_tag,
-    _get_file_type, _compute_dhash,
+    _get_aspect_ratio_tag,
+    _get_auto_tags,
+    _get_file_type,
+    _get_image_dimensions,
+    bg_download_file,
+    bg_download_manga,
+    bg_download_plugin,
+    download_tasks,
+    download_tasks_lock,
+    start_background_task,
 )
 
 content_search_router = APIRouter()
@@ -55,8 +62,9 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     filter_ai = request.query_params.get('filter_ai', '0') == '1'
     if not q:
         return JSONResponse(status_code=400, content={'error': 'no query'})
-    from backends import search_tags
     import concurrent.futures
+
+    from backends import search_tags
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai'}
     booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
 
@@ -71,17 +79,15 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             instance = loaded_plugins.get(info['name'])
             instance_meta = {}
             if instance and hasattr(instance, 'get_metadata'):
-                try:
+                with contextlib.suppress(Exception):
                     instance_meta = instance.get_metadata()
-                except Exception:
-                    pass
             meta = {**info['metadata'], **instance_meta}
             search_sites = meta.get('search_sites', []) or [info['name']]
             if instance and hasattr(instance, 'search'):
                 for sid in search_sites:
                     plugin_site_map[sid] = instance
 
-    all_site_keys = set(site_map.keys()) | set(booru_site_map.keys()) | set(plugin_site_map.keys())
+    set(site_map.keys()) | set(booru_site_map.keys()) | set(plugin_site_map.keys())
     requested_sites = sites_param.split(',') if sites_param else []
     standard_sites = [site_map[s] for s in requested_sites if s in site_map]
     booru_sites = [s for s in requested_sites if s in booru_site_map]
@@ -296,19 +302,15 @@ async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends
             instance = loaded_plugins.get(name)
             instance_meta = {}
             if instance:
-                try:
+                with contextlib.suppress(Exception):
                     instance_meta = instance.get_metadata()
-                except Exception:
-                    pass
             meta = {**info['metadata'], **instance_meta}
             search_sites = meta.get('search_sites', []) or [name]
             for site_id in search_sites:
                 is_gallery = False
                 if instance:
-                    try:
+                    with contextlib.suppress(Exception):
                         is_gallery = (hasattr(instance, 'scraper') and hasattr(instance.scraper, 'get_pages')) or hasattr(instance, 'get_pages')
-                    except Exception:
-                        pass
                 sources.append({
                     'id': site_id,
                     'label': meta.get('description', site_id),
@@ -545,7 +547,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
 async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_auth)):
     """Check if a manga folder already exists for this gid."""
     gid = (request.query_params.get('gid') or '').strip()
-    media_id = (request.query_params.get('media_id') or '').strip()
+    (request.query_params.get('media_id') or '').strip()
     title = (request.query_params.get('title') or '').strip()
     if not gid:
         return JSONResponse(status_code=400, content={'error': 'Missing gid'})
@@ -586,7 +588,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
 
-    source = (data.get('source') or '').strip()
+    (data.get('source') or '').strip()
     gid = data.get('gid')
     media_id = data.get('media_id')
     num_pages = int(data.get('num_pages') or 1)
@@ -638,7 +640,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
                     api_tags.append(name)
                     api_tag_types[name] = ttype
             pages = d.get('pages', [])
-            for i, pg in enumerate(pages, 1):
+            for _i, pg in enumerate(pages, 1):
                 path = pg.get('path', '')
                 if path:
                     page_urls.append(f"https://i.nhentai.net/{path}")
@@ -764,7 +766,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
                 db.commit()
                 if api_tags and api_tag_types:
                     try:
-                        for ntype, cat in _NHENTAI_TYPE_MAP.items():
+                        for _ntype, cat in _NHENTAI_TYPE_MAP.items():
                             db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                                        [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
                         for tag_name in api_tags:

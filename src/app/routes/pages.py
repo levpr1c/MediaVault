@@ -12,15 +12,14 @@ import json
 import os
 import urllib.parse
 
-from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ..config import SETTINGS_FILE, _VIDEO_EXTS
-from ..database import get_db
-from ..auth import require_admin
-from ..i18n import LOCALE, _t, get_lang
-from ..helpers import log_debug
 from .. import render_template
+from ..auth import require_admin
+from ..config import _VIDEO_EXTS, SETTINGS_FILE
+from ..database import get_db
+from ..i18n import LOCALE, _t, get_lang
 
 pages_router = APIRouter()
 
@@ -62,10 +61,7 @@ _RESTRICTED_FOLDERS = ['nhentai', 'comics']
 
 def _is_restricted_path(path):
     parts = path.replace('\\', '/').lower().split('/')
-    for folder in _RESTRICTED_FOLDERS:
-        if folder in parts:
-            return True
-    return False
+    return any(folder in parts for folder in _RESTRICTED_FOLDERS)
 
 
 def _safe_media_path(requested_path, allow_restricted=False):
@@ -163,6 +159,15 @@ async def favicon(request: Request):
         ),
         media_type='image/svg+xml',
     )
+
+
+@pages_router.get('/login')
+async def login_page(request: Request):
+    """Login page. Redirects to / if already authenticated."""
+    if request.session.get('authenticated'):
+        return RedirectResponse('/', status_code=303)
+    s = _get_settings()
+    return render_template(request, 'login.html', page='login', s=s, theme=s.get('theme', 'dark'))
 
 
 @pages_router.get('/')

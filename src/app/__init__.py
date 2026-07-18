@@ -6,20 +6,29 @@
 import json
 import os
 import secrets
-from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.templating import Jinja2Templates
 
 from .config import (
-    _basedir, _DB_DIR, _DB_PATH, SETTINGS_DIR, SETTINGS_FILE, load_settings, save_settings,
+    _DB_DIR,
+    _DB_PATH,
+    SETTINGS_DIR,
+    SETTINGS_FILE,
+    _basedir,
+    load_settings,
 )
-from .helpers import LOG, _set_log_level, log_info, log_debug
-from .database import _ensure_db_schema, get_db
-from .i18n import LOCALE, inject_i18n, _t, get_lang
+from .database import get_db  # noqa: F401  — re-export for plugins
+from .helpers import LOG, _set_log_level, log_debug, log_info  # noqa: F401  — re-export
+from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
+
+__all__ = [
+    'create_app',
+    'render_template',
+]
 
 # Jinja2Templates instance (shared across all routes)
 _templates_dir = os.path.join(_basedir, 'templates')
@@ -166,7 +175,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
                 content={'error': str(exc)},
             )
         return HTMLResponse(
-            content=f'<h1>500</h1><p>Internal Server Error</p>',
+            content='<h1>500</h1><p>Internal Server Error</p>',
             status_code=500,
         )
 
@@ -194,18 +203,18 @@ def create_app(settings: dict | None = None) -> FastAPI:
     init_plugins(app)
 
     # ── Include routers (inside factory to avoid circular imports) ──
-    from .routes.auth import auth_router
     from .routes.admin import admin_router
-    from .routes.misc import misc_router
-    from .routes.media import media_router
-    from .routes.pages import pages_router
-    from .routes.tags import tags_router
-    from .routes.tagfetch import tagfetch_router
+    from .routes.auth import auth_router
+    from .routes.comics import comics_router
     from .routes.content_search import content_search_router
     from .routes.db_mgmt import db_mgmt_router
     from .routes.dedup import dedup_router
-    from .routes.comics import comics_router
+    from .routes.media import media_router
+    from .routes.misc import misc_router
+    from .routes.pages import pages_router
     from .routes.realtime import realtime_router
+    from .routes.tagfetch import tagfetch_router
+    from .routes.tags import tags_router
 
     app.include_router(auth_router)
     app.include_router(admin_router)

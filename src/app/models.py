@@ -10,17 +10,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
 
 from sqlalchemy import (
-    Integer,
-    Text,
-    LargeBinary,
     TIMESTAMP,
+    DateTime,
     ForeignKey,
     Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
     func,
-    text,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -52,12 +52,12 @@ class File(Base):
     tags: Mapped[str] = mapped_column(Text, default='')
     width: Mapped[int] = mapped_column(Integer, default=0)
     height: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     folder_type: Mapped[str] = mapped_column(Text, default='gallery')
     phash: Mapped[str] = mapped_column(Text, default='')
-    content_rating: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
-    content_class: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
-    source_site: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
+    content_rating: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    content_class: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    source_site: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 
     # Связи
     file_tags: Mapped[list[FileTag]] = relationship(
@@ -132,7 +132,7 @@ class TagCategoryMember(Base):
     data: Mapped[str] = mapped_column(Text, default='{}')
 
     # Связи
-    category_rel: Mapped[Optional[TagCategory]] = relationship(
+    category_rel: Mapped[TagCategory | None] = relationship(
         'TagCategory', back_populates='members',
         primaryjoin='TagCategoryMember.category == TagCategory.name',
         foreign_keys='TagCategoryMember.category',
@@ -203,8 +203,8 @@ class Comic(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    cover_path: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[Optional[datetime]] = mapped_column(
+    cover_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP, server_default=func.current_timestamp()
     )
     source: Mapped[str] = mapped_column(Text, default='')
@@ -258,9 +258,28 @@ class User(Base):
     username: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, default='user')
-    created_at: Mapped[Optional[int]] = mapped_column(
+    created_at: Mapped[int | None] = mapped_column(
         Integer, server_default='(strftime(\'%s\', \'now\'))'
     )
 
     def __repr__(self) -> str:
         return f'<User id={self.id} username={self.username!r} role={self.role!r}>'
+
+
+# ── Tag Aliases ──
+
+class TagAlias(Base):
+    """tag_aliases — алиасы тегов (source → target).
+
+    PK: id (INTEGER, autoincrement).
+    """
+    __tablename__ = 'tag_aliases'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_tag: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_tag: Mapped[str] = mapped_column(String(255), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)  # e.g., 'e621', 'danbooru', 'local'
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+    def __repr__(self) -> str:
+        return f'<TagAlias id={self.id} {self.source_tag!r} -> {self.target_tag!r}>'

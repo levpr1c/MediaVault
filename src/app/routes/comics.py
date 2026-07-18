@@ -7,12 +7,11 @@ import json
 import os
 import time
 
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import require_admin
 from ..database import _categorize_r34_tag
-from ..helpers import log_debug, log_error, log_info_green
 
 comics_router = APIRouter()
 
@@ -101,7 +100,8 @@ def api_comics_list(request: Request):
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
     finally:
-        if db: db.close()
+        if db:
+            db.close()
 
 
 # ── Создание нового комикса из списка файлов. ──
@@ -119,7 +119,7 @@ async def api_comics_add(request: Request, admin_user: dict = Depends(require_ad
         return JSONResponse(status_code=400, content={'error': 'at least one file required'})
     try:
         db = _db_conn()
-        media_dir = _settings().get('media_dir', '')
+        _settings().get('media_dir', '')
         cover = data.get('cover_path') or (paths[0] if paths else None)
         source = data.get('source', '')
         source_id = data.get('source_id', '')
@@ -367,7 +367,7 @@ def api_comics_metadata_import(request: Request, admin_user: dict = Depends(requ
             db.close()
             return JSONResponse(status_code=404, content={'error': 'metadata.json not found in ' + folder})
 
-        with open(meta_path, 'r', encoding='utf-8') as f:
+        with open(meta_path, encoding='utf-8') as f:
             meta = json.load(f)
 
         title = meta.get('title', '').strip() or row[1]

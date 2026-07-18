@@ -6,8 +6,15 @@ Supports:
   - nhentai: gallery-dl extractor API (NhentaiSearchExtractor + NhentaiGalleryExtractor) for search and fetch
   - kemono/coomer: gallery-dl CLI for get_info/download (unchanged)
 """
-import concurrent.futures, json, os, re, subprocess, sys, threading, time, requests
+import os
+import re
+import subprocess
+import sys
+import threading
 from pathlib import Path
+
+import httpx
+from urllib.parse import quote
 
 _KEMONO_DOMAINS = r'(?:kemono|coomer)\.(?:su|cr|cv|party|so|us|co)'
 _UA = 'curl/8.20.0'
@@ -53,10 +60,8 @@ class GalleryDlBackend:
         """Iterate gallery-dl extractor, yield (path, prefix, data) tuples."""
         try:
             extr.initialize()
-            count = 0
-            for item in extr.items():
+            for count, item in enumerate(extr.items(), 1):
                 yield item
-                count += 1
                 if limit and count >= limit:
                     break
         except Exception as e:
@@ -190,7 +195,7 @@ class GalleryDlBackend:
         self._apply_gd_config(settings)
         try:
             from gallery_dl.extractor import find
-            tags_q = requests.utils.quote(query)
+            tags_q = quote(query)
             extr = find(f'https://danbooru.donmai.us/posts?tags={tags_q}&page={page}')
             if not extr:
                 return {'results': [], 'total': 0}
@@ -223,14 +228,14 @@ class GalleryDlBackend:
     def _search_rule34(self, query, page, settings=None):
         """R34 search — use raw JSON API (needs api-key + user-id now)."""
         pid = page - 1
-        url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&tags={requests.utils.quote(query)}&limit=100&pid={pid}'
+        url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&tags={quote(query)}&limit=100&pid={pid}'
         creds = (settings or {}).get('credentials', {}).get('rule34', {})
         uid = creds.get('uid', '')
         key = creds.get('key', '')
         if uid and key:
             url += f'&user_id={uid}&api_key={key}'
         try:
-            r = requests.get(url, headers={'User-Agent': _UA}, timeout=30)
+            r = httpx.get(url, headers={'User-Agent': _UA}, timeout=30)
             if r.status_code == 200 and r.text.strip():
                 posts = r.json()
                 if not isinstance(posts, list) or not posts:
@@ -260,14 +265,14 @@ class GalleryDlBackend:
             from gallery_dl.extractor import find
             from gallery_dl.extractor.message import Message
 
-            extr = find(f'https://nhentai.net/search/?q={requests.utils.quote(query)}')
+            extr = find(f'https://nhentai.net/search/?q={quote(query)}')
             if not extr:
                 return {'results': [], 'total': 0}
 
             gallery_ids = []
             per_page = 25
             needed = page * per_page
-            for msg, url, data in extr:
+            for msg, _url, data in extr:
                 if msg == Message.Queue:
                     gid = data.get('gallery_id')
                     if gid and gid not in gallery_ids:
@@ -319,7 +324,7 @@ class GalleryDlBackend:
         """Search E-Hentai via gallery-dl native e-hentai extractor."""
         try:
             from gallery_dl.extractor import find
-            tags_q = requests.utils.quote(query)
+            tags_q = quote(query)
             extr = find(f'https://e-hentai.org/?q={tags_q}')
             if not extr:
                 return {'results': [], 'total': 0}
@@ -402,7 +407,7 @@ class GalleryDlBackend:
             )
             if r.returncode != 0:
                 return {'error': r.stderr.strip() or 'gallery-dl failed'}
-            lines = [l.strip() for l in r.stdout.split('\n') if l.strip()]
+            lines = [line.strip() for line in r.stdout.split('\n') if line.strip()]
             artist = ''
             post_id = ''
             match = re.search(r'/' + _KEMONO_DOMAINS + r'/([^/]+)/post/([^/?]+)', url)

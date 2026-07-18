@@ -8,14 +8,14 @@ import json
 import os
 import threading
 
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from ..auth import require_admin, _has_users, _invalidate_users_cache
-from ..config import _DB_PATH, load_settings, save_settings
+from .. import render_template
+from ..auth import _has_users, _invalidate_users_cache, require_admin
+from ..config import _DB_PATH, load_settings
 from ..database import get_db
 from ..i18n import LOCALE
-from .. import render_template
 
 admin_router = APIRouter()
 

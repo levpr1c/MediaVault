@@ -13,13 +13,25 @@ import time
 from PIL import Image
 
 from ..config import (
-    _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, _AUDIO_EXTS, _MEDIA_EXTS,
-    _AUTO_TAG_MAP, load_settings, save_settings,
+    _AUDIO_EXTS,
+    _AUTO_TAG_MAP,
+    _DB_PATH,
+    _IMAGE_EXTS,
+    _MEDIA_EXTS,
+    _VIDEO_EXTS,
+    load_settings,
+    save_settings,
 )
-from ..database import get_db, _ensure_db_schema
+from ..database import _ensure_db_schema, get_db
 from ..helpers import (
-    log_debug, log_debug_green, log_debug_red, log_debug_yellow,
-    log_error, log_info, log_info_green, log_warning,
+    log_debug,
+    log_debug_green,
+    log_debug_red,
+    log_debug_yellow,
+    log_error,
+    log_info,
+    log_info_green,
+    log_warning,
 )
 from ..services.content_classifier import classify_content_full
 
@@ -70,9 +82,8 @@ def ensure_scan_results_table():
 def get_auto_tags(filepath):
     ext = os.path.splitext(filepath)[1].lower()
     tags = AUTO_TAG_MAP.get(ext, '')
-    if ext in VIDEO_EXTS and tags:
-        if video_has_audio(filepath):
-            tags += ',sound'
+    if ext in VIDEO_EXTS and tags and video_has_audio(filepath):
+        tags += ',sound'
     return tags
 
 
@@ -123,7 +134,7 @@ def is_dir_empty(path):
 
 def count_media_files(media_dir):
     count = 0
-    for root, dirs, files in os.walk(media_dir):
+    for _root, dirs, files in os.walk(media_dir):
         dirs[:] = [d for d in dirs if not d.startswith('.')]
         for f in files:
             if f.startswith('.'):

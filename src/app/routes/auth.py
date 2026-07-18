@@ -3,9 +3,9 @@
 Экспорт: auth_router
 """
 
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import _has_users, require_auth
 from ..database import get_db

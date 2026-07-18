@@ -7,6 +7,7 @@
          load_settings, save_settings
 """
 
+import contextlib
 import json
 import os
 import re
@@ -99,7 +100,5 @@ def save_settings(s: dict) -> None:
     os.makedirs(SETTINGS_DIR, exist_ok=True)
     with open(SETTINGS_FILE, 'w') as f:
         json.dump(s, f, indent=2)
-    try:
+    with contextlib.suppress(OSError):
         os.chmod(SETTINGS_FILE, 0o600)
-    except OSError:
-        pass

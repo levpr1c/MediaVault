@@ -1,5 +1,9 @@
 """Native API backends for Rule34, Danbooru, NHentai."""
-import time, requests, xml.etree.ElementTree as ET
+import time
+import xml.etree.ElementTree as ET
+
+import httpx
+from urllib.parse import quote
 
 UA = 'MediaVault/1.0 (mediavault project)'
 API_DELAY = 1.0
@@ -29,7 +33,7 @@ class ApiRawBackend:
         url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=1&tags=md5:{md5}&user_id={uid}&api_key={key}'
         for attempt in range(3):
             try:
-                r = requests.get(url, headers={'User-Agent': UA}, timeout=15)
+                r = httpx.get(url, headers={'User-Agent': UA}, timeout=15)
                 if r.status_code == 200 and r.text.strip():
                     data = r.json()
                     if data:
@@ -46,7 +50,7 @@ class ApiRawBackend:
         auth = (login, api_key) if login and api_key else None
         for attempt in range(3):
             try:
-                r = requests.get(url, headers={'User-Agent': UA}, auth=auth, timeout=15)
+                r = httpx.get(url, headers={'User-Agent': UA}, auth=auth, timeout=15)
                 if r.status_code == 200 and r.text.strip():
                     data = r.json()
                     if data:
@@ -79,7 +83,7 @@ class ApiRawBackend:
         if not gid.isdigit() or not token:
             return {'tags': [], 'file_url': '', 'preview_url': ''}
         try:
-            r = requests.post(
+            r = httpx.post(
                 'https://api.e-hentai.org/api.php',
                 json={'method': 'gdata', 'gidlist': [[int(gid), token]], 'namespace': 1},
                 headers={'User-Agent': UA},
@@ -127,7 +131,7 @@ class ApiRawBackend:
         results = []
         for batch in batches:
             try:
-                r = requests.post(
+                r = httpx.post(
                     'https://api.e-hentai.org/api.php',
                     json={'method': 'gdata', 'gidlist': batch, 'namespace': 1},
                     headers={'User-Agent': UA},
@@ -142,7 +146,7 @@ class ApiRawBackend:
     def _fetch_nhentai(self, gid, settings):
         """NHentai gallery lookup by ID (v2 API). Returns full metadata with categorized tags + page URLs."""
         try:
-            r = requests.get(
+            r = httpx.get(
                 f'https://nhentai.net/api/v2/galleries/{gid}',
                 headers={'User-Agent': UA},
                 timeout=15
@@ -234,9 +238,8 @@ class ApiRawBackend:
                 }
             return {'results': [], 'total': 0}
 
-        import logging as _log
         try:
-            r = requests.get(
+            r = httpx.get(
                 'https://nhentai.net/api/v2/search',
                 params={'query': query, 'page': page, 'sort': 'popular'},
                 headers={'User-Agent': UA},
@@ -282,11 +285,11 @@ class ApiRawBackend:
         key = c.get('key', '')
         pid = page - 1
         url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index'
-               f'&tags={requests.utils.quote(query)}&limit=100&pid={pid}')
+               f'&tags={quote(query)}&limit=100&pid={pid}')
         if uid and key:
             url += f'&user_id={uid}&api_key={key}'
         try:
-            r = requests.get(url, headers={'User-Agent': UA}, timeout=30)
+            r = httpx.get(url, headers={'User-Agent': UA}, timeout=30)
             if r.status_code == 200 and r.text.strip():
                 root = ET.fromstring(r.text)
                 total = int(root.get('count', '0'))
@@ -313,13 +316,13 @@ class ApiRawBackend:
         c = self._creds('danbooru', settings or {})
         login = c.get('login', '')
         api_key = c.get('key', '')
-        url = f'https://danbooru.donmai.us/posts.json?tags={requests.utils.quote(query)}&limit=100&page={page}'
+        url = f'https://danbooru.donmai.us/posts.json?tags={quote(query)}&limit=100&page={page}'
         params = {}
         if login and api_key:
             params['login'] = login
             params['api_key'] = api_key
         try:
-            r = requests.get(url, params=params, headers={'User-Agent': UA}, timeout=30)
+            r = httpx.get(url, params=params, headers={'User-Agent': UA}, timeout=30)
             if r.status_code == 200 and r.text.strip():
                 posts = r.json()
                 if not posts:
@@ -331,8 +334,8 @@ class ApiRawBackend:
                     total = int(hdr)
                 else:
                     try:
-                        cr = requests.get(
-                            f'https://danbooru.donmai.us/counts/posts.json?tags={requests.utils.quote(query)}',
+                        cr = httpx.get(
+                            f'https://danbooru.donmai.us/counts/posts.json?tags={quote(query)}',
                             headers={'User-Agent': UA}, timeout=10
                         )
                         if cr.status_code == 200:

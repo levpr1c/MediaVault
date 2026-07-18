@@ -5,26 +5,32 @@
 """
 
 import json
+import math
 import os
 import re
 import secrets
-import threading
-import time
-import math
 import shutil
 import subprocess
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
 import httpx
 
-from ..helpers import log_info, log_debug, log_error, log_debug_red
-from ..database import (
-    _ensure_db_schema, _ensure_categories, _NHENTAI_TYPE_MAP, get_db,
-)
 from ..config import (
-    _IMAGE_EXTS, _VIDEO_EXTS, _AUDIO_EXTS, _AUTO_TAG_MAP,
+    _AUDIO_EXTS,
+    _AUTO_TAG_MAP,
+    _IMAGE_EXTS,
+    _VIDEO_EXTS,
 )
+from ..database import (
+    _NHENTAI_TYPE_MAP,
+    _ensure_categories,
+    _ensure_db_schema,
+    get_db,
+)
+from ..helpers import log_debug, log_error, log_info
 
 
 def _load_settings():
@@ -98,9 +104,8 @@ def _get_auto_tags(filepath):
     """Return auto-tags based on file extension + audio detection for video."""
     ext = os.path.splitext(filepath)[1].lower()
     tags = _AUTO_TAG_MAP.get(ext, '')
-    if ext in _VIDEO_EXTS and tags:
-        if _video_has_audio(filepath):
-            tags += ',sound'
+    if ext in _VIDEO_EXTS and tags and _video_has_audio(filepath):
+        tags += ',sound'
     return tags
 
 
@@ -288,7 +293,7 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
                     api_tags.append(name)
                     api_tag_types[name] = ttype
             pages = d.get('pages', [])
-            for i, pg in enumerate(pages, 1):
+            for _i, pg in enumerate(pages, 1):
                 path = pg.get('path', '')
                 if path:
                     page_urls.append(f"https://i.nhentai.net/{path}")
@@ -418,7 +423,7 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
     if api_tags and api_tag_types:
         try:
             db = get_db()
-            for ntype, cat in _NHENTAI_TYPE_MAP.items():
+            for _ntype, cat in _NHENTAI_TYPE_MAP.items():
                 db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                            [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
             for tag_name in api_tags:
@@ -595,7 +600,7 @@ def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=
     count = 0
     log_debug('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
 
-    has_video = any(t in ('video',) for t in page_types.values())
+    any(t in ('video',) for t in page_types.values())
     all_images = all(t in ('image', 'gif', '') for t in page_types.values())
     should_create_comic = request_comic and len(downloaded) > 1 and all_images
 

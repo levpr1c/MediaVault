@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Request, HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .helpers import log_error, log_debug, LOG_LEVEL
+from .helpers import LOG_LEVEL, log_debug, log_error
 
 _has_users_cached = None  # None=unchecked, True/False=has users
 

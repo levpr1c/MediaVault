@@ -5,7 +5,6 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
-
 from app.models import Base
 
 config = context.config
@@ -18,8 +17,9 @@ target_metadata = Base.metadata
 
 def _build_async_db_url() -> str:
     """Build async SQLite URL from app config."""
-    from app.config import _DB_PATH
     import os
+
+    from app.config import _DB_PATH
     db_path = os.path.abspath(_DB_PATH)
     return f'sqlite+aiosqlite:///{db_path}'
 

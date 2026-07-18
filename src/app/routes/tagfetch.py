@@ -6,6 +6,7 @@ All web_app dependencies imported lazily via _wa() to avoid circular imports.
 Export: tagfetch_router
 """
 
+import contextlib
 import json
 import os
 import re
@@ -18,11 +19,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..auth import _admin_required
 from ..database import (
-    _ensure_db_schema,
-    _has_non_meta_tags,
-    _ensure_categories,
-    _ensure_r34_categories,
     _NHENTAI_TYPE_MAP,
+    _ensure_categories,
+    _ensure_db_schema,
+    _ensure_r34_categories,
+    _has_non_meta_tags,
 )
 from ..helpers import (
     log_debug,
@@ -30,8 +31,6 @@ from ..helpers import (
     log_debug_red,
     log_error,
     log_info,
-    log_info_green,
-    log_info_red,
 )
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
 
@@ -63,7 +62,8 @@ def _comics_auto_tagfetch_bg(media_dir):
     for root, dirs, files in os.walk(media_dir):
         dirs[:] = [d for d in dirs if not d.startswith('.')]
         for f in files:
-            if f.startswith('.'): continue
+            if f.startswith('.'):
+                continue
             rel = os.path.relpath(os.path.join(root, f), media_dir)
             if rel.startswith('Comics/') or rel.startswith('Downloads/nHentai/'):
                 all_files.append(rel)
@@ -282,7 +282,7 @@ def _comics_auto_create_bg(media_dir):
             meta_tbc = {}
             if os.path.exists(meta_path):
                 try:
-                    with open(meta_path, 'r', encoding='utf-8') as mf:
+                    with open(meta_path, encoding='utf-8') as mf:
                         meta = json.load(mf)
                     meta_title = (meta.get('title') or '').strip() or folder_name
                     meta_source = meta.get('source') or meta_source
@@ -446,7 +446,7 @@ def _comics_enrich_metadata_bg(media_dir):
                         manga_url = None
                         if os.path.exists(meta_path):
                             try:
-                                with open(meta_path, 'r', encoding='utf-8') as mf:
+                                with open(meta_path, encoding='utf-8') as mf:
                                     old_meta = json.load(mf)
                                 manga_url = old_meta.get('source_url', '')
                             except Exception:
@@ -538,7 +538,7 @@ def _comics_enrich_metadata_bg(media_dir):
             existing_meta = os.path.exists(meta_path)
             if existing_meta:
                 try:
-                    with open(meta_path, 'r', encoding='utf-8') as mf:
+                    with open(meta_path, encoding='utf-8') as mf:
                         old_meta = json.load(mf)
                     for preserved_key in ('author', 'series', 'translator', 'source_url', 'download_date'):
                         if preserved_key in old_meta and preserved_key not in metadata:
@@ -561,7 +561,7 @@ def _comics_enrich_metadata_bg(media_dir):
                 update_fields.append('tags=?')
                 update_vals.append(new_tags_str)
             # Save source/source_id if extracted from folder name
-            orig_source, orig_source_id = row[3], row[4]
+            _orig_source, orig_source_id = row[3], row[4]
             if not orig_source_id and source_id:
                 update_fields.append('source=?')
                 update_vals.append(source)
@@ -652,7 +652,8 @@ def _gallery_auto_tagfetch_bg(media_dir):
     for root, dirs, files in os.walk(media_dir):
         dirs[:] = [d for d in dirs if not d.startswith('.')]
         for f in files:
-            if f.startswith('.'): continue
+            if f.startswith('.'):
+                continue
             rel = os.path.relpath(os.path.join(root, f), media_dir)
             if rel.startswith('Comics/') or rel.startswith('Downloads/nHentai/'):
                 continue
@@ -1308,7 +1309,8 @@ async def api_auto_scan(request: Request):
         for root, dirs, files in os.walk(media_dir):
             dirs[:] = [d for d in dirs if not d.startswith('.')]
             for f in files:
-                if f.startswith('.'): continue
+                if f.startswith('.'):
+                    continue
                 rel = os.path.relpath(os.path.join(root, f), media_dir)
                 all_files.append(rel)
         total_all = len(all_files)
@@ -1431,10 +1433,8 @@ async def api_auto_scan(request: Request):
                     w, h = wa._get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
 
                     tag_colors = {}
-                    try:
+                    with contextlib.suppress(Exception):
                         tag_colors, _ = wa._get_tag_categories()
-                    except Exception:
-                        pass
 
                     result_data = {
                         "type": "progress", "index": idx, "total": total,

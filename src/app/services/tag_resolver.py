@@ -18,9 +18,8 @@ import csv
 import json
 import os
 from io import StringIO
-from typing import Optional
 
-import requests
+import httpx
 
 from ..helpers import log_debug, log_error
 
@@ -94,7 +93,7 @@ class TagAliasResolver:
             if a and c:
                 self._aliases[a] = c
 
-    def load_from_config(self, path: Optional[str] = None) -> int:
+    def load_from_config(self, path: str | None = None) -> int:
         """Load aliases из локального JSON файла (~/.config/MediaVault/tag_aliases.json).
 
         Формат: {"alias": "canonical", ...}
@@ -136,7 +135,7 @@ class TagAliasResolver:
         try:
             while True:
                 params['page'] = page
-                resp = requests.get(url, headers=headers, params=params, timeout=15)
+                resp = httpx.get(url, headers=headers, params=params, timeout=15)
                 resp.raise_for_status()
                 aliases = resp.json()
 
@@ -179,7 +178,7 @@ class TagAliasResolver:
         try:
             while True:
                 params['page'] = page
-                resp = requests.get(url, params=params, timeout=15)
+                resp = httpx.get(url, params=params, timeout=15)
                 resp.raise_for_status()
                 aliases = resp.json()
 
@@ -224,7 +223,7 @@ class TagAliasResolver:
 
         for url in csv_urls:
             try:
-                resp = requests.get(url, timeout=30)
+                resp = httpx.get(url, timeout=30)
                 if resp.status_code != 200:
                     continue
                 self._parse_deepghs_csv(resp.text)
@@ -239,7 +238,7 @@ class TagAliasResolver:
             ]
             for url in json_urls:
                 try:
-                    resp = requests.get(url, timeout=30)
+                    resp = httpx.get(url, timeout=30)
                     if resp.status_code != 200:
                         continue
                     self._parse_deepghs_json(resp.text)

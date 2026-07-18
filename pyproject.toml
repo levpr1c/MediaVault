@@ -17,6 +17,7 @@ dependencies = [
     "lxml>=5.1.0",
     "flask",           # transitive dep: src/app/routes/misc.py imports web_app.py
     "werkzeug",
+    "requests",  # transitive dep: external plugins import requests
     # --- New stack (v2 prep) ---
     "fastapi",
     "jinja2",

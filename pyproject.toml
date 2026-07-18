@@ -15,6 +15,8 @@ dependencies = [
     "SecretStorage; sys_platform != 'win32'",
     "beautifulsoup4>=4.12.0",
     "lxml>=5.1.0",
+    "flask",           # transitive dep: src/app/routes/misc.py imports web_app.py
+    "werkzeug",
     # --- New stack (v2 prep) ---
     "fastapi",
     "jinja2",

@@ -10,8 +10,6 @@ authors = [
 ]
 dependencies = [
     # --- Core ---
-    "flask",
-    "requests",
     "Pillow",
     "keyring",
     "SecretStorage; sys_platform != 'win32'",
@@ -62,7 +60,7 @@ select = [
 ]
 ignore = [
     "E501",   # line too long (handled by formatter)
-    "B008",   # function call in default argument (Flask pattern)
+    "B008",   # function call in default argument (FastAPI Depends pattern)
     "SIM108", # ternary operator
 ]
 

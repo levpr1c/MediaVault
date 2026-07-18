@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from .. import render_template
 from ..auth import _has_users, _invalidate_users_cache, require_admin
-from ..config import _DB_PATH, load_settings
+from ..config import _DB_PATH, load_settings, save_settings
 from ..database import get_db
 from ..i18n import LOCALE
 
@@ -307,3 +307,47 @@ async def api_admin_plugin_credentials(request: Request, user: dict = Depends(re
         if cred_schema:
             schemas[name] = cred_schema
     return {'credentials': schemas}
+
+
+@admin_router.get('/api/admin/plugins')
+async def api_admin_plugins(request: Request, user: dict = Depends(require_admin)):
+    """List discovered plugins with enabled/disabled status."""
+    pm = getattr(request.app.state, 'plugin_manager', None)
+    if not pm:
+        return {'plugins': []}
+
+    settings = load_settings()
+    enabled_map = settings.get('plugins_enabled', {})
+    result = []
+    for meta in pm.discover():
+        name = meta.get('name') or os.path.basename(meta.get('_path', ''))
+        is_enabled = enabled_map.get(name, True)
+        result.append({
+            'name': name,
+            'version': meta.get('version', ''),
+            'author': meta.get('author', ''),
+            'description': meta.get('description', ''),
+            'plugin_type': meta.get('plugin_type', 'both'),
+            'status': 'loaded' if is_enabled else 'disabled',
+            'enabled': is_enabled,
+        })
+    return {'plugins': result}
+
+
+@admin_router.post('/api/admin/plugins/{name}/toggle')
+async def api_admin_plugins_toggle(name: str, request: Request, user: dict = Depends(require_admin)):
+    """Toggle plugin enabled/disabled state."""
+    import re
+    if not re.match(r'^[a-zA-Z0-9_-]+$', name):
+        return JSONResponse(status_code=400, content={'error': 'invalid plugin name'})
+    settings = load_settings()
+    enabled_map = settings.get('plugins_enabled', {})
+    current = enabled_map.get(name, True)
+    enabled_map[name] = not current
+    settings['plugins_enabled'] = enabled_map
+    save_settings(settings)
+    return {
+        'name': name,
+        'enabled': not current,
+        'note': 'Restart required to apply changes'
+    }

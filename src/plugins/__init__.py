@@ -89,11 +89,24 @@ class PluginManager:
 
         module = importlib.util.module_from_spec(spec)
         sys.modules[f"plugins.{plugin_name}"] = module
-        # Добавляем plugin_dir в sys.path, чтобы импорты внутри плагина
-        # (например from h_chan.parsers.scraper import ...) работали
+        # Добавляем plugin_dir и src/ (если есть) в sys.path, чтобы
+        # импорты внутри плагина работали:
+        #   hentaichan: from h_chan.parsers.scraper import ...  (корень плагина)
+        #   joyreactor: from joyreactor.client import ...        (src/joyreactor/)
+        added_paths = [str(plugin_dir)]
         sys.path.insert(0, str(plugin_dir))
-        spec.loader.exec_module(module)
-        sys.path.remove(str(plugin_dir))
+        src_dir = plugin_dir / "src"
+        if src_dir.is_dir():
+            added_paths.insert(0, str(src_dir))
+            sys.path.insert(0, str(src_dir))
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            for p in added_paths:
+                try:
+                    sys.path.remove(p)
+                except ValueError:
+                    pass
 
         plugin_class = None
         for attr_name in dir(module):

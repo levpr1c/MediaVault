@@ -1,9 +1,9 @@
 """Native API backends for Rule34, Danbooru, NHentai."""
 import time
 import xml.etree.ElementTree as ET
+from urllib.parse import quote
 
 import httpx
-from urllib.parse import quote
 
 UA = 'MediaVault/1.0 (mediavault project)'
 API_DELAY = 1.0

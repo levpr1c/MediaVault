@@ -12,9 +12,9 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
-from urllib.parse import quote
 
 _KEMONO_DOMAINS = r'(?:kemono|coomer)\.(?:su|cr|cv|party|so|us|co)'
 _UA = 'curl/8.20.0'

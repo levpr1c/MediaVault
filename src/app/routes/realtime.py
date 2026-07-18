@@ -9,6 +9,7 @@ FastAPI StreamingResponse с Server-Sent Events для live-обновлений
 """
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncGenerator
 
@@ -203,9 +204,7 @@ async def websocket_scan_progress(websocket: WebSocket) -> None:
         pass
     except Exception as e:
         log_error('realtime: websocket error: %s', e)
-        try:
+        with contextlib.suppress(Exception):
             await websocket.close()
-        except Exception:
-            pass
     finally:
         await _broadcaster.unsubscribe(q)

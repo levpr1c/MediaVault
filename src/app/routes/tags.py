@@ -1,4 +1,4 @@
-"""Tags routes: autocomplete, add/remove, bulk.
+"""Tags routes: autocomplete, add/remove, bulk, resolve.
 
 Экспорт: tags_router
 """
@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse
 
 from ..auth import require_admin
+from ..services.tag_resolver import TagAliasResolver
 
 tags_router = APIRouter()
 
@@ -103,3 +104,38 @@ async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_adm
     finally:
         db.close()
     return {'ok': True}
+
+
+# ── Tag alias resolution ──────────────────────────────────────────────
+
+_resolver_cache: TagAliasResolver | None = None
+
+
+def _get_resolver() -> TagAliasResolver:
+    """Singleton resolver: загружает aliases из локального config."""
+    global _resolver_cache
+    if _resolver_cache is None:
+        _resolver_cache = TagAliasResolver()
+        _resolver_cache.load_from_config()
+    return _resolver_cache
+
+
+@tags_router.post('/api/tags/resolve')
+async def api_tags_resolve(request: Request, admin_user: dict = Depends(require_admin)):
+    """Resolve tag alias → canonical + все связанные aliases.
+
+    POST body: {"tag": "large_ass"}
+    Response:  {"canonical": "huge_ass", "aliases": ["huge_ass", "large_ass"]}
+    """
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    tag = (data.get('tag') or '').strip().lower()
+    if not tag:
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
+
+    resolver = _get_resolver()
+    canonical = resolver.resolve(tag)
+    aliases = resolver.expand(tag)
+
+    return {'canonical': canonical, 'aliases': aliases}

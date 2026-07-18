@@ -205,6 +205,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.db_mgmt import db_mgmt_router
     from .routes.dedup import dedup_router
     from .routes.comics import comics_router
+    from .routes.realtime import realtime_router
 
     app.include_router(auth_router)
     app.include_router(admin_router)
@@ -217,5 +218,6 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(db_mgmt_router)
     app.include_router(dedup_router)
     app.include_router(comics_router)
+    app.include_router(realtime_router, prefix='/api')
 
     return app

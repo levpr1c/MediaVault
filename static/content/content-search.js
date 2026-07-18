@@ -32,8 +32,8 @@ let _csGrid = null
 let _csPageStart = 0
 
 // Source display maps — dynamically extended with plugin sources
-var _sourceLabels = { r34: 'R34', dan: 'Dan', nhentai: 'NH', eh: 'EH' }
-var _sourceSiteLabels = { r34: 'Rule34', dan: 'Danbooru', nhentai: 'NHentai', eh: 'E-Hentai' }
+var _sourceLabels = { r34: 'R34', dan: 'Dan', nhentai: 'NH', eh: 'EH', realbooru: 'Real', gelbooru: 'Gel', e621: 'E621' }
+var _sourceSiteLabels = { r34: 'Rule34', dan: 'Danbooru', nhentai: 'NHentai', eh: 'E-Hentai', realbooru: 'Realbooru', gelbooru: 'Gelbooru', e621: 'E621' }
 var _sourcesTypes = {}
 
 function getActiveSites() {
@@ -235,7 +235,7 @@ async function fetchPage(rawQuery, sites, pageNum, keepLoading, showLoading) {
       loading.style.display = 'none'
       return
     }
-    var siteMap = { rule34: 'r34', danbooru: 'dan', nhentai: 'nhentai', ehentai: 'eh' }
+    var siteMap = { rule34: 'r34', danbooru: 'dan', nhentai: 'nhentai', ehentai: 'eh', realbooru: 'realbooru', gelbooru: 'gelbooru', e621: 'e621' }
     var newItems = []
     for (var siteKey in (data.results || {})) {
       var siteData = data.results[siteKey]
@@ -1187,6 +1187,9 @@ function showLightbox(index) {
     else if (r._source === 'dan') srcUrl = 'https://danbooru.donmai.us/posts/' + r.id
     else if (r._source === 'r34') srcUrl = 'https://rule34.xxx/index.php?page=post&s=view&id=' + r.id
     else if (r._source === 'eh') srcUrl = 'https://e-hentai.org/g/' + r.id + '/' + (r.token || '') + '/'
+    else if (r._source === 'realbooru') srcUrl = 'https://realbooru.com/index.php?page=post&s=view&id=' + r.id
+    else if (r._source === 'gelbooru') srcUrl = 'https://gelbooru.com/index.php?page=post&s=view&id=' + r.id
+    else if (r._source === 'e621') srcUrl = 'https://e621.net/posts/' + r.id
     else if (r.url) srcUrl = r.url
     var item = {
       path: path,

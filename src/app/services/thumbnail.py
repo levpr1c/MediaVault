@@ -1,6 +1,6 @@
 """Генерация и кэширование превью изображений и видео.
 
-Экспорт: get_thumbnail
+Экспорт: get_thumbnail, get_thumbnail_async
 """
 
 import hashlib
@@ -138,4 +138,62 @@ def get_thumbnail(filepath: str) -> bytes | None:
             log_debug('_get_thumbnail db write error path=%s: %s', filepath, e)
     else:
         log_debug('_get_thumbnail FAILED  path=%s size=%d', filepath, fsize)
+    return data
+
+
+# ── Async API (ProcessPoolExecutor через workers) ──
+
+
+async def get_thumbnail_async(filepath: str) -> bytes | None:
+    """Async-версия get_thumbnail: CPU-bound генерация в ProcessPoolExecutor.
+
+    Кэш БД — синхронный (быстрый), генерация thumbnail — в пуле процессов.
+    """
+    import asyncio
+
+    from .workers import generate_thumbnail_async
+
+    if not filepath or not os.path.exists(filepath):
+        log_debug('_get_thumbnail_async: path missing or not exists: %s', filepath)
+        return None
+    h = hashlib.md5(filepath.encode('utf-8')).hexdigest()
+    file_mtime = int(os.path.getmtime(filepath))
+    fsize = os.path.getsize(filepath)
+
+    # Кэш-чтение — синхронное (SQLite WAL, быстрое)
+    if os.path.exists(_DB_PATH):
+        try:
+            db = get_db()
+            row = db.execute(
+                'SELECT data, mtime FROM thumbnail_cache WHERE path = ?',
+                [h]
+            ).fetchone()
+            if row and row[1] == file_mtime:
+                db.close()
+                log_debug('_get_thumbnail_async CACHE HIT  path=%s size=%d thumb_bytes=%d', filepath, fsize, len(row[0]))
+                return row[0]
+            db.close()
+        except Exception as e:
+            log_debug('_get_thumbnail_async cache read error path=%s: %s', filepath, e)
+
+    # CPU-bound генерация в ProcessPoolExecutor
+    t0 = time.time()
+    data = await generate_thumbnail_async(filepath)
+    elapsed = time.time() - t0
+    if data:
+        log_debug('_get_thumbnail_async GENERATED  path=%s size=%d thumb_bytes=%d time=%.2fs', filepath, fsize, len(data), elapsed)
+        # Кэш-запись — синхронная
+        try:
+            db = get_db()
+            _ensure_db_schema()
+            db.execute(
+                'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
+                [h, sqlite3.Binary(data), file_mtime]
+            )
+            db.commit()
+            db.close()
+        except Exception as e:
+            log_debug('_get_thumbnail_async db write error path=%s: %s', filepath, e)
+    else:
+        log_debug('_get_thumbnail_async FAILED  path=%s size=%d', filepath, fsize)
     return data

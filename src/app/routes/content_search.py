@@ -23,6 +23,7 @@ from ..auth import require_admin, require_auth
 from ..i18n import _t
 from ..plugins import get_plugin_for_site, get_plugin_download_folder
 from ..config import SETTINGS_FILE
+from ..services.booru_client import BooruClientFactory
 from ..tasks.content_search import (
     start_background_task, download_tasks, download_tasks_lock,
     bg_download_file, bg_download_manga, bg_download_plugin, dl_plugin_page,
@@ -57,6 +58,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     from backends import search_tags
     import concurrent.futures
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai'}
+    booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
 
     plugin_site_map = {}
     pm = request.app.state.extensions.get('plugin_manager')
@@ -79,9 +81,10 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                 for sid in search_sites:
                     plugin_site_map[sid] = instance
 
-    all_site_keys = set(site_map.keys()) | set(plugin_site_map.keys())
+    all_site_keys = set(site_map.keys()) | set(booru_site_map.keys()) | set(plugin_site_map.keys())
     requested_sites = sites_param.split(',') if sites_param else []
     standard_sites = [site_map[s] for s in requested_sites if s in site_map]
+    booru_sites = [s for s in requested_sites if s in booru_site_map]
     plugin_sites = [s for s in requested_sites if s in plugin_site_map]
 
     results = {}
@@ -120,6 +123,48 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                     if s == 'nhentai':
                         log_debug_red('[NHentai] search ERROR: %s', e)
                     log_debug_red('[ContentSearch API] %s ERROR: %s', s, e)
+
+    # Booru clients: Realbooru, Gelbooru, E621
+    if booru_sites:
+        _booru_creds = settings.get('credentials', {})
+        for site_key in booru_sites:
+            site_q = q
+            creds = _booru_creds.get(site_key, {})
+            client = BooruClientFactory.get_client(site_key, credentials=creds)
+            if not client:
+                log_debug('[ContentSearch API] booru %s: no client', site_key)
+                continue
+            try:
+                raw = client.search(site_q, page=page, limit=100)
+                items = raw.get('results', [])
+                # Map unified format → expected format for frontend
+                mapped = []
+                for r in items:
+                    mapped.append({
+                        'id': r.get('id', ''),
+                        'tags': r.get('tags', []),
+                        'tag_artist': r.get('tag_artist', []),
+                        'tag_character': r.get('tag_character', []),
+                        'tag_copyright': r.get('tag_copyright', []),
+                        'tag_general': r.get('tag_general', []),
+                        'tag_meta': r.get('tag_meta', []),
+                        'file_url': r.get('image_url', ''),
+                        'preview_url': r.get('preview_url', '') or r.get('image_url', ''),
+                        'sample_url': r.get('image_url', ''),
+                        'width': r.get('width', 0),
+                        'height': r.get('height', 0),
+                        'created_at': r.get('created_at', ''),
+                        'rating': r.get('rating', 'general'),
+                    })
+                results[site_key] = {
+                    'results': mapped,
+                    'total': raw.get('total', len(mapped)),
+                }
+                total += results[site_key]['total']
+                log_debug('[ContentSearch API] booru %s: %d results', site_key, len(mapped))
+            except Exception as e:
+                results[site_key] = {'results': [], 'total': 0}
+                log_debug_red('[ContentSearch API] booru %s ERROR: %s', site_key, e)
 
     for s in plugin_sites:
         instance = plugin_site_map[s]
@@ -410,6 +455,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
     _SOURCE_FOLDER = {
         'r34': 'Rule34', 'dan': 'Danbooru',
         'nhentai': 'nHentai', 'eh': 'E-Hentai',
+        'realbooru': 'Realbooru', 'gelbooru': 'Gelbooru', 'e621': 'E621',
     }
     plugin_folder = get_plugin_download_folder(source)
     source = plugin_folder or _SOURCE_FOLDER.get(source, source.lower())

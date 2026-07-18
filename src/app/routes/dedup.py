@@ -3,8 +3,8 @@
 Экспорт: dedup_router
 """
 
+import asyncio
 import os
-import threading
 
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse
@@ -42,7 +42,8 @@ def _rehash_progress_ref():
 
 
 def _compute_dhash(filepath):
-    return _web()._compute_dhash(filepath)
+    from ..services.workers import _compute_phash_sync
+    return _compute_phash_sync(filepath)
 
 
 def _relocate_or_clean(old_rel_path):
@@ -104,7 +105,7 @@ def api_deduplicate(request: Request, admin_user: dict = Depends(require_admin))
 # ── Perceptual hash rehash (compute missing) ──
 
 @dedup_router.post('/api/rehash')
-def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
     _wa = _web()
     if _wa._rehash_progress['status'] == 'running':
         return JSONResponse(status_code=400, content={'error': 'rehash already running'})
@@ -118,7 +119,8 @@ def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
         _wa._rehash_progress = {'status': 'running', 'done': 0, 'total': total, 'error': ''}
         media_dir = _settings().get('media_dir', '')
 
-        def _run():
+        async def _run():
+            from ..services.workers import compute_phash_async
             db2 = _db_conn()
             try:
                 for i, (row,) in enumerate(rows):
@@ -126,7 +128,7 @@ def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
                         break
                     full = os.path.join(media_dir, row) if media_dir else row
                     if os.path.exists(full):
-                        ph = _compute_dhash(full)
+                        ph = await compute_phash_async(full)
                         if ph:
                             db2.execute('UPDATE files SET phash = ? WHERE path = ?', [ph, row])
                     if i % 50 == 0:
@@ -141,7 +143,7 @@ def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
             finally:
                 db2.close()
 
-        threading.Thread(target=_run, daemon=True).start()
+        asyncio.create_task(_run())
         return {'ok': True, 'total': total}
     except Exception as e:
         log_error('rehash error: %s', e)

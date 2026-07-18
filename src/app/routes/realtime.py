@@ -1,0 +1,168 @@
+"""Realtime SSE endpoints: scan-progress streaming.
+
+Экспорт: realtime_router
+
+FastAPI StreamingResponse с Server-Sent Events для live-обновлений
+прогресса сканирования. Поддерживает множественные подключения —
+каждый клиент получает свой progress stream через asyncio.Queue.
+"""
+
+import asyncio
+import json
+from typing import AsyncGenerator
+
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
+
+from ..helpers import log_debug, log_info, log_error
+
+realtime_router = APIRouter()
+
+# ── Scan Progress Broadcaster ──────────────────────────────
+# Singleton: опрашивает _scan_progress из tasks/scan.py,
+# рассылает обновления всем подключённым клиентам.
+
+
+class _ScanProgressBroadcaster:
+    """Бродкастер: polling dict → broadcast в asyncio.Queue клиентов.
+
+    Каждый SSE-клиент создаёт свою Queue. При отключении —
+    queue удаляется из множества.
+    """
+
+    def __init__(self) -> None:
+        self._clients: set[asyncio.Queue] = set()
+        self._last_snapshot: dict = {}
+        self._poll_interval: float = 0.5
+        self._lock = asyncio.Lock()
+        self._task: asyncio.Task | None = None
+
+    def _get_progress(self) -> dict:
+        """Читает текущий прогресс из tasks/scan.py (thread-safe)."""
+        try:
+            from ..tasks import scan as scan_module
+            with scan_module._scan_progress_lock:
+                return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
+        except Exception as e:
+            log_error('realtime: failed to read scan progress: %s', e)
+            return {'status': 'error', 'error': str(e)}
+
+    async def _broadcast_loop(self) -> None:
+        """Фоновая петля: опрашивает прогресс и шлёт всем клиентам."""
+        while True:
+            try:
+                snapshot = self._get_progress()
+                if snapshot != self._last_snapshot:
+                    self._last_snapshot = snapshot
+                    dead: list[asyncio.Queue] = []
+                    async with self._lock:
+                        for q in self._clients:
+                            try:
+                                q.put_nowait(snapshot)
+                            except asyncio.QueueFull:
+                                dead.append(q)
+                        for q in dead:
+                            self._clients.discard(q)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                log_error('realtime: broadcast error: %s', e)
+            await asyncio.sleep(self._poll_interval)
+
+    def ensure_running(self) -> None:
+        """Запускает фоновую петлю (вызывается при первом подключении)."""
+        if self._task is not None and not self._task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            self._task = loop.create_task(self._broadcast_loop())
+            log_info('realtime: scan-progress broadcast loop started')
+        except RuntimeError:
+            pass
+
+    async def subscribe(self) -> asyncio.Queue:
+        """Подписывает нового клиента, возвращает его Queue."""
+        q: asyncio.Queue = asyncio.Queue(maxsize=50)
+        async with self._lock:
+            self._clients.add(q)
+        # При первом клиенте — запускаем polling loop
+        self.ensure_running()
+        return q
+
+    async def unsubscribe(self, q: asyncio.Queue) -> None:
+        """Отписывает клиента."""
+        async with self._lock:
+            self._clients.discard(q)
+
+
+_broadcaster = _ScanProgressBroadcaster()
+
+
+# ── SSE Helpers ────────────────────────────────────────────
+
+
+def _format_sse(data: dict) -> str:
+    """Форматирует dict в SSE-сообщение: data: {...}\n\n"""
+    return f'data: {json.dumps(data, ensure_ascii=False)}\n\n'
+
+
+# ── SSE Endpoint ───────────────────────────────────────────
+
+
+async def _scan_progress_stream(request: Request) -> AsyncGenerator[str, None]:
+    """Async generator: stream scan progress to client.
+
+    Каждый клиент получает свою Queue. При отключении —
+    queue удаляется из множества. При пустом queue —
+    heartbeat каждые 15s чтобы соединение не рвалось.
+    """
+    q = await _broadcaster.subscribe()
+    try:
+        # Отправляем текущий статус сразу при подключении
+        current = _broadcaster._get_progress()
+        yield _format_sse(current)
+
+        while True:
+            # Проверяем, отключился ли клиент
+            if await request.is_disconnected():
+                break
+
+            try:
+                # Ждём обновления или heartbeat timeout
+                progress = await asyncio.wait_for(q.get(), timeout=15.0)
+                yield _format_sse(progress)
+            except asyncio.TimeoutError:
+                # Heartbeat — keeps connection alive through proxies
+                yield ': heartbeat\n\n'
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        log_error('realtime: stream error: %s', e)
+        yield _format_sse({'status': 'error', 'error': str(e)})
+    finally:
+        await _broadcaster.unsubscribe(q)
+
+
+@realtime_router.get('/scan-progress')
+async def api_scan_progress_sse(request: Request):
+    """SSE endpoint: live scan progress stream.
+
+    Response headers:
+        Cache-Control: no-cache
+        Connection: keep-alive
+        Content-Type: text/event-stream
+        X-Accel-Buffering: no  (for nginx proxy)
+
+    Usage (JS):
+        const es = new EventSource('/api/scan-progress');
+        es.onmessage = (e) => { const data = JSON.parse(e.data); ... };
+    """
+    return StreamingResponse(
+        _scan_progress_stream(request),
+        media_type='text/event-stream',
+        headers={
+            'Cache-Control': 'no-cache',
+            'Connection': 'keep-alive',
+            'X-Accel-Buffering': 'no',
+        },
+    )

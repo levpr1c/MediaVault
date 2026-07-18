@@ -1,7 +1,6 @@
-"""Blueprint media — маршруты галереи, медиа, превью, тегов.
+"""Media routes: gallery, browse, media file, thumbnail, fileinfo, similar, fetch_file.
 
-8 роутов: api_gallery, api_pick_folder, api_browse, api_media,
-          api_thumbnail, api_fileinfo, api_similar, api_fetch_file
+Экспорт: media_router
 """
 
 import hashlib
@@ -12,10 +11,11 @@ import sqlite3
 import threading
 import time
 
-from flask import Blueprint, abort, current_app, jsonify, request, send_file
+from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
 
-from ..auth import admin_required, api_error_handler, auth_required
+from ..auth import require_admin, require_auth
 from ..config import _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY
 from ..database import (
     _ensure_categories,
@@ -37,9 +37,7 @@ from ..helpers import (
 from ..plugins import get_plugin_site_folders
 from ..services.thumbnail import get_thumbnail
 
-from backends import fetch_tags
-
-media_bp = Blueprint('media_bp', __name__)
+media_router = APIRouter()
 
 # ── Module-level state (for api_fetch_file) ──
 
@@ -48,11 +46,18 @@ _api_cache: dict = {}
 _md5_cache: dict = {}
 
 
-# ── Локальные хелперы (не вынесены в src/app/ модули) ──
+# ── Lazy-импорты из web_app ──
+
+def _web():
+    import web_app as _wa
+    return _wa
+
 
 def _get_settings() -> dict:
-    """Возвращает settings из current_app."""
-    return getattr(current_app, 'settings', {})
+    return _web().settings
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────
 
 
 def _norm_path(path: str) -> str:
@@ -60,8 +65,7 @@ def _norm_path(path: str) -> str:
     return os.path.abspath(os.path.realpath(path))
 
 
-def _cache_control_header() -> str:
-    settings = _get_settings()
+def _cache_control_header(settings: dict) -> str:
     mode = settings.get('browser_cache', 'default')
     if mode == 'nocache':
         return 'no-cache'
@@ -70,12 +74,8 @@ def _cache_control_header() -> str:
     return 'public, max-age=86400, immutable'
 
 
-def _safe_media_path(requested_path: str, allow_restricted: bool = False) -> str | None:
-    """Resolve a path (relative or absolute) to an existing file.
-    When media_dir is set, resolve relative paths against it.
-    Tries progressively shorter prefixes of requested_path (in case media_dir
-    already overlaps with path components stored in the DB)."""
-    settings = _get_settings()
+def _safe_media_path(requested_path: str, settings: dict, allow_restricted: bool = False) -> str | None:
+    """Resolve a path (relative or absolute) to an existing file."""
     result = None
     if os.path.isabs(requested_path):
         c = os.path.realpath(requested_path)
@@ -103,10 +103,8 @@ def _safe_media_path(requested_path: str, allow_restricted: bool = False) -> str
     return result
 
 
-def _relocate_or_clean(old_rel_path: str) -> str | None:
-    """Search for a file by basename in media_dir. If found, update DB path.
-    If not found, delete the stale DB record. Returns new safe path or None."""
-    settings = _get_settings()
+def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
+    """Search for a file by basename in media_dir. Update DB or delete stale record."""
     md = settings.get('media_dir', '')
     if not md or not os.path.isdir(md):
         return None
@@ -172,7 +170,7 @@ def _get_tag_categories() -> tuple[dict, dict]:
 
 
 def _folder_sql_clause(ft: str, settings: dict) -> tuple[str, list]:
-    """Return (sql_fragment, params) for a folder type filter in api_gallery."""
+    """Return (sql_fragment, params) for a folder type filter."""
     if ft == 'gallery':
         return ("folder_type = 'gallery'", [])
     if ft == 'comics':
@@ -196,11 +194,10 @@ def _folder_sql_clause(ft: str, settings: dict) -> tuple[str, list]:
     return ('1=0', [])
 
 
-def find_file_in_db(file_rel_path: str) -> dict | None:
-    """Ищет файл в БД по относительному пути (несколько вариантов совпадения)."""
+def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
+    """Ищет файл в БД по относительному пути."""
     if not os.path.exists(_DB_PATH):
         return None
-    settings = _get_settings()
     try:
         db = get_db()
         attempts = [
@@ -255,7 +252,7 @@ def _ensure_scan_results_table() -> None:
 
 
 def _mark_tags_found(rel_path: str) -> None:
-    """Mark a file as having tags found (persistent 'found' status)."""
+    """Mark a file as having tags found."""
     if not os.path.exists(_DB_PATH):
         return
     try:
@@ -269,7 +266,7 @@ def _mark_tags_found(rel_path: str) -> None:
 
 
 def _mark_tags_not_found(rel_path: str) -> None:
-    """Mark a file as checked but no API tags found (persistent 'not_found' status)."""
+    """Mark a file as checked but no API tags found."""
     if not os.path.exists(_DB_PATH):
         return
     try:
@@ -287,23 +284,23 @@ def _mark_tags_not_found(rel_path: str) -> None:
 # Routes
 # ══════════════════════════════════════════════════════════════
 
-# Загрузка галереи с пагинацией. Параметры: page, per_page. Возвращает список файлов с тегами.
-@media_bp.route('/api/gallery')
-@api_error_handler
-def api_gallery():
-    """Return files from DB with pagination for MediaVault gallery.
-    Supports ?folders=gallery,comics,nhentai (comma-separated) or ?folder=gallery|comics|downloads|nhentai to filter by folder_type."""
+
+@media_router.get('/api/gallery')
+async def api_gallery(request: Request):
+    """Return files from DB with pagination for MediaVault gallery."""
     settings = _get_settings()
     if not os.path.exists(_DB_PATH):
-        return jsonify({'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}})
+        return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}}
     try:
         _ensure_db_schema()
-        page = request.args.get('page', 1, type=int)
-        per_page = request.args.get('per_page', 0, type=int)
-        from_date = request.args.get('from_date', None, type=int)
-        to_date = request.args.get('to_date', None, type=int)
-        folder = request.args.get('folder', None, type=str)
-        folders_str = request.args.get('folders', None, type=str)
+        page = int(request.query_params.get('page') or '1')
+        per_page = int(request.query_params.get('per_page') or '0')
+        from_date_str = request.query_params.get('from_date')
+        to_date_str = request.query_params.get('to_date')
+        from_date = int(from_date_str) if from_date_str else None
+        to_date = int(to_date_str) if to_date_str else None
+        folder = request.query_params.get('folder')
+        folders_str = request.query_params.get('folders')
         db = get_db()
         where_clauses = []
         params = []
@@ -358,7 +355,7 @@ def api_gallery():
                 folder_counts[ft] = c
         log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',
                   folder or 'all', page, per_page, len(files), total)
-        return jsonify({
+        return {
             'files': files,
             'categories': categories,
             'total': total,
@@ -367,20 +364,20 @@ def api_gallery():
             'media_dir_set': bool(settings.get('media_dir', '')),
             'folder_counts': folder_counts,
             'current_folder': folder or 'all'
-        })
+        }
     except Exception as e:
         log_error('api_gallery: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-# Автоопределение media_dir по путям из БД. Перебирает стандартные директории.
-# Открытие системного диалога выбора папки (через zenity/kdialog).
-@media_bp.route('/api/pick_folder', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_pick_folder():
+@media_router.post('/api/pick_folder')
+async def api_pick_folder(request: Request, user: dict = Depends(require_admin)):
+    """Open system folder picker dialog."""
     import subprocess
-    data = request.get_json(silent=True) or {}
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
     pick_type = data.get('type', 'folder')
     if pick_type == 'folder':
         zenity_cmd = ['zenity', '--file-selection', '--directory', '--title=Select folder']
@@ -389,21 +386,19 @@ def api_pick_folder():
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
                 if r.returncode == 0 and r.stdout.strip():
-                    return jsonify({'path': r.stdout.strip()})
+                    return {'path': r.stdout.strip()}
             except FileNotFoundError:
                 continue
             except subprocess.TimeoutExpired:
                 continue
-    return jsonify({'error': 'no file picker available (install zenity or kdialog)'}), 400
+    return JSONResponse(status_code=400, content={'error': 'no file picker available (install zenity or kdialog)'})
 
 
-# Просмотр файловой системы. Параметр: path — путь к директории.
-@media_bp.route('/api/browse')
-@admin_required
-@api_error_handler
-def api_browse():
+@media_router.get('/api/browse')
+async def api_browse(request: Request, user: dict = Depends(require_admin)):
+    """Browse filesystem directories."""
     settings = _get_settings()
-    path = request.args.get('path', '/')
+    path = request.query_params.get('path', '/')
     safe_path = _norm_path(path)
     if not os.path.exists(safe_path):
         safe_path = '/'
@@ -424,86 +419,154 @@ def api_browse():
             except OSError:
                 pass
         parent = os.path.dirname(safe_path) if safe_path != '/' else None
-        return jsonify({'path': safe_path, 'parent': parent, 'entries': entries})
+        return {'path': safe_path, 'parent': parent, 'entries': entries}
     except OSError as e:
-        return jsonify({'error': str(e)}), 400
+        return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-# Отдача медиафайла с поддержкой Range-запросов для видео. Параметр: path.
-@media_bp.route('/api/media')
-@auth_required
-@api_error_handler
-def api_media():
-    filepath = request.args.get('path', '')
+@media_router.get('/api/media')
+async def api_media(request: Request, user: dict = Depends(require_auth)):
+    """Serve media file with Range support for video."""
+    filepath = request.query_params.get('path', '')
     if not filepath:
         log_debug_yellow('api_media: missing path')
-        abort(404)
-    safe = _safe_media_path(filepath, allow_restricted=True)
+        raise HTTPException(404)
+    settings = _get_settings()
+    safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        safe = _relocate_or_clean(filepath)
+        safe = _relocate_or_clean(filepath, settings)
         if not safe:
             log_debug_yellow('api_media: not found path=%s', filepath)
-            abort(404)
+            raise HTTPException(404)
         log_debug_green('api_media: relocated path=%s → %s', filepath, safe)
     ext = os.path.splitext(safe)[1].lower()
-    resp = send_file(safe, conditional=True)
-    resp.headers['Cache-Control'] = _cache_control_header()
-    mtime = os.path.getmtime(safe)
     fsize = os.path.getsize(safe)
-    resp.headers['ETag'] = f'"{int(mtime)}-{fsize}"'
+    mtime = os.path.getmtime(safe)
+    etag = f'"{int(mtime)}-{fsize}"'
+    cache_control = _cache_control_header(settings)
+    # Read file and serve with proper headers
+    # For video, support Range requests via StreamingResponse
     if ext in _VIDEO_EXTS:
-        resp.mimetype = 'video/' + ext[1:]
+        range_header = request.headers.get('range')
+        if range_header:
+            # Parse Range header
+            range_match = re.match(r'bytes=(\d+)-(\d*)', range_header)
+            if range_match:
+                start = int(range_match.group(1))
+                end = int(range_match.group(2)) if range_match.group(2) else fsize - 1
+                end = min(end, fsize - 1)
+                content_length = end - start + 1
+
+                def iter_range():
+                    with open(safe, 'rb') as f:
+                        f.seek(start)
+                        remaining = content_length
+                        while remaining > 0:
+                            chunk_size = min(65536, remaining)
+                            data = f.read(chunk_size)
+                            if not data:
+                                break
+                            remaining -= len(data)
+                            yield data
+
+                return StreamingResponse(
+                    iter_range(),
+                    status_code=206,
+                    media_type=f'video/{ext[1:]}',
+                    headers={
+                        'Content-Range': f'bytes {start}-{end}/{fsize}',
+                        'Accept-Ranges': 'bytes',
+                        'Content-Length': str(content_length),
+                        'Cache-Control': cache_control,
+                        'ETag': etag,
+                    },
+                )
+        # No range request — serve full video
+        def iter_file():
+            with open(safe, 'rb') as f:
+                while True:
+                    data = f.read(65536)
+                    if not data:
+                        break
+                    yield data
+
+        return StreamingResponse(
+            iter_file(),
+            media_type=f'video/{ext[1:]}',
+            headers={
+                'Accept-Ranges': 'bytes',
+                'Content-Length': str(fsize),
+                'Cache-Control': cache_control,
+                'ETag': etag,
+            },
+        )
+    # Non-video: serve full file
     log_debug('api_media: path=%s → %s (%d bytes)', filepath, safe, fsize)
-    return resp
+    from starlette.responses import FileResponse
+    return FileResponse(
+        safe,
+        headers={
+            'Cache-Control': cache_control,
+            'ETag': etag,
+        },
+    )
 
 
-# Отдача превью изображения/видео. Если нет превью — отдаёт оригинал. Параметр: path.
-@media_bp.route('/api/thumbnail')
-@auth_required
-@api_error_handler
-def api_thumbnail():
-    filepath = request.args.get('path', '')
+@media_router.get('/api/thumbnail')
+async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
+    """Serve thumbnail. If no thumbnail exists, serve original for images."""
+    filepath = request.query_params.get('path', '')
     if not filepath:
         log_debug_yellow('api_thumbnail: missing path')
-        abort(404)
-    safe = _safe_media_path(filepath, allow_restricted=True)
+        raise HTTPException(404)
+    settings = _get_settings()
+    safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        safe = _relocate_or_clean(filepath)
+        safe = _relocate_or_clean(filepath, settings)
         if not safe:
             log_debug_yellow('api_thumbnail: not found path=%s', filepath)
-            abort(404)
+            raise HTTPException(404)
     data = get_thumbnail(safe)
     if data:
-        resp = send_file(io.BytesIO(data), mimetype='image/avif')
-        resp.headers['Cache-Control'] = _cache_control_header()
-        resp.headers['ETag'] = f'"{int(os.path.getmtime(safe))}-{len(data)}"'
-        return resp
+        cache_control = _cache_control_header(settings)
+        etag = f'"{int(os.path.getmtime(safe))}-{len(data)}"'
+        return Response(
+            content=data,
+            media_type='image/avif',
+            headers={
+                'Cache-Control': cache_control,
+                'ETag': etag,
+                'Content-Length': str(len(data)),
+            },
+        )
     ext = os.path.splitext(safe)[1].lower()
     if ext in _VIDEO_EXTS:
-        abort(404)
-    resp = send_file(safe, conditional=True)
-    resp.headers['Cache-Control'] = _cache_control_header()
+        raise HTTPException(404)
+    cache_control = _cache_control_header(settings)
     mtime = os.path.getmtime(safe)
     fsize = os.path.getsize(safe)
-    resp.headers['ETag'] = f'"{int(mtime)}-{fsize}"'
-    return resp
+    etag = f'"{int(mtime)}-{fsize}"'
+    from starlette.responses import FileResponse
+    return FileResponse(
+        safe,
+        headers={
+            'Cache-Control': cache_control,
+            'ETag': etag,
+        },
+    )
 
 
-# Информация о файле: размер, размеры изображения, теги из БД. Параметр: path.
-@media_bp.route('/api/fileinfo')
-@auth_required
-@api_error_handler
-def api_fileinfo():
+@media_router.get('/api/fileinfo')
+async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
+    """File info: size, dimensions, DB tags."""
     settings = _get_settings()
-    raw_path = request.args.get('path', '')
+    raw_path = request.query_params.get('path', '')
     media_dir = settings.get('media_dir', '')
     if not media_dir or not raw_path:
-        return jsonify({'error': 'bad params'}), 400
-
-    safe = _safe_media_path(raw_path, allow_restricted=True)
+        return JSONResponse(status_code=400, content={'error': 'bad params'})
+    safe = _safe_media_path(raw_path, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        return jsonify({'error': 'file not found'}), 404
-
+        return JSONResponse(status_code=404, content={'error': 'file not found'})
     info = {}
     stat = os.stat(safe)
     size = stat.st_size
@@ -513,7 +576,6 @@ def api_fileinfo():
         info['size'] = f'{size / 1024:.1f} KB'
     else:
         info['size'] = f'{size / 1024 / 1024:.1f} MB'
-
     ext = os.path.splitext(raw_path)[1].lower()
     if ext in _IMAGE_EXTS:
         try:
@@ -521,12 +583,11 @@ def api_fileinfo():
                 info['dimensions'] = f'{img.width}×{img.height}'
         except Exception:
             pass
-
     if os.path.exists(_DB_PATH):
         rel_for_db = raw_path
         if media_dir and raw_path.startswith(media_dir):
             rel_for_db = os.path.relpath(raw_path, media_dir)
-        row = find_file_in_db(rel_for_db)
+        row = find_file_in_db(rel_for_db, settings)
         if row:
             info['db_tags'] = row['tags']
             try:
@@ -537,28 +598,26 @@ def api_fileinfo():
         else:
             info['db_tags'] = ''
             info['tag_categories'] = {}
+    return info
 
-    return jsonify(info)
 
-
-# Похожие изображения по пересечению тегов. Параметр: path.
-@media_bp.route('/api/similar')
-@api_error_handler
-def api_similar():
-    path = request.args.get('path', '')
+@media_router.get('/api/similar')
+async def api_similar(request: Request):
+    """Find similar images by tag intersection."""
+    path = request.query_params.get('path', '')
     if not path:
-        return jsonify({'error': 'no path'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no path'})
     if not os.path.exists(_DB_PATH):
-        return jsonify({'results': []})
+        return {'results': []}
     db = get_db()
     row = db.execute("SELECT tags FROM files WHERE path = ?", [path]).fetchone()
     if not row or not row[0]:
         db.close()
-        return jsonify({'results': []})
+        return {'results': []}
     tags = [t.strip() for t in row[0].split(',') if t.strip()]
     if not tags:
         db.close()
-        return jsonify({'results': []})
+        return {'results': []}
     similar = {}
     for tag in tags:
         rows = db.execute("""
@@ -572,24 +631,20 @@ def api_similar():
             similar[fpath]['overlap'] += 1
     db.close()
     results = sorted(similar.values(), key=lambda x: x['overlap'], reverse=True)[:50]
-    return jsonify({'results': results})
+    return {'results': results}
 
 
-# Получение тегов по MD5 с Rule34 и Danbooru. Параметр: path (относительный путь).
-@media_bp.route('/api/fetch_file')
-@admin_required
-@api_error_handler
-def api_fetch_file():
+@media_router.get('/api/fetch_file')
+async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
+    """Fetch tags by MD5 from Rule34 and Danbooru."""
     settings = _get_settings()
-    rel_path = request.args.get('path', '')
+    rel_path = request.query_params.get('path', '')
     media_dir = settings.get('media_dir', '')
     if not rel_path or not media_dir:
-        return jsonify({'error': 'bad params'}), 400
-
-    filepath = _safe_media_path(rel_path, allow_restricted=True)
+        return JSONResponse(status_code=400, content={'error': 'bad params'})
+    filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
     if not filepath or not os.path.exists(filepath):
-        return jsonify({'error': 'file not found'}), 404
-
+        return JSONResponse(status_code=404, content={'error': 'file not found'})
     api_cache, md5_cache = _api_cache, _md5_cache
     with _lock:
         fname_md5 = _md5_from_filename(os.path.basename(rel_path))
@@ -597,26 +652,24 @@ def api_fetch_file():
         if not md5:
             md5 = fname_md5 or compute_md5(filepath)
             md5_cache[rel_path] = md5
-
         creds = settings.get('credentials', {})
         log_debug('api_fetch_file API keys: rule34:uid=%s rule34:key=%s danbooru:login=%s danbooru:key=%s',
                   'SET' if creds.get('rule34', {}).get('uid') else 'MISSING',
                   'SET' if creds.get('rule34', {}).get('key') else 'MISSING',
                   'SET' if creds.get('danbooru', {}).get('login') else 'MISSING',
                   'SET' if creds.get('danbooru', {}).get('key') else 'MISSING')
-
         r34_result = api_cache.get(f'{md5}_r34')
         if r34_result is None:
+            from backends import fetch_tags
             r34_result = fetch_tags('rule34', md5, settings)
             api_cache[f'{md5}_r34'] = r34_result
             time.sleep(API_DELAY)
-
         dan_result = api_cache.get(f'{md5}_dan')
         if dan_result is None:
+            from backends import fetch_tags
             dan_result = fetch_tags('danbooru', md5, settings)
             api_cache[f'{md5}_dan'] = dan_result
             time.sleep(API_DELAY)
-
         # If MD5 came from filename and only one site found tags → try content MD5 for the other
         r34_tags0 = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags0 = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -629,17 +682,18 @@ def api_fetch_file():
                 if missing_r34:
                     r34_result = api_cache.get(f'{content_md5}_r34')
                     if r34_result is None:
+                        from backends import fetch_tags
                         r34_result = fetch_tags('rule34', content_md5, settings)
                         api_cache[f'{content_md5}_r34'] = r34_result
                         time.sleep(API_DELAY)
                 else:
                     dan_result = api_cache.get(f'{content_md5}_dan')
                     if dan_result is None:
+                        from backends import fetch_tags
                         dan_result = fetch_tags('danbooru', content_md5, settings)
                         api_cache[f'{content_md5}_dan'] = dan_result
                         time.sleep(API_DELAY)
-
-    # Save Danbooru categories to DB on fetch (for color-coded display)
+    # Save Danbooru categories to DB on fetch
     if isinstance(dan_result, dict) and dan_result.get('tags'):
         try:
             _ensure_categories(dan_result)
@@ -648,7 +702,7 @@ def api_fetch_file():
     tag_categories = {}
     db_tags = ''
     if os.path.exists(_DB_PATH):
-        row = find_file_in_db(rel_path)
+        row = find_file_in_db(rel_path, settings)
         if row:
             db_tags = row['tags']
         try:
@@ -656,7 +710,6 @@ def api_fetch_file():
             tag_categories = tag_colors
         except Exception:
             pass
-
     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
     if r34_tags or dan_tags:
@@ -665,12 +718,11 @@ def api_fetch_file():
     else:
         _ensure_scan_results_table()
         _mark_tags_not_found(rel_path)
-
     if r34_tags or dan_tags:
         log_info_green('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
     else:
         log_info_red('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
-    return jsonify({
+    return {
         'r34': r34_result.get('tags', []),
         'r34_image': r34_result.get('file_url', ''),
         'r34_preview': r34_result.get('preview_url', ''),
@@ -685,4 +737,4 @@ def api_fetch_file():
         'db_tags': db_tags,
         'tag_categories': tag_categories,
         'md5': md5
-    })
+    }

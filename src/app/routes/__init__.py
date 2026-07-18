@@ -1,6 +1,4 @@
-"""Routes — Blueprint модули."""
+"""Routes — FastAPI APIRouter модули.
 
-from .auth import auth_bp
-from .admin import admin_bp
-
-__all__ = ['auth_bp', 'admin_bp']
+Imports are done inside create_app() to avoid circular imports.
+"""

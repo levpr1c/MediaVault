@@ -1,9 +1,14 @@
-"""Локализация: LOCALE словарь, inject_i18n context processor, _t() helper.
+"""Локализация: LOCALE словарь, inject_i18n middleware, _t() helper.
 
 Экспорт: LOCALE, inject_i18n, _t, get_lang
 """
 
-from flask import request
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 
 # ── LOCALE dictionary (~650 строк) ──
@@ -668,21 +673,25 @@ LOCALE = {
 def _t(key: str, lang: str | None = None) -> str:
     """Возвращает переведённое значение по ключу.
 
-    Если lang не указан, берёт из cookie текущего запроса.
+    Если lang не указан, возвращает значение на en.
+    В FastAPI передавайте lang явно или через middleware.
     """
     if lang is None:
-        try:
-            lang = request.cookies.get('mediavault_lang', 'en')
-        except RuntimeError:
-            lang = 'en'
+        lang = 'en'
     return LOCALE.get(lang, {}).get(key, LOCALE['en'].get(key, key))
 
 
-def get_lang() -> str:
-    """Возвращает язык из cookie запроса."""
-    return request.cookies.get('mediavault_lang', 'en')
+def get_lang(request: 'Request | None' = None) -> str:
+    """Возвращает язык из cookie запроса.
+
+    В FastAPI передавайте request явно.
+    """
+    if request is not None:
+        return request.cookies.get('mediavault_lang', 'en')
+    return 'en'
 
 
-def inject_i18n():
-    """Context processor: добавляет _() в шаблоны для интернационализации."""
-    return dict(_=_t)
+def inject_i18n(request: 'Request') -> dict:
+    """Контекст для шаблонов: добавляет _() и lang."""
+    lang = get_lang(request)
+    return dict(_=lambda key: _t(key, lang), lang=lang)

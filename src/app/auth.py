@@ -1,13 +1,16 @@
-"""Декораторы аутентификации для Flask.
+"""Аутентификация для FastAPI: Depends-функции + exception handler.
 
-Экспорт: admin_required, auth_required, api_error_handler,
-         _has_users, _invalidate_users_cache
+Экспорт: require_auth, require_admin, api_error_handler,
+         _has_users, _invalidate_users_cache,
+         _admin_required, _auth_required
 """
 
-from functools import wraps
+from __future__ import annotations
 
-from flask import jsonify, session, request
-from werkzeug.exceptions import HTTPException
+from typing import Any
+
+from fastapi import Request, HTTPException
+from fastapi.responses import JSONResponse
 
 from .helpers import log_error, log_debug, LOG_LEVEL
 
@@ -35,59 +38,81 @@ def _has_users() -> bool:
     return bool(_has_users_cached)
 
 
-def _auth_required():
-    """Check if user is authenticated. Returns error response or None."""
+# ── FastAPI Depends-функции ──────────────────────────────
+
+
+async def require_auth(request: Request) -> dict[str, Any]:
+    """Depends: проверяет аутентификацию.
+
+    Если пользователей нет — разрешает доступ без логина.
+    Возвращает dict с user info или бросает HTTPException.
+    """
+    if not _has_users():
+        return {'authenticated': True, 'username': 'admin', 'role': 'admin'}
+
+    session = request.session
+    if not session.get('authenticated'):
+        raise HTTPException(status_code=401, detail={'error': 'auth_required'})
+
+    return {
+        'authenticated': True,
+        'username': session.get('username', ''),
+        'role': session.get('role', 'user'),
+    }
+
+
+async def require_admin(request: Request, user: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Depends: проверяет admin роль.
+
+    Использование: Depends(require_admin) — сам вызовет require_auth.
+    """
+    # Если user не передан — вызываем require_auth напрямую
+    if user is None:
+        user = await require_auth(request)
+
+    if not user.get('authenticated'):
+        raise HTTPException(status_code=401, detail={'error': 'auth_required'})
+
+    if user.get('role') != 'admin':
+        raise HTTPException(status_code=403, detail={'error': 'forbidden', 'message': 'Admin role required'})
+
+    return user
+
+
+# ── Sync helpers для вызова внутри sync routes (misc.py, tagfetch.py) ──
+
+
+def _auth_required(request: Request) -> None | JSONResponse:
+    """Sync проверка аутентификации: возвращает None (OK) или JSONResponse (401)."""
     if not _has_users():
         return None
+    session = request.session
     if not session.get('authenticated'):
-        return jsonify({'error': 'auth_required'}), 401
+        return JSONResponse(status_code=401, content={'error': 'auth_required'})
     return None
 
 
-def _admin_required():
-    """Check if user is authenticated AND has admin role. Returns error response or None."""
-    auth = _auth_required()
-    if auth:
-        return auth
+def _admin_required(request: Request) -> None | JSONResponse:
+    """Sync проверка admin роли: возвращает None (OK) или JSONResponse (401/403)."""
+    err = _auth_required(request)
+    if err:
+        return err
+    session = request.session
     if session.get('role') != 'admin':
-        return jsonify({'error': 'forbidden', 'message': 'Admin role required'}), 403
+        return JSONResponse(status_code=403, content={'error': 'forbidden', 'message': 'Admin role required'})
     return None
 
 
-def auth_required(f):
-    """Decorator: require authentication for a route."""
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        auth = _auth_required()
-        if auth:
-            return auth
-        return f(*args, **kwargs)
-    return wrapper
+# ── Exception handler для API-роутов ──────────────────────
 
 
-def admin_required(f):
-    """Decorator: require admin role for a route."""
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        auth = _admin_required()
-        if auth:
-            return auth
-        return f(*args, **kwargs)
-    return wrapper
-
-
-def api_error_handler(f):
-    """Decorator: catch exceptions in API routes, return consistent JSON error."""
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        try:
-            return f(*args, **kwargs)
-        except HTTPException:
-            raise  # let Flask handle real HTTP errors (404, 403, etc.)
-        except Exception as e:
-            log_error('API error in %s: %s', f.__name__, e)
-            if LOG_LEVEL == 'debug':
-                import traceback
-                log_debug('  Traceback:\n%s', traceback.format_exc())
-            return jsonify({'error': str(e)}), 500
-    return wrapper
+async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Exception handler: ловит исключения в API-роутах, возвращает JSON."""
+    log_error('API error in %s: %s', request.url.path, exc)
+    if LOG_LEVEL == 'debug':
+        import traceback
+        log_debug('  Traceback:\n%s', traceback.format_exc())
+    return JSONResponse(
+        status_code=500,
+        content={'error': str(exc)},
+    )

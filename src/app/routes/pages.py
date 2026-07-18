@@ -1,6 +1,6 @@
-"""Pages Blueprint — HTML-страницы (вынесены из web_app.py).
+"""Pages routes: HTML pages extracted from web_app.py.
 
-Blueprint: pages_bp
+Экспорт: pages_router
 Роуты: favicon, index, mediavault_gallery, mediavault_comics, mediavault_view,
        mediavault_comics_view, popular_tags, comics, comics_view,
        content_mgmt_tags_auto, content_mgmt_tags_manual, content_mgmt_tags_manage,
@@ -12,29 +12,24 @@ import json
 import os
 import urllib.parse
 
-from flask import (
-    Blueprint, session, request, render_template,
-    redirect, abort, current_app,
-)
+from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..config import SETTINGS_FILE, _VIDEO_EXTS
 from ..database import get_db
-from ..auth import admin_required
+from ..auth import require_admin
 from ..i18n import LOCALE, _t, get_lang
 from ..helpers import log_debug
+from .. import render_template
 
-pages_bp = Blueprint('pages', __name__)
+pages_router = APIRouter()
 
 
-# ── Вспомогательные функции ──────────────────────────────
+# ── Helpers ────────────────────────────────────────────────
 
 
 def _get_settings():
-    """Возвращает настройки: из current_app.settings или из файла."""
-    try:
-        return current_app.settings
-    except RuntimeError:
-        pass
+    """Возвращает настройки из settings.json."""
     try:
         with open(SETTINGS_FILE) as f:
             s = json.load(f)
@@ -154,26 +149,27 @@ def _get_tag_categories():
         return {}, {}
 
 
-# ── Главная страница ─────────────────────────────────────
+# ── Routes ─────────────────────────────────────────────────
 
 
-@pages_bp.route('/favicon.ico')
-def favicon():
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
-        '<rect width="32" height="32" rx="6" fill="#6c5ce7"/>'
-        '<text x="16" y="22" text-anchor="middle" font-size="18" '
-        'font-weight="bold" fill="white">M</text></svg>',
-        200,
-        {'Content-Type': 'image/svg+xml'},
+@pages_router.get('/favicon.ico')
+async def favicon(request: Request):
+    return HTMLResponse(
+        content=(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+            '<rect width="32" height="32" rx="6" fill="#6c5ce7"/>'
+            '<text x="16" y="22" text-anchor="middle" font-size="18" '
+            'font-weight="bold" fill="white">M</text></svg>'
+        ),
+        media_type='image/svg+xml',
     )
 
 
-@pages_bp.route('/')
-def index():
+@pages_router.get('/')
+async def index(request: Request):
     s = _get_settings()
-    username = session.get('username') if session.get('authenticated') else None
-    return render_template('home.html', page='home', s=s, username=username)
+    username = request.session.get('username') if request.session.get('authenticated') else None
+    return render_template(request, 'home.html', page='home', s=s, username=username)
 
 
 # ───────────────────────────────────────────────────────
@@ -181,33 +177,33 @@ def index():
 # ───────────────────────────────────────────────────────
 
 
-@pages_bp.route('/mediavault/gallery')
-def mediavault_gallery_route():
+@pages_router.get('/mediavault/gallery')
+async def mediavault_gallery_route(request: Request):
     s = _get_settings()
-    return render_template('shared/gallery.html', page='mediavault', subview='gallery', s=s)
+    return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
 
 
-@pages_bp.route('/mediavault/comics')
-def mediavault_comics_route():
+@pages_router.get('/mediavault/comics')
+async def mediavault_comics_route(request: Request):
     s = _get_settings()
     return render_template(
-        'shared/comics-list.html', page='mediavault', subview='comics',
+        request, 'shared/comics-list.html', page='mediavault', subview='comics',
         mode='view', s=s,
         LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
     )
 
 
-@pages_bp.route('/mediavault/view')
-def mediavault_view_route():
-    raw_path = request.args.get('path', '')
-    order_str = request.args.get('order', '')
+@pages_router.get('/mediavault/view')
+async def mediavault_view_route(request: Request):
+    raw_path = request.query_params.get('path', '')
+    order_str = request.query_params.get('order', '')
     s = _get_settings()
     media_dir = s.get('media_dir', '')
     if not raw_path or not media_dir:
-        abort(404)
+        raise HTTPException(404)
     safe_path = _safe_media_path(raw_path, allow_restricted=True)
     if not safe_path or not os.path.exists(safe_path):
-        abort(404)
+        raise HTTPException(404)
     filename = os.path.basename(safe_path)
     ext = os.path.splitext(filename)[1].lower()
     is_video = ext in _VIDEO_EXTS
@@ -271,7 +267,7 @@ def mediavault_view_route():
     else:
         tags_html = '<div class="empty-tags">' + _t('svNoTags') + '</div>'
     return render_template(
-        'shared/view.html', mode='standalone',
+        request, 'shared/view.html', mode='standalone',
         theme=s.get('theme', 'dark'),
         s=s,
         page='mediavault',
@@ -287,18 +283,19 @@ def mediavault_view_route():
     )
 
 
-@pages_bp.route('/mediavault/comics/view')
-def mediavault_comics_view_route():
-    return redirect(
-        '/comics/view'
-        + ('?' + request.query_string.decode() if request.query_string else '')
+@pages_router.get('/mediavault/comics/view')
+async def mediavault_comics_view_route(request: Request):
+    query = str(request.url.query) if request.url.query else ''
+    return RedirectResponse(
+        '/comics/view' + ('?' + query if query else ''),
+        status_code=303,
     )
 
 
-@pages_bp.route('/popular-tags')
-def popular_tags_route():
+@pages_router.get('/popular-tags')
+async def popular_tags_route(request: Request):
     s = _get_settings()
-    return render_template('shared/popular_tags.html', page='popular_tags', s=s)
+    return render_template(request, 'shared/popular_tags.html', page='popular_tags', s=s)
 
 
 # ───────────────────────────────────────────────────────
@@ -306,15 +303,16 @@ def popular_tags_route():
 # ───────────────────────────────────────────────────────
 
 
-@pages_bp.route('/comics')
-def comics_route():
-    return redirect('/mediavault/comics')
+@pages_router.get('/comics')
+async def comics_route(request: Request):
+    return RedirectResponse('/mediavault/comics', status_code=303)
 
 
-@pages_bp.route('/comics/view')
-def comics_view_route():
-    comic_id = request.args.get('id', type=int)
-    preview = request.args.get('preview')
+@pages_router.get('/comics/view')
+async def comics_view_route(request: Request):
+    comic_id_str = request.query_params.get('id')
+    comic_id = int(comic_id_str) if comic_id_str else None
+    preview = request.query_params.get('preview')
     s = _get_settings()
     lang = get_lang()
     if comic_id:
@@ -326,7 +324,7 @@ def comics_view_route():
             ).fetchone()
             if not comic:
                 db.close()
-                return redirect('/comics')
+                return RedirectResponse('/comics', status_code=303)
             pages = db.execute(
                 'SELECT id, page_number, file_path FROM comic_pages '
                 'WHERE comic_id = ? ORDER BY page_number',
@@ -334,21 +332,21 @@ def comics_view_route():
             ).fetchall()
             db.close()
         except Exception:
-            return redirect('/comics')
+            return RedirectResponse('/comics', status_code=303)
         pages_data = [
             {'id': p[0], 'num': p[1], 'path': urllib.parse.quote(p[2])}
             for p in pages
         ]
         comic_data = {'id': comic[0], 'title': comic[1], 'cover': comic[2]}
         return render_template(
-            'shared/view.html', mode='comics', comic=comic_data,
+            request, 'shared/view.html', mode='comics', comic=comic_data,
             pages=pages_data, theme=s.get('theme', 'dark'), s=s,
             page='mediavault', preview=False,
         )
     elif preview:
-        paths_raw = request.args.get('paths', '')
+        paths_raw = request.query_params.get('paths', '')
         if not paths_raw:
-            return redirect('/comics')
+            return RedirectResponse('/comics', status_code=303)
         paths = [
             urllib.parse.unquote(p) for p in paths_raw.split('|') if p
         ]
@@ -361,11 +359,11 @@ def comics_view_route():
             'cover': paths[0] if paths else '',
         }
         return render_template(
-            'shared/view.html', mode='comics', comic=comic_data,
+            request, 'shared/view.html', mode='comics', comic=comic_data,
             pages=pages_data, theme=s.get('theme', 'dark'), s=s,
             page='mediavault', preview=True,
         )
-    return redirect('/comics')
+    return RedirectResponse('/comics', status_code=303)
 
 
 # ───────────────────────────────────────────────────────
@@ -373,86 +371,82 @@ def comics_view_route():
 # ───────────────────────────────────────────────────────
 
 
-@pages_bp.route('/content-mgmt/tags-auto')
-def content_mgmt_tags_auto():
+@pages_router.get('/content-mgmt/tags-auto')
+async def content_mgmt_tags_auto(request: Request):
     """TagFetch Auto: SSE-поток поиска тегов."""
-    if session.get('role') != 'admin':
-        return redirect('/')
+    if request.session.get('role') != 'admin':
+        return RedirectResponse('/', status_code=303)
     s = _get_settings()
     return render_template(
-        'tagfetch/auto.html', page='tagfetch', subview='auto', s=s, cm_tab='auto',
+        request, 'tagfetch/auto.html', page='tagfetch', subview='auto', s=s, cm_tab='auto',
     )
 
 
-@pages_bp.route('/content-mgmt/tags-manual')
-def content_mgmt_tags_manual():
+@pages_router.get('/content-mgmt/tags-manual')
+async def content_mgmt_tags_manual(request: Request):
     """TagFetch Manual: браузер файлов + ручной fetch тегов."""
-    if session.get('role') != 'admin':
-        return redirect('/')
+    if request.session.get('role') != 'admin':
+        return RedirectResponse('/', status_code=303)
     s = _get_settings()
     return render_template(
-        'tagfetch/manual.html', page='tagfetch', subview='manual', s=s, cm_tab='manual',
+        request, 'tagfetch/manual.html', page='tagfetch', subview='manual', s=s, cm_tab='manual',
     )
 
 
-@pages_bp.route('/content-mgmt/tags-manage')
-def content_mgmt_tags_manage():
+@pages_router.get('/content-mgmt/tags-manage')
+async def content_mgmt_tags_manage(request: Request):
     """Управление тегами: вкладки Files (галерея) и Groups (категории)."""
-    if session.get('role') != 'admin':
-        return redirect('/')
+    if request.session.get('role') != 'admin':
+        return RedirectResponse('/', status_code=303)
     s = _get_settings()
-    tab = request.args.get('tab', 'gallery')
+    tab = request.query_params.get('tab', 'gallery')
     theme = s.get('theme', 'dark')
     return render_template(
-        'content-mgmt/tags.html', page='content-mgmt', theme=theme,
+        request, 'content-mgmt/tags.html', page='content-mgmt', theme=theme,
         s=s, tab=tab, cm_tab=tab,
         LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
     )
 
 
-@pages_bp.route('/content-mgmt/tags-group')
-def content_mgmt_tags_group():
+@pages_router.get('/content-mgmt/tags-group')
+async def content_mgmt_tags_group(request: Request):
     """Управление группами/категориями тегов."""
-    if session.get('role') != 'admin':
-        return redirect('/')
+    if request.session.get('role') != 'admin':
+        return RedirectResponse('/', status_code=303)
     s = _get_settings()
     theme = s.get('theme', 'dark')
     return render_template(
-        'content-mgmt/tags.html', page='content-mgmt', theme=theme,
+        request, 'content-mgmt/tags.html', page='content-mgmt', theme=theme,
         s=s, tab='groups', cm_tab='groups',
         LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
     )
 
 
-@pages_bp.route('/content-mgmt/comics-edit')
-@admin_required
-def content_mgmt_comics_edit():
+@pages_router.get('/content-mgmt/comics-edit')
+async def content_mgmt_comics_edit(request: Request, user: dict = Depends(require_admin)):
     """Редактор комиксов: создание/удаление/сортировка страниц."""
     s = _get_settings()
     return render_template(
-        'shared/comics-list.html', page='content-mgmt', mode='edit', s=s,
+        request, 'shared/comics-list.html', page='content-mgmt', mode='edit', s=s,
         LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
     )
 
 
-@pages_bp.route('/nhentai-search')
-@admin_required
-def nhentai_search_page():
+@pages_router.get('/nhentai-search')
+async def nhentai_search_page(request: Request, user: dict = Depends(require_admin)):
     """Redirect to new content search with NHentai tab."""
-    return redirect('/content-mgmt/search?site=nhentai')
+    return RedirectResponse('/content-mgmt/search?site=nhentai', status_code=303)
 
 
-@pages_bp.route('/content-mgmt/comics-tags')
-@admin_required
-def comics_tags_page():
+@pages_router.get('/content-mgmt/comics-tags')
+async def comics_tags_page(request: Request, user: dict = Depends(require_admin)):
     """Comics grid + tag panel drag-to-tag."""
     s = _get_settings()
-    return render_template('content-mgmt/tags.html', page='content-mgmt/comics-tags', s=s)
+    return render_template(request, 'content-mgmt/tags.html', page='content-mgmt/comics-tags', s=s)
 
 
-@pages_bp.route('/content-mgmt/search')
-@admin_required
-def content_search_page():
+@pages_router.get('/content-mgmt/search')
+async def content_search_page(request: Request, user: dict = Depends(require_admin)):
     """New unified search page (R34, Danbooru, NHentai)."""
     s = _get_settings()
-    return render_template('content-search.html', page='content-search', s=s)
+    return render_template(request, 'content-search.html', page='content-search', s=s)

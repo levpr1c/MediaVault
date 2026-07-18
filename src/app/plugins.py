@@ -3,9 +3,14 @@
 Экспорт: init_plugins, get_plugin_site_folders, get_plugin_download_folder, get_plugin_for_site
 """
 
+from __future__ import annotations
+
 import os
 
 from .helpers import log_info, log_info_green, log_error
+
+# Module-level ref to FastAPI app, set by init_plugins()
+_app = None
 
 
 def init_plugins(app) -> None:
@@ -13,10 +18,13 @@ def init_plugins(app) -> None:
 
     Плагины — универсальный код, не упоминает названия конкретных плагинов.
     """
+    global _app
+    _app = app
+
     from plugins import PluginManager
 
-    settings = getattr(app, 'settings', {})
-    plugins_dir = os.path.join(app.config.get('DB_DIR', ''), 'plugins')
+    settings = getattr(app.state, 'settings', {}) if hasattr(app, 'state') else getattr(app, 'settings', {})
+    plugins_dir = os.path.join(app.config.get('DB_DIR', '') if hasattr(app, 'config') else '', 'plugins')
 
     loaded = {}
     pm = None
@@ -47,15 +55,22 @@ def init_plugins(app) -> None:
     app.extensions['plugin_manager'] = pm
 
 
-def get_plugin_site_folders() -> dict[str, str]:
+def _get_extensions() -> dict:
+    """Get extensions dict from the stored _app ref or fallback."""
+    if _app is not None and hasattr(_app, 'extensions'):
+        return _app.extensions
+    return {}
+
+
+def get_plugin_site_folders(app=None) -> dict[str, str]:
     """Build dict {site_name: download_folder} from all loaded plugins.
 
     Универсальный — не упоминает названия конкретных плагинов.
     Читает из app.extensions['plugins_loaded'].
     """
-    from flask import current_app
+    ext = _get_extensions() if app is None else app.extensions
     result = {}
-    loaded_plugins = current_app.extensions.get('plugins_loaded', {})
+    loaded_plugins = ext.get('plugins_loaded', {})
     for _pname, instance in loaded_plugins.items():
         try:
             meta = instance.get_metadata()
@@ -68,15 +83,15 @@ def get_plugin_site_folders() -> dict[str, str]:
     return result
 
 
-def get_plugin_for_site(site_name: str):
+def get_plugin_for_site(site_name: str, app=None):
     """Найти плагин по имени сайта.
 
     Возвращает (name, instance) или (None, None).
     Универсальный — не упоминает названия конкретных плагинов.
     """
-    from flask import current_app
-    loaded_plugins = current_app.extensions.get('plugins_loaded', {})
-    pm = current_app.extensions.get('plugin_manager')
+    ext = _get_extensions() if app is None else app.extensions
+    loaded_plugins = ext.get('plugins_loaded', {})
+    pm = ext.get('plugin_manager')
     for pname, instance in loaded_plugins.items():
         try:
             meta = instance.get_metadata()
@@ -91,12 +106,12 @@ def get_plugin_for_site(site_name: str):
     return None, None
 
 
-def get_plugin_download_folder(site_name: str) -> str:
+def get_plugin_download_folder(site_name: str, app=None) -> str:
     """Get download subfolder name for a plugin site.
 
     Универсальный — не упоминает названия конкретных плагинов.
     """
-    _, instance = get_plugin_for_site(site_name)
+    _, instance = get_plugin_for_site(site_name, app=app)
     if instance:
         try:
             return instance.get_metadata().get('download_folder', '') or ''

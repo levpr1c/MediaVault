@@ -1,5 +1,6 @@
-"""Blueprint content_search: 13 API-роутов поиска и загрузки контента.
+"""Content search routes: 13 API routes for content search and download.
 
+Экспорт: content_search_router
 Миграция из web_app.py (строки 2107-3578).
 """
 
@@ -10,14 +11,15 @@ import math
 import json
 from types import SimpleNamespace
 
-import requests
-from flask import Blueprint, jsonify, request, current_app, session
+import httpx
+from fastapi import APIRouter, Request, Depends
+from fastapi.responses import JSONResponse
 
 from ..helpers import log_info, log_debug, log_error, log_debug_red
 from ..database import (
     _ensure_db_schema, get_db, _ensure_categories, _NHENTAI_TYPE_MAP,
 )
-from ..auth import admin_required, auth_required, api_error_handler
+from ..auth import require_admin, require_auth
 from ..i18n import _t
 from ..plugins import get_plugin_for_site, get_plugin_download_folder
 from ..config import SETTINGS_FILE
@@ -28,7 +30,7 @@ from ..tasks.content_search import (
     _get_file_type, _compute_dhash,
 )
 
-content_search = Blueprint('content_search', __name__)
+content_search_router = APIRouter()
 
 
 def _load_settings():
@@ -43,24 +45,22 @@ def _find_file_in_db(path):
     return find_file_in_db(path)
 
 
-@content_search.route('/api/content-mgmt/search')
-@admin_required
-@api_error_handler
-def api_content_search():
+@content_search_router.get('/api/content-mgmt/search')
+async def api_content_search(request: Request, user: dict = Depends(require_admin)):
     """API: parallel search across selected sites."""
-    q = request.args.get('q', '').strip()
-    page = request.args.get('page', 1, type=int)
-    sites_param = request.args.get('sites', 'r34,dan,nhentai,eh')
-    filter_ai = request.args.get('filter_ai', '0') == '1'
+    q = (request.query_params.get('q') or '').strip()
+    page = int(request.query_params.get('page') or '1')
+    sites_param = request.query_params.get('sites', 'r34,dan,nhentai,eh')
+    filter_ai = request.query_params.get('filter_ai', '0') == '1'
     if not q:
-        return jsonify({'error': 'no query'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no query'})
     from backends import search_tags
     import concurrent.futures
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai'}
 
     plugin_site_map = {}
-    pm = current_app.extensions.get('plugin_manager')
-    loaded_plugins = current_app.extensions.get('plugins_loaded', {})
+    pm = request.app.state.extensions.get('plugin_manager')
+    loaded_plugins = request.app.state.extensions.get('plugins_loaded', {})
     if pm:
         _loaded = pm.list_loaded()
         for info in _loaded:
@@ -234,17 +234,15 @@ def api_content_search():
     resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
     if nh_key_warning:
         resp['nhentai_warning'] = True
-    return jsonify(resp)
+    return resp
 
 
-@content_search.route('/api/content-mgmt/plugin-sources')
-@admin_required
-@api_error_handler
-def api_content_mgmt_plugin_sources():
+@content_search_router.get('/api/content-mgmt/plugin-sources')
+async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_admin)):
     """Return search sources from loaded plugins that have search() capability."""
     sources = []
-    pm = current_app.extensions.get('plugin_manager')
-    loaded_plugins = current_app.extensions.get('plugins_loaded', {})
+    pm = request.app.state.extensions.get('plugin_manager')
+    loaded_plugins = request.app.state.extensions.get('plugins_loaded', {})
     if pm:
         for info in pm.list_loaded():
             if 'search' not in info.get('methods', []):
@@ -272,17 +270,15 @@ def api_content_mgmt_plugin_sources():
                     'type': 'gallery' if is_gallery else 'single',
                     'gallery_type': meta.get('gallery_type', 'manga') if is_gallery else None,
                 })
-    return jsonify({'sources': sources})
+    return {'sources': sources}
 
 
-@content_search.route('/api/content-mgmt/search/nhentai-gallery')
-@admin_required
-@api_error_handler
-def api_content_search_nhentai_gallery():
+@content_search_router.get('/api/content-mgmt/search/nhentai-gallery')
+async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_admin)):
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
-    gid = request.args.get('gid', '').strip()
+    gid = (request.query_params.get('gid') or '').strip()
     if not gid or not gid.isdigit():
-        return jsonify({'error': 'invalid gid'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid gid'})
     settings = _load_settings()
     backend_name = (settings.get('fetch_backend', {}) or {}).get('nhentai', 'api_raw')
     if backend_name == 'gallerydl':
@@ -294,23 +290,21 @@ def api_content_search_nhentai_gallery():
         backend = ApiRawBackend()
         meta = backend._fetch_nhentai(gid, settings)
     if not meta or not meta.get('media_id'):
-        return jsonify({'error': 'gallery not found'}), 404
-    return jsonify(meta)
+        return JSONResponse(status_code=404, content={'error': 'gallery not found'})
+    return meta
 
 
-@content_search.route('/api/content-mgmt/search/plugin-gallery')
-@admin_required
-@api_error_handler
-def api_content_search_plugin_gallery():
+@content_search_router.get('/api/content-mgmt/search/plugin-gallery')
+async def api_content_search_plugin_gallery(request: Request, user: dict = Depends(require_admin)):
     """Fetch manga gallery pages via plugin scraper."""
-    site = request.args.get('site', '') or request.args.get('source', '')
-    manga_url = request.args.get('url', '')
+    site = (request.query_params.get('site') or request.query_params.get('source') or '')
+    manga_url = request.query_params.get('url', '')
     if not site or not manga_url:
-        return jsonify({'error': 'site and url required'}), 400
+        return JSONResponse(status_code=400, content={'error': 'site and url required'})
 
     _, instance = get_plugin_for_site(site)
     if not instance:
-        return jsonify({'error': f'plugin for site "{site}" not available'}), 503
+        return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
     get_pages_fn = None
     get_details_fn = None
@@ -324,12 +318,12 @@ def api_content_search_plugin_gallery():
             get_details_fn = instance.get_details
 
     if not get_pages_fn:
-        return jsonify({'error': f'plugin for site "{site}" does not support gallery'}), 503
+        return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" does not support gallery'})
 
     try:
         pages = get_pages_fn(manga_url)
         if not pages:
-            return jsonify({'error': 'no pages found for this manga'}), 404
+            return JSONResponse(status_code=404, content={'error': 'no pages found for this manga'})
 
         page_urls = [p.get('image_url', '') for p in pages]
         page_types = [p.get('type', 'image') for p in pages]
@@ -356,7 +350,7 @@ def api_content_search_plugin_gallery():
         meta = instance.get_metadata()
         gallery_type = meta.get('gallery_type', 'manga')
 
-        return jsonify({
+        return {
             'success': True,
             'page_urls': page_urls,
             'page_types': page_types,
@@ -368,44 +362,50 @@ def api_content_search_plugin_gallery():
             'author': details_obj.author if details_obj else '',
             'cover_url': details_obj.cover_url if details_obj else '',
             'gallery_type': gallery_type,
-        })
+        }
     except Exception as e:
         log_error('[plugin-gallery] error site=%s: %s', site, e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@content_search.route('/api/content-mgmt/search/download', methods=['GET', 'POST'])
-@auth_required
-@api_error_handler
-def api_content_search_download():
-    """Download a remote file to the gallery directory and save tags to DB."""
-    if request.method == 'POST':
-        data = request.get_json()
-        if data is None:
-            return jsonify({'error': 'no data'}), 400
-        url = (data.get('url') or '').strip()
-        source = (data.get('source') or '').strip()
-        tags_str = (data.get('tags') or '').strip()
-        tags_by_category = data.get('tags_by_category') or {}
-    else:
-        url = request.args.get('url', '').strip()
-        source = request.args.get('source', '').strip()
-        tags_str = request.args.get('tags', '').strip()
-        tags_by_category = {}
+@content_search_router.get('/api/content-mgmt/search/download')
+async def api_content_search_download_get(request: Request, user: dict = Depends(require_auth)):
+    """Download a remote file (GET version)."""
+    url = (request.query_params.get('url') or '').strip()
+    source = (request.query_params.get('source') or '').strip()
+    tags_str = (request.query_params.get('tags') or '').strip()
+    tags_by_category = {}
+    return await _download_content(url, source, tags_str, tags_by_category)
 
+
+@content_search_router.post('/api/content-mgmt/search/download')
+async def api_content_search_download_post(request: Request, user: dict = Depends(require_auth)):
+    """Download a remote file (POST version)."""
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    url = (data.get('url') or '').strip()
+    source = (data.get('source') or '').strip()
+    tags_str = (data.get('tags') or '').strip()
+    tags_by_category = data.get('tags_by_category') or {}
+    return await _download_content(url, source, tags_str, tags_by_category)
+
+
+async def _download_content(url, source, tags_str, tags_by_category):
+    """Shared logic for download endpoint."""
     if not url or not source:
-        return jsonify({'error': 'Missing url or source'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
     settings = _load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'Media directory not configured'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Media directory not configured'})
 
     if not os.path.isdir(media_dir) or not os.listdir(media_dir):
-        return jsonify({'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')}), 400
+        return JSONResponse(status_code=400, content={'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')})
 
     if not re.match(r'^[a-zA-Z0-9]+$', source):
-        return jsonify({'error': 'Invalid source name'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Invalid source name'})
 
     _SOURCE_FOLDER = {
         'r34': 'Rule34', 'dan': 'Danbooru',
@@ -418,7 +418,7 @@ def api_content_search_download():
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
-        return jsonify({'error': 'Cannot create directory: ' + str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': 'Cannot create directory: ' + str(e)})
 
     from urllib.parse import urlparse
     parsed = urlparse(url)
@@ -429,7 +429,7 @@ def api_content_search_download():
     was_downloaded = False
     if not os.path.exists(target_path):
         try:
-            r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+            r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
             r.raise_for_status()
             with open(target_path, 'wb') as f:
                 for chunk in r.iter_content(chunk_size=8192):
@@ -437,7 +437,7 @@ def api_content_search_download():
             log_info('[ContentSearch] Downloaded: %s -> %s', url, target_path)
             was_downloaded = True
         except Exception as e:
-            return jsonify({'error': 'Download failed: ' + str(e)}), 500
+            return JSONResponse(status_code=500, content={'error': 'Download failed: ' + str(e)})
 
     rel_path = os.path.relpath(target_path, media_dir)
     _ensure_db_schema()
@@ -492,19 +492,17 @@ def api_content_search_download():
                 dan_result['tag_' + short_cat] = tag_list
         _ensure_categories(dan_result)
 
-    return jsonify({'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)})
+    return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
 
 
-@content_search.route('/api/content-mgmt/search/check-manga-dir')
-@auth_required
-@api_error_handler
-def api_content_search_check_manga_dir():
+@content_search_router.get('/api/content-mgmt/search/check-manga-dir')
+async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_auth)):
     """Check if a manga folder already exists for this gid."""
-    gid = request.args.get('gid', '').strip()
-    media_id = request.args.get('media_id', '').strip()
-    title = request.args.get('title', '').strip()
+    gid = (request.query_params.get('gid') or '').strip()
+    media_id = (request.query_params.get('media_id') or '').strip()
+    title = (request.query_params.get('title') or '').strip()
     if not gid:
-        return jsonify({'error': 'Missing gid'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Missing gid'})
 
     s = _load_settings()
     media_dir = s.get('media_dir', '')
@@ -528,21 +526,19 @@ def api_content_search_check_manga_dir():
     except Exception:
         pass
 
-    return jsonify({
+    return {
         'exists': dir_exists,
         'dir': target_dir if media_dir else '',
         'comics': existing_comics
-    })
+    }
 
 
-@content_search.route('/api/content-mgmt/search/download-manga', methods=['POST'])
-@auth_required
-@api_error_handler
-def api_content_search_download_manga():
+@content_search_router.post('/api/content-mgmt/search/download-manga')
+async def api_content_search_download_manga(request: Request, user: dict = Depends(require_auth)):
     """Download all pages of an NHentai gallery into a subfolder."""
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
 
     source = (data.get('source') or '').strip()
     gid = data.get('gid')
@@ -552,15 +548,15 @@ def api_content_search_download_manga():
     tags_str = (data.get('tags') or '').strip()
 
     if not gid or not media_id:
-        return jsonify({'error': 'Missing gid or media_id'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
     settings = _load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'Media directory not configured'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Media directory not configured'})
 
     if not os.path.isdir(media_dir) or not os.listdir(media_dir):
-        return jsonify({'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')}), 400
+        return JSONResponse(status_code=400, content={'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')})
 
     dl_dir = settings.get('downloads_dir', 'Downloads')
     folder_name = str(gid)
@@ -572,7 +568,7 @@ def api_content_search_download_manga():
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
-        return jsonify({'error': 'Cannot create directory: ' + str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': 'Cannot create directory: ' + str(e)})
 
     _ensure_db_schema()
     gd = settings.get('gallery_dir', 'Gallery')
@@ -585,7 +581,7 @@ def api_content_search_download_manga():
     api_tags = []
     api_tag_types = {}
     try:
-        r = requests.get(f'https://nhentai.net/api/v2/galleries/{gid}',
+        r = httpx.get(f'https://nhentai.net/api/v2/galleries/{gid}',
                         headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
         if r.status_code == 200:
             d = r.json()
@@ -618,7 +614,7 @@ def api_content_search_download_manga():
              gid, title or '(no title)', len(page_urls), target_dir)
 
     def _dl_page(url, path):
-        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
         r.raise_for_status()
         with open(path, 'wb') as f:
             f.write(r.content)
@@ -746,36 +742,32 @@ def api_content_search_download_manga():
         except Exception as e:
             log_error('[ContentSearch] Comics auto-create failed: %s', e)
 
-    return jsonify({'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id})
+    return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 
 
-@content_search.route('/api/content-mgmt/search/download-async', methods=['POST'])
-@auth_required
-@api_error_handler
-def api_content_search_download_async():
+@content_search_router.post('/api/content-mgmt/search/download-async')
+async def api_content_search_download_async(request: Request, user: dict = Depends(require_auth)):
     """Start a single-file download in background. Returns task_id immediately."""
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     url = (data.get('url') or '').strip()
     source = (data.get('source') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
     if not url or not source:
-        return jsonify({'error': 'Missing url or source'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
     task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category)
-    return jsonify({'task_id': task_id})
+    return {'task_id': task_id}
 
 
-@content_search.route('/api/content-mgmt/search/download-manga-async', methods=['POST'])
-@auth_required
-@api_error_handler
-def api_content_search_download_manga_async():
+@content_search_router.post('/api/content-mgmt/search/download-manga-async')
+async def api_content_search_download_manga_async(request: Request, user: dict = Depends(require_auth)):
     """Start a manga download in background. Returns task_id immediately."""
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     gid = data.get('gid')
     media_id = data.get('media_id')
     num_pages = int(data.get('num_pages') or 1)
@@ -783,20 +775,18 @@ def api_content_search_download_manga_async():
     tags_str = (data.get('tags') or '').strip()
     overwrite = data.get('overwrite') is True
     if not gid or not media_id:
-        return jsonify({'error': 'Missing gid or media_id'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
     task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
-    return jsonify({'task_id': task_id})
+    return {'task_id': task_id}
 
 
-@content_search.route('/api/content-mgmt/search/download-plugin-async', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_content_search_download_plugin_async():
+@content_search_router.post('/api/content-mgmt/search/download-plugin-async')
+async def api_content_search_download_plugin_async(request: Request, user: dict = Depends(require_admin)):
     """Start async download of plugin manga pages. Returns task_id."""
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     site = (data.get('site') or data.get('source') or '').strip()
     manga_url = (data.get('url') or '').strip()
     title = (data.get('title') or '').strip()
@@ -804,44 +794,40 @@ def api_content_search_download_plugin_async():
     request_comic = data.get('request_comic', True)
     comic_title = (data.get('comic_title') or '').strip()
     if not site or not manga_url:
-        return jsonify({'error': 'site and url required'}), 400
+        return JSONResponse(status_code=400, content={'error': 'site and url required'})
 
     _, instance = get_plugin_for_site(site)
     if not instance or not hasattr(instance, 'scraper') or not instance.scraper:
-        return jsonify({'error': f'plugin for site "{site}" not available'}), 503
+        return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
     task_id = start_background_task(site, bg_download_plugin, site, manga_url, title, tags_str, instance.scraper, request_comic, comic_title)
-    return jsonify({'task_id': task_id})
+    return {'task_id': task_id}
 
 
-@content_search.route('/api/content-mgmt/search/task/<task_id>')
-@auth_required
-@api_error_handler
-def api_content_search_task_status(task_id):
+@content_search_router.get('/api/content-mgmt/search/task/{task_id}')
+async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
     with download_tasks_lock:
         t = download_tasks.get(task_id)
         if not t:
-            return jsonify({'error': 'task not found'}), 404
-        return jsonify({
+            return JSONResponse(status_code=404, content={'error': 'task not found'})
+        return {
             'type': t['type'], 'status': t['status'],
             'progress': t['progress'], 'total': t['total'], 'errors': t['errors'],
             'message': t.get('message', ''),
             'result': t.get('result_data')
-        })
+        }
 
 
-@content_search.route('/api/mount-check')
-@auth_required
-@api_error_handler
-def api_mount_check():
+@content_search_router.get('/api/mount-check')
+async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
     """Check if media_dir is mounted (has files)."""
     settings = _load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')})
+        return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
     if not os.path.isdir(media_dir):
-        return jsonify({'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')})
+        return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
     try:
         entries = os.listdir(media_dir)
         has_content = any(not e.startswith('.') for e in entries)
@@ -850,23 +836,21 @@ def api_mount_check():
                 msg = _t('storageEmptyVaultLocked')
             else:
                 msg = _t('contentSearchStorageEmpty')
-            return jsonify({'mounted': True, 'empty': True, 'message': msg})
-        return jsonify({'mounted': True, 'empty': False})
+            return {'mounted': True, 'empty': True, 'message': msg}
+        return {'mounted': True, 'empty': False}
     except Exception as e:
-        return jsonify({'mounted': False, 'empty': True, 'message': str(e)})
+        return {'mounted': False, 'empty': True, 'message': str(e)}
 
 
-@content_search.route('/api/content-mgmt/search/create-folders', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_content_search_create_folders():
+@content_search_router.post('/api/content-mgmt/search/create-folders')
+async def api_content_search_create_folders(request: Request, user: dict = Depends(require_admin)):
     """Create Gallery/, Comics/, Downloads/ subdirs in media_dir."""
     settings = _load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'media_dir not configured'}), 400
+        return JSONResponse(status_code=400, content={'error': 'media_dir not configured'})
     if not os.path.isdir(media_dir):
-        return jsonify({'error': 'media_dir does not exist'}), 400
+        return JSONResponse(status_code=400, content={'error': 'media_dir does not exist'})
     created = []
     existing = []
     for sub in [settings.get('gallery_dir', 'Gallery'), settings.get('comics_dir', 'Comics'), settings.get('downloads_dir', 'Downloads')]:
@@ -878,6 +862,6 @@ def api_content_search_create_folders():
                 os.makedirs(path, exist_ok=True)
                 created.append(sub)
         except Exception as e:
-            return jsonify({'error': 'Cannot create ' + sub + ': ' + str(e)}), 500
+            return JSONResponse(status_code=500, content={'error': 'Cannot create ' + sub + ': ' + str(e)})
     log_info('[ContentSearch] Folders: created=%s existing=%s', ', '.join(created) or '-', ', '.join(existing) or '-')
-    return jsonify({'ok': True, 'created': created, 'existing': existing})
+    return {'ok': True, 'created': created, 'existing': existing}

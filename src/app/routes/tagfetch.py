@@ -1,10 +1,9 @@
-"""Blueprint tagfetch_bp — роуты для автоматического и ручного получения тегов.
+"""Routes for tagfetch — auto/manual tag fetching.
 
-13 роутов + 4 фоновых helper-функции.
-Все зависимости из web_app.py импортируются лениво (lazy) для избежания
-циклических импортов.
+13 routes + 4 background helper functions.
+All web_app dependencies imported lazily via _wa() to avoid circular imports.
 
-Экспорт: tagfetch_bp
+Export: tagfetch_router
 """
 
 import json
@@ -13,10 +12,11 @@ import re
 import threading
 import time
 
-import requests
-from flask import Blueprint, Response, jsonify, request, stream_with_context
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 
-from ..auth import admin_required, api_error_handler
+from ..auth import _admin_required
 from ..database import (
     _ensure_db_schema,
     _has_non_meta_tags,
@@ -35,7 +35,7 @@ from ..helpers import (
 )
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
 
-tagfetch_bp = Blueprint('tagfetch_bp', __name__)
+tagfetch_router = APIRouter()
 
 
 def _wa():
@@ -422,7 +422,7 @@ def _comics_enrich_metadata_bg(media_dir):
             plugin_extra_fields = {}  # author/series/translator/source_url
             if source == 'nhentai' and source_id:
                 try:
-                    r = requests.get(
+                    r = httpx.get(
                         f'https://nhentai.net/api/v2/galleries/{source_id}',
                         headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'},
                         timeout=15
@@ -789,14 +789,13 @@ def _gallery_auto_tagfetch_bg(media_dir):
 
 
 # Статус автосканирования для списка файлов.
-@tagfetch_bp.route('/api/auto_status', methods=['POST'])
-@api_error_handler
-def api_auto_status():
+@tagfetch_router.post('/api/auto_status')
+async def api_auto_status(request: Request):
     wa = _wa()
-    data = request.get_json()
+    data = await request.json()
     paths = data.get('paths', []) if data else []
     if not paths:
-        return jsonify({}), 200
+        return {}
     log_debug('auto_status checking %d paths', len(paths))
     wa._ensure_scan_results_table()
     api_cache, md5_cache = wa.get_caches()
@@ -829,19 +828,18 @@ def api_auto_status():
         elif row:
             status = 'no_tags'
         result[p] = {'status': status}
-    return jsonify(result)
+    return result
 
 
 # Статус проверки для списка файлов (ручной режим Tagfetch).
-@tagfetch_bp.route('/api/check_status', methods=['POST'])
-@api_error_handler
-def api_check_status():
+@tagfetch_router.post('/api/check_status')
+async def api_check_status(request: Request):
     """Return per-file status (db/found/not_found/no_tags) for a list of file paths."""
     wa = _wa()
-    data = request.get_json()
+    data = await request.json()
     paths = data.get('paths', []) if data else []
     if not paths:
-        return jsonify({}), 200
+        return {}
     _ensure_db_schema()
     wa._ensure_scan_results_table()
     api_cache, md5_cache = wa.get_caches()
@@ -867,20 +865,21 @@ def api_check_status():
                 if (isinstance(r34, dict) and r34.get('tags')) or (isinstance(dan, dict) and dan.get('tags')):
                     status = 'found'
         result[p] = {'status': status}
-    return jsonify(result)
+    return result
 
 
 # Очистка кэша API/MD5 для одного файла.
-@tagfetch_bp.route('/api/clear_cache', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_clear_cache():
+@tagfetch_router.post('/api/clear_cache')
+async def api_clear_cache(request: Request):
     """Clear API/MD5 cache for a single file (Tagfetch manual view)."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
-    data = request.get_json()
+    data = await request.json()
     rel_path = data.get('path', '') if data else ''
     if not rel_path:
-        return jsonify({'error': 'bad params'}), 400
+        return JSONResponse(status_code=400, content={'error': 'bad params'})
     log_debug('clear_cache path=%s', rel_path)
     api_cache, md5_cache = wa.get_caches()
     md5 = md5_cache.get(rel_path, '')
@@ -888,35 +887,19 @@ def api_clear_cache():
         api_cache.pop(f'{md5}_r34', None)
         api_cache.pop(f'{md5}_dan', None)
         log_debug('clear_cache removed cache for md5=%s', md5)
-    return jsonify({'ok': True})
+    return {'ok': True}
 
 
-# Популярные теги: GET — глобальная статистика, POST — по конкретным путям.
-@tagfetch_bp.route('/api/popular_tags', methods=['GET', 'POST'])
-@api_error_handler
-def api_popular_tags():
-    """Return aggregated list of popular tags.
-    GET = global counts from all files.
-    POST = contextual counts for given paths.
-    """
+# Популярные теги: GET — глобальная статистика.
+@tagfetch_router.get('/api/popular_tags')
+async def api_popular_tags_get(request: Request):
+    """Return aggregated list of popular tags (global counts from all files)."""
     wa = _wa()
     if not os.path.exists(wa._DB_PATH):
-        return jsonify({'tags': []})
+        return {'tags': []}
     try:
         db = wa._db_conn()
-        if request.method == 'POST':
-            data = request.get_json()
-            paths = data.get('paths', []) if data else []
-            if paths:
-                placeholders = ','.join(['?'] * len(paths))
-                rows = db.execute(
-                    f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""',
-                    paths
-                ).fetchall()
-            else:
-                rows = []
-        else:
-            rows = db.execute('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""').fetchall()
+        rows = db.execute('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""').fetchall()
         db.close()
         counter = {}
         for r in rows:
@@ -926,118 +909,163 @@ def api_popular_tags():
                 if t:
                     counter[t] = counter.get(t, 0) + 1
         sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
-        return jsonify({'tags': [{'name': t, 'count': c} for t, c in sorted_tags]})
+        return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-# ── Единый эндпоинт категорий (GET — чтение, POST — мутации с @admin_required) ──
-@tagfetch_bp.route('/api/categories', methods=['GET', 'POST'])
-@api_error_handler
-def api_categories():
-    """GET: return categories with tags/colors. POST: mutate (admin only)."""
+# Популярные теги: POST — по конкретным путям.
+@tagfetch_router.post('/api/popular_tags')
+async def api_popular_tags_post(request: Request):
+    """Return contextual tag counts for given paths."""
     wa = _wa()
     if not os.path.exists(wa._DB_PATH):
-        return jsonify({'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}})
+        return {'tags': []}
+    try:
+        db = wa._db_conn()
+        data = await request.json()
+        paths = data.get('paths', []) if data else []
+        if paths:
+            placeholders = ','.join(['?'] * len(paths))
+            rows = db.execute(
+                f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""',
+                paths
+            ).fetchall()
+        else:
+            rows = []
+        db.close()
+        counter = {}
+        for r in rows:
+            tag_str = r[0]
+            for t in tag_str.split(','):
+                t = t.strip()
+                if t:
+                    counter[t] = counter.get(t, 0) + 1
+        sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
+        return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+# ── Единый эндпоинт категорий (GET — чтение) ──
+@tagfetch_router.get('/api/categories')
+async def api_categories_get(request: Request):
+    """GET: return categories with tags/colors."""
+    wa = _wa()
+    if not os.path.exists(wa._DB_PATH):
+        return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}
     try:
         _ensure_db_schema()
         db = wa._db_conn()
-        if request.method == 'GET':
-            sources_param = request.args.get('sources', '')
-            if sources_param:
-                sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
-                placeholders = ','.join('?' * len(sources_list))
-                rows = db.execute(f'''
-                    SELECT c.name, c.color, m.tag_name
-                    FROM tag_categories c
-                    LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
-                    ORDER BY c.name, m.tag_name
-                ''', sources_list).fetchall()
-            else:
-                rows = db.execute('''
-                    SELECT c.name, c.color, m.tag_name
-                    FROM tag_categories c
-                    LEFT JOIN tag_category_members m ON c.name = m.category
-                    ORDER BY c.name, m.tag_name
-                ''').fetchall()
-            db.close()
-            cat_names = []
-            cat_colors = {}
-            members_full = {}
-            cat_map = {}
-            for cat_name, color, tag_name in rows:
-                if cat_name not in cat_colors:
-                    cat_names.append(cat_name)
-                    cat_colors[cat_name] = color
-                    members_full[cat_name] = []
-                if tag_name:
-                    members_full[cat_name].append(tag_name)
-                    cat_map[tag_name] = cat_name
-            categories = [{'name': n, 'color': cat_colors[n]} for n in cat_names]
-            return jsonify({
-                'categories': categories,
-                'members': members_full,
-                'cat_colors': cat_colors,
-                'cat_map': cat_map,
-            })
+        sources_param = request.query_params.get('sources', '')
+        if sources_param:
+            sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
+            placeholders = ','.join('?' * len(sources_list))
+            rows = db.execute(f'''
+                SELECT c.name, c.color, m.tag_name
+                FROM tag_categories c
+                LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
+                ORDER BY c.name, m.tag_name
+            ''', sources_list).fetchall()
         else:
-            data = request.get_json()
-            if data is None:
-                return jsonify({'error': 'no data'}), 400
-            auth = wa._admin_required()
-            if auth:
-                return auth
-            action = data.get('action', '')
-            if action == 'add_category':
-                db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)", [data['name'], data.get('color', '#888888')])
-            elif action == 'assign_tag':
-                existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [data['tag']]).fetchone()
-                source = existing[0] if existing else data.get('source', 'manual')
-                db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [data['tag'], data['category'], source, int(time.time())])
-            elif action == 'add_tag':
-                tag_name = data.get('tag_name') or data.get('tag')
-                cat_name = data.get('cat_name') or data.get('category')
-                existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [tag_name]).fetchone()
-                source = existing[0] if existing else data.get('source', 'manual')
-                db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
-            elif action == 'remove_tag':
-                db.execute("DELETE FROM tag_category_members WHERE tag_name = ?", [data['tag']])
-            elif action == 'rename':
-                db.execute("UPDATE tag_categories SET name = ? WHERE name = ?", [data['new_name'], data['old_name']])
-            elif action == 'rename_tag':
-                old = data['old_tag']
-                new = data['new_tag']
-                db.execute("UPDATE tag_category_members SET tag_name = ? WHERE tag_name = ?", [new, old])
-                db.execute("UPDATE files SET tags = REPLACE(tags, ?, ?) WHERE tags LIKE ?", [old, new, '%' + old + '%'])
-            elif action == 'delete_category':
-                name = data['name']
-                db.execute("DELETE FROM tag_category_members WHERE category = ?", [name])
-                db.execute("DELETE FROM tag_categories WHERE name = ?", [name])
-            elif action == 'update_color':
-                db.execute("UPDATE tag_categories SET color = ? WHERE name = ?", [data['color'], data['name']])
-            elif action == 'delete_all':
-                db.execute("DELETE FROM tag_category_members")
-                db.execute("DELETE FROM tag_categories")
-            elif action == 'check_exists':
-                exists = db.execute("SELECT 1 FROM tag_categories WHERE name = ?", [data['name']]).fetchone() is not None
-                db.close()
-                return jsonify({'exists': exists})
-            db.commit()
-            db.close()
-            return jsonify({'ok': True})
+            rows = db.execute('''
+                SELECT c.name, c.color, m.tag_name
+                FROM tag_categories c
+                LEFT JOIN tag_category_members m ON c.name = m.category
+                ORDER BY c.name, m.tag_name
+            ''').fetchall()
+        db.close()
+        cat_names = []
+        cat_colors = {}
+        members_full = {}
+        cat_map = {}
+        for cat_name, color, tag_name in rows:
+            if cat_name not in cat_colors:
+                cat_names.append(cat_name)
+                cat_colors[cat_name] = color
+                members_full[cat_name] = []
+            if tag_name:
+                members_full[cat_name].append(tag_name)
+                cat_map[tag_name] = cat_name
+        categories = [{'name': n, 'color': cat_colors[n]} for n in cat_names]
+        return {
+            'categories': categories,
+            'members': members_full,
+            'cat_colors': cat_colors,
+            'cat_map': cat_map,
+        }
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+# ── Единый эндпоинт категорий (POST — мутации, admin only) ──
+@tagfetch_router.post('/api/categories')
+async def api_categories_post(request: Request):
+    """POST: mutate categories (admin only)."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
+    wa = _wa()
+    if not os.path.exists(wa._DB_PATH):
+        return JSONResponse(status_code=500, content={'error': 'no database'})
+    try:
+        _ensure_db_schema()
+        db = wa._db_conn()
+        data = await request.json()
+        if data is None:
+            return JSONResponse(status_code=400, content={'error': 'no data'})
+        action = data.get('action', '')
+        if action == 'add_category':
+            db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)", [data['name'], data.get('color', '#888888')])
+        elif action == 'assign_tag':
+            existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [data['tag']]).fetchone()
+            source = existing[0] if existing else data.get('source', 'manual')
+            db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [data['tag'], data['category'], source, int(time.time())])
+        elif action == 'add_tag':
+            tag_name = data.get('tag_name') or data.get('tag')
+            cat_name = data.get('cat_name') or data.get('category')
+            existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [tag_name]).fetchone()
+            source = existing[0] if existing else data.get('source', 'manual')
+            db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
+        elif action == 'remove_tag':
+            db.execute("DELETE FROM tag_category_members WHERE tag_name = ?", [data['tag']])
+        elif action == 'rename':
+            db.execute("UPDATE tag_categories SET name = ? WHERE name = ?", [data['new_name'], data['old_name']])
+        elif action == 'rename_tag':
+            old = data['old_tag']
+            new = data['new_tag']
+            db.execute("UPDATE tag_category_members SET tag_name = ? WHERE tag_name = ?", [new, old])
+            db.execute("UPDATE files SET tags = REPLACE(tags, ?, ?) WHERE tags LIKE ?", [old, new, '%' + old + '%'])
+        elif action == 'delete_category':
+            name = data['name']
+            db.execute("DELETE FROM tag_category_members WHERE category = ?", [name])
+            db.execute("DELETE FROM tag_categories WHERE name = ?", [name])
+        elif action == 'update_color':
+            db.execute("UPDATE tag_categories SET color = ? WHERE name = ?", [data['color'], data['name']])
+        elif action == 'delete_all':
+            db.execute("DELETE FROM tag_category_members")
+            db.execute("DELETE FROM tag_categories")
+        elif action == 'check_exists':
+            exists = db.execute("SELECT 1 FROM tag_categories WHERE name = ?", [data['name']]).fetchone() is not None
+            db.close()
+            return {'exists': exists}
+        db.commit()
+        db.close()
+        return {'ok': True}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
 # Сохранение тегов для одного файла (r34/dan/both/tag_editor).
-@tagfetch_bp.route('/api/save_file', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_save_file():
+@tagfetch_router.post('/api/save_file')
+async def api_save_file(request: Request):
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     rel_path = data.get('path', '')
     tags_str = data.get('tags', '')
     source = data.get('source', '')
@@ -1045,11 +1073,11 @@ def api_save_file():
         source = data['tags']
     media_dir = wa.settings.get('media_dir', '')
     if not rel_path or not source or not media_dir:
-        return jsonify({'error': 'bad params'}), 400
+        return JSONResponse(status_code=400, content={'error': 'bad params'})
 
     filepath = wa._safe_media_path(rel_path, allow_restricted=True)
     if not filepath or not os.path.exists(filepath):
-        return jsonify({'error': 'file not found'}), 404
+        return JSONResponse(status_code=404, content={'error': 'file not found'})
 
     _ensure_db_schema()
 
@@ -1154,24 +1182,25 @@ def api_save_file():
                 if r34_result:
                     _ensure_r34_categories(r34_result.get('tags', []))
 
-        return jsonify({'ok': True, 'tags': new_tags})
+        return {'ok': True, 'tags': new_tags}
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
 # Массовое сохранение тегов для списка файлов (ручной режим Tagfetch).
-@tagfetch_bp.route('/api/save_all_fetched', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_save_all_fetched():
+@tagfetch_router.post('/api/save_all_fetched')
+async def api_save_all_fetched(request: Request):
     """Save all fetched tags (Tagfetch auto view). Returns per-file results."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
-    data = request.get_json()
+    data = await request.json()
     paths = data.get('paths', []) if data else []
     dry_run = data.get('dry_run', False)
     media_dir = wa.settings.get('media_dir', '')
     if not paths or not media_dir:
-        return jsonify({'error': 'bad params'}), 400
+        return JSONResponse(status_code=400, content={'error': 'bad params'})
 
     log_info('save_all_fetched starting: %d paths, dry_run=%s', len(paths), dry_run)
     _ensure_db_schema()
@@ -1244,30 +1273,31 @@ def api_save_all_fetched():
             log_error('save_all error path=%s: %s', rel_path, e)
         results.append(result)
 
-    return jsonify({'results': results, 'saved': saved_count, 'total': len(paths)})
+    return {'results': results, 'saved': saved_count, 'total': len(paths)}
 
 
 # SSE-поток: получает пути, ищет теги на Rule34+Danbooru, отдаёт прогресс.
-@tagfetch_bp.route('/api/auto_scan', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_auto_scan():
+@tagfetch_router.post('/api/auto_scan')
+async def api_auto_scan(request: Request):
     """Receive a list of paths, scan each — mark seen + save all results.
 
     JSON params:
       - paths: optional list of specific paths to scan
       - scan_type: 'gallery' (default, skips Comics/nHentai) or 'comics' (only Comics/nHentai)
     """
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     media_dir = wa.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'no media dir'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no media dir'})
 
     if not wa._check_internet():
-        return jsonify({'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'}), 503
+        return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
 
     scan_type = (data.get('scan_type') or 'gallery').strip()
     paths = data.get('paths', [])
@@ -1436,97 +1466,102 @@ def api_auto_scan():
         except GeneratorExit:
             pass
 
-    return Response(stream_with_context(generate()), mimetype='text/event-stream')
+    return StreamingResponse(generate(), media_type='text/event-stream')
 
 
 # Запуск comics auto-tagfetch (POST).
-@tagfetch_bp.route('/api/comics/auto-tagfetch', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_comics_auto_tagfetch():
+@tagfetch_router.post('/api/comics/auto-tagfetch')
+async def api_comics_auto_tagfetch(request: Request):
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
     if not wa._check_internet():
-        return jsonify({'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'}), 503
+        return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
 
     media_dir = wa.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'no media dir'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no media dir'})
 
     with wa._scan_lock:
         if wa._scan_in_progress:
-            return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+            return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_comics_auto_tagfetch_bg, args=(media_dir,), daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}
 
 
-@tagfetch_bp.route('/api/comics/enrich-metadata', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_comics_enrich_metadata():
+@tagfetch_router.post('/api/comics/enrich-metadata')
+async def api_comics_enrich_metadata(request: Request):
     """Start background task to enrich existing comics: metadata.json + NHentai tag fetch."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
     media_dir = wa.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'no media dir'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no media dir'})
     with wa._scan_lock:
         if wa._scan_in_progress:
-            return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+            return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_comics_enrich_metadata_bg, args=(media_dir,), daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}
 
 
-@tagfetch_bp.route('/api/comics/auto-fetch', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_comics_auto_fetch():
+@tagfetch_router.post('/api/comics/auto-fetch')
+async def api_comics_auto_fetch(request: Request):
     """Start background task to auto-create comics from folders in Comics/ and Downloads/nHentai/."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
     media_dir = wa.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'no media dir'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no media dir'})
     with wa._scan_lock:
         if wa._scan_in_progress:
-            return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+            return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_comics_auto_create_bg, args=(media_dir,), daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}
 
 
-@tagfetch_bp.route('/api/auto-fetch-gallery', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_auto_fetch_gallery():
+@tagfetch_router.post('/api/auto-fetch-gallery')
+async def api_auto_fetch_gallery(request: Request):
     """Start background task to auto-fetch tags for gallery files."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
     if not wa._check_internet():
-        return jsonify({'error': 'No internet connection.'}), 503
+        return JSONResponse(status_code=503, content={'error': 'No internet connection.'})
     media_dir = wa.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'no media dir'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no media dir'})
     with wa._scan_lock:
         if wa._scan_in_progress:
-            return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+            return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_gallery_auto_tagfetch_bg, args=(media_dir,), daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}
 
 
-@tagfetch_bp.route('/api/auto-fetch-all', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_auto_fetch_all():
+@tagfetch_router.post('/api/auto-fetch-all')
+async def api_auto_fetch_all(request: Request):
     """Start both gallery tag-fetch and comics auto-create in sequence."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
     wa = _wa()
     if not wa._check_internet():
-        return jsonify({'error': 'No internet connection.'}), 503
+        return JSONResponse(status_code=503, content={'error': 'No internet connection.'})
     media_dir = wa.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'no media dir'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no media dir'})
     with wa._scan_lock:
         if wa._scan_in_progress:
-            return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+            return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
 
         def _run_both(md):
             _gallery_auto_tagfetch_bg(md)
             _comics_auto_create_bg(md)
 
         threading.Thread(target=_run_both, args=(media_dir,), daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}

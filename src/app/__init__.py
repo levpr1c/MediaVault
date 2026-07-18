@@ -1,125 +1,73 @@
-"""Flask app factory: create_app().
+"""FastAPI app factory: create_app().
 
 Экспорт: create_app
 """
 
+import json
 import os
 import secrets
+from typing import Any
 
-from flask import Flask, jsonify, request, render_template
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.templating import Jinja2Templates
 
-from .config import _basedir, _DB_DIR, _DB_PATH, SETTINGS_DIR, SETTINGS_FILE
+from .config import (
+    _basedir, _DB_DIR, _DB_PATH, SETTINGS_DIR, SETTINGS_FILE, load_settings, save_settings,
+)
 from .helpers import LOG, _set_log_level, log_info, log_debug
 from .database import _ensure_db_schema, get_db
-from .auth import admin_required, auth_required, api_error_handler
-from .i18n import inject_i18n, _t
-from .plugins import init_plugins, get_plugin_site_folders
-from .routes import auth_bp, admin_bp
-from .routes.misc import misc_bp
-from .routes.media import media_bp
-from .routes.pages import pages_bp
-from .routes.tags import tags_bp
-from .routes.tagfetch import tagfetch_bp
-from .routes.content_search import content_search
-from .routes.db_mgmt import db_mgmt_bp
-from .routes.dedup import dedup_bp
-from .routes.comics import comics_bp
+from .i18n import LOCALE, inject_i18n, _t, get_lang
 
-import logging
+# Jinja2Templates instance (shared across all routes)
+_templates_dir = os.path.join(_basedir, 'templates')
+_templates = Jinja2Templates(directory=_templates_dir)
 
 
-def create_app(settings: dict | None = None) -> Flask:
-    """Создаёт и конфигурирует Flask-приложение MediaVault.
+# ── Custom render_template helper ──────────────────────────
 
-    Args:
-        settings: dict с настройками (опционально, для тестов).
 
-    Returns:
-        Настроенное Flask-приложение.
+def render_template(request: Request, template_name: str, **context) -> HTMLResponse:
+    """Render a Jinja2 template with i18n + media vars injected.
+
+    Replaces Flask's render_template + context_processor pipeline.
     """
-    app = Flask(
-        __name__,
-        template_folder=os.path.join(_basedir, 'templates'),
-        static_folder=os.path.join(_basedir, 'static'),
-        static_url_path='/static',
-    )
-    app.secret_key = secrets.token_hex(32)
-    app.permanent_session_lifetime = 86400  # 24h
+    # Inject i18n
+    i18n_ctx = inject_i18n(request)
+    context.setdefault('_', i18n_ctx['_'])
+    context.setdefault('lang', i18n_ctx['lang'])
 
-    logging.getLogger('werkzeug').setLevel(logging.WARNING)
-
-    # Сохраняем пути для доступа из других модулей
-    app.config['DB_DIR'] = _DB_DIR
-    app.config['DB_PATH'] = _DB_PATH
-    app.config['SETTINGS_DIR'] = SETTINGS_DIR
-    app.config['SETTINGS_FILE'] = SETTINGS_FILE
-
-    if settings:
-        app.settings = settings
-    else:
-        app.settings = _load_default_settings()
-
-    # ── Context processors ──
-    app.context_processor(inject_i18n)
-    app.context_processor(_inject_media_vars)
-
-    # ── Error handlers ──
-    @app.errorhandler(404)
-    def handle_404(e):
-        if request.path.startswith('/api/'):
-            return jsonify({'error': 'not found'}), 404
-        return render_template('404.html'), 404
-
-    @app.errorhandler(500)
-    def handle_500(e):
-        if request.path.startswith('/api/'):
-            return jsonify({'error': 'internal server error'}), 500
-        return render_template('500.html'), 500
-
-    # ── Static folders (thumbs, downloads) ──
-    media_dir = app.settings.get('media_dir', '')
-    if media_dir and os.path.isdir(media_dir):
-        thumbs_dir = os.path.join(media_dir, 'thumbs')
-        if os.path.isdir(thumbs_dir):
-            app.add_url_rule(
-                '/thumbs/<path:filename>',
-                endpoint='thumbs',
-                view_func=lambda filename: app.send_static_file(os.path.join(media_dir, 'thumbs', filename)),
-            )
-
-    # ── Инициализация плагинов ──
-    init_plugins(app)
-
-    # ── Blueprints ──
-    app.register_blueprint(auth_bp)
-    app.register_blueprint(admin_bp)
-    app.register_blueprint(misc_bp)
-    app.register_blueprint(media_bp)
-    app.register_blueprint(pages_bp)
-    app.register_blueprint(tags_bp)
-    app.register_blueprint(tagfetch_bp)
-    app.register_blueprint(content_search)
-    app.register_blueprint(db_mgmt_bp)
-    app.register_blueprint(dedup_bp)
-    app.register_blueprint(comics_bp)
-
-    return app
-
-
-def _inject_media_vars():
-    """Context processor: media_dir_exists, media_dir_empty, lang."""
-    from flask import current_app
-
+    # Inject media vars (media_dir_exists, media_dir_empty)
     try:
-        s = current_app.settings if hasattr(current_app, 'settings') else {}
-    except RuntimeError:
+        s = context.get('s') or getattr(request.app.state, 'settings', {})
+    except Exception:
         s = {}
-
-    md = s.get('media_dir', '')
+    md = s.get('media_dir', '') if isinstance(s, dict) else ''
     media_dir_exists = bool(md) and os.path.isdir(md)
     media_dir_empty = media_dir_exists and _is_dir_empty(md)
-    lang = request.cookies.get('mediavault_lang', 'en')
-    return dict(media_dir_exists=media_dir_exists, media_dir_empty=media_dir_empty, lang=lang)
+    context.setdefault('media_dir_exists', media_dir_exists)
+    context.setdefault('media_dir_empty', media_dir_empty)
+
+    # Inject session for template access (session.role, session.username, etc.)
+    context.setdefault('session', request.session)
+
+    # LOCALE_JSON is commonly needed
+    context.setdefault('LOCALE_JSON', json.dumps(LOCALE, ensure_ascii=False))
+
+    # Inject request object for template access
+    context.setdefault('request', request)
+
+    template = _templates.TemplateResponse(
+        name=template_name,
+        request=request,
+        context=context,
+    )
+    return template
+
+
+# ── Helpers ────────────────────────────────────────────────
 
 
 def _is_dir_empty(path: str) -> bool:
@@ -139,23 +87,135 @@ def _is_dir_empty(path: str) -> bool:
 
 def _load_default_settings() -> dict:
     """Загружает настройки из файла, или возвращает defaults."""
-    try:
-        with open(SETTINGS_FILE) as f:
-            import json
-            s = json.load(f)
-    except Exception:
-        s = {
-            'media_dir': '', 'theme': 'dark', 'effects': True, 'three_bg': True,
-            'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '',
-            'fetch_backend': {}, 'browser_cache': 'default',
-            'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
-            'downloads_dir': 'Downloads', 'log_level': 'info',
-        }
-    s.setdefault('fetch_backend', {})
-    s.setdefault('browser_cache', 'default')
-    s.setdefault('three_bg', True)
-    s.setdefault('gallery_dir', 'Gallery')
-    s.setdefault('comics_dir', 'Comics')
-    s.setdefault('downloads_dir', 'Downloads')
-    s.setdefault('log_level', 'info')
-    return s
+    return load_settings()
+
+
+# ── App Factory ────────────────────────────────────────────
+
+
+def create_app(settings: dict | None = None) -> FastAPI:
+    """Создаёт и конфигурирует FastAPI-приложение MediaVault.
+
+    Args:
+        settings: dict с настройками (опционально, для тестов).
+
+    Returns:
+        Настроенное FastAPI-приложение.
+    """
+    app = FastAPI(
+        title='MediaVault',
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    # ── Session middleware ──
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=secrets.token_hex(32),
+        session_cookie='session',
+        max_age=86400,
+        same_site='lax',
+        https_only=False,
+    )
+
+    # ── Extensions shims (for plugins, content_search, etc.) ──
+    app.extensions = {}
+
+    # ── Config shims (for plugins.py) ──
+    app.config = {
+        'DB_DIR': _DB_DIR,
+        'DB_PATH': _DB_PATH,
+        'SETTINGS_DIR': SETTINGS_DIR,
+        'SETTINGS_FILE': SETTINGS_FILE,
+    }
+
+    # ── Settings ──
+    if settings:
+        app.state.settings = settings
+    else:
+        app.state.settings = _load_default_settings()
+
+    # ── Exception handlers ──
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        if request.url.path.startswith('/api/'):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={'error': exc.detail if isinstance(exc.detail, str) else str(exc.detail)},
+            )
+        # For page routes, try to render error template
+        template_name = f'{exc.status_code}.html'
+        try:
+            return render_template(request, template_name), exc.status_code
+        except Exception:
+            return HTMLResponse(
+                content=f'<h1>{exc.status_code}</h1><p>{exc.detail}</p>',
+                status_code=exc.status_code,
+            )
+
+    @app.exception_handler(Exception)
+    async def general_exception_handler(request: Request, exc: Exception):
+        from .helpers import log_error
+        log_error('Unhandled exception in %s: %s', request.url.path, exc)
+        if request.url.path.startswith('/api/'):
+            return JSONResponse(
+                status_code=500,
+                content={'error': str(exc)},
+            )
+        return HTMLResponse(
+            content=f'<h1>500</h1><p>Internal Server Error</p>',
+            status_code=500,
+        )
+
+    # ── Static files ──
+    static_dir = os.path.join(_basedir, 'static')
+    if os.path.isdir(static_dir):
+        app.mount('/static', StaticFiles(directory=static_dir), name='static')
+
+    # ── Thumbs mount ──
+    media_dir = app.state.settings.get('media_dir', '')
+    if media_dir and os.path.isdir(media_dir):
+        thumbs_dir = os.path.join(media_dir, 'thumbs')
+        if os.path.isdir(thumbs_dir):
+            @app.get('/thumbs/{filename:path}')
+            async def serve_thumb(filename: str):
+                from starlette.responses import FileResponse
+                thumb_path = os.path.join(thumbs_dir, filename)
+                if os.path.exists(thumb_path):
+                    return FileResponse(thumb_path)
+                from starlette.exceptions import HTTPException as StarletteHTTPException
+                raise StarletteHTTPException(404)
+
+    # ── Инициализация плагинов ──
+    from .plugins import init_plugins
+    init_plugins(app)
+
+    # ── Include routers (inside factory to avoid circular imports) ──
+    from .routes.auth import auth_router
+    from .routes.admin import admin_router
+    from .routes.misc import misc_router
+    from .routes.media import media_router
+    from .routes.pages import pages_router
+    from .routes.tags import tags_router
+    from .routes.tagfetch import tagfetch_router
+    from .routes.content_search import content_search_router
+    from .routes.db_mgmt import db_mgmt_router
+    from .routes.dedup import dedup_router
+    from .routes.comics import comics_router
+
+    app.include_router(auth_router)
+    app.include_router(admin_router)
+    app.include_router(misc_router)
+    app.include_router(media_router)
+    app.include_router(pages_router)
+    app.include_router(tags_router)
+    app.include_router(tagfetch_router)
+    app.include_router(content_search_router)
+    app.include_router(db_mgmt_router)
+    app.include_router(dedup_router)
+    app.include_router(comics_router)
+
+    return app

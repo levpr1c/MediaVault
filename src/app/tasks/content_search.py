@@ -16,7 +16,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
-import requests
+import httpx
 
 from ..helpers import log_info, log_debug, log_error, log_debug_red
 from ..database import (
@@ -179,7 +179,7 @@ def bg_download_file(url, source, tags_str, tags_by_category):
 
     was_downloaded = False
     if not os.path.exists(target_path):
-        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
         r.raise_for_status()
         with open(target_path, 'wb') as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -277,7 +277,7 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
     api_tags = []
     api_tag_types = {}
     try:
-        r = requests.get(f'https://nhentai.net/api/v2/galleries/{gid}',
+        r = httpx.get(f'https://nhentai.net/api/v2/galleries/{gid}',
                         headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
         if r.status_code == 200:
             d = r.json()
@@ -307,7 +307,7 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
 
     def _dl(url, path):
-        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
         r.raise_for_status()
         with open(path, 'wb') as f:
             f.write(r.content)

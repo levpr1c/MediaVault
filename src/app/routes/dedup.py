@@ -1,14 +1,15 @@
-"""Blueprint: dedup_bp — 5 роутов дедупликации и перехеширования.
+"""Dedup routes: dedup, rehash, find-duplicates, remove-duplicates.
 
-Экспорт: dedup_bp
+Экспорт: dedup_router
 """
 
 import os
 import threading
 
-from flask import Blueprint, jsonify, request
+from fastapi import APIRouter, Request, Depends
+from fastapi.responses import JSONResponse
 
-from ..auth import admin_required, api_error_handler
+from ..auth import require_admin
 from ..config import _DB_PATH
 from ..helpers import (
     log_debug,
@@ -18,7 +19,7 @@ from ..helpers import (
     log_warning,
 )
 
-dedup_bp = Blueprint('dedup_bp', __name__)
+dedup_router = APIRouter()
 
 
 # ── Lazy-импорты из web_app (общее состояние, не вынесено yet) ──
@@ -62,12 +63,10 @@ def _has_real_tags(tags_str):
 
 # ── Удаление дубликатов по имени+размеру. Теги дубля объединяются с оригиналом. ──
 
-@dedup_bp.route('/api/deduplicate', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_deduplicate():
+@dedup_router.post('/api/deduplicate')
+def api_deduplicate(request: Request, admin_user: dict = Depends(require_admin)):
     if not os.path.exists(_DB_PATH):
-        return jsonify({'error': 'db not found'}), 400
+        return JSONResponse(status_code=400, content={'error': 'db not found'})
     try:
         db = _db_conn()
         rows = db.execute('SELECT path, name, COALESCE(tags,\'\') as tags, COALESCE(size,0) as sz FROM files ORDER BY name, sz').fetchall()
@@ -96,27 +95,25 @@ def api_deduplicate():
         db.commit()
         db.close()
         log_info('dedup: removed %d duplicates', len(remove))
-        return jsonify({'ok': True, 'removed': len(remove)})
+        return {'ok': True, 'removed': len(remove)}
     except Exception as e:
         log_error('deduplicate error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
 # ── Perceptual hash rehash (compute missing) ──
 
-@dedup_bp.route('/api/rehash', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_rehash():
+@dedup_router.post('/api/rehash')
+def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
     _wa = _web()
     if _wa._rehash_progress['status'] == 'running':
-        return jsonify({'error': 'rehash already running'}), 400
+        return JSONResponse(status_code=400, content={'error': 'rehash already running'})
     try:
         db = _db_conn()
         rows = db.execute("SELECT path FROM files WHERE type='image' AND (phash IS NULL OR phash = '')").fetchall()
         db.close()
         if not rows:
-            return jsonify({'ok': True, 'done': 0, 'total': 0})
+            return {'ok': True, 'done': 0, 'total': 0}
         total = len(rows)
         _wa._rehash_progress = {'status': 'running', 'done': 0, 'total': total, 'error': ''}
         media_dir = _settings().get('media_dir', '')
@@ -145,25 +142,21 @@ def api_rehash():
                 db2.close()
 
         threading.Thread(target=_run, daemon=True).start()
-        return jsonify({'ok': True, 'total': total})
+        return {'ok': True, 'total': total}
     except Exception as e:
         log_error('rehash error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@dedup_bp.route('/api/rehash-progress')
-@admin_required
-@api_error_handler
-def api_rehash_progress():
-    return jsonify(_rehash_progress_ref())
+@dedup_router.get('/api/rehash-progress')
+def api_rehash_progress(request: Request, admin_user: dict = Depends(require_admin)):
+    return _rehash_progress_ref()
 
 
 # ── Smart duplicate detection (phash + cross-folder + sample_XXX) ──
 
-@dedup_bp.route('/api/find-duplicates', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_find_duplicates():
+@dedup_router.post('/api/find-duplicates')
+def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     try:
         db = _db_conn()
         media_dir = _settings().get('media_dir', '')
@@ -179,11 +172,9 @@ def api_find_duplicates():
             if os.path.exists(full):
                 valid_rows.append(row)
             else:
-                # Try to find file by basename in media_dir first
                 new_path = _relocate_or_clean(path)
                 if new_path:
                     relocated += 1
-                    # Re-create row with updated path for duplicate detection
                     new_row = list(row)
                     new_row[0] = os.path.relpath(new_path, media_dir) if media_dir else new_path
                     valid_rows.append(tuple(new_row))
@@ -220,11 +211,7 @@ def api_find_duplicates():
             if len(flist) > 1:
                 for f in flist:
                     f['is_sample'] = _has_sample_prefix(f['name'])
-                # Sort: non-sample first, then files WITH tags first, then by size desc
                 flist.sort(key=lambda x: (x['is_sample'], not _has_real_tags(x.get('tags', '')), -x['size']))
-                # Mark keeper:
-                # - If any file lacks real tags → files WITHOUT tags are suggested (checked), files WITH tags are keepers
-                # - If ALL files have tags (or none do) → first is keeper, rest checked
                 tag_mask = [_has_real_tags(f.get('tags', '')) for f in flist]
                 any_without = any(not t for t in tag_mask)
                 for i, f in enumerate(flist):
@@ -233,22 +220,20 @@ def api_find_duplicates():
                     else:
                         f['keeper'] = (i == 0)
                 groups.append({'key': 'phash:' + phash[:8], 'files': flist, 'type': 'phash'})
-        return jsonify({'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count})
+        return {'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count}
     except Exception as e:
         log_error('find-duplicates error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@dedup_bp.route('/api/remove-duplicates', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_remove_duplicates():
-    data = request.get_json(force=True, silent=True)
+@dedup_router.post('/api/remove-duplicates')
+async def api_remove_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'invalid json'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid json'})
     paths = data.get('paths', [])
     if not paths:
-        return jsonify({'error': 'no paths'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no paths'})
     try:
         db = _db_conn()
         media_dir = _settings().get('media_dir', '')
@@ -266,7 +251,7 @@ def api_remove_duplicates():
         db.commit()
         db.close()
         log_info('remove-duplicates: removed %d files from DB + disk', deleted)
-        return jsonify({'ok': True, 'removed': deleted})
+        return {'ok': True, 'removed': deleted}
     except Exception as e:
         log_error('remove-duplicates error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})

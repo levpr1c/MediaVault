@@ -1,15 +1,16 @@
-"""Blueprint tags_bp — роуты для тегов (autocomplete, add/remove, bulk).
+"""Tags routes: autocomplete, add/remove, bulk.
 
-Экспорт: tags_bp
+Экспорт: tags_router
 """
 
 import os
 
-from flask import Blueprint, jsonify, request
+from fastapi import APIRouter, Request, Depends
+from fastapi.responses import JSONResponse
 
-from ..auth import admin_required, api_error_handler
+from ..auth import require_admin
 
-tags_bp = Blueprint('tags_bp', __name__)
+tags_router = APIRouter()
 
 
 def _web_app():
@@ -21,14 +22,12 @@ def _web_app():
 # ── Routes ──────────────────────────────────────────────────────────────
 
 
-@tags_bp.route('/api/tags/autocomplete')
-@admin_required
-@api_error_handler
-def api_tags_autocomplete():
+@tags_router.get('/api/tags/autocomplete')
+def api_tags_autocomplete(request: Request, admin_user: dict = Depends(require_admin)):
     """Autocomplete: search tags in local DB."""
-    q = request.args.get('q', '').strip()
+    q = (request.query_params.get('q', '') or '').strip()
     if not q or len(q) < 2:
-        return jsonify([])
+        return []
     wa = _web_app()
     db = wa._db_conn()
     try:
@@ -42,33 +41,31 @@ def api_tags_autocomplete():
                 if t and q.lower() in t.lower():
                     all_tags.add(t)
         sorted_tags = sorted(all_tags)[:20]
-        return jsonify(sorted_tags)
+        return sorted_tags
     finally:
         db.close()
 
 
 # Добавление/удаление тегов у файла.
-@tags_bp.route('/api/tags', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_tags():
+@tags_router.post('/api/tags')
+async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     wa = _web_app()
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     path = data.get('path', '')
     tags = data.get('tags', [])
     action = data.get('action', 'add')
     if not path or not tags:
-        return jsonify({'error': 'invalid_input'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     rel = os.path.relpath(path, wa.settings.get('media_dir', '/'))
     if rel.startswith('..'):
-        return jsonify({'error': 'invalid_path'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid_path'})
     db = wa._db_conn()
     row = db.execute('SELECT id, tags FROM files WHERE path = ?', [rel]).fetchone()
     if not row:
         db.close()
-        return jsonify({'error': 'file_not_found'}), 404
+        return JSONResponse(status_code=404, content={'error': 'file_not_found'})
     fid, existing_tags = row
     tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
     if action == 'add':
@@ -78,22 +75,20 @@ def api_tags():
     db.execute('UPDATE files SET tags = ? WHERE id = ?', [','.join(sorted(tag_set)), fid])
     db.commit()
     db.close()
-    return jsonify({'ok': True, 'tags': ','.join(sorted(tag_set))})
+    return {'ok': True, 'tags': ','.join(sorted(tag_set))}
 
 
 # Массовое добавление/удаление тега для всех файлов.
-@tags_bp.route('/api/tags/bulk', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_tags_bulk():
+@tags_router.post('/api/tags/bulk')
+async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_admin)):
     wa = _web_app()
-    data = request.get_json()
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     tag = data.get('tag', '').strip()
     action = data.get('action', 'add')
     if not tag:
-        return jsonify({'error': 'invalid_input'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     db = wa._db_conn()
     try:
         rows = db.execute('SELECT id, tags FROM files').fetchall()
@@ -107,4 +102,4 @@ def api_tags_bulk():
         db.commit()
     finally:
         db.close()
-    return jsonify({'ok': True})
+    return {'ok': True}

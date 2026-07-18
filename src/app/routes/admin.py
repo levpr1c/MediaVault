@@ -1,6 +1,6 @@
-"""Admin Blueprint: admin_panel, users CRUD, scan, dashboard.
+"""Admin routes: admin_panel, users CRUD, scan, dashboard.
 
-Экспорт: admin_bp
+Экспорт: admin_router
 """
 
 import datetime as _dt
@@ -8,70 +8,78 @@ import json
 import os
 import threading
 
-from flask import Blueprint, jsonify, session, request, redirect, render_template, current_app
+from fastapi import APIRouter, Request, Depends
+from fastapi.responses import JSONResponse, RedirectResponse
 
-from ..auth import _has_users, _invalidate_users_cache, admin_required, api_error_handler
+from ..auth import require_admin, _has_users, _invalidate_users_cache
 from ..config import _DB_PATH, load_settings, save_settings
 from ..database import get_db
 from ..i18n import LOCALE
+from .. import render_template
 
-admin_bp = Blueprint('admin_bp', __name__)
+admin_router = APIRouter()
+
+
+# ── Lazy-импорты из web_app ──
+
+def _web():
+    import web_app as _wa
+    return _wa
 
 
 def _settings():
-    return getattr(current_app, 'settings', load_settings())
+    return _web().settings
 
 
-@admin_bp.route('/admin')
-def admin_panel():
+# ── Routes ────────────────────────────────────────────────────────────────
+
+
+@admin_router.get('/admin')
+async def admin_panel(request: Request):
     if _has_users():
-        if not session.get('authenticated'):
-            return redirect('/login')
-        if session.get('role') != 'admin':
-            return redirect('/')
+        if not request.session.get('authenticated'):
+            return RedirectResponse('/login', status_code=303)
+        if request.session.get('role') != 'admin':
+            return RedirectResponse('/', status_code=303)
     s = load_settings()
     theme = s.get('theme', 'dark')
     db = get_db()
-    row = db.execute('SELECT id FROM users WHERE id = ?', [session.get('user_id', 0)]).fetchone()
+    row = db.execute('SELECT id FROM users WHERE id = ?', [request.session.get('user_id', 0)]).fetchone()
     db.close()
-    return render_template('admin/admin.html', page='admin', theme=theme, s=s,
+    return render_template(request, 'admin/admin.html', page='admin', theme=theme, s=s,
                            self_id=row[0] if row else 0,
-                            LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False))
+                           LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False))
 
 
-@admin_bp.route('/content-mgmnt')
-def content_page_legacy():
-    if session.get('role') != 'admin':
-        return redirect('/')
-    return redirect('/content-mgmt/tags-manage')
+@admin_router.get('/content-mgmnt')
+async def content_page_legacy(request: Request):
+    if request.session.get('role') != 'admin':
+        return RedirectResponse('/', status_code=303)
+    return RedirectResponse('/content-mgmt/tags-manage', status_code=303)
 
 
-@admin_bp.route('/api/admin/users', methods=['GET'])
-@admin_required
-@api_error_handler
-def api_admin_users():
+@admin_router.get('/api/admin/users')
+async def api_admin_users(request: Request, user: dict = Depends(require_admin)):
     try:
         db = get_db()
         rows = db.execute('SELECT id, username, role, created_at FROM users ORDER BY id').fetchall()
         db.close()
         users = [{'id': r[0], 'username': r[1], 'role': r[2], 'created_at': r[3]} for r in rows]
-        return jsonify({'users': users})
+        return {'users': users}
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@admin_bp.route('/api/admin/users', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_admin_add_user():
-    data = request.get_json()
+@admin_router.post('/api/admin/users')
+async def api_admin_add_user(request: Request, user: dict = Depends(require_admin)):
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     username = data.get('username', '').strip()
     password = data.get('password', '')
     role = data.get('role', 'user')
     if not username or len(password) < 4:
-        return jsonify({'error': 'invalid_input'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     try:
         from werkzeug.security import generate_password_hash
         db = get_db()
@@ -80,57 +88,51 @@ def api_admin_add_user():
         db.commit()
         db.close()
         _invalidate_users_cache()
-        return jsonify({'ok': True})
+        return {'ok': True}
     except Exception as e:
-        return jsonify({'error': str(e)}), 400
+        return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@admin_bp.route('/api/admin/users/<int:user_id>', methods=['DELETE'])
-@admin_required
-@api_error_handler
-def api_admin_delete_user(user_id):
+@admin_router.delete('/api/admin/users/{user_id}')
+async def api_admin_delete_user(user_id: int, request: Request, user: dict = Depends(require_admin)):
     try:
         db = get_db()
         db.execute('DELETE FROM users WHERE id = ? AND role != \'admin\'', [user_id])
         db.commit()
         db.close()
         _invalidate_users_cache()
-        return jsonify({'ok': True})
+        return {'ok': True}
     except Exception as e:
-        return jsonify({'error': str(e)}), 400
+        return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@admin_bp.route('/api/admin/users/<int:user_id>/role', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_admin_set_role(user_id):
-    data = request.get_json()
+@admin_router.post('/api/admin/users/{user_id}/role')
+async def api_admin_set_role(user_id: int, request: Request, user: dict = Depends(require_admin)):
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     role = data.get('role', 'user')
     if role not in ('admin', 'user'):
-        return jsonify({'error': 'invalid_role'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid_role'})
     try:
         db = get_db()
         db.execute('UPDATE users SET role = ? WHERE id = ?', [role, user_id])
         db.commit()
         db.close()
         _invalidate_users_cache()
-        return jsonify({'ok': True})
+        return {'ok': True}
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@admin_bp.route('/api/admin/users/<int:user_id>/password', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_admin_set_password(user_id):
-    data = request.get_json()
+@admin_router.post('/api/admin/users/{user_id}/password')
+async def api_admin_set_password(user_id: int, request: Request, user: dict = Depends(require_admin)):
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     password = data.get('password', '')
     if len(password) < 4:
-        return jsonify({'error': 'password_too_short'}), 400
+        return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     try:
         from werkzeug.security import generate_password_hash
         db = get_db()
@@ -139,15 +141,13 @@ def api_admin_set_password(user_id):
         db.commit()
         db.close()
         _invalidate_users_cache()
-        return jsonify({'ok': True})
+        return {'ok': True}
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@admin_bp.route('/api/rescan/full', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_rescan_full():
+@admin_router.post('/api/rescan/full')
+async def api_rescan_full(request: Request, user: dict = Depends(require_admin)):
     from ..helpers import log_debug
     from ..tasks import scan as scan_module
     log_debug('rescan_full: full rescan requested')
@@ -155,18 +155,16 @@ def api_rescan_full():
     media_dir = s.get('media_dir', '')
     if not media_dir:
         log_debug('rescan_full: no media_dir set')
-        return jsonify({'ok': False, 'error': 'no media_dir'}), 400
+        return JSONResponse(status_code=400, content={'ok': False, 'error': 'no media_dir'})
     if scan_module._scan_in_progress:
         log_debug('rescan_full: scan already in progress')
-        return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+        return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
     threading.Thread(target=scan_module.full_scan, daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}
 
 
-@admin_bp.route('/api/scan_folder', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_scan_folder():
+@admin_router.post('/api/scan_folder')
+async def api_scan_folder(request: Request, user: dict = Depends(require_admin)):
     from ..helpers import log_debug
     from ..tasks import scan as scan_module
     log_debug('scan_folder: manual scan requested')
@@ -174,36 +172,30 @@ def api_scan_folder():
     media_dir = s.get('media_dir', '')
     if not media_dir:
         log_debug('scan_folder: no media_dir set')
-        return jsonify({'ok': False, 'error': 'no media_dir'}), 400
+        return JSONResponse(status_code=400, content={'ok': False, 'error': 'no media_dir'})
     log_debug('scan_folder: media_dir=%s', media_dir)
     if scan_module._scan_in_progress:
         log_debug('scan_folder: scan already in progress')
-        return jsonify({'ok': True, 'async': True, 'skipped': 'scan_in_progress'})
+        return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
     threading.Thread(target=scan_module.quick_scan, args=(True,), daemon=True).start()
-    return jsonify({'ok': True, 'async': True})
+    return {'ok': True, 'async': True}
 
 
-@admin_bp.route('/api/scan_status', methods=['GET'])
-@admin_required
-@api_error_handler
-def api_scan_status():
+@admin_router.get('/api/scan_status')
+async def api_scan_status(request: Request, user: dict = Depends(require_admin)):
     from ..tasks import scan as scan_module
-    return jsonify({'scan_in_progress': scan_module._scan_in_progress})
+    return {'scan_in_progress': scan_module._scan_in_progress}
 
 
-@admin_bp.route('/api/admin/scan-progress', methods=['GET'])
-@admin_required
-@api_error_handler
-def api_admin_scan_progress():
+@admin_router.get('/api/admin/scan-progress')
+async def api_admin_scan_progress(request: Request, user: dict = Depends(require_admin)):
     from ..tasks import scan as scan_module
     with scan_module._scan_progress_lock:
-        return jsonify({k: scan_module._scan_progress[k] for k in scan_module._scan_progress})
+        return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
 
 
-@admin_bp.route('/api/admin/dashboard', methods=['GET'])
-@admin_required
-@api_error_handler
-def api_admin_dashboard():
+@admin_router.get('/api/admin/dashboard')
+async def api_admin_dashboard(request: Request, user: dict = Depends(require_admin)):
     db = get_db()
     try:
         total = db.execute('SELECT COUNT(*) FROM files').fetchone()[0]
@@ -262,7 +254,7 @@ def api_admin_dashboard():
             'created_at': _dt.datetime.fromtimestamp(r[3]).strftime('%Y-%m-%d %H:%M') if r[3] and r[3] > 0 else '',
         } for i, r in enumerate(recent)]
 
-        return jsonify({
+        return {
             'files_total': total,
             'comics_total': comics_total,
             'db_size': db_size_str,
@@ -282,15 +274,13 @@ def api_admin_dashboard():
             },
             'by_date': by_date_list,
             'recent_activity': recent_list,
-        })
+        }
     finally:
         db.close()
 
 
-@admin_bp.route('/api/admin/backends/status', methods=['GET'])
-@admin_required
-@api_error_handler
-def api_admin_backends_status():
+@admin_router.get('/api/admin/backends/status')
+async def api_admin_backends_status(request: Request, user: dict = Depends(require_admin)):
     from backends import BACKENDS
     result = {}
     for name, backend in BACKENDS.items():
@@ -301,4 +291,4 @@ def api_admin_backends_status():
                 result[name] = False
         else:
             result[name] = True
-    return jsonify(result)
+    return result

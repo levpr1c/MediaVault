@@ -1,9 +1,6 @@
-"""Blueprint misc: miscellaneous routes extracted from web_app.py.
+"""Misc routes: similar, settings, nhentai, ehentai, kemono, credentials, theme/effects, files_without_tags, find_originals, download_original.
 
-Группы: similar, settings, nhentai, ehentai, kemono, credentials,
-         theme/effects, files_without_tags, find_originals, download_original.
-
-Источник: web_app.py строки 3604-3900, 7254-7449.
+Экспорт: misc_router
 """
 
 import json
@@ -11,16 +8,18 @@ import os
 import threading
 import time
 
-import requests
-from flask import Blueprint, jsonify, render_template, request, session
+import httpx
+from fastapi import APIRouter, Request, Depends
+from fastapi.responses import JSONResponse
 
-from ..auth import admin_required, auth_required, api_error_handler, _admin_required
+from ..auth import require_admin, require_auth, _admin_required
 from ..config import UA
 from ..database import get_db, _has_non_meta_tags
 from ..helpers import (
     log_debug, log_debug_red, log_debug_yellow, log_info, log_info_green,
     log_error, log_warning, _set_log_level,
 )
+from .. import render_template
 
 import web_app
 from web_app import (
@@ -28,30 +27,29 @@ from web_app import (
     _quick_scan, fetch_rule34, fetch_danbooru, _remove_stale_record,
 )
 
-misc_bp = Blueprint('misc_bp', __name__)
+misc_router = APIRouter()
+
 
 # ── Similar ───────────────────────────────────
 
 
-@misc_bp.route('/similar')
-@api_error_handler
-def similar_page():
+@misc_router.get('/similar')
+async def similar_page(request: Request):
     """Похожие изображения по пересечению тегов."""
     s = load_settings()
-    return render_template('similar.html', page='similar', s=s)
+    return render_template(request, 'similar.html', page='similar', s=s)
 
 
 # ─── Settings ────────────────────────────────
 
 
-@misc_bp.route('/settings')
-def settings_page():
-    """Настройки приложения: вкладки Appearance / API Keys / Database / Account.
-    """
+@misc_router.get('/settings')
+async def settings_page(request: Request):
+    """Настройки приложения: вкладки Appearance / API Keys / Database / Account."""
     s = load_settings()
     theme = s.get('theme', 'dark')
-    username = session.get('username', '')
-    return render_template('settings.html', page='settings', theme=theme, s=s,
+    username = request.session.get('username', '')
+    return render_template(request, 'settings.html', page='settings', theme=theme, s=s,
                            username=username,
                            LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False))
 
@@ -59,22 +57,24 @@ def settings_page():
 # ─── API: Settings ───────────────────────────
 
 
-@misc_bp.route('/api/settings', methods=['GET', 'POST'])
-@api_error_handler
-def api_settings():
-    """GET — вернуть все настройки. POST — обновить указанные поля.
-    Поля: media_dir, theme, three_bg, fetch_backend, browser_cache,
-    gallery_dir, comics_dir, credentials (per-site).
-    При смене media_dir сбрасывает startup_scan_count для пересканирования.
-    """
-    auth = _admin_required()
+@misc_router.get('/api/settings')
+async def api_settings_get(request: Request):
+    """GET — вернуть все настройки."""
+    auth = _admin_required(request)
     if auth:
         return auth
-    if request.method == 'GET':
-        return jsonify(load_settings())
-    data = request.get_json(silent=True)
+    return load_settings()
+
+
+@misc_router.post('/api/settings')
+async def api_settings_post(request: Request):
+    """POST — обновить указанные поля настроек."""
+    auth = _admin_required(request)
+    if auth:
+        return auth
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     s = load_settings()
     old_media_dir = s.get('media_dir', '')
     if 'credentials' in data:
@@ -101,19 +101,18 @@ def api_settings():
     if scan_needed:
         s['startup_scan_count'] = 0
         save_settings(s)
-    return jsonify({'ok': True, 'scan_needed': scan_needed})
+    return {'ok': True, 'scan_needed': scan_needed}
 
 
 # ─── NHentai / E-Hentai ──────────────────────
 
 
-@misc_bp.route('/api/nhentai/search')
-@api_error_handler
-def api_nhentai_search():
-    query = request.args.get('q', '').strip()
-    page = request.args.get('page', 1, type=int)
+@misc_router.get('/api/nhentai/search')
+async def api_nhentai_search(request: Request):
+    query = (request.query_params.get('q') or '').strip()
+    page = int(request.query_params.get('page') or '1')
     if not query:
-        return jsonify({'error': 'no query'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no query'})
     from backends import search_tags
     log_debug('[NHentai API] search: query="%s" page=%d', query, page)
     result = search_tags('nhentai', query, page, load_settings())
@@ -122,70 +121,59 @@ def api_nhentai_search():
     log_debug('[NHentai API] search: %d results, %d total for query="%s"', n, total, query)
     if result.get('error'):
         log_debug_red('[NHentai API] search ERROR: %s', result['error'])
-    return jsonify(result)
+    return result
 
 
-@misc_bp.route('/api/ehentai/gallery')
-@api_error_handler
-def api_ehentai_gallery():
-    """Get E-Hentai gallery metadata via official API (gdata method).
-    Params: gid (required), token (required)
-    """
-    gid = request.args.get('gid', '').strip()
-    token = request.args.get('token', '').strip()
+@misc_router.get('/api/ehentai/gallery')
+async def api_ehentai_gallery(request: Request):
+    """Get E-Hentai gallery metadata via official API (gdata method)."""
+    gid = (request.query_params.get('gid') or '').strip()
+    token = (request.query_params.get('token') or '').strip()
     if not gid or not token:
-        return jsonify({'error': 'Missing gid or token'}), 400
+        return JSONResponse(status_code=400, content={'error': 'Missing gid or token'})
     from backends.api_raw import ApiRawBackend
     backend = ApiRawBackend()
     result = backend._fetch_ehentai(f'{gid}:{token}', load_settings())
-    return jsonify(result)
+    return result
 
 
 # ── Kemono/Coomer Import ─────────────────────
 
 
-@misc_bp.route('/api/kemono/mirrors')
-@admin_required
-@api_error_handler
-def api_kemono_mirrors():
+@misc_router.get('/api/kemono/mirrors')
+async def api_kemono_mirrors(request: Request, user: dict = Depends(require_admin)):
     from backends.gallerydl import GalleryDlBackend
-    return jsonify({'mirrors': GalleryDlBackend.get_mirrors()})
+    return {'mirrors': GalleryDlBackend.get_mirrors()}
 
 
-@misc_bp.route('/kemono-import')
-@admin_required
-@api_error_handler
-def kemono_import_page():
+@misc_router.get('/kemono-import')
+async def kemono_import_page(request: Request, user: dict = Depends(require_admin)):
     s = load_settings()
-    return render_template('kemono_import.html', page='kemono-import', s=s)
+    return render_template(request, 'kemono_import.html', page='kemono-import', s=s)
 
 
-@misc_bp.route('/api/kemono/info')
-@admin_required
-@api_error_handler
-def api_kemono_info():
-    url = request.args.get('url', '').strip()
+@misc_router.get('/api/kemono/info')
+async def api_kemono_info(request: Request, user: dict = Depends(require_admin)):
+    url = (request.query_params.get('url') or '').strip()
     if not url:
-        return jsonify({'error': 'no URL'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no URL'})
     from backends.gallerydl import GalleryDlBackend
     backend = GalleryDlBackend()
     result = backend.get_info(url)
-    return jsonify(result)
+    return result
 
 
-@misc_bp.route('/api/kemono/download', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_kemono_download():
-    data = request.get_json(silent=True)
+@misc_router.post('/api/kemono/download')
+async def api_kemono_download(request: Request, user: dict = Depends(require_admin)):
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     url = data.get('url', '').strip()
     if not url:
-        return jsonify({'error': 'no URL'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no URL'})
     media_dir = web_app.settings.get('media_dir', '')
     if not media_dir:
-        return jsonify({'error': 'media_dir not set'}), 400
+        return JSONResponse(status_code=400, content={'error': 'media_dir not set'})
     dest = os.path.join(media_dir, 'Downloads', 'kemono')
     from backends.gallerydl import GalleryDlBackend
     backend = GalleryDlBackend()
@@ -196,38 +184,32 @@ def api_kemono_download():
     result = backend.download(url, dest_sub)
     if result.get('ok'):
         threading.Thread(target=_quick_scan, daemon=True).start()
-    return jsonify(result)
+    return result
 
 
 # ── API: Credentials ─────────────────────────
 
 
-@misc_bp.route('/api/credential_status', methods=['GET'])
-@api_error_handler
-def api_credential_status():
-    """Вернуть текущий бэкенд хранения API-ключей (KeyringStore | plain)."""
+@misc_router.get('/api/credential_status')
+async def api_credential_status(request: Request):
+    """Вернуть текущий бэкенд хранения API-ключей."""
     active = web_app._credential_store.name() if web_app._credential_store else 'plain'
     available = ['KeyringStore', 'plain']
-    return jsonify({'active': active, 'available': available})
+    return {'active': active, 'available': available}
 
 
-@misc_bp.route('/api/set_credential_backend', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_set_credential_backend():
-    """Сменить бэкенд хранения ключей. POST: {'backend': 'KeyringStore'|'plain'}
-    KeyringStore → ключи в GNOME Keyring, plain → в settings.json.
-    При смене мигрирует все ключи между хранилищами.
-    """
-    data = request.get_json(silent=True)
+@misc_router.post('/api/set_credential_backend')
+async def api_set_credential_backend(request: Request, user: dict = Depends(require_admin)):
+    """Сменить бэкенд хранения ключей."""
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'no data'}), 400
+        return JSONResponse(status_code=400, content={'error': 'no data'})
     name = data.get('backend', '')
     _PER_SITE = [('rule34', ['uid', 'key']), ('danbooru', ['login', 'key']), ('nhentai', ['key']), ('ehentai', ['key'])]
     if name == 'KeyringStore':
         ks = credential_store.KeyringStore()
         if not ks.is_available():
-            return jsonify({'error': 'KeyringStore not available', 'current': web_app._credential_store.name() if web_app._credential_store else 'plain'}), 400
+            return JSONResponse(status_code=400, content={'error': 'KeyringStore not available', 'current': web_app._credential_store.name() if web_app._credential_store else 'plain'})
         s = load_settings()
         for site, keys in _PER_SITE:
             site_cred = s.get('credentials', {}).get(site, {})
@@ -238,7 +220,7 @@ def api_set_credential_backend():
         web_app._credential_store = ks
         s['credential_backend'] = 'KeyringStore'
         save_settings(s)
-        return jsonify({'ok': True, 'current': 'KeyringStore'})
+        return {'ok': True, 'current': 'KeyringStore'}
     elif name == 'plain':
         s = load_settings()
         if web_app._credential_store:
@@ -251,46 +233,42 @@ def api_set_credential_backend():
         web_app._credential_store = None
         s['credential_backend'] = 'plain'
         save_settings(s)
-        return jsonify({'ok': True, 'current': 'plain'})
-    return jsonify({'error': 'unknown backend'}), 400
+        return {'ok': True, 'current': 'plain'}
+    return JSONResponse(status_code=400, content={'error': 'unknown backend'})
 
 
 # ── API: Theme / Effects ─────────────────────
 
 
-@misc_bp.route('/api/theme', methods=['POST'])
-@api_error_handler
-def api_theme():
-    """Переключение темы. POST: {'theme': 'light'|'dark'}"""
-    data = request.get_json()
+@misc_router.post('/api/theme')
+async def api_theme(request: Request):
+    """Переключение темы."""
+    data = await request.json()
     if data and 'theme' in data:
         s = load_settings()
         s['theme'] = data['theme']
         save_settings(s)
         web_app.settings = s
-    return jsonify({'ok': True})
+    return {'ok': True}
 
 
-@misc_bp.route('/api/effects', methods=['POST'])
-@api_error_handler
-def api_effects():
-    """Вкл/выкл визуальных эффектов. POST: {'effects': true|false}"""
-    data = request.get_json()
+@misc_router.post('/api/effects')
+async def api_effects(request: Request):
+    """Вкл/выкл визуальных эффектов."""
+    data = await request.json()
     if data and 'effects' in data:
         s = load_settings()
         s['effects'] = bool(data['effects'])
         save_settings(s)
         web_app.settings = s
-    return jsonify({'ok': True})
+    return {'ok': True}
 
 
 # ── Files Without Real Tags ──
 
 
-@misc_bp.route('/api/content-mgmt/files-without-tags')
-@auth_required
-@api_error_handler
-def api_files_without_tags():
+@misc_router.get('/api/content-mgmt/files-without-tags')
+async def api_files_without_tags(request: Request, user: dict = Depends(require_auth)):
     try:
         db = get_db()
         rows = db.execute("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC").fetchall()
@@ -299,10 +277,10 @@ def api_files_without_tags():
             if not _has_non_meta_tags(tags):
                 result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
         db.close()
-        return jsonify({'ok': True, 'files': result})
+        return {'ok': True, 'files': result}
     except Exception as e:
         log_error('files-without-tags error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
 # ── Find Originals (sample_XXX → MD5 → booru API) ──
@@ -387,10 +365,8 @@ def _find_sample_originals_task(task_id):
             web_app._find_originals_progress[task_id]['error'] = str(e)
 
 
-@misc_bp.route('/api/find-originals', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_find_originals():
+@misc_router.post('/api/find-originals')
+async def api_find_originals(request: Request, user: dict = Depends(require_admin)):
     try:
         with web_app._find_originals_lock:
             web_app._find_originals_task_counter += 1
@@ -398,59 +374,53 @@ def api_find_originals():
         log_info('find-originals: starting background task %s', task_id)
         t = threading.Thread(target=_find_sample_originals_task, args=(task_id,), daemon=True)
         t.start()
-        return jsonify({'ok': True, 'task_id': task_id})
+        return {'ok': True, 'task_id': task_id}
     except Exception as e:
         log_error('find-originals error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@misc_bp.route('/api/find-originals-progress/<task_id>')
-@admin_required
-@api_error_handler
-def api_find_originals_progress(task_id):
+@misc_router.get('/api/find-originals-progress/{task_id}')
+async def api_find_originals_progress(task_id: str, request: Request, user: dict = Depends(require_admin)):
     with web_app._find_originals_lock:
         p = web_app._find_originals_progress.get(task_id)
         if p is None:
-            return jsonify({'error': 'task not found'}), 404
-        return jsonify({k: p[k] for k in p})
+            return JSONResponse(status_code=404, content={'error': 'task not found'})
+        return {k: p[k] for k in p}
 
 
-@misc_bp.route('/api/find-originals-cancel/<task_id>', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_find_originals_cancel(task_id):
+@misc_router.post('/api/find-originals-cancel/{task_id}')
+async def api_find_originals_cancel(task_id: str, request: Request, user: dict = Depends(require_admin)):
     with web_app._find_originals_lock:
         p = web_app._find_originals_progress.get(task_id)
         if p is None:
-            return jsonify({'error': 'task not found'}), 404
+            return JSONResponse(status_code=404, content={'error': 'task not found'})
         p['status'] = 'cancelled'
     log_info('find-originals: cancelled task %s', task_id)
-    return jsonify({'ok': True})
+    return {'ok': True}
 
 
 # ── Download Original ────────────────────────
 
 
-@misc_bp.route('/api/download-original', methods=['POST'])
-@admin_required
-@api_error_handler
-def api_download_original():
-    data = request.get_json(force=True, silent=True)
+@misc_router.post('/api/download-original')
+async def api_download_original(request: Request, user: dict = Depends(require_admin)):
+    data = await request.json()
     if data is None:
-        return jsonify({'error': 'invalid json'}), 400
+        return JSONResponse(status_code=400, content={'error': 'invalid json'})
     md5 = data.get('md5', '')
     file_url = data.get('file_url', '')
     source = data.get('source', '')
     tags = data.get('tags', [])
     if not md5 or not file_url:
-        return jsonify({'error': 'md5 and file_url required'}), 400
+        return JSONResponse(status_code=400, content={'error': 'md5 and file_url required'})
     try:
         media_dir = web_app.settings.get('media_dir', '')
         if not media_dir:
-            return jsonify({'error': 'media_dir not set'}), 400
-        r = requests.get(file_url, headers={'User-Agent': UA}, timeout=60)
+            return JSONResponse(status_code=400, content={'error': 'media_dir not set'})
+        r = httpx.get(file_url, headers={'User-Agent': UA}, timeout=60)
         if r.status_code != 200:
-            return jsonify({'error': f'HTTP {r.status_code}'}), 400
+            return JSONResponse(status_code=400, content={'error': f'HTTP {r.status_code}'})
         ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'
         filename = f'{md5}{ext}'
 
@@ -489,7 +459,7 @@ def api_download_original():
         db.commit()
         db.close()
         log_info_green('download-original: saved %s with %d tags from %s', filename, len(tags) if isinstance(tags, list) else 1, source)
-        return jsonify({'ok': True, 'path': rel_path, 'tags': tags_str})
+        return {'ok': True, 'path': rel_path, 'tags': tags_str}
     except Exception as e:
         log_error('download-original error: %s', e)
-        return jsonify({'error': str(e)}), 500
+        return JSONResponse(status_code=500, content={'error': str(e)})

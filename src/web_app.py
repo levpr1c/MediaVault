@@ -8,7 +8,7 @@ import hashlib, io, json, logging, logging.handlers, math, os, re, secrets, shut
 from functools import wraps
 from types import SimpleNamespace
 
-import requests
+import httpx
 from flask import Flask, jsonify, render_template, request, send_file, abort, Response, stream_with_context, redirect, session
 from PIL import Image
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -157,7 +157,7 @@ def _check_internet():
     """Quick internet connectivity check — tries Rule34 and Danbooru APIs with short timeout."""
     for url in ('https://rule34.xxx/', 'https://danbooru.donmai.us/'):
         try:
-            r = requests.get(url, timeout=3)
+            r = httpx.get(url, timeout=3)
             if r.status_code < 500:
                 return True
         except Exception:
@@ -1824,10 +1824,10 @@ _lock = threading.Lock()
 def fetch_rule34(md5, uid='', key=''):
     url = 'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=1&tags=md5:' + md5
     if uid and key:
-        url += '&user_id=' + requests.utils.quote(uid) + '&api_key=' + requests.utils.quote(key)
+        url += '&user_id=' + urllib.parse.quote(uid) + '&api_key=' + urllib.parse.quote(key)
     for attempt in range(3):
         try:
-            r = requests.get(url, headers={'User-Agent': UA}, timeout=15)
+            r = httpx.get(url, headers={'User-Agent': UA}, timeout=15)
             if r.status_code == 200 and r.text.strip().startswith('['):
                 posts = r.json()
                 if posts:
@@ -1854,7 +1854,7 @@ def fetch_danbooru(md5, login='', api_key=''):
         auth = {'auth': (login, api_key)}
     for attempt in range(3):
         try:
-            r = requests.get(url, headers={'User-Agent': UA}, timeout=15, **auth)
+            r = httpx.get(url, headers={'User-Agent': UA}, timeout=15, **auth)
             if r.status_code == 200 and isinstance(r.json(), list) and len(r.json()) > 0:
                 p = r.json()[0]
                 tags = p.get('tag_string', '').split()
@@ -2502,7 +2502,7 @@ def api_content_search_download():
     was_downloaded = False
     if not os.path.exists(target_path):
         try:
-            r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+            r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
             r.raise_for_status()
             with open(target_path, 'wb') as f:
                 for chunk in r.iter_content(chunk_size=8192):
@@ -2660,7 +2660,7 @@ def api_content_search_download_manga():
     api_tags = []
     api_tag_types = {}
     try:
-        r = requests.get(f'https://nhentai.net/api/v2/galleries/{gid}',
+        r = httpx.get(f'https://nhentai.net/api/v2/galleries/{gid}',
                         headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
         if r.status_code == 200:
             d = r.json()
@@ -2696,7 +2696,7 @@ def api_content_search_download_manga():
 
     # ── Download pages concurrently ──
     def _dl_page(url, path):
-        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
         r.raise_for_status()
         with open(path, 'wb') as f:
             f.write(r.content)
@@ -2856,7 +2856,7 @@ def _bg_download_file(url, source, tags_str, tags_by_category):
 
     was_downloaded = False
     if not os.path.exists(target_path):
-        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
         r.raise_for_status()
         with open(target_path, 'wb') as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -2954,7 +2954,7 @@ def _bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=Fals
     api_tags = []
     api_tag_types = {}
     try:
-        r = requests.get(f'https://nhentai.net/api/v2/galleries/{gid}',
+        r = httpx.get(f'https://nhentai.net/api/v2/galleries/{gid}',
                         headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
         if r.status_code == 200:
             d = r.json()
@@ -2985,7 +2985,7 @@ def _bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=Fals
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
 
     def _dl(url, path):
-        r = requests.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
         r.raise_for_status()
         with open(path, 'wb') as f:
             f.write(r.content)
@@ -6210,7 +6210,7 @@ def _comics_enrich_metadata_bg(media_dir):
             plugin_extra_fields = {}  # author/series/translator/source_url
             if source == 'nhentai' and source_id:
                 try:
-                    r = requests.get(
+                    r = httpx.get(
                         f'https://nhentai.net/api/v2/galleries/{source_id}',
                         headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'},
                         timeout=15
@@ -7417,7 +7417,7 @@ def api_download_original():
         media_dir = settings.get('media_dir', '')
         if not media_dir:
             return jsonify({'error': 'media_dir not set'}), 400
-        r = requests.get(file_url, headers={'User-Agent': UA}, timeout=60)
+        r = httpx.get(file_url, headers={'User-Agent': UA}, timeout=60)
         if r.status_code != 200:
             return jsonify({'error': f'HTTP {r.status_code}'}), 400
         ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'

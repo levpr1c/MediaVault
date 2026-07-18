@@ -3,18 +3,28 @@
 Экспорт: get_db, close_db, _ensure_db_schema,
          _has_non_meta_tags, _ensure_categories, _ensure_r34_categories,
          _ensure_common_meta, _categorize_r34_tag,
-         _COMMON_META_TAGS, _R34_CAT_PREFIXES, _NHENTAI_TYPE_MAP
+         _COMMON_META_TAGS, _R34_CAT_PREFIXES, _NHENTAI_TYPE_MAP,
+         async_engine, async_session_factory, get_async_session
 """
+
+from __future__ import annotations
 
 import os
 import sqlite3
 import time
+from collections.abc import AsyncGenerator
+
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from .config import _DB_PATH, _DB_DIR, _ensure_db_dir
 from .helpers import log_debug_green, log_debug_red
 
 
-# ── Соединение с БД ──
+# ── Соединение с БД (sync) ──
 
 def get_db():
     """Открывает соединение с БД (создаёт папку при необходимости)."""
@@ -31,6 +41,38 @@ def close_db(conn):
         conn.close()
     except Exception:
         pass
+
+
+# ── Async SQLAlchemy engine ──
+
+def _build_async_db_url() -> str:
+    """Формирует async URL подключения к SQLite БД."""
+    db_path = os.path.abspath(_DB_PATH)
+    return f'sqlite+aiosqlite:///{db_path}'
+
+
+async_engine = create_async_engine(
+    _build_async_db_url(),
+    echo=False,
+    connect_args={'timeout': 15},
+)
+
+async_session_factory = async_sessionmaker(
+    bind=async_engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
+
+
+async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
+    """Async context manager для получения сессии SQLAlchemy.
+
+    Usage:
+        async with get_async_session() as session:
+            result = await session.execute(select(File))
+    """
+    async with async_session_factory() as session:
+        yield session
 
 
 # ── Проверка мета-тегов ──

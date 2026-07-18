@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "build": "vue-tsc --noEmit && vite build && vite build --config vite.lightbox.config.ts",
+    "build:lightbox": "vite build --config vite.lightbox.config.ts",
     "type-check": "vue-tsc --noEmit"
   },
   "dependencies": {

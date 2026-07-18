@@ -69,8 +69,8 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
 
     plugin_site_map = {}
-    pm = request.app.state.extensions.get('plugin_manager')
-    loaded_plugins = request.app.state.extensions.get('plugins_loaded', {})
+    pm = request.app.extensions.get('plugin_manager')
+    loaded_plugins = request.app.extensions.get('plugins_loaded', {})
     if pm:
         _loaded = pm.list_loaded()
         for info in _loaded:
@@ -292,8 +292,8 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
 async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_admin)):
     """Return search sources from loaded plugins that have search() capability."""
     sources = []
-    pm = request.app.state.extensions.get('plugin_manager')
-    loaded_plugins = request.app.state.extensions.get('plugins_loaded', {})
+    pm = request.app.extensions.get('plugin_manager')
+    loaded_plugins = request.app.extensions.get('plugins_loaded', {})
     if pm:
         for info in pm.list_loaded():
             if 'search' not in info.get('methods', []):

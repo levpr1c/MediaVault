@@ -46,5 +46,6 @@ if __name__ == '__main__':
         interface=Interfaces.ASGI,
         factory=True,
         log_level='debug' if args.debug else 'info',
+        log_access=args.debug,
     )
     server.serve()

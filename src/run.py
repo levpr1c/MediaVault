@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MediaVault — точка входа через FastAPI create_app() factory + uvicorn.
+"""MediaVault — точка входа через FastAPI create_app() factory + Granian.
 
 Usage:
     python run.py                  # host=0.0.0.0 port=5050
@@ -18,15 +18,21 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='MediaVault')
     parser.add_argument('--port', type=int, default=5050)
     parser.add_argument('--bind', default='0.0.0.0')
-    parser.add_argument('--debug', action='store_true')
+    parser.add_argument('--debug', action='store_true', help='Включает reload + info-level логи')
     args = parser.parse_args()
 
-    import uvicorn
-    uvicorn.run(
+    # Включаем info-логи для mediavault логгера при debug
+    if args.debug:
+        from app.helpers import _set_log_level
+        _set_log_level('info')
+
+    import granian
+    server = granian.Granian(
         'app:create_app',
+        factory=True,
         host=args.bind,
         port=args.port,
-        factory=True,
         log_level='info' if not args.debug else 'debug',
         reload=args.debug,
     )
+    server.serve()

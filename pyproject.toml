@@ -17,7 +17,10 @@ dependencies = [
     "lxml>=5.1.0",
     # --- New stack (v2 prep) ---
     "fastapi",
-    "uvicorn[standard]",
+    "jinja2",
+    "itsdangerous",
+    "python-multipart",
+    "granian",
     "sqlalchemy[asyncio]",
     "aiosqlite",
     "alembic",

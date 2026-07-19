@@ -85,6 +85,7 @@ const autocompleteItems = ref<{ tag: string; color: string }[]>([])
 const showAutocomplete = ref(false)
 const tagInputValue = ref('')
 const uniqueId = ref(Date.now())
+const isOpenReady = ref(false)
 
 /* ───────── FLIP zoom state ───────── */
 const flipActive = ref(false)
@@ -367,7 +368,6 @@ function resetSize() {
   fullscreen.value = false
   const box = contentRef.value
   if (box) {
-    box.classList.remove('fullscreen')
     box.style.width = ''
     box.style.height = ''
   }
@@ -375,9 +375,6 @@ function resetSize() {
 
 function toggleFullscreen() {
   fullscreen.value = !fullscreen.value
-  const box = contentRef.value
-  if (!box) return
-  box.classList.toggle('fullscreen', fullscreen.value)
   if (!fullscreen.value) sizeAuto()
 }
 
@@ -457,7 +454,7 @@ function addTag(tagStr?: string) {
         file.tags = joined
         if (props.galleryRefreshFn) props.galleryRefreshFn(file.path, joined)
       }
-    }).catch(() => {})
+    }).catch((e: unknown) => { console.error('Failed to save tag:', e) })
   }
 }
 
@@ -494,7 +491,7 @@ function deleteSelectedTags() {
         deleteSelected.value = []
         if (props.galleryRefreshFn) props.galleryRefreshFn(file.path, joined)
       }
-    }).catch(() => {})
+    }).catch((e: unknown) => { console.error('Failed to delete tags:', e) })
   }
 }
 
@@ -600,6 +597,11 @@ function doOpen(index: number) {
   deleteMode.value = false
   deleteSelected.value = []
   toolbarHidden.value = false
+  // Trigger open animation only on first open, not during navigation
+  if (!isOpenReady.value) {
+    isOpenReady.value = false
+    nextTick(() => { isOpenReady.value = true })
+  }
   cancelHideTimer()
   try { history.pushState({ lightbox: true }, '') } catch (_e) { /* noop */ }
   // Add initial-open class to suppress transition on first render
@@ -628,6 +630,7 @@ function doClose() {
     if (video) { video.pause(); video.src = '' }
   }
   cancelHideTimer()
+  isOpenReady.value = false
   deleteMode.value = false
   deleteSelected.value = []
   autocompleteItems.value = []
@@ -906,7 +909,8 @@ onUnmounted(() => {
       v-if="isOpen && currentFile"
       :id="p + 'Overlay'"
       ref="overlayRef"
-      class="shared-lightbox open"
+      class="shared-lightbox"
+      :class="{ open: isOpenReady }"
       role="dialog"
       aria-modal="true"
       :aria-label="ariaLabel"
@@ -965,6 +969,16 @@ onUnmounted(() => {
             @pause="onVideoPause"
             ref="videoElement"
           ></video>
+          <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
+            <img
+              v-for="(item, i) in multiItems"
+              :key="i"
+              :src="_mediaUrlFn(item.path)"
+              class="zoom-fit"
+              :alt="esc(_nameFn(item))"
+              @load="onMediaLoad"
+            />
+          </div>
           <!-- Video toolbar fallback (no tag panel) -->
           <div v-if="isVideo && !tagPanel" class="lb-video-toolbar-panel lb-video-toolbar-fallback">
             <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
@@ -979,16 +993,6 @@ onUnmounted(() => {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
               <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
             </div>
-          </div>
-          <div v-else class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
-            <img
-              v-for="(item, i) in multiItems"
-              :key="i"
-              :src="_mediaUrlFn(item.path)"
-              class="zoom-fit"
-              :alt="esc(_nameFn(item))"
-              @load="onMediaLoad"
-            />
           </div>
         </div>
 

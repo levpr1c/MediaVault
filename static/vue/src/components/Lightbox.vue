@@ -357,18 +357,9 @@ function sizeLb(iw: number, ih: number) {
   }
   const oldW = box.offsetWidth, oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
-  if (same) {
-    box.classList.remove('lb-pulse')
-    void box.offsetWidth
-    box.classList.add('lb-pulse')
-    setTimeout(() => box.classList.remove('lb-pulse'), 300)
-  } else {
-    box.classList.remove('lb-resize')
-    void box.offsetWidth
-    box.classList.add('lb-resize')
+  if (!same) {
     box.style.width = boxW + 'px'
     box.style.height = boxH + 'px'
-    setTimeout(() => box.classList.remove('lb-resize'), 250)
   }
 }
 
@@ -401,8 +392,6 @@ function navigatePrev() {
   if (props.currentIndex > 0) {
     const newIndex = props.currentIndex - 1
     emit('update:currentIndex', newIndex)
-    resetZoom()
-    resetSize()
     if (props.onNavigate) props.onNavigate(-1, props.data[newIndex])
   }
 }
@@ -411,8 +400,6 @@ function navigateNext() {
   if (props.currentIndex < props.data.length - 1) {
     const newIndex = props.currentIndex + 1
     emit('update:currentIndex', newIndex)
-    resetZoom()
-    resetSize()
     if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
   }
 }
@@ -581,8 +568,19 @@ function openSource() {
   }
 }
 
+/* ───────── Image preloading ───────── */
+function preloadImages() {
+  const data = props.data
+  if (!data || !data.length) return
+  const prev = data[props.currentIndex - 1]
+  if (prev) { const img = new Image(); img.src = _mediaUrlFn(prev.path) }
+  const next = data[props.currentIndex + 1]
+  if (next) { const img = new Image(); img.src = _mediaUrlFn(next.path) }
+}
+
 /* ───────── Overlay click ───────── */
 function onOverlayClick(e: MouseEvent) {
+  if (isZoomed.value) return
   const target = e.target as HTMLElement
   if (target === overlayRef.value || target.closest('.sl-overlay-bg')) {
     if (Date.now() - lastDragTime > 200) doClose()
@@ -591,7 +589,7 @@ function onOverlayClick(e: MouseEvent) {
 
 /* ───────── Open / Close ───────── */
 function doOpen(index: number) {
-  exitZoom()
+  if (isZoomed.value) exitZoom()
   resetZoom()
   resetSize()
   deleteMode.value = false
@@ -601,6 +599,7 @@ function doOpen(index: number) {
   try { history.pushState({ lightbox: true }, '') } catch (_e) { /* noop */ }
   nextTick(() => {
     resetHideTimer()
+    preloadImages()
   })
 }
 
@@ -725,8 +724,8 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
   if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
   if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
-  if (e.key === 'Home') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', 0); resetZoom(); resetSize() } }
-  if (e.key === 'End') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', props.data.length - 1); resetZoom(); resetSize() } }
+  if (e.key === 'Home') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', 0) } }
+  if (e.key === 'End') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', props.data.length - 1) } }
 }
 
 /* ───────── Wheel zoom ───────── */
@@ -929,7 +928,7 @@ onUnmounted(() => {
             v-if="isVideo"
             :src="mediaUrl"
             controls autoplay
-            style="max-width:100%;max-height:100%;display:block"
+            style="max-width:100%;max-height:100%;display:block;object-fit:contain"
             @error="onVideoError"
             @timeupdate="onVideoTimeUpdate"
             @play="onVideoPlay"

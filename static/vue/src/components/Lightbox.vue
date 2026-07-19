@@ -346,15 +346,8 @@ function sizeLb(iw: number, ih: number) {
   if (!box) return
   const LB_PW = panelWidth.value
   let boxW: number, boxH: number
-  if (ih > iw * 1.2) {
-    boxH = maxH
-    boxW = ih > iw * 2
-      ? Math.min(boxH * 4 / 3 + LB_PW, maxW)
-      : Math.min(boxH * (iw / ih) + LB_PW, maxW)
-  } else {
-    boxH = maxH
-    boxW = Math.min(boxH * (iw / ih) + LB_PW, maxW)
-  }
+  boxH = maxH
+  boxW = Math.min(boxH * (iw / ih) + LB_PW, maxW)
   const oldW = box.offsetWidth, oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
   if (!same) {
@@ -591,7 +584,7 @@ function onOverlayClick(e: MouseEvent) {
 function doOpen(index: number) {
   if (isZoomed.value) exitZoom()
   resetZoom()
-  resetSize()
+  fullscreen.value = false
   deleteMode.value = false
   deleteSelected.value = []
   toolbarHidden.value = false
@@ -716,6 +709,7 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Escape') {
     if (isZoomed.value) { exitZoom(); return }
+    if (fullscreen.value) { toggleFullscreen(); return }
     doClose(); return
   }
   if (e.key === 'ArrowLeft') { e.preventDefault(); navigatePrev() }
@@ -1127,7 +1121,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;max-height:90vh;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5);transition:width .25s ease,height .25s ease}
+.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;max-height:90vh;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
 .shared-lightbox .lightbox-media{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block}
@@ -1173,7 +1167,7 @@ onUnmounted(() => {
 .shared-lightbox .lb-download-btn{background:var(--surface2,#333);border:1px solid var(--border,#444);border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--text,#eee);font-size:16px;line-height:1;transition:all .15s}
 .shared-lightbox .lb-download-btn:hover{background:var(--accent,#4a9eff);color:#fff;border-color:var(--accent,#4a9eff)}
 .shared-lightbox .lightbox-content.lb-pulse{animation:lbPulse .25s ease}
-.shared-lightbox .lightbox-content.lb-resize{transition:width .2s ease,height .2s ease}
+
 .shared-lightbox.lb-zoom-from-thumb .lightbox-content{animation:lbZoomFromThumb .25s cubic-bezier(0.22,1,0.36,1) forwards}
 .shared-lightbox:not(.lb-zoom-from-thumb).open .lightbox-content{animation:lbPopIn .18s ease-out forwards}
 @keyframes lbZoomFromThumb{from{transform:scale(0.25);opacity:0}to{transform:scale(1);opacity:1}}

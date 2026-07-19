@@ -121,20 +121,6 @@ var MediaVault = (function() {
       });
     });
 
-    // Keyboard shortcuts
-    document.addEventListener('keydown', function(e) {
-      var lb = document.querySelector('.shared-lightbox.open');
-      if (!lb) return;
-      var isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
-      if (e.key === 'Enter' && e.target.id === 'lbTagInput') {
-        e.preventDefault();
-        MediaVaultLightbox.addTagFromInput();
-        return;
-      }
-      if (isInput) return;
-      if (e.key === 'Escape') { MediaVaultLightbox.close(); return; }
-    });
-
     // Bulk tag
     document.getElementById('bulkTagBtn').addEventListener('click', MediaVaultGallery.toggleSelectMode);
     document.getElementById('bulkAddBtn').addEventListener('click', MediaVaultGallery.addTagToSelected);

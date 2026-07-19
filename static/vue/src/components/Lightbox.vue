@@ -156,7 +156,7 @@ const zoomPercent = computed(() => {
 const isAdmin = computed(() => (window as any).CONFIG?.isAdmin === true)
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
 const panelWidth = computed(() => {
-  const el = lbContainerRef.value?.querySelector('.lightbox-panel')
+  const el = contentRef.value?.querySelector('.lightbox-panel')
   return el ? (el as HTMLElement).offsetWidth || 300 : 0
 })
 const hasVideoExt = (path: string) => {

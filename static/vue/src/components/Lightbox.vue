@@ -87,6 +87,8 @@ const tagInputValue = ref('')
 const uniqueId = ref(Date.now())
 const isOpenReady = ref(false)
 const navFading = ref(false)
+const pulseActive = ref(false)
+const slideDirection = ref(0) // 0=none, 1=next, -1=prev
 
 /* ───────── FLIP zoom state ───────── */
 const flipActive = ref(false)
@@ -329,6 +331,7 @@ function toggleZoom() {
 function zoomIn() {
   if (isZoomed.value) {
     overlayScale.value = Math.min(10, overlayScale.value * 1.4)
+    triggerPulse()
   } else {
     toggleZoom()
   }
@@ -339,6 +342,11 @@ function zoomOut() {
     overlayScale.value = Math.max(0.3, overlayScale.value / 1.4)
     if (overlayScale.value <= 0.3) exitZoom()
   }
+}
+
+function triggerPulse() {
+  pulseActive.value = true
+  setTimeout(() => { pulseActive.value = false }, 250)
 }
 
 /* ───────── Sizing ───────── */
@@ -358,16 +366,20 @@ function sizeLb(iw: number, ih: number) {
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
-  // Pass 1: fit by height (use existing container height if set)
-  const currentH = parseFloat(box.style.height) || maxH
-  let boxH = currentH
-  let boxW = boxH * aspect
-  // Pass 2: if wider than max, constrain by width
-  if (boxW > maxW) {
-    boxW = maxW
-    boxH = boxW / aspect
+  // Photo height gets full maxH — not shared with tag panel
+  let photoH = maxH
+  let photoW = photoH * aspect
+  if (photoW > maxW) {
+    photoW = maxW
+    photoH = photoW / aspect
   }
-  boxW += panelWidth.value
+  // Container: photo area gets +14% width padding, panel is additional
+  let boxW = photoW * 1.28 + panelWidth.value
+  let boxH = photoH
+  if (!isDesktop.value && props.tagPanel) {
+    const panel = box.querySelector('.lightbox-panel') as HTMLElement | null
+    if (panel) boxH = photoH + panel.offsetHeight
+  }
   const oldW = box.offsetWidth, oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
   if (!same) {
@@ -399,6 +411,7 @@ function sizeAuto() {
 /* ───────── Navigation ───────── */
 function navigatePrev() {
   if (props.currentIndex > 0) {
+    slideDirection.value = -1
     navFading.value = true
     const newIndex = props.currentIndex - 1
     emit('update:currentIndex', newIndex)
@@ -408,11 +421,29 @@ function navigatePrev() {
 
 function navigateNext() {
   if (props.currentIndex < props.data.length - 1) {
+    slideDirection.value = 1
     navFading.value = true
     const newIndex = props.currentIndex + 1
     emit('update:currentIndex', newIndex)
     if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
   }
+}
+
+function applySlideIn() {
+  if (slideDirection.value === 0 || !mediaRef.value) return
+  const media = mediaRef.value
+  const fromX = slideDirection.value === 1 ? 30 : -30
+  slideDirection.value = 0
+  // FLIP: jump to slide-in start position without transition, then animate to final
+  nextTick(() => {
+    media.style.transition = 'none'
+    media.style.opacity = '0'
+    media.style.transform = `translateX(${fromX}px)`
+    void media.offsetHeight // force reflow
+    media.style.transition = ''
+    media.style.opacity = ''
+    media.style.transform = ''
+  })
 }
 
 /* ───────── Tag operations ───────── */
@@ -671,6 +702,7 @@ function onMediaLoad(e: Event) {
   const img = e.target as HTMLImageElement
   if (img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
   navFading.value = false
+  applySlideIn()
   nextTick(() => overlayRef.value?.classList.remove('initial-open'))
   resetHideTimer()
 }
@@ -693,6 +725,7 @@ function onVideoError() {
 function onVideoLoaded(e: Event) {
   const video = e.target as HTMLVideoElement
   navFading.value = false
+  applySlideIn()
   // Size lightbox to video dimensions
   if (video.videoWidth && video.videoHeight) sizeLb(video.videoWidth, video.videoHeight)
   nextTick(() => overlayRef.value?.classList.remove('initial-open'))
@@ -966,13 +999,13 @@ onUnmounted(() => {
       </button>
 
       <!-- Content area -->
-      <div ref="contentRef" class="lightbox-content" :class="{ fullscreen }">
+      <div ref="contentRef" class="lightbox-content" :class="{ fullscreen, 'lb-pulse': pulseActive }">
         <!-- Media area -->
         <div
           ref="mediaRef"
           :id="p + 'Media'"
           class="lightbox-media"
-          :class="{ 'nav-fading': navFading }"
+          :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1 }"
           @wheel.passive="onWheel"
           @click="onMediaClick"
           @mousedown="onMediaMouseDown"
@@ -1220,7 +1253,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;max-height:90vh;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
@@ -1287,7 +1320,8 @@ onUnmounted(() => {
 .zoom-overlay.grabbing .zoom-overlay-img{cursor:grabbing;transition:none}
 
 @media(max-width:768px){
-.shared-lightbox .lightbox-content{max-width:100vw;max-height:100vh;border-radius:0;border:none;flex-direction:column}
+.shared-lightbox{align-items:flex-start;overflow-y:auto}
+.shared-lightbox .lightbox-content{max-width:100vw;border-radius:0;border:none;flex-direction:column}
 .shared-lightbox .lightbox-panel{width:100%;max-height:35vh;padding:12px;border-top:1px solid var(--border,#444)}
 .shared-lightbox .lightbox-content.fullscreen .lightbox-panel{flex:0;height:0;min-height:0;overflow:hidden;opacity:0;padding:0;border:none}
 .shared-lightbox .lightbox-toolbar{bottom:auto;top:12px;font-size:12px;padding:4px 8px}
@@ -1302,8 +1336,10 @@ onUnmounted(() => {
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
-.shared-lightbox .lightbox-media{transition:opacity .18s ease}
+.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}
+.shared-lightbox .lightbox-media.nav-fading.slide-next{transform:translateX(-30px)}
+.shared-lightbox .lightbox-media.nav-fading.slide-prev{transform:translateX(30px)}
 .zoom-overlay-canvas{position:fixed;z-index:9999;top:50%;left:50%;display:flex;gap:4px;align-items:center;justify-content:center;transform-origin:center center;transition:transform .3s cubic-bezier(0.16,1,0.3,1),opacity .3s}
 .zoom-overlay-canvas.multi-page{flex-direction:row}
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}

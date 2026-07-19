@@ -341,8 +341,6 @@ function zoomOut() {
 }
 
 /* ───────── Sizing ───────── */
-const PANEL_W = 300 // panel width in CSS
-
 function initSizeBox() {
   const box = contentRef.value
   if (!box) return
@@ -355,7 +353,7 @@ function initSizeBox() {
 function sizeLb(iw: number, ih: number) {
   if (fullscreen.value || !iw || !ih) return
   const maxH = window.innerHeight * 0.9
-  const maxW = window.innerWidth * 0.95 - PANEL_W
+  const maxW = window.innerWidth * 0.95 - panelWidth.value
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
@@ -368,7 +366,7 @@ function sizeLb(iw: number, ih: number) {
     boxW = maxW
     boxH = boxW / aspect
   }
-  boxW += PANEL_W
+  boxW += panelWidth.value
   const oldW = box.offsetWidth, oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
   if (!same) {
@@ -777,6 +775,16 @@ function onKeydown(e: KeyboardEvent) {
     if (fullscreen.value) { toggleFullscreen(); return }
     doClose(); return
   }
+  // Zoom mode: WASD + arrows = pan
+  if (isZoomed.value) {
+    const PAN = 60
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); overlayX.value += PAN / overlayScale.value }
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); overlayX.value -= PAN / overlayScale.value }
+    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); overlayY.value += PAN / overlayScale.value }
+    if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); overlayY.value -= PAN / overlayScale.value }
+    return
+  }
+  // Normal mode: arrows navigate
   if (e.key === 'ArrowLeft') { e.preventDefault(); navigatePrev() }
   if (e.key === 'ArrowRight') { e.preventDefault(); navigateNext() }
   if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFullscreen() }

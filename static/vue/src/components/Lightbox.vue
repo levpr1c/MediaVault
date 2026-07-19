@@ -605,8 +605,8 @@ function doOpen(index: number) {
   const overlay = overlayRef.value
   if (overlay) overlay.classList.add('initial-open')
   // Detect thumbnail for zoom-from-thumb animation
-  if (overlay && props.currentFile?.path) {
-    const thumbEl = document.querySelector(`.gallery-item[data-path="${props.currentFile.path}"]`)
+  if (overlay && currentFile.value?.path) {
+    const thumbEl = document.querySelector(`.gallery-item[data-path="${currentFile.value.path}"]`)
     if (thumbEl) {
       overlay.classList.add('lb-zoom-from-thumb')
     } else {

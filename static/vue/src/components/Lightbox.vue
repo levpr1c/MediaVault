@@ -929,6 +929,18 @@ onUnmounted(() => {
             @pause="onVideoPause"
             ref="videoElement"
           ></video>
+          <!-- Video toolbar overlay -->
+          <div v-if="isVideo" class="lb-video-toolbar-panel">
+            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
+              <svg v-if="!videoPlaying" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
+              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <span class="lb-video-time">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+            <div class="lb-video-volume-wrap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
+            </div>
+          </div>
           <div v-else class="zoom-canvas" :class="{ 'multi-page': isMultiPage && typeof window !== 'undefined' && window.innerWidth > 768 }">
             <img
               v-for="(item, i) in multiItems"
@@ -958,19 +970,6 @@ onUnmounted(() => {
             <button :id="p + 'DownloadBtn'" class="lb-download-btn" title="Download" @click="onDownload(currentFile)">
               {{ downloadLabelFn ? downloadLabelFn(currentFile) : '\u2B07' }}
             </button>
-          </div>
-
-          <!-- Video toolbar in panel -->
-          <div v-if="isVideo && tagPanel" class="lb-video-toolbar-panel">
-            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-              <svg v-if="!videoPlaying" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
-              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-            </button>
-            <span class="lb-video-time">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
-            <div class="lb-video-volume-wrap">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
-            </div>
           </div>
 
           <div class="meta">{{ currentFile.width && currentFile.width > 0 ? currentFile.width + '\u00D7' + currentFile.height : '' }}</div>
@@ -1124,7 +1123,17 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;max-height:90vh;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
 .shared-lightbox .lightbox-media{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
-.shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block}
+.shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
+.shared-lightbox .lightbox-media video::-webkit-media-controls-panel{background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;align-items:center}
+.shared-lightbox .lightbox-media video::-webkit-media-controls-toolbar{background:rgba(0,0,0,.7)}
+.shared-lightbox .lightbox-media video::-webkit-media-controls-play-button,.shared-lightbox .lightbox-media video::-webkit-media-controls-mute-button,.shared-lightbox .lightbox-media video::-webkit-media-controls-fullscreen-button{filter:invert(1)}
+.shared-lightbox .lightbox-media video::-webkit-media-controls-current-time-display,.shared-lightbox .lightbox-media video::-webkit-media-controls-time-remaining-display{color:#e0e0e0;font-size:12px}
+.shared-lightbox .lightbox-media video::-webkit-media-controls-timeline-container{flex:1}
+.shared-lightbox .lightbox-media video::-webkit-slider-runnable-track{background:rgba(255,255,255,.3);height:4px;border-radius:2px}
+.shared-lightbox .lightbox-media video::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:#fff;margin-top:-4px}
+.shared-lightbox .lightbox-media video::-moz-range-progress{background:rgba(255,255,255,.3);border-radius:2px}
+.shared-lightbox .lightbox-media video::-moz-range-track{background:rgba(255,255,255,.15);height:4px;border-radius:2px}
+.shared-lightbox .lightbox-media video::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:none}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2)}
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:35%;z-index:5;cursor:pointer}
@@ -1204,14 +1213,22 @@ onUnmounted(() => {
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}
 .zoom-overlay-canvas .zoom-overlay-img{max-width:50vw;max-height:90vh;object-fit:contain;cursor:grab;user-select:none;-webkit-user-drag:none}
 
-/* Video toolbar in panel */
-.lb-video-toolbar-panel{display:flex;align-items:center;gap:6px;padding:6px 0;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.1)}
-.lb-video-toolbar-panel .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-.lb-video-toolbar-panel .lb-video-btn:hover{background:rgba(255,255,255,.1)}
+/* Video toolbar overlay */
+.lb-video-toolbar-panel{display:flex;align-items:center;gap:6px;padding:6px 10px;position:absolute;bottom:8px;right:8px;z-index:5;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:8px;border:1px solid rgba(255,255,255,.08)}
+.lb-video-toolbar-panel .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s,border-color .15s}
+.lb-video-toolbar-panel .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
+.lb-video-toolbar-panel .lb-video-btn:active{background:rgba(255,255,255,.18)}
+.lb-video-toolbar-panel .lb-video-btn:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7)}
 .lb-video-toolbar-panel .lb-video-time{font-size:11px;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;white-space:nowrap}
 .lb-video-toolbar-panel .lb-video-volume-wrap{display:flex;align-items:center;gap:4px;margin-left:auto}
 .lb-video-toolbar-panel .lb-video-volume-wrap svg{color:rgba(255,255,255,.5);flex-shrink:0}
-.lb-volume-slider{-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle}
-.lb-volume-slider::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer}
-.lb-volume-slider::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;border:none}
+.lb-volume-slider{-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle;transition:background .15s}
+.lb-volume-slider:hover{background:rgba(255,255,255,.3)}
+.lb-volume-slider:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7);border-radius:3px}
+.lb-volume-slider::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;transition:transform .1s}
+.lb-volume-slider::-webkit-slider-thumb:hover{transform:scale(1.2)}
+.lb-volume-slider::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;border:none;transition:transform .1s}
+.lb-volume-slider::-moz-range-thumb:hover{transform:scale(1.2)}
+.lb-volume-slider::-moz-range-track{background:rgba(255,255,255,.2);height:3px;border-radius:2px}
+.lb-volume-slider::-moz-range-progress{background:rgba(255,255,255,.4);height:3px;border-radius:2px}
 </style>

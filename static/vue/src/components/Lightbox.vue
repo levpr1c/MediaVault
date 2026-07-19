@@ -41,8 +41,8 @@ const props = defineProps<{
   onRenderMedia?: ((file: LightboxFile, mediaEl: HTMLElement, instance: unknown) => boolean | void) | null
   onOpenSource?: ((file: LightboxFile) => string | null) | null
   isOpen?: boolean
-  currentIndex?: number
-  data?: LightboxFile[]
+  currentIndex: number
+  data: LightboxFile[]
 }>()
 
 const emit = defineEmits<{
@@ -164,13 +164,14 @@ const hasVideoExt = (path: string) => {
 const mediaUrl = computed(() => currentFile.value ? _mediaUrlFn(currentFile.value.path) : '')
 const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value.path) : false)
 const isMultiPage = computed(() => false)
-const multiItems = computed(() => {
-  if (!currentFile.value) return [currentFile.value].filter(Boolean)
+const multiItems = computed<LightboxFile[]>(() => {
+  if (!currentFile.value) return []
   if (!isMultiPage.value) return [currentFile.value]
   if (typeof window !== 'undefined' && window.innerWidth <= 768) return [currentFile.value]
-  return [currentFile.value, props.data[props.currentIndex + 1]]
+  return [currentFile.value, props.data[props.currentIndex + 1]].filter(Boolean) as LightboxFile[]
 })
 const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) : 'Media viewer')
+const isDesktop = computed(() => typeof window !== 'undefined' && window.innerWidth > 768)
 
 /* ───────── Tag panel computed ───────── */
 const groupedTags = computed(() => {
@@ -979,7 +980,7 @@ onUnmounted(() => {
               <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
             </div>
           </div>
-          <div v-else class="zoom-canvas" :class="{ 'multi-page': isMultiPage && typeof window !== 'undefined' && window.innerWidth > 768 }">
+          <div v-else class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
             <img
               v-for="(item, i) in multiItems"
               :key="i"
@@ -1150,7 +1151,7 @@ onUnmounted(() => {
         @touchmove="onOverlayTouchMove"
         @touchend="onOverlayTouchEnd"
       >
-        <div v-if="!isVideo" class="zoom-overlay-canvas" :class="[{ 'multi-page': isMultiPage && typeof window !== 'undefined' && window.innerWidth > 768 }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
+        <div v-if="!isVideo" class="zoom-overlay-canvas" :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
           :style="{ transform: overlayTransform }">
           <img
             v-for="(item, i) in multiItems"

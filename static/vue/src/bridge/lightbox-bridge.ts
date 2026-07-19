@@ -21,14 +21,69 @@ window.addEventListener('popstate', () => {
   if (open) open.close()
 })
 
+interface BridgeOptions {
+  prefix?: string
+  tagPanel?: boolean
+  arrowNav?: boolean
+  readonly?: boolean
+  mediaUrlFn?: (path: string) => string
+  nameFn?: (f: any) => string
+  onSaveTags?: (path: string, tags: string) => Promise<{ ok?: boolean }>
+  onSearchByTag?: (tag: string) => void
+  onRefreshItem?: (path: string, tags: string) => void
+  onNavigate?: (dir: number, file: any) => void
+  onClose?: () => void
+  onDownload?: (file: any) => void
+  downloadLabelFn?: (file: any) => string
+  hexToRgba?: (hex: string, a: number) => string
+  getVisualOrderFn?: () => string[]
+  getFilteredDataFn?: () => any[]
+  getCatListFn?: () => any[]
+  getTagCategoryNameFn?: (tag: string) => string
+  galleryRefreshFn?: (path: string, tags: string) => void
+  gallerySetSearchFn?: (tag: string) => void
+  galleryApplyFilterFn?: () => void
+  onRenderMedia?: (file: any, el: HTMLElement, instance: any) => boolean | void
+  onOpenSource?: (file: any) => string | null
+}
+
+interface LightboxState {
+  isOpen: boolean
+  currentIndex: number
+  data: unknown[]
+  prefix: string
+  tagPanel: boolean
+  arrowNav: boolean
+  readonly: boolean
+  mediaUrlFn: ((path: string) => string) | null
+  nameFn: ((f: any) => string) | null
+  onSaveTags: ((path: string, tags: string) => Promise<{ ok?: boolean }>) | null
+  onSearchByTag: ((tag: string) => void) | null
+  onRefreshItem: ((path: string, tags: string) => void) | null
+  onNavigate: ((dir: number, file: any) => void) | null
+  onClose: (() => void) | null
+  onDownload: ((file: any) => void) | null
+  downloadLabelFn: ((file: any) => string) | null
+  hexToRgba: ((hex: string, a: number) => string) | null
+  getVisualOrderFn: (() => string[]) | null
+  getFilteredDataFn: (() => any[]) | null
+  getCatListFn: (() => any[]) | null
+  getTagCategoryNameFn: ((tag: string) => string) | null
+  galleryRefreshFn: ((path: string, tags: string) => void) | null
+  gallerySetSearchFn: ((tag: string) => void) | null
+  galleryApplyFilterFn: (() => void) | null
+  onRenderMedia: ((file: any, el: HTMLElement, instance: any) => boolean | void) | null
+  onOpenSource: ((file: any) => string | null) | null
+}
+
 /* ── Bridge class ── */
 class VueLightboxBridge {
-  _state: Record<string, unknown>
+  _state: LightboxState
   _app: ReturnType<typeof createApp> | null = null
   _container: HTMLDivElement
   _mounted = false
 
-  constructor(opts: Record<string, unknown> = {}) {
+  constructor(opts: BridgeOptions = {}) {
     this._state = reactive({
       isOpen: false,
       currentIndex: -1,
@@ -56,7 +111,7 @@ class VueLightboxBridge {
       galleryApplyFilterFn: opts.galleryApplyFilterFn || null,
       onRenderMedia: opts.onRenderMedia || null,
       onOpenSource: opts.onOpenSource || null,
-    }) as Record<string, unknown>
+    })
 
     this._container = document.createElement('div')
     this._container.setAttribute('data-v-lightbox', 'true')
@@ -78,30 +133,30 @@ class VueLightboxBridge {
           tagPanel: state.tagPanel,
           arrowNav: state.arrowNav,
           readonly: state.readonly,
-          mediaUrlFn: state.mediaUrlFn,
-          nameFn: state.nameFn,
-          onSaveTags: state.onSaveTags,
-          onSearchByTag: state.onSearchByTag,
-          onRefreshItem: state.onRefreshItem,
-          onNavigate: state.onNavigate,
-          onClose: state.onClose,
-          onDownload: state.onDownload,
-          downloadLabelFn: state.downloadLabelFn,
-          hexToRgba: state.hexToRgba,
-          getVisualOrderFn: state.getVisualOrderFn,
-          getFilteredDataFn: state.getFilteredDataFn,
-          getCatListFn: state.getCatListFn,
-          getTagCategoryNameFn: state.getTagCategoryNameFn,
-          galleryRefreshFn: state.galleryRefreshFn,
-          gallerySetSearchFn: state.gallerySetSearchFn,
-          galleryApplyFilterFn: state.galleryApplyFilterFn,
-          onRenderMedia: state.onRenderMedia,
-          onOpenSource: state.onOpenSource,
+          mediaUrlFn: state.mediaUrlFn ?? undefined,
+          nameFn: state.nameFn ?? undefined,
+          onSaveTags: state.onSaveTags ?? undefined,
+          onSearchByTag: state.onSearchByTag ?? undefined,
+          onRefreshItem: state.onRefreshItem ?? undefined,
+          onNavigate: state.onNavigate ?? undefined,
+          onClose: state.onClose ?? undefined,
+          onDownload: state.onDownload ?? undefined,
+          downloadLabelFn: state.downloadLabelFn ?? undefined,
+          hexToRgba: state.hexToRgba ?? undefined,
+          getVisualOrderFn: state.getVisualOrderFn ?? undefined,
+          getFilteredDataFn: state.getFilteredDataFn ?? undefined,
+          getCatListFn: state.getCatListFn ?? undefined,
+          getTagCategoryNameFn: state.getTagCategoryNameFn ?? undefined,
+          galleryRefreshFn: state.galleryRefreshFn ?? undefined,
+          gallerySetSearchFn: state.gallerySetSearchFn ?? undefined,
+          galleryApplyFilterFn: state.galleryApplyFilterFn ?? undefined,
+          onRenderMedia: state.onRenderMedia ?? undefined,
+          onOpenSource: state.onOpenSource ?? undefined,
           isOpen: state.isOpen,
           'onUpdate:isOpen': (v: boolean) => { self._state.isOpen = v },
           currentIndex: state.currentIndex,
           'onUpdate:currentIndex': (v: number) => { self._state.currentIndex = v },
-          data: state.data,
+          data: state.data as any,
         })
       },
     })
@@ -113,14 +168,14 @@ class VueLightboxBridge {
 
   /** Open lightbox at index with optional data array */
   open(index: number, data?: unknown[]) {
-    if (data) (this._state as { data: unknown[] }).data = data
-    ;(this._state as { currentIndex: number }).currentIndex = index
-    ;(this._state as { isOpen: boolean }).isOpen = true
+    if (data) this._state.data = data
+    this._state.currentIndex = index
+    this._state.isOpen = true
   }
 
   /** Close lightbox */
   close() {
-    ;(this._state as { isOpen: boolean }).isOpen = false
+    this._state.isOpen = false
   }
 
   /** Destroy instance and remove DOM */
@@ -137,6 +192,6 @@ class VueLightboxBridge {
 }
 
 /* ── Expose as global window.Lightbox ── */
-;(window as Record<string, unknown>)['Lightbox'] = VueLightboxBridge
+;(window as any)['Lightbox'] = VueLightboxBridge
 
 export default VueLightboxBridge

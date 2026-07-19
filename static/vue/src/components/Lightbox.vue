@@ -156,8 +156,9 @@ const zoomPercent = computed(() => {
 const isAdmin = computed(() => (window as any).CONFIG?.isAdmin === true)
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
 const panelWidth = computed(() => {
+  if (!props.tagPanel) return 0
   const el = contentRef.value?.querySelector('.lightbox-panel')
-  return el ? (el as HTMLElement).offsetWidth || 300 : 0
+  return el ? (el as HTMLElement).offsetWidth || 300 : 300
 })
 const hasVideoExt = (path: string) => {
   const ext = (path || '').split('.').pop()?.toLowerCase() || ''
@@ -775,13 +776,16 @@ function onKeydown(e: KeyboardEvent) {
     if (fullscreen.value) { toggleFullscreen(); return }
     doClose(); return
   }
-  // Zoom mode: WASD + arrows = pan
+  // Zoom mode: WASD + arrows = pan, +/- zoom, 0 reset
   if (isZoomed.value) {
-    const PAN = 60
+    const PAN = 120
     if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); overlayX.value += PAN / overlayScale.value }
     if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); overlayX.value -= PAN / overlayScale.value }
     if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); overlayY.value += PAN / overlayScale.value }
     if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); overlayY.value -= PAN / overlayScale.value }
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
+    if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
     return
   }
   // Normal mode: arrows navigate
@@ -1224,15 +1228,15 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2)}
-.lb-nav-zone{position:absolute;top:0;bottom:0;width:35%;z-index:5;cursor:pointer}
+.lb-nav-zone{position:absolute;top:0;bottom:0;width:15%;z-index:5;cursor:pointer}
 .lb-nav-zone.left{left:0}
 .lb-nav-zone.right{right:0}
 .lb-arrow{position:absolute;top:50%;z-index:10;transform:translateY(-50%);width:40px;height:40px;border:none;background:rgba(0,0,0,.4);color:#fff;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,transform .15s;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);opacity:0}
 .shared-lightbox.open .lb-arrow{opacity:1}
 .lb-arrow:hover{background:rgba(0,0,0,.7);transform:translateY(-50%) scale(1.1)}
-.lb-arrow.left{left:12px}
-.lb-arrow.right{right:12px}
-@media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:6px}.lb-arrow.right{right:6px}}
+.lb-arrow.left{left:2vw}
+.lb-arrow.right{right:2vw}
+@media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
 .shared-lightbox .lightbox-toolbar{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;z-index:15;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:4px 6px;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.3);transition:opacity .4s ease}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
@@ -1294,7 +1298,7 @@ onUnmounted(() => {
 }
 
 /* Multi-page canvas */
-.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%;padding:0 7vw;box-sizing:border-box}
+.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%;padding:0 4vw;box-sizing:border-box}
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}

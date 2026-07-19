@@ -86,6 +86,7 @@ const showAutocomplete = ref(false)
 const tagInputValue = ref('')
 const uniqueId = ref(Date.now())
 const isOpenReady = ref(false)
+const navFading = ref(false)
 
 /* ───────── FLIP zoom state ───────── */
 const flipActive = ref(false)
@@ -387,6 +388,7 @@ function sizeAuto() {
 /* ───────── Navigation ───────── */
 function navigatePrev() {
   if (props.currentIndex > 0) {
+    navFading.value = true
     const newIndex = props.currentIndex - 1
     emit('update:currentIndex', newIndex)
     if (props.onNavigate) props.onNavigate(-1, props.data[newIndex])
@@ -395,6 +397,7 @@ function navigatePrev() {
 
 function navigateNext() {
   if (props.currentIndex < props.data.length - 1) {
+    navFading.value = true
     const newIndex = props.currentIndex + 1
     emit('update:currentIndex', newIndex)
     if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
@@ -655,6 +658,7 @@ function doClose() {
 function onMediaLoad(e: Event) {
   const img = e.target as HTMLImageElement
   if (img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
+  navFading.value = false
   nextTick(() => overlayRef.value?.classList.remove('initial-open'))
   resetHideTimer()
 }
@@ -934,6 +938,7 @@ onUnmounted(() => {
           ref="mediaRef"
           :id="p + 'Media'"
           class="lightbox-media"
+          :class="{ 'nav-fading': navFading }"
           @wheel.passive="onWheel"
           @click="onMediaClick"
           @mousedown="onMediaMouseDown"
@@ -1258,9 +1263,12 @@ onUnmounted(() => {
 }
 
 /* Multi-page canvas */
-.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;max-width:100%;max-height:100%}
+.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%}
 .zoom-canvas.multi-page{flex-direction:row}
-.zoom-canvas .zoom-fit{max-width:50%;max-height:100%;object-fit:contain}
+.zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
+.zoom-canvas.multi-page .zoom-fit{max-width:50%}
+.shared-lightbox .lightbox-media{transition:opacity .18s ease}
+.shared-lightbox .lightbox-media.nav-fading{opacity:0}
 .zoom-overlay-canvas{position:fixed;z-index:9999;top:50%;left:50%;display:flex;gap:4px;align-items:center;justify-content:center;transform-origin:center center;transition:transform .3s cubic-bezier(0.16,1,0.3,1),opacity .3s}
 .zoom-overlay-canvas.multi-page{flex-direction:row}
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}

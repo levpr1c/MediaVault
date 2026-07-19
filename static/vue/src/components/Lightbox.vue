@@ -608,9 +608,20 @@ function doClose() {
   deleteSelected.value = []
   autocompleteItems.value = []
   showAutocomplete.value = false
-  emit('update:isOpen', false)
-  emit('close')
-  if (props.onClose) props.onClose()
+
+  const overlay = overlayRef.value
+  if (overlay) {
+    overlay.classList.add('closing')
+    setTimeout(() => {
+      emit('update:isOpen', false)
+      emit('close')
+      if (props.onClose) props.onClose()
+    }, 200)
+  } else {
+    emit('update:isOpen', false)
+    emit('close')
+    if (props.onClose) props.onClose()
+  }
 }
 
 /* ───────── Media rendering ───────── */

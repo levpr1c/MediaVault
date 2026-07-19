@@ -539,6 +539,11 @@ function toggleVideoPlay() {
   if (v.paused) v.play(); else v.pause()
 }
 
+function seekVideo(e: Event) {
+  const video = videoElement.value
+  if (video) video.currentTime = parseFloat((e.target as HTMLInputElement).value)
+}
+
 function setVideoVolume(e: Event) {
   const val = parseFloat((e.target as HTMLInputElement).value)
   videoVolume.value = val
@@ -599,6 +604,15 @@ function doOpen(index: number) {
   // Add initial-open class to suppress transition on first render
   const overlay = overlayRef.value
   if (overlay) overlay.classList.add('initial-open')
+  // Detect thumbnail for zoom-from-thumb animation
+  if (overlay && props.currentFile?.path) {
+    const thumbEl = document.querySelector(`.gallery-item[data-path="${props.currentFile.path}"]`)
+    if (thumbEl) {
+      overlay.classList.add('lb-zoom-from-thumb')
+    } else {
+      overlay.classList.remove('lb-zoom-from-thumb')
+    }
+  }
   nextTick(() => {
     resetHideTimer()
     preloadImages()
@@ -942,7 +956,7 @@ onUnmounted(() => {
           <video
             v-if="isVideo"
             :src="mediaUrl"
-            controls autoplay
+            autoplay
             style="max-width:100%;max-height:100%;display:block;object-fit:contain"
             @error="onVideoError"
             @timeupdate="onVideoTimeUpdate"
@@ -950,13 +964,16 @@ onUnmounted(() => {
             @pause="onVideoPause"
             ref="videoElement"
           ></video>
-          <!-- Video toolbar overlay -->
-          <div v-if="isVideo" class="lb-video-toolbar-panel">
+          <!-- Video toolbar fallback (no tag panel) -->
+          <div v-if="isVideo && !tagPanel" class="lb-video-toolbar-panel lb-video-toolbar-fallback">
             <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
               <svg v-if="!videoPlaying" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
               <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
             </button>
             <span class="lb-video-time">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+            <input type="range" min="0" :max="videoDuration || 0" step="0.1"
+                   :value="videoCurrentTime" @input="seekVideo"
+                   class="lb-video-seek" />
             <div class="lb-video-volume-wrap">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
               <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
@@ -1068,6 +1085,22 @@ onUnmounted(() => {
               >{{ item.tag }}</div>
             </div>
           </div>
+
+          <!-- Video toolbar in panel -->
+          <div v-if="isVideo" class="lb-video-toolbar-panel">
+            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
+              <svg v-if="!videoPlaying" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
+              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <span class="lb-video-time">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+            <input type="range" min="0" :max="videoDuration || 0" step="0.1"
+                   :value="videoCurrentTime" @input="seekVideo"
+                   class="lb-video-seek" />
+            <div class="lb-video-volume-wrap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1135,9 +1168,10 @@ onUnmounted(() => {
 
 <style>
 /* ─── Lightbox styles (non-scoped, injected globally) ─── */
-.shared-lightbox{position:fixed;top:0;left:0;width:100%;height:100%;z-index:10000;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;transform:scale(.96)}
+.shared-lightbox{position:fixed;top:0;left:0;width:100%;height:100%;z-index:10001;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;transform:scale(.96)}
 .shared-lightbox.open{opacity:1;pointer-events:auto;transform:scale(1)}
 .shared-lightbox.closing{opacity:0;transform:scale(.96)}
+.shared-lightbox.initial-open{transform:none!important;transition:opacity .18s ease!important}
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
@@ -1147,16 +1181,6 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
 .shared-lightbox .lightbox-media{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
-.shared-lightbox .lightbox-media video::-webkit-media-controls-panel{background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;align-items:center}
-.shared-lightbox .lightbox-media video::-webkit-media-controls-toolbar{background:rgba(0,0,0,.7)}
-.shared-lightbox .lightbox-media video::-webkit-media-controls-play-button,.shared-lightbox .lightbox-media video::-webkit-media-controls-mute-button,.shared-lightbox .lightbox-media video::-webkit-media-controls-fullscreen-button{filter:invert(1)}
-.shared-lightbox .lightbox-media video::-webkit-media-controls-current-time-display,.shared-lightbox .lightbox-media video::-webkit-media-controls-time-remaining-display{color:#e0e0e0;font-size:12px}
-.shared-lightbox .lightbox-media video::-webkit-media-controls-timeline-container{flex:1}
-.shared-lightbox .lightbox-media video::-webkit-slider-runnable-track{background:rgba(255,255,255,.3);height:4px;border-radius:2px}
-.shared-lightbox .lightbox-media video::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:#fff;margin-top:-4px}
-.shared-lightbox .lightbox-media video::-moz-range-progress{background:rgba(255,255,255,.3);border-radius:2px}
-.shared-lightbox .lightbox-media video::-moz-range-track{background:rgba(255,255,255,.15);height:4px;border-radius:2px}
-.shared-lightbox .lightbox-media video::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:none}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2)}
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:35%;z-index:5;cursor:pointer}
@@ -1225,6 +1249,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-toolbar button{font-size:13px;padding:4px 8px}
 .shared-lightbox .lightbox-close{top:8px;right:8px;width:36px;height:36px}
 .lb-nav-zone{display:block}
+.lightbox-panel .lb-video-toolbar-panel{border-top:1px solid rgba(255,255,255,.08);padding-top:8px}
 }
 
 /* Multi-page canvas */
@@ -1237,7 +1262,7 @@ onUnmounted(() => {
 .zoom-overlay-canvas .zoom-overlay-img{max-width:50vw;max-height:90vh;object-fit:contain;cursor:grab;user-select:none;-webkit-user-drag:none}
 
 /* Video toolbar overlay */
-.lb-video-toolbar-panel{display:flex;align-items:center;gap:6px;padding:6px 10px;position:absolute;bottom:8px;right:8px;z-index:5;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:8px;border:1px solid rgba(255,255,255,.08)}
+.lb-video-toolbar-panel{display:flex;align-items:center;gap:6px;padding:6px 10px;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:8px;border:1px solid rgba(255,255,255,.08)}
 .lb-video-toolbar-panel .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s,border-color .15s}
 .lb-video-toolbar-panel .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
 .lb-video-toolbar-panel .lb-video-btn:active{background:rgba(255,255,255,.18)}
@@ -1254,4 +1279,13 @@ onUnmounted(() => {
 .lb-volume-slider::-moz-range-thumb:hover{transform:scale(1.2)}
 .lb-volume-slider::-moz-range-track{background:rgba(255,255,255,.2);height:3px;border-radius:2px}
 .lb-volume-slider::-moz-range-progress{background:rgba(255,255,255,.4);height:3px;border-radius:2px}
+.lb-video-toolbar-fallback{position:absolute;bottom:8px;right:8px;z-index:5}
+.lb-video-seek{-webkit-appearance:none;appearance:none;flex:1;height:3px;min-width:60px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle}
+.lb-video-seek:hover{background:rgba(255,255,255,.3)}
+.lb-video-seek:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7);border-radius:3px}
+.lb-video-seek::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;transition:transform .1s}
+.lb-video-seek::-webkit-slider-thumb:hover{transform:scale(1.2)}
+.lb-video-seek::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;border:none;cursor:pointer;transition:transform .1s}
+.lb-video-seek::-moz-range-thumb:hover{transform:scale(1.2)}
+.lightbox-panel .lb-video-toolbar-panel{margin-top:auto;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);width:100%;box-sizing:border-box}
 </style>

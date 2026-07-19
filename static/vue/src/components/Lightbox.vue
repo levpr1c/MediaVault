@@ -341,15 +341,25 @@ function zoomOut() {
 }
 
 /* ───────── Sizing ───────── */
+function initSizeBox() {
+  const box = contentRef.value
+  if (!box) return
+  // Set container height immediately based on viewport — photo will fit into this
+  const h = window.innerHeight * 0.9
+  box.style.height = h + 'px'
+  // Width will be set by sizeLb after image loads (based on aspect ratio)
+}
+
 function sizeLb(iw: number, ih: number) {
   if (fullscreen.value || !iw || !ih) return
-  const maxH = window.innerHeight * 1.35
-  const maxW = window.innerWidth * 1.425 - panelWidth.value
+  const maxH = window.innerHeight * 0.9
+  const maxW = window.innerWidth * 0.95 - panelWidth.value
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
-  // Pass 1: fit by height
-  let boxH = maxH
+  // Pass 1: fit by height (use existing container height if set)
+  const currentH = parseFloat(box.style.height) || maxH
+  let boxH = currentH
   let boxW = boxH * aspect
   // Pass 2: if wider than max, constrain by width
   if (boxW > maxW) {
@@ -620,6 +630,7 @@ function doOpen(index: number) {
     }
   }
   nextTick(() => {
+    initSizeBox()
     resetHideTimer()
     preloadImages()
   })
@@ -1185,7 +1196,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:142.5vw;max-height:135vh;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;max-height:90vh;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}

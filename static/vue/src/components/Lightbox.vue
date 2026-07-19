@@ -341,6 +341,8 @@ function zoomOut() {
 }
 
 /* ───────── Sizing ───────── */
+const PANEL_W = 300 // panel width in CSS
+
 function initSizeBox() {
   const box = contentRef.value
   if (!box) return
@@ -353,7 +355,7 @@ function initSizeBox() {
 function sizeLb(iw: number, ih: number) {
   if (fullscreen.value || !iw || !ih) return
   const maxH = window.innerHeight * 0.9
-  const maxW = window.innerWidth * 0.95 - panelWidth.value
+  const maxW = window.innerWidth * 0.95 - PANEL_W
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
@@ -366,7 +368,7 @@ function sizeLb(iw: number, ih: number) {
     boxW = maxW
     boxH = boxW / aspect
   }
-  boxW += panelWidth.value
+  boxW += PANEL_W
   const oldW = box.offsetWidth, oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
   if (!same) {
@@ -689,6 +691,15 @@ function onVideoError() {
   }
 }
 
+function onVideoLoaded(e: Event) {
+  const video = e.target as HTMLVideoElement
+  navFading.value = false
+  // Size lightbox to video dimensions
+  if (video.videoWidth && video.videoHeight) sizeLb(video.videoWidth, video.videoHeight)
+  nextTick(() => overlayRef.value?.classList.remove('initial-open'))
+  resetHideTimer()
+}
+
 function onMediaClick(e: MouseEvent) {
   const img = e.target as HTMLImageElement
   if (img.tagName === 'IMG' && img.classList.contains('zoom-fit')) {
@@ -980,6 +991,7 @@ onUnmounted(() => {
             autoplay
             style="max-width:100%;max-height:100%;display:block;object-fit:contain"
             @error="onVideoError"
+            @loadeddata="onVideoLoaded"
             @timeupdate="onVideoTimeUpdate"
             @play="onVideoPlay"
             @pause="onVideoPause"
@@ -1274,7 +1286,7 @@ onUnmounted(() => {
 }
 
 /* Multi-page canvas */
-.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%}
+.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%;padding:0 7vw;box-sizing:border-box}
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}

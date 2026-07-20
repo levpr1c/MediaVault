@@ -12,7 +12,7 @@
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/ibmplexsans-latin.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/ibmplexsans-cyrillic.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/ibmplexsans-cyrillic-ext.woff2" crossorigin>
-<link rel="stylesheet" href="/static/css/shared.css?v=10">
+<link rel="stylesheet" href="/static/css/base.css?v=10">
 <script type="importmap">
 {
   "imports": {
@@ -100,7 +100,7 @@
     </form>
   </div>
 </div>
-<script src="/static/shared/utils.js"></script>
+<script src="/static/legacy/shared/utils.js"></script>
 <script>
 Shared.initLangBtn();
 var _i18nData = {{ LOCALE_JSON|safe }};
@@ -129,7 +129,7 @@ function doLogin() {
 }
 </script>
 <script type="module">
-import { initHomeBg } from '/static/shared/home-bg.js';
+import { initHomeBg } from '/static/legacy/shared/home-bg.js';
 import * as THREE from 'three';
 
 var btn = document.querySelector('.login-card .btn');

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig({
+  base: '/static/dist/',
   define: {
     'process.env': {},
   },
@@ -25,7 +26,10 @@ export default defineConfig({
       output: {
         entryFileNames: 'assets/[name]-[hash].js',
         chunkFileNames: 'assets/[name]-[hash].js',
-        assetFileNames: 'assets/[name]-[hash].[ext]',
+        assetFileNames: (info) => {
+          if (info.name === 'style.css') return 'mediavault-vue.css'
+          return 'assets/[name]-[hash].[ext]'
+        },
       },
     },
   },

@@ -108,10 +108,10 @@
 <script>{% if LOCALE_JSON is defined %}var _i18nData = {{ LOCALE_JSON|safe }};{% endif %}</script>
 {{ super() }}
 {% if mode == 'edit' %}
-<script src="/static/shared/comics/comics.js?v=2"></script>
-<script type="module" src="/static/content/main.js?v=3"></script>
+<script src="/static/legacy/shared/comics/comics.js?v=2"></script>
+<script type="module" src="/static/legacy/content/main.js?v=3"></script>
 {% else %}
 {% if session.get('role') == 'admin' %}<script>window._isAdmin=true;ComicsPicker.init()</script>{% endif %}
-<script type="module" src="/static/shared/comics/comics-list.js?v=1"></script>
+<script type="module" src="/static/legacy/shared/comics/comics-list.js?v=1"></script>
 {% endif %}
 {% endblock %}

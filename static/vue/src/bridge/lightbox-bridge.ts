@@ -77,7 +77,7 @@ interface LightboxState {
 }
 
 /* ── Bridge class ── */
-class VueLightboxBridge {
+export class VueLightboxBridge {
   _state: LightboxState
   _app: ReturnType<typeof createApp> | null = null
   _container: HTMLDivElement
@@ -191,7 +191,3 @@ class VueLightboxBridge {
   }
 }
 
-/* ── Expose as global window.Lightbox ── */
-;(window as any)['Lightbox'] = VueLightboxBridge
-
-export default VueLightboxBridge

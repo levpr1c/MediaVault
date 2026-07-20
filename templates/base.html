@@ -6,8 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}MEDIAVAULT{% endblock %}</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.ico">
-<link rel="stylesheet" href="/static/css/shared.css?v=10">
-<link rel="stylesheet" href="/static/css/shared-grid.css?v=10">
+<link rel="stylesheet" href="/static/css/base.css?v=10">
 {% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}
 <link rel="stylesheet" href="/static/css/content.css?v=10">
 {% endif %}
@@ -17,7 +16,7 @@
 <script>
   window.__MV_LOG_LEVEL = '{{ s.get("log_level", "info") }}';
 </script>
-<script src="/static/shared/logger.js"></script>
+<script src="/static/legacy/shared/logger.js"></script>
 </head>
 <body>
 {% block body_start %}{% endblock %}
@@ -33,10 +32,10 @@ var CONFIG = {
   isAdmin: {{ 'true' if session.get('role') == 'admin' else 'false' }}
 };
 </script>
-<script src="/static/shared/utils.js"></script>
-<script src="/static/shared/mobile-search.js"></script>
-<script src="/static/shared/api.js"></script>
-<script src="/static/shared/grid/shared-grid.js"></script>
+<script src="/static/legacy/shared/utils.js"></script>
+<script src="/static/legacy/shared/mobile-search.js"></script>
+<script src="/static/legacy/shared/api.js"></script>
+<script src="/static/legacy/shared/grid/shared-grid.js"></script>
 <div id="app">
 {% block header %}
 {% if page and page != 'home' %}
@@ -307,21 +306,19 @@ var CONFIG = {
 </div>
 </div>
 {% block scripts %}
-<script src="/static/tagfetch/api.js"></script>
-<script src="/static/tagfetch/manual/manual-v2.js"></script>
-<script src="/static/tagfetch/auto/auto.js"></script>
+<script src="/static/legacy/tagfetch/api.js"></script>
+<script src="/static/legacy/tagfetch/manual/manual-v2.js"></script>
+<script src="/static/legacy/tagfetch/auto/auto.js"></script>
 
-<script src="/static/tagfetch/tagfetch.js"></script>
-<script src="/static/mediavault/api.js"></script>
-<script src="/static/shared/gallery/tags.js"></script>
-<script src="/static/shared/gallery/gallery.js"></script>
-<script src="/static/shared/lightbox.js?v=3"></script>
-<script src="/static/dist/lightbox-bridge.js"></script>
-<script src="/static/shared/gallery/lightbox.js?v=3"></script>
-<script src="/static/shared/comics/comics.js?v=2"></script>
-<script src="/static/mediavault/db.js"></script>
-<script src="/static/mediavault/mediavault.js"></script>
-<script src="/static/shared/init.js"></script>
+<script src="/static/legacy/tagfetch/tagfetch.js"></script>
+<script src="/static/legacy/mediavault/api.js"></script>
+<script src="/static/legacy/shared/gallery/tags.js"></script>
+<script src="/static/legacy/shared/gallery/gallery.js"></script>
+<script src="/static/legacy/shared/gallery/lightbox.js?v=3"></script>
+<script src="/static/legacy/shared/comics/comics.js?v=2"></script>
+<script src="/static/legacy/mediavault/db.js"></script>
+<script src="/static/legacy/mediavault/mediavault.js"></script>
+<script src="/static/legacy/shared/init.js"></script>
 {% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}
 <script>
 var CMHeader = (function() {

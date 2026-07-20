@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block head_extra %}
-<link rel="stylesheet" href="/static/css/content-search.css?v=2">
 {% endblock %}
 {% block title %}{{ _('contentSearch') }}{% endblock %}
 {% block hdr_drawer %}
@@ -107,7 +106,7 @@
 
   </main>
 </div>
-<script type="module" src="/static/content/content-search.js?v=2"></script>
+<script type="module" src="/static/legacy/content/content-search.js?v=2"></script>
 <script>
 // Fallback drawer population — runs even if module script fails to load
 (function() {

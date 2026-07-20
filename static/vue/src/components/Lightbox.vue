@@ -111,6 +111,7 @@ const videoCurrentTime = ref(0)
 const videoDuration = ref(0)
 const videoVolume = ref(1)
 const videoElement = ref<HTMLVideoElement | null>(null)
+const isVideoFullscreen = ref(false)
 
 /* ───────── Drag state ───────── */
 let dragState: {
@@ -409,10 +410,20 @@ function sizeAuto() {
 }
 
 /* ───────── Navigation ───────── */
+function cleanupVideoError() {
+  const media = mediaRef.value
+  if (!media) return
+  const allDivs = media.querySelectorAll('div')
+  allDivs.forEach(d => {
+    if (d.textContent?.includes('Failed to load video')) d.remove()
+  })
+}
+
 function navigatePrev() {
   if (props.currentIndex > 0) {
     slideDirection.value = -1
     navFading.value = true
+    cleanupVideoError()
     const newIndex = props.currentIndex - 1
     emit('update:currentIndex', newIndex)
     if (props.onNavigate) props.onNavigate(-1, props.data[newIndex])
@@ -423,6 +434,7 @@ function navigateNext() {
   if (props.currentIndex < props.data.length - 1) {
     slideDirection.value = 1
     navFading.value = true
+    cleanupVideoError()
     const newIndex = props.currentIndex + 1
     emit('update:currentIndex', newIndex)
     if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
@@ -580,6 +592,16 @@ function toggleVideoPlay() {
   const v = media.querySelector('video') as HTMLVideoElement | null
   if (!v) return
   if (v.paused) v.play(); else v.pause()
+}
+
+function toggleVideoFullscreen() {
+  const video = videoElement.value
+  if (!video) return
+  if (document.fullscreenElement) {
+    document.exitFullscreen()
+  } else {
+    video.requestFullscreen()
+  }
 }
 
 function seekVideo(e: Event) {
@@ -961,14 +983,20 @@ watch(() => props.currentIndex, () => {
 })
 
 /* ───────── Lifecycle ───────── */
+function onFullscreenChange() {
+  isVideoFullscreen.value = !!document.fullscreenElement
+}
+
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   cancelHideTimer()
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
 })
@@ -993,13 +1021,11 @@ onUnmounted(() => {
 
       <!-- Close button -->
       <button :id="p + 'Close'" class="lightbox-close" @click="doClose" aria-label="Close lightbox">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
+        <i class="pi pi-times"></i>
       </button>
 
       <!-- Content area -->
-      <div ref="contentRef" class="lightbox-content" :class="{ fullscreen, 'lb-pulse': pulseActive }">
+      <div ref="contentRef" class="lightbox-content lb-flex-col" :class="{ fullscreen, 'lb-pulse': pulseActive }">
         <!-- Media area -->
         <div
           ref="mediaRef"
@@ -1007,7 +1033,6 @@ onUnmounted(() => {
           class="lightbox-media"
           :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1 }"
           @wheel.passive="onWheel"
-          @click="onMediaClick"
           @mousedown="onMediaMouseDown"
           @mousemove="onMediaMouseMove"
           @mouseup="onMediaMouseUp"
@@ -1018,10 +1043,10 @@ onUnmounted(() => {
           <!-- Left navigation -->
           <template v-if="arrowNav">
             <button class="lb-arrow left" :id="p + 'ArrowLeft'" title="Previous" @click.stop="navigatePrev">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              <i class="pi pi-chevron-left"></i>
             </button>
             <button class="lb-arrow right" :id="p + 'ArrowRight'" title="Next" @click.stop="navigateNext">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              <i class="pi pi-chevron-right"></i>
             </button>
           </template>
           <template v-else>
@@ -1040,6 +1065,8 @@ onUnmounted(() => {
             @timeupdate="onVideoTimeUpdate"
             @play="onVideoPlay"
             @pause="onVideoPause"
+            @click="toggleVideoPlay"
+            @dblclick="toggleVideoFullscreen"
             ref="videoElement"
           ></video>
           <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
@@ -1052,21 +1079,55 @@ onUnmounted(() => {
               @load="onMediaLoad"
             />
           </div>
-          <!-- Video toolbar fallback (no tag panel) -->
-          <div v-if="isVideo && !tagPanel" class="lb-video-toolbar-panel lb-video-toolbar-fallback">
-            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-              <svg v-if="!videoPlaying" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
-              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+
+        </div>
+
+        <!-- Toolbar -->
+        <div
+          ref="toolbarRef"
+          :id="p + 'Toolbar'"
+          class="lightbox-toolbar"
+          :class="{ 'lb-toolbar-hidden': toolbarHidden }"
+        >
+          <template v-if="!isVideo">
+            <button @click="toggleZoom" title="Zoom">
+              <i class="pi pi-search-plus"></i>
             </button>
-            <span class="lb-video-time">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+            <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
+              <i class="pi pi-minus"></i>
+            </button>
+            <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
+            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
+            <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
+              <i class="pi pi-plus"></i>
+            </button>
+            <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
+              <i class="pi pi-replay"></i>
+            </button>
+            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
+              <i class="pi pi-external-link"></i>
+            </button>
+          </template>
+          <template v-else>
+            <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
+              <i :class="['pi', isVideoFullscreen ? 'pi-window-minimize' : 'pi-window-maximize']"></i>
+            </button>
+            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
+              <i :class="['pi', videoPlaying ? 'pi-pause' : 'pi-play']"></i>
+            </button>
+            <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
             <input type="range" min="0" :max="videoDuration || 0" step="0.1"
                    :value="videoCurrentTime" @input="seekVideo"
                    class="lb-video-seek" />
             <div class="lb-video-volume-wrap">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              <i class="pi pi-volume-up"></i>
               <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
             </div>
-          </div>
+            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
+            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
+              <i class="pi pi-external-link"></i>
+            </button>
+          </template>
         </div>
 
         <!-- Tag panel -->
@@ -1084,7 +1145,8 @@ onUnmounted(() => {
           <!-- Download button -->
           <div v-if="onDownload && currentFile.path" style="margin-bottom:4px">
             <button :id="p + 'DownloadBtn'" class="lb-download-btn" title="Download" @click="onDownload(currentFile)">
-              {{ downloadLabelFn ? downloadLabelFn(currentFile) : '\u2B07' }}
+              <i class="pi pi-download"></i>
+              <span v-if="downloadLabelFn">{{ downloadLabelFn(currentFile) }}</span>
             </button>
           </div>
 
@@ -1164,53 +1226,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Video toolbar in panel -->
-          <div v-if="isVideo" class="lb-video-toolbar-panel">
-            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-              <svg v-if="!videoPlaying" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
-              <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-            </button>
-            <span class="lb-video-time">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
-            <input type="range" min="0" :max="videoDuration || 0" step="0.1"
-                   :value="videoCurrentTime" @input="seekVideo"
-                   class="lb-video-seek" />
-            <div class="lb-video-volume-wrap">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
-            </div>
-          </div>
         </div>
-      </div>
-
-      <!-- Toolbar -->
-      <div
-        v-if="!isVideo"
-        ref="toolbarRef"
-        :id="p + 'Toolbar'"
-        class="lightbox-toolbar"
-        :class="{ 'lb-toolbar-hidden': toolbarHidden }"
-      >
-        <template v-if="!isVideo">
-          <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-          <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
-          <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-          <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/><line x1="12" y1="5" x2="12" y2="19"/></svg>
-          </button>
-          <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-          </button>
-          <button
-            v-if="showOpenSource"
-            :id="p + 'OpenSourceBtn'"
-            title="Open source"
-            @click="openSource"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </button>
-        </template>
       </div>
 
       <!-- Zoom overlay -->
@@ -1239,6 +1255,7 @@ onUnmounted(() => {
             @mousedown="onOverlayMouseDown"
           />
         </div>
+
       </div>
     </div>
   </Teleport>
@@ -1254,6 +1271,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
@@ -1270,12 +1288,16 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:4px;z-index:15;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:4px 6px;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.3);transition:opacity .4s ease}
+.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:4px;z-index:15;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:4px 6px;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.3);transition:opacity .4s ease;width:100%}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
 .shared-lightbox .lightbox-toolbar .lb-pos{color:rgba(255,255,255,.5);font-size:11px;min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
+.lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s;font-size:13px}
+.lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
+.lb-video-seek{flex:1;min-width:60px;max-width:200px;accent-color:#4a9eff}
+.lb-video-volume-wrap{display:flex;align-items:center;gap:4px}
 .shared-lightbox .lightbox-panel{width:300px;background:rgba(32,32,32,0.85);padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;color:#e0e0e0}
 .shared-lightbox .lightbox-panel h3{font-size:14px;font-weight:600;word-break:break-all;flex:1;margin:0}
 .shared-lightbox .lightbox-panel .meta{font-size:12px;color:var(--text2,#888)}
@@ -1324,11 +1346,10 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content{max-width:100vw;border-radius:0;border:none;flex-direction:column}
 .shared-lightbox .lightbox-panel{width:100%;max-height:35vh;padding:12px;border-top:1px solid var(--border,#444)}
 .shared-lightbox .lightbox-content.fullscreen .lightbox-panel{flex:0;height:0;min-height:0;overflow:hidden;opacity:0;padding:0;border:none}
-.shared-lightbox .lightbox-toolbar{bottom:auto;top:12px;font-size:12px;padding:4px 8px}
+.shared-lightbox .lightbox-toolbar{font-size:12px;padding:4px 8px}
 .shared-lightbox .lightbox-toolbar button{font-size:13px;padding:4px 8px}
 .shared-lightbox .lightbox-close{top:8px;right:8px;width:36px;height:36px}
 .lb-nav-zone{display:block}
-.lightbox-panel .lb-video-toolbar-panel{border-top:1px solid rgba(255,255,255,.08);padding-top:8px}
 }
 
 /* Multi-page canvas */
@@ -1345,16 +1366,8 @@ onUnmounted(() => {
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}
 .zoom-overlay-canvas .zoom-overlay-img{max-width:50vw;max-height:90vh;object-fit:contain;cursor:grab;user-select:none;-webkit-user-drag:none}
 
-/* Video toolbar overlay */
-.lb-video-toolbar-panel{display:flex;align-items:center;gap:6px;padding:6px 10px;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:8px;border:1px solid rgba(255,255,255,.08)}
-.lb-video-toolbar-panel .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s,border-color .15s}
-.lb-video-toolbar-panel .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
-.lb-video-toolbar-panel .lb-video-btn:active{background:rgba(255,255,255,.18)}
-.lb-video-toolbar-panel .lb-video-btn:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7)}
-.lb-video-toolbar-panel .lb-video-time{font-size:11px;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;white-space:nowrap}
-.lb-video-toolbar-panel .lb-video-volume-wrap{display:flex;align-items:center;gap:4px;margin-left:auto}
-.lb-video-toolbar-panel .lb-video-volume-wrap svg{color:rgba(255,255,255,.5);flex-shrink:0}
-.lb-volume-slider{-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle;transition:background .15s}
+/* Volume slider */
+.lb-volume-slider{-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle;transition:background .15s;min-width:0;max-width:80px}
 .lb-volume-slider:hover{background:rgba(255,255,255,.3)}
 .lb-volume-slider:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7);border-radius:3px}
 .lb-volume-slider::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;transition:transform .1s}
@@ -1363,13 +1376,15 @@ onUnmounted(() => {
 .lb-volume-slider::-moz-range-thumb:hover{transform:scale(1.2)}
 .lb-volume-slider::-moz-range-track{background:rgba(255,255,255,.2);height:3px;border-radius:2px}
 .lb-volume-slider::-moz-range-progress{background:rgba(255,255,255,.4);height:3px;border-radius:2px}
-.lb-video-toolbar-fallback{position:absolute;bottom:8px;right:8px;z-index:5}
-.lb-video-seek{-webkit-appearance:none;appearance:none;flex:1;height:3px;min-width:60px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle}
+.shared-lightbox .lightbox-toolbar .lb-video-seek{flex:1;min-width:60px;max-width:200px}
+.shared-lightbox .lightbox-toolbar .lb-video-volume-wrap{display:flex;align-items:center;gap:4px}
+.shared-lightbox .lightbox-toolbar .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s}
+.shared-lightbox .lightbox-toolbar .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
+.lb-video-seek{-webkit-appearance:none;appearance:none;flex:1;height:3px;min-width:0;max-width:200px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle;overflow:hidden}
 .lb-video-seek:hover{background:rgba(255,255,255,.3)}
 .lb-video-seek:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7);border-radius:3px}
 .lb-video-seek::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;transition:transform .1s}
 .lb-video-seek::-webkit-slider-thumb:hover{transform:scale(1.2)}
 .lb-video-seek::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;border:none;cursor:pointer;transition:transform .1s}
 .lb-video-seek::-moz-range-thumb:hover{transform:scale(1.2)}
-.lightbox-panel .lb-video-toolbar-panel{margin-top:auto;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);width:100%;box-sizing:border-box}
 </style>

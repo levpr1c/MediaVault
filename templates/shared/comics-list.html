@@ -109,7 +109,7 @@
 {{ super() }}
 {% if mode == 'edit' %}
 <script src="/static/legacy/shared/comics/comics.js?v=2"></script>
-<script type="module" src="/static/legacy/content/main.js?v=3"></script>
+<!-- content/main.js migrated to TS bundle — loaded via Vite bundle in main.ts -->
 {% else %}
 {% if session.get('role') == 'admin' %}<script>window._isAdmin=true;ComicsPicker.init()</script>{% endif %}
 <script type="module" src="/static/legacy/shared/comics/comics-list.js?v=1"></script>

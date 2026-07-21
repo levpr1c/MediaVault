@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import os
 import sqlite3
 import sys
 from collections.abc import Generator
@@ -11,6 +13,8 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
+from PIL import Image
+from werkzeug.security import generate_password_hash
 
 # ── App & Client ────────────────────────────────────────────────────────────
 
@@ -35,7 +39,8 @@ def app(tmp_path: Path) -> Generator[Flask, None, None]:
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS files (
-            path TEXT PRIMARY KEY, name TEXT, type TEXT, size INTEGER,
+            id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT UNIQUE NOT NULL,
+            name TEXT, type TEXT, size INTEGER,
             mtime INTEGER, tags TEXT, width INTEGER DEFAULT 0,
             height INTEGER DEFAULT 0, created_at INTEGER,
             folder_type TEXT DEFAULT 'gallery'
@@ -72,12 +77,18 @@ def app(tmp_path: Path) -> Generator[Flask, None, None]:
     conn.close()
 
     # Patch DB path and settings file for test isolation
+    test_settings = {
+        "media_dir": str(tmp_path),
+        "theme": "dark",
+        "language": "en",
+    }
     with (
         patch.object(web_app, "_DB_PATH", db_path),
         patch.object(web_app, "_DB_DIR", str(tmp_path)),
         patch.object(web_app, "SETTINGS_DIR", str(tmp_path)),
         patch.object(web_app, "SETTINGS_FILE", str(tmp_path / "settings.json")),
         patch.object(web_app, "_has_users_cached", None),
+        patch.object(web_app, "settings", test_settings),
     ):
         web_app.app.config["TESTING"] = True
         web_app.app.secret_key = "test-secret-key-do-not-use-in-prod"
@@ -88,3 +99,73 @@ def app(tmp_path: Path) -> Generator[Flask, None, None]:
 def client(app: Flask) -> FlaskClient:
     """Flask test client."""
     return app.test_client()
+
+
+# ── Media fixtures ──────────────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def sample_image(tmp_path: Path) -> Path:
+    """Create a small PNG image in the temp media directory."""
+    img_path = tmp_path / "test_image.png"
+    img = Image.new("RGB", (64, 48), color=(255, 0, 0))
+    img.save(str(img_path), format="PNG")
+    return img_path
+
+
+@pytest.fixture()
+def sample_image_in_db(app: Flask, client: FlaskClient, sample_image: Path) -> Path:
+    """Insert the sample image into the files table and return its path."""
+    import web_app
+
+    conn = sqlite3.connect(web_app._DB_PATH)
+    conn.execute(
+        "INSERT INTO files (path, name, type, size, mtime, tags) VALUES (?, ?, ?, ?, ?, ?)",
+        [sample_image.name, sample_image.name, "image", sample_image.stat().st_size, int(sample_image.stat().st_mtime), "test_tag,example"],
+    )
+    conn.commit()
+    conn.close()
+    return sample_image
+
+
+# ── Tag category fixtures ───────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def sample_categories(app: Flask) -> None:
+    """Insert sample tag categories and members into the test DB."""
+    import web_app
+
+    conn = sqlite3.connect(web_app._DB_PATH)
+    conn.execute("INSERT INTO tag_categories (name, color) VALUES (?, ?)", ["artist", "#ff6600"])
+    conn.execute("INSERT INTO tag_categories (name, color) VALUES (?, ?)", ["copyright", "#cc00cc"])
+    conn.execute("INSERT INTO tag_category_members (tag_name, category, source) VALUES (?, ?, ?)",
+                 ["some_artist", "artist", "auto"])
+    conn.execute("INSERT INTO tag_category_members (tag_name, category, source) VALUES (?, ?, ?)",
+                 ["some_series", "copyright", "auto"])
+    conn.commit()
+    conn.close()
+
+
+# ── Admin auth fixtures ─────────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def admin_client(app: Flask, tmp_path: Path) -> Generator[FlaskClient, None, None]:
+    """Create an admin user in the test DB, log in, and return an authenticated client."""
+    import web_app
+
+    pw_hash = generate_password_hash("testpass")
+    conn = sqlite3.connect(web_app._DB_PATH)
+    conn.execute(
+        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+        ["admin", pw_hash, "admin"],
+    )
+    conn.commit()
+    conn.close()
+    web_app._invalidate_users_cache()
+
+    c = app.test_client()
+    resp = c.post("/api/login", json={"username": "admin", "password": "testpass"})
+    assert resp.status_code == 200, f"Login failed: {resp.get_json()}"
+    yield c

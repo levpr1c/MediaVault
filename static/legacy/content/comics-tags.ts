@@ -2,13 +2,40 @@ import { _t, api, esc, toast } from './utils.js'
 import { buildLeftPanelHtml, renderLeftTags, setupDragEvents, buildComicsGridHTML } from '../shared/grid-renderer.js'
 import { initComicsSearch } from '../shared/comics/comics-search.js'
 
-const state = { cats: [], tagToCat: {}, catCache: {} }
-let _ac = null
-let _comics = []
-let _searchDestroy = null
-let _cmScanPollTimer = null
+interface ComicsTagsState {
+  cats: Array<{ name: string; color: string; tags: string[] }>
+  tagToCat: Record<string, string>
+  catCache: Record<string, string>
+}
 
-export function comicsTagsRender(body) {
+interface ComicItem {
+  id: number
+  title: string
+  cover?: string
+  source?: string
+  page_count?: number
+}
+
+interface ComicPage {
+  path: string
+}
+
+interface ScanProgressData {
+  status: string
+  type?: string
+  total_folders?: number
+  folders_done?: number
+  current_folder?: string
+  error?: string
+}
+
+const state: ComicsTagsState = { cats: [], tagToCat: {}, catCache: {} }
+let _ac: AbortController | null = null
+let _comics: ComicItem[] = []
+let _searchDestroy: (() => void) | null = null
+let _cmScanPollTimer: ReturnType<typeof setInterval> | null = null
+
+export function comicsTagsRender(body: HTMLElement): void {
   _ac = new AbortController()
   const s = _ac.signal
   body.innerHTML = `<div class="admin-loading"><span class="fetch-spinner"></span> ${_t('loading')}</div>`
@@ -16,9 +43,9 @@ export function comicsTagsRender(body) {
   Promise.all([
     api('/api/categories?sources=auto,rule34,danbooru'),
     api('/api/comics/list')
-  ]).then(([catData, comicsData]) => {
-    const categories = catData.categories || []
-    const members = catData.members || {}
+  ]).then(([catData, comicsData]: [Record<string, unknown>, ComicItem[]]) => {
+    const categories = (catData.categories || []) as Array<{ name: string; color: string }>
+    const members = (catData.members || {}) as Record<string, string[]>
     state.cats = categories.map(c => ({ name: c.name, color: c.color, tags: members[c.name] || [] }))
     state.tagToCat = {}
     state.catCache = {}
@@ -28,18 +55,18 @@ export function comicsTagsRender(body) {
 
     body.innerHTML = _buildHTML()
     _attachEvents(body, s)
-  }).catch(e => {
+  }).catch((e: Error) => {
     body.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${_t('settingsError')}: ${esc(e.message)}</div>`
   })
 }
 
-export function comicsTagsDestroy() {
+export function comicsTagsDestroy(): void {
   if (_searchDestroy) { _searchDestroy(); _searchDestroy = null }
   if (_ac) { _ac.abort(); _ac = null }
   _stopCmScanProgressPoll()
 }
 
-function _buildHTML() {
+function _buildHTML(): string {
   return '<div id="cmComicsTags" class="cm-files">' +
     '<div class="cm-files-toolbar" style="display:flex;gap:8px;align-items:center;padding:0 16px;flex-wrap:wrap">' +
       '<button class="action-btn action-btn-primary" id="cmScanBtn">' +
@@ -68,10 +95,10 @@ function _buildHTML() {
     '</div></div>'
 }
 
-function _attachEvents(body, signal) {
-  // Render tags FIRST before anything that might throw
-  document.getElementById('cmFilesTagSearchQ')?.addEventListener('input', e => {
-    renderLeftTags(document.getElementById('cmFilesLeftContent'), state.cats, e.target.value)
+function _attachEvents(body: HTMLElement, signal: AbortSignal): void {
+  document.getElementById('cmFilesTagSearchQ')?.addEventListener('input', (e: Event) => {
+    const target = e.target as HTMLInputElement
+    renderLeftTags(document.getElementById('cmFilesLeftContent')!, state.cats, target.value)
   }, { signal })
   _renderLeftTags()
 
@@ -80,7 +107,7 @@ function _attachEvents(body, signal) {
     try {
       _searchDestroy = initComicsSearch(gridDiv, null, null, {
         _t,
-        onFilter(grid, q) {
+        onFilter(grid: HTMLElement, q: string): void {
           const inner = grid.querySelector('.cm-comics-tags-grid-inner')
           if (inner) {
             inner.innerHTML = buildComicsGridHTML(
@@ -89,27 +116,29 @@ function _attachEvents(body, signal) {
           }
         }
       })
-    } catch (_e) {}
+    } catch (_e: unknown) {}
   }
 
   setupDragEvents(body, signal, {
     targetSelector: '.cm-comic-card',
-    onDrop(target, tag) {
-      const comicId = parseInt(target.dataset.comicId)
+    onDrop(target: HTMLElement, tag: string): void {
+      const comicId = parseInt(target.dataset.comicId || '0')
       const source = state.tagToCat[tag] ? 'manual' : ''
       _assignTagToComic(comicId, tag, source)
     }
   })
 
-  body.addEventListener('click', function(e) {
-    var card = e.target.closest('.cm-comic-card')
+  body.addEventListener('click', function(e: Event) {
+    const target = e.target as HTMLElement
+    const card = target.closest('.cm-comic-card') as HTMLElement | null
     if (!card) return
-    var comicId = parseInt(card.dataset.comicId)
-    var comic = _comics.find(function(c) { return c.id === comicId })
+    const comicId = parseInt(card.dataset.comicId || '0')
+    const comic = _comics.find(function(c: ComicItem) { return c.id === comicId })
     if (!comic) return
-    api('/api/comics/get', { method: 'POST', body: { id: comicId } }).then(function(data) {
-      if (!data || !data.pages || !data.pages.length) return
-      var pages = data.pages.map(function(p, idx) {
+    api('/api/comics/get', { method: 'POST', body: { id: comicId } }).then(function(data: Record<string, unknown>) {
+      const pages = data.pages as ComicPage[] | undefined
+      if (!data || !pages || !pages.length) return
+      const pageFiles = pages.map(function(p: ComicPage, idx: number) {
         return { 
           path: p.path, 
           name: 'Page ' + (idx + 1), 
@@ -118,34 +147,35 @@ function _attachEvents(body, signal) {
           height: 1200
         }
       })
-      window.Lb.open(0, pages, {
+      window.Lb.open(0, pageFiles, {
         prefix: 'cmct',
         tagPanel: false,
         arrowNav: true
       })
-    }).catch(function(e) { MV_LOGGER.warn('[comics-tags] Lightbox open failed: ' + e) })
+    }).catch(function(e: Error) { MV_LOGGER.warn('[comics-tags] Lightbox open failed: ' + e) })
   }, { signal })
 
   document.getElementById('cmScanBtn')?.addEventListener('click', _startCmScan, { signal })
   document.getElementById('cmTagfetchBtn')?.addEventListener('click', _startCmTagfetch, { signal })
 }
 
-function _renderLeftTags() {
+function _renderLeftTags(): void {
   const container = document.getElementById('cmFilesLeftContent')
   if (!container) return
-  const q = document.getElementById('cmFilesTagSearchQ')?.value || ''
+  const q = (document.getElementById('cmFilesTagSearchQ') as HTMLInputElement | null)?.value || ''
   renderLeftTags(container, state.cats, q)
 }
 
-function _assignTagToComic(comicId, tag, source) {
-  api('/api/comics/get', { method: 'POST', body: { id: comicId } }).then(comic => {
-    if (!comic || !comic.pages || !comic.pages.length) return
-    const total = comic.pages.length
+function _assignTagToComic(comicId: number, tag: string, source: string): void {
+  api('/api/comics/get', { method: 'POST', body: { id: comicId } }).then((comic: Record<string, unknown>) => {
+    const pages = comic.pages as ComicPage[] | undefined
+    if (!comic || !pages || !pages.length) return
+    const total = pages.length
     let completed = 0
 
-    comic.pages.forEach(page => {
+    pages.forEach((page: ComicPage) => {
       api('/api/comics/pages/tag', { method: 'POST', body: { path: page.path, tag, source } })
-        .then(data => {
+        .then((data: Record<string, unknown>) => {
           completed++
           if (data && data.ok) {
             const card = document.querySelector(`.cm-comic-card[data-comic-id="${comicId}"]`)
@@ -155,78 +185,79 @@ function _assignTagToComic(comicId, tag, source) {
             toast(`${_t('tags')} ${_t('updated')}: ${tag} → ${comic.title}`, 'success')
           }
         })
-        .catch(e => {
+        .catch((e: Error) => {
           completed++
           if (completed === total) {
             toast(`${_t('settingsError')}: ${e.message}`, 'error')
           }
         })
     })
-  }).catch(e => {
+  }).catch((e: Error) => {
     toast(`${_t('settingsError')}: ${e.message}`, 'error')
   })
 }
 
-function _startCmScan() {
-  api('/api/scan_folder', { method: 'POST' }).then(function(d) {
+function _startCmScan(): void {
+  api('/api/scan_folder', { method: 'POST' }).then(function(d: Record<string, unknown>) {
     if (d.skipped === 'scan_in_progress') { toast('Scan already in progress', 'error'); return }
     toast('Scan started', 'success')
     _startCmScanProgressPoll()
-  }).catch(function(e) { toast(e.message, 'error') })
+  }).catch(function(e: Error) { toast(e.message, 'error') })
 }
 
-function _startCmTagfetch() {
-  api('/api/comics/auto-tagfetch', { method: 'POST' }).then(function(d) {
+function _startCmTagfetch(): void {
+  api('/api/comics/auto-tagfetch', { method: 'POST' }).then(function(d: Record<string, unknown>) {
     if (d.skipped === 'scan_in_progress') { toast('Scan already in progress', 'error'); return }
     toast('Comics tagfetch started', 'success')
     _startCmScanProgressPoll()
-  }).catch(function(e) { toast(e.message, 'error') })
+  }).catch(function(e: Error) { toast(e.message, 'error') })
 }
 
-function _startCmScanProgressPoll() {
+function _startCmScanProgressPoll(): void {
   _stopCmScanProgressPoll()
-  var el = document.getElementById('cmScanProgress')
+  const el = document.getElementById('cmScanProgress')
   if (el) el.style.display = 'block'
-  var bar = document.getElementById('cmScanProgressBar')
+  const bar = document.getElementById('cmScanProgressBar')
   if (bar) bar.style.width = '0%'
   _updateCmScanProgress()
   _cmScanPollTimer = setInterval(_updateCmScanProgress, 2000)
 }
 
-function _stopCmScanProgressPoll() {
+function _stopCmScanProgressPoll(): void {
   if (_cmScanPollTimer) { clearInterval(_cmScanPollTimer); _cmScanPollTimer = null }
 }
 
-function _updateCmScanProgress() {
-  api('/api/admin/scan-progress').then(function(data) {
-    var bar = document.getElementById('cmScanProgressBar')
-    var text = document.getElementById('cmScanProgressText')
+function _updateCmScanProgress(): void {
+  api('/api/admin/scan-progress').then(function(data: Record<string, unknown>) {
+    const d = data as unknown as ScanProgressData
+    const bar = document.getElementById('cmScanProgressBar')
+    const text = document.getElementById('cmScanProgressText')
     if (!bar || !text) return
-    if (data.status === 'scanning' || data.status === 'full_scan') {
-      var pct = data.total_folders > 0 ? Math.round(data.folders_done / data.total_folders * 100) : 50
+    if (d.status === 'scanning' || d.status === 'full_scan') {
+      const pct = (d.total_folders || 0) > 0 ? Math.round((d.folders_done || 0) / (d.total_folders || 1) * 100) : 50
       bar.style.width = Math.min(pct, 100) + '%'
-      if (data.type === 'comics_tagfetch') {
-        text.textContent = 'Tagfetch: ' + (data.current_folder || 'Running...')
+      if (d.type === 'comics_tagfetch') {
+        text.textContent = 'Tagfetch: ' + (d.current_folder || 'Running...')
       } else {
-        text.textContent = (data.type === 'full' ? 'Full scan' : 'Scan') + ': ' + (data.current_folder || 'Running...')
+        text.textContent = (d.type === 'full' ? 'Full scan' : 'Scan') + ': ' + (d.current_folder || 'Running...')
       }
-    } else if (data.status === 'done') {
+    } else if (d.status === 'done') {
       bar.style.width = '100%'
-      text.textContent = data.type === 'comics_tagfetch' ? 'Tagfetch complete' : 'Scan complete'
+      text.textContent = d.type === 'comics_tagfetch' ? 'Tagfetch complete' : 'Scan complete'
       _stopCmScanProgressPoll()
       setTimeout(function() {
-        var el = document.getElementById('cmScanProgress')
+        const el = document.getElementById('cmScanProgress')
         if (el) el.style.display = 'none'
       }, 3000)
-    } else if (data.status === 'error') {
-      text.textContent = 'Error: ' + (data.error || '')
+    } else if (d.status === 'error') {
+      text.textContent = 'Error: ' + (d.error || '')
       _stopCmScanProgressPoll()
       setTimeout(function() {
-        var el = document.getElementById('cmScanProgress')
+        const el = document.getElementById('cmScanProgress')
         if (el) el.style.display = 'none'
       }, 5000)
-    } else if (data.status === 'idle') {
-      var el = document.getElementById('cmScanProgress')
+    } else if (d.status === 'idle') {
+      const el = document.getElementById('cmScanProgress')
       if (el) el.style.display = 'none'
       _stopCmScanProgressPoll()
     }

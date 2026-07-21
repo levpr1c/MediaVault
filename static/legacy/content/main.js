@@ -2,7 +2,7 @@ import { _t, toast } from './utils.js'
 import { tagsRender, tagsDestroy } from './tags.js'
 import { filesRender, filesDestroy, onFileSearch } from './tags-manage/tags-manage.js'
 import { comicsRender, comicsDestroy, initModalEvents } from './comics.js'
-import { comicsTagsRender, comicsTagsDestroy } from './comics-tags.js'
+import { comicsTagsRender, comicsTagsDestroy } from './comics-tags.ts'
 
 const sections = {
   tags: { render: tagsRender, destroy: tagsDestroy },

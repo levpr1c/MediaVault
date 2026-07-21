@@ -1,9 +1,177 @@
 import { _t, api, esc, toast } from './utils.js'
 
-let _ac = null
-let _pageAc = null
-let _autocompleteTimer = null
-let _allResults = []
+// ── Types ──────────────────────────────────────────────────────
+
+/** Search result from /api/content-mgmt/search */
+interface CsSearchResult {
+  id: number | string
+  title?: string
+  preview_url?: string
+  large_file_url?: string
+  sample_url?: string
+  thumbnail?: string
+  file_url?: string
+  tags?: string | string[]
+  tags_by_category?: Record<string, string[]>
+  width?: number | null
+  height?: number | null
+  author?: string
+  avatar_url?: string
+  created_at?: string
+  url?: string
+  mid?: number
+  pages?: number
+  page_urls?: string[]
+  file_previews?: CsFilePreview[]
+  file_count?: number
+  token?: string
+  chapters_count?: number
+}
+
+/** Result with source tag attached */
+interface CsResultWithSource extends CsSearchResult {
+  _source: string
+}
+
+/** File preview for gallery-type results */
+interface CsFilePreview {
+  type: string
+  preview_url?: string
+  url?: string
+}
+
+/** Lightbox item built from search result */
+interface CsLightboxItem {
+  path: string
+  _source: string
+  name: string
+  _displayName: string
+  _sourceSite: string
+  _sourceUrl: string
+  _tagsByCategory: Record<string, string[]>
+  width: number | null
+  height: number | null
+  tags: string
+  _gid?: string | number
+  _mid?: number | string
+  _numPages?: number
+  _galleryTitle?: string
+  _pageUrls?: string[]
+  _pageTypes?: string[]
+  _pagePosters?: string[]
+  _galleryUrl?: string
+  _token?: string
+  _galleryFetched?: boolean
+  _galleryType?: string
+  _author?: string
+  _avatarUrl?: string
+  _createdAt?: string
+}
+
+/** Category item for tag panel */
+interface CsCatItem {
+  name: string
+  color: string
+}
+
+/** Lightbox options for content search */
+interface CsLbOpts {
+  prefix: string
+  tagPanel: boolean
+  readonly: boolean
+  mediaUrlFn: (path: string) => string
+  nameFn: (item: CsLightboxItem) => string
+  onSaveTags: (path: string, tags: string) => Promise<{ ok: boolean }>
+  getCatListFn: () => CsCatItem[]
+  getTagCategoryNameFn: (tag: string) => string
+  downloadLabelFn: (file: CsLightboxItem) => string
+  onDownload: (file: CsLightboxItem) => void
+  onRenderMedia: (file: CsLightboxItem, media: HTMLElement, lb: CsLbInstance) => boolean | void
+  onOpenSource: (file: CsLightboxItem) => string | null
+}
+
+/** Lightbox instance (subset of actual API used by content search) */
+interface CsLbInstance {
+  _id: (suffix: string) => string
+  _el: (suffix: string) => HTMLElement | null
+  _sizeLb: (w: number, h: number) => void
+  _renderContent: (force: boolean) => void
+  _getCatListFn?: () => CsCatItem[]
+  _getTagCategoryNameFn?: (tag: string) => string
+}
+
+/** API response from /api/content-mgmt/search */
+interface CsSearchResponse {
+  results?: Record<string, { results: CsSearchResult[]; total: number }>
+  cat_colors?: Record<string, string>
+  nhentai_warning?: boolean
+  error?: string
+}
+
+/** NHentai gallery metadata */
+interface CsNhMeta {
+  title?: string
+  page_urls?: string[]
+  num_pages?: number
+  tag_artist?: string[]
+  tag_character?: string[]
+  tag_copyright?: string[]
+  tag_general?: string[]
+  tag_language?: string[]
+  tag_category?: string[]
+  tags?: Array<string | { name: string }>
+  error?: string
+}
+
+/** Plugin gallery metadata */
+interface CsPluginMeta {
+  title?: string
+  page_urls?: string[]
+  page_types?: string[]
+  page_posters?: string[]
+  num_pages?: number
+  tags?: Array<string | { name: string }>
+  gallery_type?: string
+  error?: string
+}
+
+/** Download task status */
+interface CsTaskStatus {
+  status: 'running' | 'completed' | 'failed'
+  result?: { count: number; comics_id?: number }
+  message?: string
+  progress?: number
+  total?: number
+}
+
+/** Plugin source from API */
+interface CsPluginSource {
+  id: string
+  label?: string
+  type?: string
+}
+
+/** Check manga dir response */
+interface CsMangaCheck {
+  error?: string
+  exists?: boolean
+  dir?: string
+}
+
+/** SharedGrid instance methods */
+interface CsSharedGrid {
+  render(items: CsResultWithSource[]): void
+  setLoading(on: boolean): void
+  setEmpty(on: boolean): void
+  clear(): void
+}
+
+// ── Module state ───────────────────────────────────────────────
+
+let _ac: AbortController | null = null
+let _pageAc: AbortController | null = null
+let _autocompleteTimer: ReturnType<typeof setTimeout> | null = null
+let _allResults: CsResultWithSource[] = []
 let _currentPage = 1
 let _apiPage = 1
 let _pageSize = 20
@@ -18,7 +186,7 @@ const prevBtnBottom = document.getElementById('csPrevPageBottom')
 const nextBtnBottom = document.getElementById('csNextPageBottom')
 const pageNumbersBottomEl = document.getElementById('csPageNumbersBottom')
 
-const searchInput = document.getElementById('csInput')
+const searchInput = document.getElementById('csInput') as HTMLInputElement | null
 const searchBtn = document.getElementById('csSearchBtn')
 const grid = document.getElementById('csGrid')
 const loading = document.getElementById('csLoading')
@@ -26,17 +194,16 @@ const autocomplete = document.getElementById('csAutocomplete')
 const prevBtn = document.getElementById('csPrevPageTop')
 const nextBtn = document.getElementById('csNextPageTop')
 const sizeBtns = document.querySelectorAll('.cs-page-size-btn')
-let sourceCbs = document.querySelectorAll('.cs-source input')
+let sourceCbs: NodeListOf<HTMLInputElement> = document.querySelectorAll('.cs-source input')
 
-let _csGrid = null
+let _csGrid: CsSharedGrid | null = null
 let _csPageStart = 0
 
-// Source display maps — dynamically extended with plugin sources
-var _sourceLabels = { r34: 'R34', dan: 'Dan', nhentai: 'NH', eh: 'EH', realbooru: 'Real', gelbooru: 'Gel', e621: 'E621' }
-var _sourceSiteLabels = { r34: 'Rule34', dan: 'Danbooru', nhentai: 'NHentai', eh: 'E-Hentai', realbooru: 'Realbooru', gelbooru: 'Gelbooru', e621: 'E621' }
-var _sourcesTypes = {}
+var _sourceLabels: Record<string, string> = { r34: 'R34', dan: 'Dan', nhentai: 'NH', eh: 'EH', realbooru: 'Real', gelbooru: 'Gel', e621: 'E621' }
+var _sourceSiteLabels: Record<string, string> = { r34: 'Rule34', dan: 'Danbooru', nhentai: 'NHentai', eh: 'E-Hentai', realbooru: 'Realbooru', gelbooru: 'Gelbooru', e621: 'E621' }
+var _sourcesTypes: Record<string, string> = {}
 
-function getActiveSites() {
+function getActiveSites(): string {
   return Array.from(sourceCbs).filter(cb => cb.checked).map(cb => cb.value).join(',')
 }
 
@@ -129,13 +296,13 @@ document.addEventListener('mousedown', function(e) {
   }
 })
 
-function hideAutocomplete() {
+function hideAutocomplete(): void {
   _acIndex = -1
   autocomplete.style.display = 'none'
   autocomplete.innerHTML = ''
 }
 
-async function fetchAutocomplete(q) {
+async function fetchAutocomplete(q: string): Promise<void> {
   try {
     var res = await fetch('/api/tags/autocomplete?q=' + encodeURIComponent(q))
     if (!res.ok) return
@@ -157,7 +324,7 @@ async function fetchAutocomplete(q) {
 }
 
 // Search
-async function doSearch(query) {
+async function doSearch(query: string): Promise<void> {
   if (_ac) _ac.abort()
   _ac = new AbortController()
   var signal = _ac.signal
@@ -195,7 +362,7 @@ if (aiFilter) {
   })
 }
 
-async function fetchPage(rawQuery, sites, pageNum, keepLoading, showLoading) {
+async function fetchPage(rawQuery: string, sites: string, pageNum: number, keepLoading?: boolean, showLoading?: boolean): Promise<void> {
   if (_ac && _ac.signal.aborted) return
   if (showLoading !== false) loading.style.display = 'block'
   try {
@@ -289,7 +456,7 @@ async function fetchPage(rawQuery, sites, pageNum, keepLoading, showLoading) {
   if (!keepLoading) loading.style.display = 'none'
 }
 
-function renderPage() {
+function renderPage(): void {
   var start = (_currentPage - 1) * _pageSize
   var end = Math.min(start + _pageSize, _allResults.length)
   var pageItems = _allResults.slice(start, end)
@@ -306,7 +473,7 @@ function renderPage() {
   renderPageNumbers(totalPages)
 }
 
-function renderPageNumbers(totalPages) {
+function renderPageNumbers(totalPages: number): void {
   var html = ''
   var maxVisible = 7
   var start = 1, end = totalPages
@@ -345,7 +512,7 @@ function renderPageNumbers(totalPages) {
   }
 }
 
-async function goToPage(page) {
+async function goToPage(page: number): Promise<void> {
   if (_pageAc) _pageAc.abort()
   var ac = new AbortController()
   _pageAc = ac
@@ -395,7 +562,7 @@ if (nextBtnBottom) {
   })
 }
 
-function buildPreviewGrid(fps) {
+function buildPreviewGrid(fps: CsFilePreview[]): string {
   if (!fps || fps.length === 0) return '';
   var fp = fps[0];
   var src = fp.preview_url || fp.url || '';
@@ -403,7 +570,7 @@ function buildPreviewGrid(fps) {
 }
 
 // Card HTML — MV .file-card style with multi-file preview support
-function cardHTML(r) {
+function cardHTML(r: CsResultWithSource): string {
   var fps = r.file_previews && r.file_previews.length > 0 ? r.file_previews : null
   var previewHtml = ''
   var fileCount = r.file_count || (fps ? fps.length : 1)
@@ -437,7 +604,7 @@ function cardHTML(r) {
 }
 
 // Skeleton
-function renderSkeletons(n) {
+function renderSkeletons(n: number): string {
   var html = ''
   for (var i = 0; i < n; i++) {
     html += '<div class="cs-skeleton"><div class="cs-skeleton-thumb"></div><div class="cs-skeleton-body"><div class="cs-skeleton-line"></div><div class="cs-skeleton-line"></div></div></div>'
@@ -454,8 +621,8 @@ _csGrid = new SharedGrid(grid, {
   emptyHtml: '<div class="shared-grid-empty">' + _t('mediaDirEmpty') + '</div>'
 })
 
-var _csLb = null;
-function _buildCsLbOpts(catList, tagToCat) {
+var _csLb: CsLbInstance | null = null;
+function _buildCsLbOpts(catList: CsCatItem[], tagToCat: Record<string, string>): CsLbOpts {
   return {
     prefix: 'cs',
     tagPanel: true,
@@ -781,7 +948,7 @@ function _buildCsLbOpts(catList, tagToCat) {
 }
 
 // Lazy-load manga viewer helpers
-function buildMangaViewer(file, media, lb) {
+function buildMangaViewer(file: CsLightboxItem, media: HTMLElement, lb: CsLbInstance): void {
   var CHUNK = 10;
   var totalPages = file._pageUrls.length;
   var totalSpreads = Math.ceil(totalPages / 2);
@@ -901,7 +1068,7 @@ function buildMangaViewer(file, media, lb) {
 }
 
 // Spread gallery viewer: 2 files per spread, side by side, full height
-function buildGalleryViewer(file, media, lb) {
+function buildGalleryViewer(file: CsLightboxItem, media: HTMLElement, lb: CsLbInstance): void {
   var total = file._pageUrls.length;
   var numSpreads = Math.ceil(total / 2);
   var curSpread = 0;
@@ -1103,7 +1270,7 @@ function buildGalleryViewer(file, media, lb) {
   };
 }
 
-function updateNhCategories(lb, tbc) {
+function updateNhCategories(lb: CsLbInstance, tbc: Record<string, string[]>): void {
   var curCatList = lb._getCatListFn ? lb._getCatListFn() : [];
   var newCats = {};
   curCatList.forEach(function(c) { newCats[c.name] = true; });
@@ -1128,7 +1295,7 @@ function updateNhCategories(lb, tbc) {
   }
 }
 
-function _enrichItemWithMetadata(item, r) {
+function _enrichItemWithMetadata(item: CsLightboxItem, r: CsResultWithSource): void {
   // Extract author, avatar_url, created_at from result based on source
   var author = r.author || '';
   var avatar = r.avatar_url || '';
@@ -1143,7 +1310,7 @@ function _enrichItemWithMetadata(item, r) {
   if (date) item._createdAt = date;
 }
 
-function showLightbox(index) {
+function showLightbox(index: number): void {
   var tagToCat = {};
   var catNames = {};
   var catColors = {};
@@ -1227,7 +1394,7 @@ function showLightbox(index) {
   }, 0);
 }
 
-function renderMetadata(lb, file) {
+function renderMetadata(lb: CsLbInstance, file: CsLightboxItem): void {
   // Defer to survive _renderPanel() which replaces panel.innerHTML after _renderMedia
   setTimeout(function() {
     var panel = lb._el('Panel');

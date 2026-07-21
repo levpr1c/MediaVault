@@ -275,7 +275,7 @@ class ApiRawBackend:
         elif site == 'nhentai':
             return self._search_nhentai(query, page, settings)
         elif site == 'ehentai':
-            # No search API — returns empty; use gallery-dl instead
+            # No search API — returns empty
             return {'results': [], 'total': 0}
         return {'results': [], 'total': 0}
 

@@ -4,6 +4,10 @@ import LightboxComponent from './components/Lightbox.vue'
 import PrimeVue from 'primevue/config'
 import 'primeicons/primeicons.css'
 import './style.css'
+import '../../legacy/shared/gallery/lightbox'
+import '../../legacy/shared/find-originals'
+import '../../legacy/content/main.js'
+import '../../legacy/tagfetch/auto/auto'
 
 /* ── Options type ── */
 interface LbOptions {
@@ -19,6 +23,7 @@ interface LbOptions {
   onNavigate?: (dir: number, file: LightboxFile) => void
   onClose?: () => void
   onDownload?: (file: LightboxFile) => void
+  onTagClick?: (tag: string) => void
   downloadLabelFn?: (file: LightboxFile) => string
   hexToRgba?: (hex: string, a: number) => string
   getVisualOrderFn?: () => string[]
@@ -30,6 +35,7 @@ interface LbOptions {
   galleryApplyFilterFn?: () => void
   onRenderMedia?: (file: LightboxFile, el: HTMLElement, instance: unknown) => boolean | void
   onOpenSource?: (file: LightboxFile) => string | null
+  slideshowInterval?: number
 }
 
 /* ── State interface ── */
@@ -49,6 +55,7 @@ interface LbState {
   onNavigate: ((dir: number, file: LightboxFile) => void) | null
   onClose: (() => void) | null
   onDownload: ((file: LightboxFile) => void) | null
+  onTagClick: ((tag: string) => void) | null
   downloadLabelFn: ((file: LightboxFile) => string) | null
   hexToRgba: ((hex: string, a: number) => string) | null
   getVisualOrderFn: (() => string[]) | null
@@ -60,6 +67,7 @@ interface LbState {
   galleryApplyFilterFn: (() => void) | null
   onRenderMedia: ((file: LightboxFile, el: HTMLElement, instance: unknown) => boolean | void) | null
   onOpenSource: ((file: LightboxFile) => string | null) | null
+  slideshowInterval: number | null
 }
 
 /* ── Reactive state ── */
@@ -79,6 +87,7 @@ const state: LbState = reactive({
   onNavigate: null,
   onClose: null,
   onDownload: null,
+  onTagClick: null,
   downloadLabelFn: null,
   hexToRgba: null,
   getVisualOrderFn: null,
@@ -90,6 +99,7 @@ const state: LbState = reactive({
   galleryApplyFilterFn: null,
   onRenderMedia: null,
   onOpenSource: null,
+  slideshowInterval: null,
 })
 
 /* ── Global API ── */
@@ -131,6 +141,7 @@ const app = createApp({
       onNavigate: state.onNavigate ?? undefined,
       onClose: state.onClose ?? undefined,
       onDownload: state.onDownload ?? undefined,
+      onTagClick: state.onTagClick ?? undefined,
       downloadLabelFn: state.downloadLabelFn ?? undefined,
       hexToRgba: state.hexToRgba ?? undefined,
       getVisualOrderFn: state.getVisualOrderFn ?? undefined,
@@ -142,6 +153,7 @@ const app = createApp({
       galleryApplyFilterFn: state.galleryApplyFilterFn ?? undefined,
       onRenderMedia: state.onRenderMedia ?? undefined,
       onOpenSource: state.onOpenSource ?? undefined,
+      slideshowInterval: state.slideshowInterval ?? undefined,
       isOpen: state.isOpen,
       'onUpdate:isOpen': (v: boolean) => { state.isOpen = v },
       currentIndex: state.currentIndex,

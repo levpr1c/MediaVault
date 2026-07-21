@@ -4742,7 +4742,7 @@ def api_admin_plugins_toggle(name):
     })
 
 
-# Статус бэкендов (gallery-dl, api_raw).
+# Статус бэкендов.
 @app.route('/api/admin/backends/status', methods=['GET'])
 @admin_required
 @api_error_handler

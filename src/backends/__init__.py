@@ -1,21 +1,19 @@
 """Tag fetch backends. Each module exports fetch(site, query, params) -> dict."""
 
 from .api_raw import ApiRawBackend
-from .gallerydl import GalleryDlBackend
 
 BACKENDS = {
     'api_raw': ApiRawBackend(),
-    'gallerydl': GalleryDlBackend(),
 }
 
 # Per-site default backends (used when fetch_backend setting is missing)
 _DEFAULT_BACKEND = {
     'rule34': 'api_raw',
     'danbooru': 'api_raw',
-    'nhentai': 'gallerydl',    # gallery-dl NHentai search + gallery fetch
-    'ehentai': 'gallerydl',   # gallery-dl e-hentai search + gallery fetch
-    'kemono': 'gallerydl',
-    'coomer': 'gallerydl',
+    'nhentai': 'api_raw',
+    'ehentai': 'api_raw',
+    'kemono': 'api_raw',
+    'coomer': 'api_raw',
 }
 
 def get_backend(name):

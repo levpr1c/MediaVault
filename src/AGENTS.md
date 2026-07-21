@@ -1,6 +1,6 @@
 # src/ — Бэкенд
 
-**Стек:** Flask + SQLite + Python 3 | **LOC:** ~10k (web_app.py 7912, backends/ ~875, plugins/ ~339)
+**Стек:** Flask + SQLite + Python 3 | **LOC:** ~9.5k (web_app.py 7912, backends/ ~418, plugins/ ~339)
 
 ## Файлы
 
@@ -9,7 +9,6 @@
 | `web_app.py` | 7912 | Весь бэкенд: 122+ роутов, SQLite, аутентификация, API |
 | `credential_store.py` | 124 | Хранилище API ключей (keyring/plain text) |
 | `backends/api_raw.py` | 374 | Прямые HTTP запросы к NHentai API |
-| `backends/gallerydl.py` | 457 | gallery-dl Python API + CLI (Kemono/Coomer) |
 | `plugins/__init__.py` | 193 | PluginManager — загрузчик плагинов |
 | `plugins/interface.py` | 146 | BasePlugin — интерфейс плагинов |
 
@@ -57,13 +56,6 @@
 ## backends/api_raw.py
 
 - `api_raw_nhentai()` — прямой HTTP запрос к NHentai API
-- Используется когда gallery-dl API недоступен
-
-## backends/gallerydl.py
-
-- Универсальный бэкенд: gallery-dl Python API (danbooru, rule34, nhentai, ehentai)
-- CLI subprocess только для Kemono/Coomer
-- Методы: `search()`, `get_gallery()`, `download()`
 
 ## plugins/
 
@@ -81,8 +73,7 @@
 1. **Монолит `web_app.py`** — Flask Blueprints по группам: auth, media, tags, comics, content_search, admin
 2. **Нет миграций БД** — нужен Alembic (сейчас ALTER TABLE вручную)
 3. **Нет индексов** — поиск по тегам тормозит на больших коллекциях
-4. **gallery-dl Python API** — без retry-логики и rate limiting (только для Kemono CLI)
-5. **`isinstance` проверки** — плагины возвращают dict вместо объектов (нестандартно)
+4. **`isinstance` проверки** — плагины возвращают dict вместо объектов (нестандартно)
 
 ### Что НЕ трогать
 - Порядок декораторов `@app.route` → `@admin_required` → `@api_error_handler`

@@ -649,7 +649,8 @@ var MediaVaultGallery = (function() {
       b.classList.toggle('active', b.dataset.size === size);
     });
     try { localStorage.setItem('mediavault_thumb_size', size); } catch(e) {}
-    updateFixedColumns();
+    renderGalleryContent();
+    _syncURL();
   }
 
   // Обработка ввода в поисковую строку (показ автокомплита)

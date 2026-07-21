@@ -36,6 +36,7 @@ const props = defineProps<{
   onClose?: (() => void) | null
   readonly?: boolean
   onDownload?: ((file: LightboxFile) => void) | null
+  onTagClick?: ((tag: string) => void) | null
   downloadLabelFn?: ((file: LightboxFile) => string) | null
   hexToRgba?: (hex: string, a: number) => string
   getVisualOrderFn?: () => string[]
@@ -47,6 +48,7 @@ const props = defineProps<{
   galleryApplyFilterFn?: (() => void) | null
   onRenderMedia?: ((file: LightboxFile, mediaEl: HTMLElement, instance: unknown) => boolean | void) | null
   onOpenSource?: ((file: LightboxFile) => string | null) | null
+  slideshowInterval?: number
   isOpen?: boolean
   currentIndex: number
   data: LightboxFile[]
@@ -97,7 +99,11 @@ const navFading = ref(false)
 const pulseActive = ref(false)
 const slideDirection = ref(0) // 0=none, 1=next, -1=prev
 const mediaLoaded = ref(false)
-const toolbarPos = ref({ top: '0px', left: '50%' })
+const renderMediaHandled = ref(false)
+const slideshowActive = ref(false)
+const showShortcutsHelp = ref(false)
+let slideshowTimer: ReturnType<typeof setTimeout> | null = null
+const toolbarPos = ref({ top: Math.round(window.innerHeight / 2 + 40) + 'px', left: '50%' })
 let contentRO: ResizeObserver | null = null
 
 /* ───────── FLIP zoom state ───────── */
@@ -196,6 +202,9 @@ const toolbarZoomClass = computed(() => ({
   'lb-zoom-toolbar': isZoomed.value
 }))
 
+/* ───────── Slideshow computed ───────── */
+const _slideshowInterval = computed(() => props.slideshowInterval || 3000)
+
 /* ───────── Tag panel computed ───────── */
 const groupedTags = computed(() => {
   if (!currentFile.value) return { groups: [] as { cat: CatItem; tags: string[] }[], noCat: [] as string[] }
@@ -221,6 +230,29 @@ const groupedTags = computed(() => {
 /* ───────── ID helpers ───────── */
 function _id(name: string) {
   return p.value + name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+/* ───────── onRenderMedia bridge ───────── */
+const lbInstance = {
+  _renderContent(force?: boolean) {
+    if (force) {
+      renderMediaHandled.value = false
+      nextTick(() => tryRenderMedia())
+    }
+  },
+  _id(suffix: string) { return p.value + suffix },
+  _el(suffix: string) { return document.getElementById(p.value + suffix) },
+  _sizeLb(w: number, h: number) { sizeLb(w, h) }
+}
+
+function tryRenderMedia() {
+  if (!props.onRenderMedia || !currentFile.value || isVideo.value) return
+  const el = mediaRef.value
+  if (!el) return
+  const result = props.onRenderMedia(currentFile.value, el, lbInstance)
+  if (result === true || result === false) {
+    renderMediaHandled.value = true
+  }
 }
 
 /* ───────── Utility ───────── */
@@ -302,6 +334,8 @@ function exitZoom() {
     overlayY.value = 0
     isDragging.value = false
     document.body.style.overflow = ''
+    // Animate toolbar back below content
+    nextTick(scheduleToolbarPos)
   }, 200)
 }
 
@@ -325,6 +359,9 @@ function toggleZoom() {
   overlayX.value = 0
   overlayY.value = 0
   document.body.style.overflow = 'hidden'
+  // Animate toolbar to bottom-center of viewport
+  const tbH = toolbarRef.value?.offsetHeight || 40
+  toolbarPos.value = { top: (window.innerHeight - tbH - 20) + 'px', left: '50%' }
 
   // After Vue renders the overlay, capture its position and start FLIP
   nextTick(() => {
@@ -359,6 +396,35 @@ function zoomOut() {
   if (isZoomed.value) {
     overlayScale.value = Math.max(0.3, overlayScale.value / 1.4)
     if (overlayScale.value <= 0.3) exitZoom()
+  } else {
+    // Open zoom mode with photo scaled down (mirror of zoomIn)
+    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
+    if (img) {
+      flipSourceRect.value = img.getBoundingClientRect()
+    } else {
+      flipSourceRect.value = null
+    }
+    isZoomed.value = true
+    overlayScale.value = 0.7
+    overlayX.value = 0
+    overlayY.value = 0
+    document.body.style.overflow = 'hidden'
+    const tbH = toolbarRef.value?.offsetHeight || 40
+    toolbarPos.value = { top: (window.innerHeight - tbH - 20) + 'px', left: '50%' }
+    nextTick(() => {
+      if (!flipSourceRect.value) return
+      const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
+      if (canvasEl) {
+        flipTargetRect.value = canvasEl.getBoundingClientRect()
+        flipActive.value = true
+        flipNoTransition.value = true
+        requestAnimationFrame(() => {
+          flipNoTransition.value = false
+          void document.body.offsetHeight
+          flipActive.value = false
+        })
+      }
+    })
   }
 }
 
@@ -384,8 +450,9 @@ function sizeLb(iw: number, ih: number) {
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
-  // Photo height gets full maxH — not shared with tag panel
-  let photoH = maxH
+  // Don't upscale beyond natural image size — keeps small images from
+  // looking tiny inside an oversized container on high-res screens
+  let photoH = Math.min(maxH, ih)
   let photoW = photoH * aspect
   if (photoW > maxW) {
     photoW = maxW
@@ -436,7 +503,29 @@ function cleanupVideoError() {
   })
 }
 
+/* ───────── Slideshow ───────── */
+function startSlideshow() {
+  slideshowActive.value = true
+  scheduleSlideshowNext()
+}
+function stopSlideshow() {
+  slideshowActive.value = false
+  if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
+}
+function toggleSlideshow() {
+  if (slideshowActive.value) stopSlideshow(); else startSlideshow()
+}
+function scheduleSlideshowNext() {
+  if (slideshowTimer) clearTimeout(slideshowTimer)
+  slideshowTimer = setTimeout(() => {
+    if (!props.isOpen || !slideshowActive.value) return
+    navigateNext()
+    scheduleSlideshowNext()
+  }, _slideshowInterval.value)
+}
+
 function navigatePrev() {
+  if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex > 0) {
     slideDirection.value = -1
     navFading.value = true
@@ -448,6 +537,7 @@ function navigatePrev() {
 }
 
 function navigateNext() {
+  if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex < props.data.length - 1) {
     slideDirection.value = 1
     navFading.value = true
@@ -570,6 +660,7 @@ function deleteSelectedTags() {
 }
 
 function onTagChipClick(tag: string) {
+  props.onTagClick?.(tag)
   if (deleteMode.value && isAdmin.value && !props.readonly) {
     toggleTagDeletion(tag)
   } else if (props.onSearchByTag) {
@@ -587,9 +678,12 @@ function onAutocompleteSelect(tag: string) {
 function resetZoomToOriginal() {
   if (isZoomed.value) {
     overlayScale.value = 1
+    overlayX.value = 0
+    overlayY.value = 0
   } else {
     const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
     if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
+    nextTick(scheduleToolbarPos)
   }
 }
 
@@ -668,7 +762,8 @@ function preloadImages() {
 function onOverlayClick(e: MouseEvent) {
   if (isZoomed.value) return
   const target = e.target as HTMLElement
-  if (target === overlayRef.value || target.closest('.sl-overlay-bg')) {
+  // Close when clicking dark background area (overlay-bg or overlay container itself)
+  if (target === overlayRef.value || target === e.currentTarget || target.closest('.sl-overlay-bg')) {
     if (Date.now() - lastDragTime > 200) doClose()
   }
 }
@@ -704,9 +799,7 @@ function doOpen(index: number) {
     initSizeBox()
     resetHideTimer()
     preloadImages()
-    updateToolbarPos()
-    // Re-position after image load, sizeLb, and CSS height transition settle
-    scheduleToolbarPos()
+    // Toolbar positioning deferred to onMediaLoad — prevents toolbar at page bottom before image loads
     // Observe for future resizes (tag panel toggle, window resize)
     if (contentRO && contentRef.value) {
       contentRO.disconnect()
@@ -716,6 +809,7 @@ function doOpen(index: number) {
 }
 
 function doClose() {
+  stopSlideshow()
   exitZoom()
   const media = mediaRef.value
   if (media) {
@@ -746,8 +840,8 @@ function doClose() {
 
 /* ───────── Toolbar position ───────── */
 function updateToolbarPos() {
-  const el = contentRef.value
-  if (!el || isZoomed.value) return
+  const el = mediaRef.value || contentRef.value
+  if (!el || isZoomed.value || !mediaLoaded.value) return
   const r = el.getBoundingClientRect()
   toolbarPos.value = {
     top: (r.bottom + 8) + 'px',
@@ -880,6 +974,10 @@ function onTouchEnd(e: TouchEvent) {
 /* ───────── Keyboard ───────── */
 function onKeydown(e: KeyboardEvent) {
   if (!props.isOpen) return
+  if (showShortcutsHelp.value) {
+    if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); showShortcutsHelp.value = false; return }
+    e.preventDefault(); return
+  }
   if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'TEXTAREA') {
     if (e.key === 'Enter' && (e.target as HTMLElement).id === _id('TagInput')) {
       addTagFromInput()
@@ -904,6 +1002,7 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   // Normal mode: arrows navigate
+  if (e.key === '?') { e.preventDefault(); showShortcutsHelp.value = true; return }
   if (e.key === 'ArrowLeft') { e.preventDefault(); navigatePrev() }
   if (e.key === 'ArrowRight') { e.preventDefault(); navigateNext() }
   if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFullscreen() }
@@ -912,6 +1011,7 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
   if (e.key === 'Home') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', 0) } }
   if (e.key === 'End') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', props.data.length - 1) } }
+  if (e.key === 's' || e.key === 'S') { e.preventDefault(); toggleSlideshow() }
 }
 
 /* ───────── Wheel zoom ───────── */
@@ -1037,13 +1137,23 @@ function onResize() {
 
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
-  if (open) mediaLoaded.value = false
+  if (open) {
+    mediaLoaded.value = false
+    renderMediaHandled.value = false
+  }
   if (open && props.currentIndex >= 0) doOpen(props.currentIndex)
+  if (open && props.onRenderMedia && currentFile.value && !isVideo.value) {
+    nextTick(() => tryRenderMedia())
+  }
 })
 
 watch(() => props.currentIndex, () => {
+  renderMediaHandled.value = false
   mediaLoaded.value = false
   if (props.isOpen) doOpen(props.currentIndex)
+  if (props.onRenderMedia && currentFile.value && !isVideo.value) {
+    nextTick(() => tryRenderMedia())
+  }
 })
 
 // Re-position toolbar when tag panel opens/closes (content height changes)
@@ -1068,6 +1178,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', onResize)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   cancelHideTimer()
+  if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   contentRO?.disconnect()
   contentRO = null
@@ -1142,8 +1253,8 @@ onUnmounted(() => {
             @dblclick="toggleVideoFullscreen"
             ref="videoElement"
           ></video>
-          <div v-if="!isVideo && !mediaLoaded" class="lb-skeleton"></div>
-          <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
+          <div v-if="!isVideo && !mediaLoaded && !renderMediaHandled" class="lb-skeleton"></div>
+          <div v-if="!isVideo && !renderMediaHandled" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
             <img
               v-for="(item, i) in multiItems"
               :key="i"
@@ -1261,7 +1372,7 @@ onUnmounted(() => {
         :id="p + 'Toolbar'"
         class="lightbox-toolbar"
         :class="toolbarZoomClass"
-        :style="isZoomed ? {} : { top: toolbarPos.top, left: toolbarPos.left }"
+        :style="{ top: toolbarPos.top, left: toolbarPos.left }"
       >
         <template v-if="!isVideo">
           <button @click="toggleZoom" title="Zoom">
@@ -1280,6 +1391,10 @@ onUnmounted(() => {
           </button>
           <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
             <PhArrowSquareOut :size="18" weight="bold" />
+          </button>
+          <button @click="toggleSlideshow" :title="slideshowActive ? 'Stop Slideshow' : 'Start Slideshow'">
+            <PhPause v-if="slideshowActive" :size="18" weight="bold" />
+            <PhPlay v-else :size="18" weight="bold" />
           </button>
         </template>
         <template v-else>
@@ -1334,6 +1449,27 @@ onUnmounted(() => {
         </div>
 
       </div>
+
+      <!-- Keyboard shortcuts help -->
+      <div v-if="showShortcutsHelp" class="lb-shortcuts-overlay" @click.self="showShortcutsHelp = false">
+        <div class="lb-shortcuts-panel">
+          <div class="lb-shortcuts-header">
+            <h3>Keyboard Shortcuts</h3>
+            <button @click="showShortcutsHelp = false"><PhX :size="18" weight="bold" /></button>
+          </div>
+          <div class="lb-shortcuts-grid">
+            <div class="lb-shortcut"><kbd>←</kbd><kbd>→</kbd><span>Navigate prev/next</span></div>
+            <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>
+            <div class="lb-shortcut"><kbd>0</kbd><span>Reset zoom</span></div>
+            <div class="lb-shortcut"><kbd>F</kbd><span>Toggle fullscreen</span></div>
+            <div class="lb-shortcut"><kbd>S</kbd><span>Toggle slideshow</span></div>
+            <div class="lb-shortcut"><kbd>?</kbd><span>Show this help</span></div>
+            <div class="lb-shortcut"><kbd>Esc</kbd><span>Close / Exit zoom</span></div>
+            <div class="lb-shortcut"><kbd>Home</kbd><span>First item</span></div>
+            <div class="lb-shortcut"><kbd>End</kbd><span>Last item</span></div>
+          </div>
+        </div>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -1346,7 +1482,7 @@ onUnmounted(() => {
 .shared-lightbox.initial-open{transform:none!important;transition:opacity .18s ease!important}
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
-.shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);pointer-events:none}
 .shared-lightbox .lightbox-content{flex-shrink:0;display:flex;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
@@ -1365,10 +1501,10 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, top .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:fixed;transform:translateX(-50%);z-index:10;flex-shrink:0}
-.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:10000}
+.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, top .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:fixed;width:280px;transform:translateX(-50%);z-index:10;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{z-index:10000}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
-.shared-lightbox .lightbox-toolbar.lb-video-toolbar{width:auto;padding:6px 14px;gap:8px}
+.shared-lightbox .lightbox-toolbar.lb-video-toolbar{width:420px;padding:6px 14px;gap:8px}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
@@ -1471,4 +1607,14 @@ onUnmounted(() => {
 .lb-skeleton{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
 .lb-skeleton::after{content:'';width:200px;height:14px;border-radius:7px;background:linear-gradient(90deg,rgba(255,255,255,.06) 25%,rgba(255,255,255,.12) 50%,rgba(255,255,255,.06) 75%);background-size:200% 100%;animation:lbShimmer 1.5s infinite}
 @keyframes lbShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.lb-shortcuts-overlay{position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(6px);animation:fadeIn .15s ease}
+.lb-shortcuts-panel{background:rgba(40,40,40,.95);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:20px 24px;min-width:280px;max-width:360px;box-shadow:0 8px 40px rgba(0,0,0,.5);backdrop-filter:blur(12px)}
+.lb-shortcuts-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.lb-shortcuts-header h3{margin:0;font-size:15px;color:#e0e0e0}
+.lb-shortcuts-header button{background:none;border:none;color:rgba(255,255,255,.6);cursor:pointer;padding:4px;border-radius:4px;display:flex}
+.lb-shortcuts-header button:hover{color:#fff}
+.lb-shortcuts-grid{display:flex;flex-direction:column;gap:6px}
+.lb-shortcut{display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(255,255,255,.7)}
+.lb-shortcut span{flex:1}
+.lb-shortcut kbd{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:2px 7px;font-family:inherit;font-size:12px;color:#e0e0e0;min-width:24px;text-align:center}
 </style>

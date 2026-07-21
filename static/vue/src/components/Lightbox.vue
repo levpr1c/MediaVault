@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   PhX, PhCaretLeft, PhCaretRight, PhDownloadSimple,
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
-  PhArrowCounterClockwise, PhArrowSquareOut,
+  PhRectangle, PhArrowSquareOut,
   PhSpeakerSimpleHigh, PhCornersIn, PhCornersOut,
   PhPause, PhPlay
 } from '@phosphor-icons/vue'
@@ -96,6 +96,9 @@ const isOpenReady = ref(false)
 const navFading = ref(false)
 const pulseActive = ref(false)
 const slideDirection = ref(0) // 0=none, 1=next, -1=prev
+const mediaLoaded = ref(false)
+const toolbarPos = ref({ top: '0px', left: '50%' })
+let contentRO: ResizeObserver | null = null
 
 /* ───────── FLIP zoom state ───────── */
 const flipActive = ref(false)
@@ -133,6 +136,7 @@ let lastDragTime = 0
 let touchStartX = 0
 let touchStartY = 0
 let touchStartTime = 0
+let lastTapTime = 0
 let pinchStartDist = 0
 let pinchStartScale = 1
 
@@ -238,7 +242,7 @@ function resetHideTimer() {
   toolbarHidden.value = false
   hideTimer = setTimeout(() => {
     toolbarHidden.value = true
-  }, 3200)
+  }, 2000)
 }
 
 function cancelHideTimer() {
@@ -700,6 +704,14 @@ function doOpen(index: number) {
     initSizeBox()
     resetHideTimer()
     preloadImages()
+    updateToolbarPos()
+    // Re-position after image load, sizeLb, and CSS height transition settle
+    scheduleToolbarPos()
+    // Observe for future resizes (tag panel toggle, window resize)
+    if (contentRO && contentRef.value) {
+      contentRO.disconnect()
+      contentRO.observe(contentRef.value)
+    }
   })
 }
 
@@ -732,13 +744,38 @@ function doClose() {
   }
 }
 
+/* ───────── Toolbar position ───────── */
+function updateToolbarPos() {
+  const el = contentRef.value
+  if (!el || isZoomed.value) return
+  const r = el.getBoundingClientRect()
+  toolbarPos.value = {
+    top: (r.bottom + 8) + 'px',
+    left: (r.left + r.width / 2) + 'px',
+  }
+}
+
+/* Debounced re-position: called after layout settles (image load, sizeLb, tag panel) */
+let _toolbarPosTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleToolbarPos() {
+  if (_toolbarPosTimer) clearTimeout(_toolbarPosTimer)
+  _toolbarPosTimer = setTimeout(() => {
+    _toolbarPosTimer = null
+    updateToolbarPos()
+  }, 300)
+}
+
 /* ───────── Media rendering ───────── */
 function onMediaLoad(e: Event) {
+  mediaLoaded.value = true
   const img = e.target as HTMLImageElement
   if (img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
   navFading.value = false
   applySlideIn()
-  nextTick(() => overlayRef.value?.classList.remove('initial-open'))
+  nextTick(() => {
+    overlayRef.value?.classList.remove('initial-open')
+    scheduleToolbarPos()
+  })
   resetHideTimer()
 }
 
@@ -763,7 +800,7 @@ function onVideoLoaded(e: Event) {
   applySlideIn()
   // Size lightbox to video dimensions
   if (video.videoWidth && video.videoHeight) sizeLb(video.videoWidth, video.videoHeight)
-  nextTick(() => overlayRef.value?.classList.remove('initial-open'))
+  nextTick(() => { overlayRef.value?.classList.remove('initial-open'); scheduleToolbarPos() })
   resetHideTimer()
 }
 
@@ -826,6 +863,16 @@ function onTouchEnd(e: TouchEvent) {
   const t = e.changedTouches[0]
   const dx = t.screenX - touchStartX
   const dy = t.screenY - touchStartY
+  // Double-tap detection (tap = dt < 300 and movement < 10px)
+  const dist = Math.sqrt(dx * dx + dy * dy)
+  if (dt < 300 && dist < 10) {
+    if (Date.now() - lastTapTime < 300) {
+      e.preventDefault()
+      if (isZoomed.value) { exitZoom() } else { toggleZoom() }
+    }
+    lastTapTime = Date.now()
+    return
+  }
   if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return
   if (dx < 0) navigateNext(); else navigatePrev()
 }
@@ -984,16 +1031,24 @@ function onResize() {
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   resizeRAF = requestAnimationFrame(() => {
     if (props.isOpen && !isZoomed.value) sizeAuto()
+    if (props.isOpen) updateToolbarPos()
   })
 }
 
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
+  if (open) mediaLoaded.value = false
   if (open && props.currentIndex >= 0) doOpen(props.currentIndex)
 })
 
 watch(() => props.currentIndex, () => {
+  mediaLoaded.value = false
   if (props.isOpen) doOpen(props.currentIndex)
+})
+
+// Re-position toolbar when tag panel opens/closes (content height changes)
+watch(() => props.tagPanel, () => {
+  nextTick(scheduleToolbarPos)
 })
 
 /* ───────── Lifecycle ───────── */
@@ -1005,6 +1060,7 @@ onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  contentRO = new ResizeObserver(() => updateToolbarPos())
 })
 
 onUnmounted(() => {
@@ -1013,6 +1069,8 @@ onUnmounted(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   cancelHideTimer()
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
+  contentRO?.disconnect()
+  contentRO = null
 })
 </script>
 
@@ -1035,7 +1093,7 @@ onUnmounted(() => {
 
       <!-- Close button -->
       <button :id="p + 'Close'" class="lightbox-close" @click="doClose" aria-label="Close lightbox">
-        <PhX :size="20" />
+        <PhX :size="20" weight="bold" />
       </button>
 
       <!-- Content area -->
@@ -1058,10 +1116,10 @@ onUnmounted(() => {
           <!-- Left navigation -->
           <template v-if="arrowNav">
             <button class="lb-arrow left" :id="p + 'ArrowLeft'" title="Previous" @click.stop="navigatePrev">
-              <PhCaretLeft :size="20" />
+              <PhCaretLeft :size="20" weight="bold" />
             </button>
             <button class="lb-arrow right" :id="p + 'ArrowRight'" title="Next" @click.stop="navigateNext">
-              <PhCaretRight :size="20" />
+              <PhCaretRight :size="20" weight="bold" />
             </button>
           </template>
           <template v-else>
@@ -1084,6 +1142,7 @@ onUnmounted(() => {
             @dblclick="toggleVideoFullscreen"
             ref="videoElement"
           ></video>
+          <div v-if="!isVideo && !mediaLoaded" class="lb-skeleton"></div>
           <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
             <img
               v-for="(item, i) in multiItems"
@@ -1094,6 +1153,7 @@ onUnmounted(() => {
               @load="onMediaLoad"
             />
           </div>
+
         </div>
 
         <!-- Tag panel -->
@@ -1111,7 +1171,7 @@ onUnmounted(() => {
           <!-- Download button -->
           <div v-if="onDownload && currentFile.path" style="margin-bottom:4px">
             <button :id="p + 'DownloadBtn'" class="lb-download-btn" title="Download" @click="onDownload(currentFile)">
-              <PhDownloadSimple :size="18" />
+              <PhDownloadSimple :size="18" weight="bold" />
               <span v-if="downloadLabelFn">{{ downloadLabelFn(currentFile) }}</span>
             </button>
           </div>
@@ -1195,52 +1255,53 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Toolbar (floating pill) -->
+      <!-- Toolbar (floating outside content, below media) -->
       <div
         ref="toolbarRef"
         :id="p + 'Toolbar'"
         class="lightbox-toolbar"
         :class="toolbarZoomClass"
+        :style="isZoomed ? {} : { top: toolbarPos.top, left: toolbarPos.left }"
       >
         <template v-if="!isVideo">
           <button @click="toggleZoom" title="Zoom">
-            <PhMagnifyingGlassPlus :size="18" />
+            <PhMagnifyingGlassPlus :size="18" weight="bold" />
           </button>
           <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
-            <PhMinus :size="18" />
+            <PhMinus :size="18" weight="bold" />
           </button>
           <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
           <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
           <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
-            <PhPlus :size="18" />
+            <PhPlus :size="18" weight="bold" />
           </button>
           <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
-            <PhArrowCounterClockwise :size="18" />
+            <PhRectangle :size="18" weight="bold" />
           </button>
           <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-            <PhArrowSquareOut :size="18" />
+            <PhArrowSquareOut :size="18" weight="bold" />
           </button>
         </template>
         <template v-else>
           <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
-            <PhCornersIn v-if="isVideoFullscreen" :size="18" />
-            <PhCornersOut v-else :size="18" />
+            <PhCornersIn v-if="isVideoFullscreen" :size="18" weight="bold" />
+            <PhCornersOut v-else :size="18" weight="bold" />
           </button>
           <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-            <PhPause v-if="videoPlaying" :size="18" />
-            <PhPlay v-else :size="18" />
+            <PhPause v-if="videoPlaying" :size="18" weight="bold" />
+            <PhPlay v-else :size="18" weight="bold" />
           </button>
           <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
           <input type="range" min="0" :max="videoDuration || 0" step="0.1"
                  :value="videoCurrentTime" @input="seekVideo"
                  class="lb-video-seek" />
           <div class="lb-video-volume-wrap">
-            <PhSpeakerSimpleHigh :size="16" />
+            <PhSpeakerSimpleHigh :size="16" weight="bold" />
             <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
           </div>
           <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
           <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-            <PhArrowSquareOut :size="18" />
+            <PhArrowSquareOut :size="18" weight="bold" />
           </button>
         </template>
       </div>
@@ -1304,7 +1365,7 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, position .35s cubic-bezier(0.16,1,0.31,1), bottom .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:relative;margin:8px auto 0;width:auto;z-index:10;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, top .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:fixed;transform:translateX(-50%);z-index:10;flex-shrink:0}
 .shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:10000}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar.lb-video-toolbar{width:auto;padding:6px 14px;gap:8px}
@@ -1332,7 +1393,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-panel .lb-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}
 .shared-lightbox .lightbox-panel .lb-input-row{display:flex;gap:6px}
 .shared-lightbox .lightbox-panel .lb-autocomplete-wrap{position:relative}
-.shared-lightbox .lightbox-panel .lb-autocomplete-dropdown{position:absolute;top:0;left:0;right:0;background:var(--surface,#222);border:1px solid var(--border,#444);border-radius:4px;z-index:10;max-height:200px;overflow-y:auto}
+.shared-lightbox .lightbox-panel .lb-autocomplete-dropdown{position:absolute;bottom:100%;left:0;right:0;margin-bottom:4px;background:var(--surface,#222);border:1px solid var(--border,#444);border-radius:4px;z-index:10;max-height:200px;overflow-y:auto}
 .shared-lightbox .lightbox-panel .lb-del-bar{display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:6px 0;border-top:1px solid var(--border,#444)}
 .shared-lightbox .lightbox-panel .lb-del-count{font-size:12px;color:var(--text2,#888);flex:1}
 .shared-lightbox .lightbox-panel .lb-del-confirm{background:#ff4444;color:#fff;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px}
@@ -1371,7 +1432,7 @@ onUnmounted(() => {
 }
 
 /* Multi-page canvas */
-.zoom-canvas{flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%;padding:0 4vw;box-sizing:border-box}
+.zoom-canvas{flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:4px;width:100%;max-width:100%;max-height:100%;padding:0 4vw;box-sizing:border-box}
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
@@ -1405,4 +1466,9 @@ onUnmounted(() => {
 .lb-video-seek::-webkit-slider-thumb:hover{transform:scale(1.2)}
 .lb-video-seek::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;border:none;cursor:pointer;transition:transform .1s}
 .lb-video-seek::-moz-range-thumb:hover{transform:scale(1.2)}
+
+/* Loading skeleton */
+.lb-skeleton{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.lb-skeleton::after{content:'';width:200px;height:14px;border-radius:7px;background:linear-gradient(90deg,rgba(255,255,255,.06) 25%,rgba(255,255,255,.12) 50%,rgba(255,255,255,.06) 75%);background-size:200% 100%;animation:lbShimmer 1.5s infinite}
+@keyframes lbShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 </style>

@@ -435,12 +435,8 @@ function triggerPulse() {
 
 /* ───────── Sizing ───────── */
 function initSizeBox() {
-  const box = contentRef.value
-  if (!box) return
-  // Set container height immediately based on viewport — photo will fit into this
-  const h = window.innerHeight * 0.9
-  box.style.height = h + 'px'
-  // Width will be set by sizeLb after image loads (based on aspect ratio)
+  // Container sizes naturally from content — no forced height override.
+  // sizeLb() sets explicit width/height after image loads.
 }
 
 function sizeLb(iw: number, ih: number) {

@@ -167,21 +167,14 @@ var TagfetchAuto = (function() {
     });
   }
 
-  // --- Lightbox (ленивая инициализация — lightbox.js грузится после auto.js) ---
-  var _autoLb = null;
   function openAutoLightbox(path) {
-    if (!_autoLb) {
-      try { if (typeof Lightbox === 'undefined') return; } catch(e) { return; }
-      try {
-        _autoLb = new window.Lightbox({
-          prefix: 'auto',
-          tagPanel: false,
-          mediaUrlFn: function(path) { return MediaVaultAPI.mediaUrl(path); }
-        });
-      } catch(e) { return; }
-    }
+    if (!window.Lb) return;
     var idx = _autoResults.findIndex(function(r) { return r.path === path; });
-    if (idx >= 0) _autoLb.open(idx, _autoResults);
+    if (idx >= 0) window.Lb.open(idx, _autoResults, {
+      prefix: 'auto',
+      tagPanel: false,
+      mediaUrlFn: function(path) { return MediaVaultAPI.mediaUrl(path); }
+    });
   }
 
   // Включение/выключение авто-скролла к новым карточкам

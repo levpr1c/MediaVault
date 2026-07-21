@@ -1,32 +1,30 @@
 // ============================================================
 // MV Gallery Lightbox — uses shared Lightbox with tag panel
+// Lazy-initializes window.Lightbox (set by Vue module after load)
 // ============================================================
 var MediaVaultLightbox = (function() {
-  var _mvInstance = new window.Lightbox({
-    prefix: 'lb',
-    tagPanel: true,
-    mediaUrlFn: function(path) { return MediaVaultAPI.mediaUrl(path); },
-    nameFn: function(f) { return f.name; },
-    onSaveTags: function(path, tags) {
-      return MediaVaultAPI.saveFile(path, tags);
-    },
-    getVisualOrderFn: function() { return MediaVaultGallery.getVisualOrder(); },
-    getFilteredDataFn: function() { return MediaVaultGallery.getFilteredData(); },
-    getCatListFn: function() { return MediaVaultTags.getCatList(); },
-    getTagCategoryNameFn: function(tag) { return MediaVaultTags.getTagCategoryName(tag); },
-    hexToRgba: function(hex, a) { return MediaVaultTags.hexToRgba(hex, a); },
-    galleryRefreshFn: function(path, tags) { MediaVaultGallery.refreshGalleryItem(path, tags); },
-    gallerySetSearchFn: function(tag) { MediaVaultGallery.setSearchQuery(tag); },
-    galleryApplyFilterFn: function() { MediaVaultGallery.applyFilter(); }
-  });
-
   return {
-    open: function(idx, data) { _mvInstance.open(idx, data); },
-    close: function() { _mvInstance.close(); },
-    prev: function() { _mvInstance._prev(); },
-    next: function() { _mvInstance._next(); },
+    open: function(idx, data) {
+      window.Lb.open(idx, data, {
+        prefix: 'lb',
+        tagPanel: true,
+        mediaUrlFn: function(path) { return MediaVaultAPI.mediaUrl(path); },
+        nameFn: function(f) { return f.name; },
+        onSaveTags: function(path, tags) {
+          return MediaVaultAPI.saveFile(path, tags);
+        },
+        getVisualOrderFn: function() { return MediaVaultGallery.getVisualOrder(); },
+        getFilteredDataFn: function() { return MediaVaultGallery.getFilteredData(); },
+        getCatListFn: function() { return MediaVaultTags.getCatList(); },
+        getTagCategoryNameFn: function(tag) { return MediaVaultTags.getTagCategoryName(tag); },
+        hexToRgba: function(hex, a) { return MediaVaultTags.hexToRgba(hex, a); },
+        galleryRefreshFn: function(path, tags) { MediaVaultGallery.refreshGalleryItem(path, tags); },
+        gallerySetSearchFn: function(tag) { MediaVaultGallery.setSearchQuery(tag); },
+        galleryApplyFilterFn: function() { MediaVaultGallery.applyFilter(); }
+      });
+    },
+    close: function() { window.Lb.close(); },
     init: function() {},
-    addTagFromInput: function() { _mvInstance._addTagFromInput(); },
     showBulkAutocomplete: function(query) { _showBulkAutocomplete(query); }
   };
 

@@ -9,6 +9,7 @@
     "type-check": "vue-tsc --noEmit"
   },
   "dependencies": {
+    "@phosphor-icons/vue": "^2.2.1",
     "primeicons": "^8.0.0",
     "primevue": "^4.0.0",
     "vue": "^3.5.0"

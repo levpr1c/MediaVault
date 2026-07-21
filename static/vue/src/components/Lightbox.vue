@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import {
+  PhX, PhCaretLeft, PhCaretRight, PhDownloadSimple,
+  PhMagnifyingGlassPlus, PhMinus, PhPlus,
+  PhArrowCounterClockwise, PhArrowSquareOut,
+  PhSpeakerSimpleHigh, PhCornersIn, PhCornersOut,
+  PhPause, PhPlay
+} from '@phosphor-icons/vue'
 
 /* ───────── Types ───────── */
 export interface LightboxFile {
@@ -178,6 +185,12 @@ const multiItems = computed<LightboxFile[]>(() => {
 })
 const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) : 'Media viewer')
 const isDesktop = computed(() => typeof window !== 'undefined' && window.innerWidth > 768)
+
+const toolbarZoomClass = computed(() => ({
+  'lb-toolbar-hidden': toolbarHidden.value,
+  'lb-video-toolbar': isVideo.value,
+  'lb-zoom-toolbar': isZoomed.value
+}))
 
 /* ───────── Tag panel computed ───────── */
 const groupedTags = computed(() => {
@@ -873,6 +886,7 @@ function onOverlayMouseDown(e: MouseEvent) {
 }
 
 function onOverlayMouseMove(e: MouseEvent) {
+  resetHideTimer()
   if (!isDragging.value) return
   const dx = e.clientX - dragStartX
   const dy = e.clientY - dragStartY
@@ -1021,11 +1035,11 @@ onUnmounted(() => {
 
       <!-- Close button -->
       <button :id="p + 'Close'" class="lightbox-close" @click="doClose" aria-label="Close lightbox">
-        <i class="pi pi-times"></i>
+        <PhX :size="20" />
       </button>
 
       <!-- Content area -->
-      <div ref="contentRef" class="lightbox-content lb-flex-col" :class="{ fullscreen, 'lb-pulse': pulseActive }">
+      <div ref="contentRef" class="lightbox-content" :class="{ fullscreen, 'lb-pulse': pulseActive }">
         <!-- Media area -->
         <div
           ref="mediaRef"
@@ -1039,14 +1053,15 @@ onUnmounted(() => {
           @mouseleave="onMediaMouseLeave"
           @touchmove.passive="onTouchMove"
           @touchend.passive="onTouchEnd"
+          @click="onMediaClick"
         >
           <!-- Left navigation -->
           <template v-if="arrowNav">
             <button class="lb-arrow left" :id="p + 'ArrowLeft'" title="Previous" @click.stop="navigatePrev">
-              <i class="pi pi-chevron-left"></i>
+              <PhCaretLeft :size="20" />
             </button>
             <button class="lb-arrow right" :id="p + 'ArrowRight'" title="Next" @click.stop="navigateNext">
-              <i class="pi pi-chevron-right"></i>
+              <PhCaretRight :size="20" />
             </button>
           </template>
           <template v-else>
@@ -1079,55 +1094,6 @@ onUnmounted(() => {
               @load="onMediaLoad"
             />
           </div>
-
-        </div>
-
-        <!-- Toolbar -->
-        <div
-          ref="toolbarRef"
-          :id="p + 'Toolbar'"
-          class="lightbox-toolbar"
-          :class="{ 'lb-toolbar-hidden': toolbarHidden }"
-        >
-          <template v-if="!isVideo">
-            <button @click="toggleZoom" title="Zoom">
-              <i class="pi pi-search-plus"></i>
-            </button>
-            <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
-              <i class="pi pi-minus"></i>
-            </button>
-            <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
-            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-            <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
-              <i class="pi pi-plus"></i>
-            </button>
-            <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
-              <i class="pi pi-replay"></i>
-            </button>
-            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-              <i class="pi pi-external-link"></i>
-            </button>
-          </template>
-          <template v-else>
-            <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
-              <i :class="['pi', isVideoFullscreen ? 'pi-window-minimize' : 'pi-window-maximize']"></i>
-            </button>
-            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-              <i :class="['pi', videoPlaying ? 'pi-pause' : 'pi-play']"></i>
-            </button>
-            <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
-            <input type="range" min="0" :max="videoDuration || 0" step="0.1"
-                   :value="videoCurrentTime" @input="seekVideo"
-                   class="lb-video-seek" />
-            <div class="lb-video-volume-wrap">
-              <i class="pi pi-volume-up"></i>
-              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
-            </div>
-            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-              <i class="pi pi-external-link"></i>
-            </button>
-          </template>
         </div>
 
         <!-- Tag panel -->
@@ -1145,7 +1111,7 @@ onUnmounted(() => {
           <!-- Download button -->
           <div v-if="onDownload && currentFile.path" style="margin-bottom:4px">
             <button :id="p + 'DownloadBtn'" class="lb-download-btn" title="Download" @click="onDownload(currentFile)">
-              <i class="pi pi-download"></i>
+              <PhDownloadSimple :size="18" />
               <span v-if="downloadLabelFn">{{ downloadLabelFn(currentFile) }}</span>
             </button>
           </div>
@@ -1229,6 +1195,56 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!-- Toolbar (floating pill) -->
+      <div
+        ref="toolbarRef"
+        :id="p + 'Toolbar'"
+        class="lightbox-toolbar"
+        :class="toolbarZoomClass"
+      >
+        <template v-if="!isVideo">
+          <button @click="toggleZoom" title="Zoom">
+            <PhMagnifyingGlassPlus :size="18" />
+          </button>
+          <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
+            <PhMinus :size="18" />
+          </button>
+          <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
+          <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
+          <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
+            <PhPlus :size="18" />
+          </button>
+          <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
+            <PhArrowCounterClockwise :size="18" />
+          </button>
+          <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
+            <PhArrowSquareOut :size="18" />
+          </button>
+        </template>
+        <template v-else>
+          <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
+            <PhCornersIn v-if="isVideoFullscreen" :size="18" />
+            <PhCornersOut v-else :size="18" />
+          </button>
+          <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
+            <PhPause v-if="videoPlaying" :size="18" />
+            <PhPlay v-else :size="18" />
+          </button>
+          <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+          <input type="range" min="0" :max="videoDuration || 0" step="0.1"
+                 :value="videoCurrentTime" @input="seekVideo"
+                 class="lb-video-seek" />
+          <div class="lb-video-volume-wrap">
+            <PhSpeakerSimpleHigh :size="16" />
+            <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
+          </div>
+          <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
+          <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
+            <PhArrowSquareOut :size="18" />
+          </button>
+        </template>
+      </div>
+
       <!-- Zoom overlay -->
       <div
         v-if="isZoomed"
@@ -1270,12 +1286,12 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.shared-lightbox .lightbox-content{display:flex;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
 .shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
-.shared-lightbox .lightbox-media{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
+.shared-lightbox .lightbox-media{flex:1;flex-shrink:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2)}
@@ -1288,8 +1304,10 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:4px;z-index:15;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:4px 6px;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.3);transition:opacity .4s ease;width:100%}
+.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, position .35s cubic-bezier(0.16,1,0.31,1), bottom .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:relative;margin:8px auto 0;width:auto;z-index:10;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:10000}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
+.shared-lightbox .lightbox-toolbar.lb-video-toolbar{width:auto;padding:6px 14px;gap:8px}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
@@ -1298,7 +1316,7 @@ onUnmounted(() => {
 .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
 .lb-video-seek{flex:1;min-width:60px;max-width:200px;accent-color:#4a9eff}
 .lb-video-volume-wrap{display:flex;align-items:center;gap:4px}
-.shared-lightbox .lightbox-panel{width:300px;background:rgba(32,32,32,0.85);padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;color:#e0e0e0}
+.shared-lightbox .lightbox-panel{width:300px;flex:0 0 300px;min-width:300px;background:rgba(32,32,32,0.85);padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;color:#e0e0e0}
 .shared-lightbox .lightbox-panel h3{font-size:14px;font-weight:600;word-break:break-all;flex:1;margin:0}
 .shared-lightbox .lightbox-panel .meta{font-size:12px;color:var(--text2,#888)}
 .shared-lightbox .lightbox-panel .tag-chip{display:inline-block;padding:4px 10px;border-radius:6px;font-size:13px;line-height:1.6;cursor:pointer;transition:opacity .15s}
@@ -1353,11 +1371,11 @@ onUnmounted(() => {
 }
 
 /* Multi-page canvas */
-.zoom-canvas{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%;padding:0 4vw;box-sizing:border-box}
+.zoom-canvas{flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;max-width:100%;max-height:100%;padding:0 4vw;box-sizing:border-box}
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
-.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease}
+.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease;position:relative;overflow:hidden}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}
 .shared-lightbox .lightbox-media.nav-fading.slide-next{transform:translateX(-30px)}
 .shared-lightbox .lightbox-media.nav-fading.slide-prev{transform:translateX(30px)}

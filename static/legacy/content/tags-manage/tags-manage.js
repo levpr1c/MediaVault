@@ -82,8 +82,6 @@ let _currentPage = 1
 const state = { cats: [], tagToCat: {}, catCache: {} }
 let _popTags = []
 
-let _lbInstance = null
-
 export function filesRender(body) {
   _untaggedMode = false
   _untaggedFiles = []
@@ -473,26 +471,23 @@ function assignTag(path, tag) {
 /* ─── LIGHTBOX ─── */
 
 function viewFile(path) {
-  if (!_lbInstance) {
-    _lbInstance = new window.Lightbox({
-      prefix: 'cm',
-      tagPanel: true,
-      onSaveTags: function(path, tags) {
-        return api('/api/save_file', { method: 'POST', body: { path: path, source: tags } })
-          .catch(function(e) { toast(e.message, 'error'); throw e })
-      },
-      getCatListFn: function() {
-        return state.cats.map(function(c) { return { name: c.name, color: c.color } })
-      },
-      getTagCategoryNameFn: function(tag) {
-        return state.tagToCat[tag] || ''
-      },
-      getVisualOrderFn: function() { return getVisualOrder() },
-      hexToRgba: hexToRgba
-    })
-  }
   const idx = _filteredFiles.findIndex(f => f.path === path)
-  if (idx >= 0) _lbInstance.open(idx, _filteredFiles)
+  if (idx >= 0) window.Lb.open(idx, _filteredFiles, {
+    prefix: 'cm',
+    tagPanel: true,
+    onSaveTags: function(path, tags) {
+      return api('/api/save_file', { method: 'POST', body: { path: path, source: tags } })
+        .catch(function(e) { toast(e.message, 'error'); throw e })
+    },
+    getCatListFn: function() {
+      return state.cats.map(function(c) { return { name: c.name, color: c.color } })
+    },
+    getTagCategoryNameFn: function(tag) {
+      return state.tagToCat[tag] || ''
+    },
+    getVisualOrderFn: function() { return getVisualOrder() },
+    hexToRgba: hexToRgba
+  })
 }
 
 function _cbSuffix() {

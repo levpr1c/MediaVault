@@ -161,7 +161,7 @@ async function doSearch(query) {
   if (_ac) _ac.abort()
   _ac = new AbortController()
   var signal = _ac.signal
-  try { if (window.csLightbox) csLightbox.close() } catch(e) {}
+  try { window.Lb.close() } catch(e) {}
   hideAutocomplete()
   _apiPage = 1
   _allResults = []
@@ -454,16 +454,17 @@ _csGrid = new SharedGrid(grid, {
   emptyHtml: '<div class="shared-grid-empty">' + _t('mediaDirEmpty') + '</div>'
 })
 
-// Shared Lightbox
-var csLightbox;
-try {
-  csLightbox = new window.Lightbox({
+var _csLb = null;
+function _buildCsLbOpts(catList, tagToCat) {
+  return {
     prefix: 'cs',
     tagPanel: true,
     readonly: true,
     mediaUrlFn: function(path) { return path; },
     nameFn: function(item) { return item._displayName || ''; },
     onSaveTags: function(path, tags) { return Promise.resolve({ok: true}) },
+    getCatListFn: function() { return catList; },
+    getTagCategoryNameFn: function(tag) { return tagToCat[tag] || ''; },
     downloadLabelFn: function(file) {
       var site = file._sourceSite || 'unknown';
       return '\u2B07 ' + _t('contentSearchDownload').replace('{site}', site);
@@ -654,6 +655,7 @@ try {
       });
     },
     onRenderMedia: function(file, media, lb) {
+      _csLb = lb;
       var oldViewer = document.getElementById(lb._id('MangaViewer'));
       if (oldViewer && oldViewer._kbCleanup) { oldViewer._kbCleanup(); }
       var oldGal = document.getElementById(lb._id('GalleryViewer'));
@@ -775,10 +777,7 @@ try {
     onOpenSource: function(file) {
       return file._sourceUrl || null;
     }
-  })
-} catch(e) {
-  MV_LOGGER.warn('[content-search] Lightbox init failed: ' + e)
-  csLightbox = { close: function(){}, open: function(){} }
+  }
 }
 
 // Lazy-load manga viewer helpers
@@ -1162,8 +1161,6 @@ function showLightbox(index) {
   var catList = Object.keys(catNames).map(function(n) {
     return {name: n, color: catColors[n] || fallbackColors[n] || '#888'};
   });
-  csLightbox._getCatListFn = function() { return catList; };
-  csLightbox._getTagCategoryNameFn = function(tag) { return tagToCat[tag] || ''; };
 
     var items = _allResults.map(function(r) {
     var path
@@ -1224,10 +1221,9 @@ function showLightbox(index) {
     _enrichItemWithMetadata(item, r);
     return item
   })
-  csLightbox.open(index, items)
-  // Render metadata after lightbox DOM is ready
+  window.Lb.open(index, items, _buildCsLbOpts(catList, tagToCat));
   setTimeout(function() {
-    if (items[index]) renderMetadata(csLightbox, items[index]);
+    if (items[index] && _csLb) renderMetadata(_csLb, items[index]);
   }, 0);
 }
 

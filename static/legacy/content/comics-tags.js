@@ -6,7 +6,6 @@ const state = { cats: [], tagToCat: {}, catCache: {} }
 let _ac = null
 let _comics = []
 let _searchDestroy = null
-let _lbCbInstance = null
 let _cmScanPollTimer = null
 
 export function comicsTagsRender(body) {
@@ -38,7 +37,6 @@ export function comicsTagsDestroy() {
   if (_searchDestroy) { _searchDestroy(); _searchDestroy = null }
   if (_ac) { _ac.abort(); _ac = null }
   _stopCmScanProgressPoll()
-  if (_lbCbInstance) { try { _lbCbInstance.close() } catch(e) {} _lbCbInstance = null }
 }
 
 function _buildHTML() {
@@ -120,15 +118,11 @@ function _attachEvents(body, signal) {
           height: 1200
         }
       })
-      if (!_lbCbInstance) {
-        _lbCbInstance = new window.Lightbox({
-          prefix: 'cmct',
-          tagPanel: false,
-          arrowNav: true,
-          onClose: function() { _lbCbInstance = null }
-        })
-      }
-      _lbCbInstance.open(0, pages)
+      window.Lb.open(0, pages, {
+        prefix: 'cmct',
+        tagPanel: false,
+        arrowNav: true
+      })
     }).catch(function(e) { MV_LOGGER.warn('[comics-tags] Lightbox open failed: ' + e) })
   }, { signal })
 

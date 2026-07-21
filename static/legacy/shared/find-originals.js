@@ -4,7 +4,6 @@ var FindOriginals = (function() {
   var _taskId = null;
   var _pollTimer = null;
   var _allResults = {};
-  var _lbInstance = null;
   var _autoScroll = true;
 
   function _t(key, params) {
@@ -146,17 +145,14 @@ var FindOriginals = (function() {
       return { path: f.path, name: f.name, tags: '', width: 0, height: 0 };
     });
     var idx = sampleIdx || 0;
-    if (!_lbInstance) {
-      _lbInstance = new window.Lightbox({
-        prefix: 'fo',
-        tagPanel: false,
-        arrowNav: true,
-        mediaUrlFn: function(path) {
-          return '/api/media?path=' + encodeURIComponent(path);
-        }
-      });
-    }
-    _lbInstance.open(idx, files);
+    window.Lb.open(idx, files, {
+      prefix: 'fo',
+      tagPanel: false,
+      arrowNav: true,
+      mediaUrlFn: function(path) {
+        return '/api/media?path=' + encodeURIComponent(path);
+      }
+    });
   }
 
   function _buildCardHtml(md5, group) {

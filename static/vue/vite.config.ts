@@ -24,7 +24,7 @@ export default defineConfig({
     rollupOptions: {
       input: fileURLToPath(new URL('./index.html', import.meta.url)),
       output: {
-        entryFileNames: 'assets/[name]-[hash].js',
+        entryFileNames: 'lightbox.js',
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: (info) => {
           if (info.name === 'style.css') return 'mediavault-vue.css'

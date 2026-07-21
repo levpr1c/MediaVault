@@ -20,6 +20,7 @@ from .config import (
     SETTINGS_FILE,
     _basedir,
     load_settings,
+    save_settings,
 )
 from .database import get_db  # noqa: F401  — re-export for plugins
 from .helpers import LOG, _set_log_level, log_debug, log_info  # noqa: F401  — re-export
@@ -137,16 +138,6 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
         return await call_next(request)
 
-    # ── Session middleware ──
-    app.add_middleware(
-        SessionMiddleware,
-        secret_key=secrets.token_hex(32),
-        session_cookie='session',
-        max_age=86400,
-        same_site='lax',
-        https_only=False,
-    )
-
     # ── Config shims (for plugins.py) ──
     app.config = {
         'DB_DIR': _DB_DIR,
@@ -160,6 +151,23 @@ def create_app(settings: dict | None = None) -> FastAPI:
         app.state.settings = settings
     else:
         app.state.settings = _load_default_settings()
+
+    # Persist secret_key across restarts (like old Flask code)
+    s = app.state.settings or {}
+    if not s.get('secret_key'):
+        s['secret_key'] = secrets.token_hex(32)
+        save_settings(s)
+        app.state.settings = s
+
+    # ── Session middleware ──
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=s.get('secret_key', secrets.token_hex(32)),
+        session_cookie='session',
+        max_age=86400,
+        same_site='lax',
+        https_only=False,
+    )
 
     # ── Plugin state (used instead of app.extensions) ──
     app.state.plugin_manager = None

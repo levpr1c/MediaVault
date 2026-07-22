@@ -325,9 +325,31 @@ export function useSearch() {
     }
   }
 
+  async function loadMore(q: string, sites: string, target: number): Promise<void> {
+    const ac = new AbortController()
+    const signal = ac.signal
+    try {
+      while (allResults.value.length < target && hasMore.value) {
+        const prevLen = allResults.value.length
+        await fetchPage(q, sites, _apiPage + 1, signal)
+        if (allResults.value.length <= prevLen) break
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
+    }
+  }
+
   function setPageSize(size: number): void {
     pageSize.value = size
     currentPage.value = 1
+    const fetchTarget = size * FETCH_MULTIPLIER
+    if (allResults.value.length < fetchTarget && hasMore.value) {
+      const q = query.value
+      const sites = getActiveSites()
+      if (q && sites) {
+        void loadMore(q, sites, fetchTarget)
+      }
+    }
   }
 
   // ── Return ─────────────────────────────────────────────────

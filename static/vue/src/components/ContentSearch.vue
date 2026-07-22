@@ -16,6 +16,15 @@ import {
   PhCaretLeft,
   PhCaretRight,
   PhWarning,
+  PhGlobe,
+  PhImage,
+  PhBookOpen,
+  PhLightning,
+  PhCamera,
+  PhPaintBrush,
+  PhPawPrint,
+  PhChecks,
+  PhPuzzlePiece,
 } from '@phosphor-icons/vue'
 
 // ── Hooks ───────────────────────────────────────────────────────
@@ -36,13 +45,13 @@ const {
 // ── Static Source Definitions ───────────────────────────────────
 
 const STATIC_SOURCES = [
-  { id: 'r34', label: 'Rule34', checked: true },
-  { id: 'dan', label: 'Danbooru', checked: true },
-  { id: 'nhentai', label: 'NHentai', checked: false },
-  { id: 'eh', label: 'E-Hentai', checked: false },
-  { id: 'realbooru', label: 'Realbooru', checked: false },
-  { id: 'gelbooru', label: 'Gelbooru', checked: false },
-  { id: 'e621', label: 'E621', checked: false },
+  { id: 'r34', label: 'Rule34', checked: true, icon: PhGlobe },
+  { id: 'dan', label: 'Danbooru', checked: true, icon: PhImage },
+  { id: 'nhentai', label: 'NHentai', checked: false, icon: PhBookOpen },
+  { id: 'eh', label: 'E-Hentai', checked: false, icon: PhLightning },
+  { id: 'realbooru', label: 'Realbooru', checked: false, icon: PhCamera },
+  { id: 'gelbooru', label: 'Gelbooru', checked: false, icon: PhPaintBrush },
+  { id: 'e621', label: 'E621', checked: false, icon: PhPawPrint },
 ]
 
 const FALLBACK_CAT_COLORS: Record<string, string> = {
@@ -56,7 +65,12 @@ const FALLBACK_CAT_COLORS: Record<string, string> = {
   uncategorized: '#666666',
 }
 
-const PAGE_SIZES = [20, 30, 50]
+function getSourceIcon(id: string): typeof PhGlobe {
+  const found = STATIC_SOURCES.find(s => s.id === id)
+  return found?.icon ?? PhPuzzlePiece
+}
+
+const PAGE_SIZES = [30, 60, 90]
 
 // ── Local State ─────────────────────────────────────────────────
 
@@ -769,44 +783,50 @@ watch(sources, () => {
     <!-- SourceBar -->
     <div class="cs-sources">
       <!-- Check all toggle -->
-      <label class="cs-source" @click.prevent="toggleAllSources">
-        <input type="checkbox" :checked="allChecked" @change.prevent="toggleAllSources" />
-        <span class="cs-source-mrk"></span>
-        <span class="cs-source-lbl font-semibold">All</span>
-      </label>
+      <button
+        class="cs-source-pill"
+        :class="{ active: allChecked }"
+        @click="toggleAllSources"
+      >
+        <PhChecks :size="14" weight="bold" />
+        <span>All</span>
+      </button>
 
       <!-- Static sources -->
-      <label
+      <button
         v-for="s in STATIC_SOURCES"
         :key="s.id"
-        class="cs-source"
-        @click.prevent="toggleSource(s.id)"
+        class="cs-source-pill"
+        :class="{ active: sourceState[s.id] }"
+        @click="toggleSource(s.id)"
       >
-        <input type="checkbox" :checked="sourceState[s.id]" @change.prevent="toggleSource(s.id)" />
-        <span class="cs-source-mrk"></span>
-        <span class="cs-source-lbl">{{ s.label }}</span>
-      </label>
+        <component :is="s.icon" :size="14" weight="bold" />
+        <span>{{ s.label }}</span>
+      </button>
 
       <!-- Plugin sources -->
-      <label
+      <button
         v-for="ps in sources"
         :key="ps.id"
-        class="cs-source"
-        @click.prevent="toggleSource(ps.id)"
+        class="cs-source-pill"
+        :class="{ active: sourceState[ps.id] }"
+        @click="toggleSource(ps.id)"
       >
-        <input type="checkbox" :checked="sourceState[ps.id]" @change.prevent="toggleSource(ps.id)" />
-        <span class="cs-source-mrk"></span>
-        <span class="cs-source-lbl">{{ ps.label || ps.id }}</span>
-      </label>
+        <PhPuzzlePiece :size="14" weight="bold" />
+        <span>{{ ps.label || ps.id }}</span>
+      </button>
 
       <!-- AI filter toggle (R34 only) -->
       <label class="cs-ai-toggle" title="Exclude AI-generated content">
         <input
           type="checkbox"
+          class="cs-ai-toggle-input"
           :checked="aiFilter"
           @change="aiFilter = !aiFilter; onAiFilterChange()"
         />
-        <span class="cs-ai-toggle-track"></span>
+        <span class="cs-ai-toggle-track">
+          <span class="cs-ai-toggle-thumb"></span>
+        </span>
         <span class="cs-ai-toggle-lbl">AI Filter</span>
       </label>
 
@@ -1077,49 +1097,77 @@ watch(sources, () => {
   font-size: 13px;
 }
 
-.cs-source {
+.cs-source-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  padding: 6px 14px;
+  border: 1px solid var(--border, #333);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 13px;
   cursor: pointer;
-  user-select: none;
+  transition: all 0.2s;
   white-space: nowrap;
 }
 
-.cs-source input[type="checkbox"] {
-  accent-color: var(--primary, #6366f1);
-}
-
-.cs-source-mrk {
-  display: none;
-}
-
-.cs-source-lbl {
-  color: var(--text2, #aaa);
-  font-size: 13px;
-}
-
-.cs-source input[type="checkbox"]:checked + .cs-source-mrk + .cs-source-lbl,
-.cs-source:has(input:checked) .cs-source-lbl {
+.cs-source-pill:hover {
+  border-color: var(--primary, #6366f1);
   color: var(--text, #e0e0e0);
+  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.2));
+}
+
+.cs-source-pill.active {
+  background: var(--primary, #6366f1);
+  border-color: var(--primary, #6366f1);
+  color: #fff;
 }
 
 /* ── AI Toggle ── */
 .cs-ai-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
 }
 
-.cs-ai-toggle input[type="checkbox"] {
-  accent-color: var(--primary, #6366f1);
+.cs-ai-toggle-input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
 }
 
 .cs-ai-toggle-track {
-  display: none;
+  position: relative;
+  width: 40px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--border, #333);
+  transition: background 0.2s;
+  flex-shrink: 0;
+}
+
+.cs-ai-toggle-input:checked + .cs-ai-toggle-track {
+  background: var(--primary, #6366f1);
+}
+
+.cs-ai-toggle-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s;
+}
+
+.cs-ai-toggle-input:checked + .cs-ai-toggle-track .cs-ai-toggle-thumb {
+  transform: translateX(20px);
 }
 
 .cs-ai-toggle-lbl {
@@ -1142,24 +1190,26 @@ watch(sources, () => {
 }
 
 .cs-page-size-btn {
-  padding: 3px 8px;
+  padding: 6px 14px;
   border: 1px solid var(--border, #333);
-  border-radius: 4px;
+  border-radius: 20px;
   background: transparent;
   color: var(--text2, #aaa);
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all 0.2s;
 }
 
 .cs-page-size-btn:hover {
-  background: var(--surface2, #2a2a2a);
+  border-color: var(--primary, #6366f1);
+  color: var(--text, #e0e0e0);
+  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.2));
 }
 
 .cs-page-size-btn.active {
   background: var(--primary, #6366f1);
-  color: #fff;
   border-color: var(--primary, #6366f1);
+  color: #fff;
 }
 
 /* ── Loading ── */
@@ -1417,6 +1467,34 @@ watch(sources, () => {
   .cs-grid {
     grid-template-columns: repeat(2, 1fr);
     gap: 6px;
+  }
+}
+
+/* ── Ultrawide (21:9) ── */
+@media (min-width: 1400px) {
+  .cs-container {
+    max-width: 1400px;
+  }
+  .cs-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+}
+
+@media (min-width: 1800px) {
+  .cs-container {
+    max-width: 1700px;
+  }
+  .cs-grid {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  }
+}
+
+@media (min-width: 2400px) {
+  .cs-container {
+    max-width: 2200px;
+  }
+  .cs-grid {
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   }
 }
 </style>

@@ -1,0 +1,1422 @@
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { useSearch, type CsResultWithSource, type CsLightboxItem } from '../hooks/useSearch'
+
+interface CsCatItem {
+  name: string
+  color: string
+}
+import { useDownload } from '../hooks/useDownload'
+import { usePlugins } from '../hooks/usePlugins'
+import type { LightboxFile } from './Lightbox.vue'
+import { buildMangaViewer, type MangaFile, type LbInstance } from '../viewers/manga-viewer'
+import { buildGalleryViewer, type GalleryFile } from '../viewers/gallery-viewer'
+import {
+  PhMagnifyingGlass,
+  PhCaretLeft,
+  PhCaretRight,
+  PhWarning,
+} from '@phosphor-icons/vue'
+
+// ── Hooks ───────────────────────────────────────────────────────
+
+const {
+  query, allResults, currentPage, pageSize, hasMore, loading,
+  catColors, nhentaiWarning, error, sourceTypes, selectedSites,
+  totalPages, pageItems,
+  search, goToPage, setPageSize, getActiveSites, setSiteTypes, setSelectedSites,
+} = useSearch()
+
+const { downloadR34Dan, downloadNhentai, downloadPlugin } = useDownload()
+
+const {
+  sources, sourceTypes: pluginSourceTypes, sourceLabels, siteLabels, fetchSources,
+} = usePlugins()
+
+// ── Static Source Definitions ───────────────────────────────────
+
+const STATIC_SOURCES = [
+  { id: 'r34', label: 'Rule34', checked: true },
+  { id: 'dan', label: 'Danbooru', checked: true },
+  { id: 'nhentai', label: 'NHentai', checked: false },
+  { id: 'eh', label: 'E-Hentai', checked: false },
+  { id: 'realbooru', label: 'Realbooru', checked: false },
+  { id: 'gelbooru', label: 'Gelbooru', checked: false },
+  { id: 'e621', label: 'E621', checked: false },
+]
+
+const FALLBACK_CAT_COLORS: Record<string, string> = {
+  artist: '#ff4444',
+  character: '#44cc44',
+  copyright: '#4488ff',
+  general: '#cccccc',
+  meta: '#999999',
+  language: '#aa66cc',
+  category: '#ffaa00',
+  uncategorized: '#666666',
+}
+
+const PAGE_SIZES = [20, 30, 50]
+
+// ── Local State ─────────────────────────────────────────────────
+
+const searchInput = ref(query.value)
+const autocompleteItems = ref<string[]>([])
+const showAutocomplete = ref(false)
+const acIndex = ref(-1)
+const aiFilter = ref(false)
+
+let autocompleteTimer: ReturnType<typeof setTimeout> | null = null
+
+// ── Source Checkboxes ───────────────────────────────────────────
+
+const allSourceIds = computed(() => {
+  const staticIds = STATIC_SOURCES.map(s => s.id)
+  const pluginIds = sources.value.map(s => s.id)
+  return [...staticIds, ...pluginIds]
+})
+
+const sourceState = ref<Record<string, boolean>>({})
+const allChecked = computed(() => allSourceIds.value.every(id => sourceState.value[id]))
+
+function initSourceState(): void {
+  const state: Record<string, boolean> = {}
+  for (const s of STATIC_SOURCES) {
+    state[s.id] = s.checked
+  }
+  for (const p of sources.value) {
+    state[p.id] = false
+  }
+  sourceState.value = state
+  syncSelectedSites()
+}
+
+function toggleSource(id: string): void {
+  sourceState.value[id] = !sourceState.value[id]
+  syncSelectedSites()
+  const q = searchInput.value.trim()
+  if (q) doSearch(q)
+}
+
+function toggleAllSources(): void {
+  const newVal = !allChecked.value
+  const state: Record<string, boolean> = {}
+  for (const id of allSourceIds.value) {
+    state[id] = newVal
+  }
+  sourceState.value = state
+  syncSelectedSites()
+  const q = searchInput.value.trim()
+  if (q) doSearch(q)
+}
+
+function syncSelectedSites(): void {
+  const active = allSourceIds.value.filter(id => sourceState.value[id])
+  setSelectedSites(active)
+}
+
+// ── Autocomplete ────────────────────────────────────────────────
+
+async function fetchAutocomplete(q: string): Promise<void> {
+  try {
+    const res = await fetch('/api/tags/autocomplete?q=' + encodeURIComponent(q))
+    if (!res.ok) { hideAutocomplete(); return }
+    const tags: string[] = await res.json()
+    if (!tags || !tags.length) { hideAutocomplete(); return }
+    autocompleteItems.value = tags
+    showAutocomplete.value = true
+  } catch {
+    hideAutocomplete()
+  }
+}
+
+function hideAutocomplete(): void {
+  acIndex.value = -1
+  showAutocomplete.value = false
+  autocompleteItems.value = []
+}
+
+function onSearchInput(e: Event): void {
+  const val = (e.target as HTMLInputElement).value
+  searchInput.value = val
+  acIndex.value = -1
+  if (autocompleteTimer) clearTimeout(autocompleteTimer)
+  if (val.trim().length < 2) { hideAutocomplete(); return }
+  autocompleteTimer = setTimeout(() => { fetchAutocomplete(val.trim()) }, 150)
+}
+
+function onSearchFocus(): void {
+  const q = searchInput.value.trim()
+  if (q.length >= 2) fetchAutocomplete(q)
+}
+
+function onSearchBlur(): void {
+  setTimeout(hideAutocomplete, 200)
+}
+
+function onSearchKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Enter') {
+    if (acIndex.value >= 0 && autocompleteItems.value[acIndex.value]) {
+      selectAutocomplete(autocompleteItems.value[acIndex.value])
+      return
+    }
+    hideAutocomplete()
+    const q = searchInput.value.trim()
+    if (q) doSearch(q)
+    return
+  }
+  if (e.key === 'Escape') {
+    hideAutocomplete()
+    return
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const len = autocompleteItems.value.length
+    if (!len) return
+    if (e.key === 'ArrowDown') {
+      acIndex.value = (acIndex.value + 1) % len
+    } else {
+      acIndex.value = acIndex.value <= 0 ? len - 1 : acIndex.value - 1
+    }
+  }
+}
+
+function selectAutocomplete(tag: string): void {
+  searchInput.value = tag
+  hideAutocomplete()
+  doSearch(tag)
+}
+
+function onSearchButtonClick(): void {
+  hideAutocomplete()
+  const q = searchInput.value.trim()
+  if (q) doSearch(q)
+}
+
+// ── Search ──────────────────────────────────────────────────────
+
+function doSearch(q: string): void {
+  search(q)
+}
+
+function onAiFilterChange(): void {
+  const q = searchInput.value.trim()
+  if (q) doSearch(q)
+}
+
+function onPageSizeChange(size: number): void {
+  setPageSize(size)
+}
+
+// ── Card Helpers ────────────────────────────────────────────────
+
+function getPreviewUrl(r: CsResultWithSource): string {
+  if (r._source === 'nhentai') {
+    return r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
+  }
+  if (r._source === 'eh') {
+    return r.thumbnail || r.preview_url || ''
+  }
+  if ((pluginSourceTypes.value[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
+    return r.file_previews[0].preview_url || r.file_previews[0].url || ''
+  }
+  return r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
+}
+
+function getTruncatedTags(r: CsResultWithSource): string {
+  const tagsStr = Array.isArray(r.tags) ? r.tags.join(', ') : (r.tags || '')
+  return tagsStr.length > 80 ? tagsStr.slice(0, 80) + '...' : tagsStr || 'no tags'
+}
+
+function getSourceLabel(r: CsResultWithSource): string {
+  return sourceLabels.value[r._source] || r._source
+}
+
+function isGallerySource(r: CsResultWithSource): boolean {
+  return pluginSourceTypes.value[r._source] === 'gallery'
+}
+
+function hasVideo(r: CsResultWithSource): boolean {
+  return !!(r.file_previews && r.file_previews.some(fp => fp.type === 'video'))
+}
+
+function getFileCount(r: CsResultWithSource): number {
+  return r.file_count || (r.file_previews ? r.file_previews.length : 1)
+}
+
+function getMoreCount(r: CsResultWithSource): number {
+  if (!r.file_previews || pluginSourceTypes.value[r._source] !== 'gallery') return 0
+  return r.file_previews.length - 1
+}
+
+// ── Build Lightbox Items ────────────────────────────────────────
+
+function buildSourceUrl(r: CsResultWithSource): string {
+  const id = r.id
+  switch (r._source) {
+    case 'nhentai': return 'https://nhentai.net/g/' + id + '/'
+    case 'dan': return 'https://danbooru.donmai.us/posts/' + id
+    case 'r34': return 'https://rule34.xxx/index.php?page=post&s=view&id=' + id
+    case 'eh': return 'https://e-hentai.org/g/' + id + '/' + (r.token || '') + '/'
+    case 'realbooru': return 'https://realbooru.com/index.php?page=post&s=view&id=' + id
+    case 'gelbooru': return 'https://gelbooru.com/index.php?page=post&s=view&id=' + id
+    case 'e621': return 'https://e621.net/posts/' + id
+    default: return r.url || ''
+  }
+}
+
+function buildLightboxPath(r: CsResultWithSource): string {
+  let path = ''
+  if (r._source === 'nhentai') {
+    path = r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
+  } else if (r._source === 'eh') {
+    path = r.thumbnail || r.preview_url || ''
+  } else {
+    path = r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
+  }
+  if (!path && pluginSourceTypes.value[r._source] === 'gallery') {
+    path = r.url || ' '
+  }
+  if (pluginSourceTypes.value[r._source] === 'gallery' && path && path.startsWith('http') && !path.startsWith('/api/')) {
+    path = '/api/plugins/' + r._source + '/proxy?url=' + encodeURIComponent(path)
+  }
+  return path
+}
+
+function resultToLightboxItem(r: CsResultWithSource): LightboxFile {
+  const path = buildLightboxPath(r)
+  const srcSite = siteLabels.value[r._source] || r._source
+  const srcUrl = buildSourceUrl(r)
+
+  const item: LightboxFile & Record<string, unknown> = {
+    path,
+    _source: r._source,
+    name: r.title || (r._source.toUpperCase() + ' #' + r.id),
+    _displayName: r.title || (r._source.toUpperCase() + ' #' + r.id),
+    _sourceSite: srcSite,
+    _sourceUrl: srcUrl,
+    _tagsByCategory: r.tags_by_category || {},
+    width: r.width || undefined,
+    height: r.height || undefined,
+    tags: Array.isArray(r.tags) ? r.tags.join(', ') : (r.tags || ''),
+  }
+
+  if (r._source === 'nhentai') {
+    item._gid = r.id
+    item._mid = r.mid
+    item._numPages = r.pages || 1
+    item._galleryTitle = r.title || ''
+    item._pageUrls = r.page_urls || []
+  } else if (pluginSourceTypes.value[r._source] === 'gallery') {
+    item._gid = r.id
+    item._galleryUrl = r.url || ''
+    item._numPages = r.chapters_count || 1
+    item._galleryTitle = r.title || ''
+    item._pageUrls = r.page_urls || []
+  } else if (r._source === 'eh') {
+    item._gid = r.id
+    item._token = r.token || ''
+    item._numPages = r.pages || 1
+    item._galleryTitle = r.title || ''
+  }
+
+  if (r.author) item._author = r.author
+  if (r.avatar_url) item._avatarUrl = r.avatar_url
+  if (r.created_at) item._createdAt = r.created_at
+
+  return item
+}
+
+// ── Build Tag Category Maps ─────────────────────────────────────
+
+function buildCategoryMaps(): { catList: CsCatItem[]; tagToCat: Record<string, string> } {
+  const tagToCat: Record<string, string> = {}
+  const catNames: Record<string, boolean> = {}
+  for (const r of allResults.value) {
+    const tbc = r.tags_by_category || {}
+    for (const cat in tbc) {
+      catNames[cat] = true
+      tbc[cat].forEach((t: string) => { tagToCat[t] = cat })
+    }
+  }
+  const mergedColors: Record<string, string> = {}
+  for (const c in catColors.value) mergedColors[c] = catColors.value[c]
+  const catList = Object.keys(catNames).map(n => ({
+    name: n,
+    color: mergedColors[n] || FALLBACK_CAT_COLORS[n] || '#888',
+  }))
+  return { catList, tagToCat }
+}
+
+// ── Lightbox Integration ────────────────────────────────────────
+
+function showLightbox(index: number): void {
+  const { catList, tagToCat } = buildCategoryMaps()
+  const items = allResults.value.map(r => resultToLightboxItem(r))
+  const csPageStart = (currentPage.value - 1) * pageSize.value
+
+  window.Lb.open(csPageStart + index, items, {
+    prefix: 'cs',
+    tagPanel: true,
+    readonly: true,
+    onRenderMedia: (file, mediaEl, instance) => {
+      const f = file as unknown as CsLightboxItem
+      const lb = instance as LbInstance
+
+      // Cleanup old viewers
+      const oldViewer = document.getElementById(lb._id('MangaViewer'))
+      if (oldViewer && (oldViewer as HTMLElement & { _kbCleanup?: () => void })._kbCleanup) {
+        (oldViewer as HTMLElement & { _kbCleanup?: () => void })._kbCleanup!()
+      }
+      const oldGal = document.getElementById(lb._id('GalleryViewer'))
+      if (oldGal && (oldGal as HTMLElement & { _kbCleanup?: () => void })._kbCleanup) {
+        (oldGal as HTMLElement & { _kbCleanup?: () => void })._kbCleanup!()
+      }
+      if ((mediaEl as HTMLElement & { _kbCleanup?: () => void })._kbCleanup) {
+        (mediaEl as HTMLElement & { _kbCleanup?: () => void })._kbCleanup!()
+      }
+
+      // NHentai multi-page manga viewer
+      if (f._gid && f._mid) {
+        if (!f._pageUrls || f._pageUrls.length === 0) {
+          if (f._galleryFetched) return false
+          f._galleryFetched = true
+          fetchNhentaiGallery(f, lb)
+          return false
+        }
+        buildMangaViewer(f as unknown as MangaFile, mediaEl, lb)
+        renderMetadata(lb, f)
+        return true
+      }
+
+      // Plugin gallery source
+      if (pluginSourceTypes.value[f._source] === 'gallery' && f._gid && f._galleryUrl) {
+        if (!f._pageUrls || f._pageUrls.length === 0) {
+          if (f._galleryFetched) return false
+          f._galleryFetched = true
+          fetchPluginGallery(f, lb)
+          return false
+        }
+        // Single page from gallery plugin
+        if (f._pageUrls.length === 1) {
+          renderSinglePage(f, mediaEl)
+          renderMetadata(lb, f)
+          return true
+        }
+        // Multi-page: choose viewer based on gallery_type
+        if (f._galleryType === 'spread') {
+          buildGalleryViewer(f as unknown as GalleryFile, mediaEl, lb)
+        } else {
+          buildMangaViewer(f as unknown as MangaFile, mediaEl, lb)
+        }
+        renderMetadata(lb, f)
+        return true
+      }
+
+      return false
+    },
+    onDownload: (file) => {
+      const f = file as unknown as CsLightboxItem
+      if (f._source === 'r34' || f._source === 'dan') {
+        downloadR34Dan(f)
+      } else if (f._source === 'nhentai') {
+        downloadNhentai(f)
+      } else {
+        downloadPlugin(f)
+      }
+    },
+    onOpenSource: (file) => {
+      const f = file as unknown as CsLightboxItem
+      return f._sourceUrl || null
+    },
+    downloadLabelFn: (file) => {
+      const f = file as unknown as CsLightboxItem
+      const site = f._sourceSite || 'unknown'
+      return '\u2B07 Download from ' + site
+    },
+    getCatListFn: () => catList,
+    getTagCategoryNameFn: (tag: string) => tagToCat[tag] || '',
+  })
+
+  nextTick(() => {
+    if (items[csPageStart + index]) {
+      setTimeout(() => {
+        renderMetadata({ _el: (s: string) => document.getElementById('cs' + s) } as LbInstance, items[csPageStart + index] as unknown as CsLightboxItem)
+      }, 0)
+    }
+  })
+}
+
+// ── NHentai Gallery Fetch ───────────────────────────────────────
+
+function fetchNhentaiGallery(file: CsLightboxItem, lb: LbInstance): void {
+  fetch('/api/content-mgmt/search/nhentai-gallery?gid=' + file._gid)
+    .then(r => r.json())
+    .then(meta => {
+      if (!meta || meta.error) return
+      file._galleryTitle = meta.title || file._galleryTitle
+      file._displayName = meta.title || file._displayName
+      if (meta.page_urls && meta.page_urls.length) {
+        file._pageUrls = meta.page_urls
+        file._numPages = meta.num_pages || meta.page_urls.length
+        const tbc: Record<string, string[]> = {}
+        if (meta.tag_artist && meta.tag_artist.length) tbc.artist = meta.tag_artist
+        if (meta.tag_character && meta.tag_character.length) tbc.character = meta.tag_character
+        if (meta.tag_copyright && meta.tag_copyright.length) tbc.copyright = meta.tag_copyright
+        if (meta.tag_general && meta.tag_general.length) tbc.general = meta.tag_general
+        if (meta.tag_language && meta.tag_language.length) tbc.language = meta.tag_language
+        if (meta.tag_category && meta.tag_category.length) tbc.category = meta.tag_category
+        file._tagsByCategory = tbc
+        if (meta.tags && meta.tags.length) {
+          file.tags = meta.tags.map((t: string | { name: string }) => typeof t === 'string' ? t : t.name).join(', ')
+        }
+        updateNhCategories(lb, tbc)
+      }
+      lb._renderContent(true)
+    })
+    .catch(() => { /* noop */ })
+}
+
+// ── Plugin Gallery Fetch ────────────────────────────────────────
+
+function fetchPluginGallery(file: CsLightboxItem, lb: LbInstance): void {
+  fetch('/api/content-mgmt/search/plugin-gallery?site=' + encodeURIComponent(file._source) + '&url=' + encodeURIComponent(file._galleryUrl || ''))
+    .then(r => r.json())
+    .then(meta => {
+      if (!meta || meta.error) return
+      file._galleryTitle = meta.title || file._galleryTitle
+      file._displayName = meta.title || file._displayName
+      if (meta.page_urls && meta.page_urls.length) {
+        file._pageUrls = meta.page_urls
+        file._pageTypes = meta.page_types || []
+        file._pagePosters = meta.page_posters || []
+        file._numPages = meta.num_pages || meta.page_urls.length
+        if (meta.tags && meta.tags.length) {
+          file.tags = meta.tags.map((t: string | { name: string }) => typeof t === 'string' ? t : t.name).join(', ')
+        }
+      }
+      file._galleryType = meta.gallery_type || 'manga'
+      lb._renderContent(true)
+    })
+    .catch(() => { /* noop */ })
+}
+
+// ── Single Page Render (Gallery Plugin) ─────────────────────────
+
+function renderSinglePage(file: CsLightboxItem, mediaEl: HTMLElement): void {
+  const url = file._pageUrls![0]
+  const type = file._pageTypes?.[0]
+  if (type === 'video') {
+    const videoEl = document.createElement('video')
+    videoEl.src = url
+    videoEl.poster = file._pagePosters?.[0] || ''
+    videoEl.controls = true
+    videoEl.autoplay = true
+    videoEl.preload = 'auto'
+    videoEl.style.cssText = 'min-width:0;max-width:100%;height:100%;object-fit:contain;border-radius:2px'
+    videoEl.onerror = () => {
+      videoEl.style.display = 'none'
+      const fb = document.createElement('div')
+      fb.textContent = '\u26A0 Failed to load video'
+      fb.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;color:#888;font-size:14px'
+      mediaEl.appendChild(fb)
+    }
+    mediaEl.innerHTML = ''
+    mediaEl.appendChild(videoEl)
+  } else {
+    const imgEl = document.createElement('img')
+    imgEl.src = url
+    imgEl.style.cssText = 'min-width:0;max-width:100%;height:100%;object-fit:contain;border-radius:2px'
+    imgEl.loading = 'lazy'
+    mediaEl.innerHTML = ''
+    mediaEl.appendChild(imgEl)
+  }
+}
+
+// ── Update NH Categories in Lightbox ────────────────────────────
+
+function updateNhCategories(lb: LbInstance, tbc: Record<string, string[]>): void {
+  if (!lb._getCatListFn) return
+  const curCatList = lb._getCatListFn()
+  const existingNames: Record<string, boolean> = {}
+  curCatList.forEach((c: CsCatItem) => { existingNames[c.name] = true })
+
+  let hasNew = false
+  for (const cat in tbc) {
+    if (!existingNames[cat]) { existingNames[cat] = true; hasNew = true }
+  }
+  if (!hasNew) return
+
+  const mergedColors: Record<string, string> = {}
+  for (const c in catColors.value) mergedColors[c] = catColors.value[c]
+  const updatedCatList = Object.keys(existingNames).map(n => ({
+    name: n,
+    color: mergedColors[n] || FALLBACK_CAT_COLORS[n] || '#888',
+  }))
+  lb._getCatListFn = () => updatedCatList
+
+  const mergedTagToCat: Record<string, string> = {}
+  for (const r of allResults.value) {
+    const rbc = r.tags_by_category || {}
+    for (const rc in rbc) rbc[rc].forEach((t: string) => { mergedTagToCat[t] = rc })
+  }
+  for (const cat in tbc) tbc[cat].forEach((t: string) => { mergedTagToCat[t] = cat })
+  lb._getTagCategoryNameFn = (tag: string) => mergedTagToCat[tag] || ''
+}
+
+// ── Render Metadata ─────────────────────────────────────────────
+
+function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
+  setTimeout(() => {
+    const panel = lb._el('Panel')
+    const header = panel && panel.querySelector('.lb-header')
+    if (!header) return
+
+    const existing = header.querySelector('.lb-metadata')
+    if (existing) existing.remove()
+
+    const author = file._author
+    const avatarUrl = file._avatarUrl
+    const date = file._createdAt
+    if (!author && !date) return
+
+    const div = document.createElement('div')
+    div.className = 'lb-metadata'
+    if (avatarUrl) {
+      const img = document.createElement('img')
+      img.className = 'lb-meta-avatar'
+      img.src = avatarUrl
+      img.alt = ''
+      img.loading = 'lazy'
+      div.appendChild(img)
+    }
+    if (author) {
+      const authorDiv = document.createElement('div')
+      const authorEl = document.createElement('div')
+      authorEl.className = 'lb-meta-author'
+      authorEl.textContent = author
+      authorDiv.appendChild(authorEl)
+      if (date) {
+        const d = new Date(date)
+        const dateEl = document.createElement('div')
+        dateEl.className = 'lb-meta-date'
+        dateEl.textContent = !isNaN(d.getTime())
+          ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+          : date
+        authorDiv.appendChild(dateEl)
+      }
+      div.appendChild(authorDiv)
+    } else if (date) {
+      const d2 = new Date(date)
+      const dateEl = document.createElement('div')
+      dateEl.className = 'lb-meta-date'
+      dateEl.textContent = !isNaN(d2.getTime())
+        ? d2.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+        : date
+      div.appendChild(dateEl)
+    }
+
+    const title = header.querySelector('h3')
+    if (title) {
+      title.insertAdjacentElement('afterend', div)
+    } else {
+      header.appendChild(div)
+    }
+  }, 0)
+}
+
+// ── Pagination Computed ─────────────────────────────────────────
+
+const showPagination = computed(() => allResults.value.length > 0)
+
+const paginationPages = computed(() => {
+  const tp = totalPages.value
+  const cp = currentPage.value
+  const maxVisible = 7
+  const pages: Array<{ type: 'page' | 'ellipsis'; value: number }> = []
+
+  let start = 1
+  let end = tp
+  if (tp > maxVisible) {
+    const half = Math.floor(maxVisible / 2)
+    if (cp <= half + 1) { end = maxVisible }
+    else if (cp >= tp - half) { start = tp - maxVisible + 1 }
+    else { start = cp - half; end = cp + half }
+  }
+
+  if (start > 1) {
+    pages.push({ type: 'page', value: 1 })
+    if (start > 2) pages.push({ type: 'ellipsis', value: -1 })
+  }
+  for (let i = start; i <= end; i++) {
+    pages.push({ type: 'page', value: i })
+  }
+  if (end < tp) {
+    if (end < tp - 1) pages.push({ type: 'ellipsis', value: -1 })
+    pages.push({ type: 'page', value: tp })
+  }
+  return pages
+})
+
+// ── Source Bar Label for Static Sources ─────────────────────────
+
+function getSourceLabelForId(id: string): string {
+  const staticSource = STATIC_SOURCES.find(s => s.id === id)
+  if (staticSource) return staticSource.label
+  return sourceLabels.value[id] || id
+}
+
+// ── Init: Read URL params + fetch plugin sources ────────────────
+
+onMounted(async () => {
+  await fetchSources()
+  initSourceState()
+
+  const params = new URLSearchParams(window.location.search)
+  const siteParam = params.get('site')
+  const qParam = params.get('q')
+
+  if (siteParam) {
+    const state: Record<string, boolean> = {}
+    for (const id of allSourceIds.value) state[id] = false
+    if (siteParam === 'all') {
+      for (const id of allSourceIds.value) state[id] = true
+    } else if (siteParam === 'r34,dan') {
+      state.r34 = true
+      state.dan = true
+    } else if (allSourceIds.value.includes(siteParam)) {
+      state[siteParam] = true
+    }
+    sourceState.value = state
+    syncSelectedSites()
+  }
+
+  if (qParam) {
+    searchInput.value = qParam
+    doSearch(qParam)
+  }
+})
+
+// Click outside autocomplete → close
+function onDocumentClick(e: MouseEvent): void {
+  const wrap = document.querySelector('.cs-input-wrap')
+  if (wrap && !wrap.contains(e.target as Node)) {
+    hideAutocomplete()
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocumentClick)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('mousedown', onDocumentClick)
+  if (autocompleteTimer) clearTimeout(autocompleteTimer)
+})
+
+// Re-init source state when plugin sources change
+watch(sources, () => {
+  initSourceState()
+})
+</script>
+
+<template>
+  <div class="cs-container">
+    <!-- NHentai Warning -->
+    <div v-if="nhentaiWarning" class="cs-nh-warning">
+      <PhWarning :size="16" weight="fill" />
+      <span>Searching NHentai may be slow. Results are fetched page by page.</span>
+    </div>
+
+    <!-- Error -->
+    <div v-if="error" class="cs-error">
+      <span class="text-red-400">Error: {{ error }}</span>
+    </div>
+
+    <!-- SearchBar -->
+    <div class="cs-search-box">
+      <div class="cs-input-wrap">
+        <input
+          type="text"
+          class="cs-input"
+          placeholder="Search tags... (e.g. score:>500 wings)"
+          :value="searchInput"
+          autocomplete="off"
+          @input="onSearchInput"
+          @keydown="onSearchKeydown"
+          @focus="onSearchFocus"
+          @blur="onSearchBlur"
+        />
+        <!-- Autocomplete Dropdown -->
+        <div v-if="showAutocomplete && autocompleteItems.length" class="cs-autocomplete">
+          <div
+            v-for="(item, i) in autocompleteItems"
+            :key="item"
+            class="cs-autocomplete-item"
+            :class="{ 'cs-autocomplete-highlight': i === acIndex }"
+            @mousedown.prevent="selectAutocomplete(item)"
+          >
+            {{ item }}
+          </div>
+        </div>
+      </div>
+      <button class="cs-search-btn" @click="onSearchButtonClick">
+        <PhMagnifyingGlass :size="16" weight="bold" />
+        <span>Search</span>
+      </button>
+    </div>
+
+    <!-- SourceBar -->
+    <div class="cs-sources">
+      <!-- Check all toggle -->
+      <label class="cs-source" @click.prevent="toggleAllSources">
+        <input type="checkbox" :checked="allChecked" @change.prevent="toggleAllSources" />
+        <span class="cs-source-mrk"></span>
+        <span class="cs-source-lbl font-semibold">All</span>
+      </label>
+
+      <!-- Static sources -->
+      <label
+        v-for="s in STATIC_SOURCES"
+        :key="s.id"
+        class="cs-source"
+        @click.prevent="toggleSource(s.id)"
+      >
+        <input type="checkbox" :checked="sourceState[s.id]" @change.prevent="toggleSource(s.id)" />
+        <span class="cs-source-mrk"></span>
+        <span class="cs-source-lbl">{{ s.label }}</span>
+      </label>
+
+      <!-- Plugin sources -->
+      <label
+        v-for="ps in sources"
+        :key="ps.id"
+        class="cs-source"
+        @click.prevent="toggleSource(ps.id)"
+      >
+        <input type="checkbox" :checked="sourceState[ps.id]" @change.prevent="toggleSource(ps.id)" />
+        <span class="cs-source-mrk"></span>
+        <span class="cs-source-lbl">{{ ps.label || ps.id }}</span>
+      </label>
+
+      <!-- AI filter toggle (R34 only) -->
+      <label class="cs-ai-toggle" title="Exclude AI-generated content">
+        <input
+          type="checkbox"
+          :checked="aiFilter"
+          @change="aiFilter = !aiFilter; onAiFilterChange()"
+        />
+        <span class="cs-ai-toggle-track"></span>
+        <span class="cs-ai-toggle-lbl">AI Filter</span>
+      </label>
+
+      <span class="cs-sources-sep"></span>
+
+      <!-- Page size buttons -->
+      <div class="cs-top-page-size">
+        <button
+          v-for="size in PAGE_SIZES"
+          :key="size"
+          class="cs-page-size-btn"
+          :class="{ active: pageSize === size }"
+          @click="onPageSizeChange(size)"
+        >
+          {{ size }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Loading -->
+    <div v-if="loading" class="cs-loading">
+      <span class="fetch-spinner"></span>
+      <span>Loading...</span>
+    </div>
+
+    <!-- Pagination Top -->
+    <div v-if="showPagination" class="cs-pagination-bar">
+      <button
+        class="cs-page-prev-next"
+        :disabled="currentPage <= 1"
+        @click="goToPage(currentPage - 1)"
+      >
+        <PhCaretLeft :size="14" weight="bold" />
+        <span>Prev</span>
+      </button>
+      <span class="cs-page-numbers">
+        <template v-for="p in paginationPages" :key="p.type + p.value">
+          <span v-if="p.type === 'ellipsis'" class="cs-page-num-ellipsis">...</span>
+          <button
+            v-else
+            class="cs-page-num"
+            :class="{ active: p.value === currentPage }"
+            @click="goToPage(p.value)"
+          >
+            {{ p.value }}
+          </button>
+        </template>
+      </span>
+      <button
+        class="cs-page-prev-next"
+        :disabled="currentPage >= totalPages"
+        @click="goToPage(currentPage + 1)"
+      >
+        <span>Next</span>
+        <PhCaretRight :size="14" weight="bold" />
+      </button>
+    </div>
+
+    <!-- Result Grid -->
+    <div class="cs-grid">
+      <!-- Empty state -->
+      <div v-if="!loading && allResults.length === 0 && query" class="cs-empty">
+        No results found for "{{ query }}"
+      </div>
+
+      <!-- Skeleton loading -->
+      <template v-if="loading">
+        <div v-for="i in 12" :key="'sk-' + i" class="cs-skeleton">
+          <div class="cs-skeleton-thumb"></div>
+          <div class="cs-skeleton-body">
+            <div class="cs-skeleton-line"></div>
+            <div class="cs-skeleton-line"></div>
+          </div>
+        </div>
+      </template>
+
+      <!-- Result cards -->
+      <div
+        v-for="(r, i) in pageItems"
+        :key="r._source + ':' + r.id"
+        class="cs-card"
+        :data-gid="isGallerySource(r) ? r.id : undefined"
+        @click="showLightbox(i)"
+      >
+        <div class="cs-card-thumb">
+          <img
+            v-if="getPreviewUrl(r)"
+            :src="getPreviewUrl(r)"
+            alt=""
+            loading="lazy"
+            @error="(e: Event) => { (e.target as HTMLImageElement).style.display = 'none' }"
+          />
+          <span v-if="!isGallerySource(r) && getFileCount(r) > 1" class="cs-fc-badge">
+            {{ getFileCount(r) }} files
+          </span>
+          <span v-if="hasVideo(r)" class="cs-vid-badge">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5,3 19,12 5,21" />
+            </svg>
+          </span>
+        </div>
+        <div class="cs-card-body">
+          <div class="cs-card-content">
+            <div class="cs-card-name">
+              #{{ r.id }} · {{ getSourceLabel(r) }}
+            </div>
+            <div class="cs-card-tags">
+              <span class="cs-tag-chip">{{ getTruncatedTags(r) }}</span>
+            </div>
+          </div>
+          <div v-if="getMoreCount(r) > 0" class="cs-more-files">
+            +{{ getMoreCount(r) }} more files
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pagination Bottom -->
+    <div v-if="showPagination" class="cs-pagination-bar cs-pagination-bar-bottom">
+      <button
+        class="cs-page-prev-next"
+        :disabled="currentPage <= 1"
+        @click="goToPage(currentPage - 1)"
+      >
+        <PhCaretLeft :size="14" weight="bold" />
+        <span>Prev</span>
+      </button>
+      <span class="cs-page-numbers">
+        <template v-for="p in paginationPages" :key="'b-' + p.type + p.value">
+          <span v-if="p.type === 'ellipsis'" class="cs-page-num-ellipsis">...</span>
+          <button
+            v-else
+            class="cs-page-num"
+            :class="{ active: p.value === currentPage }"
+            @click="goToPage(p.value)"
+          >
+            {{ p.value }}
+          </button>
+        </template>
+      </span>
+      <button
+        class="cs-page-prev-next"
+        :disabled="currentPage >= totalPages"
+        @click="goToPage(currentPage + 1)"
+      >
+        <span>Next</span>
+        <PhCaretRight :size="14" weight="bold" />
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* ── Container ── */
+.cs-container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+/* ── NHentai Warning ── */
+.cs-nh-warning {
+  background: #f59e0b;
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── Error ── */
+.cs-error {
+  padding: 8px 14px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+/* ── SearchBox ── */
+.cs-search-box {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cs-input-wrap {
+  position: relative;
+  flex: 1;
+}
+
+.cs-input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #333);
+  border-radius: 8px;
+  background: var(--surface, #1a1a1a);
+  color: var(--text, #e0e0e0);
+  font-size: 14px;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s;
+}
+
+.cs-input:focus {
+  border-color: var(--primary, #6366f1);
+  box-shadow: 0 0 0 2px var(--primary-alpha, rgba(99, 102, 241, 0.15));
+}
+
+.cs-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  background: var(--primary, #6366f1);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.cs-search-btn:hover {
+  background: var(--primary-hover, #5558e6);
+}
+
+/* ── Autocomplete ── */
+.cs-autocomplete {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  background: var(--surface, #1a1a1a);
+  border: 1px solid var(--border, #333);
+  border-radius: 0 0 8px 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.cs-autocomplete-item {
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text, #e0e0e0);
+  transition: background 0.1s;
+}
+
+.cs-autocomplete-item:hover,
+.cs-autocomplete-highlight {
+  background: var(--surface2, #2a2a2a);
+}
+
+/* ── SourceBar ── */
+.cs-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.cs-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.cs-source input[type="checkbox"] {
+  accent-color: var(--primary, #6366f1);
+}
+
+.cs-source-mrk {
+  display: none;
+}
+
+.cs-source-lbl {
+  color: var(--text2, #aaa);
+  font-size: 13px;
+}
+
+.cs-source input[type="checkbox"]:checked + .cs-source-mrk + .cs-source-lbl,
+.cs-source:has(input:checked) .cs-source-lbl {
+  color: var(--text, #e0e0e0);
+}
+
+/* ── AI Toggle ── */
+.cs-ai-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.cs-ai-toggle input[type="checkbox"] {
+  accent-color: var(--primary, #6366f1);
+}
+
+.cs-ai-toggle-track {
+  display: none;
+}
+
+.cs-ai-toggle-lbl {
+  color: var(--text2, #aaa);
+  font-size: 13px;
+}
+
+/* ── Separator ── */
+.cs-sources-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border, #333);
+  margin: 0 4px;
+}
+
+/* ── Page Size ── */
+.cs-top-page-size {
+  display: flex;
+  gap: 4px;
+}
+
+.cs-page-size-btn {
+  padding: 3px 8px;
+  border: 1px solid var(--border, #333);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-page-size-btn:hover {
+  background: var(--surface2, #2a2a2a);
+}
+
+.cs-page-size-btn.active {
+  background: var(--primary, #6366f1);
+  color: #fff;
+  border-color: var(--primary, #6366f1);
+}
+
+/* ── Loading ── */
+.cs-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--text2, #aaa);
+  font-size: 14px;
+}
+
+/* ── Pagination ── */
+.cs-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+
+.cs-pagination-bar-bottom {
+  margin-bottom: 0;
+  margin-top: 8px;
+}
+
+.cs-page-prev-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--border, #333);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-page-prev-next:hover:not(:disabled) {
+  background: var(--surface2, #2a2a2a);
+  color: var(--text, #e0e0e0);
+}
+
+.cs-page-prev-next:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cs-page-numbers {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cs-page-num {
+  min-width: 28px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-page-num:hover {
+  background: var(--surface2, #2a2a2a);
+}
+
+.cs-page-num.active {
+  background: var(--primary, #6366f1);
+  color: #fff;
+}
+
+.cs-page-num-ellipsis {
+  padding: 0 4px;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+}
+
+/* ── Grid ── */
+.cs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+/* ── Empty ── */
+.cs-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 40px 16px;
+  color: var(--text2, #888);
+  font-size: 14px;
+}
+
+/* ── Card ── */
+.cs-card {
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface, #1a1a1a);
+  border: 1px solid var(--border, #333);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.cs-card:hover {
+  border-color: var(--primary, #6366f1);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.15);
+}
+
+.cs-card-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background: var(--surface2, #222);
+}
+
+.cs-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cs-fc-badge {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cs-vid-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+
+.cs-card-body {
+  padding: 8px 10px;
+}
+
+.cs-card-content {
+  min-height: 40px;
+}
+
+.cs-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #e0e0e0);
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.cs-tag-chip {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface2, #2a2a2a);
+  color: var(--text2, #aaa);
+}
+
+.cs-more-files {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--text2, #888);
+}
+
+/* ── Skeleton ── */
+.cs-skeleton {
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface, #1a1a1a);
+  border: 1px solid var(--border, #333);
+}
+
+.cs-skeleton-thumb {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background: linear-gradient(90deg, var(--surface2, #222) 25%, #2a2a3a 50%, var(--surface2, #222) 75%);
+  background-size: 200% 100%;
+  animation: cs-shimmer 1.5s infinite;
+}
+
+.cs-skeleton-body {
+  padding: 10px;
+}
+
+.cs-skeleton-line {
+  height: 10px;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  background: linear-gradient(90deg, var(--surface2, #222) 25%, #2a2a3a 50%, var(--surface2, #222) 75%);
+  background-size: 200% 100%;
+  animation: cs-shimmer 1.5s infinite;
+}
+
+.cs-skeleton-line:last-child {
+  width: 60%;
+}
+
+@keyframes cs-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ── Responsive ── */
+@media (max-width: 768px) {
+  .cs-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+  }
+
+  .cs-sources {
+    font-size: 12px;
+    gap: 2px 8px;
+  }
+
+  .cs-search-box {
+    flex-direction: column;
+  }
+
+  .cs-search-btn {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .cs-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+}
+</style>

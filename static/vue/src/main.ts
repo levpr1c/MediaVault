@@ -166,6 +166,16 @@ const app = createApp({
 app.use(PrimeVue, { unstyled: true })
 app.mount(container)
 
+/* ── Content Search widget (conditional mount) ── */
+const csMount = document.getElementById('mv-content-search')
+if (csMount) {
+  import('./components/ContentSearch.vue').then(({ default: ContentSearch }) => {
+    const csApp = createApp(ContentSearch)
+    csApp.use(PrimeVue, { unstyled: true })
+    csApp.mount(csMount)
+  })
+}
+
 /* ── popstate: close on back/forward ── */
 window.addEventListener('popstate', () => {
   if (state.isOpen) state.isOpen = false

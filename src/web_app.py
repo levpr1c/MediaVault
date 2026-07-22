@@ -44,6 +44,16 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import credential_store
 from backends import fetch_tags
 
+
+def _safe_get_page_field(page, field, default=''):
+    """Извлечь поле из MangaPage object или dict."""
+    if hasattr(page, field):
+        return getattr(page, field, default)
+    if isinstance(page, dict):
+        return page.get(field, default)
+    return default
+
+
 # ── Логирование ──
 LOG = logging.getLogger('mediavault')
 _LOG_FORMAT = logging.Formatter('%(asctime)s [MV] [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
@@ -2395,9 +2405,9 @@ def api_content_search_plugin_gallery():
         if not pages:
             return jsonify({'error': 'no pages found for this manga'}), 404
 
-        page_urls = [p.get('image_url', '') for p in pages]
-        page_types = [p.get('type', 'image') for p in pages]
-        page_posters = [p.get('preview_url', '') for p in pages]
+        page_urls = [_safe_get_page_field(p, 'image_url', '') for p in pages]
+        page_types = [_safe_get_page_field(p, 'type', 'image') for p in pages]
+        page_posters = [_safe_get_page_field(p, 'preview_url', '') for p in pages]
 
         details_obj = None
         if get_details_fn:

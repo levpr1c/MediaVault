@@ -458,5 +458,6 @@ async def content_search_page(request: Request, user: dict = Depends(require_adm
 
 
 @pages_router.get('/content-mgmt/search-legacy')
-async def content_search_legacy(request: Request):
-    return render_template(request, 'content-search.html')
+async def content_search_legacy(request: Request, user: dict = Depends(require_admin)):
+    s = _get_settings()
+    return render_template(request, 'content-search.html', page='content-search', s=s)

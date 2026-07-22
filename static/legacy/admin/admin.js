@@ -52,6 +52,7 @@ var AdminDashboard = (function() {
     opts = opts || {};
     return fetch(url, {
       method: opts.method || 'GET',
+      credentials: 'same-origin',
       headers: opts.body ? {'Content-Type':'application/json'} : undefined,
       body: opts.body ? JSON.stringify(opts.body) : undefined
     }).then(function(r) {

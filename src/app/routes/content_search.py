@@ -53,6 +53,15 @@ def _find_file_in_db(path):
     return find_file_in_db(path)
 
 
+def _safe_get_page_field(page, field, default=''):
+    """Извлечь поле из MangaPage object или dict."""
+    if hasattr(page, field):
+        return getattr(page, field, default)
+    if isinstance(page, dict):
+        return page.get(field, default)
+    return default
+
+
 @content_search_router.get('/api/content-mgmt/search')
 async def api_content_search(request: Request, user: dict = Depends(require_admin)):
     """API: parallel search across selected sites."""
@@ -372,9 +381,9 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
         if not pages:
             return JSONResponse(status_code=404, content={'error': 'no pages found for this manga'})
 
-        page_urls = [p.get('image_url', '') for p in pages]
-        page_types = [p.get('type', 'image') for p in pages]
-        page_posters = [p.get('preview_url', '') for p in pages]
+        page_urls = [_safe_get_page_field(p, 'image_url', '') for p in pages]
+        page_types = [_safe_get_page_field(p, 'type', 'image') for p in pages]
+        page_posters = [_safe_get_page_field(p, 'preview_url', '') for p in pages]
 
         details_obj = None
         if get_details_fn:

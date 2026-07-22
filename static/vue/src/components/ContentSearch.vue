@@ -1103,7 +1103,7 @@ watch(sources, () => {
   gap: 5px;
   padding: 6px 14px;
   border: 1px solid var(--border, #333);
-  border-radius: 20px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text2, #aaa);
   font-size: 13px;
@@ -1192,7 +1192,7 @@ watch(sources, () => {
 .cs-page-size-btn {
   padding: 6px 14px;
   border: 1px solid var(--border, #333);
-  border-radius: 20px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text2, #aaa);
   font-size: 13px;

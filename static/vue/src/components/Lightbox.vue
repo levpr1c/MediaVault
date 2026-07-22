@@ -86,7 +86,6 @@ const isDragging = ref(false)
 let dragStartX = 0
 let dragStartY = 0
 let dragStarted = false
-const fullscreen = ref(false)
 const deleteMode = ref(false)
 const deleteSelected = ref<string[]>([])
 const toolbarHidden = ref(false)
@@ -440,7 +439,7 @@ function initSizeBox() {
 }
 
 function sizeLb(iw: number, ih: number) {
-  if (fullscreen.value || !iw || !ih) return
+  if (!iw || !ih) return
   const maxH = window.innerHeight * 0.9
   const maxW = window.innerWidth * 0.95 - panelWidth.value
   const box = contentRef.value
@@ -470,17 +469,11 @@ function sizeLb(iw: number, ih: number) {
 }
 
 function resetSize() {
-  fullscreen.value = false
   const box = contentRef.value
   if (box) {
     box.style.width = ''
     box.style.height = ''
   }
-}
-
-function toggleFullscreen() {
-  fullscreen.value = !fullscreen.value
-  if (!fullscreen.value) sizeAuto()
 }
 
 function sizeAuto() {
@@ -768,7 +761,6 @@ function onOverlayClick(e: MouseEvent) {
 function doOpen(index: number) {
   if (isZoomed.value) exitZoom()
   resetZoom()
-  fullscreen.value = false
   deleteMode.value = false
   deleteSelected.value = []
   toolbarHidden.value = false
@@ -982,7 +974,6 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Escape') {
     if (isZoomed.value) { exitZoom(); return }
-    if (fullscreen.value) { toggleFullscreen(); return }
     doClose(); return
   }
   // Zoom mode: WASD + arrows = pan, +/- zoom, 0 reset
@@ -1001,7 +992,6 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === '?') { e.preventDefault(); showShortcutsHelp.value = true; return }
   if (e.key === 'ArrowLeft') { e.preventDefault(); navigatePrev() }
   if (e.key === 'ArrowRight') { e.preventDefault(); navigateNext() }
-  if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFullscreen() }
   if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
   if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
   if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
@@ -1204,7 +1194,7 @@ onUnmounted(() => {
       </button>
 
       <!-- Content area -->
-      <div ref="contentRef" class="lightbox-content" :class="{ fullscreen, 'lb-pulse': pulseActive }">
+      <div ref="contentRef" class="lightbox-content" :class="{ 'lb-pulse': pulseActive }">
         <!-- Media area -->
         <div
           ref="mediaRef"
@@ -1457,7 +1447,6 @@ onUnmounted(() => {
             <div class="lb-shortcut"><kbd>←</kbd><kbd>→</kbd><span>Navigate prev/next</span></div>
             <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>
             <div class="lb-shortcut"><kbd>0</kbd><span>Reset zoom</span></div>
-            <div class="lb-shortcut"><kbd>F</kbd><span>Toggle fullscreen</span></div>
             <div class="lb-shortcut"><kbd>S</kbd><span>Toggle slideshow</span></div>
             <div class="lb-shortcut"><kbd>?</kbd><span>Show this help</span></div>
             <div class="lb-shortcut"><kbd>Esc</kbd><span>Close / Exit zoom</span></div>
@@ -1483,7 +1472,6 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
-.shared-lightbox .lightbox-content.fullscreen{width:100vw!important;height:100vh!important;max-width:100vw;max-height:100vh;border-radius:0}
 .shared-lightbox .lightbox-media{flex:1;flex-shrink:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
@@ -1556,7 +1544,6 @@ onUnmounted(() => {
 .shared-lightbox{align-items:flex-start;overflow-y:auto}
 .shared-lightbox .lightbox-content{max-width:100vw;border-radius:0;border:none;flex-direction:column}
 .shared-lightbox .lightbox-panel{width:100%;max-height:35vh;padding:12px;border-top:1px solid var(--border,#444)}
-.shared-lightbox .lightbox-content.fullscreen .lightbox-panel{flex:0;height:0;min-height:0;overflow:hidden;opacity:0;padding:0;border:none}
 .shared-lightbox .lightbox-toolbar{font-size:12px;padding:4px 8px}
 .shared-lightbox .lightbox-toolbar button{font-size:13px;padding:4px 8px}
 .shared-lightbox .lightbox-close{top:8px;right:8px;width:36px;height:36px}

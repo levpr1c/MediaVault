@@ -27,6 +27,8 @@ export default defineConfig({
     rollupOptions: {
       input: fileURLToPath(new URL('./index.html', import.meta.url)),
       output: {
+        format: 'iife',
+        inlineDynamicImports: true,
         entryFileNames: 'lightbox.js',
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: (info) => {

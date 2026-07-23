@@ -992,6 +992,8 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === '?') { e.preventDefault(); showShortcutsHelp.value = true; return }
   if (e.key === 'ArrowLeft') { e.preventDefault(); navigatePrev() }
   if (e.key === 'ArrowRight') { e.preventDefault(); navigateNext() }
+  if (e.key === 'PageUp') { e.preventDefault(); navigatePrev() }
+  if (e.key === 'PageDown') { e.preventDefault(); navigateNext() }
   if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
   if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
   if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
@@ -1445,6 +1447,8 @@ onUnmounted(() => {
           </div>
           <div class="lb-shortcuts-grid">
             <div class="lb-shortcut"><kbd>←</kbd><kbd>→</kbd><span>Navigate prev/next</span></div>
+            <div class="lb-shortcut"><kbd>PgDn</kbd><span>Next manga gallery</span></div>
+            <div class="lb-shortcut"><kbd>PgUp</kbd><span>Prev manga gallery</span></div>
             <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>
             <div class="lb-shortcut"><kbd>0</kbd><span>Reset zoom</span></div>
             <div class="lb-shortcut"><kbd>S</kbd><span>Toggle slideshow</span></div>

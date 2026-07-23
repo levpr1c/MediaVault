@@ -2,6 +2,7 @@
 body { overflow: hidden; }
 #content { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 #contentView { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+#mv-content-search { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cm-main { padding: 20px 24px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .cm-page-title { flex-shrink: 0; font-size: 20px; font-weight: 700; color: var(--text); }
 #cmContentBody { flex: 1; min-height: 0; display: flex; flex-direction: column; }

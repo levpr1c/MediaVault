@@ -985,6 +985,9 @@ watch(sources, () => {
   max-width: 1200px;
   margin: 0 auto;
   padding: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* ── NHentai Warning ── */
@@ -1294,16 +1297,15 @@ watch(sources, () => {
   font-size: 12px;
 }
 
-/* ── Grid ── */
+/* ── Grid (CSS columns masonry) ── */
 .cs-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 12px;
+  columns: 4 200px;
+  column-gap: 12px;
 }
 
 /* ── Empty ── */
 .cs-empty {
-  grid-column: 1 / -1;
+  column-span: all;
   text-align: center;
   padding: 40px 16px;
   color: var(--text2, #888);
@@ -1312,6 +1314,8 @@ watch(sources, () => {
 
 /* ── Card ── */
 .cs-card {
+  break-inside: avoid;
+  margin-bottom: 12px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface, #1a1a1a);
@@ -1328,15 +1332,12 @@ watch(sources, () => {
 .cs-card-thumb {
   position: relative;
   width: 100%;
-  aspect-ratio: 3 / 4;
-  overflow: hidden;
   background: var(--surface2, #222);
 }
 
 .cs-card-thumb img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
   display: block;
 }
 
@@ -1406,6 +1407,8 @@ watch(sources, () => {
 
 /* ── Skeleton ── */
 .cs-skeleton {
+  break-inside: avoid;
+  margin-bottom: 12px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface, #1a1a1a);
@@ -1414,7 +1417,7 @@ watch(sources, () => {
 
 .cs-skeleton-thumb {
   width: 100%;
-  aspect-ratio: 3 / 4;
+  height: 200px;
   background: linear-gradient(90deg, var(--surface2, #222) 25%, #2a2a3a 50%, var(--surface2, #222) 75%);
   background-size: 200% 100%;
   animation: cs-shimmer 1.5s infinite;
@@ -1445,8 +1448,8 @@ watch(sources, () => {
 /* ── Responsive ── */
 @media (max-width: 768px) {
   .cs-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 8px;
+    columns: 2 200px;
+    column-gap: 8px;
   }
 
   .cs-sources {
@@ -1465,8 +1468,8 @@ watch(sources, () => {
 
 @media (max-width: 480px) {
   .cs-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
+    columns: 1 100%;
+    column-gap: 6px;
   }
 }
 
@@ -1476,7 +1479,7 @@ watch(sources, () => {
     max-width: 1400px;
   }
   .cs-grid {
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    columns: 5 220px;
   }
 }
 
@@ -1485,7 +1488,7 @@ watch(sources, () => {
     max-width: 1700px;
   }
   .cs-grid {
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    columns: 6 240px;
   }
 }
 
@@ -1494,7 +1497,7 @@ watch(sources, () => {
     max-width: 2200px;
   }
   .cs-grid {
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    columns: 7 260px;
   }
 }
 </style>

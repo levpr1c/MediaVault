@@ -227,7 +227,7 @@ const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) 
 const isDesktop = computed(() => typeof window !== 'undefined' && window.innerWidth > 768)
 
 const toolbarZoomClass = computed(() => ({
-  'lb-toolbar-hidden': toolbarHidden.value,
+  'lb-toolbar-hidden': toolbarHidden.value || !mediaLoaded.value,
   'lb-video-toolbar': isVideo.value,
   'lb-zoom-toolbar': isZoomed.value
 }))
@@ -496,6 +496,7 @@ function sizeLb(iw: number, ih: number) {
     box.style.width = boxW + 'px'
     box.style.height = boxH + 'px'
   }
+  scheduleToolbarPos()
 }
 
 function resetSize() {

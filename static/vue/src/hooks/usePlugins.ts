@@ -12,6 +12,7 @@ const STATIC_SOURCE_LABELS: Record<string, string> = {
   realbooru: 'Real',
   gelbooru: 'Gel',
   e621: 'E621',
+  jr: 'JR',
 }
 
 /** Full site name labels for built-in sources */
@@ -23,6 +24,7 @@ const STATIC_SITE_LABELS: Record<string, string> = {
   realbooru: 'Realbooru',
   gelbooru: 'Gelbooru',
   e621: 'E621',
+  jr: 'JoyReactor',
 }
 
 // ── usePlugins ─────────────────────────────────────────────────

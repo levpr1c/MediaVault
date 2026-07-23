@@ -52,6 +52,7 @@ const STATIC_SOURCES = [
   { id: 'realbooru', label: 'Realbooru', checked: false, icon: PhCamera },
   { id: 'gelbooru', label: 'Gelbooru', checked: false, icon: PhPaintBrush },
   { id: 'e621', label: 'E621', checked: false, icon: PhPawPrint },
+  { id: 'jr', label: 'JoyReactor', checked: false, icon: PhGlobe },
 ]
 
 const FALLBACK_CAT_COLORS: Record<string, string> = {
@@ -285,6 +286,8 @@ function buildLightboxPath(r: CsResultWithSource): string {
     path = r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
   } else if (r._source === 'eh') {
     path = r.thumbnail || r.preview_url || ''
+  } else if (r._source === 'jr') {
+    path = r.file_url || r.preview_url || r.thumbnail || ''
   } else {
     path = r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
   }
@@ -331,6 +334,10 @@ function resultToLightboxItem(r: CsResultWithSource): LightboxFile {
     item._gid = r.id
     item._token = r.token || ''
     item._numPages = r.pages || 1
+    item._galleryTitle = r.title || ''
+  } else if (r._source === 'jr') {
+    item._gid = r.id
+    item._numPages = r.file_count || 1
     item._galleryTitle = r.title || ''
   }
 
@@ -427,6 +434,20 @@ function showLightbox(index: number): void {
         return true
       }
 
+      // JoyReactor gallery source
+      if (f._source === 'jr' && f._gid) {
+        if (!f._pageUrls || f._pageUrls.length === 0) {
+          if (f._galleryFetched) return false
+          f._galleryFetched = true
+          fetchJoyreactorGallery(f, lb)
+          return false
+        }
+        // Multi-page manga gallery
+        buildMangaViewer(f as unknown as MangaFile, mediaEl, lb)
+        renderMetadata(lb, f)
+        return true
+      }
+
       return false
     },
     onDownload: (file) => {
@@ -435,6 +456,8 @@ function showLightbox(index: number): void {
         downloadR34Dan(f)
       } else if (f._source === 'nhentai') {
         downloadNhentai(f)
+      } else if (f._source === 'jr') {
+        downloadJoyreactor(f)
       } else {
         downloadPlugin(f)
       }
@@ -513,6 +536,50 @@ function fetchPluginGallery(file: CsLightboxItem, lb: LbInstance): void {
       lb._renderContent(true)
     })
     .catch(() => { /* noop */ })
+}
+
+// ── JoyReactor Gallery Fetch ────────────────────────────────────
+
+function fetchJoyreactorGallery(file: CsLightboxItem, lb: LbInstance): void {
+  fetch('/api/content-mgmt/search/joyreactor-gallery?id=' + file._gid)
+    .then(r => r.json())
+    .then(meta => {
+      if (!meta || meta.error) return
+      file._galleryTitle = meta.title || file._galleryTitle
+      file._displayName = meta.title || file._displayName
+      if (meta.pages && meta.pages.length) {
+        file._pageUrls = meta.pages.map((p: any) => p.image_url)
+        file._pageTypes = meta.pages.map((p: any) => p.type)
+        file._pagePosters = meta.pages.map((p: any) => p.preview_url)
+        file._numPages = meta.total_pages || meta.pages.length
+        if (meta.tags && meta.tags.length) {
+          file.tags = meta.tags.map((t: any) => typeof t === 'string' ? t : t.name).join(', ')
+        }
+      }
+      lb._renderContent(true)
+    })
+    .catch(() => { /* noop */ })
+}
+
+// ── JoyReactor Download ────────────────────────────────────────
+
+function downloadJoyreactor(file: CsLightboxItem) {
+  const id = file._gid
+  if (!id) return
+  const title = file._galleryTitle || file._displayName || ''
+  const tags = file.tags || ''
+  fetch('/api/content-mgmt/search/download-joyreactor', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, title, tags }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (data.task_id) {
+        console.log('[JoyReactor] download started:', data.task_id)
+      }
+    })
+    .catch(err => console.error('[JoyReactor] download error:', err))
 }
 
 // ── Single Page Render (Gallery Plugin) ─────────────────────────

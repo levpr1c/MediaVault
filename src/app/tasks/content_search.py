@@ -1,6 +1,7 @@
 """Background задачи загрузки контента.
 
-Экспорт: bg_download_file, bg_download_manga, bg_download_plugin, dl_plugin_page,
+Экспорт: bg_download_file, bg_download_manga, bg_download_joyreactor,
+         bg_download_plugin, dl_plugin_page,
          start_background_task, download_tasks, download_tasks_lock
 """
 
@@ -445,6 +446,158 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
             log_error('[BgTask] Failed to insert NHentai categories for gid=%s: %s', gid, e)
 
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
+
+
+def bg_download_joyreactor(post_id, title, tags_str, settings):
+    """Background task: download all files from a JoyReactor post.
+
+    1. Fetches post via GraphQLClient.get_post()
+    2. Creates {media_dir}/Downloads/JoyReactor/{safe_title}_{post_id}/
+    3. Downloads each content file (images, videos)
+    4. Indexes all downloaded files in the DB with tags
+    """
+    media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        raise ValueError('Media directory not configured')
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        raise ValueError('storage_empty')
+
+    # ── Fetch post details via GraphQL ──
+    from backends.joyreactor.client import GraphQLClient
+
+    credentials = settings.get('credentials', {}).get('joyreactor', {})
+    client = GraphQLClient(
+        username=credentials.get('username', ''),
+        password=credentials.get('password', ''),
+    )
+    if credentials.get('username') and credentials.get('password'):
+        client.login()
+
+    details = client.get_post(post_id)
+    if not details or not details.post:
+        raise ValueError(f'Post {post_id} not found')
+
+    contents = details.contents or []
+    if not contents:
+        raise ValueError(f'Post {post_id} has no downloadable content')
+
+    # ── Create target directory ──
+    dl_dir = settings.get('downloads_dir', 'Downloads')
+    safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80] if title else ''
+    folder_name = f'{safe_title}_{post_id}' if safe_title else str(post_id)
+    target_dir = os.path.join(media_dir, dl_dir, 'JoyReactor', folder_name)
+    os.makedirs(target_dir, exist_ok=True)
+
+    _ensure_db_schema()
+    gd = settings.get('gallery_dir', 'Gallery')
+    cd = settings.get('comics_dir', 'Comics')
+    dd = settings.get('downloads_dir', 'Downloads')
+
+    # ── Build tags ──
+    all_tags = set()
+    if tags_str:
+        all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
+    if details.post.tags:
+        for tag in details.post.tags:
+            if tag.name:
+                all_tags.add(tag.name)
+    merged_tags_str = ','.join(sorted(all_tags))
+
+    # ── Download all content files ──
+    headers = {
+        'User-Agent': 'MediaVault/1.0',
+        'Referer': 'https://joyreactor.cc/',
+    }
+
+    downloaded = {}
+    errors = 0
+
+    def _dl_file(url, path):
+        r = httpx.get(url, headers=headers, timeout=30)
+        r.raise_for_status()
+        with open(path, 'wb') as f:
+            f.write(r.content)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {}
+        for i, content in enumerate(contents, 1):
+            url = content.url
+            if not url:
+                log_error('[BgTask] joyreactor post=%s: content %d has no url, skipping', post_id, i)
+                errors += 1
+                continue
+
+            ext = url.rsplit('.', 1)[-1].split('?')[0] if '.' in url else ''
+            if not ext or len(ext) > 6:
+                if content.content_type == 'video':
+                    ext = 'webm'
+                else:
+                    ext = 'jpg'
+
+            filename = f'{i:03d}.{ext}'
+            target_path = os.path.join(target_dir, filename)
+
+            if os.path.exists(target_path):
+                downloaded[i] = (target_path, filename, ext)
+                continue
+
+            futs[pool.submit(_dl_file, url, target_path)] = (i, filename, ext)
+
+        for f in as_completed(futs):
+            n, filename, ext = futs[f]
+            target_path = os.path.join(target_dir, filename)
+            try:
+                f.result()
+                downloaded[n] = (target_path, filename, ext)
+                log_debug('[BgTask] joyreactor post=%s: file %d/%d downloaded',
+                          post_id, n, len(contents))
+            except Exception as e:
+                log_error('[BgTask] joyreactor post=%s: file %d FAILED: %s', post_id, n, e)
+                errors += 1
+
+    # ── Index downloaded files in DB ──
+    count = 0
+    log_debug('[BgTask] joyreactor post=%s: saving %d files to DB...', post_id, len(downloaded))
+    for n in sorted(downloaded):
+        target_path, filename, ext = downloaded[n]
+        rel_path = os.path.relpath(target_path, media_dir)
+        ftype = _get_file_type(ext)
+        auto_tags = _get_auto_tags(target_path)
+        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
+        for t in all_tags:
+            auto_set.add(t)
+        stat = os.stat(target_path)
+        w, h = _get_image_dimensions(target_path) if ftype == 'image' else (0, 0)
+        ar_tag = _get_aspect_ratio_tag(w, h) if w and h else ''
+        if ar_tag:
+            auto_set.add(ar_tag)
+        merged = ','.join(sorted(auto_set))
+        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+        existing = _find_file_in_db(rel_path)
+        db = get_db()
+        if existing:
+            existing_tags = existing['tags'] or ''
+            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+            existing_set.update(auto_set)
+            merged = ','.join(sorted(existing_set))
+            db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
+                       [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
+        else:
+            db.execute(
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
+                 int(time.time()), folder_type])
+        # Save individual tags to file_tags table
+        if all_tags:
+            for tag in all_tags:
+                db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
+                           [rel_path, tag, 'joyreactor'])
+        db.commit()
+        db.close()
+        count += 1
+
+    return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir}
 
 
 def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=False, comic_title=''):

@@ -31,6 +31,7 @@ from ..tasks.content_search import (
     _get_file_type,
     _get_image_dimensions,
     bg_download_file,
+    bg_download_joyreactor,
     bg_download_manga,
     bg_download_plugin,
     download_tasks,
@@ -62,6 +63,37 @@ def _safe_get_page_field(page, field, default=''):
     return default
 
 
+def search_joyreactor(query, page=1, settings=None):
+    """Поиск через JoyReactor GraphQL API."""
+    from backends.joyreactor.client import GraphQLClient
+
+    credentials = (settings or {}).get('credentials', {}).get('joyreactor', {})
+    username = credentials.get('username', '')
+    password = credentials.get('password', '')
+
+    client = GraphQLClient(username=username, password=password)
+    if username and password:
+        client.login()
+
+    result = client.search(query=query, page=page)
+
+    posts = []
+    for p in result.results:
+        posts.append({
+            'id': str(p.numeric_id),
+            'title': p.text or '',
+            'tags': [t.name for t in p.tags],
+            'preview_url': p.preview_url or '',
+            'file_url': p.file_url or '',
+            'source': 'joyreactor',
+            'rating': p.rating,
+            'nsfw': p.nsfw,
+            'file_count': p.file_count,
+        })
+
+    return {'results': posts, 'total': result.total}
+
+
 @content_search_router.get('/api/content-mgmt/search')
 async def api_content_search(request: Request, user: dict = Depends(require_admin)):
     """API: parallel search across selected sites."""
@@ -74,7 +106,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     import concurrent.futures
 
     from backends import search_tags
-    site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai'}
+    site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai', 'jr': 'joyreactor'}
     booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
 
     plugin_site_map = {}
@@ -115,17 +147,19 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             log_debug('[NHentai] using api_raw backend (public API v2)')
         log_debug('[NHentai] key_exists=%s backend=%s', nh_has_key, nh_backend)
 
-    if standard_sites:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(standard_sites)) as exc:
+    # Исключаем joyreactor из пула — обрабатывается отдельно (GraphQL)
+    standard_for_pool = [s for s in standard_sites if s != 'joyreactor']
+    if standard_for_pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(standard_for_pool)) as exc:
             fut = {}
-            for s in standard_sites:
+            for s in standard_for_pool:
                 site_q = q
                 if filter_ai and s == 'rule34':
                     site_q = q + ' -ai_generated -ai -ai_assisted'
                 if s == 'nhentai':
                     log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
                 fut[s] = exc.submit(search_tags, s, site_q, page, settings)
-            for s in standard_sites:
+            for s in standard_for_pool:
                 try:
                     results[s] = fut[s].result(timeout=30)
                     n = len(results[s].get('results', []))
@@ -180,6 +214,15 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             except Exception as e:
                 results[site_key] = {'results': [], 'total': 0}
                 log_debug_red('[ContentSearch API] booru %s ERROR: %s', site_key, e)
+
+    if 'joyreactor' in standard_sites:
+        try:
+            results['joyreactor'] = search_joyreactor(q, page, settings)
+            total += results['joyreactor'].get('total', 0)
+            log_debug('[ContentSearch API] joyreactor: %d results', len(results['joyreactor'].get('results', [])))
+        except Exception as e:
+            results['joyreactor'] = {'results': [], 'total': 0}
+            log_debug_red('[ContentSearch API] joyreactor ERROR: %s', e)
 
     for s in plugin_sites:
         instance = plugin_site_map[s]
@@ -348,6 +391,61 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     if not meta or not meta.get('media_id'):
         return JSONResponse(status_code=404, content={'error': 'gallery not found'})
     return meta
+
+
+@content_search_router.get('/api/content-mgmt/search/joyreactor-gallery')
+async def api_content_search_joyreactor_gallery(request: Request, user: dict = Depends(require_admin)):
+    """Fetch JoyReactor post gallery pages."""
+    post_id = (request.query_params.get('id') or '').strip()
+    if not post_id:
+        return JSONResponse(status_code=400, content={'error': 'missing post id'})
+
+    settings = _load_settings()
+    credentials = settings.get('credentials', {}).get('joyreactor', {})
+
+    from backends.joyreactor.client import GraphQLClient
+    client = GraphQLClient(
+        username=credentials.get('username', ''),
+        password=credentials.get('password', ''),
+    )
+    if credentials.get('username') and credentials.get('password'):
+        client.login()
+
+    try:
+        details = client.get_post(post_id)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+    if not details or not details.post:
+        return JSONResponse(status_code=404, content={'error': 'post not found'})
+
+    post = details.post
+    contents = details.contents or []
+
+    def _wrap_url(url: str) -> str:
+        if url and url.startswith('http'):
+            return '/api/media?path=' + url
+        return url
+
+    pages = []
+    for i, c in enumerate(contents, 1):
+        pages.append({
+            'page_number': i,
+            'image_url': _wrap_url(c.url),
+            'preview_url': _wrap_url(c.preview_url),
+            'width': c.width,
+            'height': c.height,
+            'type': c.content_type,
+        })
+
+    return {
+        'title': post.text or '',
+        'pages': pages,
+        'total_pages': len(pages),
+        'tags': [{'name': t.name} for t in post.tags],
+        'author': post.author.username if post.author else '',
+        'nsfw': post.nsfw,
+    }
 
 
 @content_search_router.get('/api/content-mgmt/search/plugin-gallery')
@@ -836,6 +934,33 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
         return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
     task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
+    return {'task_id': task_id}
+
+
+@content_search_router.post('/api/content-mgmt/search/download-joyreactor')
+async def api_content_search_download_joyreactor(request: Request, user: dict = Depends(require_auth)):
+    """Start a JoyReactor post download in background. Returns task_id immediately."""
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+
+    post_id = (data.get('id') or '').strip()
+    title = (data.get('title') or '').strip()
+    tags_str = (data.get('tags') or '').strip()
+
+    if not post_id:
+        return JSONResponse(status_code=400, content={'error': 'missing post id'})
+
+    settings = _load_settings()
+    media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        return JSONResponse(status_code=400, content={'error': 'Media directory not configured'})
+
+    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
+        return JSONResponse(status_code=400, content={'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')})
+
+    task_id = start_background_task('joyreactor_download', bg_download_joyreactor,
+                                    post_id, title, tags_str, settings)
     return {'task_id': task_id}
 
 

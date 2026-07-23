@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   PhX, PhCaretLeft, PhCaretRight, PhDownloadSimple,
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
@@ -61,9 +61,40 @@ const emit = defineEmits<{
 }>()
 
 /* ───────── Defaults ───────── */
+
+/* Proxy-url fallback for external (http) URLs.
+   1. Try /api/media?path=<url> (proxy) first.
+   2. If proxy returns non-2xx → fall back to the direct URL on next render.
+   Uses a reactive Map so Vue re-renders when probe results arrive.        */
+const _proxyUrlStatus = reactive(new Map<string, boolean>()) // path → proxyOk
+const _proxyUrlProbing = new Set<string>()                   // in-flight HEAD requests
+
 const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
+  /* Local paths — unchanged behaviour, always proxy */
+  if (!path.startsWith('http://') && !path.startsWith('https://')) {
+    const b = (window as any).CONFIG?.cacheBuster
+    return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
+  }
+
+  /* External URLs — return direct URL if proxy already known to fail */
+  if (_proxyUrlStatus.get(path) === false) {
+    return path
+  }
+
+  /* Build proxy URL (used by default or while probe is in-flight) */
   const b = (window as any).CONFIG?.cacheBuster
-  return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
+  const proxyUrl = '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
+
+  /* Fire a single background HEAD probe per unique URL */
+  if (!_proxyUrlStatus.has(path) && !_proxyUrlProbing.has(path)) {
+    _proxyUrlProbing.add(path)
+    fetch(proxyUrl, { method: 'HEAD' })
+      .then(r => { _proxyUrlStatus.set(path, r.ok) })
+      .catch(() => { _proxyUrlStatus.set(path, false) })
+      .finally(() => { _proxyUrlProbing.delete(path) })
+  }
+
+  return proxyUrl
 })
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
 const _hexToRgba = props.hexToRgba || ((hex: string, a: number) => {
@@ -284,7 +315,6 @@ function cancelHideTimer() {
 function resetZoom() {
   isZoomed.value = false
   overlayScale.value = 1
-  document.body.style.overflow = ''
   dragState = null
   if (mediaRef.value) {
     mediaRef.value.style.alignItems = 'center'
@@ -797,6 +827,7 @@ function doOpen(index: number) {
 }
 
 function doClose() {
+  document.body.style.overflow = ''
   stopSlideshow()
   exitZoom()
   const media = mediaRef.value

@@ -420,7 +420,8 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
             'gallery_type': gallery_type,
         }
     except Exception as e:
-        log_error('[plugin-gallery] error site=%s: %s', site, e)
+        import traceback
+        log_error('[plugin-gallery] error site=%s: %s\n%s', site, e, traceback.format_exc())
         return JSONResponse(status_code=500, content={'error': str(e)})
 
 

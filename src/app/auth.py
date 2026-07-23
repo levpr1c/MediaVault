@@ -52,6 +52,9 @@ async def require_auth(request: Request) -> dict[str, Any]:
 
     session = request.session
     if not session.get('authenticated'):
+        log_debug('require_auth FAIL: path=%s session_keys=%s cookies=%s',
+                  request.url.path, list(session.keys()),
+                  dict(request.cookies).keys())
         raise HTTPException(status_code=401, detail={'error': 'auth_required'})
 
     return {

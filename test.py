@@ -166,7 +166,7 @@ _HARDCODED_USED = frozenset([
     'secConfirmClearDb', 'secConfirmDedup',
     'backendApiRaw', 'backendGallerydl',
     'siteRule34', 'siteDanbooru', 'siteNhentai', 'siteKemono', 'siteCoomer',
-    'siteEhentai',
+    'siteEhentai', 'siteJoyReactor',
     'findOriginalsFound', 'totalFilesWithoutTags',
 ])
 

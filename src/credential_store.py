@@ -78,6 +78,7 @@ _PER_SITE_SCHEMA = {
     'danbooru': ['login', 'key'],
     'nhentai':  ['key'],
     'ehentai':  ['key'],
+    'joyreactor': ['username', 'password'],
 }
 
 def migrate_old_keys(ks: KeyringStore | None, s: dict) -> dict:

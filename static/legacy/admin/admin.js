@@ -284,6 +284,10 @@ var AdminDashboard = (function() {
           creds:[], backends:['gallerydl']},
         {id:'coomer', nameKey:'siteCoomer', icon:'coomer',
           creds:[], backends:['gallerydl']},
+        {id:'joyreactor', nameKey:'siteJoyReactor', icon:'joyreactor',
+          creds:[{id:'username', label:'Username', type:'text'}, {id:'password', label:'Password', type:'password'}],
+          vals:{username: (s.credentials?.joyreactor?.username || ''), password: (s.credentials?.joyreactor?.password || '')},
+          backends:['api_raw']},
       ];
       var html =
         '<div class="admin-card">' +
@@ -318,7 +322,7 @@ var AdminDashboard = (function() {
           html += '<div class="backend-card-credentials">';
           site.creds.forEach(function(k) {
             html += '<div class="backend-field-wrap"><label class="admin-field-label">' + k.label + '</label>' +
-              '<input class="admin-field-input" id="adm' + site.id + k.id + '" value="' + _esc(site.vals[k.id] || '') + '" placeholder="' + k.label + '"></div>';
+              '<input class="admin-field-input" type="' + (k.type || 'text') + '" id="adm' + site.id + k.id + '" value="' + _esc(site.vals[k.id] || '') + '" placeholder="' + k.label + '"></div>';
           });
           html += '</div>';
         }
@@ -1085,7 +1089,8 @@ var AdminDashboard = (function() {
         rule34: { uid: _val('admrule34uid'), key: _val('admrule34key') },
         danbooru: { login: _val('admdanboorulogin'), key: _val('admdanboorukey') },
         nhentai: { key: _val('admnhentaikey') },
-        ehentai: { key: _val('admehentaikey') }
+        ehentai: { key: _val('admehentaikey') },
+        joyreactor: { username: _val('admjoyreactorusername'), password: _val('admjoyreactorpassword') }
       }
     };
     var selects = document.querySelectorAll('.backend-select');

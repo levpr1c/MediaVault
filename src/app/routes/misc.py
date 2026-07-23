@@ -217,7 +217,7 @@ async def api_set_credential_backend(request: Request, user: dict = Depends(requ
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
     name = data.get('backend', '')
-    _PER_SITE = [('rule34', ['uid', 'key']), ('danbooru', ['login', 'key']), ('nhentai', ['key']), ('ehentai', ['key'])]
+    _PER_SITE = [('rule34', ['uid', 'key']), ('danbooru', ['login', 'key']), ('nhentai', ['key']), ('ehentai', ['key']), ('joyreactor', ['username', 'password'])]
     if name == 'KeyringStore':
         ks = credential_store.KeyringStore()
         if not ks.is_available():

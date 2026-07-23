@@ -10,6 +10,8 @@ import re
 import threading
 import time
 
+import httpx
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
@@ -435,6 +437,28 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
     if not safe or not os.path.exists(safe):
         safe = _relocate_or_clean(filepath, settings)
         if not safe:
+            if filepath.startswith('http'):
+                log_debug('api_media: proxying external URL=%s', filepath)
+                try:
+                    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+                        upstream = await client.get(filepath)
+                    if upstream.status_code != 200:
+                        log_debug_yellow('api_media: upstream returned %d for %s', upstream.status_code, filepath)
+                        raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
+                    ct = upstream.headers.get('content-type', 'application/octet-stream')
+                    if not ct.startswith('image/'):
+                        log_debug_yellow('api_media: upstream content-type %s is not an image', ct)
+                        raise HTTPException(404)
+                    _PROXY_MAX_BYTES = 2 * 1024 * 1024
+                    body = upstream.content[:_PROXY_MAX_BYTES]
+                    return Response(
+                        content=body,
+                        media_type=ct,
+                        headers={'X-Content-Type-Options': 'nosniff'},
+                    )
+                except httpx.HTTPError as e:
+                    log_debug_yellow('api_media: proxy error for %s: %s', filepath, e)
+                    raise HTTPException(502, detail=f'Proxy error: {e}')
             log_debug_yellow('api_media: not found path=%s', filepath)
             raise HTTPException(404)
         log_debug_green('api_media: relocated path=%s → %s', filepath, safe)

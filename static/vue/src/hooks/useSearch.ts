@@ -134,6 +134,7 @@ export function useSearch() {
   let _ac: AbortController | null = null
   let _pageAc: AbortController | null = null
   let _apiPage = 1
+  let _filterAi = false
 
   // ── Computed ───────────────────────────────────────────────
 
@@ -162,6 +163,7 @@ export function useSearch() {
     sites: string,
     pageNum: number,
     signal: AbortSignal,
+    filterAi = false,
   ): Promise<void> {
     if (signal.aborted) return
 
@@ -169,7 +171,8 @@ export function useSearch() {
       let url =
         `/api/content-mgmt/search?q=${encodeURIComponent(rawQuery)}` +
         `&sites=${encodeURIComponent(sites)}` +
-        `&page=${pageNum}`
+        `&page=${pageNum}` +
+        (filterAi ? '&filter_ai=1' : '')
 
       const res = await fetch(url, { signal })
       if (signal.aborted) return
@@ -246,7 +249,7 @@ export function useSearch() {
     selectedSites.value = new Set(sites)
   }
 
-  async function search(q: string): Promise<void> {
+  async function search(q: string, filterAi = false): Promise<void> {
     // Abort previous search
     if (_ac) _ac.abort()
     _ac = new AbortController()
@@ -267,6 +270,7 @@ export function useSearch() {
     loading.value = true
     error.value = null
     nhentaiWarning.value = false
+    _filterAi = filterAi
 
     const sites = getActiveSites()
     if (!sites) {
@@ -276,13 +280,13 @@ export function useSearch() {
 
     try {
       // Fetch first page
-      await fetchPage(q, sites, 1, signal)
+      await fetchPage(q, sites, 1, signal, filterAi)
 
       // Auto-fetch more pages until we have enough or no more data
       const fetchTarget = pageSize.value * FETCH_MULTIPLIER
       while (allResults.value.length > 0 && allResults.value.length < fetchTarget) {
         const prevLen = allResults.value.length
-        await fetchPage(q, sites, _apiPage + 1, signal)
+        await fetchPage(q, sites, _apiPage + 1, signal, filterAi)
         if (allResults.value.length <= prevLen) break
       }
     } catch (e) {
@@ -318,7 +322,7 @@ export function useSearch() {
             break
           if (signal.aborted) return
           const prevLen = allResults.value.length
-          await fetchPage(q, sites, _apiPage + 1, signal)
+          await fetchPage(q, sites, _apiPage + 1, signal, _filterAi)
           if (allResults.value.length <= prevLen) break
         }
       }
@@ -331,7 +335,7 @@ export function useSearch() {
     try {
       while (allResults.value.length < target && hasMore.value) {
         const prevLen = allResults.value.length
-        await fetchPage(q, sites, _apiPage + 1, signal)
+        await fetchPage(q, sites, _apiPage + 1, signal, _filterAi)
         if (allResults.value.length <= prevLen) break
       }
     } catch (e) {

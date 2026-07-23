@@ -211,7 +211,7 @@ function onSearchButtonClick(): void {
 // ── Search ──────────────────────────────────────────────────────
 
 function doSearch(q: string): void {
-  search(q)
+  search(q, aiFilter.value)
 }
 
 function onAiFilterChange(): void {

@@ -85,13 +85,15 @@ const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   const b = (window as any).CONFIG?.cacheBuster
   const proxyUrl = '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 
-  /* Fire a single background HEAD probe per unique URL */
+  /* Fire a single background GET probe per unique URL (aborted early — /api/media has no HEAD) */
   if (!_proxyUrlStatus.has(path) && !_proxyUrlProbing.has(path)) {
     _proxyUrlProbing.add(path)
-    fetch(proxyUrl, { method: 'HEAD' })
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 5000)
+    fetch(proxyUrl, { signal: ctrl.signal })
       .then(r => { _proxyUrlStatus.set(path, r.ok) })
       .catch(() => { _proxyUrlStatus.set(path, false) })
-      .finally(() => { _proxyUrlProbing.delete(path) })
+      .finally(() => { clearTimeout(timer); _proxyUrlProbing.delete(path) })
   }
 
   return proxyUrl
@@ -130,6 +132,7 @@ const pulseActive = ref(false)
 const slideDirection = ref(0) // 0=none, 1=next, -1=prev
 const mediaLoaded = ref(false)
 const renderMediaHandled = ref(false)
+const imgLoadedSet = reactive(new Set<number>())
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
 let slideshowTimer: ReturnType<typeof setTimeout> | null = null
@@ -892,6 +895,13 @@ function onMediaLoad(e: Event) {
   })
   resetHideTimer()
 }
+function onImgLoad(i: number, e: Event) {
+  imgLoadedSet.add(i)
+  onMediaLoad(e)
+}
+function onImgError(i: number) {
+  imgLoadedSet.add(i)
+}
 
 function onVideoError() {
   const media = mediaRef.value
@@ -1160,6 +1170,7 @@ watch(() => props.isOpen, (open) => {
   if (open) {
     mediaLoaded.value = false
     renderMediaHandled.value = false
+    imgLoadedSet.clear()
   }
   if (open && props.currentIndex >= 0) doOpen(props.currentIndex)
   if (open && props.onRenderMedia && currentFile.value && !isVideo.value) {
@@ -1170,6 +1181,7 @@ watch(() => props.isOpen, (open) => {
 watch(() => props.currentIndex, () => {
   renderMediaHandled.value = false
   mediaLoaded.value = false
+  imgLoadedSet.clear()
   if (props.isOpen) doOpen(props.currentIndex)
   if (props.onRenderMedia && currentFile.value && !isVideo.value) {
     nextTick(() => tryRenderMedia())
@@ -1273,16 +1285,17 @@ onUnmounted(() => {
             @dblclick="toggleVideoFullscreen"
             ref="videoElement"
           ></video>
-          <div v-if="!isVideo && !mediaLoaded && !renderMediaHandled" class="lb-skeleton"></div>
           <div v-if="!isVideo && !renderMediaHandled" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
-            <img
-              v-for="(item, i) in multiItems"
-              :key="i"
-              :src="_mediaUrlFn(item.path)"
-              class="zoom-fit"
-              :alt="esc(_nameFn(item))"
-              @load="onMediaLoad"
-            />
+            <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
+              <div :class="['lb-skeleton', { loaded: imgLoadedSet.has(i) }]"></div>
+              <img
+                :src="_mediaUrlFn(item.path)"
+                class="zoom-fit"
+                :alt="esc(_nameFn(item))"
+                @load="onImgLoad(i, $event)"
+                @error="onImgError(i)"
+              />
+            </div>
           </div>
 
         </div>
@@ -1458,14 +1471,17 @@ onUnmounted(() => {
       >
         <div v-if="!isVideo" class="zoom-overlay-canvas" :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
           :style="{ transform: overlayTransform }">
-          <img
-            v-for="(item, i) in multiItems"
-            :key="i"
-            :src="_mediaUrlFn(item.path)"
-            class="zoom-overlay-img"
-            :alt="esc(_nameFn(item))"
-            @mousedown="onOverlayMouseDown"
-          />
+          <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
+            <div :class="['lb-skeleton', { loaded: imgLoadedSet.has(i) }]"></div>
+            <img
+              :src="_mediaUrlFn(item.path)"
+              class="zoom-overlay-img"
+              :alt="esc(_nameFn(item))"
+              @load="onImgLoad(i, $event)"
+              @error="onImgError(i)"
+              @mousedown="onOverlayMouseDown"
+            />
+          </div>
         </div>
 
       </div>
@@ -1623,8 +1639,9 @@ onUnmounted(() => {
 .lb-video-seek::-moz-range-thumb:hover{transform:scale(1.2)}
 
 /* Loading skeleton */
-.lb-skeleton{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
-.lb-skeleton::after{content:'';width:200px;height:14px;border-radius:7px;background:linear-gradient(90deg,rgba(255,255,255,.06) 25%,rgba(255,255,255,.12) 50%,rgba(255,255,255,.06) 75%);background-size:200% 100%;animation:lbShimmer 1.5s infinite}
+.lb-img-wrap{position:relative;display:inline-block}
+.lb-skeleton{position:absolute;inset:0;background:linear-gradient(90deg,var(--surface2) 25%,var(--surface3) 50%,var(--surface2) 75%);background-size:200% 100%;animation:lbShimmer 1.5s infinite;border-radius:4px;z-index:1}
+.lb-skeleton.loaded{opacity:0;pointer-events:none;transition:opacity .3s}
 @keyframes lbShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .lb-shortcuts-overlay{position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(6px);animation:fadeIn .15s ease}
 .lb-shortcuts-panel{background:rgba(40,40,40,.95);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:20px 24px;min-width:280px;max-width:360px;box-shadow:0 8px 40px rgba(0,0,0,.5);backdrop-filter:blur(12px)}

@@ -437,7 +437,9 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        safe = _relocate_or_clean(filepath, settings)
+        # HTTP URLs should skip _relocate_or_clean — it does os.walk across entire media_dir
+        if not filepath.startswith('http'):
+            safe = _relocate_or_clean(filepath, settings)
         if not safe:
             if filepath.startswith('http'):
                 log_debug('api_media: proxying external URL=%s', filepath)

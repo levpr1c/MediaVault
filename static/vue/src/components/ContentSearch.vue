@@ -906,7 +906,7 @@ watch(sources, () => {
       </button>
 
       <!-- AI filter toggle (R34 only) -->
-      <label class="cs-ai-toggle" title="Exclude AI-generated content">
+      <label class="cs-ai-toggle" title="Exclude AI-generated content from all sites">
         <input
           type="checkbox"
           class="cs-ai-toggle-input"

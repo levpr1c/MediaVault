@@ -5,6 +5,7 @@
 
 import contextlib
 import hashlib
+import mimetypes
 import os
 import re
 import threading
@@ -425,9 +426,10 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@media_router.get('/api/media')
+@media_router.api_route('/api/media', methods=['GET', 'HEAD'])
 async def api_media(request: Request, user: dict = Depends(require_auth)):
     """Serve media file with Range support for video."""
+    is_head = request.method == 'HEAD'
     filepath = request.query_params.get('path', '')
     if not filepath:
         log_debug_yellow('api_media: missing path')
@@ -446,11 +448,20 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                         log_debug_yellow('api_media: upstream returned %d for %s', upstream.status_code, filepath)
                         raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
                     ct = upstream.headers.get('content-type', 'application/octet-stream')
-                    if not ct.startswith('image/'):
-                        log_debug_yellow('api_media: upstream content-type %s is not an image', ct)
+                    if not ct.startswith('image/') and not ct.startswith('video/'):
+                        log_debug_yellow('api_media: upstream content-type %s is not an image or video', ct)
                         raise HTTPException(404)
                     _PROXY_MAX_BYTES = 2 * 1024 * 1024
                     body = upstream.content[:_PROXY_MAX_BYTES]
+                    if is_head:
+                        return Response(
+                            content=b'',
+                            media_type=ct,
+                            headers={
+                                'Content-Length': str(len(body)),
+                                'X-Content-Type-Options': 'nosniff',
+                            },
+                        )
                     return Response(
                         content=body,
                         media_type=ct,
@@ -470,6 +481,17 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
     # Read file and serve with proper headers
     # For video, support Range requests via StreamingResponse
     if ext in _VIDEO_EXTS:
+        if is_head:
+            return Response(
+                content=b'',
+                media_type=f'video/{ext[1:]}',
+                headers={
+                    'Content-Length': str(fsize),
+                    'Accept-Ranges': 'bytes',
+                    'Cache-Control': cache_control,
+                    'ETag': etag,
+                },
+            )
         range_header = request.headers.get('range')
         if range_header:
             # Parse Range header
@@ -525,6 +547,17 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
         )
     # Non-video: serve full file
     log_debug('api_media: path=%s → %s (%d bytes)', filepath, safe, fsize)
+    if is_head:
+        ct = mimetypes.guess_type(safe)[0] or 'application/octet-stream'
+        return Response(
+            content=b'',
+            media_type=ct,
+            headers={
+                'Content-Length': str(fsize),
+                'Cache-Control': cache_control,
+                'ETag': etag,
+            },
+        )
     from starlette.responses import FileResponse
     return FileResponse(
         safe,

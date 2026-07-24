@@ -283,9 +283,11 @@ function tryRenderMedia() {
   const el = mediaRef.value
   if (!el) return
   const result = props.onRenderMedia(currentFile.value, el, lbInstance)
-  if (result === true || result === false) {
+  if (result === true) {
     renderMediaHandled.value = true
   }
+  // When result === false (e.g. NHentai fetching gallery data), keep canvas visible
+  // so the default <img> can load and trigger onImgLoad → mediaLoaded = true → toolbar shows
 }
 
 /* ───────── Utility ───────── */
@@ -897,6 +899,9 @@ function onMediaLoad(e: Event) {
 }
 function onImgLoad(i: number, e: Event) {
   imgLoadedSet.add(i)
+  // Guard: element may have been removed from DOM by renderMediaHandled
+  const img = e.target as HTMLImageElement
+  if (!img || !img.isConnected) return
   onMediaLoad(e)
 }
 function onImgError(i: number) {

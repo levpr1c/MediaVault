@@ -235,7 +235,12 @@ function getPreviewUrl(r: CsResultWithSource): string {
   if ((pluginSourceTypes.value[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
     return r.file_previews[0].preview_url || r.file_previews[0].url || ''
   }
-  return r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
+  // For booru sites (r34, dan), detect video posts and use thumbnail instead
+  const fileUrl = r.file_url || ''
+  if (isVideoUrl(fileUrl)) {
+    return r.sample_url || r.preview_url || r.thumbnail || ''
+  }
+  return fileUrl || r.sample_url || r.preview_url || r.thumbnail || ''
 }
 
 function getTruncatedTags(r: CsResultWithSource): string {
@@ -251,8 +256,14 @@ function isGallerySource(r: CsResultWithSource): boolean {
   return pluginSourceTypes.value[r._source] === 'gallery'
 }
 
+function isVideoUrl(url: string): boolean {
+  if (!url) return false
+  return /\.(mp4|webm|mov|avi|mkv)(\?|$)/i.test(url)
+}
+
 function hasVideo(r: CsResultWithSource): boolean {
-  return !!(r.file_previews && r.file_previews.some(fp => fp.type === 'video'))
+  if (r.file_previews && r.file_previews.some(fp => fp.type === 'video')) return true
+  return isVideoUrl(r.file_url || '')
 }
 
 function getFileCount(r: CsResultWithSource): number {

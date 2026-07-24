@@ -1375,15 +1375,16 @@ watch(sources, () => {
   font-size: 12px;
 }
 
-/* ── Grid (CSS columns masonry) ── */
+/* ── Grid (flex-wrap rows) ── */
 .cs-grid {
-  columns: 4 200px;
-  column-gap: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 /* ── Empty ── */
 .cs-empty {
-  column-span: all;
+  width: 100%;
   text-align: center;
   padding: 40px 16px;
   color: var(--text2, #888);
@@ -1392,8 +1393,9 @@ watch(sources, () => {
 
 /* ── Card ── */
 .cs-card {
-  break-inside: avoid;
-  margin-bottom: 12px;
+  width: calc(25% - 9px);
+  min-width: 180px;
+  flex: 1 1 200px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface, #1a1a1a);
@@ -1485,8 +1487,9 @@ watch(sources, () => {
 
 /* ── Skeleton ── */
 .cs-skeleton {
-  break-inside: avoid;
-  margin-bottom: 12px;
+  width: calc(25% - 9px);
+  min-width: 180px;
+  flex: 1 1 200px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface, #1a1a1a);
@@ -1526,8 +1529,12 @@ watch(sources, () => {
 /* ── Responsive ── */
 @media (max-width: 768px) {
   .cs-grid {
-    columns: 2 200px;
-    column-gap: 8px;
+    gap: 8px;
+  }
+  .cs-card, .cs-skeleton {
+    width: calc(50% - 4px);
+    min-width: 140px;
+    flex: 1 1 160px;
   }
 
   .cs-sources {
@@ -1546,8 +1553,12 @@ watch(sources, () => {
 
 @media (max-width: 480px) {
   .cs-grid {
-    columns: 1 100%;
-    column-gap: 6px;
+    gap: 6px;
+  }
+  .cs-card, .cs-skeleton {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
   }
 }
 
@@ -1556,8 +1567,9 @@ watch(sources, () => {
   .cs-container {
     max-width: 1400px;
   }
-  .cs-grid {
-    columns: 5 220px;
+  .cs-card, .cs-skeleton {
+    width: calc(20% - 10px);
+    flex: 1 1 220px;
   }
 }
 
@@ -1565,8 +1577,9 @@ watch(sources, () => {
   .cs-container {
     max-width: 1700px;
   }
-  .cs-grid {
-    columns: 6 240px;
+  .cs-card, .cs-skeleton {
+    width: calc(16.666% - 10px);
+    flex: 1 1 240px;
   }
 }
 
@@ -1574,8 +1587,9 @@ watch(sources, () => {
   .cs-container {
     max-width: 2200px;
   }
-  .cs-grid {
-    columns: 7 260px;
+  .cs-card, .cs-skeleton {
+    width: calc(14.285% - 10px);
+    flex: 1 1 260px;
   }
 }
 </style>

@@ -136,7 +136,7 @@ const imgLoadedSet = reactive(new Set<number>())
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
 let slideshowTimer: ReturnType<typeof setTimeout> | null = null
-const toolbarPos = ref({ top: Math.round(window.innerHeight / 2 + 40) + 'px', left: '50%' })
+const toolbarPos = ref({ top: Math.round(window.innerHeight / 2 - 80) + 'px', left: '50%' })
 let contentRO: ResizeObserver | null = null
 
 /* ───────── FLIP zoom state ───────── */
@@ -875,8 +875,9 @@ function updateToolbarPos() {
   const el = mediaRef.value || contentRef.value
   if (!el || isZoomed.value || !mediaLoaded.value) return
   const r = el.getBoundingClientRect()
+  const th = toolbarRef.value?.offsetHeight || 40
   toolbarPos.value = {
-    top: (r.bottom + 8) + 'px',
+    top: (r.top - th - 8) + 'px',
     left: (r.left + r.width / 2) + 'px',
   }
 }

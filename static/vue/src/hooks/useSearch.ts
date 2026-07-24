@@ -24,6 +24,7 @@ export interface CsSearchResult {
   page_urls?: string[]
   file_previews?: CsFilePreview[]
   file_count?: number
+  is_ai_generated?: boolean
   token?: string
   chapters_count?: number
 }

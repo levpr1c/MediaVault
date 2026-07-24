@@ -266,6 +266,17 @@ function hasVideo(r: CsResultWithSource): boolean {
   return isVideoUrl(r.file_url || '')
 }
 
+function isAiContent(r: CsResultWithSource): boolean {
+  if (r.is_ai_generated) return true
+  const cats = r.tags_by_category || {}
+  const metaTags = (cats['meta'] || []).map(t => t.toLowerCase().replace(/[- ]/g, '_'))
+  const generalTags = (cats['general'] || []).map(t => t.toLowerCase().replace(/[- ]/g, '_'))
+  const uncategorized = (cats['uncategorized'] || []).map(t => t.toLowerCase().replace(/[- ]/g, '_'))
+  const allTags = [...metaTags, ...generalTags, ...uncategorized]
+  const AI_TAGS = ['ai_generated', 'ai-generated', 'ai_assisted', 'ai-assisted', 'ai_art', 'deepfake']
+  return allTags.some(t => AI_TAGS.includes(t))
+}
+
 function getFileCount(r: CsResultWithSource): number {
   return r.file_count || (r.file_previews ? r.file_previews.length : 1)
 }
@@ -1000,6 +1011,11 @@ watch(sources, () => {
           <span v-if="!isGallerySource(r) && getFileCount(r) > 1" class="cs-fc-badge">
             {{ getFileCount(r) }} files
           </span>
+          <span v-if="isAiContent(r)" class="cs-ai-badge" title="AI-generated content">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+            </svg>
+          </span>
           <span v-if="hasVideo(r)" class="cs-vid-badge">
             <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
               <polygon points="5,3 19,12 5,21" />
@@ -1444,6 +1460,20 @@ watch(sources, () => {
   justify-content: center;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+
+.cs-ai-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(128, 0, 255, 0.8);
   color: #fff;
 }
 

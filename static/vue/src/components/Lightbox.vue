@@ -878,7 +878,7 @@ function updateToolbarPos() {
   const r = el.getBoundingClientRect()
   const th = toolbarRef.value?.offsetHeight || 40
   toolbarPos.value = {
-    top: (r.top - th - 8) + 'px',
+    top: (r.bottom + 8) + 'px',
     left: (r.left + r.width / 2) + 'px',
   }
 }

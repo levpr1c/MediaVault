@@ -859,6 +859,7 @@ function doClose() {
   if (overlay) {
     overlay.classList.add('closing')
     setTimeout(() => {
+      try { history.back() } catch {}
       emit('update:isOpen', false)
       emit('close')
       if (props.onClose) props.onClose()
@@ -1268,6 +1269,7 @@ onUnmounted(() => {
           @touchmove.passive="onTouchMove"
           @touchend.passive="onTouchEnd"
           @click="onMediaClick"
+          @contextmenu.prevent="onMediaClick"
         >
           <!-- Left navigation -->
           <template v-if="arrowNav">
@@ -1475,9 +1477,9 @@ onUnmounted(() => {
         @click.self="exitZoom"
         @mousemove="onOverlayMouseMove"
         @mouseup="onOverlayMouseUp"
-        @mouseleave="onOverlayMouseUp"
         @wheel.prevent="onOverlayWheel"
         @dblclick.stop="exitZoom"
+        @contextmenu.prevent
         @touchstart="onOverlayTouchStart"
         @touchmove="onOverlayTouchMove"
         @touchend="onOverlayTouchEnd"

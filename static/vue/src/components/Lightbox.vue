@@ -929,11 +929,13 @@ function onVideoError() {
     media.appendChild(errDiv)
     sizeLb(400, 200)
     resetHideTimer()
+    mediaLoaded.value = true
   }
 }
 
 function onVideoLoaded(e: Event) {
   const video = e.target as HTMLVideoElement
+  videoElement.value = video
   navFading.value = false
   applySlideIn()
   // Size lightbox to video dimensions

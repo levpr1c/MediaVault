@@ -859,7 +859,7 @@ function doClose() {
   if (overlay) {
     overlay.classList.add('closing')
     setTimeout(() => {
-      try { history.back() } catch {}
+      try { history.back() } catch { /* history API unavailable in some contexts */ }
       emit('update:isOpen', false)
       emit('close')
       if (props.onClose) props.onClose()

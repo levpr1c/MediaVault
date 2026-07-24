@@ -269,6 +269,9 @@ function _id(name: string) {
 const lbInstance = {
   _renderContent(force?: boolean) {
     if (force) {
+      // Guard: if manga viewer already exists in DOM, skip re-render to prevent
+      // Vue insertBefore crash (buildMangaViewer replaces innerHTML → Vue loses DOM refs)
+      if (document.getElementById(p.value + 'MangaViewer')) return
       renderMediaHandled.value = false
       nextTick(() => tryRenderMedia())
     }
@@ -285,9 +288,13 @@ function tryRenderMedia() {
   const result = props.onRenderMedia(currentFile.value, el, lbInstance)
   if (result === true) {
     renderMediaHandled.value = true
+  } else if (result === false) {
+    // result === false means "fetching async data" (NHentai/plugin gallery).
+    // Keep renderMediaHandled = false so the default <img> canvas stays visible
+    // as a loading placeholder. Do NOT aggressively reset it here.
+    renderMediaHandled.value = false
   }
-  // When result === false (e.g. NHentai fetching gallery data), keep canvas visible
-  // so the default <img> can load and trigger onImgLoad → mediaLoaded = true → toolbar shows
+  // When result === undefined (no onRenderMedia match), leave renderMediaHandled as-is
 }
 
 /* ───────── Utility ───────── */

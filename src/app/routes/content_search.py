@@ -39,6 +39,20 @@ from ..tasks.content_search import (
     start_background_task,
 )
 
+# AI filter tags per site (meta tags only, not model-specific)
+AI_FILTER_TAGS = {
+    'rule34': '-ai_generated -AI_Generated -ai-assisted -deepfake',
+    'danbooru': '-ai-generated -ai-assisted',
+    'gelbooru': '-ai-generated -ai-assisted -ai_art',
+    'realbooru': '-ai_generated -deepfake',
+}
+
+# AI tag patterns for post-fetch detection (lowercased)
+_AI_TAG_PATTERNS = [
+    'ai_generated', 'ai-generated', 'ai_assisted', 'ai-assisted',
+    'ai_art', 'deepfake', 'ai generated',
+]
+
 content_search_router = APIRouter()
 
 
@@ -154,14 +168,38 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             fut = {}
             for s in standard_for_pool:
                 site_q = q
-                if filter_ai and s == 'rule34':
-                    site_q = q + ' -ai_generated -ai -ai_assisted'
+                if filter_ai:
+                    ai_suffix = AI_FILTER_TAGS.get(s)
+                    if ai_suffix:
+                        site_q = q + ' ' + ai_suffix
                 if s == 'nhentai':
                     log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
                 fut[s] = exc.submit(search_tags, s, site_q, page, settings)
             for s in standard_for_pool:
                 try:
                     results[s] = fut[s].result(timeout=30)
+                    if filter_ai and s == 'nhentai':
+                        items = results[s].get('results', [])
+                        results[s]['results'] = [
+                            item for item in items
+                            if not any(
+                                p in ' '.join(
+                                    str(t) for t in item.get('tags', [])
+                                ).lower()
+                                for p in _AI_TAG_PATTERNS
+                            )
+                        ]
+                    if filter_ai and s == 'ehentai':
+                        items = results[s].get('results', [])
+                        results[s]['results'] = [
+                            item for item in items
+                            if not any(
+                                p in ' '.join(
+                                    str(t) for t in item.get('tags', [])
+                                ).lower()
+                                for p in _AI_TAG_PATTERNS
+                            )
+                        ]
                     n = len(results[s].get('results', []))
                     total += results[s].get('total', n)
                     if s == 'nhentai':
@@ -178,6 +216,10 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
         _booru_creds = settings.get('credentials', {})
         for site_key in booru_sites:
             site_q = q
+            if filter_ai:
+                ai_suffix = AI_FILTER_TAGS.get(site_key)
+                if ai_suffix:
+                    site_q = q + ' ' + ai_suffix
             creds = _booru_creds.get(site_key, {})
             client = BooruClientFactory.get_client(site_key, credentials=creds)
             if not client:
@@ -304,6 +346,10 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             if uncategorized:
                 tags_by_cat['uncategorized'] = uncategorized
             r['tags_by_category'] = tags_by_cat
+            all_tags_text = ' '.join(
+                str(t) for t in (r.get('tags', []) if isinstance(r.get('tags', []), list) else [r.get('tags', '')])
+            ).lower()
+            r['is_ai_generated'] = any(p in all_tags_text for p in _AI_TAG_PATTERNS)
             if site_key == 'danbooru':
                 artists = r.get('tag_artist') or []
                 r['author'] = artists[0] if artists else ''

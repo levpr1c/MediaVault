@@ -6,8 +6,9 @@ from urllib.parse import quote
 import httpx
 
 from app.config import BACKEND_REQUEST_TIMEOUT, HTTP_TIMEOUT_MEDIUM, HTTP_TIMEOUT_SHORT
+from app.helpers import log_debug_red
 
-UA = 'MediaVault/1.0 (mediavault project)'
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 API_DELAY = 1.0
 
 class ApiRawBackend:
@@ -332,7 +333,7 @@ class ApiRawBackend:
             params['api_key'] = api_key
         try:
             async with httpx.AsyncClient() as client:
-                r = await client.get(url, params=params, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
+                r = await client.get(url, params=params, headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_MEDIUM)
                 if r.status_code == 200 and r.text.strip():
                     posts = r.json()
                     if not posts:
@@ -346,7 +347,7 @@ class ApiRawBackend:
                         try:
                             cr = await client.get(
                                 f'https://danbooru.donmai.us/counts/posts.json?tags={quote(query)}',
-                                headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_SHORT
+                                headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_SHORT
                             )
                             if cr.status_code == 200:
                                 cd = cr.json()
@@ -382,6 +383,6 @@ class ApiRawBackend:
                             'source': 'danbooru',
                         })
                     return {'results': results, 'total': total}
-        except Exception:
-            pass
-        return {'results': [], 'total': 0}
+        except Exception as e:
+            log_debug_red('[Danbooru] search error: %s', e)
+            return {'results': [], 'total': 0, 'error': str(e)}

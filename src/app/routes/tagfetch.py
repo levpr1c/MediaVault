@@ -1062,9 +1062,14 @@ async def api_categories_post(request: Request):
         elif action == 'add_tag':
             tag_name = data.get('tag_name') or data.get('tag')
             cat_name = data.get('cat_name') or data.get('category')
+            log_debug('[Tagfetch] add_tag: tag=%s category=%s source=%s', tag_name, cat_name, data.get('source', 'manual'))
             existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [tag_name]).fetchone()
             source = existing[0] if existing else data.get('source', 'manual')
-            db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
+            cur = db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
+            if cur.rowcount > 0:
+                log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
+            else:
+                log_debug('[Tagfetch] add_tag: tag=%s already exists (source=%s, unchanged)', tag_name, source)
         elif action == 'remove_tag':
             db.execute("DELETE FROM tag_category_members WHERE tag_name = ?", [data['tag']])
         elif action == 'rename':
@@ -1398,6 +1403,7 @@ async def api_auto_scan(request: Request):
     scan_type = (data.get('scan_type') or 'gallery').strip()
     paths = data.get('paths', [])
     total_all = len(paths)
+    log_debug('[Tagfetch] auto_scan: start with scan_type=%s paths_count=%d total_all=%d', scan_type, len(paths), total_all)
     if not paths:
         log_debug('auto_scan: no paths provided, walking media_dir')
         all_files = []
@@ -1438,6 +1444,7 @@ async def api_auto_scan(request: Request):
 
             items_to_lookup = []
             for idx, rel_path in enumerate(paths, 1):
+                log_debug('[Tagfetch] auto_scan: file=%s progress=%d/%d', os.path.basename(rel_path), idx, total)
                 try:
                     filepath = _safe_media_path(rel_path, settings)
                     if not filepath or not os.path.exists(filepath):
@@ -1543,6 +1550,7 @@ async def api_auto_scan(request: Request):
 
             yield f'data: {json.dumps({"type": "done", "saved": saved, "errors": errors, "skipped": skipped, "total": total})}\n\n'
             log_info('auto_scan done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
+            log_debug('[Tagfetch] auto_scan: complete, total=%d success=%d failed=%d skipped=%d', total, saved, errors, skipped)
         except GeneratorExit:
             pass
 

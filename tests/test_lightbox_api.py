@@ -10,15 +10,10 @@ Covers:
 
 from __future__ import annotations
 
-import json
-import os
-import sqlite3
 from pathlib import Path
 
-import pytest
 from flask.testing import FlaskClient
 from PIL import Image
-
 
 # ── GET /api/media ──────────────────────────────────────────────────────────
 
@@ -240,5 +235,5 @@ class TestApiCategories:
     def test_empty_sources_returns_no_members(self, client: FlaskClient, sample_categories: None) -> None:
         resp = client.get("/api/categories?sources=manual")
         data = resp.get_json()
-        for cat_name, members in data["members"].items():
+        for _cat_name, members in data["members"].items():
             assert members == []

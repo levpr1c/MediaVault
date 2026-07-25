@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import io
-import os
+import functools
 import sqlite3
 import sys
 from collections.abc import Generator
@@ -30,7 +29,10 @@ def app(tmp_path: Path) -> Generator[Flask, None, None]:
     if src_path not in sys.path:
         sys.path.insert(0, src_path)
 
-    import web_app  # noqa: E402 — imported after sys.path fix
+    from legacy import web_app  # noqa: E402 — imported after sys.path fix
+    from app import config as _app_config
+    from app import auth as _app_auth
+    from app import database as _app_database
 
     db_path = str(tmp_path / "test.db")
 
@@ -76,22 +78,45 @@ def app(tmp_path: Path) -> Generator[Flask, None, None]:
     )
     conn.close()
 
-    # Patch DB path and settings file for test isolation
+    # Patch DB path and settings file for test isolation.
+    # Must patch both app.config (source of truth) AND app.database (get_db()
+    # uses its own binding from `from .config import _DB_PATH`).  Also patch
+    # web_app so legacy code and conftest helpers that read web_app._DB_PATH
+    # see the temp path.
     test_settings = {
         "media_dir": str(tmp_path),
         "theme": "dark",
         "language": "en",
     }
+
+    _orig_safe_media_path = _app_config._safe_media_path
+
+    @functools.wraps(_orig_safe_media_path)
+    def _safe_media_path_compat(requested_path: str, settings_or_kw=None, *, allow_restricted: bool = False):
+        if isinstance(settings_or_kw, bool):
+            return _orig_safe_media_path(requested_path, test_settings, allow_restricted=settings_or_kw)
+        if settings_or_kw is None:
+            return _orig_safe_media_path(requested_path, test_settings, allow_restricted=allow_restricted)
+        return _orig_safe_media_path(requested_path, settings_or_kw, allow_restricted=allow_restricted)
+
     with (
+        patch.object(_app_config, "_DB_PATH", db_path),
+        patch.object(_app_config, "_DB_DIR", str(tmp_path)),
+        patch.object(_app_config, "SETTINGS_DIR", str(tmp_path)),
+        patch.object(_app_config, "SETTINGS_FILE", str(tmp_path / "settings.json")),
+        patch.object(_app_config, "_safe_media_path", _safe_media_path_compat),
+        patch.object(_app_database, "_DB_PATH", db_path),
+        patch.object(_app_auth, "_has_users_cached", None),
         patch.object(web_app, "_DB_PATH", db_path),
         patch.object(web_app, "_DB_DIR", str(tmp_path)),
         patch.object(web_app, "SETTINGS_DIR", str(tmp_path)),
         patch.object(web_app, "SETTINGS_FILE", str(tmp_path / "settings.json")),
-        patch.object(web_app, "_has_users_cached", None),
+        patch.object(web_app, "_safe_media_path", _safe_media_path_compat),
         patch.object(web_app, "settings", test_settings),
     ):
         web_app.app.config["TESTING"] = True
         web_app.app.secret_key = "test-secret-key-do-not-use-in-prod"
+        web_app.app.template_folder = str(Path(__file__).resolve().parent.parent / "templates")
         yield web_app.app
 
 
@@ -116,7 +141,7 @@ def sample_image(tmp_path: Path) -> Path:
 @pytest.fixture()
 def sample_image_in_db(app: Flask, client: FlaskClient, sample_image: Path) -> Path:
     """Insert the sample image into the files table and return its path."""
-    import web_app
+    from legacy import web_app
 
     conn = sqlite3.connect(web_app._DB_PATH)
     conn.execute(
@@ -134,7 +159,7 @@ def sample_image_in_db(app: Flask, client: FlaskClient, sample_image: Path) -> P
 @pytest.fixture()
 def sample_categories(app: Flask) -> None:
     """Insert sample tag categories and members into the test DB."""
-    import web_app
+    from legacy import web_app
 
     conn = sqlite3.connect(web_app._DB_PATH)
     conn.execute("INSERT INTO tag_categories (name, color) VALUES (?, ?)", ["artist", "#ff6600"])
@@ -153,7 +178,8 @@ def sample_categories(app: Flask) -> None:
 @pytest.fixture()
 def admin_client(app: Flask, tmp_path: Path) -> Generator[FlaskClient, None, None]:
     """Create an admin user in the test DB, log in, and return an authenticated client."""
-    import web_app
+    from legacy import web_app
+    from app import auth as _app_auth
 
     pw_hash = generate_password_hash("testpass")
     conn = sqlite3.connect(web_app._DB_PATH)
@@ -163,7 +189,7 @@ def admin_client(app: Flask, tmp_path: Path) -> Generator[FlaskClient, None, Non
     )
     conn.commit()
     conn.close()
-    web_app._invalidate_users_cache()
+    _app_auth._invalidate_users_cache()
 
     c = app.test_client()
     resp = c.post("/api/login", json={"username": "admin", "password": "testpass"})

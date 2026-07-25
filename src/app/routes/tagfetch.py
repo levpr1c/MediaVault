@@ -1,11 +1,11 @@
 """Routes for tagfetch — auto/manual tag fetching.
 
 13 routes + 4 background helper functions.
-All web_app dependencies imported lazily via _wa() to avoid circular imports.
 
 Export: tagfetch_router
 """
 
+import asyncio
 import concurrent.futures
 import contextlib
 import json
@@ -19,13 +19,29 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..auth import _admin_required
-from ..config import API_DELAY
+from ..config import (
+    API_DELAY,
+    _DB_PATH,
+    _MEDIA_EXTS,
+    _get_file_type,
+    _get_image_dimensions,
+    _md5_from_filename,
+    _safe_media_path,
+    HTTP_TIMEOUT_MEDIUM,
+    HTTP_TIMEOUT_SHORT,
+    compute_md5,
+    load_settings,
+    save_settings,
+)
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
     _ensure_db_schema,
     _ensure_r34_categories,
+    _get_tag_categories,
     _has_non_meta_tags,
+    find_file_in_db,
+    get_db,
 )
 from ..helpers import (
     log_debug,
@@ -35,15 +51,52 @@ from ..helpers import (
     log_info,
 )
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
+from ..state import (
+    api_cache,
+    credential_store,
+    md5_cache,
+    scan_progress,
+    scan_progress_lock,
+    settings,
+)
+from ..tasks.scan import (
+    _scan_in_progress,
+    _scan_lock,
+    ensure_auto_scan_table,
+    ensure_scan_results_table,
+    get_aspect_ratio_tag,
+    get_auto_tags,
+    has_tags_found,
+    is_auto_scanned,
+    mark_auto_scanned,
+    mark_tags_found,
+    mark_tags_not_found,
+    was_tags_not_found,
+)
+from backends import fetch_tags
 
 tagfetch_router = APIRouter()
 _db_lock = threading.Lock()
 
 
-def _wa():
-    """Lazy import web_app — avoids circular imports at module load time."""
-    import web_app
-    return web_app
+def _check_internet():
+    """Quick internet connectivity check."""
+    for url in ('https://rule34.xxx/', 'https://danbooru.donmai.us/'):
+        try:
+            r = httpx.get(url, timeout=HTTP_TIMEOUT_SHORT)
+            if r.status_code < 500:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def merge_tags(existing, new):
+    """Merge existing comma-separated tags with new tag list, dedup and sort."""
+    parts = {t.strip() for t in existing.split(',') if t.strip()}
+    for t in new:
+        parts.add(t.strip())
+    return ','.join(sorted(parts))
 
 
 # ── Helper functions (background tasks) ─────────────────────────────────
@@ -51,14 +104,13 @@ def _wa():
 
 def _comics_auto_tagfetch_bg(media_dir):
     """Walk Comics/ and Downloads/nHentai/, fetch tags via R34+Dan, save to DB."""
-    wa = _wa()
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'scanning'
-        wa._scan_progress['type'] = 'comics_tagfetch'
-        wa._scan_progress['current_folder'] = 'tagfetch'
-        wa._scan_progress['total_folders'] = 0
-        wa._scan_progress['folders_done'] = 0
-        wa._scan_progress['error'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'scanning'
+        scan_progress['type'] = 'comics_tagfetch'
+        scan_progress['current_folder'] = 'tagfetch'
+        scan_progress['total_folders'] = 0
+        scan_progress['folders_done'] = 0
+        scan_progress['error'] = ''
     log_info('comics_auto_tagfetch: starting background task')
 
     all_files = []
@@ -75,41 +127,40 @@ def _comics_auto_tagfetch_bg(media_dir):
     log_info('comics_auto_tagfetch: found %d files', total)
 
     _ensure_db_schema()
-    wa._ensure_auto_scan_table()
-    wa._ensure_scan_results_table()
+    ensure_auto_scan_table()
+    ensure_scan_results_table()
 
-    api_cache, md5_cache = wa.get_caches()
 
     saved = errors = skipped = 0
     for idx, rel_path in enumerate(all_files, 1):
         try:
-            filepath = wa._safe_media_path(rel_path)
+            filepath = _safe_media_path(rel_path, settings)
             if not filepath or not os.path.exists(filepath):
                 skipped += 1
                 continue
 
-            existing = wa.find_file_in_db(rel_path)
+            existing = find_file_in_db(rel_path)
             if existing and _has_non_meta_tags(existing['tags']):
                 skipped += 1
                 continue
-            if wa._was_tags_not_found(rel_path):
+            if was_tags_not_found(rel_path):
                 skipped += 1
                 continue
-            if wa._is_auto_scanned(rel_path):
+            if is_auto_scanned(rel_path):
                 skipped += 1
                 continue
 
-            fname_md5 = wa._md5_from_filename(os.path.basename(rel_path))
+            fname_md5 = _md5_from_filename(os.path.basename(rel_path))
             md5 = md5_cache.get(rel_path)
             if not md5:
-                md5 = fname_md5 or wa.compute_md5(filepath)
+                md5 = fname_md5 or compute_md5(filepath)
                 md5_cache[rel_path] = md5
 
-            r34_result = wa.fetch_tags('rule34', md5, wa.settings)
-            time.sleep(wa.API_DELAY)
+            r34_result = asyncio.run(fetch_tags('rule34', md5, settings))
+            time.sleep(API_DELAY)
             api_cache[f'{md5}_r34'] = r34_result
-            dan_result = wa.fetch_tags('danbooru', md5, wa.settings)
-            time.sleep(wa.API_DELAY)
+            dan_result = asyncio.run(fetch_tags('danbooru', md5, settings))
+            time.sleep(API_DELAY)
             api_cache[f'{md5}_dan'] = dan_result
 
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
@@ -117,26 +168,26 @@ def _comics_auto_tagfetch_bg(media_dir):
 
             # Content MD5 fallback if filename-MD5 only hit one site
             if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-                content_md5 = wa.compute_md5(filepath)
+                content_md5 = compute_md5(filepath)
                 if content_md5 != fname_md5:
                     if not r34_tags:
-                        r34_result = wa.fetch_tags('rule34', content_md5, wa.settings)
-                        time.sleep(wa.API_DELAY)
+                        r34_result = asyncio.run(fetch_tags('rule34', content_md5, settings))
+                        time.sleep(API_DELAY)
                         api_cache[f'{content_md5}_r34'] = r34_result
                     if not dan_tags:
-                        dan_result = wa.fetch_tags('danbooru', content_md5, wa.settings)
-                        time.sleep(wa.API_DELAY)
+                        dan_result = asyncio.run(fetch_tags('danbooru', content_md5, settings))
+                        time.sleep(API_DELAY)
                         api_cache[f'{content_md5}_dan'] = dan_result
                     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
             # Filename MD5 fallback if content MD5 found nothing
             if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-                r34_result = wa.fetch_tags('rule34', fname_md5, wa.settings)
-                time.sleep(wa.API_DELAY)
+                r34_result = asyncio.run(fetch_tags('rule34', fname_md5, settings))
+                time.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_r34'] = r34_result
-                dan_result = wa.fetch_tags('danbooru', fname_md5, wa.settings)
-                time.sleep(wa.API_DELAY)
+                dan_result = asyncio.run(fetch_tags('danbooru', fname_md5, settings))
+                time.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_dan'] = dan_result
                 r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                 dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -144,29 +195,29 @@ def _comics_auto_tagfetch_bg(media_dir):
             all_tags = list(set(r34_tags + dan_tags))
             has_tags = bool(all_tags)
 
-            wa._mark_auto_scanned(rel_path)
+            mark_auto_scanned(rel_path)
             if has_tags:
-                wa._mark_tags_found(rel_path)
+                mark_tags_found(rel_path)
             else:
-                wa._mark_tags_not_found(rel_path)
+                mark_tags_not_found(rel_path)
 
             if has_tags:
-                db = wa._db_conn()
+                db = get_db()
                 try:
                     existing_tags = existing['tags'] if existing else ''
-                    auto_tags_str = wa._get_auto_tags(filepath)
+                    auto_tags_str = get_auto_tags(filepath)
                     auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
-                    merged = wa.merge_tags(existing_tags, all_tags + auto_tags_list)
+                    merged = merge_tags(existing_tags, all_tags + auto_tags_list)
 
                     if existing:
                         db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, rel_path])
                     else:
                         fname = os.path.basename(rel_path)
                         ext = os.path.splitext(fname)[1].lower()
-                        ftype = wa._get_file_type(ext)
+                        ftype = _get_file_type(ext)
                         size = os.path.getsize(filepath)
                         mtime = int(os.path.getmtime(filepath))
-                        w, h = wa._get_image_dimensions(filepath) if ftype == 'image' else (0, 0)
+                        w, h = _get_image_dimensions(filepath) if ftype == 'image' else (0, 0)
                         db.execute(
                             'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
                             'VALUES (?,?,?,?,?,?,?,?,?)',
@@ -182,10 +233,10 @@ def _comics_auto_tagfetch_bg(media_dir):
                     _ensure_r34_categories(r34_tags)
 
             if total > 0 and idx % 10 == 0:
-                with wa._scan_progress_lock:
-                    wa._scan_progress['folders_done'] = idx
-                    wa._scan_progress['total_folders'] = total
-                    wa._scan_progress['current_folder'] = rel_path
+                with scan_progress_lock:
+                    scan_progress['folders_done'] = idx
+                    scan_progress['total_folders'] = total
+                    scan_progress['current_folder'] = rel_path
 
             saved += 1
             log_debug('comics_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
@@ -194,11 +245,11 @@ def _comics_auto_tagfetch_bg(media_dir):
             log_error('comics_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
             errors += 1
 
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'done'
-        wa._scan_progress['folders_done'] = total
-        wa._scan_progress['total_folders'] = total
-        wa._scan_progress['current_folder'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'done'
+        scan_progress['folders_done'] = total
+        scan_progress['total_folders'] = total
+        scan_progress['current_folder'] = ''
     log_info('comics_auto_tagfetch done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
 
 
@@ -206,14 +257,13 @@ def _comics_auto_tagfetch_bg(media_dir):
 
 def _comics_auto_create_bg(media_dir):
     """Walk Comics/ and Downloads/nHentai/ subdirs, create comics from folders."""
-    wa = _wa()
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'scanning'
-        wa._scan_progress['type'] = 'comics_autocreate'
-        wa._scan_progress['current_folder'] = ''
-        wa._scan_progress['total_folders'] = 0
-        wa._scan_progress['folders_done'] = 0
-        wa._scan_progress['error'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'scanning'
+        scan_progress['type'] = 'comics_autocreate'
+        scan_progress['current_folder'] = ''
+        scan_progress['total_folders'] = 0
+        scan_progress['folders_done'] = 0
+        scan_progress['error'] = ''
     log_info('comics_auto_create: starting background task')
 
     created = skipped = errors = 0
@@ -238,22 +288,22 @@ def _comics_auto_create_bg(media_dir):
             continue
         if rel in skip_root_dirs:
             continue
-        img_files = [f for f in files if not f.startswith('.') and os.path.splitext(f)[1].lower() in wa._MEDIA_EXTS]
+        img_files = [f for f in files if not f.startswith('.') and os.path.splitext(f)[1].lower() in _MEDIA_EXTS]
         if img_files:
             folders.append((rel, sorted(img_files, key=str.lower)))
 
-    with wa._scan_progress_lock:
-        wa._scan_progress['total_folders'] = len(folders)
+    with scan_progress_lock:
+        scan_progress['total_folders'] = len(folders)
     log_info('comics_auto_create: found %d comic folders', len(folders))
 
     for idx, (folder_rel, img_files) in enumerate(folders, 1):
-        with wa._scan_progress_lock:
-            wa._scan_progress['folders_done'] = idx
-            wa._scan_progress['current_folder'] = folder_rel
+        with scan_progress_lock:
+            scan_progress['folders_done'] = idx
+            scan_progress['current_folder'] = folder_rel
         folder_name = os.path.basename(folder_rel)
         try:
             # Check if any file from this folder is already in comic_pages
-            db = wa._db_conn()
+            db = get_db()
             try:
                 existing = db.execute(
                     'SELECT 1 FROM comic_pages cp JOIN comics c ON cp.comic_id = c.id WHERE cp.file_path LIKE ? LIMIT 1',
@@ -299,7 +349,7 @@ def _comics_auto_create_bg(media_dir):
                               idx, len(folders), folder_rel, e)
 
             tags_set = set()
-            db = wa._db_conn()
+            db = get_db()
             try:
                 for rp in rel_paths:
                     row = db.execute('SELECT tags FROM files WHERE path = ?', [rp]).fetchone()
@@ -317,7 +367,7 @@ def _comics_auto_create_bg(media_dir):
 
             tags_str = ','.join(sorted(tags_set)) if tags_set else ''
 
-            db = wa._db_conn()
+            db = get_db()
             try:
                 c = db.execute(
                     'INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
@@ -348,28 +398,27 @@ def _comics_auto_create_bg(media_dir):
             log_error('comics_auto_create[%d/%d] ERROR %s: %s', idx, len(folders), folder_rel, e)
             errors += 1
 
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'done'
-        wa._scan_progress['folders_done'] = len(folders)
-        wa._scan_progress['total_folders'] = len(folders)
-        wa._scan_progress['current_folder'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'done'
+        scan_progress['folders_done'] = len(folders)
+        scan_progress['total_folders'] = len(folders)
+        scan_progress['current_folder'] = ''
     log_info('comics_auto_create done: created=%d skipped=%d errors=%d total=%d',
              created, skipped, errors, len(folders))
 
 
 def _comics_enrich_metadata_bg(media_dir):
     """Enrich existing comics: create metadata.json if missing, fetch NHentai tags by gid."""
-    wa = _wa()
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'scanning'
-        wa._scan_progress['type'] = 'comics_enrich'
-        wa._scan_progress['current_folder'] = ''
-        wa._scan_progress['total_folders'] = 0
-        wa._scan_progress['folders_done'] = 0
-        wa._scan_progress['error'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'scanning'
+        scan_progress['type'] = 'comics_enrich'
+        scan_progress['current_folder'] = ''
+        scan_progress['total_folders'] = 0
+        scan_progress['folders_done'] = 0
+        scan_progress['error'] = ''
     log_info('comics_enrich_metadata: starting background task')
 
-    db = wa._db_conn()
+    db = get_db()
     try:
         comics = db.execute('SELECT id, title, cover_path, source, source_id, tags FROM comics ORDER BY id').fetchall()
     finally:
@@ -377,17 +426,17 @@ def _comics_enrich_metadata_bg(media_dir):
 
     processed = errors = 0
     total = len(comics)
-    with wa._scan_progress_lock:
-        wa._scan_progress['total_folders'] = total
+    with scan_progress_lock:
+        scan_progress['total_folders'] = total
     log_info('comics_enrich_metadata: found %d comics to process', total)
 
     for idx, row in enumerate(comics, 1):
         comic_id, title, cover_path, source, source_id, tags_str = row
-        with wa._scan_progress_lock:
-            wa._scan_progress['folders_done'] = idx
-            wa._scan_progress['current_folder'] = title or f'#{comic_id}'
+        with scan_progress_lock:
+            scan_progress['folders_done'] = idx
+            scan_progress['current_folder'] = title or f'#{comic_id}'
         try:
-            db2 = wa._db_conn()
+            db2 = get_db()
             try:
                 page = db2.execute(
                     'SELECT file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number LIMIT 1',
@@ -425,11 +474,8 @@ def _comics_enrich_metadata_bg(media_dir):
             plugin_extra_fields = {}  # author/series/translator/source_url
             if source == 'nhentai' and source_id:
                 try:
-                    r = httpx.get(
-                        f'https://nhentai.net/api/v2/galleries/{source_id}',
-                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'},
-                        timeout=15
-                    )
+                    r = httpx.get(f'https://nhentai.net/api/v2/galleries/{source_id}', timeout=HTTP_TIMEOUT_MEDIUM,
+                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
                     if r.status_code == 200:
                         d = r.json()
                         for t in d.get('tags', []):
@@ -509,7 +555,7 @@ def _comics_enrich_metadata_bg(media_dir):
                     cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
                     tbc.setdefault(cat, []).append(tag)
 
-            db3 = wa._db_conn()
+            db3 = get_db()
             try:
                 pages = db3.execute(
                     'SELECT file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number',
@@ -571,7 +617,7 @@ def _comics_enrich_metadata_bg(media_dir):
                 update_fields.append('source_id=?')
                 update_vals.append(source_id)
             if update_fields:
-                db4 = wa._db_conn()
+                db4 = get_db()
                 try:
                     db4.execute(f'UPDATE comics SET {",".join(update_fields)} WHERE id=?',
                                update_vals + [comic_id])
@@ -583,7 +629,7 @@ def _comics_enrich_metadata_bg(media_dir):
 
             if nhentai_tags and nhentai_tag_types:
                 try:
-                    db5 = wa._db_conn()
+                    db5 = get_db()
                     for cat_name in set(_NHENTAI_TYPE_MAP.values()):
                         db5.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                                     [cat_name, {'artist':'#ff4444','character':'#44cc44',
@@ -605,7 +651,7 @@ def _comics_enrich_metadata_bg(media_dir):
 
             if plugin_extra_tags:
                 try:
-                    db6 = wa._db_conn()
+                    db6 = get_db()
                     for cat_name in ('artist', 'character', 'copyright', 'translator', 'general', 'meta'):
                         db6.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                                     [cat_name, {'artist':'#ff4444','character':'#44cc44',
@@ -631,24 +677,23 @@ def _comics_enrich_metadata_bg(media_dir):
             log_error('comics_enrich_metadata[%d/%d] ERROR id=%d: %s', idx, total, comic_id, e)
             errors += 1
 
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'done'
-        wa._scan_progress['folders_done'] = total
-        wa._scan_progress['total_folders'] = total
-        wa._scan_progress['current_folder'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'done'
+        scan_progress['folders_done'] = total
+        scan_progress['total_folders'] = total
+        scan_progress['current_folder'] = ''
     log_info('comics_enrich_metadata done: processed=%d errors=%d total=%d', processed, errors, total)
 
 
 def _gallery_auto_tagfetch_bg(media_dir):
     """Walk gallery files (non-Comics/nHentai), fetch tags via R34+Dan, save to DB."""
-    wa = _wa()
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'scanning'
-        wa._scan_progress['type'] = 'gallery_tagfetch'
-        wa._scan_progress['current_folder'] = 'tagfetch'
-        wa._scan_progress['total_folders'] = 0
-        wa._scan_progress['folders_done'] = 0
-        wa._scan_progress['error'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'scanning'
+        scan_progress['type'] = 'gallery_tagfetch'
+        scan_progress['current_folder'] = 'tagfetch'
+        scan_progress['total_folders'] = 0
+        scan_progress['folders_done'] = 0
+        scan_progress['error'] = ''
     log_info('gallery_auto_tagfetch: starting background task')
 
     all_files = []
@@ -666,65 +711,64 @@ def _gallery_auto_tagfetch_bg(media_dir):
     log_info('gallery_auto_tagfetch: found %d files', total)
 
     _ensure_db_schema()
-    wa._ensure_auto_scan_table()
-    wa._ensure_scan_results_table()
+    ensure_auto_scan_table()
+    ensure_scan_results_table()
 
-    api_cache, md5_cache = wa.get_caches()
     saved = errors = skipped = 0
     for idx, rel_path in enumerate(all_files, 1):
         try:
-            filepath = wa._safe_media_path(rel_path)
+            filepath = _safe_media_path(rel_path, settings)
             if not filepath or not os.path.exists(filepath):
                 skipped += 1
                 continue
 
-            existing = wa.find_file_in_db(rel_path)
+            existing = find_file_in_db(rel_path)
             if existing and _has_non_meta_tags(existing['tags']):
                 skipped += 1
                 continue
-            if wa._was_tags_not_found(rel_path):
+            if was_tags_not_found(rel_path):
                 skipped += 1
                 continue
-            if wa._is_auto_scanned(rel_path):
+            if is_auto_scanned(rel_path):
                 skipped += 1
                 continue
 
-            fname_md5 = wa._md5_from_filename(os.path.basename(rel_path))
+            fname_md5 = _md5_from_filename(os.path.basename(rel_path))
             md5 = md5_cache.get(rel_path)
             if not md5:
-                md5 = fname_md5 or wa.compute_md5(filepath)
+                md5 = fname_md5 or compute_md5(filepath)
                 md5_cache[rel_path] = md5
 
-            r34_result = wa.fetch_tags('rule34', md5, wa.settings)
-            time.sleep(wa.API_DELAY)
+            r34_result = asyncio.run(fetch_tags('rule34', md5, settings))
+            time.sleep(API_DELAY)
             api_cache[f'{md5}_r34'] = r34_result
-            dan_result = wa.fetch_tags('danbooru', md5, wa.settings)
-            time.sleep(wa.API_DELAY)
+            dan_result = asyncio.run(fetch_tags('danbooru', md5, settings))
+            time.sleep(API_DELAY)
             api_cache[f'{md5}_dan'] = dan_result
 
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
             dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
             if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-                content_md5 = wa.compute_md5(filepath)
+                content_md5 = compute_md5(filepath)
                 if content_md5 != fname_md5:
                     if not r34_tags:
-                        r34_result = wa.fetch_tags('rule34', content_md5, wa.settings)
-                        time.sleep(wa.API_DELAY)
+                        r34_result = asyncio.run(fetch_tags('rule34', content_md5, settings))
+                        time.sleep(API_DELAY)
                         api_cache[f'{content_md5}_r34'] = r34_result
                     if not dan_tags:
-                        dan_result = wa.fetch_tags('danbooru', content_md5, wa.settings)
-                        time.sleep(wa.API_DELAY)
+                        dan_result = asyncio.run(fetch_tags('danbooru', content_md5, settings))
+                        time.sleep(API_DELAY)
                         api_cache[f'{content_md5}_dan'] = dan_result
                     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
             if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-                r34_result = wa.fetch_tags('rule34', fname_md5, wa.settings)
-                time.sleep(wa.API_DELAY)
+                r34_result = asyncio.run(fetch_tags('rule34', fname_md5, settings))
+                time.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_r34'] = r34_result
-                dan_result = wa.fetch_tags('danbooru', fname_md5, wa.settings)
-                time.sleep(wa.API_DELAY)
+                dan_result = asyncio.run(fetch_tags('danbooru', fname_md5, settings))
+                time.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_dan'] = dan_result
                 r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                 dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -732,29 +776,29 @@ def _gallery_auto_tagfetch_bg(media_dir):
             all_tags = list(set(r34_tags + dan_tags))
             has_tags = bool(all_tags)
 
-            wa._mark_auto_scanned(rel_path)
+            mark_auto_scanned(rel_path)
             if has_tags:
-                wa._mark_tags_found(rel_path)
+                mark_tags_found(rel_path)
             else:
-                wa._mark_tags_not_found(rel_path)
+                mark_tags_not_found(rel_path)
 
             if has_tags:
-                db = wa._db_conn()
+                db = get_db()
                 try:
                     existing_tags = existing['tags'] if existing else ''
-                    auto_tags_str = wa._get_auto_tags(filepath)
+                    auto_tags_str = get_auto_tags(filepath)
                     auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
-                    merged = wa.merge_tags(existing_tags, all_tags + auto_tags_list)
+                    merged = merge_tags(existing_tags, all_tags + auto_tags_list)
 
                     if existing:
                         db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, rel_path])
                     else:
                         fname = os.path.basename(rel_path)
                         ext = os.path.splitext(fname)[1].lower()
-                        ftype = wa._get_file_type(ext)
+                        ftype = _get_file_type(ext)
                         size = os.path.getsize(filepath)
                         mtime = int(os.path.getmtime(filepath))
-                        w, h = wa._get_image_dimensions(filepath) if ftype == 'image' else (0, 0)
+                        w, h = _get_image_dimensions(filepath) if ftype == 'image' else (0, 0)
                         db.execute(
                             'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
                             'VALUES (?,?,?,?,?,?,?,?,?)',
@@ -770,10 +814,10 @@ def _gallery_auto_tagfetch_bg(media_dir):
                     _ensure_r34_categories(r34_tags)
 
             if total > 0 and idx % 10 == 0:
-                with wa._scan_progress_lock:
-                    wa._scan_progress['folders_done'] = idx
-                    wa._scan_progress['total_folders'] = total
-                    wa._scan_progress['current_folder'] = rel_path
+                with scan_progress_lock:
+                    scan_progress['folders_done'] = idx
+                    scan_progress['total_folders'] = total
+                    scan_progress['current_folder'] = rel_path
 
             saved += 1
             log_debug('gallery_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
@@ -781,11 +825,11 @@ def _gallery_auto_tagfetch_bg(media_dir):
             log_error('gallery_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
             errors += 1
 
-    with wa._scan_progress_lock:
-        wa._scan_progress['status'] = 'done'
-        wa._scan_progress['folders_done'] = total
-        wa._scan_progress['total_folders'] = total
-        wa._scan_progress['current_folder'] = ''
+    with scan_progress_lock:
+        scan_progress['status'] = 'done'
+        scan_progress['folders_done'] = total
+        scan_progress['total_folders'] = total
+        scan_progress['current_folder'] = ''
     log_info('gallery_auto_tagfetch done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
 
 
@@ -795,29 +839,27 @@ def _gallery_auto_tagfetch_bg(media_dir):
 # Статус автосканирования для списка файлов.
 @tagfetch_router.post('/api/auto_status')
 async def api_auto_status(request: Request):
-    wa = _wa()
     data = await request.json()
     paths = data.get('paths', []) if data else []
     if not paths:
         return {}
     log_debug('auto_status checking %d paths', len(paths))
-    wa._ensure_scan_results_table()
-    api_cache, md5_cache = wa.get_caches()
+    ensure_scan_results_table()
     result = {}
     for p in paths:
         md5 = md5_cache.get(p, '')
         status = 'no_tags'
         found_src = []
         has_db_tags = False
-        if os.path.exists(wa._DB_PATH):
-            row = wa.find_file_in_db(p)
+        if os.path.exists(_DB_PATH):
+            row = find_file_in_db(p)
             if row and _has_non_meta_tags(row['tags']):
                 has_db_tags = True
         if has_db_tags:
             status = 'db'
-        elif wa._has_tags_found(p):
+        elif has_tags_found(p):
             status = 'found'
-        elif wa._was_tags_not_found(p):
+        elif was_tags_not_found(p):
             status = 'not_found'
         elif md5:
             r34 = api_cache.get(f'{md5}_r34', {})
@@ -839,27 +881,25 @@ async def api_auto_status(request: Request):
 @tagfetch_router.post('/api/check_status')
 async def api_check_status(request: Request):
     """Return per-file status (db/found/not_found/no_tags) for a list of file paths."""
-    wa = _wa()
     data = await request.json()
     paths = data.get('paths', []) if data else []
     if not paths:
         return {}
     _ensure_db_schema()
-    wa._ensure_scan_results_table()
-    api_cache, md5_cache = wa.get_caches()
+    ensure_scan_results_table()
     result = {}
     for p in paths:
         status = 'no_tags'
         has_db_tags = False
-        if os.path.exists(wa._DB_PATH):
-            row = wa.find_file_in_db(p)
+        if os.path.exists(_DB_PATH):
+            row = find_file_in_db(p)
             if row and _has_non_meta_tags(row['tags']):
                 has_db_tags = True
         if has_db_tags:
             status = 'db'
-        elif wa._has_tags_found(p):
+        elif has_tags_found(p):
             status = 'found'
-        elif wa._was_tags_not_found(p):
+        elif was_tags_not_found(p):
             status = 'not_found'
         else:
             md5 = md5_cache.get(p, '')
@@ -879,13 +919,11 @@ async def api_clear_cache(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
     data = await request.json()
     rel_path = data.get('path', '') if data else ''
     if not rel_path:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
     log_debug('clear_cache path=%s', rel_path)
-    api_cache, md5_cache = wa.get_caches()
     md5 = md5_cache.get(rel_path, '')
     if md5:
         api_cache.pop(f'{md5}_r34', None)
@@ -898,11 +936,10 @@ async def api_clear_cache(request: Request):
 @tagfetch_router.get('/api/popular_tags')
 async def api_popular_tags_get(request: Request):
     """Return aggregated list of popular tags (global counts from all files)."""
-    wa = _wa()
-    if not os.path.exists(wa._DB_PATH):
+    if not os.path.exists(_DB_PATH):
         return {'tags': []}
     try:
-        db = wa._db_conn()
+        db = get_db()
         rows = db.execute('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""').fetchall()
         db.close()
         counter = {}
@@ -922,11 +959,10 @@ async def api_popular_tags_get(request: Request):
 @tagfetch_router.post('/api/popular_tags')
 async def api_popular_tags_post(request: Request):
     """Return contextual tag counts for given paths."""
-    wa = _wa()
-    if not os.path.exists(wa._DB_PATH):
+    if not os.path.exists(_DB_PATH):
         return {'tags': []}
     try:
-        db = wa._db_conn()
+        db = get_db()
         data = await request.json()
         paths = data.get('paths', []) if data else []
         if paths:
@@ -955,12 +991,11 @@ async def api_popular_tags_post(request: Request):
 @tagfetch_router.get('/api/categories')
 async def api_categories_get(request: Request):
     """GET: return categories with tags/colors."""
-    wa = _wa()
-    if not os.path.exists(wa._DB_PATH):
+    if not os.path.exists(_DB_PATH):
         return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}
     try:
         _ensure_db_schema()
-        db = wa._db_conn()
+        db = get_db()
         sources_param = request.query_params.get('sources', '')
         if sources_param:
             sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
@@ -1009,12 +1044,11 @@ async def api_categories_post(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
-    if not os.path.exists(wa._DB_PATH):
+    if not os.path.exists(_DB_PATH):
         return JSONResponse(status_code=500, content={'error': 'no database'})
     try:
         _ensure_db_schema()
-        db = wa._db_conn()
+        db = get_db()
         data = await request.json()
         if data is None:
             return JSONResponse(status_code=400, content={'error': 'no data'})
@@ -1066,7 +1100,6 @@ async def api_save_file(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
@@ -1075,25 +1108,24 @@ async def api_save_file(request: Request):
     source = data.get('source', '')
     if not source and data.get('tags'):
         source = data['tags']
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not rel_path or not source or not media_dir:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
 
-    filepath = wa._safe_media_path(rel_path, allow_restricted=True)
+    filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
     if not filepath or not os.path.exists(filepath):
         return JSONResponse(status_code=404, content={'error': 'file not found'})
 
     _ensure_db_schema()
 
     # ── Resolve tags to save ──
-    api_cache, md5_cache = wa.get_caches()
     api_tags = []
 
     if source in ('r34', 'dan', 'both'):
         # Tagfetch Manual: look up API cache for previously fetched tags
         md5 = md5_cache.get(rel_path)
         if not md5:
-            md5 = wa.compute_md5(filepath)
+            md5 = compute_md5(filepath)
             md5_cache[rel_path] = md5
         if source in ('r34', 'both'):
             r34_res = api_cache.get(f'{md5}_r34', {})
@@ -1111,7 +1143,7 @@ async def api_save_file(request: Request):
         save_tags_str = source
 
     try:
-        existing = wa.find_file_in_db(rel_path)
+        existing = find_file_in_db(rel_path)
         if existing:
             existing_tags = existing['tags'] or ''
             merged_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
@@ -1123,25 +1155,25 @@ async def api_save_file(request: Request):
             w = existing.get('width') or 0
             h = existing.get('height') or 0
             if (not w or not h) and os.path.exists(filepath):
-                w, h = wa._get_image_dimensions(filepath)
+                w, h = _get_image_dimensions(filepath)
             if w and h:
-                ar_tag = wa._get_aspect_ratio_tag(w, h)
+                ar_tag = get_aspect_ratio_tag(w, h)
                 if ar_tag:
                     merged_set.add(ar_tag)
                 if not existing.get('width') or not existing.get('height'):
-                    db = wa._db_conn()
+                    db = get_db()
                     db.execute('UPDATE files SET width=?, height=? WHERE path=?', [w, h, rel_path])
                     db.commit()
                     db.close()
             new_tags = ','.join(sorted(merged_set))
-            db = wa._db_conn()
+            db = get_db()
             db.execute('UPDATE files SET tags=? WHERE path=?', [new_tags, rel_path])
             db.commit()
             db.close()
         else:
             ext = os.path.splitext(filepath)[1].lower()
-            ftype = wa._get_file_type(ext)
-            auto_tags = wa._get_auto_tags(filepath)
+            ftype = _get_file_type(ext)
+            auto_tags = get_auto_tags(filepath)
             auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
             for t in save_tags_str.split(','):
                 t = t.strip()
@@ -1151,12 +1183,12 @@ async def api_save_file(request: Request):
             name = os.path.basename(rel_path)
             width = height = 0
             if ftype == 'image':
-                width, height = wa._get_image_dimensions(filepath)
-            ar_tag = wa._get_aspect_ratio_tag(width, height) if width and height else ''
+                width, height = _get_image_dimensions(filepath)
+            ar_tag = get_aspect_ratio_tag(width, height) if width and height else ''
             if ar_tag:
                 auto_set.add(ar_tag)
             merged = ','.join(sorted(auto_set))
-            db = wa._db_conn()
+            db = get_db()
             db.execute(
                 'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
                 [rel_path, name, ftype, stat.st_size, int(stat.st_mtime), merged, width, height, int(time.time())]
@@ -1166,11 +1198,11 @@ async def api_save_file(request: Request):
             new_tags = merged
 
         # Mark persistent found status
-        wa._ensure_scan_results_table()
+        ensure_scan_results_table()
         if api_tags:
-            wa._mark_tags_found(rel_path)
+            mark_tags_found(rel_path)
         else:
-            wa._mark_tags_not_found(rel_path)
+            mark_tags_not_found(rel_path)
 
         # Categorise tags from APIs if available
         if source in ('dan', 'both'):
@@ -1198,27 +1230,25 @@ async def api_save_all_fetched(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
     data = await request.json()
     paths = data.get('paths', []) if data else []
     dry_run = data.get('dry_run', False)
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not paths or not media_dir:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
 
     log_info('save_all_fetched starting: %d paths, dry_run=%s', len(paths), dry_run)
     _ensure_db_schema()
-    api_cache, md5_cache = wa.get_caches()
 
     results = []
     saved_count = 0
 
     for rel_path in paths:
         result = {'path': rel_path, 'name': os.path.basename(rel_path), 'saved': False, 'tags_count': 0}
-        filepath = wa._safe_media_path(rel_path, allow_restricted=True) or ''
+        filepath = _safe_media_path(rel_path, settings, allow_restricted=True) or ''
         md5 = md5_cache.get(rel_path, '')
         if not md5 and filepath and os.path.exists(filepath):
-            md5 = wa.compute_md5(filepath)
+            md5 = compute_md5(filepath)
             md5_cache[rel_path] = md5
         if not md5:
             results.append(result)
@@ -1237,30 +1267,30 @@ async def api_save_all_fetched(request: Request):
         result['tags_count'] = len(chosen)
 
         if dry_run:
-            row = wa.find_file_in_db(rel_path)
+            row = find_file_in_db(rel_path)
             if row and _has_non_meta_tags(row['tags']):
                 result['db_tags'] = row['tags']
             results.append(result)
             continue
 
         try:
-            row = wa.find_file_in_db(rel_path)
+            row = find_file_in_db(rel_path)
             existing = row['tags'] if row else ''
-            auto_tags_str = wa._get_auto_tags(filepath)
+            auto_tags_str = get_auto_tags(filepath)
             auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
-            merged = wa.merge_tags(existing, chosen + auto_tags_list)
-            db = wa._db_conn()
+            merged = merge_tags(existing, chosen + auto_tags_list)
+            db = get_db()
             if row:
                 db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, row['path']])
             else:
                 fname = os.path.basename(rel_path)
                 ext = os.path.splitext(fname)[1].lower()
-                ftype = wa._get_file_type(ext)
+                ftype = _get_file_type(ext)
                 size = os.path.getsize(filepath) if filepath and os.path.exists(filepath) else 0
                 mtime = int(os.path.getmtime(filepath)) if filepath and os.path.exists(filepath) else 0
                 width = height = 0
                 if ftype == 'image' and filepath and os.path.exists(filepath):
-                    width, height = wa._get_image_dimensions(filepath)
+                    width, height = _get_image_dimensions(filepath)
                 db.execute(
                     'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
                     [rel_path, fname, ftype, size, mtime, merged, width, height, int(time.time())]
@@ -1290,9 +1320,9 @@ def _do_lookup(item):
     fname_md5 = item.get('fname_md5')
     settings = item['settings']
 
-    r34_result = _fetch_tags('rule34', md5, settings)
+    r34_result = asyncio.run(_fetch_tags('rule34', md5, settings))
     time.sleep(API_DELAY)
-    dan_result = _fetch_tags('danbooru', md5, settings)
+    dan_result = asyncio.run(_fetch_tags('danbooru', md5, settings))
     time.sleep(API_DELAY)
 
     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
@@ -1312,10 +1342,10 @@ def _do_lookup(item):
             log_debug('auto_scan filename MD5 only found %s, trying content MD5 %s for %s',
                       'dan' if dan_tags else 'r34', content_md5, rel_path)
             if not r34_tags:
-                r34_result = _fetch_tags('rule34', content_md5, settings)
+                r34_result = asyncio.run(_fetch_tags('rule34', content_md5, settings))
                 time.sleep(API_DELAY)
             if not dan_tags:
-                dan_result = _fetch_tags('danbooru', content_md5, settings)
+                dan_result = asyncio.run(_fetch_tags('danbooru', content_md5, settings))
                 time.sleep(API_DELAY)
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
             dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -1323,9 +1353,9 @@ def _do_lookup(item):
     # Filename MD5 fallback
     if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
         log_debug('auto_scan trying filename MD5 %s for %s', fname_md5, rel_path)
-        r34_result = _fetch_tags('rule34', fname_md5, settings)
+        r34_result = asyncio.run(_fetch_tags('rule34', fname_md5, settings))
         time.sleep(API_DELAY)
-        dan_result = _fetch_tags('danbooru', fname_md5, settings)
+        dan_result = asyncio.run(_fetch_tags('danbooru', fname_md5, settings))
         time.sleep(API_DELAY)
         r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -1355,15 +1385,14 @@ async def api_auto_scan(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
 
-    if not wa._check_internet():
+    if not _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
 
     scan_type = (data.get('scan_type') or 'gallery').strip()
@@ -1387,11 +1416,11 @@ async def api_auto_scan(request: Request):
             paths = [p for p in all_files if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')]
             log_debug('auto_scan[gallery]: found %d files (total %d with Comics/nHentai)', len(paths), total_all)
     _ensure_db_schema()
-    wa._ensure_auto_scan_table()
-    wa._ensure_scan_results_table()
+    ensure_auto_scan_table()
+    ensure_scan_results_table()
     log_info('auto_scan starting with %d paths', len(paths))
 
-    creds = wa.settings.get('credentials', {})
+    creds = settings.get('credentials', {})
     log_debug('auto_scan API keys: rule34:uid=%s rule34:key=%s danbooru:login=%s danbooru:key=%s',
               'SET' if creds.get('rule34', {}).get('uid') else 'MISSING',
               'SET' if creds.get('rule34', {}).get('key') else 'MISSING',
@@ -1407,38 +1436,35 @@ async def api_auto_scan(request: Request):
             skipped = 0
             total = len(paths)
 
-            api_cache, md5_cache = wa.get_caches()
-            settings = wa.settings
-
             items_to_lookup = []
             for idx, rel_path in enumerate(paths, 1):
                 try:
-                    filepath = wa._safe_media_path(rel_path)
+                    filepath = _safe_media_path(rel_path, settings)
                     if not filepath or not os.path.exists(filepath):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "not_found"})}\n\n'
                         skipped += 1
                         continue
 
-                    existing = wa.find_file_in_db(rel_path)
+                    existing = find_file_in_db(rel_path)
                     if existing and _has_non_meta_tags(existing['tags']):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "has_tags"})}\n\n'
                         skipped += 1
                         continue
 
-                    if wa._was_tags_not_found(rel_path):
+                    if was_tags_not_found(rel_path):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "no_tags_found"})}\n\n'
                         skipped += 1
                         continue
 
-                    if wa._is_auto_scanned(rel_path):
+                    if is_auto_scanned(rel_path):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "already_scanned"})}\n\n'
                         skipped += 1
                         continue
 
-                    fname_md5 = wa._md5_from_filename(os.path.basename(rel_path))
+                    fname_md5 = _md5_from_filename(os.path.basename(rel_path))
                     md5 = md5_cache.get(rel_path)
                     if not md5:
-                        md5 = fname_md5 or wa.compute_md5(filepath)
+                        md5 = fname_md5 or compute_md5(filepath)
                         md5_cache[rel_path] = md5
 
                     items_to_lookup.append({
@@ -1473,19 +1499,19 @@ async def api_auto_scan(request: Request):
                             _ensure_categories(result['dan_result'])
                             if result['r34_tags']:
                                 _ensure_r34_categories(result['r34_tags'])
-                            wa._mark_auto_scanned(rel_path)
+                            mark_auto_scanned(rel_path)
                             if result['has_tags']:
-                                wa._mark_tags_found(rel_path)
+                                mark_tags_found(rel_path)
                             else:
-                                wa._mark_tags_not_found(rel_path)
+                                mark_tags_not_found(rel_path)
 
                         found_count = len(result['all_tags'])
 
-                        w, h = wa._get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
+                        w, h = _get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
 
                         tag_colors = {}
                         with contextlib.suppress(Exception):
-                            tag_colors, _ = wa._get_tag_categories()
+                            tag_colors, _ = _get_tag_categories()
 
                         r34_result = result['r34_result']
                         dan_result = result['dan_result']
@@ -1529,16 +1555,15 @@ async def api_comics_auto_tagfetch(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
-    if not wa._check_internet():
+    if not _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
 
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
 
-    with wa._scan_lock:
-        if wa._scan_in_progress:
+    with _scan_lock:
+        if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_comics_auto_tagfetch_bg, args=(media_dir,), daemon=True).start()
     return {'ok': True, 'async': True}
@@ -1550,12 +1575,11 @@ async def api_comics_enrich_metadata(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with wa._scan_lock:
-        if wa._scan_in_progress:
+    with _scan_lock:
+        if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_comics_enrich_metadata_bg, args=(media_dir,), daemon=True).start()
     return {'ok': True, 'async': True}
@@ -1567,12 +1591,11 @@ async def api_comics_auto_fetch(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with wa._scan_lock:
-        if wa._scan_in_progress:
+    with _scan_lock:
+        if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_comics_auto_create_bg, args=(media_dir,), daemon=True).start()
     return {'ok': True, 'async': True}
@@ -1584,14 +1607,13 @@ async def api_auto_fetch_gallery(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
-    if not wa._check_internet():
+    if not _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection.'})
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with wa._scan_lock:
-        if wa._scan_in_progress:
+    with _scan_lock:
+        if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
         threading.Thread(target=_gallery_auto_tagfetch_bg, args=(media_dir,), daemon=True).start()
     return {'ok': True, 'async': True}
@@ -1603,14 +1625,13 @@ async def api_auto_fetch_all(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    wa = _wa()
-    if not wa._check_internet():
+    if not _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection.'})
-    media_dir = wa.settings.get('media_dir', '')
+    media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with wa._scan_lock:
-        if wa._scan_in_progress:
+    with _scan_lock:
+        if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
 
         def _run_both(md):

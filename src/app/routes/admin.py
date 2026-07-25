@@ -20,15 +20,7 @@ from ..i18n import LOCALE
 admin_router = APIRouter()
 
 
-# ── Lazy-импорты из web_app ──
-
-def _web():
-    import web_app as _wa
-    return _wa
-
-
-def _settings():
-    return _web().settings
+from ..state import settings as _settings
 
 
 # ── Routes ────────────────────────────────────────────────────────────────
@@ -151,8 +143,7 @@ async def api_rescan_full(request: Request, user: dict = Depends(require_admin))
     from ..helpers import log_debug
     from ..tasks import scan as scan_module
     log_debug('rescan_full: full rescan requested')
-    s = _settings()
-    media_dir = s.get('media_dir', '')
+    media_dir = _settings.get('media_dir', '')
     if not media_dir:
         log_debug('rescan_full: no media_dir set')
         return JSONResponse(status_code=400, content={'ok': False, 'error': 'no media_dir'})
@@ -168,8 +159,7 @@ async def api_scan_folder(request: Request, user: dict = Depends(require_admin))
     from ..helpers import log_debug
     from ..tasks import scan as scan_module
     log_debug('scan_folder: manual scan requested')
-    s = _settings()
-    media_dir = s.get('media_dir', '')
+    media_dir = _settings.get('media_dir', '')
     if not media_dir:
         log_debug('scan_folder: no media_dir set')
         return JSONResponse(status_code=400, content={'ok': False, 'error': 'no media_dir'})

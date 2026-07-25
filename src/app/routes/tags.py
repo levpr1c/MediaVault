@@ -9,15 +9,11 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import require_admin
+from ..database import get_db
 from ..services.tag_resolver import TagAliasResolver
+from ..state import settings
 
 tags_router = APIRouter()
-
-
-def _web_app():
-    """Lazy import web_app to avoid circular imports at module load time."""
-    import web_app
-    return web_app
 
 
 # ── Routes ──────────────────────────────────────────────────────────────
@@ -29,8 +25,7 @@ def api_tags_autocomplete(request: Request, admin_user: dict = Depends(require_a
     q = (request.query_params.get('q', '') or '').strip()
     if not q or len(q) < 2:
         return []
-    wa = _web_app()
-    db = wa._db_conn()
+    db = get_db()
     try:
         rows = db.execute(
             'SELECT DISTINCT tags FROM files WHERE tags IS NOT NULL AND tags != ""'
@@ -50,7 +45,6 @@ def api_tags_autocomplete(request: Request, admin_user: dict = Depends(require_a
 # Добавление/удаление тегов у файла.
 @tags_router.post('/api/tags')
 async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
-    wa = _web_app()
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
@@ -59,10 +53,10 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     action = data.get('action', 'add')
     if not path or not tags:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
-    rel = os.path.relpath(path, wa.settings.get('media_dir', '/'))
+    rel = os.path.relpath(path, settings.get('media_dir', '/'))
     if rel.startswith('..'):
         return JSONResponse(status_code=400, content={'error': 'invalid_path'})
-    db = wa._db_conn()
+    db = get_db()
     row = db.execute('SELECT id, tags FROM files WHERE path = ?', [rel]).fetchone()
     if not row:
         db.close()
@@ -82,7 +76,6 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
 # Массовое добавление/удаление тега для всех файлов.
 @tags_router.post('/api/tags/bulk')
 async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_admin)):
-    wa = _web_app()
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
@@ -90,7 +83,7 @@ async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_adm
     action = data.get('action', 'add')
     if not tag:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
-    db = wa._db_conn()
+    db = get_db()
     try:
         rows = db.execute('SELECT id, tags FROM files').fetchall()
         for fid, existing_tags in rows:

@@ -11,44 +11,26 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import require_admin
-from ..database import _categorize_r34_tag
+from ..config import (
+    _get_file_type,
+    _get_image_dimensions,
+    _safe_media_path as _config_safe_media_path,
+    load_settings,
+)
+from ..database import _categorize_r34_tag, get_db as _db_conn
+from .media import _ensure_scan_results_table, _mark_tags_found
 
 comics_router = APIRouter()
 
 
-# ── Lazy-импорты из web_app (общее состояние, не вынесено yet) ──
-
-def _web():
-    import web_app as _wa
-    return _wa
-
-
-def _db_conn():
-    return _web()._db_conn()
-
+# ── Обёртки для совместимости сигнатур ──
 
 def _settings():
-    return _web().settings
+    return load_settings()
 
 
 def _safe_media_path(requested_path, allow_restricted=False):
-    return _web()._safe_media_path(requested_path, allow_restricted=allow_restricted)
-
-
-def _get_file_type(ext):
-    return _web()._get_file_type(ext)
-
-
-def _get_image_dimensions(filepath):
-    return _web()._get_image_dimensions(filepath)
-
-
-def _ensure_scan_results_table():
-    return _web()._ensure_scan_results_table()
-
-
-def _mark_tags_found(rel_path):
-    return _web()._mark_tags_found(rel_path)
+    return _config_safe_media_path(requested_path, load_settings(), allow_restricted=allow_restricted)
 
 
 # ── Поиск комиксов по названию. ──

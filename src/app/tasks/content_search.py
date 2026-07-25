@@ -5,6 +5,7 @@
          start_background_task, download_tasks, download_tasks_lock
 """
 
+import asyncio
 import json
 import math
 import os
@@ -14,7 +15,6 @@ import shutil
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlparse
 
 import httpx
@@ -24,20 +24,18 @@ from ..config import (
     _AUTO_TAG_MAP,
     _IMAGE_EXTS,
     _VIDEO_EXTS,
+    HTTP_TIMEOUT_LONG,
+    HTTP_TIMEOUT_MEDIUM,
+    load_settings,
 )
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
     _ensure_db_schema,
+    find_file_in_db,
     get_db,
 )
 from ..helpers import log_debug, log_error, log_info
-
-
-def _load_settings():
-    """Ленивый импорт load_settings из web_app (избегаем циклических импортов)."""
-    from web_app import load_settings
-    return load_settings()
 
 
 # ── Background download manager ──
@@ -58,7 +56,10 @@ def start_background_task(task_type, fn, *args, **kwargs):
     log_info('[BgTask] start task_id=%s type=%s fn=%s', task_id, task_type, fn.__name__)
     def _run():
         try:
-            result = fn(*args, **kwargs)
+            if asyncio.iscoroutinefunction(fn):
+                result = asyncio.run(fn(*args, **kwargs))
+            else:
+                result = fn(*args, **kwargs)
             if isinstance(result, tuple):
                 result = result[0]
             with download_tasks_lock:
@@ -76,13 +77,7 @@ def start_background_task(task_type, fn, *args, **kwargs):
     return task_id
 
 
-def _find_file_in_db(path):
-    """Ленивый импорт find_file_in_db из web_app."""
-    from web_app import find_file_in_db
-    return find_file_in_db(path)
-
-
-# ── Функции, дублированные из web_app (пока не вынесены в app.*) ──
+# ── Вспомогательные функции ──
 
 def _video_has_audio(filepath):
     """Проверяет наличие аудиодорожки через ffprobe."""
@@ -164,7 +159,7 @@ def _compute_dhash(filepath):
 
 def bg_download_file(url, source, tags_str, tags_by_category):
     """Download helper that returns dict or raises on error."""
-    s = _load_settings()
+    s = load_settings()
     media_dir = s.get('media_dir', '')
     if not media_dir:
         raise ValueError('Media directory not configured')
@@ -185,7 +180,7 @@ def bg_download_file(url, source, tags_str, tags_by_category):
 
     was_downloaded = False
     if not os.path.exists(target_path):
-        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_LONG, stream=True)
         r.raise_for_status()
         with open(target_path, 'wb') as f:
             for chunk in r.iter_content(chunk_size=8192):
@@ -195,7 +190,7 @@ def bg_download_file(url, source, tags_str, tags_by_category):
     _ensure_db_schema()
     if tags_str:
         rel_path = os.path.relpath(target_path, media_dir)
-        existing = _find_file_in_db(rel_path)
+        existing = find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
         ftype = _get_file_type(ext)
         auto_tags = _get_auto_tags(target_path)
@@ -244,9 +239,9 @@ def bg_download_file(url, source, tags_str, tags_by_category):
     return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
 
 
-def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False):
+async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False):
     """Download helper for manga that returns dict or raises on error."""
-    s = _load_settings()
+    s = load_settings()
     media_dir = s.get('media_dir', '')
     if not media_dir:
         raise ValueError('Media directory not configured')
@@ -283,21 +278,22 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
     api_tags = []
     api_tag_types = {}
     try:
-        r = httpx.get(f'https://nhentai.net/api/v2/galleries/{gid}',
-                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
-        if r.status_code == 200:
-            d = r.json()
-            for t in d.get('tags', []):
-                name = t.get('name', '')
-                ttype = t.get('type', 'tag')
-                if name:
-                    api_tags.append(name)
-                    api_tag_types[name] = ttype
-            pages = d.get('pages', [])
-            for _i, pg in enumerate(pages, 1):
-                path = pg.get('path', '')
-                if path:
-                    page_urls.append(f"https://i.nhentai.net/{path}")
+        async with httpx.AsyncClient() as client:
+            r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
+                                headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
+            if r.status_code == 200:
+                d = r.json()
+                for t in d.get('tags', []):
+                    name = t.get('name', '')
+                    ttype = t.get('type', 'tag')
+                    if name:
+                        api_tags.append(name)
+                        api_tag_types[name] = ttype
+                pages = d.get('pages', [])
+                for _i, pg in enumerate(pages, 1):
+                    path = pg.get('path', '')
+                    if path:
+                        page_urls.append(f"https://i.nhentai.net/{path}")
     except Exception:
         pass
     # Merge frontend tags with API tags
@@ -312,36 +308,37 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
         for i in range(1, num_pages + 1):
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
 
-    def _dl(url, path):
-        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
-        r.raise_for_status()
-        with open(path, 'wb') as f:
-            f.write(r.content)
+    async def _dl(url, path):
+        async with httpx.AsyncClient() as client:
+            r = await client.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_MEDIUM)
+            r.raise_for_status()
+            with open(path, 'wb') as f:
+                f.write(r.content)
 
     downloaded = {}
     errors = 0
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {}
-        for n, url in enumerate(page_urls, 1):
-            ext = url.rsplit('.', 1)[-1]
-            filename = str(n) + '.' + ext
-            target_path = os.path.join(target_dir, filename)
-            if os.path.exists(target_path):
-                downloaded[n] = (target_path, filename, ext)
-                continue
-            futs[pool.submit(_dl, url, target_path)] = (n, filename, ext)
-        total_pages = len(page_urls)
-        for f in as_completed(futs):
-            n, filename, ext = futs[f]
-            try:
-                f.result()
-                downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
-                done = len(downloaded)
-                log_debug('[BgTask] manga gid=%s: page %d/%d downloaded (%d/%d)',
-                         gid, n, total_pages, done, total_pages)
-            except Exception as e:
-                log_error('[BgTask] manga gid=%s: page %d FAILED: %s', gid, n, e)
-                errors += 1
+    dl_tasks = []
+    dl_meta = []
+    for n, url in enumerate(page_urls, 1):
+        ext = url.rsplit('.', 1)[-1]
+        filename = str(n) + '.' + ext
+        target_path = os.path.join(target_dir, filename)
+        if os.path.exists(target_path):
+            downloaded[n] = (target_path, filename, ext)
+            continue
+        dl_tasks.append(_dl(url, target_path))
+        dl_meta.append((n, filename, ext))
+    total_pages = len(page_urls)
+    dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
+    for (n, filename, ext), result in zip(dl_meta, dl_results):
+        if isinstance(result, Exception):
+            log_error('[BgTask] manga gid=%s: page %d FAILED: %s', gid, n, result)
+            errors += 1
+        else:
+            downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
+            done = len(downloaded)
+            log_debug('[BgTask] manga gid=%s: page %d/%d downloaded (%d/%d)',
+                     gid, n, total_pages, done, total_pages)
 
     count = 0
     log_debug('[BgTask] manga gid=%s: saving %d pages to DB...', gid, len(downloaded))
@@ -363,7 +360,7 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
         merged = ','.join(sorted(auto_set))
         first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-        existing = _find_file_in_db(rel_path)
+        existing = find_file_in_db(rel_path)
         db = get_db()
         if existing:
             existing_tags = existing['tags'] or ''
@@ -448,7 +445,7 @@ def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 
 
-def bg_download_joyreactor(post_id, title, tags_str, settings):
+async def bg_download_joyreactor(post_id, title, tags_str, settings):
     """Background task: download all files from a JoyReactor post.
 
     1. Fetches post via GraphQLClient.get_post()
@@ -501,7 +498,6 @@ def bg_download_joyreactor(post_id, title, tags_str, settings):
         for tag in details.post.tags:
             if tag.name:
                 all_tags.add(tag.name)
-    merged_tags_str = ','.join(sorted(all_tags))
 
     # ── Download all content files ──
     headers = {
@@ -512,48 +508,49 @@ def bg_download_joyreactor(post_id, title, tags_str, settings):
     downloaded = {}
     errors = 0
 
-    def _dl_file(url, path):
-        r = httpx.get(url, headers=headers, timeout=30)
-        r.raise_for_status()
-        with open(path, 'wb') as f:
-            f.write(r.content)
+    async def _dl_file(url, path):
+        async with httpx.AsyncClient() as client:
+            r = await client.get(url, headers=headers, timeout=HTTP_TIMEOUT_MEDIUM)
+            r.raise_for_status()
+            with open(path, 'wb') as f:
+                f.write(r.content)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {}
-        for i, content in enumerate(contents, 1):
-            url = content.url
-            if not url:
-                log_error('[BgTask] joyreactor post=%s: content %d has no url, skipping', post_id, i)
-                errors += 1
-                continue
+    dl_tasks = []
+    dl_meta = []
+    for i, content in enumerate(contents, 1):
+        url = content.url
+        if not url:
+            log_error('[BgTask] joyreactor post=%s: content %d has no url, skipping', post_id, i)
+            errors += 1
+            continue
 
-            ext = url.rsplit('.', 1)[-1].split('?')[0] if '.' in url else ''
-            if not ext or len(ext) > 6:
-                if content.content_type == 'video':
-                    ext = 'webm'
-                else:
-                    ext = 'jpg'
+        ext = url.rsplit('.', 1)[-1].split('?')[0] if '.' in url else ''
+        if not ext or len(ext) > 6:
+            if content.content_type == 'video':
+                ext = 'webm'
+            else:
+                ext = 'jpg'
 
-            filename = f'{i:03d}.{ext}'
-            target_path = os.path.join(target_dir, filename)
+        filename = f'{i:03d}.{ext}'
+        target_path = os.path.join(target_dir, filename)
 
-            if os.path.exists(target_path):
-                downloaded[i] = (target_path, filename, ext)
-                continue
+        if os.path.exists(target_path):
+            downloaded[i] = (target_path, filename, ext)
+            continue
 
-            futs[pool.submit(_dl_file, url, target_path)] = (i, filename, ext)
+        dl_tasks.append(_dl_file(url, target_path))
+        dl_meta.append((i, filename, ext))
 
-        for f in as_completed(futs):
-            n, filename, ext = futs[f]
-            target_path = os.path.join(target_dir, filename)
-            try:
-                f.result()
-                downloaded[n] = (target_path, filename, ext)
-                log_debug('[BgTask] joyreactor post=%s: file %d/%d downloaded',
-                          post_id, n, len(contents))
-            except Exception as e:
-                log_error('[BgTask] joyreactor post=%s: file %d FAILED: %s', post_id, n, e)
-                errors += 1
+    dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
+    for (n, filename, ext), result in zip(dl_meta, dl_results):
+        target_path = os.path.join(target_dir, filename)
+        if isinstance(result, Exception):
+            log_error('[BgTask] joyreactor post=%s: file %d FAILED: %s', post_id, n, result)
+            errors += 1
+        else:
+            downloaded[n] = (target_path, filename, ext)
+            log_debug('[BgTask] joyreactor post=%s: file %d/%d downloaded',
+                      post_id, n, len(contents))
 
     # ── Index downloaded files in DB ──
     count = 0
@@ -574,7 +571,7 @@ def bg_download_joyreactor(post_id, title, tags_str, settings):
         merged = ','.join(sorted(auto_set))
         first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-        existing = _find_file_in_db(rel_path)
+        existing = find_file_in_db(rel_path)
         db = get_db()
         if existing:
             existing_tags = existing['tags'] or ''
@@ -600,7 +597,7 @@ def bg_download_joyreactor(post_id, title, tags_str, settings):
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir}
 
 
-def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=False, comic_title=''):
+async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=False, comic_title=''):
     """Background task: download all pages of a plugin manga.
 
     site — plugin search_site name (e.g. 'hentailive'), used for folder/source resolution.
@@ -609,7 +606,7 @@ def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=
     """
     from ..plugins import get_plugin_download_folder
 
-    s = _load_settings()
+    s = load_settings()
     media_dir = s.get('media_dir', '')
     if not media_dir:
         raise ValueError('Media directory not configured')
@@ -713,42 +710,41 @@ def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=
     errors = 0
     page_types = {}
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {}
-        for p in pages:
-            n = p['page_number'] if isinstance(p, dict) else p.page_number
-            page_content_type = ''
-            if isinstance(p, dict):
-                page_content_type = (p.get('type') or p.get('content_type') or '').lower()
-            img_url = p.get('cdn_url') if isinstance(p, dict) else getattr(p, 'cdn_url', None) or ''
-            if not img_url:
-                img_url = p['image_url'] if isinstance(p, dict) else p.image_url
-            if site == 'joyreactor' and '/manganew_thumbs/' in img_url:
-                img_url = re.sub(r'img(\d)\.imgschan\.xyz/manganew_thumbs/', r'mimg\1.imgschan.xyz/manganew/', img_url)
-            ext = img_url.rsplit('.', 1)[-1].split('?')[0] if '.' in img_url else 'jpg'
-            filename = f"{n}.{ext}"
-            target_path = os.path.join(target_dir, filename)
-            page_types[n] = page_content_type
-            if os.path.exists(target_path):
-                downloaded[n] = (target_path, filename, ext)
-                continue
-            futs[pool.submit(dl_plugin_page, scraper, img_url, site)] = (n, filename, ext, target_path)
+    dl_tasks = []
+    dl_meta = []
+    for p in pages:
+        n = p['page_number'] if isinstance(p, dict) else p.page_number
+        page_content_type = ''
+        if isinstance(p, dict):
+            page_content_type = (p.get('type') or p.get('content_type') or '').lower()
+        img_url = p.get('cdn_url') if isinstance(p, dict) else getattr(p, 'cdn_url', None) or ''
+        if not img_url:
+            img_url = p['image_url'] if isinstance(p, dict) else p.image_url
+        if site == 'joyreactor' and '/manganew_thumbs/' in img_url:
+            img_url = re.sub(r'img(\d)\.imgschan\.xyz/manganew_thumbs/', r'mimg\1.imgschan.xyz/manganew/', img_url)
+        ext = img_url.rsplit('.', 1)[-1].split('?')[0] if '.' in img_url else 'jpg'
+        filename = f"{n}.{ext}"
+        target_path = os.path.join(target_dir, filename)
+        page_types[n] = page_content_type
+        if os.path.exists(target_path):
+            downloaded[n] = (target_path, filename, ext)
+            continue
+        dl_tasks.append(dl_plugin_page(scraper, img_url, site))
+        dl_meta.append((n, filename, ext, target_path))
 
-        for f in as_completed(futs):
-            n, filename, ext, target_path = futs[f]
-            try:
-                img_data = f.result()
-                if img_data:
-                    with open(target_path, 'wb') as fout:
-                        fout.write(img_data)
-                    downloaded[n] = (target_path, filename, ext)
-                    log_debug('[BgTask] plugin site=%s manga=%s: page %d OK', site, manga_id_str, n)
-                else:
-                    log_error('[BgTask] plugin site=%s manga=%s: page %d EMPTY', site, manga_id_str, n)
-                    errors += 1
-            except Exception as e:
-                log_error('[BgTask] plugin site=%s manga=%s: page %d FAILED: %s', site, manga_id_str, n, e)
-                errors += 1
+    dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
+    for (n, filename, ext, target_path), result in zip(dl_meta, dl_results):
+        if isinstance(result, Exception):
+            log_error('[BgTask] plugin site=%s manga=%s: page %d FAILED: %s', site, manga_id_str, n, result)
+            errors += 1
+        elif result:
+            with open(target_path, 'wb') as fout:
+                fout.write(result)
+            downloaded[n] = (target_path, filename, ext)
+            log_debug('[BgTask] plugin site=%s manga=%s: page %d OK', site, manga_id_str, n)
+        else:
+            log_error('[BgTask] plugin site=%s manga=%s: page %d EMPTY', site, manga_id_str, n)
+            errors += 1
 
     count = 0
     log_debug('[BgTask] plugin site=%s manga=%s: saving %d pages to DB...', site, manga_id_str, len(downloaded))
@@ -912,10 +908,10 @@ def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 
 
-def dl_plugin_page(scraper, img_url, site='plugin'):
+async def dl_plugin_page(scraper, img_url, site='plugin'):
     """Download one page image via plugin scraper. Returns bytes or None."""
     try:
-        return scraper.download_image(img_url)
+        return await asyncio.to_thread(scraper.download_image, img_url)
     except Exception as e:
         log_error('[plugin] site=%s download failed: %s: %s', site, img_url, e)
         return None

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from ..auth import require_admin
 from ..config import _DB_PATH
+from ..database import get_db as _db_conn, _relocate_or_clean
 from ..helpers import (
     log_debug,
     log_debug_yellow,
@@ -18,27 +19,9 @@ from ..helpers import (
     log_info,
     log_warning,
 )
+from ..state import settings as _settings, rehash_progress
 
 dedup_router = APIRouter()
-
-
-# ── Lazy-импорты из web_app (общее состояние, не вынесено yet) ──
-
-def _web():
-    import web_app as _wa
-    return _wa
-
-
-def _db_conn():
-    return _web()._db_conn()
-
-
-def _settings():
-    return _web().settings
-
-
-def _rehash_progress_ref():
-    return _web()._rehash_progress
 
 
 def _compute_dhash(filepath):
@@ -46,11 +29,7 @@ def _compute_dhash(filepath):
     return _compute_phash_sync(filepath)
 
 
-def _relocate_or_clean(old_rel_path):
-    return _web()._relocate_or_clean(old_rel_path)
-
-
-# ── Локальные хелперы (из web_app.py) ──
+# ── Локальные хелперы ──
 
 def _has_sample_prefix(name):
     return name.lower().startswith('sample_')
@@ -106,8 +85,7 @@ def api_deduplicate(request: Request, admin_user: dict = Depends(require_admin))
 
 @dedup_router.post('/api/rehash')
 async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
-    _wa = _web()
-    if _wa._rehash_progress['status'] == 'running':
+    if rehash_progress['status'] == 'running':
         return JSONResponse(status_code=400, content={'error': 'rehash already running'})
     try:
         db = _db_conn()
@@ -116,15 +94,16 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
         if not rows:
             return {'ok': True, 'done': 0, 'total': 0}
         total = len(rows)
-        _wa._rehash_progress = {'status': 'running', 'done': 0, 'total': total, 'error': ''}
-        media_dir = _settings().get('media_dir', '')
+        rehash_progress.clear()
+        rehash_progress.update({'status': 'running', 'done': 0, 'total': total, 'error': ''})
+        media_dir = _settings.get('media_dir', '')
 
         async def _run():
             from ..services.workers import compute_phash_async
             db2 = _db_conn()
             try:
                 for i, (row,) in enumerate(rows):
-                    if _wa._rehash_progress['status'] != 'running':
+                    if rehash_progress['status'] != 'running':
                         break
                     full = os.path.join(media_dir, row) if media_dir else row
                     if os.path.exists(full):
@@ -133,13 +112,13 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
                             db2.execute('UPDATE files SET phash = ? WHERE path = ?', [ph, row])
                     if i % 50 == 0:
                         db2.commit()
-                    _wa._rehash_progress['done'] = i + 1
+                    rehash_progress['done'] = i + 1
                 db2.commit()
-                _wa._rehash_progress['status'] = 'done'
+                rehash_progress['status'] = 'done'
             except Exception as e:
                 log_error('rehash error: %s', e)
-                _wa._rehash_progress['status'] = 'error'
-                _wa._rehash_progress['error'] = str(e)
+                rehash_progress['status'] = 'error'
+                rehash_progress['error'] = str(e)
             finally:
                 db2.close()
 
@@ -152,7 +131,7 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
 
 @dedup_router.get('/api/rehash-progress')
 def api_rehash_progress(request: Request, admin_user: dict = Depends(require_admin)):
-    return _rehash_progress_ref()
+    return rehash_progress
 
 
 # ── Smart duplicate detection (phash + cross-folder + sample_XXX) ──
@@ -161,7 +140,7 @@ def api_rehash_progress(request: Request, admin_user: dict = Depends(require_adm
 def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     try:
         db = _db_conn()
-        media_dir = _settings().get('media_dir', '')
+        media_dir = _settings.get('media_dir', '')
         rows = db.execute("SELECT path, name, type, COALESCE(size,0) as sz, COALESCE(phash,'') as phash, COALESCE(folder_type,'') as folder_type, COALESCE(tags,'') as tags FROM files").fetchall()
 
         # Stale records: files in DB no longer on disk → try relocate, else delete
@@ -238,7 +217,7 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
         return JSONResponse(status_code=400, content={'error': 'no paths'})
     try:
         db = _db_conn()
-        media_dir = _settings().get('media_dir', '')
+        media_dir = _settings.get('media_dir', '')
         deleted = 0
         for p in paths:
             full = os.path.join(media_dir, p) if media_dir else p

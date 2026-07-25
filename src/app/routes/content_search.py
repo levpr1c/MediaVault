@@ -4,6 +4,7 @@
 Миграция из web_app.py (строки 2107-3578).
 """
 
+import asyncio
 import contextlib
 import os
 import re
@@ -15,10 +16,12 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import require_admin, require_auth
+from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, load_settings
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
     _ensure_db_schema,
+    find_file_in_db,
     get_db,
 )
 from ..helpers import log_debug, log_debug_red, log_error, log_info
@@ -56,17 +59,6 @@ _AI_TAG_PATTERNS = [
 content_search_router = APIRouter()
 
 
-def _load_settings():
-    """Ленивый импорт load_settings из web_app."""
-    from web_app import load_settings
-    return load_settings()
-
-
-def _find_file_in_db(path):
-    """Ленивый импорт find_file_in_db из web_app."""
-    from web_app import find_file_in_db
-    return find_file_in_db(path)
-
 
 def _safe_get_page_field(page, field, default=''):
     """Извлечь поле из MangaPage object или dict."""
@@ -93,12 +85,24 @@ def search_joyreactor(query, page=1, settings=None):
 
     posts = []
     for p in result.results:
+        # Fallback: use file_previews when preview_url/file_url are empty
+        # (happens for all-video posts where file_url is None, or posts
+        # with no parseable attributes)
+        preview_url = p.preview_url or ''
+        file_url = p.file_url or ''
+        if (not preview_url or not file_url) and p.file_previews:
+            first = p.file_previews[0]
+            if not preview_url:
+                preview_url = first.get('preview_url', '')
+            if not file_url:
+                file_url = first.get('url', '')
+
         posts.append({
             'id': str(p.numeric_id),
             'title': p.text or '',
             'tags': [t.name for t in p.tags],
-            'preview_url': p.preview_url or '',
-            'file_url': p.file_url or '',
+            'preview_url': preview_url,
+            'file_url': file_url,
             'source': 'joyreactor',
             'rating': p.rating,
             'nsfw': p.nsfw,
@@ -117,7 +121,6 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     filter_ai = request.query_params.get('filter_ai', '0') == '1'
     if not q:
         return JSONResponse(status_code=400, content={'error': 'no query'})
-    import concurrent.futures
 
     from backends import search_tags
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai', 'jr': 'joyreactor'}
@@ -151,12 +154,12 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     results = {}
     total = 0
     log_debug('[ContentSearch API] query="%s" standard=%s plugins=%s page=%d filter_ai=%d', q, standard_sites, plugin_sites, page, filter_ai)
-    settings = _load_settings()
+    settings = load_settings()
     nh_has_key = bool(settings.get('credentials', {}).get('nhentai', {}).get('key', ''))
     nh_key_warning = False
     if 'nhentai' in standard_sites:
         fb = settings.get('fetch_backend', {})
-        nh_backend = fb.get('nhentai') or 'gallerydl'
+        nh_backend = fb.get('nhentai') or 'api_raw'
         if nh_backend == 'api_raw':
             log_debug('[NHentai] using api_raw backend (public API v2)')
         log_debug('[NHentai] key_exists=%s backend=%s', nh_has_key, nh_backend)
@@ -164,52 +167,41 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     # Исключаем joyreactor из пула — обрабатывается отдельно (GraphQL)
     standard_for_pool = [s for s in standard_sites if s != 'joyreactor']
     if standard_for_pool:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(standard_for_pool)) as exc:
-            fut = {}
-            for s in standard_for_pool:
-                site_q = q
-                if filter_ai:
-                    ai_suffix = AI_FILTER_TAGS.get(s)
-                    if ai_suffix:
-                        site_q = q + ' ' + ai_suffix
+        coros = {}
+        for s in standard_for_pool:
+            site_q = q
+            if filter_ai:
+                ai_suffix = AI_FILTER_TAGS.get(s)
+                if ai_suffix:
+                    site_q = q + ' ' + ai_suffix
+            if s == 'nhentai':
+                log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
+            coros[s] = search_tags(s, site_q, page, settings)
+        results_list = await asyncio.gather(*coros.values(), return_exceptions=True)
+        for s, result in zip(coros.keys(), results_list):
+            if isinstance(result, Exception):
+                results[s] = {'results': [], 'total': 0}
                 if s == 'nhentai':
-                    log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
-                fut[s] = exc.submit(search_tags, s, site_q, page, settings)
-            for s in standard_for_pool:
-                try:
-                    results[s] = fut[s].result(timeout=30)
-                    if filter_ai and s == 'nhentai':
-                        items = results[s].get('results', [])
-                        results[s]['results'] = [
-                            item for item in items
-                            if not any(
-                                p in ' '.join(
-                                    str(t) for t in item.get('tags', [])
-                                ).lower()
-                                for p in _AI_TAG_PATTERNS
-                            )
-                        ]
-                    if filter_ai and s == 'ehentai':
-                        items = results[s].get('results', [])
-                        results[s]['results'] = [
-                            item for item in items
-                            if not any(
-                                p in ' '.join(
-                                    str(t) for t in item.get('tags', [])
-                                ).lower()
-                                for p in _AI_TAG_PATTERNS
-                            )
-                        ]
-                    n = len(results[s].get('results', []))
-                    total += results[s].get('total', n)
-                    if s == 'nhentai':
-                        log_debug('[NHentai] response: %d results total=%d', n, results[s].get('total', n))
-                    log_debug('[ContentSearch API] %s: %d results', s, n)
-                except Exception as e:
-                    results[s] = {'results': [], 'total': 0}
-                    if s == 'nhentai':
-                        log_debug_red('[NHentai] search ERROR: %s', e)
-                    log_debug_red('[ContentSearch API] %s ERROR: %s', s, e)
+                    log_debug_red('[NHentai] search ERROR: %s', result)
+                log_debug_red('[ContentSearch API] %s ERROR: %s', s, result)
+            else:
+                results[s] = result
+                if filter_ai and s in ('nhentai', 'ehentai'):
+                    items = results[s].get('results', [])
+                    results[s]['results'] = [
+                        item for item in items
+                        if not any(
+                            p in ' '.join(
+                                str(t) for t in item.get('tags', [])
+                            ).lower()
+                            for p in _AI_TAG_PATTERNS
+                        )
+                    ]
+                n = len(results[s].get('results', []))
+                total += results[s].get('total', n)
+                if s == 'nhentai':
+                    log_debug('[NHentai] response: %d results total=%d', n, results[s].get('total', n))
+                log_debug('[ContentSearch API] %s: %d results', s, n)
 
     # Booru clients: Realbooru, Gelbooru, E621
     if booru_sites:
@@ -424,16 +416,11 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     gid = (request.query_params.get('gid') or '').strip()
     if not gid or not gid.isdigit():
         return JSONResponse(status_code=400, content={'error': 'invalid gid'})
-    settings = _load_settings()
+    settings = load_settings()
     backend_name = (settings.get('fetch_backend', {}) or {}).get('nhentai', 'api_raw')
-    if backend_name == 'gallerydl':
-        from backends.gallerydl import GalleryDlBackend
-        backend = GalleryDlBackend()
-        meta = backend.fetch_gallery(gid, settings)
-    else:
-        from backends.api_raw import ApiRawBackend
-        backend = ApiRawBackend()
-        meta = backend._fetch_nhentai(gid, settings)
+    from backends.api_raw import ApiRawBackend
+    backend = ApiRawBackend()
+    meta = backend._fetch_nhentai(gid, settings)
     if not meta or not meta.get('media_id'):
         return JSONResponse(status_code=404, content={'error': 'gallery not found'})
     return meta
@@ -446,7 +433,7 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     if not post_id:
         return JSONResponse(status_code=400, content={'error': 'missing post id'})
 
-    settings = _load_settings()
+    settings = load_settings()
     credentials = settings.get('credentials', {}).get('joyreactor', {})
 
     from backends.joyreactor.client import GraphQLClient
@@ -597,7 +584,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
     if not url or not source:
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
-    settings = _load_settings()
+    settings = load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'Media directory not configured'})
@@ -631,7 +618,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
     was_downloaded = False
     if not os.path.exists(target_path):
         try:
-            r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=60, stream=True)
+            r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_LONG, stream=True)
             r.raise_for_status()
             with open(target_path, 'wb') as f:
                 for chunk in r.iter_content(chunk_size=8192):
@@ -645,7 +632,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
     _ensure_db_schema()
 
     if tags_str:
-        existing = _find_file_in_db(rel_path)
+        existing = find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
         ftype = _get_file_type(ext)
         auto_tags = _get_auto_tags(target_path)
@@ -706,7 +693,7 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
     if not gid:
         return JSONResponse(status_code=400, content={'error': 'Missing gid'})
 
-    s = _load_settings()
+    s = load_settings()
     media_dir = s.get('media_dir', '')
     dl_dir = s.get('downloads_dir', 'Downloads')
     folder_name = str(gid)
@@ -752,7 +739,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     if not gid or not media_id:
         return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
-    settings = _load_settings()
+    settings = load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'Media directory not configured'})
@@ -777,27 +764,26 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     cd = settings.get('comics_dir', 'Comics')
     dd = settings.get('downloads_dir', 'Downloads')
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
     page_urls = []
     api_tags = []
     api_tag_types = {}
     try:
-        r = httpx.get(f'https://nhentai.net/api/v2/galleries/{gid}',
-                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'}, timeout=15)
-        if r.status_code == 200:
-            d = r.json()
-            for t in d.get('tags', []):
-                name = t.get('name', '')
-                ttype = t.get('type', 'tag')
-                if name:
-                    api_tags.append(name)
-                    api_tag_types[name] = ttype
-            pages = d.get('pages', [])
-            for _i, pg in enumerate(pages, 1):
-                path = pg.get('path', '')
-                if path:
-                    page_urls.append(f"https://i.nhentai.net/{path}")
+        async with httpx.AsyncClient() as client:
+            r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
+                                headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
+            if r.status_code == 200:
+                d = r.json()
+                for t in d.get('tags', []):
+                    name = t.get('name', '')
+                    ttype = t.get('type', 'tag')
+                    if name:
+                        api_tags.append(name)
+                        api_tag_types[name] = ttype
+                pages = d.get('pages', [])
+                for _i, pg in enumerate(pages, 1):
+                    path = pg.get('path', '')
+                    if path:
+                        page_urls.append(f"https://i.nhentai.net/{path}")
     except Exception:
         pass
 
@@ -815,33 +801,34 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     log_info('[ContentSearch] Manga start: gid=%s title="%s" pages=%d dir=%s',
              gid, title or '(no title)', len(page_urls), target_dir)
 
-    def _dl_page(url, path):
-        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=30)
-        r.raise_for_status()
-        with open(path, 'wb') as f:
-            f.write(r.content)
+    async def _dl_page(url, path):
+        async with httpx.AsyncClient() as client:
+            r = await client.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_MEDIUM)
+            r.raise_for_status()
+            with open(path, 'wb') as f:
+                f.write(r.content)
 
     downloaded = {}
     errors = 0
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {}
-        for n, url in enumerate(page_urls, 1):
-            ext = url.rsplit('.', 1)[-1]
-            filename = str(n) + '.' + ext
-            target_path = os.path.join(target_dir, filename)
-            if os.path.exists(target_path):
-                downloaded[n] = (target_path, filename, ext)
-                continue
-            futs[pool.submit(_dl_page, url, target_path)] = (n, filename, ext)
+    dl_tasks = []
+    dl_meta = []
+    for n, url in enumerate(page_urls, 1):
+        ext = url.rsplit('.', 1)[-1]
+        filename = str(n) + '.' + ext
+        target_path = os.path.join(target_dir, filename)
+        if os.path.exists(target_path):
+            downloaded[n] = (target_path, filename, ext)
+            continue
+        dl_tasks.append(_dl_page(url, target_path))
+        dl_meta.append((n, filename, ext))
 
-        for f in as_completed(futs):
-            n, filename, ext = futs[f]
-            try:
-                f.result()
-                downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
-            except Exception as e:
-                log_error('[ContentSearch] manga page %d FAILED: %s', n, e)
-                errors += 1
+    dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
+    for (n, filename, ext), result in zip(dl_meta, dl_results):
+        if isinstance(result, Exception):
+            log_error('[ContentSearch] manga page %d FAILED: %s', n, result)
+            errors += 1
+        else:
+            downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
 
     count = 0
     for n in sorted(downloaded):
@@ -867,7 +854,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
         log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
                  n, len(page_urls), w, h, stat.st_size / 1024, len(auto_set))
 
-        existing = _find_file_in_db(rel_path)
+        existing = find_file_in_db(rel_path)
         db = get_db()
         if existing:
             existing_tags = existing['tags'] or ''
@@ -997,7 +984,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     if not post_id:
         return JSONResponse(status_code=400, content={'error': 'missing post id'})
 
-    settings = _load_settings()
+    settings = load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'Media directory not configured'})
@@ -1051,7 +1038,7 @@ async def api_content_search_task_status(task_id: str, request: Request, user: d
 @content_search_router.get('/api/mount-check')
 async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
     """Check if media_dir is mounted (has files)."""
-    settings = _load_settings()
+    settings = load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
@@ -1074,7 +1061,7 @@ async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
 @content_search_router.post('/api/content-mgmt/search/create-folders')
 async def api_content_search_create_folders(request: Request, user: dict = Depends(require_admin)):
     """Create Gallery/, Comics/, Downloads/ subdirs in media_dir."""
-    settings = _load_settings()
+    settings = load_settings()
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'media_dir not configured'})

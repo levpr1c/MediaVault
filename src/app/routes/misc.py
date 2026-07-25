@@ -1,8 +1,9 @@
-"""Misc routes: similar, settings, nhentai, ehentai, kemono, credentials, theme/effects, files_without_tags, find_originals, download_original.
+"""Misc routes: similar, settings, nhentai, ehentai, credentials, theme/effects, files_without_tags, find_originals, download_original.
 
 Экспорт: misc_router
 """
 
+import asyncio
 import json
 import os
 import threading
@@ -12,17 +13,13 @@ import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-import web_app
-from web_app import (
-    LOCALE,
-    _quick_scan,
-    _remove_stale_record,
-    credential_store,
-    fetch_danbooru,
-    fetch_rule34,
-    load_settings,
-    save_settings,
-)
+from backends import fetch_tags
+
+from .. import state as _state
+from ..config import HTTP_TIMEOUT_MEDIUM, load_settings, save_settings
+from ..database import _remove_stale_record
+from ..i18n import LOCALE
+from ..tasks.scan import quick_scan as _quick_scan
 
 from .. import render_template
 from ..auth import _admin_required, require_admin, require_auth
@@ -106,9 +103,9 @@ async def api_settings_post(request: Request):
         s['log_level'] = data['log_level']
         _set_log_level(data['log_level'])
     save_settings(s)
-    web_app.settings = load_settings()
-    web_app._api_cache = {}
-    web_app._md5_cache = {}
+    _state.settings = load_settings()
+    _state.api_cache = {}
+    _state.md5_cache = {}
     scan_needed = bool(s.get('media_dir')) and s['media_dir'] != old_media_dir
     if scan_needed:
         s['startup_scan_count'] = 0
@@ -127,7 +124,7 @@ async def api_nhentai_search(request: Request):
         return JSONResponse(status_code=400, content={'error': 'no query'})
     from backends import search_tags
     log_debug('[NHentai API] search: query="%s" page=%d', query, page)
-    result = search_tags('nhentai', query, page, load_settings())
+    result = await search_tags('nhentai', query, page, load_settings())
     n = len(result.get('results', []))
     total = result.get('total', 0)
     log_debug('[NHentai API] search: %d results, %d total for query="%s"', n, total, query)
@@ -145,57 +142,7 @@ async def api_ehentai_gallery(request: Request):
         return JSONResponse(status_code=400, content={'error': 'Missing gid or token'})
     from backends.api_raw import ApiRawBackend
     backend = ApiRawBackend()
-    result = backend._fetch_ehentai(f'{gid}:{token}', load_settings())
-    return result
-
-
-# ── Kemono/Coomer Import ─────────────────────
-
-
-@misc_router.get('/api/kemono/mirrors')
-async def api_kemono_mirrors(request: Request, user: dict = Depends(require_admin)):
-    from backends.gallerydl import GalleryDlBackend
-    return {'mirrors': GalleryDlBackend.get_mirrors()}
-
-
-@misc_router.get('/kemono-import')
-async def kemono_import_page(request: Request, user: dict = Depends(require_admin)):
-    s = load_settings()
-    return render_template(request, 'kemono_import.html', page='kemono-import', s=s)
-
-
-@misc_router.get('/api/kemono/info')
-async def api_kemono_info(request: Request, user: dict = Depends(require_admin)):
-    url = (request.query_params.get('url') or '').strip()
-    if not url:
-        return JSONResponse(status_code=400, content={'error': 'no URL'})
-    from backends.gallerydl import GalleryDlBackend
-    backend = GalleryDlBackend()
-    result = backend.get_info(url)
-    return result
-
-
-@misc_router.post('/api/kemono/download')
-async def api_kemono_download(request: Request, user: dict = Depends(require_admin)):
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    url = data.get('url', '').strip()
-    if not url:
-        return JSONResponse(status_code=400, content={'error': 'no URL'})
-    media_dir = web_app.settings.get('media_dir', '')
-    if not media_dir:
-        return JSONResponse(status_code=400, content={'error': 'media_dir not set'})
-    dest = os.path.join(media_dir, 'Downloads', 'kemono')
-    from backends.gallerydl import GalleryDlBackend
-    backend = GalleryDlBackend()
-    info = backend.get_info(url)
-    artist = info.get('artist', 'unknown') if info.get('ok') else 'unknown'
-    dest_sub = os.path.join(dest, artist)
-    os.makedirs(dest_sub, exist_ok=True)
-    result = backend.download(url, dest_sub)
-    if result.get('ok'):
-        threading.Thread(target=_quick_scan, daemon=True).start()
+    result = await backend._fetch_ehentai(f'{gid}:{token}', load_settings())
     return result
 
 
@@ -205,7 +152,7 @@ async def api_kemono_download(request: Request, user: dict = Depends(require_adm
 @misc_router.get('/api/credential_status')
 async def api_credential_status(request: Request):
     """Вернуть текущий бэкенд хранения API-ключей."""
-    active = web_app._credential_store.name() if web_app._credential_store else 'plain'
+    active = _state.credential_store.name() if _state.credential_store else 'plain'
     available = ['KeyringStore', 'plain']
     return {'active': active, 'available': available}
 
@@ -221,7 +168,7 @@ async def api_set_credential_backend(request: Request, user: dict = Depends(requ
     if name == 'KeyringStore':
         ks = credential_store.KeyringStore()
         if not ks.is_available():
-            return JSONResponse(status_code=400, content={'error': 'KeyringStore not available', 'current': web_app._credential_store.name() if web_app._credential_store else 'plain'})
+            return JSONResponse(status_code=400, content={'error': 'KeyringStore not available', 'current': _state.credential_store.name() if _state.credential_store else 'plain'})
         s = load_settings()
         for site, keys in _PER_SITE:
             site_cred = s.get('credentials', {}).get(site, {})
@@ -229,20 +176,20 @@ async def api_set_credential_backend(request: Request, user: dict = Depends(requ
                 v = site_cred.get(k, '')
                 if v:
                     ks.set(f'api:{site}:{k}', v)
-        web_app._credential_store = ks
+        _state.credential_store = ks
         s['credential_backend'] = 'KeyringStore'
         save_settings(s)
         return {'ok': True, 'current': 'KeyringStore'}
     elif name == 'plain':
         s = load_settings()
-        if web_app._credential_store:
+        if _state.credential_store:
             cred = s.setdefault('credentials', {})
             for site, keys in _PER_SITE:
                 for k in keys:
-                    v = web_app._credential_store.get(f'api:{site}:{k}')
+                    v = _state.credential_store.get(f'api:{site}:{k}')
                     if v:
                         cred.setdefault(site, {})[k] = v
-        web_app._credential_store = None
+        _state.credential_store = None
         s['credential_backend'] = 'plain'
         save_settings(s)
         return {'ok': True, 'current': 'plain'}
@@ -260,7 +207,7 @@ async def api_theme(request: Request):
         s = load_settings()
         s['theme'] = data['theme']
         save_settings(s)
-        web_app.settings = s
+        _state.settings = s
     return {'ok': True}
 
 
@@ -272,7 +219,7 @@ async def api_effects(request: Request):
         s = load_settings()
         s['effects'] = bool(data['effects'])
         save_settings(s)
-        web_app.settings = s
+        _state.settings = s
     return {'ok': True}
 
 
@@ -301,10 +248,10 @@ async def api_files_without_tags(request: Request, user: dict = Depends(require_
 def _find_sample_originals_task(task_id):
     """Background task: query DB for sample_XXX files, look up on booru APIs, store progress."""
     try:
-        with web_app._find_originals_lock:
-            web_app._find_originals_progress[task_id] = {'status': 'running', 'total': 0, 'found': 0, 'errors': 0, 'done': 0, 'results': {}}
+        with _state.find_originals_lock:
+            _state.find_originals_progress[task_id] = {'status': 'running', 'total': 0, 'found': 0, 'errors': 0, 'done': 0, 'results': {}}
         db = get_db()
-        media_dir = web_app.settings.get('media_dir', '')
+        media_dir = _state.settings.get('media_dir', '')
         rows = db.execute("SELECT path, name, COALESCE(tags,'') as tags FROM files WHERE name LIKE 'sample_%'").fetchall()
 
         # Stale check: skip + remove sample records whose files no longer exist
@@ -330,27 +277,24 @@ def _find_sample_originals_task(task_id):
                 md5 = basename[7:]
                 if md5 and len(md5) == 32 and all(c in '0123456789abcdef' for c in md5.lower()):
                     md5_map.setdefault(md5, []).append({'path': path, 'name': name, 'tags': tags})
-        with web_app._find_originals_lock:
-            web_app._find_originals_progress[task_id]['total'] = len(md5_map)
-        creds = web_app.settings.get('credentials', {})
-        r34_cred = creds.get('rule34', {})
-        dan_cred = creds.get('danbooru', {})
+        with _state.find_originals_lock:
+            _state.find_originals_progress[task_id]['total'] = len(md5_map)
         results = {}
         for i, md5 in enumerate(md5_map):
             if i > 0:
                 time.sleep(1)
-            with web_app._find_originals_lock:
-                if web_app._find_originals_progress[task_id]['status'] == 'cancelled':
+            with _state.find_originals_lock:
+                if _state.find_originals_progress[task_id]['status'] == 'cancelled':
                     return
             sample_names = ', '.join(s['name'] for s in md5_map[md5])
             originals = []
-            r34 = fetch_rule34(md5, uid=r34_cred.get('uid', ''), key=r34_cred.get('key', ''))
+            r34 = asyncio.run(fetch_tags('rule34', md5, _state.settings))
             if r34.get('tags'):
                 log_debug('find-originals[%s] r34 FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(r34['tags']))
                 originals.append({'source': 'rule34', 'file_url': r34.get('file_url', ''), 'tags': r34['tags']})
             else:
                 log_debug('find-originals[%s] r34 NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
-            dan = fetch_danbooru(md5, login=dan_cred.get('login', ''), api_key=dan_cred.get('key', ''))
+            dan = asyncio.run(fetch_tags('danbooru', md5, _state.settings))
             if dan.get('tags'):
                 log_debug('find-originals[%s] dan FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(dan['tags']))
                 flat_tags = dan['tags']
@@ -361,28 +305,28 @@ def _find_sample_originals_task(task_id):
                 log_debug('find-originals[%s] dan NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
             if originals:
                 results[md5] = {'sample_files': md5_map[md5], 'originals': originals}
-            with web_app._find_originals_lock:
-                p = web_app._find_originals_progress[task_id]
+            with _state.find_originals_lock:
+                p = _state.find_originals_progress[task_id]
                 p['done'] += 1
                 if originals:
                     p['found'] += 1
                 p['results'] = results
-        with web_app._find_originals_lock:
-            web_app._find_originals_progress[task_id]['status'] = 'done'
-            web_app._find_originals_progress[task_id]['results'] = results
+        with _state.find_originals_lock:
+            _state.find_originals_progress[task_id]['status'] = 'done'
+            _state.find_originals_progress[task_id]['results'] = results
     except Exception as e:
         log_error('find-originals task error: %s', e)
-        with web_app._find_originals_lock:
-            web_app._find_originals_progress[task_id]['status'] = 'error'
-            web_app._find_originals_progress[task_id]['error'] = str(e)
+        with _state.find_originals_lock:
+            _state.find_originals_progress[task_id]['status'] = 'error'
+            _state.find_originals_progress[task_id]['error'] = str(e)
 
 
 @misc_router.post('/api/find-originals')
 async def api_find_originals(request: Request, user: dict = Depends(require_admin)):
     try:
-        with web_app._find_originals_lock:
-            web_app._find_originals_task_counter += 1
-            task_id = str(web_app._find_originals_task_counter)
+        with _state.find_originals_lock:
+            _state.find_originals_task_counter += 1
+            task_id = str(_state.find_originals_task_counter)
         log_info('find-originals: starting background task %s', task_id)
         t = threading.Thread(target=_find_sample_originals_task, args=(task_id,), daemon=True)
         t.start()
@@ -394,8 +338,8 @@ async def api_find_originals(request: Request, user: dict = Depends(require_admi
 
 @misc_router.get('/api/find-originals-progress/{task_id}')
 async def api_find_originals_progress(task_id: str, request: Request, user: dict = Depends(require_admin)):
-    with web_app._find_originals_lock:
-        p = web_app._find_originals_progress.get(task_id)
+    with _state.find_originals_lock:
+        p = _state.find_originals_progress.get(task_id)
         if p is None:
             return JSONResponse(status_code=404, content={'error': 'task not found'})
         return {k: p[k] for k in p}
@@ -403,8 +347,8 @@ async def api_find_originals_progress(task_id: str, request: Request, user: dict
 
 @misc_router.post('/api/find-originals-cancel/{task_id}')
 async def api_find_originals_cancel(task_id: str, request: Request, user: dict = Depends(require_admin)):
-    with web_app._find_originals_lock:
-        p = web_app._find_originals_progress.get(task_id)
+    with _state.find_originals_lock:
+        p = _state.find_originals_progress.get(task_id)
         if p is None:
             return JSONResponse(status_code=404, content={'error': 'task not found'})
         p['status'] = 'cancelled'
@@ -427,10 +371,10 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
     if not md5 or not file_url:
         return JSONResponse(status_code=400, content={'error': 'md5 and file_url required'})
     try:
-        media_dir = web_app.settings.get('media_dir', '')
+        media_dir = _state.settings.get('media_dir', '')
         if not media_dir:
             return JSONResponse(status_code=400, content={'error': 'media_dir not set'})
-        r = httpx.get(file_url, headers={'User-Agent': UA}, timeout=60)
+        r = httpx.get(file_url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
         if r.status_code != 200:
             return JSONResponse(status_code=400, content={'error': f'HTTP {r.status_code}'})
         ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'
@@ -442,7 +386,7 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
         if not source_dir or source_dir == 'unknown':
             source_dir = 'unknown'
 
-        dl_dir = web_app.settings.get('downloads_dir', 'Downloads')
+        dl_dir = _state.settings.get('downloads_dir', 'Downloads')
         rel_dir = os.path.join(dl_dir, source_dir)
         rel_path = os.path.join(rel_dir, filename)
         dest_dir = os.path.join(media_dir, rel_dir)

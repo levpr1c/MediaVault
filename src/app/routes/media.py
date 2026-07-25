@@ -3,6 +3,7 @@
 Экспорт: media_router
 """
 
+import asyncio
 import contextlib
 import hashlib
 import mimetypes
@@ -12,13 +13,12 @@ import threading
 import time
 
 import httpx
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
 
 from ..auth import require_admin, require_auth
-from ..config import _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY
+from ..config import _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
 from ..database import (
     _ensure_categories,
     _ensure_db_schema,
@@ -30,6 +30,7 @@ from ..helpers import (
     is_restricted_path,
     log_debug,
     log_debug_green,
+    log_debug_red,
     log_debug_yellow,
     log_error,
     log_info_green,
@@ -47,16 +48,10 @@ _lock = threading.Lock()
 _api_cache: dict = {}
 _md5_cache: dict = {}
 
-
-# ── Lazy-импорты из web_app ──
-
-def _web():
-    import web_app as _wa
-    return _wa
-
-
-def _get_settings() -> dict:
-    return _web().settings
+# ── HTTP proxy constants ──
+PROXY_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
+}
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -426,6 +421,27 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
+async def _proxy_with_retry(url: str, max_retries: int = 9) -> httpx.Response:
+    timeouts = [0.3, 0.5, 1, 2, 4, 8, 16, 32, 64]  # seconds
+    for attempt in range(max_retries):
+        timeout = timeouts[attempt]
+        try:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=PROXY_HEADERS) as client:
+                resp = await client.get(url, headers={"Referer": url})
+            if resp.status_code == 200:
+                log_debug_green('api_media: proxy success for %s (attempt %d, %.1fs)', url, attempt + 1, timeout)
+                return resp
+            log_debug_yellow('api_media: upstream returned %d for %s', resp.status_code, url)
+            return resp
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadTimeout) as e:
+            if attempt < max_retries - 1:
+                log_debug_yellow('api_media: retry %d/%d for %s (timeout=%.1fs, error=%s)',
+                                 attempt + 1, max_retries, url, timeout, e)
+            else:
+                log_debug_red('api_media: all %d retries failed for %s: %s', max_retries, url, e)
+                raise
+
+
 @media_router.api_route('/api/media', methods=['GET', 'HEAD'])
 async def api_media(request: Request, user: dict = Depends(require_auth)):
     """Serve media file with Range support for video."""
@@ -444,16 +460,14 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
             if filepath.startswith('http'):
                 log_debug('api_media: proxying external URL=%s', filepath)
                 try:
-                    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-                        upstream = await client.get(filepath)
+                    upstream = await _proxy_with_retry(filepath)
                     if upstream.status_code != 200:
-                        log_debug_yellow('api_media: upstream returned %d for %s', upstream.status_code, filepath)
                         raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
                     ct = upstream.headers.get('content-type', 'application/octet-stream')
                     if not ct.startswith('image/') and not ct.startswith('video/'):
                         log_debug_yellow('api_media: upstream content-type %s is not an image or video', ct)
                         raise HTTPException(404)
-                    _PROXY_MAX_BYTES = 2 * 1024 * 1024
+                    _PROXY_MAX_BYTES = 10 * 1024 * 1024
                     body = upstream.content[:_PROXY_MAX_BYTES]
                     if is_head:
                         return Response(
@@ -471,7 +485,7 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                     )
                 except httpx.HTTPError as e:
                     log_debug_yellow('api_media: proxy error for %s: %s', filepath, e)
-                    raise HTTPException(502, detail=f'Proxy error: {e}')
+                    raise HTTPException(502, detail=f'Proxy error: {e}') from e
             log_debug_yellow('api_media: not found path=%s', filepath)
             raise HTTPException(404)
         log_debug_green('api_media: relocated path=%s → %s', filepath, safe)
@@ -719,15 +733,15 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
         r34_result = api_cache.get(f'{md5}_r34')
         if r34_result is None:
             from backends import fetch_tags
-            r34_result = fetch_tags('rule34', md5, settings)
+            r34_result = await fetch_tags('rule34', md5, settings)
             api_cache[f'{md5}_r34'] = r34_result
-            time.sleep(API_DELAY)
+            await asyncio.sleep(API_DELAY)
         dan_result = api_cache.get(f'{md5}_dan')
         if dan_result is None:
             from backends import fetch_tags
-            dan_result = fetch_tags('danbooru', md5, settings)
+            dan_result = await fetch_tags('danbooru', md5, settings)
             api_cache[f'{md5}_dan'] = dan_result
-            time.sleep(API_DELAY)
+            await asyncio.sleep(API_DELAY)
         # If MD5 came from filename and only one site found tags → try content MD5 for the other
         r34_tags0 = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags0 = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -741,16 +755,16 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
                     r34_result = api_cache.get(f'{content_md5}_r34')
                     if r34_result is None:
                         from backends import fetch_tags
-                        r34_result = fetch_tags('rule34', content_md5, settings)
+                        r34_result = await fetch_tags('rule34', content_md5, settings)
                         api_cache[f'{content_md5}_r34'] = r34_result
-                        time.sleep(API_DELAY)
+                        await asyncio.sleep(API_DELAY)
                 else:
                     dan_result = api_cache.get(f'{content_md5}_dan')
                     if dan_result is None:
                         from backends import fetch_tags
-                        dan_result = fetch_tags('danbooru', content_md5, settings)
+                        dan_result = await fetch_tags('danbooru', content_md5, settings)
                         api_cache[f'{content_md5}_dan'] = dan_result
-                        time.sleep(API_DELAY)
+                        await asyncio.sleep(API_DELAY)
     # Save Danbooru categories to DB on fetch
     if isinstance(dan_result, dict) and dan_result.get('tags'):
         with contextlib.suppress(Exception):

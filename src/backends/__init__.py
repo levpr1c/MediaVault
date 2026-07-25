@@ -12,23 +12,21 @@ _DEFAULT_BACKEND = {
     'danbooru': 'api_raw',
     'nhentai': 'api_raw',
     'ehentai': 'api_raw',
-    'kemono': 'api_raw',
-    'coomer': 'api_raw',
 }
 
 def get_backend(name):
     return BACKENDS.get(name)
 
-def fetch_tags(site, md5, settings):
+async def fetch_tags(site, md5, settings):
     """Dispatch to the configured backend for the given site."""
     fb = settings.get('fetch_backend', {})
     backend_name = fb.get(site) or _DEFAULT_BACKEND.get(site, 'api_raw')
     backend = get_backend(backend_name)
     if not backend:
         return {'tags': [], 'file_url': '', 'preview_url': ''}
-    return backend.fetch(site, md5, settings)
+    return await backend.fetch(site, md5, settings)
 
-def search_tags(site, query, page=1, settings=None):
+async def search_tags(site, query, page=1, settings=None):
     """Search for posts by tag across configured backends."""
     fb = (settings or {}).get('fetch_backend', {})
     backend_name = fb.get(site) or _DEFAULT_BACKEND.get(site, 'api_raw')
@@ -36,7 +34,7 @@ def search_tags(site, query, page=1, settings=None):
     if not backend:
         return {'results': [], 'total': 0}
     if hasattr(backend, 'search'):
-        result = backend.search(site, query, page, settings)
+        result = await backend.search(site, query, page, settings)
         result['backend'] = backend_name
         return result
     return {'results': [], 'total': 0}

@@ -35,8 +35,8 @@ if __name__ == '__main__':
     if args.debug:
         workers = 1  # debug = 1 воркер для простоты
 
-    from granian.server import Server
     from granian.constants import Interfaces
+    from granian.server import Server
 
     server = Server(
         'app:create_app',

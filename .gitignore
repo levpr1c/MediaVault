@@ -36,6 +36,20 @@ tmp/
 *.log
 
 # OpenCode session state
-.omo/
+omo/
 
 .playwright-mcp/
+
+# Vue build output
+static/dist/
+
+# Test artifacts
+test.py
+uv.lock
+
+# AGENTS.md copies (root only)
+src/AGENTS.md
+templates/AGENTS.md
+
+# Docs (maintained separately)
+docs/

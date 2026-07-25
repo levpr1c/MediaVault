@@ -50,7 +50,6 @@ package = false
 target-version = "py311"
 line-length = 120
 exclude = [
-    "src/",          # legacy monolith — ruff only enforced on new code (tests/)
     "test.py",       # legacy CLI tester — not migrated to pytest
 ]
 
@@ -71,14 +70,20 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src"]
+known-first-party = ["app", "backends", "plugins"]
+
+[tool.ruff.format]
+quote-style = "single"
+indent-style = "space"
 
 # ─── Pytest ──────────────────────────────────────────────────────────────────
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+asyncio_mode = "auto"
 addopts = "-v --tb=short"
 
 # ─── BasedPyright ────────────────────────────────────────────────────────────
@@ -99,3 +104,10 @@ reportMissingTypeStubs = false
 [tool.alembic]
 script_location = "alembic"
 sqlalchemy.url = "sqlite+aiosqlite:///~/.local/share/MediaVault/MediaVaultDataBase.db"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff>=0.16.0",
+]

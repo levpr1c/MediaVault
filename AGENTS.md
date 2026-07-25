@@ -1,182 +1,217 @@
 # MediaVault — База знаний
 
-**Ветка:** v1.4.5 | **Стек:** Flask SPA + Vanilla JS + SQLite
+**Ветка:** v1.4.6-vue-ts | **Стек:** FastAPI + SQLAlchemy 2.x async + Vue 3 + TypeScript
 
 ## ОБЗОР
 
-Локальный веб-инструмент для сбора, тегирования и просмотра медиа с
-поддержкой Rule34/Danbooru тегов, читалкой комиксов, галереей и лайтбоксом.
-Три саб-приложения: MV (/mediavault/, read-only), CM (/content-mgmt/, admin),
-Admin (/admin).
+Локальный веб-инструмент для сбора, тегирования и просмотра медиа. Три саб-приложения:
+MV (/mediavault/, read-only), CM (/content-mgmt/, admin), Admin (/admin).
+
+Бэкенд мигрирует с Flask (`legacy/web_app.py` ~7900 строк) на FastAPI (`src/app/`).
+Фронтенд: Vue 3 (lightbox + content-search) + legacy vanilla JS (остальной UI).
 
 ## СТРУКТУРА
 
 ```
 MediaVault/
-├── src/                          # Бэкенд: Flask (web_app.py ~7.9к строк)
-│   ├── web_app.py                # 122+ роутов, SQLite, 7912 строк
-│   ├── credential_store.py       # Хранилище ключей API (keyring / файл)
-│   ├── plugins/                  # Система плагинов (interface + manager)
-│   └── backends/                 # Бэкенды: api_raw.py + gallerydl.py
+├── src/
+│   ├── run.py                   # Точка входа: Granian ASGI → create_app()
+│   ├── app/                     # FastAPI app factory + модули (НОВОЕ)
+│   │   ├── __init__.py          # create_app() — app factory
+│   │   ├── config.py            # Пути, расширения, load/save settings
+│   │   ├── database.py          # SQLite sync + async engine, schema
+│   │   ├── models.py            # SQLAlchemy ORM (12 моделей)
+│   │   ├── auth.py              # require_auth/require_admin Depends
+│   │   ├── helpers.py           # Логирование (ANSI), path_safety
+│   │   ├── i18n.py              # LOCALE dict (EN/RU), _t(), inject_i18n()
+│   │   ├── plugins.py           # init_plugins() — bridge к PluginManager
+│   │   ├── state.py             # Централизованный mutable state (settings, scan_progress, caches)
+│   │   ├── routes/              # 12 FastAPI APIRouter модулей
+│   │   ├── services/            # Бизнес-логика (booru_client, thumbnail, etc.)
+│   │   └── tasks/               # Фоновые задачи (scan, content_search)
+│   ├── backends/                # API клиенты (Rule34, Danbooru, JoyReactor)
+│   ├── plugins/                 # Plugin system (BasePlugin + PluginManager)
+│   ├── credential_store.py      # Хранилище ключей API (keyring / plain text)
+│   ├── alembic/                 # Миграции БД
+│   ├── alembic.ini              # Alembic config
+│   └── legacy/
+│       └── web_app.py               # ЛЕГАСИ: Flask монолит (~7900 строк)
 ├── static/
-│   ├── shared/                   # Общие JS модули (17 файлов)
-│   │   ├── utils.js              # Shared.* хелперы, _i18nData
-│   │   ├── lightbox.js           # Lightbox класс (просмотрщик)
-│   │   ├── grid-renderer.js      # HTML генераторы сеток
-│   │   ├── icons.js              # SiteIcons.getIcon — inline SVG
-│   │   ├── gallery/gallery.js    # Галерея MV
-│   │   └── comics/comics.js      # CRUD + рендер комиксов
-│   ├── content/                   # CM SPA (8 файлов)
-│   │   ├── main.js               # SPA роутер + init
-│   │   ├── content-search.js     # Поиск по R34/Dan/NH/EH
-│   │   └── comics-tags.js        # Drag-n-drop теги комиксов
-│   ├── admin/admin.js            # Админка: 7 секций
-│   ├── mediavault/               # MV галерея (mediavault.js, api.js, db.js)
-│   ├── css/                      # 8 CSS файлов
-│   └── fonts/                    # Шрифты (IBM Plex Sans, Unbounded)
-├── templates/                    # 17+ Jinja2 шаблонов
-│   ├── base.html                 # Базовый шаблон
-│   └── shared/                   # Переиспользуемые partials
-├── docs/                         # Документация
-├── test.py                       # CLI тестер (975 строк)
-├── packaging/aur/                # AUR PKGBUILD
-└── requirements.txt              # Python зависимости
+│   ├── vue/                     # Vue 3 SPA (lightbox + content-search)
+│   ├── legacy/                  # Vanilla JS (остальной UI)
+│   ├── css/                     # CSS файлы (7 файлов)
+│   ├── fonts/                   # IBM Plex Sans, Unbounded (woff2)
+│   ├── lib/                     # Three.js, Chart.js
+│   └── dist/                    # Vite build output (lightbox.js)
+├── templates/                   # Jinja2 шаблоны (12 файлов)
+├── tests/                       # Pytest (conftest + 2 тест-файла)
+├── packaging/aur/               # AUR PKGBUILD
+├── pyproject.toml               # uv, ruff, pytest, basedpyright, alembic
+├── mediavault.spec              # PyInstaller spec
+└── requirements.txt             # pip fallback
 ```
 
 ## ГДЕ ИСКАТЬ
 
-| Задача | Файл(ы) | Ключевые символы |
-|--------|---------|-------------------|
-| Роуты, API, БД | `src/web_app.py` | 122+ роутов, SQLite WAL |
-| Хранилище ключей | `src/credential_store.py` | `CredentialStore`, keyring/plain |
-| Галерея MV | `static/mediavault/mediavault.js` | `MediaVault.init()` |
-| Лайтбокс | `static/shared/lightbox.js` | `Lightbox` класс |
-| CM: поиск контента | `static/content/content-search.js` | `doSearch()`, `showLightbox()` |
-| CM: теги комиксов | `static/content/comics-tags.js` | `comicsTagsRender()` |
-| CM: CRUD комиксов | `static/content/comics.js` | `comicsRender()`, `addComic()` |
-| CM: роутинг SPA | `static/content/main.js` | `init()`, `loadSection()` |
-| Админка | `static/admin/admin.js` | `AdminDashboard.init()`, 7 секций |
-| Общие утилиты | `static/shared/utils.js` | `Shared.*`, `_i18nData` |
-| Иконки | `static/shared/icons.js` | `SiteIcons.getIcon` |
-| Базовый шаблон | `templates/base.html` | `{% block content %}`, `{% block scripts %}` |
-| Тесты | `test.py` | CLI тестер (12 групп проверок) |
+| Задача | Файл(ы) |
+|--------|---------|
+| App factory, роуты | `src/app/__init__.py` (create_app), `src/app/routes/*.py` (12 модулей) |
+| ORM модели | `src/app/models.py` — File, Comic, User, TagCategory, TagAlias + 7 more |
+| Состояние, кеши | `src/app/state.py` — settings, scan_progress, thumb_regen, api_cache, md5_cache, credential_store |
+| БД: sync + async, поиск | `src/app/database.py` — get_db(), find_file_in_db(), _relocate_or_clean(), async_engine |
+| Auth Depends | `src/app/auth.py` — require_auth(), require_admin(), _admin_required() |
+| Конфиг, пути, хэши | `src/app/config.py` — _DB_PATH, _safe_media_path(), compute_md5(), HTTP_TIMEOUT_* constants |
+| i18n | `src/app/i18n.py` — LOCALE dict (~670 ключей EN/RU) |
+| Логирование | `src/app/helpers.py` — log_debug/info/error + ANSI цвета |
+| Плагины | `src/plugins/interface.py` (BasePlugin), `src/plugins/__init__.py` (PluginManager) |
+| API ключи | `src/credential_store.py` — CredentialStore (keyring/plain) |
+| External APIs | `src/backends/api_raw.py` — booru clients; `src/backends/joyreactor/` |
+| Thumbnail generation | `src/app/services/thumbnail.py` — _get_thumbnail(), _regen_all_thumbnails(), _compute_dhash() |
+| Vue lightbox | `static/vue/src/components/Lightbox.vue` (1673 строки) |
+| Vue content-search | `static/vue/src/components/ContentSearch.vue` (1631 строка) |
+| Vue entry | `static/vue/src/main.ts` — Lightbox singleton + conditional mount |
+| Legacy JS | `static/legacy/` — shared/, content/, mediavault/, tagfetch/ |
+| Legacy lightbox | `static/legacy/shared/gallery/lightbox.ts` → заменён Vue-компонентом |
+| Тесты | `tests/conftest.py`, `tests/test_smoke.py`, `tests/test_lightbox_api.py` |
 
-## КАРТА API (бэкенд)
+## КАРТА API
 
-### Страницы (GET)
-| Маршрут | Функция | Описание |
-|---------|---------|----------|
-| `/` | `index()` | Главная |
-| `/mediavault/gallery` | `mediavault_gallery_route()` | Галерея MV |
-| `/mediavault/comics` | `mediavault_comics_route()` | Комиксы MV |
-| `/mediavault/view` | `mediavault_view_route()` | Просмотр MV |
-| `/content-mgmt/search` | `content_search_page()` | CM поиск |
-| `/content-mgmt/comics-tags` | `comics_tags_page()` | CM теги комиксов |
-| `/content-mgmt/comics-edit` | `content_mgmt_comics_edit()` | CM редактор комиксов |
-| `/content-mgmt/tags-auto` | `content_mgmt_tags_auto()` | CM авто-теги |
-| `/content-mgmt/tags-manual` | `content_mgmt_tags_manual()` | CM ручные теги |
-| `/content-mgmt/tags-manage` | `content_mgmt_tags_manage()` | CM управление тегами |
-| `/admin` | `admin_panel()` | Панель администратора |
-| `/settings` | `settings_page()` | Настройки |
-| `/popular-tags` | `popular_tags_route()` | Популярные теги |
-| `/login` | `login_page()` | Логин |
+### Страницы (GET) — `src/app/routes/pages.py`
+| Маршрут | Шаблон | Описание |
+|---------|--------|----------|
+| `/` | `home.html` | Главная |
+| `/login` | `login.html` | Логин |
+| `/mediavault/gallery` | `shared/gallery.html` | Галерея MV |
+| `/mediavault/comics` | `shared/comics-list.html` | Комиксы MV |
+| `/mediavault/view` | `shared/view.html` | Просмотр MV |
+| `/content-mgmt/search` | `content-search.html` | CM поиск (Vue ContentSearch) |
+| `/content-mgmt/tags-auto` | `tagfetch/auto.html` | Авто-теги |
+| `/content-mgmt/tags-manual` | `tagfetch/manual.html` | Ручные теги |
+| `/content-mgmt/tags-manage` | `content-mgmt/tags.html` | Управление тегами |
+| `/content-mgmt/comics-tags` | — | Drag-n-drop теги комиксов |
+| `/content-mgmt/comics-edit` | — | Редактор комиксов |
+| `/admin` | `admin/admin.html` | Админ-панель |
 
-### API (JSON)
-| Маршрут | Описание |
-|---------|----------|
-| `GET /api/gallery` | Данные галереи |
-| `GET /api/media` | Медиа-файлы |
-| `GET /api/thumbnail` | Миниатюры |
-| `GET /api/fileinfo` | Информация о файле |
-| `GET /api/browse` | Навигация по папкам |
-| `GET/POST /api/categories` | Категории тегов |
-| `GET/POST /api/settings` | Настройки |
-| `POST /api/login` / `logout` | Аутентификация |
-| `POST /api/scan_folder` | Сканирование папки |
-| `GET /api/scan_status` | Статус сканирования |
-| `POST /api/tags` / `tags/bulk` | Тегирование |
-| `GET /api/tags/autocomplete` | Автодополнение тегов |
-| `POST /api/comics/*` | CRUD комиксов |
-| `GET /api/content-mgmt/search` | Поиск контента (R34/Dan/NH/EH + плагины) |
-| `POST /api/content-mgmt/search/download` | Скачивание |
-| `POST /api/content-mgmt/search/download-manga` | Скачивание манги NHentai |
-| `POST /api/rehash` | Перехеширование |
-| `POST /api/find-duplicates` / `remove-duplicates` | Дубликаты |
-| `GET /api/export_db` / `POST /api/import_db` | Экспорт/импорт БД |
-| `GET /api/admin/users` + CRUD | Управление пользователями |
-| `GET /api/admin/plugin-credentials` | Credential schema плагинов |
+### API (JSON) — разбит по 12 router-модулям
+| Router | Маршруты | Описание |
+|--------|----------|----------|
+| `auth` | `/api/login`, `/api/logout`, `/api/auth_status`, `/api/set_password` | Аутентификация |
+| `admin` | `/api/admin/users`, `/api/admin/dashboard`, `/api/admin/plugins`, `/api/scan_*` | Админ |
+| `media` | `/api/gallery`, `/api/browse`, `/api/thumbnail`, `/api/fileinfo`, `/api/similar` | Медиа |
+| `tags` | `/api/tags`, `/api/tags/bulk`, `/api/tags/autocomplete`, `/api/tags/resolve` | Теги |
+| `tagfetch` | `/api/auto_status`, `/api/categories`, `/api/auto_scan`, `/api/comics/auto-tagfetch*` | Tagfetch |
+| `content_search` | `/api/content-mgmt/search`, `/api/content-mgmt/search/download*` | Контент-поиск |
+| `comics` | `/api/comics/list`, `/api/comics/add`, `/api/comics/delete`, `/api/comics/update` | Комиксы |
+| `db_mgmt` | `/api/export_db`, `/api/import_db`, `/api/clear_*`, `/api/regenerate_thumbnails*` | Управление БД |
+| `dedup` | `/api/deduplicate`, `/api/rehash`, `/api/find-duplicates`, `/api/remove-duplicates` | Дубликаты |
+| `misc` | `/api/settings`, `/api/nhentai/search`, `/api/theme` | Разное |
+| `realtime` | `/api/scan-progress` (SSE) | Прогресс сканирования |
+| `pages` | Страницы (GET) | HTML рендер |
 
 ## КОНВЕНЦИИ
 
-### Бэкенд
-- **Порядок декораторов:** `@app.route` → `@admin_required` → `@api_error_handler`
-- **Ошибки API:** 403 JSON (`@admin_required`), 401 JSON (`@auth_required`), 500 JSON (`@api_error_handler`)
-- **Логирование:** `log_debug()`/`log_info()`/`log_error()` с ANSI цветами
-- **БД:** SQLite WAL + `busy_timeout=5000`. **Нет `DROP TABLE`** — `DELETE FROM` или `VACUUM`
+### Бэкенд (FastAPI)
+- **App factory:** `create_app()` в `src/app/__init__.py` — единственный способ создания приложения
+- **Router регистрация:** Создай APIRouter в `src/app/routes/`, зарегистрируй в `create_app()`
+- **Auth:** `Depends(require_auth)` / `Depends(require_admin)` — async Depends
+- **Sync auth (legacy):** `_admin_required(request)` / `_auth_required(request)` — возвращает None или JSONResponse
+- **БД sync:** `get_db()` → `sqlite3.Connection` (WAL + busy_timeout=30000)
+- **БД async:** `async_engine` + `get_async_session()` → AsyncSession (aiosqlite)
+- **Логирование:** `log_debug/info/error()` + ANSI цвета через `helpers.py`
 - **Пароли:** Werkzeug `generate_password_hash`/`check_password_hash`
 
+### Бэкенд (Legacy Flask — `legacy/web_app.py`)
+- **НЕ ДОБАВЛЯТЬ новые роуты в legacy/web_app.py** — только в `src/app/routes/`
+- Flask роуты дублируются: часть API работает через Flask, часть через FastAPI
+- `_web()` / `_wa()` — lazy imports для доступа к состоянию legacy/web_app.py
+
 ### Фронтенд
-- **ES модули:** `{% block content %}` рендерится до `{% block scripts %}`
-- **Mobile:** Нет `window.innerWidth` в JS. `.desktop-only` скрыт через CSS media query
-- **Иконки:** Только inline SVG (никаких emoji). `SiteIcons.getIcon`
-- **i18n:** `_i18nData` глобальная переменная, ключи в `src/web_app.py` (LOCALE dict)
+- **Vue 3 (новое):** `static/vue/src/` — lightbox + content-search компоненты
+- **Legacy JS:** `static/legacy/` — vanilla JS для gallery, comics, tagfetch, admin
+- **CSS:** 7 файлов в `static/css/`, порядок: base → content/admin/tagfetch → mediavault
+- **i18n:** `_i18nData` (legacy) / `LOCALE` dict (backend), ключи в `src/app/i18n.py`
+- **Иконки:** `SiteIcons.getIcon()` в `static/legacy/shared/icons.js` — inline SVG
+- **Mobile:** Нет `window.innerWidth` в JS. `.desktop-only` через CSS media query
 
 ### CSS
-- `.action-btn` — стандартизирован: `border-radius:8px; inline-flex; SVG+text`
+- `.action-btn` — `border-radius:8px; inline-flex; SVG+text`
 - `focus-visible` через `box-shadow`, не `outline`
-- Порядок CSS: `shared.css` → (content, admin, tagfetch, settings) → `mediavault.css` (последний)
 - `!important` — только в `mediavault.css`
 
 ## АНТИПАТТЕРНЫ
 
-- **Lightbox без try-catch** — всегда оборачивай `new Lightbox()` и `.close()` (глючит если закрыть до открытия)
-- **Пустые catch блоки** — `catch(e) {}` запрещены
-- **gallery-dl как Python API** — только CLI субпроцесс (для Kemono/Coomer; основные бэкены используют Python API)
-- **CSS `!important`** — только в `mediavault.css` (есть 21 нарушение вне mediavault.css)
+- **Lightbox без try-catch** — всегда оборачивай `window.Lb.open()` и `.close()`
+- **Пустые `catch(e) {}`** — запрещены
+- **CSS `!important`** — только в `mediavault.css` (есть нарушения вне файла)
 - **`MobileSearch.register()`** — бросает "is not a function", обёрнуто в try-catch
+- **gallery-dl** — только CLI субпроцесс (Kemono/Coomer), не Python API
+- **`DROP TABLE`** — запрещено, используй `DELETE FROM` + `VACUUM`
 
 ## КОМАНДЫ
 
 ```bash
-venv/bin/python src/web_app.py                   # Запуск на :5050
-venv/bin/python src/web_app.py --debug            # С авто-перезагрузкой
-venv/bin/python test.py                           # Все проверки
-venv/bin/python test.py --check py/js/css         # Выборочные
-venv/bin/python test.py --fix                     # Починить LOCALE ключи
-venv/bin/pyinstaller mediavault.spec --clean --noconfirm  # Бинарник
+# Запуск (рекомендуемый)
+uv run python src/run.py                          # FastAPI + Granian, :5050
+uv run python src/run.py --debug                  # Debug mode (1 воркер)
+
+# Запуск (legacy Flask)
+venv/bin/python src/legacy/web_app.py                    # Flask, :5050
+venv/bin/python src/legacy/web_app.py --debug
+
+# Тесты
+uv run pytest tests/ -v                           # Pytest
+cd static/vue && npx vitest run                   # Vue unit tests
+cd static/vue && npx playwright test              # Vue e2e tests
+
+# Линтинг
+uv run ruff check tests/                          # Ruff (только tests/)
+uv run ruff format tests/
+
+# Сборка Vue
+cd static/vue && npm run build                    # → static/dist/lightbox.js
+
+# Сборка бинарника
+uv run pyinstaller mediavault.spec --clean --noconfirm
+
+# Миграции БД
+cd src && uv run alembic upgrade head
 ```
 
 ## ЗАВИСИМОСТИ
 
-### Python
-Flask, requests, Pillow, keyring, SecretStorage, beautifulsoup4, lxml
+### Python (uv)
+**Core:** FastAPI, SQLAlchemy 2.x (async), aiosqlite, Alembic, httpx, Pydantic, Granian
+**Legacy:** Flask, Werkzeug, requests, Pillow, keyring, beautifulsoup4, lxml
+
+### Frontend (npm)
+**Vue 3:** vue, vue-router, PrimeVue, Tailwind CSS v4, masonry-layout
+**Dev:** Vite, Vitest, Playwright, vue-tsc, TypeScript 5.7
 
 ### Системные
 FFmpeg (миниатюры видео), python3-keyring (опционально)
 
-## ЗАМЕТКИ
+## ДАННЫЕ
 
-- `MobileSearch.register()` кидает "is not a function" — обёрнуто в try-catch
-- Дубликаты LOCALE значений: `navAdmin`/`userRoleAdmin` → "Admin" и др.
-- Нет pytest, ruff, flake8, CI/CD, Docker. Весь тест — `test.py`
-- Админка: 7 секций (Users, Database, API Keys, Scan, Mount, Plugins)
-- Content Search: unified API с `tags_by_category` для цветных категорий тегов
-- NHentai manga download: скачивает все страницы в `Downloads/nhentai/{gid}/`
-- Три саб-приложения: MV (read-only), CM (admin), Admin
-- **v1.4.5:** Плагины — plugin_type (search/gallery/both), gallery_type (manga/single), plugin credentials на странице API Keys
-- **v2 миграция:** `docs/TECH-STACK-REVIEW.md` планирует Hono + Svelte 5 + Bun
+| Данные | Путь |
+|--------|------|
+| SQLite БД | `~/.local/share/MediaVault/MediaVaultDataBase.db` |
+| Настройки | `~/.config/MediaVault/settings.json` |
+| Плагины | `{DB_DIR}/plugins/` |
+| Debug log | `~/.local/share/MediaVault/mediavault.log` |
 
 ## ПРАВИЛА
 
-- **Коммиты на русском:** коммиты пишем на русском языке
-- **Универсальность плагинов:** при работе с плагинами код должен быть универсальным и не упоминать названия конкретных плагинов в коде MediaVault
+- **Коммиты на русском** — коммиты пишем на русском языке
+- **Универсальность плагинов** — код не должен упоминать конкретные плагины
+- **Новые роуты → `src/app/routes/`** — не в `legacy/web_app.py`
+- **Ruff enforcing** — только в `tests/`, `src/` исключён (legacy)
 
 ## ТЕХДОЛГ
 
-1. **Монолит `web_app.py` ~7900 строк** — все роуты, БД, бизнес-логика в одном файле
-2. **Нет тестов** — нет pytest, unittest, jest. Весь тест — кастомный `test.py`
-3. **Vanilla JS без сборки** — ES модули грузятся напрямую, нет TypeScript
-4. **Дублирование `comics.js`** — в `shared/comics/` и `content/comics.js`
-5. **Нет WebSocket** — прогресс через SSE
-6. **`!important` violations** — 21 использование вне `mediavault.css`
-7. **Пустые `catch(e) {}` блоки** — 20+ по всему JS-фронтенду
+1. **Монолит `legacy/web_app.py` ~7900 строк** — dual-mode Flask/FastAPI, миграция идёт
+2. **conftest.py на Flask** — тесты используют Flask test client, не FastAPI TestClient
+3. **Legacy JS без сборки** — vanilla JS + TS без bundler (кроме Vue)
+4. **Дублирование lightbox** — legacy `lightbox.ts` + Vue `Lightbox.vue` сосуществуют
+5. **`!important` violations** — использования вне `mediavault.css`
+6. **Пустые `catch(e) {}` блоки** — 20+ по всему legacy JS
+7. **Vue lightbox: 1673 строки** — монолитный компонент, нужен split

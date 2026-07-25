@@ -35,7 +35,7 @@ git clone https://github.com/levpr1c/MediaVault
 cd MediaVault
 python3 -m venv venv
 venv/bin/pip install -r requirements.txt
-venv/bin/python src/web_app.py
+venv/bin/python src/legacy/web_app.py
 # → http://localhost:5050
 ```
 

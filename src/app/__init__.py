@@ -159,6 +159,9 @@ def create_app(settings: dict | None = None) -> FastAPI:
         save_settings(s)
         app.state.settings = s
 
+    from . import state as _app_state
+    _app_state.settings = app.state.settings
+
     # ── Session middleware ──
     app.add_middleware(
         SessionMiddleware,

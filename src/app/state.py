@@ -31,6 +31,7 @@ thumb_regen_progress: dict[str, Any] = {
     'total': 0,
     'skipped': 0,
     'mode': '',
+    '_started_at': None,
 }
 thumb_regen_cancel: bool = False
 

@@ -237,6 +237,7 @@ def _regen_all_thumbnails() -> None:
         failed = 0
         app.state.thumb_regen_progress = {
             'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'all',
+            '_started_at': time.time(),
         }
         app.state.thumb_regen_cancel = False
         log_debug('_regen_all_thumbnails: regenerating %d thumbnails', total)
@@ -271,6 +272,7 @@ def _regen_all_thumbnails() -> None:
         log_error('_regen_all_thumbnails error: %s', e)
     finally:
         app.state.thumb_regen_progress['running'] = False
+        app.state.thumb_regen_progress['_started_at'] = None
         app.state.thumb_regen_cancel = False
 
 

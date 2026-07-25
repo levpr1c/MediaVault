@@ -92,7 +92,13 @@ async def api_regenerate_thumbnails(request: Request, user: dict = Depends(requi
     """Regenerate all thumbnails in background thread."""
     log_info('regenerate_thumbnails')
     if _state.thumb_regen_progress['running']:
-        return JSONResponse(status_code=409, content={'error': 'already running'})
+        started_at = _state.thumb_regen_progress.get('_started_at')
+        if started_at is not None and (time.time() - started_at) > 1800:
+            log_info('regenerate_thumbnails: stale lock auto-cleared (running for %.0fs)', time.time() - started_at)
+            _state.thumb_regen_progress['running'] = False
+            _state.thumb_regen_progress['_started_at'] = None
+        else:
+            return JSONResponse(status_code=409, content={'error': 'already running'})
     threading.Thread(target=_regen_all_thumbnails, daemon=True).start()
     return {'ok': True}
 

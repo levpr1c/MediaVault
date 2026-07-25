@@ -1063,13 +1063,22 @@ async def api_categories_post(request: Request):
             tag_name = data.get('tag_name') or data.get('tag')
             cat_name = data.get('cat_name') or data.get('category')
             log_debug('[Tagfetch] add_tag: tag=%s category=%s source=%s', tag_name, cat_name, data.get('source', 'manual'))
-            existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [tag_name]).fetchone()
-            source = existing[0] if existing else data.get('source', 'manual')
-            cur = db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
+            existing = db.execute("SELECT category, source FROM tag_category_members WHERE tag_name = ?", [tag_name]).fetchone()
+            if existing:
+                existing_category = existing[0]
+                source = existing[1]
+                if existing_category != cat_name:
+                    log_debug('[Tagfetch] add_tag: tag=%s conflict — exists in category=%s, requested=%s', tag_name, existing_category, cat_name)
+                    db.close()
+                    return {'ok': True, 'conflict': True, 'existing_category': existing_category}
+                else:
+                    log_debug('[Tagfetch] add_tag: tag=%s already exists in category=%s (source=%s, unchanged)', tag_name, existing_category, source)
+                    db.close()
+                    return {'ok': True, 'already_exists': True}
+            source = data.get('source', 'manual')
+            cur = db.execute("INSERT INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
             if cur.rowcount > 0:
                 log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
-            else:
-                log_debug('[Tagfetch] add_tag: tag=%s already exists (source=%s, unchanged)', tag_name, source)
         elif action == 'remove_tag':
             db.execute("DELETE FROM tag_category_members WHERE tag_name = ?", [data['tag']])
         elif action == 'rename':

@@ -171,11 +171,14 @@ var MediaVaultGallery = (function() {
       _renderFolderButtons(data.folder_counts || {}, _selectedFolders);
       if (!data.media_dir_set && _galleryData.length > 0) {
         var gallery = document.getElementById('gallery');
-        gallery.innerHTML = '<div class="gallery-empty"><h2>\uD83D\uDCC1 Media folder not set</h2>' +
-          '<p>' + _galleryData.length + ' files in database, but no media directory configured.</p>' +
-          '<p>Choose a folder to load images from:</p>' +
-          '</div>';
-        document.getElementById('galleryPagination').style.display = 'none';
+        if (gallery) {
+          gallery.innerHTML = '<div class="gallery-empty"><h2>\uD83D\uDCC1 Media folder not set</h2>' +
+            '<p>' + _galleryData.length + ' files in database, but no media directory configured.</p>' +
+            '<p>Choose a folder to load images from:</p>' +
+            '</div>';
+        }
+        var gp = document.getElementById('galleryPagination');
+        if (gp) gp.style.display = 'none';
         if (status) status.textContent = _galleryData.length + ' files \u2014 needs media folder';
         return;
       }
@@ -315,7 +318,8 @@ var MediaVaultGallery = (function() {
         '</p></div>';
       gallery.className = 'shared-grid';
       _pathIndex = null;
-      document.getElementById('galleryPagination').style.display = 'none';
+      var gpEmpty = document.getElementById('galleryPagination');
+      if (gpEmpty) gpEmpty.style.display = 'none';
       return;
     }
 
@@ -476,6 +480,7 @@ var MediaVaultGallery = (function() {
   // Подписка на события: клик по .file-card + hover-превью для видео
   function attachGalleryEvents() {
     var gallery = document.getElementById('gallery');
+    if (!gallery) return;
     // Click handler for all modes (SharedGrid no longer handles clicks)
     gallery.addEventListener('click', function(e) {
       var item = e.target.closest('.file-card');
@@ -556,6 +561,7 @@ var MediaVaultGallery = (function() {
   // Вычисление кол-ва колонок для JS column-splitting (на основе ширины контейнера)
   function calcColumnCount() {
     var g = document.getElementById('gallery');
+    if (!g) return 1;
     var w = g.offsetWidth;
     var size = parseInt(getComputedStyle(g).getPropertyValue('--thumb-col-width')) || 220;
     var gap = 8;
@@ -573,8 +579,10 @@ var MediaVaultGallery = (function() {
     var row2 = document.getElementById('toolbarRow2');
     if (row2) row2.style.display = show ? 'flex' : 'none';
     if (!show) return;
-    document.getElementById('pagePrev').disabled = _currentPage <= 1;
-    document.getElementById('pageNext').disabled = _currentPage >= total;
+    var pagePrevEl = document.getElementById('pagePrev');
+    if (pagePrevEl) pagePrevEl.disabled = _currentPage <= 1;
+    var pageNextEl = document.getElementById('pageNext');
+    if (pageNextEl) pageNextEl.disabled = _currentPage >= total;
     var prevT = document.getElementById('pagePrevTop');
     if (prevT) prevT.disabled = _currentPage <= 1;
     var nextT = document.getElementById('pageNextTop');
@@ -594,7 +602,8 @@ var MediaVaultGallery = (function() {
       html += '<button class="page-num' + (i === _currentPage ? ' active' : '') + '" data-page="' + i + '">' + i + '</button>';
     }
     if (end < total) { if (end < total - 1) html += '<span class="page-num-ellipsis">\u2026</span>'; html += '<button class="page-num" data-page="' + total + '">' + total + '</button>'; }
-    document.getElementById('pageNumbers').innerHTML = html;
+    var pageNumbersEl = document.getElementById('pageNumbers');
+    if (pageNumbersEl) pageNumbersEl.innerHTML = html;
     var numT = document.getElementById('pageNumbersTop');
     if (numT) numT.innerHTML = html;
   }
@@ -643,8 +652,10 @@ var MediaVaultGallery = (function() {
   // Установка размера миниатюр (значение в пикселях, сохранение в localStorage)
   function setThumbSize(size) {
     var g = document.getElementById('gallery');
-    g.style.setProperty('--thumb-col-width', size + 'px');
-    g.style.setProperty('--shared-grid-col-width', size + 'px');
+    if (g) {
+      g.style.setProperty('--thumb-col-width', size + 'px');
+      g.style.setProperty('--shared-grid-col-width', size + 'px');
+    }
     document.querySelectorAll('.thumb-size').forEach(function(b) {
       b.classList.toggle('active', b.dataset.size === size);
     });
@@ -667,6 +678,7 @@ var MediaVaultGallery = (function() {
   // Показ выпадающего списка автокомплита для поиска по тегам
   function showSearchAutocomplete(query) {
     var container = document.getElementById('searchAutocomplete');
+    if (!container) return;
     if (!query || !query.trim()) { container.innerHTML = ''; return; }
     var q = query.trim().toLowerCase();
     var matches = [];
@@ -699,7 +711,8 @@ var MediaVaultGallery = (function() {
       el.addEventListener('mousedown', function(e) {
         e.preventDefault();
         var tag = el.dataset.tag;
-        document.getElementById('searchInput').value = tag;
+        var searchInputEl = document.getElementById('searchInput');
+        if (searchInputEl) searchInputEl.value = tag;
         _searchQuery = tag;
         container.innerHTML = '';
         applyFilter();
@@ -730,11 +743,13 @@ var MediaVaultGallery = (function() {
     _selectMode = !_selectMode;
     if (!_selectMode) _selectedPaths.clear();
     var btn = document.getElementById('bulkTagBtn');
-    btn.textContent = _selectMode ? Shared.t('bulkTagExit') : Shared.t('bulkTag');
+    if (btn) btn.textContent = _selectMode ? Shared.t('bulkTagExit') : Shared.t('bulkTag');
     var bar = document.getElementById('bulkTagBar');
-    bar.classList.toggle('active', _selectMode);
-    document.getElementById('bulkTagInput').value = '';
-    document.getElementById('bulkAutocomplete').innerHTML = '';
+    if (bar) bar.classList.toggle('active', _selectMode);
+    var bulkInput = document.getElementById('bulkTagInput');
+    if (bulkInput) bulkInput.value = '';
+    var bulkAc = document.getElementById('bulkAutocomplete');
+    if (bulkAc) bulkAc.innerHTML = '';
     updateBulkBar();
     renderGalleryContent();
   }
@@ -753,20 +768,25 @@ var MediaVaultGallery = (function() {
   function updateBulkBar() {
     var count = _selectedPaths.size;
     var el = document.getElementById('bulkCount');
-    el.textContent = count + ' selected';
-    el.style.background = count ? 'var(--accent)' : '';
-    el.style.color = count ? '#fff' : '';
-    el.style.padding = count ? '2px 8px' : '';
-    el.style.borderRadius = count ? '4px' : '';
-    document.getElementById('bulkAddBtn').textContent = count ? 'Add to ' + count : '+ Add';
+    if (el) {
+      el.textContent = count + ' selected';
+      el.style.background = count ? 'var(--accent)' : '';
+      el.style.color = count ? '#fff' : '';
+      el.style.padding = count ? '2px 8px' : '';
+      el.style.borderRadius = count ? '4px' : '';
+    }
+    var bulkAddBtn = document.getElementById('bulkAddBtn');
+    if (bulkAddBtn) bulkAddBtn.textContent = count ? 'Add to ' + count : '+ Add';
   }
 
   // Добавление тега ко всем выбранным файлам
   function addTagToSelected() {
     var input = document.getElementById('bulkTagInput');
+    if (!input) return;
     var tag = input.value.trim();
     if (!tag || _selectedPaths.size === 0) return;
-    document.getElementById('bulkAutocomplete').innerHTML = '';
+    var bulkAc = document.getElementById('bulkAutocomplete');
+    if (bulkAc) bulkAc.innerHTML = '';
     var paths = Array.from(_selectedPaths);
     var completed = 0;
     paths.forEach(function(path) {

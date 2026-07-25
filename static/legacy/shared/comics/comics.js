@@ -104,9 +104,12 @@ var ComicsPicker = (function() {
     _dirEntryCache = [];
     _detachScrollListener();
 
-    document.getElementById('comicTitle').value = opts.editData ? (opts.editData.title || '') : '';
-    document.getElementById('cpageSearch').value = '';
-    document.getElementById('comicsModalOverlay').classList.add('open');
+    var titleEl = document.getElementById('comicTitle');
+    if (titleEl) titleEl.value = opts.editData ? (opts.editData.title || '') : '';
+    var cpageSearch = document.getElementById('cpageSearch');
+    if (cpageSearch) cpageSearch.value = '';
+    var overlay = document.getElementById('comicsModalOverlay');
+    if (overlay) overlay.classList.add('open');
 
     _sourceFilter = opts.sourceFilter || 'all';
     _buildSourceBar();
@@ -122,7 +125,8 @@ var ComicsPicker = (function() {
     _detachScrollListener();
     _loadedCount = 0;
     _filteredList = [];
-    document.getElementById('comicsModalOverlay').classList.remove('open');
+    var overlayClose = document.getElementById('comicsModalOverlay');
+    if (overlayClose) overlayClose.classList.remove('open');
     if (_onCancel) _onCancel();
     _selectedFiles = [];
     _coverPath = null;
@@ -172,6 +176,7 @@ var ComicsPicker = (function() {
 
   function _renderItems() {
     var container = document.getElementById('cpageGrid');
+    if (!container) return;
     var scrollTop = container.scrollTop;
     var items = _filteredList.slice(0, _loadedCount);
     var html = items.map(function(f) { return _itemHtml(f); }).join('');
@@ -184,7 +189,8 @@ var ComicsPicker = (function() {
   function _renderGallery() {
     var entries = _getDirEntries(_currentDir);
     _dirEntryCache = entries.dirs;
-    var q = document.getElementById('cpageSearch').value.toLowerCase().trim();
+    var cpageSearchEl = document.getElementById('cpageSearch');
+    var q = cpageSearchEl ? cpageSearchEl.value.toLowerCase().trim() : '';
     var filtered = entries.files.slice();
     if (q) {
       filtered = filtered.filter(function(f) {
@@ -210,6 +216,7 @@ var ComicsPicker = (function() {
     var prev = _loadedCount;
     _loadedCount = Math.min(_loadedCount + _pageSize, _filteredList.length);
     var container = document.getElementById('cpageGrid');
+    if (!container) return;
     for (var i = prev; i < _loadedCount; i++) {
       container.insertAdjacentHTML('beforeend', _itemHtml(_filteredList[i]));
     }
@@ -473,11 +480,14 @@ var ComicsPicker = (function() {
       _coverPath = _selectedFiles.length > 0 ? _selectedFiles[0] : null;
     }
     _updateSelected();
-    var items = document.getElementById('cpageGrid').querySelectorAll('.cpage-item');
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].dataset.path === path) {
-        items[i].classList.remove('selected');
-        break;
+    var removeGrid = document.getElementById('cpageGrid');
+    if (removeGrid) {
+      var items = removeGrid.querySelectorAll('.cpage-item');
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].dataset.path === path) {
+          items[i].classList.remove('selected');
+          break;
+        }
       }
     }
     _renderGallery();
@@ -494,10 +504,12 @@ var ComicsPicker = (function() {
   }
 
   function saveComic() {
-    var title = document.getElementById('comicTitle').value.trim();
+    var titleEl = document.getElementById('comicTitle');
+    var title = titleEl ? titleEl.value.trim() : '';
     if (!title) { alert('Enter a title'); return; }
     if (!_selectedFiles.length) { alert('Select at least one file'); return; }
     var btn = document.getElementById('saveComicBtn');
+    if (!btn) return;
     btn.disabled = true;
     btn.textContent = 'Saving...';
     var body = {title: title, paths: _selectedFiles};

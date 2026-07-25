@@ -280,10 +280,6 @@ var AdminDashboard = (function() {
           creds:[{id:'key', label:'API Key'}],
           vals:{key: (s.credentials?.ehentai?.key || '')},
           backends:['api_raw','gallerydl']},
-        {id:'kemono', nameKey:'siteKemono', icon:'kemono',
-          creds:[], backends:['gallerydl']},
-        {id:'coomer', nameKey:'siteCoomer', icon:'coomer',
-          creds:[], backends:['gallerydl']},
         {id:'joyreactor', nameKey:'siteJoyReactor', icon:'joyreactor',
           creds:[{id:'username', label:'Username', type:'text'}, {id:'password', label:'Password', type:'password'}],
           vals:{username: (s.credentials?.joyreactor?.username || ''), password: (s.credentials?.joyreactor?.password || '')},
@@ -675,7 +671,8 @@ var AdminDashboard = (function() {
     if (!input) return;
     var isPw = input.type === 'password';
     input.type = isPw ? 'text' : 'password';
-    el.querySelector('svg').innerHTML = isPw
+    var svg = el ? el.querySelector('svg') : null;
+    if (svg) svg.innerHTML = isPw
       ? '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
       : '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
   }
@@ -694,9 +691,12 @@ var AdminDashboard = (function() {
   }
 
   function _createUser() {
-    var username = document.getElementById('newUserName').value.trim();
-    var password = document.getElementById('newUserPass').value;
-    var role = document.getElementById('newUserRole').value;
+    var usernameEl = document.getElementById('newUserName');
+    var passwordEl = document.getElementById('newUserPass');
+    var roleEl = document.getElementById('newUserRole');
+    var username = usernameEl ? usernameEl.value.trim() : '';
+    var password = passwordEl ? passwordEl.value : '';
+    var role = roleEl ? roleEl.value : 'user';
     if (!username || !password) { _toast(_t('secUserReq'), 'error'); return; }
     _api('/api/admin/users', {method:'POST', body:{username:username, password:password, role:role}}).then(function() {
       _toast(_t('userAddBtn') + ' — OK', 'success');
@@ -748,7 +748,8 @@ var AdminDashboard = (function() {
   }
 
   function _confirmSetPassword(id) {
-    var pwd = document.getElementById('admSetPass').value;
+    var passEl = document.getElementById('admSetPass');
+    var pwd = passEl ? passEl.value : '';
     if (!pwd || pwd.length < 4) { _toast(_t('secPwTooShort'), 'error'); return; }
     _api('/api/admin/users/' + id + '/password', {method:'POST', body:{password:pwd}}).then(function() {
       _toast(_t('secPwSet'), 'success');
@@ -1125,10 +1126,10 @@ var AdminDashboard = (function() {
 
   function _saveFolderSettings() {
     var data = {
-      media_dir: document.getElementById('admMediaDir').value.trim(),
-      gallery_dir: document.getElementById('galleryDir').value.trim(),
-      comics_dir: document.getElementById('comicsDir').value.trim(),
-      downloads_dir: document.getElementById('downloadsDir').value.trim(),
+      media_dir: (document.getElementById('admMediaDir') || {}).value || '',
+      gallery_dir: (document.getElementById('galleryDir') || {}).value || '',
+      comics_dir: (document.getElementById('comicsDir') || {}).value || '',
+      downloads_dir: (document.getElementById('downloadsDir') || {}).value || '',
     };
     _saveSettings(data);
   }
@@ -1136,13 +1137,15 @@ var AdminDashboard = (function() {
   function _pickFolder() {
     _api('/api/pick_folder', {method:'POST', body:{}}).then(function(d) {
       if (d.path) {
-        document.getElementById('admMediaDir').value = d.path;
+        var el = document.getElementById('admMediaDir');
+        if (el) el.value = d.path;
       }
     }).catch(function(e) { _toast(e.message, 'error'); });
   }
 
   function _scanFolder() {
-    var dir = document.getElementById('admMediaDir').value.trim();
+    var el = document.getElementById('admMediaDir');
+    var dir = el ? el.value.trim() : '';
     if (!dir) { _toast(_t('settingsSelectFolder'), 'error'); return; }
     _api('/api/settings', {method:'POST', body:{media_dir:dir}}).then(function() {
       return _api('/api/scan_folder', {method:'POST'});

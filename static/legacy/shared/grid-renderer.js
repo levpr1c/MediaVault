@@ -117,9 +117,7 @@ export function comicCardHTML(comic) {
   const sourceLabels = {
     r34: 'R34',
     dan: 'Dan',
-    nhentai: 'NH',
-    kemono: 'Kemono',
-    coomer: 'Coomer'
+    nhentai: 'NH'
   }
   const sourceLabel = sourceLabels[comic.source] || comic.source || ''
   const siteBadge = sourceLabel ? `<span class="cm-comic-site-badge">${esc(sourceLabel)}</span>` : ''

@@ -799,17 +799,19 @@ Shared.toggleEffects = function(btn) {
   var html = document.documentElement;
   var current = html.hasAttribute('data-no-effects');
   var label = btn.querySelector('#effectsLabel');
+  var effectsOn = btn.querySelector('.effects-on');
+  var effectsOff = btn.querySelector('.effects-off-icon');
   if (current) {
     html.removeAttribute('data-no-effects');
     btn.classList.remove('effects-off');
-    btn.querySelector('.effects-on').style.display = '';
-    btn.querySelector('.effects-off-icon').style.display = 'none';
+    if (effectsOn) effectsOn.style.display = '';
+    if (effectsOff) effectsOff.style.display = 'none';
     if (label) label.textContent = Shared.t ? Shared.t('effectsOn') : 'Effects ON';
   } else {
     html.setAttribute('data-no-effects', '');
     btn.classList.add('effects-off');
-    btn.querySelector('.effects-on').style.display = 'none';
-    btn.querySelector('.effects-off-icon').style.display = '';
+    if (effectsOn) effectsOn.style.display = 'none';
+    if (effectsOff) effectsOff.style.display = '';
     if (label) label.textContent = Shared.t ? Shared.t('effectsOff') : 'Effects OFF';
   }
   fetch('/api/effects', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({effects: current})});

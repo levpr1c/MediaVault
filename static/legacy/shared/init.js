@@ -13,15 +13,17 @@
   function toggleDrawer() {
     if (!drawer) return;
     var isOpen = drawer.classList.toggle('open');
-    if (isOpen) drawerBtn.classList.add('active');
-    else drawerBtn.classList.remove('active');
+    if (drawerBtn) {
+      if (isOpen) drawerBtn.classList.add('active');
+      else drawerBtn.classList.remove('active');
+    }
   }
   if (drawerBtn) drawerBtn.addEventListener('click', toggleDrawer);
 
 
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { if (drawer) drawer.classList.remove('open'); if (drawerBtn) drawerBtn.classList.remove('active'); } });
   document.addEventListener('click', function(e) {
-    if (drawer && drawer.classList.contains('open') && !drawer.contains(e.target) && e.target !== drawerBtn && !drawerBtn.contains(e.target)) {
+    if (drawer && drawer.classList.contains('open') && !drawer.contains(e.target) && e.target !== drawerBtn && !(drawerBtn && drawerBtn.contains(e.target))) {
       drawer.classList.remove('open');
       if (drawerBtn) drawerBtn.classList.remove('active');
     }

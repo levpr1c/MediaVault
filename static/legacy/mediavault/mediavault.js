@@ -20,7 +20,7 @@ var MediaVault = (function() {
     if (st) {
       st.addEventListener('click', function() {
         var sb = document.querySelector('#mvSidebar');
-        sb.classList.toggle('collapsed');
+        if (sb) sb.classList.toggle('collapsed');
         st.classList.toggle('rotated');
       });
     }
@@ -34,7 +34,8 @@ var MediaVault = (function() {
         MobileSearch.setValue(e.target.value);
         clearTimeout(searchDebounce);
         searchDebounce = setTimeout(function() {
-          if (e.target.value === document.getElementById('searchInput').value) {
+          var si = document.getElementById('searchInput');
+          if (si && e.target.value === si.value) {
             MediaVaultGallery.applyFilter();
           }
         }, 150);
@@ -122,28 +123,38 @@ var MediaVault = (function() {
     });
 
     // Bulk tag
-    document.getElementById('bulkTagBtn').addEventListener('click', MediaVaultGallery.toggleSelectMode);
-    document.getElementById('bulkAddBtn').addEventListener('click', MediaVaultGallery.addTagToSelected);
-    document.getElementById('bulkTagInput').addEventListener('input', function(e) {
-      MediaVaultLightbox.showBulkAutocomplete(e.target.value);
-    });
-    document.getElementById('bulkTagInput').addEventListener('focusin', function(e) {
-      if (!e.target.value) MediaVaultLightbox.showBulkAutocomplete('');
-    });
-    document.getElementById('bulkTagInput').addEventListener('keydown', function(e) {
-      if (e.key === 'Enter') MediaVaultGallery.addTagToSelected();
-    });
-    document.getElementById('bulkCancelBtn').addEventListener('click', function() {
+    var bulkTagBtn = document.getElementById('bulkTagBtn');
+    if (bulkTagBtn) bulkTagBtn.addEventListener('click', MediaVaultGallery.toggleSelectMode);
+    var bulkAddBtn = document.getElementById('bulkAddBtn');
+    if (bulkAddBtn) bulkAddBtn.addEventListener('click', MediaVaultGallery.addTagToSelected);
+    var bulkTagInput = document.getElementById('bulkTagInput');
+    if (bulkTagInput) {
+      bulkTagInput.addEventListener('input', function(e) {
+        MediaVaultLightbox.showBulkAutocomplete(e.target.value);
+      });
+      bulkTagInput.addEventListener('focusin', function(e) {
+        if (!e.target.value) MediaVaultLightbox.showBulkAutocomplete('');
+      });
+      bulkTagInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') MediaVaultGallery.addTagToSelected();
+      });
+    }
+    var bulkCancelBtn = document.getElementById('bulkCancelBtn');
+    if (bulkCancelBtn) bulkCancelBtn.addEventListener('click', function() {
       if (MediaVaultGallery.isSelectMode()) MediaVaultGallery.toggleSelectMode();
     });
 
     // Category modal (onclick handles opening; wire close/add)
-    document.getElementById('closeCategoryBtn').addEventListener('click', closeCategoryModal);
-    document.getElementById('addCategoryBtn').addEventListener('click', addCategory);
-    document.getElementById('categoryModal').addEventListener('click', function(e) {
+    var closeCategoryBtn = document.getElementById('closeCategoryBtn');
+    if (closeCategoryBtn) closeCategoryBtn.addEventListener('click', closeCategoryModal);
+    var addCategoryBtn = document.getElementById('addCategoryBtn');
+    if (addCategoryBtn) addCategoryBtn.addEventListener('click', addCategory);
+    var categoryModal = document.getElementById('categoryModal');
+    if (categoryModal) categoryModal.addEventListener('click', function(e) {
       if (e.target === e.currentTarget) closeCategoryModal();
     });
-    document.getElementById('newCategoryName').addEventListener('keydown', function(e) {
+    var newCategoryName = document.getElementById('newCategoryName');
+    if (newCategoryName) newCategoryName.addEventListener('keydown', function(e) {
       if (e.key === 'Enter') addCategory();
     });
   }
@@ -151,13 +162,15 @@ var MediaVault = (function() {
   // ─── Category Modal ───
   // Открытие модального окна управления категориями
   function openCategoryModal() {
-    document.getElementById('categoryModal').style.display = 'flex';
+    var modal = document.getElementById('categoryModal');
+    if (modal) modal.style.display = 'flex';
     renderCategoryModal();
   }
 
   // Закрытие модального окна категорий
   function closeCategoryModal() {
-    document.getElementById('categoryModal').style.display = 'none';
+    var modal = document.getElementById('categoryModal');
+    if (modal) modal.style.display = 'none';
   }
 
   // Отрисовка содержимого модального окна (список категорий с тегами)
@@ -229,6 +242,7 @@ var MediaVault = (function() {
   function addCategory() {
     var nameInput = document.getElementById('newCategoryName');
     var colorInput = document.getElementById('newCategoryColor');
+    if (!nameInput || !colorInput) return;
     var name = nameInput.value.trim();
     if (!name) return;
     MediaVaultDB.addCategory(name, colorInput.value).then(function(data) {

@@ -7,8 +7,8 @@ const searchBtn = document.getElementById('nhSearchBtn')
 const grid = document.getElementById('nhGrid')
 const detail = document.getElementById('nhDetail')
 
-searchBtn.addEventListener('click', () => doSearch())
-searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doSearch() })
+if (searchBtn) searchBtn.addEventListener('click', () => doSearch())
+if (searchInput) searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') doSearch() })
 
 /**
  * Colour mapping for nhentai tag categories.
@@ -33,7 +33,7 @@ function _parseTag(s) {
 }
 
 async function doSearch(page = 1) {
-  const q = searchInput.value.trim()
+  const q = searchInput ? searchInput.value.trim() : ''
   if (!q) return
 
   // Abort any in-flight request
@@ -42,10 +42,10 @@ async function doSearch(page = 1) {
   const signal = _ac.signal
 
   // Reset UI for new search
-  detail.style.display = 'none'
-  grid.innerHTML = ''
+  if (detail) detail.style.display = 'none'
+  if (grid) grid.innerHTML = ''
   const loading = document.getElementById('nhResults')
-  loading.style.display = 'flex'
+  if (loading) loading.style.display = 'flex'
 
   try {
     const res = await fetch(`/api/nhentai/search?q=${encodeURIComponent(q)}&page=${page}`, { signal })
@@ -55,31 +55,33 @@ async function doSearch(page = 1) {
     if (signal.aborted) return
 
     // ── Results received, hide loading ──
-    loading.style.display = 'none'
+    if (loading) loading.style.display = 'none'
 
     if (data.error) {
       MV_LOGGER.error('[NHentai] server error: ' + data.error)
-      grid.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${esc(data.error)}</div>`
+      if (grid) grid.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${esc(data.error)}</div>`
       return
     }
     if (!data.results || !data.results.length) {
-      grid.innerHTML = `<div class="admin-loading" style="color:var(--text2)">No results</div>`
+      if (grid) grid.innerHTML = `<div class="admin-loading" style="color:var(--text2)">No results</div>`
       return
     }
 
     // Render gallery cards
-    grid.innerHTML = data.results.map(g => cardHTML(g)).join('')
-    grid.querySelectorAll('.nh-card').forEach(el => {
-      el.addEventListener('click', () => showDetail(JSON.parse(el.dataset.gallery)))
-    })
+    if (grid) {
+      grid.innerHTML = data.results.map(g => cardHTML(g)).join('')
+      grid.querySelectorAll('.nh-card').forEach(el => {
+        el.addEventListener('click', () => showDetail(JSON.parse(el.dataset.gallery)))
+      })
+    }
   } catch (e) {
     // AbortError → another search was started, loading handled by the new call
     if (e.name === 'AbortError' || signal.aborted) {
       return
     }
     MV_LOGGER.error('[NHentai] fetch error: ' + e.message + ' ' + e)
-    loading.style.display = 'none'
-    grid.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${esc(e.message)}</div>`
+    if (loading) loading.style.display = 'none'
+    if (grid) grid.innerHTML = `<div class="admin-loading" style="color:var(--danger)">${esc(e.message)}</div>`
   }
 }
 
@@ -143,7 +145,8 @@ function showDetail(g) {
   </div>`
 
   // ── Close button ──
-  document.getElementById('nhDetailClose').addEventListener('click', () => { detail.style.display = 'none' })
+  const closeBtn = document.getElementById('nhDetailClose')
+  if (closeBtn) closeBtn.addEventListener('click', () => { if (detail) detail.style.display = 'none' })
 
   // ── Drag / click tags ──
   detail.querySelectorAll('.nh-tag-chip').forEach(chip => {
@@ -157,7 +160,8 @@ function showDetail(g) {
   })
 
   // ── Add all tags button ──
-  document.getElementById('nhAddAllTags').addEventListener('click', () => {
+  const addAllBtn = document.getElementById('nhAddAllTags')
+  if (addAllBtn) addAllBtn.addEventListener('click', () => {
     if (!tags.length) return
     Promise.all(tags.map(tag =>
       api('/api/categories', { method: 'POST', body: { action: 'assign_tag', tag, category: 'general' } })

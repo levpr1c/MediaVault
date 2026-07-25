@@ -209,14 +209,22 @@ var ManualTagfetch = (function() {
     var match = document.querySelector('[data-path="' + Shared.esc(relPath) + '"]');
     if (match) match.classList.add('selected');
 
-    document.getElementById('fileInfo').innerHTML = '<div class="path">' + Shared.esc(relPath) + '</div><div class="meta"><span>Loading preview…</span></div>';
-    document.getElementById('localPreview').innerHTML = '<div class="placeholder"><span class="big">⏳</span>Loading…</div>';
-    document.getElementById('r34Tags').innerHTML = '';
-    document.getElementById('danTags').innerHTML = '';
-    document.getElementById('r34Preview').innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
-    document.getElementById('danPreview').innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
-    document.getElementById('actions').innerHTML = '';
-    document.getElementById('currentTags').innerHTML = '';
+    var fileInfo = document.getElementById('fileInfo');
+    if (fileInfo) fileInfo.innerHTML = '<div class="path">' + Shared.esc(relPath) + '</div><div class="meta"><span>Loading preview…</span></div>';
+    var localPreview = document.getElementById('localPreview');
+    if (localPreview) localPreview.innerHTML = '<div class="placeholder"><span class="big">⏳</span>Loading…</div>';
+    var r34Tags = document.getElementById('r34Tags');
+    if (r34Tags) r34Tags.innerHTML = '';
+    var danTags = document.getElementById('danTags');
+    if (danTags) danTags.innerHTML = '';
+    var r34Preview = document.getElementById('r34Preview');
+    if (r34Preview) r34Preview.innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
+    var danPreview = document.getElementById('danPreview');
+    if (danPreview) danPreview.innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
+    var actions = document.getElementById('actions');
+    if (actions) actions.innerHTML = '';
+    var currentTags = document.getElementById('currentTags');
+    if (currentTags) currentTags.innerHTML = '';
     var rc = document.getElementById('r34Count');
     if (rc) rc.textContent = '';
     var dc = document.getElementById('danCount');
@@ -226,9 +234,9 @@ var ManualTagfetch = (function() {
 
     var mediaUrl = '/api/media?path=' + encodeURIComponent(absPath) + _cbSuffix();
     if (isVideo(name)) {
-      document.getElementById('localPreview').innerHTML = '<video src="' + mediaUrl + '" controls autoplay muted></video>';
+      if (localPreview) localPreview.innerHTML = '<video src="' + mediaUrl + '" controls autoplay muted></video>';
     } else {
-      document.getElementById('localPreview').innerHTML = '<img src="' + mediaUrl + '" alt="' + Shared.esc(name) + '" loading="lazy">';
+      if (localPreview) localPreview.innerHTML = '<img src="' + mediaUrl + '" alt="' + Shared.esc(name) + '" loading="lazy">';
     }
 
     TagfetchAPI.fileinfo(absPath).then(function(info) {
@@ -239,9 +247,9 @@ var ManualTagfetch = (function() {
       if (info.db_tags !== undefined) {
         var tc = renderDbTags(info.db_tags, info.tag_categories);
         metaHtml += '<span style="display:flex;flex-wrap:wrap;gap:2px;align-items:center">🏷️ ' + tc + '</span>';
-        document.getElementById('currentTags').innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + tc + '</span>';
+        if (currentTags) currentTags.innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + tc + '</span>';
       }
-      document.getElementById('fileInfo').innerHTML = '<div class="path">' + Shared.esc(relPath) + '</div><div class="meta">' + metaHtml + '</div>';
+      if (fileInfo) fileInfo.innerHTML = '<div class="path">' + Shared.esc(relPath) + '</div><div class="meta">' + metaHtml + '</div>';
     });
   }
 
@@ -263,25 +271,25 @@ var ManualTagfetch = (function() {
   function fetchTags() {
     if (!st.currentFileRelPath) return;
     var btn = document.getElementById('fetchBtn');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="fetch-spinner"></span> Fetching…';
-    document.getElementById('r34Tags').innerHTML = '<div class="loading">⏳ Fetching from Rule34…</div>';
-    document.getElementById('danTags').innerHTML = '<div class="loading">⏳ Fetching from Danbooru…</div>';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="fetch-spinner"></span> Fetching…'; }
+    var r34Tags = document.getElementById('r34Tags');
+    if (r34Tags) r34Tags.innerHTML = '<div class="loading">⏳ Fetching from Rule34…</div>';
+    var danTags = document.getElementById('danTags');
+    if (danTags) danTags.innerHTML = '<div class="loading">⏳ Fetching from Danbooru…</div>';
 
     TagfetchAPI.fetchFile(st.currentFileRelPath).then(function(data) {
       if (data.error) {
-        document.getElementById('r34Tags').innerHTML = '<span style="color:var(--danger)">' + Shared.esc(data.error) + '</span>';
-        document.getElementById('danTags').innerHTML = '';
-        btn.disabled = false;
-        btn.innerHTML = '🔍 Fetch Tags';
+        if (r34Tags) r34Tags.innerHTML = '<span style="color:var(--danger)">' + Shared.esc(data.error) + '</span>';
+        if (danTags) danTags.innerHTML = '';
+        if (btn) { btn.disabled = false; btn.innerHTML = '🔍 Fetch Tags'; }
         return;
       }
       // R34 tags (draggable)
-      document.getElementById('r34Tags').innerHTML = data.r34.map(function(t) {
+      if (r34Tags) r34Tags.innerHTML = data.r34.map(function(t) {
         return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="cursor:grab">' + Shared.esc(t) + '</span>';
       }).join('');
       // Dan tags (draggable, grouped)
-      document.getElementById('danTags').innerHTML = renderDanTags(data);
+      if (danTags) danTags.innerHTML = renderDanTags(data);
 
       var rc = document.getElementById('r34Count');
       if (rc) rc.textContent = '(' + data.r34.length + ')';
@@ -293,11 +301,13 @@ var ManualTagfetch = (function() {
 
       // Previews
       var r34Img = data.r34_image || data.r34_preview || '';
-      document.getElementById('r34Preview').innerHTML = r34Img
+      var r34Prev = document.getElementById('r34Preview');
+      if (r34Prev) r34Prev.innerHTML = r34Img
         ? '<img src="' + Shared.esc(r34Img) + '" alt="Rule34 preview" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=placeholder><span class=big>🚫</span>Preview unavailable</div>\'">'
         : '<div class="placeholder"><span class="big">🚫</span>No image</div>';
       var danImg = data.dan_image || data.dan_preview || '';
-      document.getElementById('danPreview').innerHTML = danImg
+      var danPrev = document.getElementById('danPreview');
+      if (danPrev) danPrev.innerHTML = danImg
         ? '<img src="' + Shared.esc(danImg) + '" alt="Danbooru preview" loading="lazy" onerror="this.parentElement.innerHTML=\'<div class=placeholder><span class=big>🚫</span>Preview unavailable</div>\'">'
         : '<div class="placeholder"><span class="big">🚫</span>No image</div>';
 
@@ -306,8 +316,10 @@ var ManualTagfetch = (function() {
       if (data.r34.length) act += '<button class="btn btn-sm btn-primary" onclick="ManualTagfetch.saveFile(\'r34\')">📥 Add from Rule34 (' + data.r34.length + ')</button>';
       if (data.dan.length) act += '<button class="btn btn-sm btn-primary" onclick="ManualTagfetch.saveFile(\'dan\')">📥 Add from Danbooru (' + data.dan.length + ')</button>';
       if (data.r34.length && data.dan.length) act += '<button class="btn btn-sm btn-success" onclick="ManualTagfetch.saveFile(\'both\')">📥 Add Both</button>';
-      document.getElementById('actions').innerHTML = act;
-      document.getElementById('currentTags').innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + renderDbTags(data.db_tags, data.tag_categories) + '</span>';
+      var actionsEl = document.getElementById('actions');
+      if (actionsEl) actionsEl.innerHTML = act;
+      var ctEl = document.getElementById('currentTags');
+      if (ctEl) ctEl.innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + renderDbTags(data.db_tags, data.tag_categories) + '</span>';
 
       var hasTags = data.r34.length || data.dan.length;
       updateFileStatus(st.currentFileRelPath, hasTags ? 'found' : 'no_tags');
@@ -315,13 +327,11 @@ var ManualTagfetch = (function() {
         Shared.notify('Tags found!', 'success');
         Shared.playChime();
       }
-      btn.disabled = false;
-      btn.innerHTML = '🔍 Fetch Tags';
+      if (btn) { btn.disabled = false; btn.innerHTML = '🔍 Fetch Tags'; }
     }).catch(function() {
-      document.getElementById('r34Tags').innerHTML = '<span style="color:var(--danger)">Failed to fetch</span>';
-      document.getElementById('danTags').innerHTML = '';
-      btn.disabled = false;
-      btn.innerHTML = '🔍 Fetch Tags';
+      if (r34Tags) r34Tags.innerHTML = '<span style="color:var(--danger)">Failed to fetch</span>';
+      if (danTags) danTags.innerHTML = '';
+      if (btn) { btn.disabled = false; btn.innerHTML = '🔍 Fetch Tags'; }
     });
   }
 
@@ -331,21 +341,22 @@ var ManualTagfetch = (function() {
     if (!st.fileEntries.length) return;
     st.fetchAllCancelled = false;
     var btn = document.getElementById('fetchAllBtn');
-    btn.disabled = true;
+    if (btn) btn.disabled = true;
     var cancelBtn = document.getElementById('cancelFetchAllBtn');
     if (cancelBtn) cancelBtn.classList.remove('hidden');
     var resultsDiv = document.getElementById('fetchAllResults');
-    resultsDiv.classList.remove('hidden');
-    resultsDiv.innerHTML = '<div style="padding:4px;font-size:12px;opacity:.7">⏳ Processing…</div>';
+    if (resultsDiv) {
+      resultsDiv.classList.remove('hidden');
+      resultsDiv.innerHTML = '<div style="padding:4px;font-size:12px;opacity:.7">⏳ Processing…</div>';
+    }
 
     st.fetchAllData = [];
     var i = 0;
     function next() {
       if (st.fetchAllCancelled) {
-        btn.disabled = false;
-        btn.innerHTML = '🔍 Fetch All';
+        if (btn) { btn.disabled = false; btn.innerHTML = '🔍 Fetch All'; }
         if (cancelBtn) cancelBtn.classList.add('hidden');
-        resultsDiv.innerHTML += '<div style="padding:4px;font-size:12px;opacity:.5">⛔ Cancelled</div>';
+        if (resultsDiv) resultsDiv.innerHTML += '<div style="padding:4px;font-size:12px;opacity:.5">⛔ Cancelled</div>';
         return;
       }
       if (i >= st.fileEntries.length) {
@@ -362,8 +373,8 @@ var ManualTagfetch = (function() {
           }
           html += '</div>';
         });
-        resultsDiv.innerHTML = html;
-        btn.disabled = false;
+        if (resultsDiv) resultsDiv.innerHTML = html;
+        if (btn) btn.disabled = false;
         return;
       }
       var f = st.fileEntries[i];
@@ -379,23 +390,27 @@ var ManualTagfetch = (function() {
           found: found, saved: false,
           source: found ? (data.r34.length && data.dan.length ? 'both' : (data.r34.length ? 'r34' : 'dan')) : ''
         });
-        document.getElementById('r34Tags').innerHTML = data.r34.map(function(t) {
+        var r34TagsEl = document.getElementById('r34Tags');
+        if (r34TagsEl) r34TagsEl.innerHTML = data.r34.map(function(t) {
           return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="cursor:grab">' + Shared.esc(t) + '</span>';
         }).join('') || '<span style="opacity:.5">No tags</span>';
         var rc = document.getElementById('r34Count');
         if (rc) rc.textContent = '(' + data.r34.length + ')';
-        document.getElementById('danTags').innerHTML = renderDanTags(data);
+        var danTagsEl = document.getElementById('danTags');
+        if (danTagsEl) danTagsEl.innerHTML = renderDanTags(data);
         var dc = document.getElementById('danCount');
         if (dc) {
           var td = (data.dan_general||[]).length + (data.dan_artist||[]).length + (data.dan_character||[]).length + (data.dan_copyright||[]).length + (data.dan_meta||[]).length;
           dc.textContent = '(' + td + ')';
         }
         var r34Img = data.r34_image || data.r34_preview || '';
-        document.getElementById('r34Preview').innerHTML = r34Img
+        var r34Prev = document.getElementById('r34Preview');
+        if (r34Prev) r34Prev.innerHTML = r34Img
           ? '<img src="' + Shared.esc(r34Img) + '" alt="Rule34 preview" loading="lazy">'
           : '<div class="placeholder"><span class="big">🚫</span>No image</div>';
         var danImg = data.dan_image || data.dan_preview || '';
-        document.getElementById('danPreview').innerHTML = danImg
+        var danPrev = document.getElementById('danPreview');
+        if (danPrev) danPrev.innerHTML = danImg
           ? '<img src="' + Shared.esc(danImg) + '" alt="Danbooru preview" loading="lazy">'
           : '<div class="placeholder"><span class="big">🚫</span>No image</div>';
 
@@ -403,8 +418,10 @@ var ManualTagfetch = (function() {
         if (data.r34.length) act += '<button class="btn btn-sm btn-primary" onclick="ManualTagfetch.saveFile(\'r34\')">📥 Add from Rule34 (' + data.r34.length + ')</button>';
         if (data.dan.length) act += '<button class="btn btn-sm btn-primary" onclick="ManualTagfetch.saveFile(\'dan\')">📥 Add from Danbooru (' + data.dan.length + ')</button>';
         if (data.r34.length && data.dan.length) act += '<button class="btn btn-sm btn-success" onclick="ManualTagfetch.saveFile(\'both\')">📥 Add Both</button>';
-        document.getElementById('actions').innerHTML = act;
-        document.getElementById('currentTags').innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + renderDbTags(data.db_tags, data.tag_categories) + '</span>';
+        var actionsEl = document.getElementById('actions');
+        if (actionsEl) actionsEl.innerHTML = act;
+        var ctEl = document.getElementById('currentTags');
+        if (ctEl) ctEl.innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + renderDbTags(data.db_tags, data.tag_categories) + '</span>';
         updateFileStatus(rp, found ? 'found' : 'no_tags');
         if (found) { Shared.notify('Tags found for ' + f.name, 'success'); Shared.playChime(); }
         i++;
@@ -443,15 +460,20 @@ var ManualTagfetch = (function() {
     if (!st.currentFileRelPath) return;
     TagfetchAPI.clearCache(st.currentFileRelPath).then(function(data) {
       if (data.ok) {
-        document.getElementById('r34Tags').innerHTML = '';
-        document.getElementById('danTags').innerHTML = '';
-        document.getElementById('r34Preview').innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
-        document.getElementById('danPreview').innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
+        var r34Tags = document.getElementById('r34Tags');
+        if (r34Tags) r34Tags.innerHTML = '';
+        var danTags = document.getElementById('danTags');
+        if (danTags) danTags.innerHTML = '';
+        var r34Prev = document.getElementById('r34Preview');
+        if (r34Prev) r34Prev.innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
+        var danPrev = document.getElementById('danPreview');
+        if (danPrev) danPrev.innerHTML = '<div class="placeholder"><span class="big">🌐</span>Not fetched</div>';
         var rc = document.getElementById('r34Count');
         if (rc) rc.textContent = '';
         var dc = document.getElementById('danCount');
         if (dc) dc.textContent = '';
-        document.getElementById('actions').innerHTML = '';
+        var actionsEl = document.getElementById('actions');
+        if (actionsEl) actionsEl.innerHTML = '';
       }
     });
   }
@@ -462,11 +484,15 @@ var ManualTagfetch = (function() {
     if (!st.currentFileRelPath) return;
     TagfetchAPI.saveFile(st.currentFileRelPath, source).then(function(data) {
       if (data.ok) {
-        document.getElementById('currentTags').innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + renderDbTags(data.tags) + '</span>';
-        var meta = document.getElementById('fileInfo').querySelector('.meta');
-        var badge = meta.querySelector('.saved-badge');
-        if (badge) badge.remove();
-        meta.insertAdjacentHTML('beforeend', '<span class="saved-badge" style="color:var(--success)">✅ Saved</span>');
+        var ctEl = document.getElementById('currentTags');
+        if (ctEl) ctEl.innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + renderDbTags(data.tags) + '</span>';
+        var fiEl = document.getElementById('fileInfo');
+        var meta = fiEl ? fiEl.querySelector('.meta') : null;
+        if (meta) {
+          var badge = meta.querySelector('.saved-badge');
+          if (badge) badge.remove();
+          meta.insertAdjacentHTML('beforeend', '<span class="saved-badge" style="color:var(--success)">✅ Saved</span>');
+        }
         updateFileStatus(st.currentFileRelPath, 'db');
         Shared.notify('Tags saved', 'success');
       }
@@ -494,7 +520,8 @@ var ManualTagfetch = (function() {
           TagfetchAPI.fileinfo(st.currentFileAbsPath).then(function(info) {
             if (!info.error && info.db_tags !== undefined) {
               var tc = renderDbTags(info.db_tags, info.tag_categories);
-              document.getElementById('currentTags').innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + tc + '</span>';
+              var ctEl = document.getElementById('currentTags');
+              if (ctEl) ctEl.innerHTML = '<b>DB Tags:</b> <span style="display:inline-flex;flex-wrap:wrap;gap:2px;vertical-align:middle">' + tc + '</span>';
             }
           });
         }
@@ -508,19 +535,20 @@ var ManualTagfetch = (function() {
   // ── Save All Modal ──
 
   function openSaveAllModal() {
-    document.getElementById('saveAllModal').classList.add('open');
+    var modal = document.getElementById('saveAllModal');
+    if (modal) modal.classList.add('open');
     var body = document.getElementById('saveAllBody');
-    body.innerHTML = '<div class="loading">⏳ Scanning cache…</div>';
+    if (body) body.innerHTML = '<div class="loading">⏳ Scanning cache…</div>';
     var stats = document.getElementById('saveAllStats');
     if (stats) stats.textContent = '';
     var execBtn = document.getElementById('saveAllExecBtn');
-    execBtn.disabled = true;
+    if (execBtn) execBtn.disabled = true;
 
     var paths = st.fileEntries.map(function(f) { return f.rel_path || f.path; });
     TagfetchAPI.saveAllFetched(paths, true).then(function(data) {
       st.saveAllFiles = data.results.filter(function(r) { return r.tags_count > 0; });
       if (st.saveAllFiles.length === 0) {
-        body.innerHTML = '<div style="padding:30px;text-align:center;color:var(--text2)">No cached tags found.<br>Run <b>🔍 Fetch All</b> first, then try again.</div>';
+        if (body) body.innerHTML = '<div style="padding:30px;text-align:center;color:var(--text2)">No cached tags found.<br>Run <b>🔍 Fetch All</b> first, then try again.</div>';
         if (stats) stats.textContent = '';
         return;
       }
@@ -530,22 +558,22 @@ var ManualTagfetch = (function() {
           '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">' + Shared.esc(r.name) + '</span>' +
           '<span style="font-size:11px;opacity:.7">' + r.tags_count + ' tags</span></div>';
       });
-      body.innerHTML = html;
+      if (body) body.innerHTML = html;
       if (stats) stats.textContent = st.saveAllFiles.length + ' files with cached tags';
-      execBtn.disabled = false;
+      if (execBtn) execBtn.disabled = false;
     }).catch(function() {
-      body.innerHTML = '<div style="padding:30px;text-align:center;color:var(--danger)">Failed to scan cache</div>';
+      if (body) body.innerHTML = '<div style="padding:30px;text-align:center;color:var(--danger)">Failed to scan cache</div>';
     });
   }
 
   function closeSaveAllModal() {
-    document.getElementById('saveAllModal').classList.remove('open');
+    var modal = document.getElementById('saveAllModal');
+    if (modal) modal.classList.remove('open');
   }
 
   function executeSaveAll() {
     var btn = document.getElementById('saveAllExecBtn');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="fetch-spinner"></span> Saving…';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="fetch-spinner"></span> Saving…'; }
 
     var paths = st.saveAllFiles.map(function(f) { return f.path; });
     TagfetchAPI.saveAllFetched(paths, false).then(function(data) {
@@ -559,14 +587,14 @@ var ManualTagfetch = (function() {
           '<span style="font-size:11px;opacity:.7">' + r.tags_count + ' tags</span></div>';
         if (r.saved) updateFileStatus(r.path, 'db');
       });
-      body.innerHTML = html;
+      if (body) body.innerHTML = html;
       var stats = document.getElementById('saveAllStats');
       if (stats) stats.textContent = '✅ Saved ' + data.saved + '/' + data.total;
-      btn.innerHTML = '💾 Done';
+      if (btn) btn.innerHTML = '💾 Done';
     }).catch(function() {
-      document.getElementById('saveAllBody').innerHTML = '<div style="padding:30px;text-align:center;color:var(--danger)">Save failed</div>';
-      btn.innerHTML = '💾 Save All';
-      btn.disabled = false;
+      var failBody = document.getElementById('saveAllBody');
+      if (failBody) failBody.innerHTML = '<div style="padding:30px;text-align:center;color:var(--danger)">Save failed</div>';
+      if (btn) { btn.innerHTML = '💾 Save All'; btn.disabled = false; }
     });
   }
 

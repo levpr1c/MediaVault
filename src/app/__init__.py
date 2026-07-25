@@ -232,6 +232,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     # ── Include routers (inside factory to avoid circular imports) ──
     from .routes.admin import admin_router
+    from .routes.admin_vue import admin_vue_router
     from .routes.auth import auth_router
     from .routes.comics import comics_router
     from .routes.content_search import content_search_router
@@ -255,6 +256,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(db_mgmt_router)
     app.include_router(dedup_router)
     app.include_router(comics_router)
+    app.include_router(admin_vue_router)
     app.include_router(realtime_router, prefix='/api')
 
     return app

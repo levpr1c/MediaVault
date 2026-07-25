@@ -5,12 +5,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-from typing import Any
-
-from fastapi.responses import JSONResponse
 
 from .helpers import log_error, log_info, log_info_green
 
@@ -132,3 +128,9 @@ def get_plugin_download_folder(site_name: str, app=None) -> str:
         except Exception:
             pass
     return ''
+
+
+# Legacy aliases (underscore-prefixed, for routes transitioning from web_app)
+_get_plugin_for_site = get_plugin_for_site
+_get_plugin_download_folder = get_plugin_download_folder
+_get_plugin_site_folders = get_plugin_site_folders

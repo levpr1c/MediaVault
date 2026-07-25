@@ -13,15 +13,18 @@ import time
 
 from PIL import Image
 
+import app.state
+
 from ..config import (
     _DB_PATH,
     _THUMB_LARGE,
     _THUMB_RATIO_LIMIT,
     _THUMB_XL,
     _VIDEO_EXTS,
+    load_settings,
 )
 from ..database import _ensure_db_schema, get_db
-from ..helpers import log_debug
+from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
 
 
 def _make_thumbnail_bytes(filepath: str) -> bytes | None:
@@ -91,6 +94,23 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
     except Exception as e:
         log_debug('_make_thumbnail IMAGE ERROR  path=%s: %s', filepath, e)
         return None
+
+
+def _compute_dhash(filepath: str) -> str:
+    """Compute difference hash (dHash) for an image file. Returns 16-char hex string or empty string on failure."""
+    try:
+        Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
+        with Image.open(filepath) as img:
+            gray = img.convert('L')
+            small = gray.resize((9, 8), Image.LANCZOS)
+            bits = []
+            for y in range(8):
+                for x in range(8):
+                    bits.append('1' if small.getpixel((x, y)) > small.getpixel((x + 1, y)) else '0')
+            hex_str = hex(int(''.join(bits), 2))[2:]
+            return hex_str.zfill(16)
+    except Exception:
+        return ''
 
 
 def get_thumbnail(filepath: str) -> bytes | None:
@@ -196,3 +216,64 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
     else:
         log_debug('_get_thumbnail_async FAILED  path=%s size=%d', filepath, fsize)
     return data
+
+
+# ── Регенерация всех миниатюр ──
+
+
+def _regen_all_thumbnails() -> None:
+    """Regenerate all thumbnails for all image/video files in the DB."""
+    try:
+        s = load_settings()
+        media_dir = s.get('media_dir', '')
+        db = get_db()
+        db.execute('DELETE FROM thumbnail_cache')
+        db.commit()
+        files = db.execute('SELECT path FROM files WHERE type IN ("image", "video")').fetchall()
+        db.close()
+        total = len(files)
+        generated = 0
+        skipped = 0
+        failed = 0
+        app.state.thumb_regen_progress = {
+            'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'all',
+        }
+        app.state.thumb_regen_cancel = False
+        log_debug('_regen_all_thumbnails: regenerating %d thumbnails', total)
+        for i, row in enumerate(files):
+            if app.state.thumb_regen_cancel:
+                log_debug('_regen_all_thumbnails: cancelled at %d/%d', i, total)
+                break
+            full = os.path.join(media_dir, row[0]) if media_dir else row[0]
+            t0 = time.time()
+            if os.path.exists(full):
+                try:
+                    data = get_thumbnail(full)
+                    elapsed = time.time() - t0
+                    if data:
+                        generated += 1
+                        log_debug_green('_regen_all_thumbnails [%d/%d] GENERATED (%.2fs) %s', i + 1, total, elapsed, row[0])
+                    else:
+                        failed += 1
+                        log_debug_red('_regen_all_thumbnails [%d/%d] FAILED (%.2fs) %s', i + 1, total, elapsed, row[0])
+                except Exception as e:
+                    elapsed = time.time() - t0
+                    failed += 1
+                    log_debug_red('_regen_all_thumbnails [%d/%d] ERROR (%.2fs) %s: %s', i + 1, total, elapsed, row[0], e)
+            else:
+                elapsed = time.time() - t0
+                skipped += 1
+                log_debug('_regen_all_thumbnails [%d/%d] SKIP (not found) (%.2fs) %s', i + 1, total, elapsed, row[0])
+            app.state.thumb_regen_progress['current'] = i + 1
+            app.state.thumb_regen_progress['skipped'] = skipped
+        log_debug('_regen_all_thumbnails: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
+    except Exception as e:
+        log_error('_regen_all_thumbnails error: %s', e)
+    finally:
+        app.state.thumb_regen_progress['running'] = False
+        app.state.thumb_regen_cancel = False
+
+
+# Legacy aliases (underscore-prefixed, for routes transitioning from web_app)
+_get_thumbnail = get_thumbnail
+_get_thumbnail_async = get_thumbnail_async

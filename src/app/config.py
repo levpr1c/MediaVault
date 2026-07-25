@@ -8,10 +8,13 @@
 """
 
 import contextlib
+import hashlib
 import json
 import os
 import re
 import sys
+
+from PIL import Image
 
 # ── Основная директория проекта ──
 
@@ -43,6 +46,12 @@ ASPECT_RATIO_RE = re.compile(r'^\d+:\d+$')
 
 API_DELAY = 1.0
 UA = 'curl/8.20.0'
+
+# ── HTTP timeouts (seconds) ──
+HTTP_TIMEOUT_SHORT = 10
+HTTP_TIMEOUT_MEDIUM = 30
+HTTP_TIMEOUT_LONG = 120
+BACKEND_REQUEST_TIMEOUT = 15
 
 # ── Расширения файлов ──
 
@@ -102,3 +111,84 @@ def save_settings(s: dict) -> None:
         json.dump(s, f, indent=2)
     with contextlib.suppress(OSError):
         os.chmod(SETTINGS_FILE, 0o600)
+
+
+# ── Утилиты путей ──
+
+def _norm_path(path: str) -> str:
+    return os.path.abspath(os.path.realpath(path))
+
+
+_RESTRICTED_FOLDERS = ['nhentai', 'comics']
+
+
+def _is_restricted_path(path: str) -> bool:
+    parts = path.replace('\\', '/').lower().split('/')
+    return any(folder in parts for folder in _RESTRICTED_FOLDERS)
+
+
+def _safe_media_path(requested_path: str, settings: dict, allow_restricted: bool = False) -> str | None:
+    """Resolve a path (relative or absolute) to an existing file."""
+    result = None
+    if os.path.isabs(requested_path):
+        c = os.path.realpath(requested_path)
+        if os.path.exists(c):
+            result = c
+    if not result:
+        md = settings.get('media_dir', '')
+        if md:
+            md_real = _norm_path(md)
+            parts = requested_path.replace('\\', '/').split('/')
+            for i in range(len(parts) + 1):
+                suffix = '/'.join(parts[i:])
+                if not suffix:
+                    continue
+                candidate = _norm_path(os.path.join(md_real, suffix))
+                if os.path.exists(candidate) and candidate.startswith(md_real.rstrip('/') + '/'):
+                    result = candidate
+                    break
+        else:
+            c = _norm_path(requested_path)
+            if os.path.exists(c):
+                result = c
+    if result and not allow_restricted and _is_restricted_path(result):
+        return None
+    return result
+
+
+# ── Типы файлов и размеры ──
+
+def _get_file_type(ext: str) -> str:
+    """Returns 'image', 'video', 'audio', or 'other' based on file extension."""
+    if ext in _IMAGE_EXTS:
+        return 'image'
+    if ext in _VIDEO_EXTS:
+        return 'video'
+    if ext in _AUDIO_EXTS:
+        return 'audio'
+    return 'other'
+
+
+def _get_image_dimensions(filepath: str) -> tuple[int, int]:
+    """Returns (width, height) tuple or (0, 0) for non-image files."""
+    try:
+        with Image.open(filepath) as img:
+            return img.width, img.height
+    except Exception:
+        return 0, 0
+
+
+# ── Хеширование ──
+
+def compute_md5(filepath: str) -> str:
+    h = hashlib.md5()
+    with open(filepath, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _md5_from_filename(filename: str) -> str | None:
+    """Extract MD5 hash from filename if it starts with a 32-char hex string."""
+    m = re.match(r'^([0-9a-fA-F]{32})', filename)
+    return m.group(1).lower() if m else None

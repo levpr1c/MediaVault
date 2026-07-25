@@ -21,7 +21,11 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+import re
+
 from .config import _DB_PATH, _ensure_db_dir
+from .helpers import log_debug_green, log_error, log_info, log_info_yellow, log_warning
+from .state import settings
 
 # ── Соединение с БД (sync) ──
 
@@ -264,3 +268,112 @@ def _ensure_db_schema():
         db.close()
     except Exception:
         pass
+
+
+# ── Поиск и очистка записей ──
+
+def find_file_in_db(file_rel_path):
+    if not os.path.exists(_DB_PATH):
+        return None
+    try:
+        db = get_db()
+        attempts = [
+            file_rel_path,
+            '/' + file_rel_path,
+            file_rel_path.lstrip('/'),
+        ]
+        if settings.get('media_dir'):
+            md = settings['media_dir'].rstrip('/')
+            child = os.path.basename(md)
+            if child:
+                attempts.append(child + '/' + file_rel_path.lstrip('/'))
+        attempts.append(os.path.basename(file_rel_path))
+        row = None
+        for a in attempts:
+            row = db.execute('SELECT path, name, tags, type FROM files WHERE path = ?', [a]).fetchone()
+            if row:
+                break
+        db.close()
+        if row:
+            return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
+    except Exception:
+        pass
+    return None
+
+
+def _remove_stale_record(db, rel_path, reason=''):
+    log_warning('stale record: path=%s reason=%s — removing from DB', rel_path, reason)
+    try:
+        db.execute('DELETE FROM file_tags WHERE path = ?', [rel_path])
+        db.execute('DELETE FROM files WHERE path = ?', [rel_path])
+        return True
+    except Exception as e:
+        log_error('stale record: failed to remove path=%s: %s', rel_path, e)
+        return False
+
+
+def _relocate_or_clean(old_rel_path):
+    """Search for a file by basename in media_dir. If found, update DB path.
+    If not found, delete the stale DB record. Returns new safe path or None."""
+    md = settings.get('media_dir', '')
+    if not md or not os.path.isdir(md):
+        return None
+    basename = os.path.basename(old_rel_path)
+    found = None
+    for root, _, files in os.walk(md):
+        for f in files:
+            if f == basename:
+                found = os.path.join(root, f)
+                break
+        if found:
+            break
+    if found:
+        new_rel = os.path.relpath(found, md)
+        if os.path.exists(_DB_PATH):
+            try:
+                db = get_db()
+                db.execute('UPDATE files SET path = ? WHERE path = ?', [new_rel, old_rel_path])
+                db.commit()
+                db.close()
+                log_info('[Relocate] %s → %s', old_rel_path, new_rel)
+            except Exception as e:
+                log_error('[Relocate] DB update failed: %s', e)
+        return found
+    # Guard: if media_dir appears unmounted (empty), do NOT delete records
+    try:
+        entries = [e for e in os.listdir(md) if not e.startswith('.')]
+        if not entries:
+            log_info_yellow('[Relocate] media_dir empty/unmounted, skip delete for %s', old_rel_path)
+            return None
+    except Exception:
+        return None
+    # Not found → delete stale record
+    if os.path.exists(_DB_PATH):
+        try:
+            db = get_db()
+            db.execute('DELETE FROM file_tags WHERE path = ?', [old_rel_path])
+            db.execute('DELETE FROM files WHERE path = ?', [old_rel_path])
+            db.commit()
+            db.close()
+            log_info('[Relocate] Deleted stale DB record: %s', old_rel_path)
+        except Exception as e:
+            log_error('[Relocate] DB delete failed: %s', e)
+    return None
+
+
+def _get_tag_categories():
+    """Returns ({tag: color}, {tag: (category, color)}) dicts."""
+    try:
+        db = get_db()
+        rows = db.execute(
+            'SELECT m.tag_name, m.category, c.color FROM tag_category_members m JOIN tag_categories c ON m.category = c.name'
+        ).fetchall()
+        db.close()
+        tag_colors = {}
+        cat_map = {}
+        for tag_name, cat_name, color in rows:
+            tag_colors[tag_name] = color
+            cat_map[tag_name] = (cat_name, color)
+        return tag_colors, cat_map
+    except Exception:
+        return {}, {}

@@ -4,6 +4,7 @@ MediaVault core содержит только PluginManager.
 Плагины живут в папке plugins/ и НЕ являются частью MediaVault.
 """
 
+import contextlib
 import importlib.util
 import json
 import logging
@@ -103,10 +104,8 @@ class PluginManager:
             spec.loader.exec_module(module)
         finally:
             for p in added_paths:
-                try:
+                with contextlib.suppress(ValueError):
                     sys.path.remove(p)
-                except ValueError:
-                    pass
 
         plugin_class = None
         for attr_name in dir(module):

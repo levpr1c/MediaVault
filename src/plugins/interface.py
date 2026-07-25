@@ -19,6 +19,8 @@
     "download_folder": "ПапкаДляЗагрузок",
     "plugin_type": "both",              // "search" | "gallery" | "both"
     "gallery_type": "manga",            // "manga" | "single" (если plugin_type = gallery/both)
+    "base_url": "https://example.com",
+    "mirror": "https://mirror.example.com",
     "credential_fields": {              // что показывать на странице API Keys
         "username": { "type": "string", "title": "Логин", "default": "" },
         "password": { "type": "string", "title": "Пароль", "format": "password", "default": "" }
@@ -39,6 +41,8 @@
 | `download_folder` | string | да | Имя папки для загрузок (создаётся внутри DownloadDir). |
 | `plugin_type` | string | да | Тип плагина: `"search"` — только поиск, `"gallery"` — только галерея, `"both"` — и то и другое. |
 | `gallery_type` | string | условно | Тип галереи: `"manga"` — многостраничная, `"single"` — одиночные файлы. Обязателен при plugin_type = gallery/both. |
+| `base_url` | string | нет | Основной URL сайта для API-запросов. Используется для health-check (ping) плагина. |
+| `mirror` | string | нет | Зеркало сайта. Используется как fallback URL для ping если base_url недоступен. |
 | `credential_fields` | object | нет | Схема полей для ввода учетных данных на странице API Keys. Каждое поле — объект с параметрами: type, title, format, default. |
 | `min_app_version` | string | нет | Минимальная версия MediaVault, с которой совместим плагин (semver). Если не указан — считается совместимым с любой. |
 """

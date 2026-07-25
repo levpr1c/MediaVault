@@ -11,6 +11,7 @@ import os
 import re
 import threading
 import time
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -51,6 +52,9 @@ _md5_cache: dict = {}
 # ── HTTP proxy constants ──
 PROXY_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5",
+    "Accept-Encoding": "gzip, deflate, br",
 }
 
 
@@ -421,13 +425,18 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-async def _proxy_with_retry(url: str, max_retries: int = 9) -> httpx.Response:
-    timeouts = [0.3, 0.5, 1, 2, 4, 8, 16, 32, 64]  # seconds
+async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
+    timeouts = [2, 4, 8, 15, 30]  # seconds — total budget ~59s
     for attempt in range(max_retries):
         timeout = timeouts[attempt]
         try:
+            parsed = urlparse(url)
+            if 'donmai.us' in parsed.netloc:
+                referer = 'https://danbooru.donmai.us/'
+            else:
+                referer = f'{parsed.scheme}://{parsed.netloc}/'
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=PROXY_HEADERS) as client:
-                resp = await client.get(url, headers={"Referer": url})
+                resp = await client.get(url, headers={**PROXY_HEADERS, "Referer": referer})
             if resp.status_code == 200:
                 log_debug_green('api_media: proxy success for %s (attempt %d, %.1fs)', url, attempt + 1, timeout)
                 return resp
@@ -462,6 +471,9 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                 try:
                     upstream = await _proxy_with_retry(filepath)
                     if upstream.status_code != 200:
+                        if upstream.status_code in (403, 404):
+                            # Pass through CDN blocks / not found
+                            return upstream
                         raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
                     ct = upstream.headers.get('content-type', 'application/octet-stream')
                     if not ct.startswith('image/') and not ct.startswith('video/'):

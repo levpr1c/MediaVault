@@ -60,11 +60,12 @@ class ApiRawBackend:
     async def _fetch_danbooru(self, md5, login, api_key):
         url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
         auth = (login, api_key) if login and api_key else None
+        headers = {'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}
         log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if auth else 'NO')
         async with httpx.AsyncClient() as client:
             for attempt in range(3):
                 try:
-                    r = await client.get(url, headers={'User-Agent': UA}, auth=auth, timeout=BACKEND_REQUEST_TIMEOUT)
+                    r = await client.get(url, headers=headers, auth=auth, timeout=BACKEND_REQUEST_TIMEOUT)
                     log_debug_red('[Danbooru] fetch: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
                     if r.status_code == 200 and r.text.strip():
                         data = r.json()
@@ -82,6 +83,9 @@ class ApiRawBackend:
                                     'file_url': fu,
                                     'large_file_url': p.get('large_file_url', '') or fu,
                                     'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/')}
+                    elif r.status_code == 401 and auth:
+                        log_debug_red('[Danbooru] fetch: HTTP 401 with auth, retrying without auth...')
+                        auth = None
                     else:
                         log_debug_red('[Danbooru] fetch: HTTP %d, body_preview=%s', r.status_code, r.text[:200])
                 except Exception as e:

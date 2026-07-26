@@ -472,8 +472,13 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                     upstream = await _proxy_with_retry(filepath)
                     if upstream.status_code != 200:
                         if upstream.status_code in (403, 404):
-                            # Pass through CDN blocks / not found
-                            return upstream
+                            # Pass through CDN blocks / not found as a plain Response
+                            # (cannot return httpx.Response — FastAPI jsonable_encoder hits TransportSocket)
+                            return Response(
+                                content=upstream.content[:10 * 1024 * 1024],
+                                status_code=upstream.status_code,
+                                media_type=upstream.headers.get('content-type', 'text/plain'),
+                            )
                         raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
                     ct = upstream.headers.get('content-type', 'application/octet-stream')
                     if not ct.startswith('image/') and not ct.startswith('video/'):

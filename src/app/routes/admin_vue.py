@@ -47,7 +47,7 @@ _SOURCE_CAPABILITIES = {
 }
 
 # Enforce dependency order: preview/details require search results
-_TEST_ORDER = {'ping': 0, 'search': 1, 'preview': 2, 'details': 3}
+_TEST_ORDER = {'ping': 0, 'ping_mirror': 0, 'search': 1, 'preview': 2, 'details': 3}
 
 _SOURCE_BASE_URLS = {
     'rule34': 'https://api.rule34.xxx',
@@ -264,7 +264,7 @@ async def api_admin_vue_ping_test(request: Request, user: dict = Depends(require
     )
 
 
-_VALID_TESTS = {'ping', 'search', 'preview', 'details'}
+_VALID_TESTS = {'ping', 'ping_mirror', 'search', 'preview', 'details'}
 
 
 @admin_vue_router.get('/api/admin-vue/source-test')
@@ -338,28 +338,16 @@ async def _source_test_stream(request: Request, source_ids: list[str], test_name
 
     pm = getattr(request.app.state, 'plugin_manager', None)
     plugin_names: list[str] = []
+    plugin_mirror_urls: dict[str, str] = {}
     if pm:
         for info in pm.list_loaded():
             name = info.get('name', '')
             if name and name not in seen and 'search' in info.get('methods', []):
                 plugin_names.append(name)
-
-    # Collect ALL pingable URLs per plugin (base_url + mirror as separate entries)
-    plugin_ping_entries: dict[str, list[tuple[str, str]]] = {}
-    if pm:
-        for info in pm.list_loaded():
-            meta = info.get('metadata', {}) or {}
-            pname = info.get('name', '')
-            if pname and pname in plugin_names:
-                entries: list[tuple[str, str]] = []
-                base_url = (meta.get('base_url') or '').strip()
+                meta = info.get('metadata', {}) or {}
                 mirror = (meta.get('mirror') or '').strip()
-                if base_url:
-                    entries.append((pname, base_url))
                 if mirror:
-                    entries.append((f'{pname}_mirror', mirror))
-                if entries:
-                    plugin_ping_entries[pname] = entries
+                    plugin_mirror_urls[name] = mirror
 
     all_known = set(all_source_ids) | set(plugin_names)
     valid_sources = [s for s in source_ids if s in all_known]
@@ -374,6 +362,8 @@ async def _source_test_stream(request: Request, source_ids: list[str], test_name
         src_caps = _SOURCE_CAPABILITIES.get(src_id, ['ping'])
         if src_id in plugin_names:
             src_caps = ['ping', 'search', 'preview', 'details']
+            if src_id in plugin_mirror_urls:
+                src_caps.append('ping_mirror')
 
         applicable_tests = sorted(
             (t for t in test_names if t in src_caps),
@@ -398,43 +388,22 @@ async def _source_test_stream(request: Request, source_ids: list[str], test_name
             if await request.is_disconnected():
                 break
 
-            # Plugin ping emits per-URL events; skip generic testing event for it
-            if not (test_name == 'ping' and src_id in plugin_ping_entries):
-                yield _sse(
-                    {
-                        'status': 'testing',
-                        'source': src_id,
-                        'step': test_name,
-                        'step_index': step_idx,
-                        'total_steps': total_steps,
-                    }
-                )
+            yield _sse(
+                {
+                    'status': 'testing',
+                    'source': src_id,
+                    'step': test_name,
+                    'step_index': step_idx,
+                    'total_steps': total_steps,
+                }
+            )
 
             try:
-                if test_name == 'ping' and src_id in plugin_ping_entries:
-                    for entry_name, entry_url in plugin_ping_entries[src_id]:
-                        yield _sse({
-                            'status': 'testing',
-                            'source': entry_name,
-                            'name': entry_name,
-                            'url': entry_url,
-                            'step': 'ping',
-                        })
-                        entry_result = await _step_ping(src_id, custom_url=entry_url)
-                        if not entry_result.get('ok', False):
-                            source_ok = False
-                        yield _sse({
-                            'status': 'step_result',
-                            'source': entry_name,
-                            'name': entry_name,
-                            'url': entry_url,
-                            'step': 'ping',
-                            'ok': entry_result.get('ok', False),
-                            **{k: v for k, v in entry_result.items() if k != 'ok'},
-                        })
-                    result = {'ok': source_ok}
-                elif test_name == 'ping':
+                if test_name == 'ping':
                     result = await _step_ping(src_id, custom_url='')
+                elif test_name == 'ping_mirror':
+                    mirror_url = plugin_mirror_urls.get(src_id, '')
+                    result = await _step_ping(src_id, custom_url=mirror_url)
                 elif test_name == 'search':
                     result, search_results_cache = await _step_search(src_id, settings, plugin_names=plugin_names, plugin_manager=pm, custom_tag=custom_tag)
                 elif test_name == 'preview':
@@ -451,17 +420,15 @@ async def _source_test_stream(request: Request, source_ids: list[str], test_name
             if not result.get('ok', False):
                 source_ok = False
 
-            # Plugin ping events already emitted per-URL above; skip generic step_result
-            if not (test_name == 'ping' and src_id in plugin_ping_entries):
-                yield _sse(
-                    {
-                        'status': 'step_result',
-                        'source': src_id,
-                        'step': test_name,
-                        'ok': result.get('ok', False),
-                        **{k: v for k, v in result.items() if k != 'ok'},
-                    }
-                )
+            yield _sse(
+                {
+                    'status': 'step_result',
+                    'source': src_id,
+                    'step': test_name,
+                    'ok': result.get('ok', False),
+                    **{k: v for k, v in result.items() if k != 'ok'},
+                }
+            )
 
         _sse_sources_ok[src_id] = source_ok
         yield _sse({'status': 'source_complete', 'source': src_id, 'ok': source_ok})

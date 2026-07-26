@@ -15,7 +15,6 @@ dependencies = [
     "SecretStorage; sys_platform != 'win32'",
     "beautifulsoup4>=4.12.0",
     "lxml>=5.1.0",
-    "flask",           # transitive dep: src/app/routes/misc.py imports web_app.py
     "werkzeug",
     "requests",  # transitive dep: external plugins import requests
     # --- New stack (v2 prep) ---
@@ -107,6 +106,7 @@ sqlalchemy.url = "sqlite+aiosqlite:///~/.local/share/MediaVault/MediaVaultDataBa
 
 [dependency-groups]
 dev = [
+    "flask>=3.1.0",     # test client: conftest.py uses Flask + FlaskClient
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.0",

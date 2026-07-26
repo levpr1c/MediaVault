@@ -4,6 +4,7 @@ Works for public posts; NSFW posts return None.
 """
 
 import base64
+import contextlib
 import logging
 import re
 import time
@@ -340,10 +341,8 @@ class JoyReactorGraphQLNoLogin:
             created_at: datetime | None = None
             dt_str = node.get("createdAt")
             if dt_str:
-                try:
+                with contextlib.suppress(ValueError, TypeError):
                     created_at = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-                except (ValueError, TypeError):
-                    pass
 
             file_count = 0
             preview_url: str | None = None
@@ -425,10 +424,8 @@ class JoyReactorGraphQLNoLogin:
         created_at: datetime | None = None
         dt_str = node.get("createdAt")
         if dt_str:
-            try:
+            with contextlib.suppress(ValueError, TypeError):
                 created_at = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                pass
 
         rating = node.get("rating", 0) or 0
 

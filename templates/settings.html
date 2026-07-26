@@ -204,7 +204,6 @@
               <div id="stBackendList">
                 {% set fb = s.get('fetch_backend', {}) %}
                 {% set key_sites = [('rule34','siteRule34',['api_raw','gallerydl']),('danbooru','siteDanbooru',['api_raw','gallerydl']),('nhentai','siteNhentai',['api_raw','gallerydl']),('ehentai','siteEhentai',['api_raw','gallerydl'])] %}
-                {% set nokey_sites = [('kemono','siteKemono',['gallerydl']),('coomer','siteCoomer',['gallerydl'])] %}
                 {% for site_id, site_key, backends in key_sites %}
                 <div class="backend-row">
                   <span class="backend-icon" id="stIcon{{ site_id }}">{% if site_id == 'rule34' %}<svg width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#ee3344"/><text x="12" y="16" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="13" font-weight="700" fill="#fff">34</text></svg>{% elif site_id == 'danbooru' %}<svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 3h7c3 0 8 1 8 9s-5 9-8 9H5V3zm4 4v10h3c2 0 4-1 4-5s-2-5-4-5H9z" fill="#BA9570" stroke="#000" stroke-width="2" stroke-linejoin="round"/></svg>{% elif site_id == 'nhentai' %}<svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 4v16h4v-8l6 8h4V4h-4v8l-6-8H4z" fill="#ED2754"/></svg>{% elif site_id == 'ehentai' %}<svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 3H3v18h18V3H5zm14 2v14H7V5h12zM9 8h6v2H9V8zm0 4h6v2H9v-2zm0 4h6v2H9v-2z" fill="#BA4B4B"/></svg>{% endif %}</span>
@@ -218,20 +217,6 @@
                   </select>
                 </div>
                 {% endfor %}
-                <div class="backend-nokey-row">
-                {% for site_id, site_key, backends in nokey_sites %}
-                  <div class="backend-nokey-site">
-                    <span class="backend-icon" id="stIcon{{ site_id }}">{% if site_id == 'kemono' %}<svg width="22" height="22" viewBox="0 0 24 24"><path d="M10 3l-6 4v2l2 1v3l2 3v4h8v-4l2-3v-3l2-1V7l-6-4h-4zm-2 7l1 2-1 2-1-2 1-2zm8 0l1 2-1 2-1-2 1-2z" fill="#E6702F"/></svg>{% elif site_id == 'coomer' %}<svg width="22" height="22" viewBox="0 0 24 24"><path d="M10 3l-6 4v2l2 1v3l2 3v4h8v-4l2-3v-3l2-1V7l-6-4h-4zm-2 8l1 2-1 2-1-2 1-2zm8 0l1 2-1 2-1-2 1-2z" fill="#3B82F6"/></svg>{% endif %}</span>
-                    <span style="font-weight:600;font-size:13px"><span data-i18n="{{ site_key }}">{{ _(site_key) }}</span></span>
-                    <select class="admin-field-input backend-select" data-site="{{ site_id }}" style="max-width:150px;font-size:12px;padding:4px 8px">
-                      {% for b in backends %}
-                      {% set cur = fb.get(site_id, 'gallerydl') %}
-                      <option value="{{ b }}" {{ 'selected' if cur == b }}>{{ _( 'backendGallerydl' if b == 'gallerydl' else 'backendApiRaw' ) }}</option>
-                      {% endfor %}
-                    </select>
-                  </div>
-                {% endfor %}
-                </div>
               </div>
               <button class="action-btn action-btn-primary" onclick="SettingsApp.saveBackends()" style="margin-top:8px">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
@@ -520,7 +505,7 @@ var SettingsApp = (function() {
 
   /* ─── BACKEND SELECTION ─── */
   function loadBackends() {
-    var sites = ['rule34','danbooru','nhentai','ehentai','kemono','coomer'];
+    var sites = ['rule34','danbooru','nhentai','ehentai'];
     if (!window.SiteIcons) return;
     sites.forEach(function(id) {
       var el = document.getElementById('stIcon' + id);

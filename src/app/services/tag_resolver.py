@@ -21,6 +21,7 @@ from io import StringIO
 
 import httpx
 
+from ..config import HTTP_TIMEOUT_MEDIUM
 from ..helpers import log_debug, log_error
 
 _MAX_CHAIN_DEPTH = 10
@@ -135,7 +136,7 @@ class TagAliasResolver:
         try:
             while True:
                 params['page'] = page
-                resp = httpx.get(url, headers=headers, params=params, timeout=15)
+                resp = httpx.get(url, headers=headers, params=params, timeout=HTTP_TIMEOUT_MEDIUM)
                 resp.raise_for_status()
                 aliases = resp.json()
 
@@ -178,7 +179,7 @@ class TagAliasResolver:
         try:
             while True:
                 params['page'] = page
-                resp = httpx.get(url, params=params, timeout=15)
+                resp = httpx.get(url, params=params, timeout=HTTP_TIMEOUT_MEDIUM)
                 resp.raise_for_status()
                 aliases = resp.json()
 
@@ -223,7 +224,7 @@ class TagAliasResolver:
 
         for url in csv_urls:
             try:
-                resp = httpx.get(url, timeout=30)
+                resp = httpx.get(url, timeout=HTTP_TIMEOUT_MEDIUM)
                 if resp.status_code != 200:
                     continue
                 self._parse_deepghs_csv(resp.text)
@@ -238,7 +239,7 @@ class TagAliasResolver:
             ]
             for url in json_urls:
                 try:
-                    resp = httpx.get(url, timeout=30)
+                    resp = httpx.get(url, timeout=HTTP_TIMEOUT_MEDIUM)
                     if resp.status_code != 200:
                         continue
                     self._parse_deepghs_json(resp.text)

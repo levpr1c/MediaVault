@@ -17,6 +17,8 @@ import time
 
 import httpx
 
+from ..config import HTTP_TIMEOUT_MEDIUM
+
 # ── Rate limiter ────────────────────────────────────────────────────────────
 
 class _RateLimiter:
@@ -65,7 +67,7 @@ class BooruClientBase:
         return {'User-Agent': self.USER_AGENT}
 
     def _request(self, url: str, params: dict | None = None,
-                 headers: dict | None = None, timeout: float = 30) -> httpx.Response:
+                 headers: dict | None = None, timeout: float = HTTP_TIMEOUT_MEDIUM) -> httpx.Response:
         """Выполнить запрос с rate limiting и retry на 429."""
         merged_headers = {**self._get_headers(), **(headers or {})}
         self._limiter.wait()

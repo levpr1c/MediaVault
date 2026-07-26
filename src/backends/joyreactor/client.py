@@ -7,6 +7,7 @@ Provides authenticated access to JoyReactor's GraphQL API:
 """
 
 import base64
+import contextlib
 import logging
 import re
 import time
@@ -248,7 +249,7 @@ class GraphQLClient:
                 logger.info("Session expired (HTTP %d), re-logging...", e.response.status_code)
                 self._is_authenticated = False
                 if not self.login():
-                    raise AuthError("Re-login failed after HTTP %d" % e.response.status_code)
+                    raise AuthError(f"Re-login failed after HTTP {e.response.status_code}") from e
             else:
                 raise
 
@@ -444,10 +445,8 @@ class GraphQLClient:
         created_at: datetime | None = None
         dt_str = node.get("createdAt")
         if dt_str:
-            try:
+            with contextlib.suppress(ValueError, TypeError):
                 created_at = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                pass
 
         attributes = node.get("attributes", []) or []
         file_count = 0
@@ -700,10 +699,8 @@ class GraphQLClient:
         created_at: datetime | None = None
         dt_str = node.get("createdAt")
         if dt_str:
-            try:
+            with contextlib.suppress(ValueError, TypeError):
                 created_at = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                pass
 
         attributes = node.get("attributes", []) or []
         file_count = 0

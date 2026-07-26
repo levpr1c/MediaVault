@@ -1,0 +1,1069 @@
+<script setup lang="ts">
+import { onMounted, computed, ref } from 'vue'
+import { usePingTest } from '../composables/usePingTest'
+import type { PingResult, SourceTestResult } from '../composables/usePingTest'
+
+const {
+  sources,
+  results,
+  isRunning,
+  totalSources,
+  completedSources,
+  okCount,
+  errorCount,
+  loadError,
+  selectedSources,
+  selectedTests,
+  sourceCapabilities,
+  sourceTestResults,
+  runningSources,
+  availableTests,
+  testDisabled,
+  loadSources,
+  runTests,
+  cancelTests,
+  toggleSource,
+  toggleAllSources,
+  toggleTest,
+  toggleAllTests,
+  customTag,
+} = usePingTest()
+
+// Mirror state
+const mirrorEnabled = ref<Set<string>>(new Set())
+const mirrorUrls = ref<Record<string, string>>({})
+
+let cleanup: (() => void) | null = null
+
+onMounted(() => {
+  loadSources()
+})
+
+function handleRun() {
+  if (isRunning.value) return
+  cleanup = runTests()
+}
+
+function handleRetry() {
+  loadSources()
+}
+
+function handleCancel() {
+  cancelTests()
+}
+
+const progressPercent = computed(() => {
+  if (totalSources.value === 0) return 0
+  return Math.round((completedSources.value / totalSources.value) * 100)
+})
+
+const segmentData = computed(() => {
+  return sources.value.map((src) => {
+    const result = sourceTestResults[src.id]
+    let status: 'pending' | 'testing' | 'success' | 'fail' = 'pending'
+    if (runningSources.value.has(src.id)) {
+      status = 'testing'
+    } else if (result?.status === 'ok') {
+      status = 'success'
+    } else if (result?.status === 'error' || result?.status === 'skipped') {
+      status = 'fail'
+    }
+    return { id: src.id, name: src.name, status }
+  })
+})
+
+const barSegments = computed(() => {
+  return segmentData.value.filter(seg => selectedSources.value.has(seg.id))
+})
+
+const sourceList = computed(() => {
+  // Show loaded sources; merge with results for ordered display
+  const ids = sources.value.map((s) => s.id)
+  // Also include any result keys not in source list (shouldn't happen but safe)
+  for (const key of Object.keys(results)) {
+    if (!ids.includes(key)) ids.push(key)
+  }
+  return ids
+})
+
+// ── Expandable rows ──
+const expandedSources = ref<Set<string>>(new Set())
+
+function toggleExpand(id: string) {
+  const newSet = new Set(expandedSources.value)
+  if (newSet.has(id)) newSet.delete(id)
+  else newSet.add(id)
+  expandedSources.value = newSet
+}
+
+function getSourceName(id: string): string {
+  const found = sources.value.find((s) => s.id === id)
+  return found?.name ?? id
+}
+
+function getSourceType(id: string): string {
+  const found = sources.value.find((s) => s.id === id)
+  return found?.type ?? 'builtin'
+}
+
+function getSourceMirror(id: string): string {
+  const found = sources.value.find((s) => s.id === id)
+  return (found as any)?.mirror_url ?? ''
+}
+
+function toggleMirror(id: string): void {
+  const newSet = new Set(mirrorEnabled.value)
+  if (newSet.has(id)) newSet.delete(id)
+  else newSet.add(id)
+  mirrorEnabled.value = newSet
+}
+
+function getStatusIcon(r: PingResult | string | undefined): string {
+  const status = typeof r === 'string' ? r : r?.status
+  if (!status || status === 'testing') return '\u{1F7E1}'
+  if (status === 'ok') return '\u{1F7E2}'
+  if (status === 'skipped') return '\u26AA'
+  return '\u{1F534}'
+}
+
+function getStatusLabel(r: PingResult | string | undefined): string {
+  if (!r) return '—'
+  if (typeof r === 'string') {
+    if (r === 'testing') return 'Testing...'
+    if (r === 'ok') return 'OK'
+    if (r === 'skipped') return 'Skipped'
+    return 'Error'
+  }
+  if (r.status === 'testing') return 'Testing...'
+  if (r.status === 'ok') return 'OK'
+  if (r.status === 'skipped') return 'Skipped'
+  return r.error ?? 'Error'
+}
+
+function formatMs(val: number | undefined): string {
+  if (val == null) return '—'
+  return `${val.toLocaleString()} ms`
+}
+
+function formatSpeed(val: number | undefined): string {
+  if (val == null) return '—'
+  return `${val.toFixed(1)} KB/s`
+}
+
+function formatSize(bytes: number | undefined): string {
+  if (bytes == null) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function getDotClass(id: string, test: string): string {
+  if (!selectedTests.value.has(test)) return 'pt-dot-idle'
+  const step = sourceTestResults[id]?.steps?.[test]
+  if (!step) {
+    if (runningSources.value.has(id) && sourceTestResults[id]?.currentStep === test)
+      return 'pt-dot-running'
+    return 'pt-dot-idle'
+  }
+  return step.ok ? 'pt-dot-ok' : 'pt-dot-error'
+}
+
+function getDotLabel(id: string, test: string): string {
+  if (!selectedTests.value.has(test)) return `${test}: skipped`
+  const step = sourceTestResults[id]?.steps?.[test]
+  if (!step) return `${test}: pending`
+  return `${test}: ${step.ok ? 'OK' : (step.error || 'Error')}`
+}
+
+function getInlineSegStatus(id: string, test: string): string {
+  if (!selectedTests.value.has(test)) return 'idle'
+  const step = sourceTestResults[id]?.steps?.[test]
+  if (!step) {
+    if (runningSources.value.has(id) && sourceTestResults[id]?.currentStep === test)
+      return 'running'
+    return 'idle'
+  }
+  return step.ok ? 'ok' : 'error'
+}
+</script>
+
+<template>
+  <div class="ping-test-page">
+    <!-- Header -->
+    <div class="pt-header">
+      <h1 class="pt-title">
+        <svg class="pt-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="2" y1="12" x2="22" y2="12" />
+          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+        </svg>
+        Ping Test — Проверка источников
+      </h1>
+      <div class="pt-summary">
+        <span class="pt-summary-item">
+          Всего: <strong>{{ sources.length }}</strong>
+        </span>
+        <span v-if="okCount > 0" class="pt-summary-item pt-summary-ok">
+          OK: <strong>{{ okCount }}</strong>
+        </span>
+        <span v-if="errorCount > 0" class="pt-summary-item pt-summary-error">
+          Errors: <strong>{{ errorCount }}</strong>
+        </span>
+        <span v-if="completedSources > 0 && totalSources > 0" class="pt-summary-item pt-summary-dim">
+          {{ completedSources }}/{{ totalSources }}
+        </span>
+      </div>
+    </div>
+
+
+    <!-- Source selection -->
+    <div class="pt-section">
+      <div class="pt-section-header">
+        <h3>Sources</h3>
+        <button class="pt-btn pt-btn-sm" @click="toggleAllSources">
+          {{ selectedSources.size === sources.length ? 'Deselect All' : 'Select All' }}
+        </button>
+      </div>
+      <div class="pt-source-grid">
+        <label v-for="src in sources" :key="src.id" class="pt-checkbox-label">
+          <input type="checkbox" :checked="selectedSources.has(src.id)" @change="toggleSource(src.id)" />
+          <span class="pt-source-name">{{ src.name }}</span>
+          <span class="pt-type-badge" :class="src.type === 'plugin' ? 'pt-type-plugin' : 'pt-type-builtin'">{{ src.type }}</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Test type selection -->
+    <div class="pt-section">
+      <div class="pt-section-header">
+        <h3>Test Types</h3>
+        <button class="pt-btn pt-btn-sm" @click="toggleAllTests">
+          Toggle All
+        </button>
+      </div>
+      <div class="pt-test-grid">
+        <label v-for="test in ['ping', 'search', 'preview', 'details']" :key="test"
+               :class="['pt-checkbox-label', { 'pt-checkbox-disabled': testDisabled(test).value && selectedSources.size > 0 }]">
+          <input type="checkbox" :checked="selectedTests.has(test)"
+                 :disabled="testDisabled(test).value" @change="toggleTest(test)" />
+          <span>{{ test.charAt(0).toUpperCase() + test.slice(1) }}</span>
+          <span v-if="testDisabled(test).value && selectedSources.size > 0" class="pt-disabled-note">No sources support</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Action bar -->
+    <div class="pt-actions">
+      <button class="pt-btn" :disabled="isRunning" @click="handleRun">
+        <svg v-if="isRunning" class="pt-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+        </svg>
+        <svg v-else class="pt-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="5 3 19 12 5 21 5 3" />
+        </svg>
+        {{ isRunning ? 'Testing...' : 'Run Test' }}
+      </button>
+      <button v-if="isRunning" class="pt-btn pt-btn-cancel" @click="handleCancel">
+        Cancel
+      </button>
+      <input
+        v-model="customTag"
+        class="pt-tag-input"
+        placeholder="Tag (default: cat)"
+        :disabled="isRunning"
+        @keyup.enter="handleRun"
+      />
+    </div>
+
+    <!-- Error state -->
+    <div v-if="loadError" class="pt-error">
+      <svg class="pt-error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="15" y1="9" x2="9" y2="15" />
+        <line x1="9" y1="9" x2="15" y2="15" />
+      </svg>
+      <span class="pt-error-text">Failed to load sources: {{ loadError }}</span>
+      <button class="pt-btn pt-btn-sm" @click="handleRetry">Retry</button>
+    </div>
+
+    <!-- Results table -->
+    <div class="pt-table-wrap">
+      <table class="pt-table">
+        <thead>
+          <tr>
+            <th class="pt-th-source">Source</th>
+            <th class="pt-th-status">Tests</th>
+            <th>API Latency</th>
+            <th>Download Time</th>
+            <th>Speed</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template v-for="(id, idx) in sourceList" :key="id">
+            <tr
+              :class="['pt-row', { 'pt-row-stripe': idx % 2 === 1, 'pt-row-expandable': true }]"
+              @click="toggleExpand(id)"
+              style="cursor: pointer"
+            >
+              <td class="pt-cell-source">
+                <span class="pt-expand-icon">{{ expandedSources.has(id) ? '▾' : '▸' }}</span>
+                <span class="pt-source-name">{{ getSourceName(id) }}</span>
+                <span
+                  class="pt-type-badge"
+                  :class="getSourceType(id) === 'plugin' ? 'pt-type-plugin' : 'pt-type-builtin'"
+                >
+                  {{ getSourceType(id) }}
+                </span>
+                <div class="pt-inline-segments">
+                  <div v-for="(test, ti) in ['ping', 'search', 'preview', 'details']" :key="test"
+                       class="pt-seg"
+                       :class="['pt-seg--' + getInlineSegStatus(id, test), { 'pt-seg--cut': ti < 3 }]"
+                       :title="getDotLabel(id, test)">
+                  </div>
+                </div>
+                <span v-if="runningSources.has(id) && sourceTestResults[id]" class="pt-step-progress">
+                  Step {{ Object.keys(sourceTestResults[id].steps).length + 1 }}/{{ selectedTests.size }}: {{ sourceTestResults[id].currentStep || '...' }}
+                </span>
+              </td>
+              <td class="pt-cell-status">
+                <div class="pt-dots">
+                  <span v-for="test in ['ping', 'search', 'preview', 'details']" :key="test"
+                        class="pt-dot"
+                        :class="getDotClass(id, test)"
+                        :title="getDotLabel(id, test)">
+                  </span>
+                </div>
+              </td>
+              <td class="pt-cell-num">{{ formatMs(sourceTestResults[id]?.steps?.['ping']?.latency_ms ?? results[id]?.api_latency_ms) }}</td>
+              <td class="pt-cell-num">{{ formatMs(sourceTestResults[id]?.steps?.['preview']?.latency_ms ?? results[id]?.download_time_ms) }}</td>
+              <td class="pt-cell-num">{{ formatSpeed(sourceTestResults[id]?.steps?.['preview']?.speed_kbps ?? results[id]?.speed_kbps) }}</td>
+            </tr>
+            <tr v-if="expandedSources.has(id)" class="pt-expanded-row">
+              <td colspan="5">
+                <div class="pt-step-details">
+                  <div v-if="sourceTestResults[id]" class="pt-steps">
+                    <div v-for="(step, stepName) in sourceTestResults[id].steps" :key="stepName" class="pt-step-item">
+                      <span class="pt-step-dot" :class="step.ok ? 'pt-dot-ok' : 'pt-dot-error'"></span>
+                      <span class="pt-step-name">{{ stepName }}</span>
+                      <span v-if="step.latency_ms != null" class="pt-step-latency">{{ step.latency_ms }} ms</span>
+                      <span v-if="step.status_code" class="pt-step-code">HTTP {{ step.status_code }}</span>
+                      <span v-if="step.size_bytes != null" class="pt-step-size">{{ formatSize(step.size_bytes) }}</span>
+                      <span v-if="step.speed_kbps != null" class="pt-step-speed">{{ step.speed_kbps.toFixed(1) }} KB/s</span>
+                      <span v-if="step.result_count != null" class="pt-step-count">{{ step.result_count }} results</span>
+                      <span v-if="step.tag_used" class="pt-step-tag">tag: {{ step.tag_used }}</span>
+                      <span v-if="step.error" class="pt-step-error-text">{{ step.error }}</span>
+                    </div>
+                  </div>
+                  <div v-else class="pt-empty-steps">No test results yet</div>
+                </div>
+                <div v-if="getSourceMirror(id)" class="pt-mirror-row">
+                  <label class="pt-mirror-label">
+                    <input type="checkbox" :checked="mirrorEnabled.has(id)" @change="toggleMirror(id)" />
+                    <span>Mirror:</span>
+                    <span class="pt-mirror-url">{{ getSourceMirror(id) }}</span>
+                  </label>
+                </div>
+              </td>
+            </tr>
+          </template>
+          <tr v-if="sourceList.length === 0 && !loadError" class="pt-row-empty">
+            <td colspan="5" class="pt-empty">No sources loaded</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* ─── Design tokens (matches base.css / admin.css) ─── */
+.ping-test-page {
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --surface2: #2a2a2a;
+  --surface3: #383838;
+  --text: #e0e0e0;
+  --text2: #999;
+  --accent: #64b5f6;
+  --accent-hover: #42a5f5;
+  --border: #333;
+  --border-light: #555;
+  --accent-glow: rgba(100, 181, 246, 0.12);
+  --danger: #ef5350;
+  --success: #66bb6a;
+  --warning: #ffc107;
+  --transition: 0.2s ease;
+  --radius: 8px;
+  --font: 'IBM Plex Sans', sans-serif;
+
+  padding: 28px 32px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  height: 100%;
+  overflow-y: auto;
+}
+
+/* ─── Header ─── */
+.pt-header {
+  margin-bottom: 20px;
+}
+
+.pt-title {
+  font-family: var(--font);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pt-title-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.pt-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--text2);
+}
+
+.pt-summary-ok {
+  color: var(--success);
+}
+
+.pt-summary-error {
+  color: var(--danger);
+}
+
+.pt-summary-dim {
+  opacity: 0.6;
+}
+
+
+/* ─── Inline progress segments (per-row) ─── */
+.pt-inline-segments {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.pt-seg {
+  width: 24px;
+  height: 10px;
+  background: #6b7280;
+  transition: background-color 0.3s ease;
+  flex-shrink: 0;
+}
+
+.pt-seg--ok {
+  background: #22c55e;
+}
+
+.pt-seg--error {
+  background: #ef4444;
+}
+
+.pt-seg--running {
+  background: #3b82f6;
+  animation: seg-pulse 1.2s ease-in-out infinite;
+}
+
+.pt-seg--idle {
+  background: #4b5563;
+}
+
+.pt-seg--cut {
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%);
+}
+
+@keyframes seg-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* ─── Actions ─── */
+.pt-actions {
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.pt-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pt-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pt-btn-sm {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.pt-btn-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* ─── Spinner ─── */
+.pt-spinner {
+  width: 16px;
+  height: 16px;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ─── Error ─── */
+.pt-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius);
+  margin-bottom: 20px;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.pt-error-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.pt-error-text {
+  flex: 1;
+}
+
+/* ─── Table ─── */
+.pt-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.pt-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  table-layout: fixed;
+}
+
+.pt-table thead tr {
+  background: var(--surface);
+}
+
+.pt-table th {
+  text-align: left;
+  padding: 12px 16px;
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.pt-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+.pt-table tr:last-child td {
+  border-bottom: none;
+}
+
+/* Column widths */
+.pt-th-source,
+.pt-cell-source {
+  width: 35%;
+}
+
+.pt-th-status,
+.pt-cell-status {
+  width: 18%;
+}
+
+/* ─── Row stripes ─── */
+.pt-row-stripe td {
+  background: var(--surface2);
+}
+
+.pt-row:hover td {
+  background: var(--accent-glow);
+}
+
+.pt-row-empty td {
+  border-bottom: none;
+}
+
+.pt-empty {
+  text-align: center;
+  padding: 32px 16px !important;
+  color: var(--text2);
+  font-style: italic;
+}
+
+/* ─── Source cell ─── */
+.pt-cell-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pt-source-name {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* Fix: table cells are not flex containers — use inner span */
+.pt-table td.pt-cell-source {
+  display: table-cell;
+}
+
+.pt-table td.pt-cell-source .pt-source-name,
+.pt-table td.pt-cell-source .pt-type-badge {
+  display: inline;
+}
+
+/* ─── Type badge ─── */
+.pt-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.pt-type-builtin {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.pt-type-plugin {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+
+/* ─── Status badge ─── */
+.pt-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pt-status-icon {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.pt-status-ok {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+
+.pt-status-error {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+
+.pt-status-testing {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+  animation: pulse-badge 1.2s ease-in-out infinite;
+}
+
+.pt-status-skipped {
+  background: color-mix(in srgb, var(--text2) 12%, transparent);
+  color: var(--text2);
+}
+
+@keyframes pulse-badge {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+/* ─── Numeric cells ─── */
+.pt-cell-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ─── Tag cell ─── */
+.pt-cell-tag {
+  white-space: nowrap;
+}
+
+.pt-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--surface3);
+  color: var(--accent);
+  font-family: 'IBM Plex Sans', monospace;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pt-dim {
+  color: var(--text2);
+}
+
+/* ─── Sections (source & test checkboxes) ─── */
+.pt-section {
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 16px;
+}
+
+.pt-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.pt-section-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.pt-source-grid,
+.pt-test-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.pt-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background var(--transition);
+  font-size: 13px;
+}
+
+.pt-checkbox-label:hover {
+  background: var(--accent-glow);
+}
+
+.pt-checkbox-label input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.pt-checkbox-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pt-checkbox-disabled:hover {
+  background: transparent;
+}
+
+.pt-disabled-note {
+  font-size: 11px;
+  color: var(--text2);
+  font-style: italic;
+}
+
+/* ─── Expandable rows ─── */
+.pt-row-expandable td {
+  cursor: pointer;
+}
+
+.pt-expand-icon {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  color: var(--text2);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.pt-expanded-row td {
+  padding: 0 !important;
+  border-bottom: 1px solid var(--border);
+}
+
+.pt-step-details {
+  padding: 12px 16px 12px 40px;
+  background: var(--surface2);
+}
+
+.pt-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pt-step-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.pt-step-item:last-child {
+  border-bottom: none;
+}
+
+.pt-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.pt-step-ok {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+
+.pt-step-error {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+
+.pt-step-name {
+  font-weight: 600;
+  color: var(--text);
+  min-width: 60px;
+}
+
+.pt-step-latency,
+.pt-step-code,
+.pt-step-size,
+.pt-step-speed,
+.pt-step-count {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pt-step-tag {
+  color: var(--accent);
+  font-family: 'IBM Plex Sans', monospace;
+  font-size: 12px;
+}
+
+.pt-step-error-text {
+  color: var(--danger);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.pt-empty-steps {
+  color: var(--text2);
+  font-style: italic;
+  font-size: 13px;
+  padding: 4px 0;
+}
+
+/* ─── Step progress (inline in source cell) ─── */
+.pt-step-progress {
+  font-size: 11px;
+  color: var(--warning);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+/* ─── Tag input ─── */
+.pt-tag-input {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  width: 160px;
+  transition: border-color var(--transition);
+  margin-left: auto;
+}
+
+.pt-tag-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.pt-tag-input:disabled {
+  opacity: 0.5;
+}
+
+/* ─── Cancel button ─── */
+.pt-btn-cancel {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.pt-btn-cancel:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: var(--danger);
+}
+
+/* ─── Status dots ─── */
+.pt-dots {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pt-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--border-light);
+  flex-shrink: 0;
+  transition: all 0.3s ease;
+}
+
+.pt-dot-idle {
+  border-color: var(--border-light);
+  background: transparent;
+}
+
+.pt-dot-ok {
+  border-color: var(--success);
+  background: var(--success);
+}
+
+.pt-dot-error {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.pt-dot-running {
+  border-color: transparent;
+  background: linear-gradient(90deg, #42a5f5, #ab47bc, #42a5f5);
+  background-size: 40px 100%;
+  animation: shimmer 1s linear infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -40px 0; }
+  100% { background-position: 40px 0; }
+}
+
+/* ─── Step dot in expanded rows ─── */
+.pt-step-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ─── Mirror row ─── */
+.pt-mirror-row {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-radius: 6px;
+}
+
+.pt-mirror-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pt-mirror-label input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+.pt-mirror-url {
+  color: var(--accent);
+  font-family: monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+/* ─── Responsive ─── */
+@media (max-width: 768px) {
+  .ping-test-page {
+    padding: 16px;
+  }
+
+  .pt-title {
+    font-size: 18px;
+  }
+
+  .pt-summary {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+</style>

@@ -1,0 +1,205 @@
+- generic [ref=f11e3]:
+  - complementary [ref=f11e4]:
+    - generic [ref=f11e5]: MediaVault
+    - navigation [ref=f11e10]:
+      - link "Ping Test" [ref=f11e11] [cursor=pointer]:
+        - /url: /admin-vue/ping
+    - link "Legacy Admin" [ref=f11e16] [cursor=pointer]:
+      - /url: /admin
+  - main [ref=f11e21]:
+    - generic [ref=f11e22]:
+      - generic [ref=f11e23]:
+        - heading "Ping Test — Проверка источников" [level=1] [ref=f11e24]
+        - generic [ref=f11e28]:
+          - generic [ref=f11e29]:
+            - text: "Всего:"
+            - strong [ref=f11e30]: "9"
+          - generic [ref=f11e303]:
+            - text: "OK:"
+            - strong [ref=f11e304]: "2"
+          - generic [ref=f11e305]:
+            - text: "Errors:"
+            - strong [ref=f11e306]: "7"
+          - generic [ref=f11e307]: 9/9
+      - generic [ref=f11e31]:
+        - generic [ref=f11e32]:
+          - heading "Sources" [level=3] [ref=f11e33]
+          - button "Deselect All" [ref=f11e34] [cursor=pointer]
+        - generic [ref=f11e69]:
+          - generic [ref=f11e70] [cursor=pointer]:
+            - checkbox "Rule34 builtin" [checked] [ref=f11e71]
+            - generic [ref=f11e72]: Rule34
+            - generic [ref=f11e73]: builtin
+          - generic [ref=f11e74] [cursor=pointer]:
+            - checkbox "Danbooru builtin" [checked] [ref=f11e75]
+            - generic [ref=f11e76]: Danbooru
+            - generic [ref=f11e77]: builtin
+          - generic [ref=f11e78] [cursor=pointer]:
+            - checkbox "Nhentai builtin" [checked] [ref=f11e79]
+            - generic [ref=f11e80]: Nhentai
+            - generic [ref=f11e81]: builtin
+          - generic [ref=f11e82] [cursor=pointer]:
+            - checkbox "Ehentai builtin" [checked] [ref=f11e83]
+            - generic [ref=f11e84]: Ehentai
+            - generic [ref=f11e85]: builtin
+          - generic [ref=f11e86] [cursor=pointer]:
+            - checkbox "Realbooru builtin" [checked] [ref=f11e87]
+            - generic [ref=f11e88]: Realbooru
+            - generic [ref=f11e89]: builtin
+          - generic [ref=f11e90] [cursor=pointer]:
+            - checkbox "Gelbooru builtin" [checked] [ref=f11e91]
+            - generic [ref=f11e92]: Gelbooru
+            - generic [ref=f11e93]: builtin
+          - generic [ref=f11e94] [cursor=pointer]:
+            - checkbox "E621 builtin" [checked] [ref=f11e95]
+            - generic [ref=f11e96]: E621
+            - generic [ref=f11e97]: builtin
+          - generic [ref=f11e98] [cursor=pointer]:
+            - checkbox "Joyreactor builtin" [checked] [ref=f11e99]
+            - generic [ref=f11e100]: Joyreactor
+            - generic [ref=f11e101]: builtin
+          - generic [ref=f11e102] [cursor=pointer]:
+            - checkbox "hentaichan plugin" [checked] [ref=f11e103]
+            - generic [ref=f11e104]: hentaichan
+            - generic [ref=f11e105]: plugin
+      - generic [ref=f11e35]:
+        - generic [ref=f11e36]:
+          - heading "Test Types" [level=3] [ref=f11e37]
+          - button "Toggle All" [ref=f11e38] [cursor=pointer]
+        - generic [ref=f11e39]:
+          - generic [ref=f11e40] [cursor=pointer]:
+            - checkbox "Ping" [active] [ref=f11e41]
+            - generic [ref=f11e42]: Ping
+          - generic [ref=f11e43] [cursor=pointer]:
+            - checkbox "Search" [ref=f11e44]
+            - generic [ref=f11e45]: Search
+          - generic [ref=f11e46] [cursor=pointer]:
+            - checkbox "Preview" [ref=f11e47]
+            - generic [ref=f11e48]: Preview
+          - generic [ref=f11e49] [cursor=pointer]:
+            - checkbox "Details" [ref=f11e50]
+            - generic [ref=f11e51]: Details
+      - button "Run Test" [ref=f11e308] [cursor=pointer]
+      - table [ref=f11e57]:
+        - rowgroup [ref=f11e58]:
+          - row [ref=f11e59]:
+            - columnheader "Source" [ref=f11e60]
+            - columnheader "Status" [ref=f11e61]
+            - columnheader "API Latency" [ref=f11e62]
+            - columnheader "Download Time" [ref=f11e63]
+            - columnheader "Speed" [ref=f11e64]
+            - columnheader "Tag Used" [ref=f11e65]
+        - rowgroup [ref=f11e66]:
+          - row [ref=f11e311] [cursor=pointer]:
+            - cell "▸ Rule34builtin" [ref=f11e312]:
+              - generic [ref=f11e108]: ▸
+              - text: Rule34builtin
+            - cell "🟢 OK" [ref=f11e313]:
+              - generic [ref=f11e110]:
+                - generic [ref=f11e111]: 🟢
+                - text: OK
+            - cell "3 215,8 ms" [ref=f11e314]
+            - cell "—" [ref=f11e261]
+            - cell "—" [ref=f11e262]
+            - cell "—" [ref=f11e315]
+          - row [ref=f11e333] [cursor=pointer]:
+            - cell "▾ Danboorubuiltin" [ref=f11e334]:
+              - generic [ref=f11e118]: ▾
+              - text: Danboorubuiltin
+            - cell "🔴 Error" [ref=f11e317]:
+              - generic [ref=f11e120]:
+                - generic [ref=f11e121]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e122]
+            - cell "—" [ref=f11e123]
+            - cell "—" [ref=f11e124]
+            - cell "—" [ref=f11e265]
+          - row [ref=f11e335]:
+            - cell "✗ ping" [ref=f11e336]:
+              - generic [ref=f11e339]:
+                - generic [ref=f11e340]: ✗
+                - generic [ref=f11e341]: ping
+          - row [ref=f11e318] [cursor=pointer]:
+            - cell "▸ Nhentaibuiltin" [ref=f11e127]:
+              - generic [ref=f11e128]: ▸
+              - text: Nhentaibuiltin
+            - cell "🔴 Error" [ref=f11e319]:
+              - generic [ref=f11e130]:
+                - generic [ref=f11e131]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e132]
+            - cell "—" [ref=f11e133]
+            - cell "—" [ref=f11e134]
+            - cell "—" [ref=f11e267]
+          - row [ref=f11e320] [cursor=pointer]:
+            - cell "▸ Ehentaibuiltin" [ref=f11e137]:
+              - generic [ref=f11e138]: ▸
+              - text: Ehentaibuiltin
+            - cell "🔴 Error" [ref=f11e321]:
+              - generic [ref=f11e140]:
+                - generic [ref=f11e141]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e142]
+            - cell "—" [ref=f11e143]
+            - cell "—" [ref=f11e144]
+            - cell "—" [ref=f11e145]
+          - row [ref=f11e322] [cursor=pointer]:
+            - cell "▸ Realboorubuiltin" [ref=f11e147]:
+              - generic [ref=f11e148]: ▸
+              - text: Realboorubuiltin
+            - cell "🔴 Error" [ref=f11e323]:
+              - generic [ref=f11e150]:
+                - generic [ref=f11e151]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e152]
+            - cell "—" [ref=f11e153]
+            - cell "—" [ref=f11e154]
+            - cell "—" [ref=f11e155]
+          - row [ref=f11e324] [cursor=pointer]:
+            - cell "▸ Gelboorubuiltin" [ref=f11e157]:
+              - generic [ref=f11e158]: ▸
+              - text: Gelboorubuiltin
+            - cell "🔴 Error" [ref=f11e325]:
+              - generic [ref=f11e160]:
+                - generic [ref=f11e161]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e162]
+            - cell "—" [ref=f11e163]
+            - cell "—" [ref=f11e164]
+            - cell "—" [ref=f11e165]
+          - row [ref=f11e326] [cursor=pointer]:
+            - cell "▸ E621builtin" [ref=f11e167]:
+              - generic [ref=f11e168]: ▸
+              - text: E621builtin
+            - cell "🔴 Error" [ref=f11e327]:
+              - generic [ref=f11e170]:
+                - generic [ref=f11e171]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e172]
+            - cell "—" [ref=f11e173]
+            - cell "—" [ref=f11e174]
+            - cell "—" [ref=f11e175]
+          - row [ref=f11e328] [cursor=pointer]:
+            - cell "▸ Joyreactorbuiltin" [ref=f11e177]:
+              - generic [ref=f11e178]: ▸
+              - text: Joyreactorbuiltin
+            - cell "🟢 OK" [ref=f11e329]:
+              - generic [ref=f11e180]:
+                - generic [ref=f11e181]: 🟢
+                - text: OK
+            - cell "1 125,4 ms" [ref=f11e330]
+            - cell "—" [ref=f11e270]
+            - cell "—" [ref=f11e271]
+            - cell "—" [ref=f11e272]
+          - row [ref=f11e331] [cursor=pointer]:
+            - cell "▸ hentaichanplugin" [ref=f11e248]:
+              - generic [ref=f11e188]: ▸
+              - text: hentaichanplugin
+            - cell "🔴 Error" [ref=f11e332]:
+              - generic [ref=f11e190]:
+                - generic [ref=f11e191]: 🔴
+                - text: Error
+            - cell "—" [ref=f11e192]
+            - cell "—" [ref=f11e193]
+            - cell "—" [ref=f11e194]
+            - cell "—" [ref=f11e274]

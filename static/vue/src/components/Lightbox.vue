@@ -136,7 +136,7 @@ const imgLoadedSet = reactive(new Set<number>())
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
 let slideshowTimer: ReturnType<typeof setTimeout> | null = null
-const toolbarPos = ref({ top: Math.round(window.innerHeight / 2 - 80) + 'px', left: '50%' })
+const toolbarPos = ref<Record<string, string>>({ bottom: '20px', left: '50%', transform: 'translateX(-50%)' })
 let contentRO: ResizeObserver | null = null
 
 /* ───────── FLIP zoom state ───────── */
@@ -875,11 +875,25 @@ function doClose() {
 function updateToolbarPos() {
   const el = mediaRef.value || contentRef.value
   if (!el || isZoomed.value || !mediaLoaded.value) return
-  const r = el.getBoundingClientRect()
-  const th = toolbarRef.value?.offsetHeight || 40
-  toolbarPos.value = {
-    top: (r.bottom + 8) + 'px',
-    left: (r.left + r.width / 2) + 'px',
+
+  const rect = el.getBoundingClientRect()
+  const toolbarH = toolbarRef.value?.offsetHeight ?? 40
+  const gap = 8
+
+  if (rect.bottom + gap + toolbarH > window.innerHeight) {
+    // Toolbar would overflow viewport — pin to bottom
+    toolbarPos.value = {
+      bottom: '8px',
+      left: '50%',
+      transform: 'translateX(-50%)',
+    }
+  } else {
+    // Position centered below the media element
+    toolbarPos.value = {
+      top: `${rect.bottom + gap}px`,
+      left: `${rect.left + rect.width / 2}px`,
+      transform: 'translateX(-50%)',
+    }
   }
 }
 
@@ -1422,7 +1436,7 @@ onUnmounted(() => {
         :id="p + 'Toolbar'"
         class="lightbox-toolbar"
         :class="toolbarZoomClass"
-        :style="{ top: toolbarPos.top, left: toolbarPos.left }"
+        :style="{ top: toolbarPos.top, left: toolbarPos.left, bottom: toolbarPos.bottom, transform: toolbarPos.transform }"
       >
         <template v-if="!isVideo">
           <button @click="toggleZoom" title="Zoom">
@@ -1554,7 +1568,7 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, top .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:fixed;width:280px;transform:translateX(-50%);z-index:10;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, top .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:fixed;width:280px;transform:translateX(-50%);z-index:10002;flex-shrink:0}
 .shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{z-index:10000}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar.lb-video-toolbar{width:420px;padding:6px 14px;gap:8px}

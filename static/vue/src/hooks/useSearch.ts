@@ -122,7 +122,7 @@ export function useSearch() {
   const query = ref<string>('')
   const allResults = ref<CsResultWithSource[]>([])
   const currentPage = ref<number>(1)
-  const pageSize = ref<number>(20)
+  const pageSize = ref<number>(30)
   const hasMore = ref<boolean>(true)
   const loading = ref<boolean>(false)
   const catColors = ref<Record<string, string>>({})

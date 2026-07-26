@@ -17,7 +17,6 @@ The API returns attr.id (numeric) and image.type (MIME type like "jpeg").
 """
 
 import base64
-import re
 
 # MIME type → file extension mapping
 EXT_MAP: dict[str, str] = {
@@ -89,16 +88,16 @@ def build_preview_url(attr_id: int, image_type: str, slug: str = "") -> str:
 
 def parse_relay_id(relay_id: str) -> tuple[str, int]:
     """Parse a Relay global ID into (type, numeric_id).
-    
+
     JoyReactor uses Relay-style base64 IDs like "UG9zdDoxMjM0NQ==".
     Decoded: "Post:12345"
-    
+
     Args:
         relay_id: Base64-encoded Relay ID.
-        
+
     Returns:
         Tuple of (type_name, numeric_id), e.g. ("Post", 12345).
-        
+
     Raises:
         ValueError: If the relay_id cannot be parsed.
     """

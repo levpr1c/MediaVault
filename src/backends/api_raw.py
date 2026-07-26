@@ -5,10 +5,9 @@ from urllib.parse import quote
 
 import httpx
 
-from app.config import BACKEND_REQUEST_TIMEOUT, HTTP_TIMEOUT_MEDIUM, HTTP_TIMEOUT_SHORT
+from app.config import BACKEND_REQUEST_TIMEOUT, HTTP_TIMEOUT_MEDIUM, HTTP_TIMEOUT_SHORT, UA
 from app.helpers import log_debug_red
 
-UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 API_DELAY = 1.0
 
 class ApiRawBackend:
@@ -59,13 +58,16 @@ class ApiRawBackend:
 
     async def _fetch_danbooru(self, md5, login, api_key):
         url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
-        auth = (login, api_key) if login and api_key else None
+        params: dict = {}
+        if login and api_key:
+            params['login'] = login
+            params['api_key'] = api_key
         headers = {'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}
-        log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if auth else 'NO')
+        log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if params else 'NO')
         async with httpx.AsyncClient() as client:
             for attempt in range(3):
                 try:
-                    r = await client.get(url, headers=headers, auth=auth, timeout=BACKEND_REQUEST_TIMEOUT)
+                    r = await client.get(url, headers=headers, params=params, timeout=BACKEND_REQUEST_TIMEOUT)
                     log_debug_red('[Danbooru] fetch: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
                     if r.status_code == 200 and r.text.strip():
                         data = r.json()
@@ -82,10 +84,32 @@ class ApiRawBackend:
                                     'tag_meta': (p.get('tag_string_meta') or '').split(),
                                     'file_url': fu,
                                     'large_file_url': p.get('large_file_url', '') or fu,
-                                    'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/')}
-                    elif r.status_code == 401 and auth:
-                        log_debug_red('[Danbooru] fetch: HTTP 401 with auth, retrying without auth...')
-                        auth = None
+                                    'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
+                                    'source': 'danbooru'}
+                    elif r.status_code == 401 and params:
+                        log_debug_red('[Danbooru] fetch: HTTP 401 with auth, retrying without...')
+                        params = {}
+                        r = await client.get(url, headers=headers, params=params, timeout=BACKEND_REQUEST_TIMEOUT)
+                        log_debug_red('[Danbooru] fetch: retry status=%d, response_len=%d', r.status_code, len(r.text))
+                        if r.status_code == 200 and r.text.strip():
+                            data = r.json()
+                            if data:
+                                p = data[0]
+                                fu = p.get('file_url', '')
+                                tags = p.get('tag_string', '').split()
+                                log_debug_red('[Danbooru] fetch: retry success, %d tags, file_url=%s', len(tags), 'YES' if fu else 'NO')
+                                return {'tags': tags,
+                                        'tag_general': (p.get('tag_string_general') or '').split(),
+                                        'tag_artist': (p.get('tag_string_artist') or '').split(),
+                                        'tag_character': (p.get('tag_string_character') or '').split(),
+                                        'tag_copyright': (p.get('tag_string_copyright') or '').split(),
+                                        'tag_meta': (p.get('tag_string_meta') or '').split(),
+                                        'file_url': fu,
+                                        'large_file_url': p.get('large_file_url', '') or fu,
+                                        'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
+                                        'source': 'danbooru'}
+                        else:
+                            log_debug_red('[Danbooru] fetch: retry HTTP %d, body_preview=%s', r.status_code, r.text[:200])
                     else:
                         log_debug_red('[Danbooru] fetch: HTTP %d, body_preview=%s', r.status_code, r.text[:200])
                 except Exception as e:
@@ -94,7 +118,8 @@ class ApiRawBackend:
                         await asyncio.sleep(1)
         log_debug_red('[Danbooru] fetch: FAILED after 3 attempts')
         return {'tags': [], 'tag_general': [], 'tag_artist': [], 'tag_character': [],
-                'tag_copyright': [], 'tag_meta': [], 'file_url': '', 'large_file_url': '', 'preview_file_url': ''}
+                'tag_copyright': [], 'tag_meta': [], 'file_url': '', 'large_file_url': '', 'preview_file_url': '',
+                'source': 'danbooru'}
 
     async def _fetch_ehentai(self, gid_token, settings):
         """E-Hentai gallery metadata via official API (gdata method).

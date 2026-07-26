@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
 
 from ..auth import require_admin, require_auth
-from ..config import _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
+from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
 from ..database import (
     _ensure_categories,
     _ensure_db_schema,
@@ -51,8 +51,8 @@ _md5_cache: dict = {}
 
 # ── HTTP proxy constants ──
 PROXY_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "User-Agent": UA,
+    "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.5",
     "Accept-Encoding": "gzip, deflate, br",
 }
@@ -426,7 +426,7 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
 
 
 async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
-    timeouts = [2, 4, 8, 15, 30]  # seconds — total budget ~59s
+    timeouts = [5, 10, 15, 20, 30]  # seconds — total budget ~80s
     for attempt in range(max_retries):
         timeout = timeouts[attempt]
         try:

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useSearch, type CsResultWithSource, type CsLightboxItem } from '../hooks/useSearch'
+import { useMasonry } from '../composables/useMasonry'
 
 interface CsCatItem {
   name: string
@@ -42,6 +43,23 @@ const {
   sources, sourceTypes: pluginSourceTypes, sourceLabels, siteLabels, fetchSources,
 } = usePlugins()
 
+// ── Card Size ──────────────────────────────────────────────────
+type CardSize = 's' | 'm' | 'l'
+const cardSize = ref<CardSize>('m')
+const CARD_WIDTHS: Record<CardSize, number> = { s: 140, m: 180, l: 280 }
+
+// ── Masonry Grid ───────────────────────────────────────────────
+
+const masonryColumnWidth = computed(() => CARD_WIDTHS[cardSize.value])
+
+const { MasonryWall, masonryColumnWidth: resolvedColumnWidth, gap: masonryGap } = useMasonry({
+  columnWidth: masonryColumnWidth,
+  gap: 10,
+})
+
+/** Dummy items array for skeleton loading state */
+const skeletonItems = Array.from({ length: 12 }, (_, i) => i)
+
 // ── Static Source Definitions ───────────────────────────────────
 
 const STATIC_SOURCES = [
@@ -80,6 +98,7 @@ const autocompleteItems = ref<string[]>([])
 const showAutocomplete = ref(false)
 const acIndex = ref(-1)
 const aiFilter = ref(false)
+const loadedImages = ref(new Set<string>())
 
 let autocompleteTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -235,12 +254,12 @@ function getPreviewUrl(r: CsResultWithSource): string {
   if ((pluginSourceTypes.value[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
     return r.file_previews[0].preview_url || r.file_previews[0].url || ''
   }
-  // For booru sites (r34, dan), detect video posts and use thumbnail instead
-  const fileUrl = r.file_url || ''
-  if (isVideoUrl(fileUrl)) {
-    return r.sample_url || r.preview_url || r.thumbnail || ''
+  // For video posts, use preview_url/thumbnail (not the video file_url)
+  if (isVideoUrl(r.file_url || '')) {
+    return r.preview_url || r.thumbnail || r.sample_url || ''
   }
-  return fileUrl || r.sample_url || r.preview_url || r.thumbnail || ''
+  // For image posts: preview_url → sample_url → thumbnail → file_url
+  return r.preview_url || r.sample_url || r.thumbnail || r.file_url || ''
 }
 
 function getTruncatedTags(r: CsResultWithSource): string {
@@ -266,15 +285,18 @@ function hasVideo(r: CsResultWithSource): boolean {
   return isVideoUrl(r.file_url || '')
 }
 
-function isAiContent(r: CsResultWithSource): boolean {
-  if (r.is_ai_generated) return true
+function getAiDegree(r: CsResultWithSource): 'generated' | 'assisted' | 'both' | null {
   const cats = r.tags_by_category || {}
-  const metaTags = (cats['meta'] || []).map(t => t.toLowerCase().replace(/[- ]/g, '_'))
-  const generalTags = (cats['general'] || []).map(t => t.toLowerCase().replace(/[- ]/g, '_'))
-  const uncategorized = (cats['uncategorized'] || []).map(t => t.toLowerCase().replace(/[- ]/g, '_'))
-  const allTags = [...metaTags, ...generalTags, ...uncategorized]
-  const AI_TAGS = ['ai_generated', 'ai-generated', 'ai_assisted', 'ai-assisted', 'ai_art', 'deepfake']
-  return allTags.some(t => AI_TAGS.includes(t))
+  const allTags: string[] = []
+  for (const cat of Object.values(cats)) {
+    if (Array.isArray(cat)) allTags.push(...cat.map((t: string) => t.toLowerCase().replace(/[- ]/g, '_')))
+  }
+  const hasGenerated = allTags.some(t => ['ai_generated', 'deepfake'].includes(t))
+  const hasAssisted = allTags.some(t => ['ai_assisted', 'ai_art'].includes(t))
+  if (hasGenerated && hasAssisted) return 'both'
+  if (hasGenerated) return 'generated'
+  if (hasAssisted) return 'assisted'
+  return null
 }
 
 function getFileCount(r: CsResultWithSource): number {
@@ -821,6 +843,13 @@ onUnmounted(() => {
 watch(sources, () => {
   initSourceState()
 })
+
+// Reset loaded images set when page items change
+watch(pageItems, () => {
+  loadedImages.value = new Set()
+})
+
+// MasonryWall reactively handles items and columnWidth changes — no manual reload needed
 </script>
 
 <template>
@@ -921,6 +950,21 @@ watch(sources, () => {
 
       <span class="cs-sources-sep"></span>
 
+      <!-- Card size buttons -->
+      <div class="cs-top-card-size">
+        <button
+          v-for="size in (['s', 'm', 'l'] as const)"
+          :key="size"
+          class="cs-page-size-btn"
+          :class="{ active: cardSize === size }"
+          @click="cardSize = size"
+        >
+          {{ size.toUpperCase() }}
+        </button>
+      </div>
+
+      <span class="cs-sources-sep"></span>
+
       <!-- Page size buttons -->
       <div class="cs-top-page-size">
         <button
@@ -974,16 +1018,20 @@ watch(sources, () => {
       </button>
     </div>
 
-    <!-- Result Grid -->
-    <div class="cs-grid">
-      <!-- Empty state -->
-      <div v-if="!loading && allResults.length === 0 && query" class="cs-empty">
-        No results found for "{{ query }}"
-      </div>
+    <!-- Empty state -->
+    <div v-if="!loading && allResults.length === 0 && query" class="cs-empty">
+      No results found for "{{ query }}"
+    </div>
 
-      <!-- Skeleton loading -->
-      <template v-if="loading">
-        <div v-for="i in 12" :key="'sk-' + i" class="cs-skeleton">
+    <!-- Loading skeleton -->
+    <MasonryWall
+      v-if="loading"
+      :items="skeletonItems"
+      :column-width="resolvedColumnWidth"
+      :gap="masonryGap"
+    >
+      <template #default>
+        <div class="cs-skeleton">
           <div class="cs-skeleton-thumb"></div>
           <div class="cs-skeleton-body">
             <div class="cs-skeleton-line"></div>
@@ -991,52 +1039,62 @@ watch(sources, () => {
           </div>
         </div>
       </template>
+    </MasonryWall>
 
-      <!-- Result cards -->
-      <div
-        v-for="(r, i) in pageItems"
-        :key="r._source + ':' + r.id"
-        class="cs-card"
-        :data-gid="isGallerySource(r) ? r.id : undefined"
-        @click="showLightbox(i)"
-      >
-        <div class="cs-card-thumb">
-          <img
-            v-if="getPreviewUrl(r)"
-            :src="getPreviewUrl(r)"
-            alt=""
-            loading="lazy"
-            @error="(e: Event) => { (e.target as HTMLImageElement).style.display = 'none' }"
-          />
-          <span v-if="!isGallerySource(r) && getFileCount(r) > 1" class="cs-fc-badge">
-            {{ getFileCount(r) }} files
-          </span>
-          <span v-if="isAiContent(r)" class="cs-ai-badge" title="AI-generated content">
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
-            </svg>
-          </span>
-          <span v-if="hasVideo(r)" class="cs-vid-badge">
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="5,3 19,12 5,21" />
-            </svg>
-          </span>
-        </div>
-        <div class="cs-card-body">
-          <div class="cs-card-content">
-            <div class="cs-card-name">
-              #{{ r.id }} · {{ getSourceLabel(r) }}
+    <!-- Result cards -->
+    <MasonryWall
+      v-if="!loading && pageItems.length > 0"
+      :items="pageItems"
+      :column-width="resolvedColumnWidth"
+      :gap="masonryGap"
+    >
+      <template #default="{ item: r, index: i }">
+        <div
+          class="cs-card"
+          :data-gid="isGallerySource(r) ? r.id : undefined"
+          @click="showLightbox(i)"
+        >
+          <div class="cs-card-thumb">
+            <div
+              v-if="getPreviewUrl(r)"
+              :class="['cs-card-skeleton', { loaded: loadedImages.has(String(r.id)) }]"
+            ></div>
+            <img
+              v-if="getPreviewUrl(r)"
+              :src="getPreviewUrl(r)"
+              alt=""
+              loading="lazy"
+              @load="loadedImages.add(String(r.id))"
+              @error="(e: Event) => { (e.target as HTMLImageElement).style.display = 'none' }"
+            />
+            <span v-if="!isGallerySource(r) && getFileCount(r) > 1" class="cs-fc-badge">
+              {{ getFileCount(r) }} files
+            </span>
+            <span v-if="getAiDegree(r)" :class="['cs-ai-badge', 'cs-ai-badge--' + getAiDegree(r)]">
+              AI
+            </span>
+            <span v-if="hasVideo(r)" class="cs-vid-badge">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="5,3 19,12 5,21" />
+              </svg>
+            </span>
+          </div>
+          <div class="cs-card-body">
+            <div class="cs-card-content">
+              <div class="cs-card-name">
+                #{{ r.id }} · {{ getSourceLabel(r) }}
+              </div>
+              <div class="cs-card-tags">
+                <span class="cs-tag-chip">{{ getTruncatedTags(r) }}</span>
+              </div>
             </div>
-            <div class="cs-card-tags">
-              <span class="cs-tag-chip">{{ getTruncatedTags(r) }}</span>
+            <div v-if="getMoreCount(r) > 0" class="cs-more-files">
+              +{{ getMoreCount(r) }} more files
             </div>
           </div>
-          <div v-if="getMoreCount(r) > 0" class="cs-more-files">
-            +{{ getMoreCount(r) }} more files
-          </div>
         </div>
-      </div>
-    </div>
+      </template>
+    </MasonryWall>
 
     <!-- Pagination Bottom -->
     <div v-if="showPagination" class="cs-pagination-bar cs-pagination-bar-bottom">
@@ -1280,6 +1338,13 @@ watch(sources, () => {
   margin: 0 4px;
 }
 
+/* ── Card Size ── */
+.cs-top-card-size {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
 /* ── Page Size ── */
 .cs-top-page-size {
   display: flex;
@@ -1391,13 +1456,6 @@ watch(sources, () => {
   font-size: 12px;
 }
 
-/* ── Grid (flex-wrap rows) ── */
-.cs-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
 /* ── Empty ── */
 .cs-empty {
   width: 100%;
@@ -1409,9 +1467,8 @@ watch(sources, () => {
 
 /* ── Card ── */
 .cs-card {
-  width: calc(25% - 9px);
-  min-width: 180px;
-  flex: 1 1 200px;
+  break-inside: avoid;
+  margin-bottom: 12px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface, #1a1a1a);
@@ -1437,6 +1494,27 @@ watch(sources, () => {
   display: block;
 }
 
+.cs-card-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--surface2, #222) 25%, var(--surface3, #333) 50%, var(--surface2, #222) 75%);
+  background-size: 200% 100%;
+  animation: csShimmer 1.5s infinite;
+  border-radius: 4px;
+  z-index: 1;
+}
+
+.cs-card-skeleton.loaded {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+@keyframes csShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 .cs-fc-badge {
   position: absolute;
   bottom: 6px;
@@ -1458,7 +1536,9 @@ watch(sources, () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
+  border-radius: 8px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   background: rgba(0, 0, 0, 0.7);
   color: #fff;
 }
@@ -1467,15 +1547,19 @@ watch(sources, () => {
   position: absolute;
   top: 6px;
   left: 6px;
-  width: 20px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: rgba(128, 0, 255, 0.8);
+  padding: 2px 6px;
+  border-radius: 8px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.3px;
 }
+.cs-ai-badge--generated { background: rgba(239, 68, 68, 0.75); }
+.cs-ai-badge--assisted { background: rgba(59, 130, 246, 0.75); }
+.cs-ai-badge--both { background: rgba(168, 85, 247, 0.75); }
 
 .cs-card-body {
   padding: 8px 10px;
@@ -1517,9 +1601,8 @@ watch(sources, () => {
 
 /* ── Skeleton ── */
 .cs-skeleton {
-  width: calc(25% - 9px);
-  min-width: 180px;
-  flex: 1 1 200px;
+  break-inside: avoid;
+  margin-bottom: 12px;
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface, #1a1a1a);
@@ -1557,16 +1640,7 @@ watch(sources, () => {
 }
 
 /* ── Responsive ── */
-@media (max-width: 768px) {
-  .cs-grid {
-    gap: 8px;
-  }
-  .cs-card, .cs-skeleton {
-    width: calc(50% - 4px);
-    min-width: 140px;
-    flex: 1 1 160px;
-  }
-
+@media (max-width: 480px) {
   .cs-sources {
     font-size: 12px;
     gap: 2px 8px;
@@ -1581,14 +1655,18 @@ watch(sources, () => {
   }
 }
 
-@media (max-width: 480px) {
-  .cs-grid {
-    gap: 6px;
+@media (min-width: 481px) and (max-width: 768px) {
+  .cs-sources {
+    font-size: 12px;
+    gap: 2px 8px;
   }
-  .cs-card, .cs-skeleton {
-    width: 100%;
-    min-width: 0;
-    flex: 1 1 100%;
+
+  .cs-search-box {
+    flex-direction: column;
+  }
+
+  .cs-search-btn {
+    justify-content: center;
   }
 }
 
@@ -1597,29 +1675,17 @@ watch(sources, () => {
   .cs-container {
     max-width: 1400px;
   }
-  .cs-card, .cs-skeleton {
-    width: calc(20% - 10px);
-    flex: 1 1 220px;
-  }
 }
 
 @media (min-width: 1800px) {
   .cs-container {
     max-width: 1700px;
   }
-  .cs-card, .cs-skeleton {
-    width: calc(16.666% - 10px);
-    flex: 1 1 240px;
-  }
 }
 
 @media (min-width: 2400px) {
   .cs-container {
     max-width: 2200px;
-  }
-  .cs-card, .cs-skeleton {
-    width: calc(14.285% - 10px);
-    flex: 1 1 260px;
   }
 }
 </style>

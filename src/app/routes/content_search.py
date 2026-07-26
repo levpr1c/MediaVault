@@ -393,7 +393,13 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
     if nh_key_warning:
         resp['nhentai_warning'] = True
-    return resp
+    return JSONResponse(
+        content=resp,
+        headers={
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            'Pragma': 'no-cache',
+        },
+    )
 
 
 @content_search_router.get('/api/content-mgmt/plugin-sources')

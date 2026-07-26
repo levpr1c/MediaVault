@@ -175,7 +175,7 @@ export function useSearch() {
         `&page=${pageNum}` +
         (filterAi ? '&filter_ai=1' : '')
 
-      const res = await fetch(url, { signal })
+      const res = await fetch(url, { signal, cache: 'no-store' })
       if (signal.aborted) return
 
       if (!res.ok) {

@@ -29,10 +29,6 @@ const {
   customTag,
 } = usePingTest()
 
-// Mirror state
-const mirrorEnabled = ref<Set<string>>(new Set())
-const mirrorUrls = ref<Record<string, string>>({})
-
 let cleanup: (() => void) | null = null
 
 onMounted(() => {
@@ -111,13 +107,6 @@ function getSourceMirror(id: string): string {
   return (found as any)?.mirror_url ?? ''
 }
 
-function toggleMirror(id: string): void {
-  const newSet = new Set(mirrorEnabled.value)
-  if (newSet.has(id)) newSet.delete(id)
-  else newSet.add(id)
-  mirrorEnabled.value = newSet
-}
-
 function getStatusIcon(r: PingResult | string | undefined): string {
   const status = typeof r === 'string' ? r : r?.status
   if (!status || status === 'testing') return '\u{1F7E1}'
@@ -185,6 +174,27 @@ function getInlineSegStatus(id: string, test: string): string {
   }
   return step.ok ? 'ok' : 'error'
 }
+
+function getActiveTests(id: string): string[] {
+  const tests: string[] = []
+  for (const t of selectedTests.value) {
+    if (t === 'ping_mirror') {
+      if (getSourceMirror(id)) tests.push(t)
+    } else {
+      tests.push(t)
+    }
+  }
+  return tests
+}
+
+function getProgressWidth(id: string): string {
+  const tests = getActiveTests(id)
+  if (tests.length === 0) return '0%'
+  const result = sourceTestResults[id]
+  if (!result) return '0%'
+  const completed = Object.keys(result.steps).length
+  return Math.min(100, Math.round((completed / tests.length) * 100)) + '%'
+}
 </script>
 
 <template>
@@ -242,11 +252,11 @@ function getInlineSegStatus(id: string, test: string): string {
         </button>
       </div>
       <div class="pt-test-grid">
-        <label v-for="test in ['ping', 'search', 'preview', 'details']" :key="test"
+        <label v-for="test in ['ping', 'ping_mirror', 'search', 'preview', 'details']" :key="test"
                :class="['pt-checkbox-label', { 'pt-checkbox-disabled': testDisabled(test).value && selectedSources.size > 0 }]">
           <input type="checkbox" :checked="selectedTests.has(test)"
                  :disabled="testDisabled(test).value" @change="toggleTest(test)" />
-          <span>{{ test.charAt(0).toUpperCase() + test.slice(1) }}</span>
+          <span>{{ test === 'ping_mirror' ? 'Ping Mirror' : test.charAt(0).toUpperCase() + test.slice(1) }}</span>
           <span v-if="testDisabled(test).value && selectedSources.size > 0" class="pt-disabled-note">No sources support</span>
         </label>
       </div>
@@ -314,24 +324,21 @@ function getInlineSegStatus(id: string, test: string): string {
                 >
                   {{ getSourceType(id) }}
                 </span>
-                <div class="pt-inline-segments">
-                  <div v-for="(test, ti) in ['ping', 'search', 'preview', 'details']" :key="test"
-                       class="pt-seg"
-                       :class="['pt-seg--' + getInlineSegStatus(id, test), { 'pt-seg--cut': ti < 3 }]"
-                       :title="getDotLabel(id, test)">
-                  </div>
-                </div>
                 <span v-if="runningSources.has(id) && sourceTestResults[id]" class="pt-step-progress">
                   Step {{ Object.keys(sourceTestResults[id].steps).length + 1 }}/{{ selectedTests.size }}: {{ sourceTestResults[id].currentStep || '...' }}
                 </span>
               </td>
               <td class="pt-cell-status">
-                <div class="pt-dots">
-                  <span v-for="test in ['ping', 'search', 'preview', 'details']" :key="test"
-                        class="pt-dot"
-                        :class="getDotClass(id, test)"
-                        :title="getDotLabel(id, test)">
-                  </span>
+                <div class="pt-progress-bar-wrap">
+                  <div class="pt-progress-bar"
+                       :class="{ 'pt-progress-bar--running': runningSources.has(id), 'pt-progress-bar--done': !runningSources.has(id) && sourceTestResults[id]?.status !== 'testing' }"
+                       :style="{ width: getProgressWidth(id) }">
+                    <div v-for="(test, ti) in getActiveTests(id)" :key="test"
+                         class="pt-progress-seg"
+                         :class="['pt-progress-seg--' + getInlineSegStatus(id, test), { 'pt-progress-seg--cut': ti < getActiveTests(id).length - 1 }]"
+                         :title="getDotLabel(id, test)">
+                    </div>
+                  </div>
                 </div>
               </td>
               <td class="pt-cell-num">{{ formatMs(sourceTestResults[id]?.steps?.['ping']?.latency_ms ?? results[id]?.api_latency_ms) }}</td>
@@ -355,13 +362,6 @@ function getInlineSegStatus(id: string, test: string): string {
                     </div>
                   </div>
                   <div v-else class="pt-empty-steps">No test results yet</div>
-                </div>
-                <div v-if="getSourceMirror(id)" class="pt-mirror-row">
-                  <label class="pt-mirror-label">
-                    <input type="checkbox" :checked="mirrorEnabled.has(id)" @change="toggleMirror(id)" />
-                    <span>Mirror:</span>
-                    <span class="pt-mirror-url">{{ getSourceMirror(id) }}</span>
-                  </label>
                 </div>
               </td>
             </tr>
@@ -448,41 +448,63 @@ function getInlineSegStatus(id: string, test: string): string {
 }
 
 
-/* ─── Inline progress segments (per-row) ─── */
-.pt-inline-segments {
-  display: inline-flex;
-  gap: 3px;
-  margin-left: 8px;
-  vertical-align: middle;
+/* ─── Progress bar (single, per-row) ─── */
+.pt-progress-bar-wrap {
+  width: 100%;
+  height: 20px;
+  background: #374151;
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
 }
 
-.pt-seg {
-  width: 24px;
-  height: 10px;
-  background: #6b7280;
+.pt-progress-bar {
+  height: 100%;
+  display: flex;
+  transition: width 0.3s ease;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
+}
+
+.pt-progress-bar--running {
+  background: linear-gradient(90deg, var(--surface2) 25%, var(--surface3) 50%, var(--surface2) 75%);
+  background-size: 200% 100%;
+  animation: lbShimmer 1.5s infinite;
+}
+
+.pt-progress-bar--done {
+  background: transparent;
+}
+
+.pt-progress-seg {
+  flex: 1;
+  min-width: 0;
   transition: background-color 0.3s ease;
-  flex-shrink: 0;
 }
 
-.pt-seg--ok {
+.pt-progress-seg--ok {
   background: #22c55e;
 }
 
-.pt-seg--error {
+.pt-progress-seg--error {
   background: #ef4444;
 }
 
-.pt-seg--running {
+.pt-progress-seg--running {
   background: #3b82f6;
   animation: seg-pulse 1.2s ease-in-out infinite;
 }
 
-.pt-seg--idle {
+.pt-progress-seg--idle {
   background: #4b5563;
 }
 
-.pt-seg--cut {
-  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%);
+.pt-progress-seg--cut {
+  clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 0 100%);
+}
+
+@keyframes lbShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 @keyframes seg-pulse {
@@ -972,49 +994,6 @@ function getInlineSegStatus(id: string, test: string): string {
   border-color: var(--danger);
 }
 
-/* ─── Status dots ─── */
-.pt-dots {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.pt-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--border-light);
-  flex-shrink: 0;
-  transition: all 0.3s ease;
-}
-
-.pt-dot-idle {
-  border-color: var(--border-light);
-  background: transparent;
-}
-
-.pt-dot-ok {
-  border-color: var(--success);
-  background: var(--success);
-}
-
-.pt-dot-error {
-  border-color: var(--danger);
-  background: var(--danger);
-}
-
-.pt-dot-running {
-  border-color: transparent;
-  background: linear-gradient(90deg, #42a5f5, #ab47bc, #42a5f5);
-  background-size: 40px 100%;
-  animation: shimmer 1s linear infinite;
-}
-
-@keyframes shimmer {
-  0% { background-position: -40px 0; }
-  100% { background-position: 40px 0; }
-}
-
 /* ─── Step dot in expanded rows ─── */
 .pt-step-dot {
   display: inline-block;
@@ -1022,33 +1001,6 @@ function getInlineSegStatus(id: string, test: string): string {
   height: 10px;
   border-radius: 50%;
   flex-shrink: 0;
-}
-
-/* ─── Mirror row ─── */
-.pt-mirror-row {
-  margin-top: 8px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border-radius: 6px;
-}
-
-.pt-mirror-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.pt-mirror-label input[type='checkbox'] {
-  accent-color: var(--accent);
-}
-
-.pt-mirror-url {
-  color: var(--accent);
-  font-family: monospace;
-  font-size: 12px;
-  word-break: break-all;
 }
 
 /* ─── Responsive ─── */

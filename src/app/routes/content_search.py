@@ -71,11 +71,13 @@ def _safe_get_page_field(page, field, default=''):
 
 def search_joyreactor(query, page=1, settings=None):
     """Поиск через JoyReactor GraphQL API."""
+    log_debug_red('[ContentSearch] search_joyreactor: query="%s" page=%d', query, page)
     from backends.joyreactor.client import GraphQLClient
 
     credentials = (settings or {}).get('credentials', {}).get('joyreactor', {})
     username = credentials.get('username', '')
     password = credentials.get('password', '')
+    log_debug_red('[ContentSearch] search_joyreactor: auth=%s', 'credentials' if username else 'anonymous')
 
     client = GraphQLClient(username=username, password=password)
     if username and password:
@@ -109,6 +111,7 @@ def search_joyreactor(query, page=1, settings=None):
             'file_count': p.file_count,
         })
 
+    log_debug_red('[ContentSearch] search_joyreactor: %d results total=%d', len(posts), result.total)
     return {'results': posts, 'total': result.total}
 
 
@@ -119,7 +122,10 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     page = int(request.query_params.get('page') or '1')
     sites_param = request.query_params.get('sites', 'r34,dan,nhentai,eh')
     filter_ai = request.query_params.get('filter_ai', '0') == '1'
+    log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d sites=%s filter_ai=%d user=%s',
+                  q, page, sites_param, filter_ai, user.get('username', ''))
     if not q:
+        log_debug_red('[ContentSearch] api_content_search: empty query, returning 400')
         return JSONResponse(status_code=400, content={'error': 'no query'})
 
     from backends import search_tags
@@ -153,7 +159,8 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
 
     results = {}
     total = 0
-    log_debug('[ContentSearch API] query="%s" standard=%s plugins=%s page=%d filter_ai=%d', q, standard_sites, plugin_sites, page, filter_ai)
+    log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d filter_ai=%d', q, page, filter_ai)
+    log_debug_red('[ContentSearch] api_content_search: standard=%s booru=%s plugin=%s', standard_sites, booru_sites, plugin_sites)
     settings = load_settings()
     nh_has_key = bool(settings.get('credentials', {}).get('nhentai', {}).get('key', ''))
     nh_key_warning = False
@@ -163,10 +170,12 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
         if nh_backend == 'api_raw':
             log_debug('[NHentai] using api_raw backend (public API v2)')
         log_debug('[NHentai] key_exists=%s backend=%s', nh_has_key, nh_backend)
+        log_debug_red('[ContentSearch] nhentai: key=%s backend=%s', nh_has_key, nh_backend)
 
     # Исключаем joyreactor из пула — обрабатывается отдельно (GraphQL)
     standard_for_pool = [s for s in standard_sites if s != 'joyreactor']
     if standard_for_pool:
+        log_debug_red('[ContentSearch] pool search: sites=%s query="%s" page=%d', standard_for_pool, q, page)
         coros = {}
         for s in standard_for_pool:
             site_q = q
@@ -176,14 +185,15 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                     site_q = q + ' ' + ai_suffix
             if s == 'nhentai':
                 log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
+            log_debug_red('[ContentSearch] pool: launching search_tags(%s, "%s", page=%d)', s, site_q, page)
             coros[s] = search_tags(s, site_q, page, settings)
         results_list = await asyncio.gather(*coros.values(), return_exceptions=True)
         for s, result in zip(coros.keys(), results_list):
             if isinstance(result, Exception):
                 results[s] = {'results': [], 'total': 0}
+                log_debug_red('[ContentSearch] pool %s ERROR: %s', s, result)
                 if s == 'nhentai':
                     log_debug_red('[NHentai] search ERROR: %s', result)
-                log_debug_red('[ContentSearch API] %s ERROR: %s', s, result)
             else:
                 results[s] = result
                 if filter_ai and s in ('nhentai', 'ehentai'):
@@ -199,12 +209,14 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                     ]
                 n = len(results[s].get('results', []))
                 total += results[s].get('total', n)
+                log_debug_red('[ContentSearch] pool %s: %d results total=%d', s, n, results[s].get('total', n))
                 if s == 'nhentai':
                     log_debug('[NHentai] response: %d results total=%d', n, results[s].get('total', n))
                 log_debug('[ContentSearch API] %s: %d results', s, n)
 
     # Booru clients: Realbooru, Gelbooru, E621
     if booru_sites:
+        log_debug_red('[ContentSearch] booru search: sites=%s query="%s" page=%d', booru_sites, q, page)
         _booru_creds = settings.get('credentials', {})
         for site_key in booru_sites:
             site_q = q
@@ -215,9 +227,10 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             creds = _booru_creds.get(site_key, {})
             client = BooruClientFactory.get_client(site_key, credentials=creds)
             if not client:
-                log_debug('[ContentSearch API] booru %s: no client', site_key)
+                log_debug_red('[ContentSearch] booru %s: no client available, skipping', site_key)
                 continue
             try:
+                log_debug_red('[ContentSearch] booru %s: searching query="%s" page=%d', site_key, site_q, page)
                 raw = client.search(site_q, page=page, limit=100)
                 items = raw.get('results', [])
                 # Map unified format → expected format for frontend
@@ -244,22 +257,25 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                     'total': raw.get('total', len(mapped)),
                 }
                 total += results[site_key]['total']
-                log_debug('[ContentSearch API] booru %s: %d results', site_key, len(mapped))
+                log_debug_red('[ContentSearch] booru %s: %d results total=%d', site_key, len(mapped), results[site_key]['total'])
             except Exception as e:
                 results[site_key] = {'results': [], 'total': 0}
-                log_debug_red('[ContentSearch API] booru %s ERROR: %s', site_key, e)
+                log_debug_red('[ContentSearch] booru %s ERROR: %s', site_key, e)
 
     if 'joyreactor' in standard_sites:
+        log_debug_red('[ContentSearch] joyreactor: searching query="%s" page=%d', q, page)
         try:
             results['joyreactor'] = search_joyreactor(q, page, settings)
             total += results['joyreactor'].get('total', 0)
-            log_debug('[ContentSearch API] joyreactor: %d results', len(results['joyreactor'].get('results', [])))
+            jr_count = len(results['joyreactor'].get('results', []))
+            log_debug_red('[ContentSearch] joyreactor: %d results total=%d', jr_count, results['joyreactor'].get('total', 0))
         except Exception as e:
             results['joyreactor'] = {'results': [], 'total': 0}
-            log_debug_red('[ContentSearch API] joyreactor ERROR: %s', e)
+            log_debug_red('[ContentSearch] joyreactor ERROR: %s', e)
 
     for s in plugin_sites:
         instance = plugin_site_map[s]
+        log_debug_red('[ContentSearch] plugin %s: searching query="%s" page=%d', s, q, page)
         try:
             plugin_results = instance.search(q, page=page)
             raw = plugin_results.get('results', [])
@@ -277,10 +293,10 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                 'total': plugin_results.get('total', 0),
             }
             total += results[s]['total']
-            log_debug('[ContentSearch API] plugin %s: %d results', s, results[s]['total'])
+            log_debug_red('[ContentSearch] plugin %s: %d results total=%d', s, results[s]['total'], results[s]['total'])
         except Exception as e:
             results[s] = {'results': [], 'total': 0}
-            log_debug_red('[ContentSearch API] plugin %s ERROR: %s', s, e)
+            log_debug_red('[ContentSearch] plugin %s ERROR: %s', s, e)
 
     cat_fields = {
         'tag_artist': 'artist',
@@ -371,7 +387,9 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             else:
                 r.setdefault('author', '')
                 r.setdefault('created_at', '')
-    log_debug('[ContentSearch API] done: query="%s" total=%d', q, total)
+    log_debug_red('[ContentSearch] done: query="%s" total=%d sites=%s', q, total, list(results.keys()))
+    for site_key, site_data in results.items():
+        log_debug_red('[ContentSearch] response %s: %d items total=%d', site_key, len(site_data.get('results', [])), site_data.get('total', 0))
     resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
     if nh_key_warning:
         resp['nhentai_warning'] = True
@@ -381,6 +399,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
 @content_search_router.get('/api/content-mgmt/plugin-sources')
 async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_admin)):
     """Return search sources from loaded plugins that have search() capability."""
+    log_debug_red('[ContentSearch] plugin_sources: user=%s', user.get('username', ''))
     sources = []
     pm = getattr(request.app.state, 'plugin_manager', None)
     loaded_plugins = getattr(request.app.state, 'plugins_loaded', {})
@@ -407,6 +426,7 @@ async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends
                     'type': 'gallery' if is_gallery else 'single',
                     'gallery_type': meta.get('gallery_type', 'manga') if is_gallery else None,
                 })
+    log_debug_red('[ContentSearch] plugin_sources: %d sources found', len(sources))
     return {'sources': sources}
 
 
@@ -414,15 +434,20 @@ async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends
 async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_admin)):
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
     gid = (request.query_params.get('gid') or '').strip()
+    log_debug_red('[ContentSearch] nhentai_gallery: gid="%s" user=%s', gid, user.get('username', ''))
     if not gid or not gid.isdigit():
+        log_debug_red('[ContentSearch] nhentai_gallery: invalid gid="%s", returning 400', gid)
         return JSONResponse(status_code=400, content={'error': 'invalid gid'})
     settings = load_settings()
     backend_name = (settings.get('fetch_backend', {}) or {}).get('nhentai', 'api_raw')
+    log_debug_red('[ContentSearch] nhentai_gallery: gid=%s backend=%s', gid, backend_name)
     from backends.api_raw import ApiRawBackend
     backend = ApiRawBackend()
     meta = backend._fetch_nhentai(gid, settings)
     if not meta or not meta.get('media_id'):
+        log_debug_red('[ContentSearch] nhentai_gallery: gid=%s not found (404)', gid)
         return JSONResponse(status_code=404, content={'error': 'gallery not found'})
+    log_debug_red('[ContentSearch] nhentai_gallery: gid=%s found, media_id=%s tags=%d', gid, meta.get('media_id'), len(meta.get('tags', [])))
     return meta
 
 
@@ -430,11 +455,15 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
 async def api_content_search_joyreactor_gallery(request: Request, user: dict = Depends(require_admin)):
     """Fetch JoyReactor post gallery pages."""
     post_id = (request.query_params.get('id') or '').strip()
+    log_debug_red('[ContentSearch] joyreactor_gallery: post_id="%s" user=%s', post_id, user.get('username', ''))
     if not post_id:
+        log_debug_red('[ContentSearch] joyreactor_gallery: missing post_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'missing post id'})
 
     settings = load_settings()
     credentials = settings.get('credentials', {}).get('joyreactor', {})
+    auth = 'credentials' if credentials.get('username') else 'anonymous'
+    log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s auth=%s', post_id, auth)
 
     from backends.joyreactor.client import GraphQLClient
     client = GraphQLClient(
@@ -447,9 +476,11 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     try:
         details = client.get_post(post_id)
     except Exception as e:
+        log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s ERROR: %s', post_id, e)
         return JSONResponse(status_code=500, content={'error': str(e)})
 
     if not details or not details.post:
+        log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s not found', post_id)
         return JSONResponse(status_code=404, content={'error': 'post not found'})
 
     post = details.post
@@ -471,6 +502,7 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
             'type': c.content_type,
         })
 
+    log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s pages=%d tags=%d', post_id, len(pages), len(post.tags))
     return {
         'title': post.text or '',
         'pages': pages,
@@ -486,11 +518,14 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
     """Fetch manga gallery pages via plugin scraper."""
     site = (request.query_params.get('site') or request.query_params.get('source') or '')
     manga_url = request.query_params.get('url', '')
+    log_debug_red('[ContentSearch] plugin_gallery: site="%s" url="%s" user=%s', site, manga_url, user.get('username', ''))
     if not site or not manga_url:
+        log_debug_red('[ContentSearch] plugin_gallery: missing site or url, returning 400')
         return JSONResponse(status_code=400, content={'error': 'site and url required'})
 
     _, instance = get_plugin_for_site(site)
     if not instance:
+        log_debug_red('[ContentSearch] plugin_gallery: no plugin for site="%s", returning 503', site)
         return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
     get_pages_fn = None
@@ -505,11 +540,14 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
             get_details_fn = instance.get_details
 
     if not get_pages_fn:
+        log_debug_red('[ContentSearch] plugin_gallery: site="%s" has no get_pages support', site)
         return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" does not support gallery'})
 
     try:
+        log_debug_red('[ContentSearch] plugin_gallery: fetching pages for url="%s"', manga_url)
         pages = get_pages_fn(manga_url)
         if not pages:
+            log_debug_red('[ContentSearch] plugin_gallery: no pages found for url="%s"', manga_url)
             return JSONResponse(status_code=404, content={'error': 'no pages found for this manga'})
 
         page_urls = [_safe_get_page_field(p, 'image_url', '') for p in pages]
@@ -537,6 +575,7 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
         meta = instance.get_metadata()
         gallery_type = meta.get('gallery_type', 'manga')
 
+        log_debug_red('[ContentSearch] plugin_gallery: site="%s" pages=%d gallery_type=%s', site, len(pages), gallery_type)
         return {
             'success': True,
             'page_urls': page_urls,
@@ -552,6 +591,7 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
         }
     except Exception as e:
         import traceback
+        log_debug_red('[ContentSearch] plugin_gallery ERROR: site="%s" url="%s" error=%s', site, manga_url, e)
         log_error('[plugin-gallery] error site=%s: %s\n%s', site, e, traceback.format_exc())
         return JSONResponse(status_code=500, content={'error': str(e)})
 
@@ -562,6 +602,7 @@ async def api_content_search_download_get(request: Request, user: dict = Depends
     url = (request.query_params.get('url') or '').strip()
     source = (request.query_params.get('source') or '').strip()
     tags_str = (request.query_params.get('tags') or '').strip()
+    log_debug_red('[ContentSearch] download(GET): source="%s" url="%s" tags=%d user=%s', source, url[:80], len(tags_str.split(',')) if tags_str else 0, user.get('username', ''))
     tags_by_category = {}
     return await _download_content(url, source, tags_str, tags_by_category)
 
@@ -576,12 +617,17 @@ async def api_content_search_download_post(request: Request, user: dict = Depend
     source = (data.get('source') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
+    log_debug_red('[ContentSearch] download(POST): source="%s" url="%s" tags=%d cats=%s user=%s',
+                  source, url[:80], len(tags_str.split(',')) if tags_str else 0,
+                  list(tags_by_category.keys()) if tags_by_category else [], user.get('username', ''))
     return await _download_content(url, source, tags_str, tags_by_category)
 
 
 async def _download_content(url, source, tags_str, tags_by_category):
     """Shared logic for download endpoint."""
+    log_debug_red('[ContentSearch] _download_content: source="%s" url="%s"', source, url[:80] if url else '')
     if not url or not source:
+        log_debug_red('[ContentSearch] _download_content: missing url or source, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
     settings = load_settings()
@@ -618,6 +664,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
     was_downloaded = False
     if not os.path.exists(target_path):
         try:
+            log_debug_red('[ContentSearch] download: fetching url="%s" -> "%s"', url[:80], target_path)
             r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_LONG, stream=True)
             r.raise_for_status()
             with open(target_path, 'wb') as f:
@@ -626,7 +673,10 @@ async def _download_content(url, source, tags_str, tags_by_category):
             log_info('[ContentSearch] Downloaded: %s -> %s', url, target_path)
             was_downloaded = True
         except Exception as e:
+            log_debug_red('[ContentSearch] download: fetch ERROR url="%s" error=%s', url[:80], e)
             return JSONResponse(status_code=500, content={'error': 'Download failed: ' + str(e)})
+    else:
+        log_debug_red('[ContentSearch] download: file already exists: "%s"', target_path)
 
     rel_path = os.path.relpath(target_path, media_dir)
     _ensure_db_schema()
@@ -681,6 +731,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
                 dan_result['tag_' + short_cat] = tag_list
         _ensure_categories(dan_result)
 
+    log_debug_red('[ContentSearch] _download_content: done path="%s" downloaded=%s tags_saved=%s', target_path, was_downloaded, bool(tags_str))
     return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
 
 
@@ -690,6 +741,7 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
     gid = (request.query_params.get('gid') or '').strip()
     (request.query_params.get('media_id') or '').strip()
     title = (request.query_params.get('title') or '').strip()
+    log_debug_red('[ContentSearch] check_manga_dir: gid="%s" title="%s" user=%s', gid, title, user.get('username', ''))
     if not gid:
         return JSONResponse(status_code=400, content={'error': 'Missing gid'})
 
@@ -715,6 +767,7 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
     except Exception:
         pass
 
+    log_debug_red('[ContentSearch] check_manga_dir: gid=%s dir_exists=%s comics=%s', gid, dir_exists, bool(existing_comics))
     return {
         'exists': dir_exists,
         'dir': target_dir if media_dir else '',
@@ -735,8 +788,11 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     num_pages = int(data.get('num_pages') or 1)
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
+    log_debug_red('[ContentSearch] download_manga: gid=%s media_id=%s pages=%d title="%s" user=%s',
+                  gid, media_id, num_pages, title, user.get('username', ''))
 
     if not gid or not media_id:
+        log_debug_red('[ContentSearch] download_manga: missing gid or media_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
     settings = load_settings()
@@ -768,6 +824,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     api_tags = []
     api_tag_types = {}
     try:
+        log_debug_red('[ContentSearch] download_manga: fetching nhentai api for gid=%s', gid)
         async with httpx.AsyncClient() as client:
             r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
                                 headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
@@ -784,8 +841,11 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
                     path = pg.get('path', '')
                     if path:
                         page_urls.append(f"https://i.nhentai.net/{path}")
-    except Exception:
-        pass
+                log_debug_red('[ContentSearch] download_manga: nhentai api ok, tags=%d page_urls=%d', len(api_tags), len(page_urls))
+            else:
+                log_debug_red('[ContentSearch] download_manga: nhentai api status=%d, using fallback urls', r.status_code)
+    except Exception as e:
+        log_debug_red('[ContentSearch] download_manga: nhentai api ERROR: %s, using fallback urls', e)
 
     if api_tags:
         all_tags = set()
@@ -878,6 +938,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
         count += 1
 
     log_info('[ContentSearch] Manga downloaded: gid=%s, %d pages, %d errors', gid, count, errors)
+    log_debug_red('[ContentSearch] download_manga: done gid=%s count=%d errors=%d dir=%s', gid, count, errors, target_dir)
 
     comics_id = None
     if count > 0:
@@ -944,10 +1005,13 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
     source = (data.get('source') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
+    log_debug_red('[ContentSearch] download_async: source="%s" url="%s" user=%s', source, url[:80] if url else '', user.get('username', ''))
     if not url or not source:
+        log_debug_red('[ContentSearch] download_async: missing url or source, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
     task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category)
+    log_debug_red('[ContentSearch] download_async: started task_id=%s source="%s"', task_id, source)
     return {'task_id': task_id}
 
 
@@ -963,10 +1027,14 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     overwrite = data.get('overwrite') is True
+    log_debug_red('[ContentSearch] download_manga_async: gid=%s media_id=%s pages=%d title="%s" overwrite=%s user=%s',
+                  gid, media_id, num_pages, title, overwrite, user.get('username', ''))
     if not gid or not media_id:
+        log_debug_red('[ContentSearch] download_manga_async: missing gid or media_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
     task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
+    log_debug_red('[ContentSearch] download_manga_async: started task_id=%s gid=%s', task_id, gid)
     return {'task_id': task_id}
 
 
@@ -980,8 +1048,10 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     post_id = (data.get('id') or '').strip()
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
+    log_debug_red('[ContentSearch] download_joyreactor: post_id="%s" title="%s" user=%s', post_id, title, user.get('username', ''))
 
     if not post_id:
+        log_debug_red('[ContentSearch] download_joyreactor: missing post_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'missing post id'})
 
     settings = load_settings()
@@ -994,6 +1064,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
 
     task_id = start_background_task('joyreactor_download', bg_download_joyreactor,
                                     post_id, title, tags_str, settings)
+    log_debug_red('[ContentSearch] download_joyreactor: started task_id=%s post_id=%s', task_id, post_id)
     return {'task_id': task_id}
 
 
@@ -1009,24 +1080,33 @@ async def api_content_search_download_plugin_async(request: Request, user: dict 
     tags_str = (data.get('tags') or '').strip()
     request_comic = data.get('request_comic', True)
     comic_title = (data.get('comic_title') or '').strip()
+    log_debug_red('[ContentSearch] download_plugin_async: site="%s" url="%s" title="%s" user=%s',
+                  site, manga_url[:80] if manga_url else '', title, user.get('username', ''))
     if not site or not manga_url:
+        log_debug_red('[ContentSearch] download_plugin_async: missing site or url, returning 400')
         return JSONResponse(status_code=400, content={'error': 'site and url required'})
 
     _, instance = get_plugin_for_site(site)
     if not instance or not hasattr(instance, 'scraper') or not instance.scraper:
+        log_debug_red('[ContentSearch] download_plugin_async: no plugin for site="%s", returning 503', site)
         return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
     task_id = start_background_task(site, bg_download_plugin, site, manga_url, title, tags_str, instance.scraper, request_comic, comic_title)
+    log_debug_red('[ContentSearch] download_plugin_async: started task_id=%s site="%s"', task_id, site)
     return {'task_id': task_id}
 
 
 @content_search_router.get('/api/content-mgmt/search/task/{task_id}')
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
+    log_debug_red('[ContentSearch] task_status: task_id="%s" user=%s', task_id, user.get('username', ''))
     with download_tasks_lock:
         t = download_tasks.get(task_id)
         if not t:
+            log_debug_red('[ContentSearch] task_status: task_id="%s" not found', task_id)
             return JSONResponse(status_code=404, content={'error': 'task not found'})
+        log_debug_red('[ContentSearch] task_status: task_id="%s" type=%s status=%s progress=%d/%d errors=%d',
+                      task_id, t['type'], t['status'], t['progress'], t['total'], t['errors'])
         return {
             'type': t['type'], 'status': t['status'],
             'progress': t['progress'], 'total': t['total'], 'errors': t['errors'],
@@ -1040,9 +1120,12 @@ async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
     """Check if media_dir is mounted (has files)."""
     settings = load_settings()
     media_dir = settings.get('media_dir', '')
+    log_debug_red('[ContentSearch] mount_check: media_dir="%s"', media_dir)
     if not media_dir:
+        log_debug_red('[ContentSearch] mount_check: no media_dir configured')
         return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
     if not os.path.isdir(media_dir):
+        log_debug_red('[ContentSearch] mount_check: media_dir="%s" does not exist', media_dir)
         return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
     try:
         entries = os.listdir(media_dir)
@@ -1052,9 +1135,12 @@ async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
                 msg = _t('storageEmptyVaultLocked')
             else:
                 msg = _t('contentSearchStorageEmpty')
+            log_debug_red('[ContentSearch] mount_check: mounted but empty media_dir="%s"', media_dir)
             return {'mounted': True, 'empty': True, 'message': msg}
+        log_debug_red('[ContentSearch] mount_check: mounted, has content media_dir="%s" entries=%d', media_dir, len(entries))
         return {'mounted': True, 'empty': False}
     except Exception as e:
+        log_debug_red('[ContentSearch] mount_check: ERROR media_dir="%s" error=%s', media_dir, e)
         return {'mounted': False, 'empty': True, 'message': str(e)}
 
 
@@ -1063,9 +1149,12 @@ async def api_content_search_create_folders(request: Request, user: dict = Depen
     """Create Gallery/, Comics/, Downloads/ subdirs in media_dir."""
     settings = load_settings()
     media_dir = settings.get('media_dir', '')
+    log_debug_red('[ContentSearch] create_folders: media_dir="%s" user=%s', media_dir, user.get('username', ''))
     if not media_dir:
+        log_debug_red('[ContentSearch] create_folders: no media_dir configured, returning 400')
         return JSONResponse(status_code=400, content={'error': 'media_dir not configured'})
     if not os.path.isdir(media_dir):
+        log_debug_red('[ContentSearch] create_folders: media_dir="%s" does not exist', media_dir)
         return JSONResponse(status_code=400, content={'error': 'media_dir does not exist'})
     created = []
     existing = []
@@ -1080,4 +1169,5 @@ async def api_content_search_create_folders(request: Request, user: dict = Depen
         except Exception as e:
             return JSONResponse(status_code=500, content={'error': 'Cannot create ' + sub + ': ' + str(e)})
     log_info('[ContentSearch] Folders: created=%s existing=%s', ', '.join(created) or '-', ', '.join(existing) or '-')
+    log_debug_red('[ContentSearch] create_folders: done created=%s existing=%s', created, existing)
     return {'ok': True, 'created': created, 'existing': existing}

@@ -849,7 +849,7 @@ watch(pageItems, () => {
   loadedImages.value = new Set()
 })
 
-// MasonryWall reactively handles items and columnWidth changes — no manual reload needed
+// MasonryWall has :key="pageSize" to force full re-render on page size change
 </script>
 
 <template>
@@ -1044,6 +1044,7 @@ watch(pageItems, () => {
     <!-- Result cards -->
     <MasonryWall
       v-if="!loading && pageItems.length > 0"
+      :key="pageSize"
       :items="pageItems"
       :column-width="resolvedColumnWidth"
       :gap="masonryGap"

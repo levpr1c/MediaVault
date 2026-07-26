@@ -32,36 +32,48 @@ class ApiRawBackend:
 
     async def _fetch_rule34(self, md5, uid, key):
         if not uid or not key:
+            log_debug_red('[Rule34] fetch: md5=%s, uid=%s, key=%s', md5, 'MISSING', 'MISSING')
             return {'tags': [], 'file_url': '', 'preview_url': ''}
+        log_debug_red('[Rule34] fetch: md5=%s, uid=%s, key=%s', md5, 'SET', 'SET')
         url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=1&tags=md5:{md5}&user_id={uid}&api_key={key}'
         async with httpx.AsyncClient() as client:
             for attempt in range(3):
                 try:
                     r = await client.get(url, headers={'User-Agent': UA}, timeout=BACKEND_REQUEST_TIMEOUT)
+                    log_debug_red('[Rule34] fetch: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
                     if r.status_code == 200 and r.text.strip():
                         data = r.json()
                         if data:
-                            return {'tags': data[0].get('tags', '').split(),
-                                    'file_url': data[0].get('file_url', ''),
+                            tags = data[0].get('tags', '').split()
+                            file_url = data[0].get('file_url', '')
+                            log_debug_red('[Rule34] fetch: success, %d tags, file_url=%s', len(tags), 'YES' if file_url else 'NO')
+                            return {'tags': tags,
+                                    'file_url': file_url,
                                     'preview_url': data[0].get('preview_url', '')}
-                except Exception:
+                except Exception as e:
+                    log_debug_red('[Rule34] fetch: attempt=%d exception: %s', attempt, e)
                     if attempt < 2:
                         await asyncio.sleep(1)
+        log_debug_red('[Rule34] fetch: FAILED after 3 attempts')
         return {'tags': [], 'file_url': '', 'preview_url': ''}
 
     async def _fetch_danbooru(self, md5, login, api_key):
         url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
         auth = (login, api_key) if login and api_key else None
+        log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if auth else 'NO')
         async with httpx.AsyncClient() as client:
             for attempt in range(3):
                 try:
                     r = await client.get(url, headers={'User-Agent': UA}, auth=auth, timeout=BACKEND_REQUEST_TIMEOUT)
+                    log_debug_red('[Danbooru] fetch: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
                     if r.status_code == 200 and r.text.strip():
                         data = r.json()
                         if data:
                             p = data[0]
                             fu = p.get('file_url', '')
-                            return {'tags': p.get('tag_string', '').split(),
+                            tags = p.get('tag_string', '').split()
+                            log_debug_red('[Danbooru] fetch: success, %d tags, file_url=%s', len(tags), 'YES' if fu else 'NO')
+                            return {'tags': tags,
                                     'tag_general': (p.get('tag_string_general') or '').split(),
                                     'tag_artist': (p.get('tag_string_artist') or '').split(),
                                     'tag_character': (p.get('tag_string_character') or '').split(),
@@ -70,9 +82,13 @@ class ApiRawBackend:
                                     'file_url': fu,
                                     'large_file_url': p.get('large_file_url', '') or fu,
                                     'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/')}
-                except Exception:
+                    else:
+                        log_debug_red('[Danbooru] fetch: HTTP %d, body_preview=%s', r.status_code, r.text[:200])
+                except Exception as e:
+                    log_debug_red('[Danbooru] fetch: attempt=%d exception: %s', attempt, e)
                     if attempt < 2:
                         await asyncio.sleep(1)
+        log_debug_red('[Danbooru] fetch: FAILED after 3 attempts')
         return {'tags': [], 'tag_general': [], 'tag_artist': [], 'tag_character': [],
                 'tag_copyright': [], 'tag_meta': [], 'file_url': '', 'large_file_url': '', 'preview_file_url': ''}
 
@@ -87,6 +103,7 @@ class ApiRawBackend:
         token = parts[1].strip()
         if not gid.isdigit() or not token:
             return {'tags': [], 'file_url': '', 'preview_url': ''}
+        log_debug_red('[EHentai] fetch: gid_token=%s', gid_token)
         try:
             async with httpx.AsyncClient() as client:
                 r = await client.post(
@@ -96,10 +113,12 @@ class ApiRawBackend:
                     timeout=BACKEND_REQUEST_TIMEOUT
                 )
             if r.status_code != 200:
+                log_debug_red('[EHentai] fetch: HTTP %d', r.status_code)
                 return {'tags': [], 'file_url': '', 'preview_url': ''}
             d = r.json()
             glist = d.get('gmetadata', [])
             if not glist:
+                log_debug_red('[EHentai] fetch: HTTP %d, no gmetadata', r.status_code)
                 return {'tags': [], 'file_url': '', 'preview_url': ''}
             g = glist[0]
             tags_raw = g.get('tags', [])
@@ -109,10 +128,12 @@ class ApiRawBackend:
                     tags.append(t.split(':', 1)[1])
                 else:
                     tags.append(t)
+            title = g.get('title', '')
+            log_debug_red('[EHentai] fetch: success, %d tags, title=%s', len(tags), title)
             return {
                 'tags': tags,
                 'tags_raw': tags_raw,
-                'title': g.get('title', ''),
+                'title': title,
                 'title_jpn': g.get('title_jpn', ''),
                 'category': g.get('category', ''),
                 'thumb': g.get('thumb', ''),
@@ -122,8 +143,9 @@ class ApiRawBackend:
                 'rating': g.get('rating', ''),
                 'uploader': g.get('uploader', ''),
             }
-        except Exception:
-            pass
+        except Exception as e:
+            log_debug_red('[EHentai] fetch exception: %s', e)
+        log_debug_red('[EHentai] fetch: FAILED')
         return {'tags': [], 'file_url': '', 'preview_url': ''}
 
     async def search_ehentai_gdata(self, queries, settings=None):
@@ -133,6 +155,7 @@ class ApiRawBackend:
         """
         if not queries:
             return []
+        log_debug_red('[EHentai] gdata: %d queries', len(queries))
         batches = [queries[i:i+25] for i in range(0, len(queries), 25)]
         results = []
         async with httpx.AsyncClient() as client:
@@ -146,12 +169,14 @@ class ApiRawBackend:
                     )
                     if r.status_code == 200:
                         results.extend(r.json().get('gmetadata', []))
-                except Exception:
-                    pass
+                except Exception as e:
+                    log_debug_red('[EHentai] gdata batch exception: %s', e)
+        log_debug_red('[EHentai] gdata: %d results', len(results))
         return results
 
     async def _fetch_nhentai(self, gid, settings):
         """NHentai gallery lookup by ID (v2 API). Returns full metadata with categorized tags + page URLs."""
+        log_debug_red('[NHentai] fetch: gid=%s', gid)
         try:
             async with httpx.AsyncClient() as client:
                 r = await client.get(
@@ -159,6 +184,7 @@ class ApiRawBackend:
                     headers={'User-Agent': UA},
                     timeout=BACKEND_REQUEST_TIMEOUT
                 )
+            log_debug_red('[NHentai] fetch: HTTP %d, response_len=%d', r.status_code, len(r.text))
             if r.status_code == 200:
                 d = r.json()
                 media_id = d.get('media_id')
@@ -199,9 +225,11 @@ class ApiRawBackend:
                 # Cover/thumbnail from relative paths
                 cover_path = d.get('cover', {}).get('path', '')
                 thumb_path = d.get('thumbnail', {}).get('path', '')
+                title = d.get('title', {}).get('english', '') or d.get('title', {}).get('pretty', '')
+                log_debug_red('[NHentai] fetch: success, %d tags, title=%s', len(flat_tags), title)
                 return {
                     'id': d.get('id'),
-                    'title': d.get('title', {}).get('english', '') or d.get('title', {}).get('pretty', ''),
+                    'title': title,
                     'media_id': str(media_id) if media_id else '',
                     'tags': flat_tags,
                     'tag_artist': tag_artist,
@@ -215,8 +243,8 @@ class ApiRawBackend:
                     'preview_url': f"https://t.nhentai.net/{thumb_path}" if thumb_path else '',
                     'page_urls': page_urls,
                 }
-        except Exception:
-            pass
+        except Exception as e:
+            log_debug_red('[NHentai] fetch exception: %s', e)
         return {'tags': [], 'file_url': '', 'preview_url': ''}
 
     async def _search_nhentai(self, query, page, settings):
@@ -246,6 +274,7 @@ class ApiRawBackend:
                 }
             return {'results': [], 'total': 0}
 
+        log_debug_red('[NHentai] search: query=%s, page=%d', query, page)
         try:
             async with httpx.AsyncClient() as client:
                 r = await client.get(
@@ -254,6 +283,7 @@ class ApiRawBackend:
                     headers={'User-Agent': UA},
                     timeout=HTTP_TIMEOUT_MEDIUM
                 )
+            log_debug_red('[NHentai] search: status=%d, response_len=%d', r.status_code, len(r.text))
             if r.status_code != 200:
                 return {'results': [], 'total': 0}
             d = r.json()
@@ -270,9 +300,11 @@ class ApiRawBackend:
                     'tags': [],
                     'pages': g.get('num_pages', 0),
                 })
-            return {'results': results, 'total': d.get('total', len(results))}
-        except Exception:
-            pass
+            total = d.get('total', len(results))
+            log_debug_red('[NHentai] search: status=%d, results=%d, total=%d', r.status_code, len(results), total)
+            return {'results': results, 'total': total}
+        except Exception as e:
+            log_debug_red('[NHentai] search exception: %s', e)
         return {'results': [], 'total': 0}
 
     async def search(self, site, query, page=1, settings=None):
@@ -293,6 +325,7 @@ class ApiRawBackend:
         uid = c.get('uid', '')
         key = c.get('key', '')
         pid = page - 1
+        log_debug_red('[Rule34] search: query=%s, page=%d, uid=%s, key=%s', query, page, 'SET' if uid else 'MISSING', 'SET' if key else 'MISSING')
         url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index'
                f'&tags={quote(query)}&limit=100&pid={pid}')
         if uid and key:
@@ -317,15 +350,17 @@ class ApiRawBackend:
                         'created_at': p.get('created_at', ''),
                         'source': 'rule34',
                     })
+                log_debug_red('[Rule34] search: status=%d, total=%d, results=%d', r.status_code, total, len(results))
                 return {'results': results, 'total': total}
-        except Exception:
-            pass
+        except Exception as e:
+            log_debug_red('[Rule34] search exception: %s', e)
         return {'results': [], 'total': 0}
 
     async def _search_danbooru(self, query, page, settings):
         c = self._creds('danbooru', settings or {})
         login = c.get('login', '')
         api_key = c.get('key', '')
+        log_debug_red('[Danbooru] search: query=%s, page=%d, login=%s, api_key=%s', query, page, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING')
         url = f'https://danbooru.donmai.us/posts.json?tags={quote(query)}&limit=100&page={page}'
         params = {}
         if login and api_key:
@@ -356,6 +391,7 @@ class ApiRawBackend:
                                 elif isinstance(cd, (int, float)):
                                     total = int(cd)
                         except Exception:
+                            log_debug_red('[Danbooru] search: counts endpoint failed')
                             pass
                     results = []
                     for p in posts:
@@ -382,7 +418,10 @@ class ApiRawBackend:
                             'created_at': p.get('created_at', ''),
                             'source': 'danbooru',
                         })
+                    log_debug_red('[Danbooru] search: status=%d, posts=%d, total=%d', r.status_code, len(posts), total)
                     return {'results': results, 'total': total}
+                else:
+                    log_debug_red('[Danbooru] search: HTTP %d, body=%s', r.status_code, r.text[:200])
         except Exception as e:
             log_debug_red('[Danbooru] search error: %s', e)
             return {'results': [], 'total': 0, 'error': str(e)}

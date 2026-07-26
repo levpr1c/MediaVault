@@ -724,6 +724,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     settings = _get_settings()
     rel_path = request.query_params.get('path', '')
     media_dir = settings.get('media_dir', '')
+    log_debug_red('[FetchFile] entry: rel_path=%s, media_dir=%s', rel_path, media_dir)
     if not rel_path or not media_dir:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
     filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
@@ -736,6 +737,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
         if not md5:
             md5 = fname_md5 or compute_md5(filepath)
             md5_cache[rel_path] = md5
+        log_debug_red('[FetchFile] md5=%s (fname_md5=%s)', md5, fname_md5)
         creds = settings.get('credentials', {})
         log_debug('api_fetch_file API keys: rule34:uid=%s rule34:key=%s danbooru:login=%s danbooru:key=%s',
                   'SET' if creds.get('rule34', {}).get('uid') else 'MISSING',
@@ -748,12 +750,16 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
             r34_result = await fetch_tags('rule34', md5, settings)
             api_cache[f'{md5}_r34'] = r34_result
             await asyncio.sleep(API_DELAY)
+        else:
+            log_debug_red('[FetchFile] r34 cache HIT')
         dan_result = api_cache.get(f'{md5}_dan')
         if dan_result is None:
             from backends import fetch_tags
             dan_result = await fetch_tags('danbooru', md5, settings)
             api_cache[f'{md5}_dan'] = dan_result
             await asyncio.sleep(API_DELAY)
+        else:
+            log_debug_red('[FetchFile] dan cache HIT')
         # If MD5 came from filename and only one site found tags → try content MD5 for the other
         r34_tags0 = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags0 = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -794,6 +800,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
             pass
     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+    log_debug_red('[FetchFile] r34 tags=%d, dan tags=%d', len(r34_tags), len(dan_tags))
     if r34_tags or dan_tags:
         _ensure_scan_results_table()
         _mark_tags_found(rel_path)

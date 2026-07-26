@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .helpers import LOG_LEVEL, log_debug, log_error
+from .helpers import LOG_LEVEL, log_debug, log_debug_red, log_error
 
 _has_users_cached = None  # None=unchecked, True/False=has users
 
@@ -48,13 +48,17 @@ async def require_auth(request: Request) -> dict[str, Any]:
     Возвращает dict с user info или бросает HTTPException.
     """
     if not _has_users():
+        log_debug_red('[Auth] require_auth: path=%s, has_users=False (no users -> auto-auth as admin)', request.url.path)
         return {'authenticated': True, 'username': 'admin', 'role': 'admin'}
 
     session = request.session
-    if not session.get('authenticated'):
-        log_debug('require_auth FAIL: path=%s session_keys=%s cookies=%s',
+    log_debug_red('[Auth] require_auth: path=%s, has_users=True, session_keys=%s, authenticated=%s, role=%s',
                   request.url.path, list(session.keys()),
-                  dict(request.cookies).keys())
+                  session.get('authenticated'), session.get('role'))
+    if not session.get('authenticated'):
+        log_debug_red('[Auth] require_auth FAIL: path=%s session_keys=%s cookies=%s',
+                      request.url.path, list(session.keys()),
+                      dict(request.cookies).keys())
         raise HTTPException(status_code=401, detail={'error': 'auth_required'})
 
     return {
@@ -77,6 +81,7 @@ async def require_admin(request: Request, user: dict[str, Any] | None = None) ->
         raise HTTPException(status_code=401, detail={'error': 'auth_required'})
 
     if user.get('role') != 'admin':
+        log_debug_red('[Auth] require_admin: FORBIDDEN user=%s role=%s', user.get('username'), user.get('role'))
         raise HTTPException(status_code=403, detail={'error': 'forbidden', 'message': 'Admin role required'})
 
     return user

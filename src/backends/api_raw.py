@@ -391,66 +391,74 @@ class ApiRawBackend:
         api_key = c.get('key', '')
         log_debug_red('[Danbooru] search: query=%s, page=%d, login=%s, api_key=%s', query, page, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING')
         url = f'https://danbooru.donmai.us/posts.json?tags={quote(query)}&limit=100&page={page}'
-        params = {}
+        params: dict = {}
         if login and api_key:
             params['login'] = login
             params['api_key'] = api_key
-        try:
-            async with httpx.AsyncClient() as client:
-                r = await client.get(url, params=params, headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_MEDIUM)
-                if r.status_code == 200 and r.text.strip():
-                    posts = r.json()
-                    if not posts:
-                        return {'results': [], 'total': 0}
-                    # Try x-total-count header; if missing or implausible, use /counts endpoint
-                    total = len(posts)
-                    hdr = r.headers.get('x-total-count')
-                    if hdr and hdr.isdigit() and int(hdr) > total:
-                        total = int(hdr)
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient() as client:
+                    r = await client.get(url, params=params, headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_MEDIUM)
+                    if r.status_code == 200 and r.text.strip():
+                        posts = r.json()
+                        if not posts:
+                            return {'results': [], 'total': 0}
+                        # Try x-total-count header; if missing or implausible, use /counts endpoint
+                        total = len(posts)
+                        hdr = r.headers.get('x-total-count')
+                        if hdr and hdr.isdigit() and int(hdr) > total:
+                            total = int(hdr)
+                        else:
+                            try:
+                                counts_params: dict = {}
+                                if login and api_key:
+                                    counts_params['login'] = login
+                                    counts_params['api_key'] = api_key
+                                cr = await client.get(
+                                    f'https://danbooru.donmai.us/counts/posts.json?tags={quote(query)}',
+                                    params=counts_params,
+                                    headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_SHORT
+                                )
+                                if cr.status_code == 200:
+                                    cd = cr.json()
+                                    if isinstance(cd, dict) and 'counts' in cd:
+                                        total = int(cd['counts'].get('posts', total))
+                                    elif isinstance(cd, (int, float)):
+                                        total = int(cd)
+                            except Exception:
+                                log_debug_red('[Danbooru] search: counts endpoint failed')
+                                pass
+                        results = []
+                        for p in posts:
+                            fu = p.get('file_url', '')
+                            preview_url = p.get('preview_file_url', '')
+                            if not preview_url and fu:
+                                preview_url = fu.replace('/original/', '/preview/')
+                                dot = preview_url.rfind('.')
+                                if dot >= 0:
+                                    preview_url = preview_url[:dot] + '.jpg'
+                            results.append({
+                                'id': str(p.get('id', '')),
+                                'tags': p.get('tag_string', '').split(),
+                                'tag_artist': (p.get('tag_string_artist') or '').split(),
+                                'tag_character': (p.get('tag_string_character') or '').split(),
+                                'tag_copyright': (p.get('tag_string_copyright') or '').split(),
+                                'tag_general': (p.get('tag_string_general') or '').split(),
+                                'tag_meta': (p.get('tag_string_meta') or '').split(),
+                                'file_url': fu,
+                                'preview_url': preview_url,
+                                'large_file_url': p.get('large_file_url', '') or fu,
+                                'width': p.get('image_width', 0),
+                                'height': p.get('image_height', 0),
+                                'created_at': p.get('created_at', ''),
+                                'source': 'danbooru',
+                            })
+                        log_debug_red('[Danbooru] search: status=%d, posts=%d, total=%d', r.status_code, len(posts), total)
+                        return {'results': results, 'total': total}
                     else:
-                        try:
-                            cr = await client.get(
-                                f'https://danbooru.donmai.us/counts/posts.json?tags={quote(query)}',
-                                headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_SHORT
-                            )
-                            if cr.status_code == 200:
-                                cd = cr.json()
-                                if isinstance(cd, dict) and 'counts' in cd:
-                                    total = int(cd['counts'].get('posts', total))
-                                elif isinstance(cd, (int, float)):
-                                    total = int(cd)
-                        except Exception:
-                            log_debug_red('[Danbooru] search: counts endpoint failed')
-                            pass
-                    results = []
-                    for p in posts:
-                        fu = p.get('file_url', '')
-                        preview_url = p.get('preview_url', '')
-                        if not preview_url and fu:
-                            preview_url = fu.replace('/original/', '/preview/')
-                            dot = preview_url.rfind('.')
-                            if dot >= 0:
-                                preview_url = preview_url[:dot] + '.jpg'
-                        results.append({
-                            'id': str(p.get('id', '')),
-                            'tags': p.get('tag_string', '').split(),
-                            'tag_artist': (p.get('tag_string_artist') or '').split(),
-                            'tag_character': (p.get('tag_string_character') or '').split(),
-                            'tag_copyright': (p.get('tag_string_copyright') or '').split(),
-                            'tag_general': (p.get('tag_string_general') or '').split(),
-                            'tag_meta': (p.get('tag_string_meta') or '').split(),
-                            'file_url': fu,
-                            'preview_url': preview_url,
-                            'large_file_url': p.get('large_file_url', '') or fu,
-                            'width': p.get('image_width', 0),
-                            'height': p.get('image_height', 0),
-                            'created_at': p.get('created_at', ''),
-                            'source': 'danbooru',
-                        })
-                    log_debug_red('[Danbooru] search: status=%d, posts=%d, total=%d', r.status_code, len(posts), total)
-                    return {'results': results, 'total': total}
-                else:
-                    log_debug_red('[Danbooru] search: HTTP %d, body=%s', r.status_code, r.text[:200])
-        except Exception as e:
-            log_debug_red('[Danbooru] search error: %s', e)
-            return {'results': [], 'total': 0, 'error': str(e)}
+                        log_debug_red('[Danbooru] search: HTTP %d, body=%s', r.status_code, r.text[:200])
+            except Exception as e:
+                log_debug_red('[Danbooru] search: attempt=%d exception: %s', attempt, e)
+                if attempt < 1:
+                    await asyncio.sleep(1)
+        return {'results': [], 'total': 0}

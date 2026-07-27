@@ -58,16 +58,14 @@ class ApiRawBackend:
 
     async def _fetch_danbooru(self, md5, login, api_key):
         url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
-        params: dict = {}
         if login and api_key:
-            params['login'] = login
-            params['api_key'] = api_key
+            url += f'&login={quote(login)}&api_key={quote(api_key)}'
         headers = {'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}
-        log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if params else 'NO')
+        log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if login and api_key else 'NO')
         async with httpx.AsyncClient() as client:
             for attempt in range(3):
                 try:
-                    r = await client.get(url, headers=headers, params=params, timeout=BACKEND_REQUEST_TIMEOUT)
+                    r = await client.get(url, headers=headers, timeout=BACKEND_REQUEST_TIMEOUT)
                     log_debug_red('[Danbooru] fetch: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
                     if r.status_code == 200 and r.text.strip():
                         data = r.json()
@@ -86,10 +84,10 @@ class ApiRawBackend:
                                     'large_file_url': p.get('large_file_url', '') or fu,
                                     'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
                                     'source': 'danbooru'}
-                    elif r.status_code == 401 and params:
+                    elif r.status_code == 401:
                         log_debug_red('[Danbooru] fetch: HTTP 401 with auth, retrying without...')
-                        params = {}
-                        r = await client.get(url, headers=headers, params=params, timeout=BACKEND_REQUEST_TIMEOUT)
+                        retry_url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
+                        r = await client.get(retry_url, headers=headers, timeout=BACKEND_REQUEST_TIMEOUT)
                         log_debug_red('[Danbooru] fetch: retry status=%d, response_len=%d', r.status_code, len(r.text))
                         if r.status_code == 200 and r.text.strip():
                             data = r.json()
@@ -391,14 +389,12 @@ class ApiRawBackend:
         api_key = c.get('key', '')
         log_debug_red('[Danbooru] search: query=%s, page=%d, login=%s, api_key=%s', query, page, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING')
         url = f'https://danbooru.donmai.us/posts.json?tags={quote(query)}&limit=100&page={page}'
-        params: dict = {}
         if login and api_key:
-            params['login'] = login
-            params['api_key'] = api_key
+            url += f'&login={quote(login)}&api_key={quote(api_key)}'
         for attempt in range(2):
             try:
                 async with httpx.AsyncClient() as client:
-                    r = await client.get(url, params=params, headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_MEDIUM)
+                    r = await client.get(url, headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_MEDIUM)
                     if r.status_code == 200 and r.text.strip():
                         posts = r.json()
                         if not posts:
@@ -410,13 +406,11 @@ class ApiRawBackend:
                             total = int(hdr)
                         else:
                             try:
-                                counts_params: dict = {}
+                                counts_url = f'https://danbooru.donmai.us/counts/posts.json?tags={quote(query)}'
                                 if login and api_key:
-                                    counts_params['login'] = login
-                                    counts_params['api_key'] = api_key
+                                    counts_url += f'&login={quote(login)}&api_key={quote(api_key)}'
                                 cr = await client.get(
-                                    f'https://danbooru.donmai.us/counts/posts.json?tags={quote(query)}',
-                                    params=counts_params,
+                                    counts_url,
                                     headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_SHORT
                                 )
                                 if cr.status_code == 200:

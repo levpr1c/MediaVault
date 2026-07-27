@@ -67,9 +67,9 @@ const emit = defineEmits<{
    2. If proxy returns non-2xx → fall back to the direct URL on next render.
    Uses a reactive Map so Vue re-renders when probe results arrive.        */
 const _proxyUrlStatus = reactive(new Map<string, boolean>()) // path → proxyOk
-const _proxyUrlProbing = new Set<string>()                   // in-flight HEAD requests
 
 const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
+  if (!path || !path.trim()) return ''
   /* Local paths — unchanged behaviour, always proxy */
   if (!path.startsWith('http://') && !path.startsWith('https://')) {
     const b = (window as any).CONFIG?.cacheBuster
@@ -81,22 +81,9 @@ const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
     return path
   }
 
-  /* Build proxy URL (used by default or while probe is in-flight) */
+  /* Build proxy URL (used by default) */
   const b = (window as any).CONFIG?.cacheBuster
-  const proxyUrl = '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
-
-  /* Fire a single background GET probe per unique URL (aborted early — /api/media has no HEAD) */
-  if (!_proxyUrlStatus.has(path) && !_proxyUrlProbing.has(path)) {
-    _proxyUrlProbing.add(path)
-    const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), 5000)
-    fetch(proxyUrl, { signal: ctrl.signal })
-      .then(r => { _proxyUrlStatus.set(path, r.ok) })
-      .catch(() => { _proxyUrlStatus.set(path, false) })
-      .finally(() => { clearTimeout(timer); _proxyUrlProbing.delete(path) })
-  }
-
-  return proxyUrl
+  return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 })
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
 const _hexToRgba = props.hexToRgba || ((hex: string, a: number) => {
@@ -312,8 +299,6 @@ function esc(str: string): string {
 /* ───────── Toolbar auto-hide ───────── */
 function resetHideTimer() {
   cancelHideTimer()
-  if (!toolbarRef.value) return
-  toolbarHidden.value = false
   hideTimer = setTimeout(() => {
     toolbarHidden.value = true
   }, 2000)
@@ -734,7 +719,7 @@ function toggleVideoPlay() {
   if (!media) return
   const v = media.querySelector('video') as HTMLVideoElement | null
   if (!v) return
-  if (v.paused) v.play(); else v.pause()
+  if (v.paused) v.play().catch(() => {}); else v.pause()
 }
 
 function toggleVideoFullscreen() {
@@ -785,9 +770,9 @@ function preloadImages() {
   const data = props.data
   if (!data || !data.length) return
   const prev = data[props.currentIndex - 1]
-  if (prev) { const img = new Image(); img.src = _mediaUrlFn(prev.path) }
+  if (prev?.path) { const img = new Image(); img.src = _mediaUrlFn(prev.path) }
   const next = data[props.currentIndex + 1]
-  if (next) { const img = new Image(); img.src = _mediaUrlFn(next.path) }
+  if (next?.path) { const img = new Image(); img.src = _mediaUrlFn(next.path) }
 }
 
 /* ───────── Overlay click ───────── */
@@ -806,8 +791,7 @@ function doOpen(index: number) {
   resetZoom()
   deleteMode.value = false
   deleteSelected.value = []
-  toolbarHidden.value = false
-  // Trigger open animation only on first open, not during navigation
+  toolbarHidden.value = true
   if (!isOpenReady.value) {
     isOpenReady.value = false
     nextTick(() => { isOpenReady.value = true })
@@ -828,7 +812,6 @@ function doOpen(index: number) {
   }
   nextTick(() => {
     initSizeBox()
-    resetHideTimer()
     preloadImages()
     // Toolbar positioning deferred to onMediaLoad — prevents toolbar at page bottom before image loads
     // Observe for future resizes (tag panel toggle, window resize)
@@ -846,7 +829,7 @@ function doClose() {
   const media = mediaRef.value
   if (media) {
     const video = media.querySelector('video')
-    if (video) { video.pause(); video.src = '' }
+    if (video) { try { video.pause() } catch { /* ignore AbortError */ }; video.src = '' }
   }
   cancelHideTimer()
   isOpenReady.value = false
@@ -904,7 +887,7 @@ function scheduleToolbarPos() {
   _toolbarPosTimer = setTimeout(() => {
     _toolbarPosTimer = null
     updateToolbarPos()
-  }, 300)
+  }, 100)
 }
 
 /* ───────── Media rendering ───────── */
@@ -916,9 +899,12 @@ function onMediaLoad(e: Event) {
   applySlideIn()
   nextTick(() => {
     overlayRef.value?.classList.remove('initial-open')
-    scheduleToolbarPos()
+    requestAnimationFrame(() => {
+      updateToolbarPos()
+      toolbarHidden.value = false
+      resetHideTimer()
+    })
   })
-  resetHideTimer()
 }
 function onImgLoad(i: number, e: Event) {
   imgLoadedSet.add(i)
@@ -929,6 +915,13 @@ function onImgLoad(i: number, e: Event) {
 }
 function onImgError(i: number) {
   imgLoadedSet.add(i)
+  const item = multiItems.value[i]
+  if (!item) return
+  const path = item.path
+  if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
+    _proxyUrlStatus.set(path, false)
+    nextTick(() => { renderMediaHandled.value = false })
+  }
 }
 
 function onVideoError() {
@@ -936,14 +929,30 @@ function onVideoError() {
   if (!media) return
   const video = media.querySelector('video')
   if (video) {
+    // Stop video and audio before showing error message
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
     video.style.display = 'none'
     const errDiv = document.createElement('div')
     errDiv.style.cssText = 'display:flex;align-items:center;justify-content:center;color:#aaa;font-size:14px;padding:40px;gap:8px'
     errDiv.innerHTML = '<span style="font-size:20px">\u26A0</span> Failed to load video'
     media.appendChild(errDiv)
     sizeLb(400, 200)
-    resetHideTimer()
     mediaLoaded.value = true
+    // Try direct URL fallback for external URLs
+    const path = currentFile.value?.path
+    if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
+      _proxyUrlStatus.set(path, false)
+    }
+    // Show toolbar after positioning
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        updateToolbarPos()
+        toolbarHidden.value = false
+        resetHideTimer()
+      })
+    })
   }
 }
 
@@ -952,10 +961,18 @@ function onVideoLoaded(e: Event) {
   videoElement.value = video
   navFading.value = false
   applySlideIn()
+  // Catch autoplay AbortError (browser may block unmuted autoplay)
+  video.play().catch(() => {})
   // Size lightbox to video dimensions
   if (video.videoWidth && video.videoHeight) sizeLb(video.videoWidth, video.videoHeight)
-  nextTick(() => { overlayRef.value?.classList.remove('initial-open'); scheduleToolbarPos() })
-  resetHideTimer()
+  nextTick(() => {
+    overlayRef.value?.classList.remove('initial-open')
+    requestAnimationFrame(() => {
+      updateToolbarPos()
+      toolbarHidden.value = false
+      resetHideTimer()
+    })
+  })
 }
 
 function onMediaClick(e: MouseEvent) {
@@ -1303,7 +1320,7 @@ onUnmounted(() => {
 
           <!-- Media content -->
           <video
-            v-if="isVideo"
+            v-if="isVideo && mediaUrl"
             :src="mediaUrl"
             autoplay
             style="max-width:100%;max-height:100%;display:block;object-fit:contain"
@@ -1318,7 +1335,7 @@ onUnmounted(() => {
           ></video>
           <div v-if="!isVideo && !renderMediaHandled" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
             <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
-              <div :class="['lb-skeleton', { loaded: imgLoadedSet.has(i) }]"></div>
+              <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
               <img
                 :src="_mediaUrlFn(item.path)"
                 class="zoom-fit"
@@ -1503,7 +1520,7 @@ onUnmounted(() => {
         <div v-if="!isVideo" class="zoom-overlay-canvas" :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
           :style="{ transform: overlayTransform }">
           <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
-            <div :class="['lb-skeleton', { loaded: imgLoadedSet.has(i) }]"></div>
+            <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
             <img
               :src="_mediaUrlFn(item.path)"
               class="zoom-overlay-img"
@@ -1669,11 +1686,12 @@ onUnmounted(() => {
 .lb-video-seek::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;border:none;cursor:pointer;transition:transform .1s}
 .lb-video-seek::-moz-range-thumb:hover{transform:scale(1.2)}
 
-/* Loading skeleton */
+/* Loading progress bar */
 .lb-img-wrap{position:relative;display:inline-block}
-.lb-skeleton{position:absolute;inset:0;background:linear-gradient(90deg,var(--surface2) 25%,var(--surface3) 50%,var(--surface2) 75%);background-size:200% 100%;animation:lbShimmer 1.5s infinite;border-radius:4px;z-index:1}
-.lb-skeleton.loaded{opacity:0;pointer-events:none;transition:opacity .3s}
-@keyframes lbShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.lb-loading-bar{position:absolute;top:0;left:0;right:0;height:3px;z-index:10;overflow:hidden;border-radius:0 0 2px 2px}
+.lb-loading-bar::after{content:'';position:absolute;top:0;left:-50%;height:100%;width:50%;background:linear-gradient(90deg,transparent,var(--accent,#4a9eff),#a78bfa,transparent);animation:lbLoadBar 1.2s infinite ease-in-out}
+@keyframes lbLoadBar{0%{left:-50%}100%{left:100%}}
+.lb-loading-bar.loaded{opacity:0;transition:opacity .3s}
 .lb-shortcuts-overlay{position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(6px);animation:fadeIn .15s ease}
 .lb-shortcuts-panel{background:rgba(40,40,40,.95);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:20px 24px;min-width:280px;max-width:360px;box-shadow:0 8px 40px rgba(0,0,0,.5);backdrop-filter:blur(12px)}
 .lb-shortcuts-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}

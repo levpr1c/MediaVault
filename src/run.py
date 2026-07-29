@@ -28,12 +28,8 @@ if __name__ == '__main__':
         from app.helpers import _set_log_level
         _set_log_level('info')
 
-    workers = args.workers
-    if workers == 0:
-        import multiprocessing
-        workers = multiprocessing.cpu_count()
-    if args.debug:
-        workers = 1  # debug = 1 воркер для простоты
+    _ = args.workers  # ignored: single worker avoids shared-state sync overhead
+    workers = 1
 
     from granian.constants import Interfaces
     from granian.server import Server

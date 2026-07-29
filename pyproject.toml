@@ -106,7 +106,6 @@ sqlalchemy.url = "sqlite+aiosqlite:///~/.local/share/MediaVault/MediaVaultDataBa
 
 [dependency-groups]
 dev = [
-    "flask>=3.1.0",     # test client: conftest.py uses Flask + FlaskClient
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.0",

@@ -15,12 +15,7 @@
   "dependencies": {
     "@phosphor-icons/vue": "^2.2.1",
     "@primeicons/vue": "^8.0.0",
-    "@primeuix/themes": "^3.0.0",
-    "@primevue/auto-import-resolver": "^5.0.0",
     "@yeger/vue-masonry-wall": "^6.1.4",
-    "primeicons": "^8.0.0",
-    "primevue": "^4.0.0",
-    "unplugin-vue-components": "^32.1.0",
     "vue": "^3.5.0",
     "vue-router": "^4.6.4"
   },

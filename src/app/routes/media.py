@@ -17,6 +17,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
+from starlette.responses import FileResponse
 
 from ..auth import require_admin, require_auth
 from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
@@ -451,6 +452,32 @@ async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
                 raise
 
 
+class SafeFileResponse(FileResponse):
+    """FileResponse that catches client disconnect errors."""
+
+    async def __call__(self, scope: object, receive: object, send: object) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        except Exception as e:
+            if 'ASGI' in str(e) or 'send' in str(e):
+                log_debug('SafeFileResponse: client disconnected during send: %s', e)
+            else:
+                raise
+
+
+class SafeStreamingResponse(StreamingResponse):
+    """StreamingResponse that catches client disconnect errors."""
+
+    async def __call__(self, scope: object, receive: object, send: object) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        except Exception as e:
+            if 'ASGI' in str(e) or 'send' in str(e):
+                log_debug('SafeStreamingResponse: client disconnected during stream: %s', e)
+            else:
+                raise
+
+
 @media_router.api_route('/api/media', methods=['GET', 'HEAD'])
 async def api_media(request: Request, user: dict = Depends(require_auth)):
     """Serve media file with Range support for video."""
@@ -540,14 +567,18 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                         f.seek(start)
                         remaining = content_length
                         while remaining > 0:
-                            chunk_size = min(65536, remaining)
-                            data = f.read(chunk_size)
-                            if not data:
-                                break
-                            remaining -= len(data)
-                            yield data
+                            try:
+                                chunk_size = min(65536, remaining)
+                                data = f.read(chunk_size)
+                                if not data:
+                                    break
+                                remaining -= len(data)
+                                yield data
+                            except GeneratorExit:
+                                log_debug('api_media: client disconnected during video range stream')
+                                return
 
-                return StreamingResponse(
+                return SafeStreamingResponse(
                     iter_range(),
                     status_code=206,
                     media_type=f'video/{ext[1:]}',
@@ -563,12 +594,16 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
         def iter_file():
             with open(safe, 'rb') as f:
                 while True:
-                    data = f.read(65536)
-                    if not data:
-                        break
-                    yield data
+                    try:
+                        data = f.read(65536)
+                        if not data:
+                            break
+                        yield data
+                    except GeneratorExit:
+                        log_debug('api_media: client disconnected during video stream')
+                        return
 
-        return StreamingResponse(
+        return SafeStreamingResponse(
             iter_file(),
             media_type=f'video/{ext[1:]}',
             headers={
@@ -591,8 +626,7 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                 'ETag': etag,
             },
         )
-    from starlette.responses import FileResponse
-    return FileResponse(
+    return SafeFileResponse(
         safe,
         headers={
             'Cache-Control': cache_control,
@@ -635,8 +669,7 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
     mtime = os.path.getmtime(safe)
     fsize = os.path.getsize(safe)
     etag = f'"{int(mtime)}-{fsize}"'
-    from starlette.responses import FileResponse
-    return FileResponse(
+    return SafeFileResponse(
         safe,
         headers={
             'Cache-Control': cache_control,

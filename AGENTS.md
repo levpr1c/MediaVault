@@ -7,7 +7,7 @@
 Локальный веб-инструмент для сбора, тегирования и просмотра медиа. Три саб-приложения:
 MV (/mediavault/, read-only), CM (/content-mgmt/, admin), Admin (/admin).
 
-Бэкенд мигрирует с Flask (`legacy/web_app.py` ~7900 строк) на FastAPI (`src/app/`).
+Бэкенд: FastAPI (`src/app/`) + Granian ASGI.
 Фронтенд: Vue 3 (lightbox + content-search) + legacy vanilla JS (остальной UI).
 
 ## СТРУКТУРА
@@ -35,7 +35,7 @@ MediaVault/
 │   ├── alembic/                 # Миграции БД
 │   ├── alembic.ini              # Alembic config
 │   └── legacy/
-│       └── web_app.py               # ЛЕГАСИ: Flask монолит (~7900 строк)
+│       └── web_app.py               # ЛЕГАСИ: монолит (~7900 строк)
 ├── static/
 │   ├── vue/                     # Vue 3 SPA (lightbox + content-search)
 │   ├── legacy/                  # Vanilla JS (остальной UI)
@@ -120,11 +120,6 @@ MediaVault/
 - **Логирование:** `log_debug/info/error()` + ANSI цвета через `helpers.py`
 - **Пароли:** Werkzeug `generate_password_hash`/`check_password_hash`
 
-### Бэкенд (Legacy Flask — `legacy/web_app.py`)
-- **НЕ ДОБАВЛЯТЬ новые роуты в legacy/web_app.py** — только в `src/app/routes/`
-- Flask роуты дублируются: часть API работает через Flask, часть через FastAPI
-- `_web()` / `_wa()` — lazy imports для доступа к состоянию legacy/web_app.py
-
 ### Фронтенд
 - **Vue 3 (новое):** `static/vue/src/` — lightbox + content-search компоненты
 - **Legacy JS:** `static/legacy/` — vanilla JS для gallery, comics, tagfetch, admin
@@ -154,10 +149,6 @@ MediaVault/
 uv run python src/run.py                          # FastAPI + Granian, :5050
 uv run python src/run.py --debug                  # Debug mode (1 воркер)
 
-# Запуск (legacy Flask)
-venv/bin/python src/legacy/web_app.py                    # Flask, :5050
-venv/bin/python src/legacy/web_app.py --debug
-
 # Тесты
 uv run pytest tests/ -v                           # Pytest
 cd static/vue && npx vitest run                   # Vue unit tests
@@ -181,7 +172,7 @@ cd src && uv run alembic upgrade head
 
 ### Python (uv)
 **Core:** FastAPI, SQLAlchemy 2.x (async), aiosqlite, Alembic, httpx, Pydantic, Granian
-**Legacy:** Flask, Werkzeug, requests, Pillow, keyring, beautifulsoup4, lxml
+**Legacy:** Werkzeug, requests, Pillow, keyring, beautifulsoup4, lxml
 
 ### Frontend (npm)
 **Vue 3:** vue, vue-router, PrimeVue, Tailwind CSS v4, masonry-layout
@@ -203,15 +194,11 @@ FFmpeg (миниатюры видео), python3-keyring (опционально)
 
 - **Коммиты на русском** — коммиты пишем на русском языке
 - **Универсальность плагинов** — код не должен упоминать конкретные плагины
-- **Новые роуты → `src/app/routes/`** — не в `legacy/web_app.py`
+- **Новые роуты → `src/app/routes/`** — не в legacy
 - **Ruff enforcing** — только в `tests/`, `src/` исключён (legacy)
 
 ## ТЕХДОЛГ
 
 1. **Монолит `legacy/web_app.py` ~7900 строк** — dual-mode Flask/FastAPI, миграция идёт
-2. **conftest.py на Flask** — тесты используют Flask test client, не FastAPI TestClient
-3. **Legacy JS без сборки** — vanilla JS + TS без bundler (кроме Vue)
-4. **Дублирование lightbox** — legacy `lightbox.ts` + Vue `Lightbox.vue` сосуществуют
-5. **`!important` violations** — использования вне `mediavault.css`
-6. **Пустые `catch(e) {}` блоки** — 20+ по всему legacy JS
-7. **Vue lightbox: 1673 строки** — монолитный компонент, нужен split
+2. **Legacy JS без сборки** — vanilla JS + TS без bundler (кроме Vue)
+3. **Vue lightbox: 1673 строки** — монолитный компонент, нужен split

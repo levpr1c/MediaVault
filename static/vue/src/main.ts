@@ -1,8 +1,6 @@
 import { createApp, h, reactive } from 'vue'
 import type { LightboxFile, CatItem } from './components/Lightbox.vue'
 import LightboxComponent from './components/Lightbox.vue'
-import PrimeVue from 'primevue/config'
-import 'primeicons/primeicons.css'
 import './style.css'
 import '../../legacy/shared/gallery/lightbox'
 import '../../legacy/shared/find-originals'
@@ -163,7 +161,6 @@ const app = createApp({
   },
 })
 
-app.use(PrimeVue, { unstyled: true })
 app.mount(container)
 
 /* ── Content Search widget (conditional mount) ── */
@@ -171,7 +168,6 @@ const csMount = document.getElementById('mv-content-search')
 if (csMount) {
   import('./components/ContentSearch.vue').then(({ default: ContentSearch }) => {
     const csApp = createApp(ContentSearch)
-    csApp.use(PrimeVue, { unstyled: true })
     csApp.mount(csMount)
   })
 }

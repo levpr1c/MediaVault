@@ -50,6 +50,8 @@ uv.lock
 # AGENTS.md copies (root only)
 src/AGENTS.md
 templates/AGENTS.md
+.omo
+.opencode
 
 # Docs (maintained separately)
 docs/

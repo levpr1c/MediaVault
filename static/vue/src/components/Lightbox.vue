@@ -106,6 +106,7 @@ const isDragging = ref(false)
 let dragStartX = 0
 let dragStartY = 0
 let dragStarted = false
+const videoKey = ref(0)
 const deleteMode = ref(false)
 const deleteSelected = ref<string[]>([])
 const toolbarHidden = ref(false)
@@ -123,7 +124,7 @@ const imgLoadedSet = reactive(new Set<number>())
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
 let slideshowTimer: ReturnType<typeof setTimeout> | null = null
-const toolbarPos = ref<Record<string, string>>({ bottom: '20px', left: '50%', transform: 'translateX(-50%)' })
+const toolbarPos = ref<Record<string, string>>({ bottom: '8px', left: '50%', transform: 'translateX(-50%)' })
 let contentRO: ResizeObserver | null = null
 
 /* ───────── FLIP zoom state ───────── */
@@ -361,7 +362,11 @@ function exitZoom() {
     isDragging.value = false
     document.body.style.overflow = ''
     // Animate toolbar back below content
-    nextTick(scheduleToolbarPos)
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        updateToolbarPos()
+      })
+    })
   }, 200)
 }
 
@@ -385,9 +390,8 @@ function toggleZoom() {
   overlayX.value = 0
   overlayY.value = 0
   document.body.style.overflow = 'hidden'
-  // Animate toolbar to bottom-center of viewport
-  const tbH = toolbarRef.value?.offsetHeight || 40
-  toolbarPos.value = { top: (window.innerHeight - tbH - 20) + 'px', left: '50%' }
+  // Toolbar stays at bottom of media container during zoom
+  toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
 
   // After Vue renders the overlay, capture its position and start FLIP
   nextTick(() => {
@@ -435,8 +439,7 @@ function zoomOut() {
     overlayX.value = 0
     overlayY.value = 0
     document.body.style.overflow = 'hidden'
-    const tbH = toolbarRef.value?.offsetHeight || 40
-    toolbarPos.value = { top: (window.innerHeight - tbH - 20) + 'px', left: '50%' }
+    toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
     nextTick(() => {
       if (!flipSourceRect.value) return
       const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
@@ -514,10 +517,8 @@ function sizeAuto() {
 function cleanupVideoError() {
   const media = mediaRef.value
   if (!media) return
-  const allDivs = media.querySelectorAll('div')
-  allDivs.forEach(d => {
-    if (d.textContent?.includes('Failed to load video')) d.remove()
-  })
+  const errDiv = media.querySelector('div')
+  if (errDiv && errDiv.textContent?.includes('Failed to load video')) errDiv.remove()
 }
 
 /* ───────── Slideshow ───────── */
@@ -544,6 +545,7 @@ function scheduleSlideshowNext() {
 function navigatePrev() {
   if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex > 0) {
+    stopVideoPlayback()
     slideDirection.value = -1
     navFading.value = true
     cleanupVideoError()
@@ -556,6 +558,7 @@ function navigatePrev() {
 function navigateNext() {
   if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex < props.data.length - 1) {
+    stopVideoPlayback()
     slideDirection.value = 1
     navFading.value = true
     cleanupVideoError()
@@ -822,15 +825,21 @@ function doOpen(index: number) {
   })
 }
 
+function stopVideoPlayback() {
+  const media = mediaRef.value
+  if (!media) return
+  const video = media.querySelector('video')
+  if (!video) return
+  try { video.pause() } catch { /* ignore */ }
+  video.removeAttribute('src')
+  video.load()
+}
+
 function doClose() {
   document.body.style.overflow = ''
   stopSlideshow()
   exitZoom()
-  const media = mediaRef.value
-  if (media) {
-    const video = media.querySelector('video')
-    if (video) { try { video.pause() } catch { /* ignore AbortError */ }; video.src = '' }
-  }
+  stopVideoPlayback()
   cancelHideTimer()
   isOpenReady.value = false
   deleteMode.value = false
@@ -856,39 +865,11 @@ function doClose() {
 
 /* ───────── Toolbar position ───────── */
 function updateToolbarPos() {
-  const el = mediaRef.value || contentRef.value
-  if (!el || isZoomed.value || !mediaLoaded.value) return
-
-  const rect = el.getBoundingClientRect()
-  const toolbarH = toolbarRef.value?.offsetHeight ?? 40
-  const gap = 8
-
-  if (rect.bottom + gap + toolbarH > window.innerHeight) {
-    // Toolbar would overflow viewport — pin to bottom
-    toolbarPos.value = {
-      bottom: '8px',
-      left: '50%',
-      transform: 'translateX(-50%)',
-    }
-  } else {
-    // Position centered below the media element
-    toolbarPos.value = {
-      top: `${rect.bottom + gap}px`,
-      left: `${rect.left + rect.width / 2}px`,
-      transform: 'translateX(-50%)',
-    }
-  }
+  /* Always center toolbar at bottom of viewport */
+  toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
 }
 
-/* Debounced re-position: called after layout settles (image load, sizeLb, tag panel) */
-let _toolbarPosTimer: ReturnType<typeof setTimeout> | null = null
-function scheduleToolbarPos() {
-  if (_toolbarPosTimer) clearTimeout(_toolbarPosTimer)
-  _toolbarPosTimer = setTimeout(() => {
-    _toolbarPosTimer = null
-    updateToolbarPos()
-  }, 100)
-}
+function scheduleToolbarPos() { updateToolbarPos() }
 
 /* ───────── Media rendering ───────── */
 function onMediaLoad(e: Event) {
@@ -908,9 +889,15 @@ function onMediaLoad(e: Event) {
 }
 function onImgLoad(i: number, e: Event) {
   imgLoadedSet.add(i)
-  // Guard: element may have been removed from DOM by renderMediaHandled
   const img = e.target as HTMLImageElement
-  if (!img || !img.isConnected) return
+  if (!img || !img.isConnected) {
+    // Cached image: load event fired before DOM connected. Retry after DOM update.
+    nextTick(() => {
+      const retry = e.target as HTMLImageElement
+      if (retry?.isConnected) onMediaLoad(e)
+    })
+    return
+  }
   onMediaLoad(e)
 }
 function onImgError(i: number) {
@@ -929,7 +916,15 @@ function onVideoError() {
   if (!media) return
   const video = media.querySelector('video')
   if (video) {
-    // Stop video and audio before showing error message
+    // Try direct URL fallback for external URLs first
+    const path = currentFile.value?.path
+    if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
+      _proxyUrlStatus.set(path, false)
+      videoKey.value++  // Force video element re-mount with direct URL
+      return  // Don't show error yet — let Vue re-render with direct URL
+    }
+
+    // Not an external URL, or already tried fallback — show error
     video.pause()
     video.removeAttribute('src')
     video.load()
@@ -940,12 +935,6 @@ function onVideoError() {
     media.appendChild(errDiv)
     sizeLb(400, 200)
     mediaLoaded.value = true
-    // Try direct URL fallback for external URLs
-    const path = currentFile.value?.path
-    if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
-      _proxyUrlStatus.set(path, false)
-    }
-    // Show toolbar after positioning
     nextTick(() => {
       requestAnimationFrame(() => {
         updateToolbarPos()
@@ -965,6 +954,7 @@ function onVideoLoaded(e: Event) {
   video.play().catch(() => {})
   // Size lightbox to video dimensions
   if (video.videoWidth && video.videoHeight) sizeLb(video.videoWidth, video.videoHeight)
+  mediaLoaded.value = true
   nextTick(() => {
     overlayRef.value?.classList.remove('initial-open')
     requestAnimationFrame(() => {
@@ -1208,19 +1198,22 @@ function onResize() {
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   resizeRAF = requestAnimationFrame(() => {
     if (props.isOpen && !isZoomed.value) sizeAuto()
-    if (props.isOpen) updateToolbarPos()
+    if (props.isOpen && !isZoomed.value) updateToolbarPos()
   })
 }
 
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
-  if (open) {
-    mediaLoaded.value = false
-    renderMediaHandled.value = false
-    imgLoadedSet.clear()
+  if (!open) {
+    // Stop video when lightbox closes (handles Lb.close() and popstate bypass)
+    stopVideoPlayback()
+    return
   }
-  if (open && props.currentIndex >= 0) doOpen(props.currentIndex)
-  if (open && props.onRenderMedia && currentFile.value && !isVideo.value) {
+  mediaLoaded.value = false
+  renderMediaHandled.value = false
+  imgLoadedSet.clear()
+  if (props.currentIndex >= 0) doOpen(props.currentIndex)
+  if (props.onRenderMedia && currentFile.value && !isVideo.value) {
     nextTick(() => tryRenderMedia())
   }
 })
@@ -1249,7 +1242,9 @@ onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
   document.addEventListener('fullscreenchange', onFullscreenChange)
-  contentRO = new ResizeObserver(() => updateToolbarPos())
+  contentRO = new ResizeObserver(() => {
+    if (!isZoomed.value) updateToolbarPos()
+  })
 })
 
 onUnmounted(() => {
@@ -1320,6 +1315,7 @@ onUnmounted(() => {
 
           <!-- Media content -->
           <video
+            :key="videoKey"
             v-if="isVideo && mediaUrl"
             :src="mediaUrl"
             autoplay
@@ -1401,53 +1397,10 @@ onUnmounted(() => {
                   :data-tag="tag"
                   @click="onTagChipClick(tag)"
                 >{{ (deleteMode ? (deleteSelected.includes(tag) ? '\u2713 ' : '\u25CB ') : '') + tag }}</span>
-              </div>
-            </div>
-            <div v-if="groupedTags.noCat.length" class="lb-section-grp" style="margin-bottom:8px">
-              <span
-                v-for="tag in groupedTags.noCat"
-                :key="tag"
-                :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
-                :style="{ userSelect: deleteMode ? 'none' : 'auto' }"
-                :data-tag="tag"
-                @click="onTagChipClick(tag)"
-              >{{ (deleteMode ? (deleteSelected.includes(tag) ? '\u2713 ' : '\u25CB ') : '') + tag }}</span>
-            </div>
-          </template>
-          <div v-else class="lb-meta-text">No tags</div>
-
-          <!-- Tag input -->
-          <div v-if="!readonly && isAdmin" class="lb-input-row">
-            <input
-              ref="tagInputRef"
-              :id="p + 'TagInput'"
-              type="text"
-              placeholder="Add tag"
-              v-model="tagInputValue"
-              @input="showAutocompleteDropdown(tagInputValue)"
-              @focus="onTagInputFocus"
-              @keydown.enter="addTagFromInput"
-            />
-          </div>
-
-          <!-- Autocomplete -->
-          <div :id="p + 'Autocomplete'" class="lb-autocomplete-wrap">
-            <div v-if="showAutocomplete && autocompleteItems.length" class="lb-autocomplete-dropdown">
-              <div
-                v-for="item in autocompleteItems"
-                :key="item.tag"
-                class="ac-item"
-                :data-tag="item.tag"
-                :style="item.color ? { color: item.color, borderLeft: '3px solid ' + item.color, paddingLeft: '9px', background: _hexToRgba(item.color, 0.08) } : {}"
-                @mousedown.prevent="onAutocompleteSelect(item.tag)"
-              >{{ item.tag }}</div>
-            </div>
-          </div>
-
         </div>
       </div>
 
-      <!-- Toolbar (floating outside content, below media) -->
+      <!-- Toolbar (inside shared-lightbox, position: absolute, bottom center) -->
       <div
         ref="toolbarRef"
         :id="p + 'Toolbar'"
@@ -1500,6 +1453,49 @@ onUnmounted(() => {
             <PhArrowSquareOut :size="18" weight="bold" />
           </button>
         </template>
+      </div>
+            <div v-if="groupedTags.noCat.length" class="lb-section-grp" style="margin-bottom:8px">
+              <span
+                v-for="tag in groupedTags.noCat"
+                :key="tag"
+                :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
+                :style="{ userSelect: deleteMode ? 'none' : 'auto' }"
+                :data-tag="tag"
+                @click="onTagChipClick(tag)"
+              >{{ (deleteMode ? (deleteSelected.includes(tag) ? '\u2713 ' : '\u25CB ') : '') + tag }}</span>
+            </div>
+          </template>
+          <div v-else class="lb-meta-text">No tags</div>
+
+          <!-- Tag input -->
+          <div v-if="!readonly && isAdmin" class="lb-input-row">
+            <input
+              ref="tagInputRef"
+              :id="p + 'TagInput'"
+              type="text"
+              placeholder="Add tag"
+              v-model="tagInputValue"
+              @input="showAutocompleteDropdown(tagInputValue)"
+              @focus="onTagInputFocus"
+              @keydown.enter="addTagFromInput"
+            />
+          </div>
+
+          <!-- Autocomplete -->
+          <div :id="p + 'Autocomplete'" class="lb-autocomplete-wrap">
+            <div v-if="showAutocomplete && autocompleteItems.length" class="lb-autocomplete-dropdown">
+              <div
+                v-for="item in autocompleteItems"
+                :key="item.tag"
+                class="ac-item"
+                :data-tag="item.tag"
+                :style="item.color ? { color: item.color, borderLeft: '3px solid ' + item.color, paddingLeft: '9px', background: _hexToRgba(item.color, 0.08) } : {}"
+                @mousedown.prevent="onAutocompleteSelect(item.tag)"
+              >{{ item.tag }}</div>
+            </div>
+          </div>
+
+        </div>
       </div>
 
       <!-- Zoom overlay -->
@@ -1585,10 +1581,10 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, top .35s cubic-bezier(0.16,1,0.31,1), left .35s cubic-bezier(0.16,1,0.31,1), transform .35s cubic-bezier(0.16,1,0.31,1), width .3s ease, padding .3s ease;position:fixed;width:280px;transform:translateX(-50%);z-index:10002;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, width .3s ease, padding .3s ease;flex-shrink:0}
 .shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{z-index:10000}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
-.shared-lightbox .lightbox-toolbar.lb-video-toolbar{width:420px;padding:6px 14px;gap:8px}
+.shared-lightbox .lightbox-toolbar.lb-video-toolbar{padding:6px 14px;gap:8px;max-width:420px}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}

@@ -68,14 +68,12 @@ async def require_auth(request: Request) -> dict[str, Any]:
     }
 
 
-async def require_admin(request: Request, user: dict[str, Any] | None = None) -> dict[str, Any]:
+async def require_admin(request: Request) -> dict[str, Any]:
     """Depends: проверяет admin роль.
 
-    Использование: Depends(require_admin) — сам вызовет require_auth.
+    Использование: Depends(require_admin) — вызывает require_auth.
     """
-    # Если user не передан — вызываем require_auth напрямую
-    if user is None:
-        user = await require_auth(request)
+    user = await require_auth(request)
 
     if not user.get('authenticated'):
         raise HTTPException(status_code=401, detail={'error': 'auth_required'})

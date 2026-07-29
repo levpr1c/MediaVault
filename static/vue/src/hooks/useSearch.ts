@@ -114,6 +114,8 @@ const SITE_MAP: Record<string, string> = {
 }
 
 const FETCH_MULTIPLIER = 3
+/** Backend booru client uses limit=100 per API page */
+const API_PAGE_SIZE = 100
 
 // ── useSearch ──────────────────────────────────────────────────
 
@@ -314,7 +316,7 @@ export function useSearch() {
       const sites = getActiveSites()
       if (q && sites) {
         const needed = fetchTarget - allResults.value.length
-        const apiPagesNeeded = Math.ceil(needed / 30) + 1
+        const apiPagesNeeded = Math.ceil(needed / API_PAGE_SIZE) + 1
         for (let i = 0; i < apiPagesNeeded; i++) {
           if (
             allResults.value.length >=

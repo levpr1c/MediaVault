@@ -88,6 +88,26 @@ def _normalize_gallery_url(path: str) -> str:
     return '/api/media?path=' + quote(path, safe='')
 
 
+def _make_gallery_page(total: int, pages: list, tags: list, meta: dict) -> dict:
+    """Build unified GalleryPage response format.
+
+    Returns a dict with both the new unified fields and preserves
+    whatever extra keys are passed in via meta for backward compatibility.
+    """
+    return {
+        'total': total,
+        'pages': pages,
+        'tags': tags,
+        'meta': {
+            'title': meta.get('title', ''),
+            'artist': meta.get('artist'),
+            'type': meta.get('type'),
+            'source_url': meta.get('source_url', ''),
+            'need_proxy': meta.get('need_proxy', False),
+        },
+    }
+
+
 # ── JoyReactor gallery prefetch cache ──
 _jr_prefetch_cache: dict[str, dict] = {}
 _jr_prefetch_cache_ts: dict[str, float] = {}
@@ -126,24 +146,43 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
             contents = details.contents or []
             pages = []
             for i, c in enumerate(contents, 1):
+                image_url = _normalize_gallery_url(c.url)
+                preview_url = _normalize_gallery_url(c.preview_url)
                 pages.append({
                     'page_number': i,
-                    'image_url': _normalize_gallery_url(c.url),
-                    'preview_url': _normalize_gallery_url(c.preview_url),
-                    'page_url': _normalize_gallery_url(c.url),
-                    'poster_url': _normalize_gallery_url(c.preview_url),
+                    'image_url': image_url,
+                    'preview_url': preview_url,
+                    'page_url': image_url,
+                    'poster_url': preview_url,
+                    'file_url': image_url,
                     'width': c.width,
                     'height': c.height,
                     'type': c.content_type,
                 })
 
+            total_pages = len(pages)
+            tag_list = [{'name': t.name} for t in details.post.tags]
+            tag_names = [t.name for t in details.post.tags]
             _jr_prefetch_cache[post_id] = {
                 'title': details.post.text or '',
                 'pages': pages,
-                'total_pages': len(pages),
-                'tags': [{'name': t.name} for t in details.post.tags],
+                'total_pages': total_pages,
+                'tags': tag_list,
                 'author': details.post.author.username if details.post.author else '',
                 'nsfw': details.post.nsfw,
+                'total': total_pages,
+                'meta': _make_gallery_page(
+                    total=total_pages,
+                    pages=pages,
+                    tags=tag_names,
+                    meta={
+                        'title': details.post.text or '',
+                        'artist': details.post.author.username if details.post.author else '',
+                        'type': 'joyreactor',
+                        'source_url': f'https://joyreactor.cc/post/{post_id}',
+                        'need_proxy': False,
+                    },
+                )['meta'],
             }
             _jr_prefetch_cache_ts[post_id] = time.time()
             log_debug_red('[JR Prefetch] cached post_id=%s pages=%d', post_id, len(pages))
@@ -579,9 +618,30 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     # Нормализуем URL для фронтенда
     meta['file_url'] = _normalize_gallery_url(meta.get('file_url', ''))
     meta['preview_url'] = _normalize_gallery_url(meta.get('preview_url', ''))
-    meta['page_urls'] = [_normalize_gallery_url(u) for u in meta.get('page_urls', [])]
+    page_urls = [_normalize_gallery_url(u) for u in meta.get('page_urls', [])]
+    meta['page_urls'] = page_urls
     file_url = meta.get('file_url', '')
-    meta['pages'] = [{'page_url': u, 'poster_url': file_url} for u in meta.get('page_urls', [])]
+    # Unified gallery pages (superset of old pages — backward-compatible)
+    gallery_pages = [
+        {'file_url': u, 'page_url': u, 'poster_url': file_url, 'type': 'image'}
+        for u in page_urls
+    ]
+    meta['pages'] = gallery_pages
+    meta['total'] = len(page_urls)
+    meta['tags'] = meta.get('tags', [])
+    artist = (meta.get('tag_artist') or [None])[0] if meta.get('tag_artist') else None
+    meta['meta'] = _make_gallery_page(
+        total=meta['total'],
+        pages=gallery_pages,
+        tags=meta['tags'],
+        meta={
+            'title': meta.get('title', ''),
+            'artist': artist,
+            'type': 'nhentai',
+            'source_url': f'https://nhentai.net/g/{gid}',
+            'need_proxy': True,
+        },
+    )['meta']
     meta['need_proxy'] = True
     return meta
 
@@ -630,26 +690,46 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
 
     pages = []
     for i, c in enumerate(contents, 1):
+        image_url = _normalize_gallery_url(c.url)
+        preview_url = _normalize_gallery_url(c.preview_url)
         pages.append({
             'page_number': i,
-            'image_url': _normalize_gallery_url(c.url),
-            'preview_url': _normalize_gallery_url(c.preview_url),
-            'page_url': _normalize_gallery_url(c.url),
-            'poster_url': _normalize_gallery_url(c.preview_url),
+            'image_url': image_url,
+            'preview_url': preview_url,
+            'page_url': image_url,
+            'poster_url': preview_url,
+            'file_url': image_url,
             'width': c.width,
             'height': c.height,
             'type': c.content_type,
         })
 
     log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s pages=%d tags=%d', post_id, len(pages), len(post.tags))
+    tag_list = [{'name': t.name} for t in post.tags]
+    tag_names = [t.name for t in post.tags]
+    total_pages = len(pages)
     return {
         'title': post.text or '',
         'pages': pages,
-        'total_pages': len(pages),
-        'tags': [{'name': t.name} for t in post.tags],
+        'total_pages': total_pages,
+        'tags': tag_list,
         'author': post.author.username if post.author else '',
         'nsfw': post.nsfw,
         'need_proxy': False,
+        # Unified GalleryPage fields (backward-compatible)
+        'total': total_pages,
+        'meta': _make_gallery_page(
+            total=total_pages,
+            pages=pages,
+            tags=tag_names,
+            meta={
+                'title': post.text or '',
+                'artist': post.author.username if post.author else '',
+                'type': 'joyreactor',
+                'source_url': f'https://joyreactor.cc/post/{post_id}',
+                'need_proxy': False,
+            },
+        )['meta'],
     }
 
 
@@ -716,13 +796,19 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
         gallery_type = meta.get('gallery_type', 'manga')
 
         log_debug_red('[ContentSearch] plugin_gallery: site="%s" pages=%d gallery_type=%s', site, len(pages), gallery_type)
+        need_proxy = any(host in site for host in NEEDS_PROXY) or any(
+            any(host in u for host in NEEDS_PROXY) for u in page_urls
+        )
         pages_list = [
             {
                 'page_url': page_urls[i],
                 'poster_url': page_posters[i] if page_posters[i] else None,
+                'file_url': page_urls[i],
+                'type': page_types[i],
             }
             for i in range(len(page_urls))
         ]
+        plugin_tags = details_obj.tags if details_obj else []
         return {
             'success': True,
             'page_urls': page_urls,
@@ -731,14 +817,26 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
             'pages': pages_list,
             'num_pages': len(pages),
             'title': details_obj.title if details_obj else '',
-            'tags': details_obj.tags if details_obj else [],
+            'tags': plugin_tags,
             'description': details_obj.description if details_obj else '',
             'author': details_obj.author if details_obj else '',
             'cover_url': _normalize_gallery_url(details_obj.cover_url) if details_obj else '',
             'gallery_type': gallery_type,
-            'need_proxy': any(host in site for host in NEEDS_PROXY) or any(
-                any(host in u for host in NEEDS_PROXY) for u in page_urls
-            ),
+            'need_proxy': need_proxy,
+            # Unified GalleryPage fields (backward-compatible)
+            'total': len(pages),
+            'meta': _make_gallery_page(
+                total=len(pages),
+                pages=pages_list,
+                tags=plugin_tags,
+                meta={
+                    'title': details_obj.title if details_obj else '',
+                    'artist': details_obj.author if details_obj else '',
+                    'type': gallery_type or 'plugin',
+                    'source_url': manga_url,
+                    'need_proxy': need_proxy,
+                },
+            )['meta'],
         }
     except Exception as e:
         import traceback

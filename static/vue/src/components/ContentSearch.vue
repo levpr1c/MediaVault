@@ -66,17 +66,6 @@ const { MasonryWall, masonryColumnWidth: resolvedColumnWidth, gap: masonryGap, r
 /** Dummy items array for skeleton loading state, reactive to pageSize */
 const skeletonItems = computed(() => Array.from({ length: pageSize.value }, (_, i) => i))
 
-// ── Lightbox Context Save / Restore ─────────────────────────────
-
-interface SavedLightboxCtx {
-  items: LightboxFile[]
-  index: number
-  opts: Record<string, unknown>
-}
-let savedLightboxCtx: SavedLightboxCtx | null = null
-/** Spread index to restore after exiting zoom mode */
-let restoreSpread: number | undefined
-
 // ── Static Source Definitions ───────────────────────────────────
 
 const STATIC_SOURCES = [
@@ -444,45 +433,10 @@ function showLightbox(index: number): void {
 
   const lbIndex = csPageStart + index
 
-  // Build the onZoom callback for manga viewers
-  function makeOnZoom(f: CsLightboxItem): (pages: string[], curSpread: number, totalSpreads: number) => void {
-    return (pages, curSpread, totalSpreads) => {
-      restoreSpread = curSpread
-      const pageItems: LightboxFile[] = pages.map((url, i) => ({
-        path: url,
-        _source: f._source,
-        name: (f._galleryTitle || 'Page') + ' ' + (i + 1),
-        _displayName: (f._galleryTitle || 'Page') + ' ' + (i + 1),
-      }))
-      const ctx = savedLightboxCtx
-      savedLightboxCtx = null
-      window.Lb.open(curSpread * 2, pageItems, {
-        zoomMode: true,
-        prefix: 'zm',
-        onClose: () => {
-          if (ctx) {
-            // Ensure zoomMode is cleared when restoring
-            window.Lb.open(ctx.index, ctx.items, { ...ctx.opts, zoomMode: false } as any)
-          }
-        },
-      })
-    }
-  }
-
-  // Save context for restoration after zoom
-  type LbOpts_ = NonNullable<Parameters<typeof window.Lb.open>[2]> & {
-    onMangaZoom?: (pages: string[], curSpread: number, totalSpreads: number) => void
-  }
-  const lbOpts: LbOpts_ = {
+  const lbOpts: NonNullable<Parameters<typeof window.Lb.open>[2]> = {
     prefix: 'cs',
     tagPanel: true,
     readonly: true,
-    onMangaZoom: (pages: string[], curSpread: number, totalSpreads: number) => {
-      const st = (window as any).__lbState
-      const curFile = st?.data?.[st?.currentIndex ?? -1] as CsLightboxItem | undefined
-      if (!curFile) return
-      makeOnZoom(curFile)(pages, curSpread, totalSpreads)
-    },
     onDownload: (file) => {
       const f = file as unknown as CsLightboxItem
       if (f._source === 'r34' || f._source === 'dan') {
@@ -507,9 +461,6 @@ function showLightbox(index: number): void {
     getCatListFn: () => catList,
     getTagCategoryNameFn: (tag: string) => tagToCat[tag] || '',
   }
-
-  // Save context for restoration after zoom
-  savedLightboxCtx = { items, index: lbIndex, opts: lbOpts as unknown as Record<string, unknown> }
 
   window.Lb.open(lbIndex, items, lbOpts)
 }

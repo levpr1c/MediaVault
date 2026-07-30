@@ -8,6 +8,9 @@ import {
   PhPause, PhPlay
 } from '@phosphor-icons/vue'
 
+import MangaViewer from './MangaViewer.vue'
+import GalleryViewer from './GalleryViewer.vue'
+
 /* ───────── Types ───────── */
 export interface LightboxFile {
   path: string
@@ -46,9 +49,10 @@ const props = defineProps<{
   galleryRefreshFn?: ((path: string, tags: string) => void) | null
   gallerySetSearchFn?: ((tag: string) => void) | null
   galleryApplyFilterFn?: (() => void) | null
-  onRenderMedia?: ((file: LightboxFile, mediaEl: HTMLElement, instance: unknown) => boolean | void) | null
   onOpenSource?: ((file: LightboxFile) => string | null) | null
+  onMangaZoom?: ((pages: string[], curSpread: number, totalSpreads: number) => void) | null
   slideshowInterval?: number
+  zoomMode?: boolean
   isOpen?: boolean
   currentIndex: number
   data: LightboxFile[]
@@ -70,6 +74,8 @@ const _proxyUrlStatus = reactive(new Map<string, boolean>()) // path → proxyOk
 
 const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   if (!path || !path.trim()) return ''
+  /* Paths starting with /api/ are already API endpoints — use as-is */
+  if (path.startsWith('/api/')) return path
   /* Local paths — unchanged behaviour, always proxy */
   if (!path.startsWith('http://') && !path.startsWith('https://')) {
     const b = (window as any).CONFIG?.cacheBuster
@@ -119,7 +125,6 @@ const navFading = ref(false)
 const pulseActive = ref(false)
 const slideDirection = ref(0) // 0=none, 1=next, -1=prev
 const mediaLoaded = ref(false)
-const renderMediaHandled = ref(false)
 const imgLoadedSet = reactive(new Set<number>())
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
@@ -208,6 +213,23 @@ const hasVideoExt = (path: string) => {
 const mediaUrl = computed(() => currentFile.value ? _mediaUrlFn(currentFile.value.path) : '')
 const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value.path) : false)
 const isMultiPage = computed(() => false)
+const isMangaFile = computed(() => {
+  const f = currentFile.value
+  return !!(f && (f as any)._pageUrls?.length > 0 && (f as any)._galleryType !== 'spread')
+})
+const isGalleryFile = computed(() => {
+  const f = currentFile.value
+  return !!(f && (f as any)._pageUrls?.length > 0 && (f as any)._galleryType === 'spread')
+})
+const viewerData = computed(() => {
+  const f = currentFile.value as any
+  return {
+    pageUrls: f?._pageUrls ?? [],
+    pageTypes: f?._pageTypes,
+    pagePosters: f?._pagePosters,
+    title: f?._galleryTitle,
+  }
+})
 const multiItems = computed<LightboxFile[]>(() => {
   if (!currentFile.value) return []
   if (!isMultiPage.value) return [currentFile.value]
@@ -253,36 +275,9 @@ function _id(name: string) {
   return p.value + name.charAt(0).toUpperCase() + name.slice(1)
 }
 
-/* ───────── onRenderMedia bridge ───────── */
-const lbInstance = {
-  _renderContent(force?: boolean) {
-    if (force) {
-      // Guard: if manga viewer already exists in DOM, skip re-render to prevent
-      // Vue insertBefore crash (buildMangaViewer replaces innerHTML → Vue loses DOM refs)
-      if (document.getElementById(p.value + 'MangaViewer')) return
-      renderMediaHandled.value = false
-      nextTick(() => tryRenderMedia())
-    }
-  },
-  _id(suffix: string) { return p.value + suffix },
-  _el(suffix: string) { return document.getElementById(p.value + suffix) },
-  _sizeLb(w: number, h: number) { sizeLb(w, h) }
-}
-
-function tryRenderMedia() {
-  if (!props.onRenderMedia || !currentFile.value || isVideo.value) return
-  const el = mediaRef.value
-  if (!el) return
-  const result = props.onRenderMedia(currentFile.value, el, lbInstance)
-  if (result === true) {
-    renderMediaHandled.value = true
-  } else if (result === false) {
-    // result === false means "fetching async data" (NHentai/plugin gallery).
-    // Keep renderMediaHandled = false so the default <img> canvas stays visible
-    // as a loading placeholder. Do NOT aggressively reset it here.
-    renderMediaHandled.value = false
-  }
-  // When result === undefined (no onRenderMedia match), leave renderMediaHandled as-is
+/* ───────── onMangaZoom bridge ───────── */
+function onMangaZoom(pages: string[], curSpread: number, totalSpreads: number) {
+  if (props.onMangaZoom) props.onMangaZoom(pages, curSpread, totalSpreads)
 }
 
 /* ───────── Utility ───────── */
@@ -907,7 +902,6 @@ function onImgError(i: number) {
   const path = item.path
   if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
     _proxyUrlStatus.set(path, false)
-    nextTick(() => { renderMediaHandled.value = false })
   }
 }
 
@@ -1065,6 +1059,8 @@ function onKeydown(e: KeyboardEvent) {
     if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
     if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
     if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
+    if (e.key === 'PageUp') { e.preventDefault(); navigatePrev() }
+    if (e.key === 'PageDown') { e.preventDefault(); navigateNext() }
     return
   }
   // Normal mode: arrows navigate
@@ -1205,32 +1201,30 @@ function onResize() {
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
   if (!open) {
-    // Stop video when lightbox closes (handles Lb.close() and popstate bypass)
     stopVideoPlayback()
     return
   }
   mediaLoaded.value = false
-  renderMediaHandled.value = false
   imgLoadedSet.clear()
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
-  if (props.onRenderMedia && currentFile.value && !isVideo.value) {
-    nextTick(() => tryRenderMedia())
-  }
 })
 
 watch(() => props.currentIndex, () => {
-  renderMediaHandled.value = false
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.isOpen) doOpen(props.currentIndex)
-  if (props.onRenderMedia && currentFile.value && !isVideo.value) {
-    nextTick(() => tryRenderMedia())
-  }
 })
 
 // Re-position toolbar when tag panel opens/closes (content height changes)
 watch(() => props.tagPanel, () => {
   nextTick(scheduleToolbarPos)
+})
+
+// Auto-enter zoom mode when zoomMode prop is set
+watch(() => props.zoomMode, (val) => {
+  if (val && props.isOpen && !isZoomed.value) {
+    nextTick(() => toggleZoom())
+  }
 })
 
 /* ───────── Lifecycle ───────── */
@@ -1299,48 +1293,115 @@ onUnmounted(() => {
           @click="onMediaClick"
           @contextmenu.prevent="onMediaClick"
         >
-          <!-- Left navigation -->
-          <template v-if="arrowNav">
-            <button class="lb-arrow left" :id="p + 'ArrowLeft'" title="Previous" @click.stop="navigatePrev">
-              <PhCaretLeft :size="20" weight="bold" />
+          <!-- Manga Viewer -->
+          <template v-if="isMangaFile && !isGalleryFile">
+            <MangaViewer v-bind="viewerData" @zoom="onMangaZoom" />
+          </template>
+          <!-- Gallery Viewer -->
+          <template v-else-if="isGalleryFile">
+            <GalleryViewer v-bind="viewerData" />
+          </template>
+          <!-- Default media content (non-manga files) -->
+          <template v-else>
+            <!-- Left navigation -->
+            <template v-if="arrowNav">
+              <button class="lb-arrow left" :id="p + 'ArrowLeft'" title="Previous" @click.stop="navigatePrev">
+                <PhCaretLeft :size="20" weight="bold" />
+              </button>
+              <button class="lb-arrow right" :id="p + 'ArrowRight'" title="Next" @click.stop="navigateNext">
+                <PhCaretRight :size="20" weight="bold" />
+              </button>
+            </template>
+            <template v-else>
+              <div class="lb-nav-zone left" :id="p + 'NavLeft'" @click.stop="navigatePrev"></div>
+              <div class="lb-nav-zone right" :id="p + 'NavRight'" @click.stop="navigateNext"></div>
+            </template>
+
+            <!-- Media content -->
+            <video
+              :key="videoKey"
+              v-if="isVideo && mediaUrl"
+              :src="mediaUrl"
+              autoplay
+              style="max-width:100%;max-height:100%;display:block;object-fit:contain"
+              @error="onVideoError"
+              @loadeddata="onVideoLoaded"
+              @timeupdate="onVideoTimeUpdate"
+              @play="onVideoPlay"
+              @pause="onVideoPause"
+              @click="toggleVideoPlay"
+              @dblclick="toggleVideoFullscreen"
+              ref="videoElement"
+            ></video>
+            <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
+              <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
+                <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
+                <img
+                  :src="_mediaUrlFn(item.path)"
+                  class="zoom-fit"
+                  :alt="esc(_nameFn(item))"
+                  @load="onImgLoad(i, $event)"
+                  @error="onImgError(i)"
+                />
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- Toolbar — stays inside .lightbox-content; uses position:fixed in zoom mode via CSS -->
+        <div
+          ref="toolbarRef"
+          :id="p + 'Toolbar'"
+          class="lightbox-toolbar"
+          :class="toolbarZoomClass"
+          :style="{ top: toolbarPos.top, left: toolbarPos.left, bottom: toolbarPos.bottom, transform: toolbarPos.transform }"
+        >
+          <template v-if="!isVideo">
+            <button @click="toggleZoom" title="Zoom">
+              <PhMagnifyingGlassPlus :size="18" weight="bold" />
             </button>
-            <button class="lb-arrow right" :id="p + 'ArrowRight'" title="Next" @click.stop="navigateNext">
-              <PhCaretRight :size="20" weight="bold" />
+            <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
+              <PhMinus :size="18" weight="bold" />
+            </button>
+            <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
+            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
+            <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
+              <PhPlus :size="18" weight="bold" />
+            </button>
+            <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
+              <PhRectangle :size="18" weight="bold" />
+            </button>
+            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
+              <PhArrowSquareOut :size="18" weight="bold" />
+            </button>
+            <button @click="toggleSlideshow" :title="slideshowActive ? 'Stop Slideshow' : 'Start Slideshow'">
+              <PhPause v-if="slideshowActive" :size="18" weight="bold" />
+              <PhPlay v-else :size="18" weight="bold" />
             </button>
           </template>
           <template v-else>
-            <div class="lb-nav-zone left" :id="p + 'NavLeft'" @click.stop="navigatePrev"></div>
-            <div class="lb-nav-zone right" :id="p + 'NavRight'" @click.stop="navigateNext"></div>
-          </template>
-
-          <!-- Media content -->
-          <video
-            :key="videoKey"
-            v-if="isVideo && mediaUrl"
-            :src="mediaUrl"
-            autoplay
-            style="max-width:100%;max-height:100%;display:block;object-fit:contain"
-            @error="onVideoError"
-            @loadeddata="onVideoLoaded"
-            @timeupdate="onVideoTimeUpdate"
-            @play="onVideoPlay"
-            @pause="onVideoPause"
-            @click="toggleVideoPlay"
-            @dblclick="toggleVideoFullscreen"
-            ref="videoElement"
-          ></video>
-          <div v-if="!isVideo && !renderMediaHandled" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
-            <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
-              <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
-              <img
-                :src="_mediaUrlFn(item.path)"
-                class="zoom-fit"
-                :alt="esc(_nameFn(item))"
-                @load="onImgLoad(i, $event)"
-                @error="onImgError(i)"
-              />
+            <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
+              <PhCornersIn v-if="isVideoFullscreen" :size="18" weight="bold" />
+              <PhCornersOut v-else :size="18" weight="bold" />
+            </button>
+            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
+              <PhPause v-if="videoPlaying" :size="18" weight="bold" />
+              <PhPlay v-else :size="18" weight="bold" />
+            </button>
+            <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+            <input type="range" min="0" :max="videoDuration || 0" step="0.1"
+                   :value="videoCurrentTime" @input="seekVideo"
+                   class="lb-video-seek" />
+            <div class="lb-video-volume-wrap">
+              <PhSpeakerSimpleHigh :size="16" weight="bold" />
+              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
             </div>
-          </div>
+            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
+            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
+              <PhArrowSquareOut :size="18" weight="bold" />
+            </button>
+          </template>
+        </div>
 
         </div>
 
@@ -1399,61 +1460,6 @@ onUnmounted(() => {
                 >{{ (deleteMode ? (deleteSelected.includes(tag) ? '\u2713 ' : '\u25CB ') : '') + tag }}</span>
         </div>
       </div>
-
-      <!-- Toolbar (inside shared-lightbox, position: absolute, bottom center) -->
-      <div
-        ref="toolbarRef"
-        :id="p + 'Toolbar'"
-        class="lightbox-toolbar"
-        :class="toolbarZoomClass"
-        :style="{ top: toolbarPos.top, left: toolbarPos.left, bottom: toolbarPos.bottom, transform: toolbarPos.transform }"
-      >
-        <template v-if="!isVideo">
-          <button @click="toggleZoom" title="Zoom">
-            <PhMagnifyingGlassPlus :size="18" weight="bold" />
-          </button>
-          <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
-            <PhMinus :size="18" weight="bold" />
-          </button>
-          <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
-          <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-          <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
-            <PhPlus :size="18" weight="bold" />
-          </button>
-          <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
-            <PhRectangle :size="18" weight="bold" />
-          </button>
-          <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-            <PhArrowSquareOut :size="18" weight="bold" />
-          </button>
-          <button @click="toggleSlideshow" :title="slideshowActive ? 'Stop Slideshow' : 'Start Slideshow'">
-            <PhPause v-if="slideshowActive" :size="18" weight="bold" />
-            <PhPlay v-else :size="18" weight="bold" />
-          </button>
-        </template>
-        <template v-else>
-          <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
-            <PhCornersIn v-if="isVideoFullscreen" :size="18" weight="bold" />
-            <PhCornersOut v-else :size="18" weight="bold" />
-          </button>
-          <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-            <PhPause v-if="videoPlaying" :size="18" weight="bold" />
-            <PhPlay v-else :size="18" weight="bold" />
-          </button>
-          <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
-          <input type="range" min="0" :max="videoDuration || 0" step="0.1"
-                 :value="videoCurrentTime" @input="seekVideo"
-                 class="lb-video-seek" />
-          <div class="lb-video-volume-wrap">
-            <PhSpeakerSimpleHigh :size="16" weight="bold" />
-            <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
-          </div>
-          <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-          <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-            <PhArrowSquareOut :size="18" weight="bold" />
-          </button>
-        </template>
-      </div>
             <div v-if="groupedTags.noCat.length" class="lb-section-grp" style="margin-bottom:8px">
               <span
                 v-for="tag in groupedTags.noCat"
@@ -1496,7 +1502,7 @@ onUnmounted(() => {
           </div>
 
         </div>
-      </div>
+
 
       <!-- Zoom overlay -->
       <div
@@ -1582,13 +1588,13 @@ onUnmounted(() => {
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
 .shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, width .3s ease, padding .3s ease;flex-shrink:0}
-.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{z-index:10000}
+.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed!important;bottom:8px!important;left:50%!important;transform:translateX(-50%)!important;z-index:10002}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar.lb-video-toolbar{padding:6px 14px;gap:8px;max-width:420px}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
-.shared-lightbox .lightbox-toolbar .lb-pos{color:rgba(255,255,255,.5);font-size:11px;min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
+.shared-lightbox .lightbox-toolbar .lb-pos{color:rgba(255,255,255,.5);font-size:11px;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
 .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s;font-size:13px}
 .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
 .lb-video-seek{flex:1;min-width:60px;max-width:200px;accent-color:#4a9eff}

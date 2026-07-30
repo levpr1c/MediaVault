@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useSearch, type CsResultWithSource, type CsLightboxItem } from '../hooks/useSearch'
 import { useMasonry } from '../composables/useMasonry'
 
@@ -10,8 +10,13 @@ interface CsCatItem {
 import { useDownload } from '../hooks/useDownload'
 import { usePlugins } from '../hooks/usePlugins'
 import type { LightboxFile } from './Lightbox.vue'
-import { buildMangaViewer, type MangaFile, type LbInstance } from '../viewers/manga-viewer'
-import { buildGalleryViewer, type GalleryFile } from '../viewers/gallery-viewer'
+
+/** Lightbox instance API (subset used by content-search) */
+interface LbInstance {
+  _el: (suffix: string) => HTMLElement | null
+  _getCatListFn?: () => Array<{ name: string; color: string }>
+  _getTagCategoryNameFn?: (tag: string) => string
+}
 import {
   PhMagnifyingGlass,
   PhCaretLeft,
@@ -52,13 +57,25 @@ const CARD_WIDTHS: Record<CardSize, number> = { s: 140, m: 180, l: 280 }
 
 const masonryColumnWidth = computed(() => CARD_WIDTHS[cardSize.value])
 
-const { MasonryWall, masonryColumnWidth: resolvedColumnWidth, gap: masonryGap } = useMasonry({
+const { MasonryWall, masonryColumnWidth: resolvedColumnWidth, gap: masonryGap, rowMajor } = useMasonry({
   columnWidth: masonryColumnWidth,
+  rowMajor: true,
   gap: 10,
 })
 
-/** Dummy items array for skeleton loading state */
-const skeletonItems = Array.from({ length: 12 }, (_, i) => i)
+/** Dummy items array for skeleton loading state, reactive to pageSize */
+const skeletonItems = computed(() => Array.from({ length: pageSize.value }, (_, i) => i))
+
+// ── Lightbox Context Save / Restore ─────────────────────────────
+
+interface SavedLightboxCtx {
+  items: LightboxFile[]
+  index: number
+  opts: Record<string, unknown>
+}
+let savedLightboxCtx: SavedLightboxCtx | null = null
+/** Spread index to restore after exiting zoom mode */
+let restoreSpread: number | undefined
 
 // ── Static Source Definitions ───────────────────────────────────
 
@@ -240,6 +257,11 @@ function onAiFilterChange(): void {
 
 function onPageSizeChange(size: number): void {
   setPageSize(size)
+  // Reset hasMore and refetch because pageSize change may need more results
+  if (query.value.trim()) {
+    hasMore.value = true
+    search(query.value, aiFilter.value)
+  }
 }
 
 // ── Card Helpers ────────────────────────────────────────────────
@@ -339,7 +361,7 @@ function buildLightboxPath(r: CsResultWithSource): string {
     path = r.url || ' '
   }
   if (pluginSourceTypes.value[r._source] === 'gallery' && path && path.startsWith('http') && !path.startsWith('/api/')) {
-    path = '/api/plugins/' + r._source + '/proxy?url=' + encodeURIComponent(path)
+    path = '/api/media?path=' + encodeURIComponent(path)
   }
   return path
 }
@@ -420,79 +442,46 @@ function showLightbox(index: number): void {
   const items = allResults.value.map(r => resultToLightboxItem(r))
   const csPageStart = (currentPage.value - 1) * pageSize.value
 
-  window.Lb.open(csPageStart + index, items, {
+  const lbIndex = csPageStart + index
+
+  // Build the onZoom callback for manga viewers
+  function makeOnZoom(f: CsLightboxItem): (pages: string[], curSpread: number, totalSpreads: number) => void {
+    return (pages, curSpread, totalSpreads) => {
+      restoreSpread = curSpread
+      const pageItems: LightboxFile[] = pages.map((url, i) => ({
+        path: url,
+        _source: f._source,
+        name: (f._galleryTitle || 'Page') + ' ' + (i + 1),
+        _displayName: (f._galleryTitle || 'Page') + ' ' + (i + 1),
+      }))
+      const ctx = savedLightboxCtx
+      savedLightboxCtx = null
+      window.Lb.open(curSpread * 2, pageItems, {
+        zoomMode: true,
+        prefix: 'zm',
+        onClose: () => {
+          if (ctx) {
+            // Ensure zoomMode is cleared when restoring
+            window.Lb.open(ctx.index, ctx.items, { ...ctx.opts, zoomMode: false } as any)
+          }
+        },
+      })
+    }
+  }
+
+  // Save context for restoration after zoom
+  type LbOpts_ = NonNullable<Parameters<typeof window.Lb.open>[2]> & {
+    onMangaZoom?: (pages: string[], curSpread: number, totalSpreads: number) => void
+  }
+  const lbOpts: LbOpts_ = {
     prefix: 'cs',
     tagPanel: true,
     readonly: true,
-    onRenderMedia: (file, mediaEl, instance) => {
-      const f = file as unknown as CsLightboxItem
-      const lb = instance as LbInstance
-
-      // Cleanup old viewers
-      const oldViewer = document.getElementById(lb._id('MangaViewer'))
-      if (oldViewer && (oldViewer as HTMLElement & { _kbCleanup?: () => void })._kbCleanup) {
-        (oldViewer as HTMLElement & { _kbCleanup?: () => void })._kbCleanup!()
-      }
-      const oldGal = document.getElementById(lb._id('GalleryViewer'))
-      if (oldGal && (oldGal as HTMLElement & { _kbCleanup?: () => void })._kbCleanup) {
-        (oldGal as HTMLElement & { _kbCleanup?: () => void })._kbCleanup!()
-      }
-      if ((mediaEl as HTMLElement & { _kbCleanup?: () => void })._kbCleanup) {
-        (mediaEl as HTMLElement & { _kbCleanup?: () => void })._kbCleanup!()
-      }
-
-      // NHentai multi-page manga viewer
-      if (f._gid && f._mid) {
-        if (!f._pageUrls || f._pageUrls.length === 0) {
-          if (f._galleryFetched) return false
-          f._galleryFetched = true
-          fetchNhentaiGallery(f, lb)
-          return false
-        }
-        buildMangaViewer(f as unknown as MangaFile, mediaEl, lb)
-        renderMetadata(lb, f)
-        return true
-      }
-
-      // Plugin gallery source
-      if (pluginSourceTypes.value[f._source] === 'gallery' && f._gid && f._galleryUrl) {
-        if (!f._pageUrls || f._pageUrls.length === 0) {
-          if (f._galleryFetched) return false
-          f._galleryFetched = true
-          fetchPluginGallery(f, lb)
-          return false
-        }
-        // Single page from gallery plugin
-        if (f._pageUrls.length === 1) {
-          renderSinglePage(f, mediaEl)
-          renderMetadata(lb, f)
-          return true
-        }
-        // Multi-page: choose viewer based on gallery_type
-        if (f._galleryType === 'spread') {
-          buildGalleryViewer(f as unknown as GalleryFile, mediaEl, lb)
-        } else {
-          buildMangaViewer(f as unknown as MangaFile, mediaEl, lb)
-        }
-        renderMetadata(lb, f)
-        return true
-      }
-
-      // JoyReactor gallery source
-      if (f._source === 'jr' && f._gid) {
-        if (!f._pageUrls || f._pageUrls.length === 0) {
-          if (f._galleryFetched) return false
-          f._galleryFetched = true
-          fetchJoyreactorGallery(f, lb)
-          return false
-        }
-        // Multi-page manga gallery
-        buildMangaViewer(f as unknown as MangaFile, mediaEl, lb)
-        renderMetadata(lb, f)
-        return true
-      }
-
-      return false
+    onMangaZoom: (pages: string[], curSpread: number, totalSpreads: number) => {
+      const st = (window as any).__lbState
+      const curFile = st?.data?.[st?.currentIndex ?? -1] as CsLightboxItem | undefined
+      if (!curFile) return
+      makeOnZoom(curFile)(pages, curSpread, totalSpreads)
     },
     onDownload: (file) => {
       const f = file as unknown as CsLightboxItem
@@ -517,20 +506,17 @@ function showLightbox(index: number): void {
     },
     getCatListFn: () => catList,
     getTagCategoryNameFn: (tag: string) => tagToCat[tag] || '',
-  })
+  }
 
-  nextTick(() => {
-    if (items[csPageStart + index]) {
-      setTimeout(() => {
-        renderMetadata({ _el: (s: string) => document.getElementById('cs' + s) } as LbInstance, items[csPageStart + index] as unknown as CsLightboxItem)
-      }, 0)
-    }
-  })
+  // Save context for restoration after zoom
+  savedLightboxCtx = { items, index: lbIndex, opts: lbOpts as unknown as Record<string, unknown> }
+
+  window.Lb.open(lbIndex, items, lbOpts)
 }
 
 // ── NHentai Gallery Fetch ───────────────────────────────────────
 
-function fetchNhentaiGallery(file: CsLightboxItem, lb: LbInstance): void {
+function fetchNhentaiGallery(file: CsLightboxItem): void {
   fetch('/api/content-mgmt/search/nhentai-gallery?gid=' + file._gid)
     .then(r => r.json())
     .then(meta => {
@@ -551,16 +537,14 @@ function fetchNhentaiGallery(file: CsLightboxItem, lb: LbInstance): void {
         if (meta.tags && meta.tags.length) {
           file.tags = meta.tags.map((t: string | { name: string }) => typeof t === 'string' ? t : t.name).join(', ')
         }
-        updateNhCategories(lb, tbc)
       }
-      lb._renderContent(true)
     })
     .catch(() => { /* noop */ })
 }
 
 // ── Plugin Gallery Fetch ────────────────────────────────────────
 
-function fetchPluginGallery(file: CsLightboxItem, lb: LbInstance): void {
+function fetchPluginGallery(file: CsLightboxItem): void {
   fetch('/api/content-mgmt/search/plugin-gallery?site=' + encodeURIComponent(file._source) + '&url=' + encodeURIComponent(file._galleryUrl || ''))
     .then(r => r.json())
     .then(meta => {
@@ -577,14 +561,13 @@ function fetchPluginGallery(file: CsLightboxItem, lb: LbInstance): void {
         }
       }
       file._galleryType = meta.gallery_type || 'manga'
-      lb._renderContent(true)
     })
     .catch(() => { /* noop */ })
 }
 
 // ── JoyReactor Gallery Fetch ────────────────────────────────────
 
-function fetchJoyreactorGallery(file: CsLightboxItem, lb: LbInstance): void {
+function fetchJoyreactorGallery(file: CsLightboxItem): void {
   fetch('/api/content-mgmt/search/joyreactor-gallery?id=' + file._gid)
     .then(r => r.json())
     .then(meta => {
@@ -600,10 +583,48 @@ function fetchJoyreactorGallery(file: CsLightboxItem, lb: LbInstance): void {
           file.tags = meta.tags.map((t: any) => typeof t === 'string' ? t : t.name).join(', ')
         }
       }
-      lb._renderContent(true)
     })
     .catch(() => { /* noop */ })
 }
+
+// ── Watch for async page fetch on file change ──────────────────
+
+const lbCurrentFile = computed(() => {
+  const st = (window as any).__lbState
+  if (!st) return null
+  return st.data?.[st.currentIndex] ?? null
+})
+
+watch(lbCurrentFile, (file: any) => {
+  if (!file) return
+  // NHentai
+  if (file._gid && file._mid && (!file._pageUrls || file._pageUrls.length === 0)) {
+    if (file._galleryFetched) return
+    file._galleryFetched = true
+    fetchNhentaiGallery(file as any)
+    return
+  }
+  // Plugin gallery
+  if (pluginSourceTypes.value[file._source] === 'gallery' && file._gid && file._galleryUrl) {
+    if (!file._pageUrls || file._pageUrls.length === 0) {
+      if (file._galleryFetched) return
+      file._galleryFetched = true
+      fetchPluginGallery(file as any)
+      return
+    }
+  }
+  // JoyReactor
+  if (file._source === 'jr' && file._gid) {
+    if (!file._pageUrls || file._pageUrls.length === 0) {
+      if (file._galleryFetched) return
+      file._galleryFetched = true
+      fetchJoyreactorGallery(file as any)
+      return
+    }
+  }
+  // Call renderMetadata for any file change
+  renderMetadata(null as any, file as any)
+})
 
 // ── JoyReactor Download ────────────────────────────────────────
 
@@ -691,7 +712,7 @@ function updateNhCategories(lb: LbInstance, tbc: Record<string, string[]>): void
 
 // ── Render Metadata ─────────────────────────────────────────────
 
-function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
+function renderMetadata(lb: any, file: CsLightboxItem): void {
   setTimeout(() => {
     const panel = lb._el('Panel')
     const header = panel && panel.querySelector('.lb-header')
@@ -1029,6 +1050,7 @@ watch(pageItems, () => {
       :items="skeletonItems"
       :column-width="resolvedColumnWidth"
       :gap="masonryGap"
+      :row-major="rowMajor"
     >
       <template #default>
         <div class="cs-skeleton">
@@ -1041,40 +1063,41 @@ watch(pageItems, () => {
       </template>
     </MasonryWall>
 
-    <!-- Result cards -->
+    <!-- Result cards (row-major masonry) -->
     <MasonryWall
       v-if="!loading && pageItems.length > 0"
-      :key="pageSize"
       :items="pageItems"
       :column-width="resolvedColumnWidth"
       :gap="masonryGap"
+      :row-major="rowMajor"
+      :key="'results-' + pageSize"
     >
-      <template #default="{ item: r, index: i }">
+      <template #default="{ item, index }">
         <div
           class="cs-card"
-          :data-gid="isGallerySource(r) ? r.id : undefined"
-          @click="showLightbox(i)"
+          :data-gid="isGallerySource(item) ? item.id : undefined"
+          @click="showLightbox(index)"
         >
           <div class="cs-card-thumb">
             <div
-              v-if="getPreviewUrl(r)"
-              :class="['cs-card-skeleton', { loaded: loadedImages.has(String(r.id)) }]"
+              v-if="getPreviewUrl(item)"
+              :class="['cs-card-skeleton', { loaded: loadedImages.has(String(item.id)) }]"
             ></div>
             <img
-              v-if="getPreviewUrl(r)"
-              :src="getPreviewUrl(r)"
+              v-if="getPreviewUrl(item)"
+              :src="getPreviewUrl(item)"
               alt=""
               loading="lazy"
-              @load="loadedImages.add(String(r.id))"
+              @load="loadedImages.add(String(item.id))"
               @error="(e: Event) => { (e.target as HTMLImageElement).style.display = 'none' }"
             />
-            <span v-if="!isGallerySource(r) && getFileCount(r) > 1" class="cs-fc-badge">
-              {{ getFileCount(r) }} files
+            <span v-if="!isGallerySource(item) && getFileCount(item) > 1" class="cs-fc-badge">
+              {{ getFileCount(item) }} files
             </span>
-            <span v-if="getAiDegree(r)" :class="['cs-ai-badge', 'cs-ai-badge--' + getAiDegree(r)]">
+            <span v-if="getAiDegree(item)" :class="['cs-ai-badge', 'cs-ai-badge--' + getAiDegree(item)]">
               AI
             </span>
-            <span v-if="hasVideo(r)" class="cs-vid-badge">
+            <span v-if="hasVideo(item)" class="cs-vid-badge">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
                 <polygon points="5,3 19,12 5,21" />
               </svg>
@@ -1083,14 +1106,23 @@ watch(pageItems, () => {
           <div class="cs-card-body">
             <div class="cs-card-content">
               <div class="cs-card-name">
-                #{{ r.id }} · {{ getSourceLabel(r) }}
+                #{{ item.id }} · {{ getSourceLabel(item) }}
               </div>
-              <div class="cs-card-tags">
-                <span class="cs-tag-chip">{{ getTruncatedTags(r) }}</span>
+              <div v-if="item.tags_by_category && Object.keys(item.tags_by_category).length" class="cs-card-tags">
+                <div v-for="(tags, cat) in item.tags_by_category" :key="cat" class="cs-tag-group">
+                  <span class="cs-tag-group-label" :style="{ color: catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888' }">
+                    {{ cat }}
+                  </span>
+                  <span v-for="tag in tags.slice(0, 3)" :key="tag" class="cs-tag-chip">{{ tag }}</span>
+                  <span v-if="tags.length > 3" class="cs-tag-more">+{{ tags.length - 3 }}</span>
+                </div>
+              </div>
+              <div v-else class="cs-card-tags">
+                <span class="cs-tag-chip">{{ getTruncatedTags(item) }}</span>
               </div>
             </div>
-            <div v-if="getMoreCount(r) > 0" class="cs-more-files">
-              +{{ getMoreCount(r) }} more files
+            <div v-if="getMoreCount(item) > 0" class="cs-more-files">
+              +{{ getMoreCount(item) }} more files
             </div>
           </div>
         </div>
@@ -1537,7 +1569,7 @@ watch(pageItems, () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 4px;
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   background: rgba(0, 0, 0, 0.7);
@@ -1549,7 +1581,7 @@ watch(pageItems, () => {
   top: 6px;
   left: 6px;
   padding: 2px 6px;
-  border-radius: 8px;
+  border-radius: 4px;
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   color: #fff;
@@ -1592,6 +1624,29 @@ watch(pageItems, () => {
   border-radius: 4px;
   background: var(--surface2, #2a2a2a);
   color: var(--text2, #aaa);
+}
+
+.cs-tag-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  width: 100%;
+}
+
+.cs-tag-group-label {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
+.cs-tag-more {
+  font-size: 9px;
+  color: var(--text2, #888);
+  padding: 0 2px;
 }
 
 .cs-more-files {

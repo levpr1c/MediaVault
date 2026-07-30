@@ -34,7 +34,7 @@ interface LbState {
   galleryRefreshFn: ((path: string, tags: string) => void) | null
   gallerySetSearchFn: ((tag: string) => void) | null
   galleryApplyFilterFn: (() => void) | null
-  onRenderMedia: ((file: Record<string, unknown>, el: HTMLElement, instance: unknown) => boolean | void) | null
+  onMangaZoom: ((pages: string[], curSpread: number, totalSpreads: number) => void) | null
   onOpenSource: ((file: Record<string, unknown>) => string | null) | null
   slideshowInterval: number | null
 }
@@ -66,7 +66,7 @@ function createDefaultState(): LbState {
     galleryRefreshFn: null,
     gallerySetSearchFn: null,
     galleryApplyFilterFn: null,
-    onRenderMedia: null,
+    onMangaZoom: null,
     onOpenSource: null,
     slideshowInterval: null,
   }
@@ -78,7 +78,8 @@ function createLbApi(state: LbState) {
     open(index: number, data?: Record<string, unknown>[], opts?: Record<string, unknown>) {
       if (data) state.data = data
       if (opts) {
-        for (const [key, val] of Object.entries(opts)) {
+        const { onRenderMedia, ...rest } = opts as any
+        for (const [key, val] of Object.entries(rest)) {
           if (val !== undefined) {
             ;(state as unknown as Record<string, unknown>)[key] = val
           }
@@ -160,14 +161,26 @@ describe('window.Lb API contract', () => {
     expect(state.onDownload).toBe(onDownload)
   })
 
-  it('open() forwards onRenderMedia callback', () => {
+  it('open() silently ignores onRenderMedia from legacy callers', () => {
     const state = createDefaultState()
     const api = createLbApi(state)
-    const onRenderMedia = vi.fn()
+    const onMangaZoom = vi.fn()
 
-    api.open(0, [], { onRenderMedia })
+    // Legacy caller passes onRenderMedia — should be stripped, not stored
+    api.open(0, [], { onRenderMedia: vi.fn() as any, onMangaZoom })
 
-    expect(state.onRenderMedia).toBe(onRenderMedia)
+    expect((state as any).onRenderMedia).toBeUndefined()
+    expect(state.onMangaZoom).toBe(onMangaZoom)
+  })
+
+  it('open() forwards onMangaZoom callback', () => {
+    const state = createDefaultState()
+    const api = createLbApi(state)
+    const onMangaZoom = vi.fn()
+
+    api.open(0, [], { onMangaZoom })
+
+    expect(state.onMangaZoom).toBe(onMangaZoom)
   })
 
   it('open() forwards all options in a single call', () => {
@@ -177,7 +190,6 @@ describe('window.Lb API contract', () => {
     const onClose = vi.fn()
     const onDownload = vi.fn()
     const onTagClick = vi.fn()
-    const onRenderMedia = vi.fn()
     const onOpenSource = vi.fn()
     const hexToRgba = vi.fn()
     const slideshowInterval = 5000
@@ -187,7 +199,6 @@ describe('window.Lb API contract', () => {
       onClose,
       onDownload,
       onTagClick,
-      onRenderMedia,
       onOpenSource,
       hexToRgba,
       slideshowInterval,
@@ -201,7 +212,6 @@ describe('window.Lb API contract', () => {
     expect(state.onClose).toBe(onClose)
     expect(state.onDownload).toBe(onDownload)
     expect(state.onTagClick).toBe(onTagClick)
-    expect(state.onRenderMedia).toBe(onRenderMedia)
     expect(state.onOpenSource).toBe(onOpenSource)
     expect(state.hexToRgba).toBe(hexToRgba)
     expect(state.slideshowInterval).toBe(5000)
@@ -233,7 +243,6 @@ describe('window.Lb API contract', () => {
     expect(state.onClose).toBeNull()
     expect(state.onDownload).toBeNull()
     expect(state.onTagClick).toBeNull()
-    expect(state.onRenderMedia).toBeNull()
     expect(state.slideshowInterval).toBeNull()
   })
 

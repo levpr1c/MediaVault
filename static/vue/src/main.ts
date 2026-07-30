@@ -31,9 +31,10 @@ interface LbOptions {
   galleryRefreshFn?: (path: string, tags: string) => void
   gallerySetSearchFn?: (tag: string) => void
   galleryApplyFilterFn?: () => void
-  onRenderMedia?: (file: LightboxFile, el: HTMLElement, instance: unknown) => boolean | void
+  onMangaZoom?: ((pages: string[], curSpread: number, totalSpreads: number) => void)
   onOpenSource?: (file: LightboxFile) => string | null
   slideshowInterval?: number
+  zoomMode?: boolean
 }
 
 /* ── State interface ── */
@@ -63,9 +64,10 @@ interface LbState {
   galleryRefreshFn: ((path: string, tags: string) => void) | null
   gallerySetSearchFn: ((tag: string) => void) | null
   galleryApplyFilterFn: (() => void) | null
-  onRenderMedia: ((file: LightboxFile, el: HTMLElement, instance: unknown) => boolean | void) | null
+  onMangaZoom: ((pages: string[], curSpread: number, totalSpreads: number) => void) | null
   onOpenSource: ((file: LightboxFile) => string | null) | null
   slideshowInterval: number | null
+  zoomMode: boolean | null
 }
 
 /* ── Reactive state ── */
@@ -95,9 +97,10 @@ const state: LbState = reactive({
   galleryRefreshFn: null,
   gallerySetSearchFn: null,
   galleryApplyFilterFn: null,
-  onRenderMedia: null,
+  onMangaZoom: null,
   onOpenSource: null,
   slideshowInterval: null,
+  zoomMode: null,
 })
 
 /* ── Global API ── */
@@ -105,7 +108,8 @@ window.Lb = {
   open(index: number, data?: LightboxFile[], opts?: LbOptions) {
     if (data) state.data = data
     if (opts) {
-      for (const [key, val] of Object.entries(opts)) {
+      const { onRenderMedia, ...rest } = opts as any
+      for (const [key, val] of Object.entries(rest)) {
         if (val !== undefined) {
           ;(state as unknown as Record<string, unknown>)[key] = val
         }
@@ -149,9 +153,10 @@ const app = createApp({
       galleryRefreshFn: state.galleryRefreshFn ?? undefined,
       gallerySetSearchFn: state.gallerySetSearchFn ?? undefined,
       galleryApplyFilterFn: state.galleryApplyFilterFn ?? undefined,
-      onRenderMedia: state.onRenderMedia ?? undefined,
+      onMangaZoom: state.onMangaZoom ?? undefined,
       onOpenSource: state.onOpenSource ?? undefined,
       slideshowInterval: state.slideshowInterval ?? undefined,
+      zoomMode: state.zoomMode ?? undefined,
       isOpen: state.isOpen,
       'onUpdate:isOpen': (v: boolean) => { state.isOpen = v },
       currentIndex: state.currentIndex,

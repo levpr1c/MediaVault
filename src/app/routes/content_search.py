@@ -10,7 +10,7 @@ import os
 import re
 import time
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -843,6 +843,268 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
         log_debug_red('[ContentSearch] plugin_gallery ERROR: site="%s" url="%s" error=%s', site, manga_url, e)
         log_error('[plugin-gallery] error site=%s: %s\n%s', site, e, traceback.format_exc())
         return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+@content_search_router.get('/api/content-mgmt/search/gallery')
+async def api_content_search_gallery(request: Request, user: dict = Depends(require_admin)):
+    """Unified gallery endpoint dispatching to nhentai/joyreactor/plugin sources.
+
+    Query params:
+        source (required): nhentai | joyreactor | plugin
+        id    (conditional): gallery/post id for nhentai/joyreactor
+        url   (conditional): manga/gallery URL for plugin
+        type  (optional): manga | gallery | post
+        site  (optional): plugin site name (extracted from url if omitted)
+    """
+    source = (request.query_params.get('source') or '').strip().lower()
+    gallery_id = (request.query_params.get('id') or '').strip()
+    gallery_url = (request.query_params.get('url') or '').strip()
+    gallery_type_param = (request.query_params.get('type') or '').strip()
+
+    log_debug_red('[ContentSearch] gallery: source="%s" id="%s" url="%s" type="%s" user=%s',
+                  source, gallery_id, gallery_url[:80] if gallery_url else '', gallery_type_param, user.get('username', ''))
+
+    if not source:
+        log_debug_red('[ContentSearch] gallery: missing source param, returning 400')
+        return JSONResponse(status_code=400, content={'error': 'source is required (nhentai, joyreactor, or plugin)'})
+
+    # ── NHentai ───────────────────────────────────────────────────────────
+    if source == 'nhentai':
+        if not gallery_id or not gallery_id.isdigit():
+            log_debug_red('[ContentSearch] gallery: nhentai invalid id="%s", returning 400', gallery_id)
+            return JSONResponse(status_code=400, content={'error': 'invalid id for nhentai gallery'})
+
+        settings = load_settings()
+        from backends.api_raw import ApiRawBackend
+        backend = ApiRawBackend()
+        meta = await backend._fetch_nhentai(gallery_id, settings)
+        if not meta or not meta.get('media_id'):
+            log_debug_red('[ContentSearch] gallery: nhentai gid=%s not found (404)', gallery_id)
+            return JSONResponse(status_code=404, content={'error': 'gallery not found'})
+
+        meta['file_url'] = _normalize_gallery_url(meta.get('file_url', ''))
+        meta['preview_url'] = _normalize_gallery_url(meta.get('preview_url', ''))
+        page_urls = [_normalize_gallery_url(u) for u in meta.get('page_urls', [])]
+        meta['page_urls'] = page_urls
+        file_url = meta.get('file_url', '')
+        gallery_pages = [
+            {'file_url': u, 'page_url': u, 'poster_url': file_url, 'type': 'image'}
+            for u in page_urls
+        ]
+        meta['pages'] = gallery_pages
+        meta['total'] = len(page_urls)
+        meta['tags'] = meta.get('tags', [])
+        artist = (meta.get('tag_artist') or [None])[0] if meta.get('tag_artist') else None
+        meta['meta'] = _make_gallery_page(
+            total=meta['total'],
+            pages=gallery_pages,
+            tags=meta['tags'],
+            meta={
+                'title': meta.get('title', ''),
+                'artist': artist,
+                'type': 'nhentai',
+                'source_url': f'https://nhentai.net/g/{gallery_id}',
+                'need_proxy': True,
+            },
+        )['meta']
+        meta['need_proxy'] = True
+        return meta
+
+    # ── JoyReactor ────────────────────────────────────────────────────────
+    if source == 'joyreactor':
+        if not gallery_id:
+            log_debug_red('[ContentSearch] gallery: joyreactor missing id, returning 400')
+            return JSONResponse(status_code=400, content={'error': 'id is required for joyreactor gallery'})
+
+        settings = load_settings()
+        credentials = settings.get('credentials', {}).get('joyreactor', {})
+        if settings.get('prefetch_jr_gallery', True):
+            cached = _jr_prefetch_cache.get(gallery_id)
+            if cached and time.time() - _jr_prefetch_cache_ts.get(gallery_id, 0) < _JR_PREFETCH_TTL:
+                log_debug_red('[ContentSearch] gallery: joyreactor returning cached prefetch for id=%s', gallery_id)
+                return cached
+
+        from backends.joyreactor.client import GraphQLClient
+        client = GraphQLClient(
+            username=credentials.get('username', ''),
+            password=credentials.get('password', ''),
+        )
+        if credentials.get('username') and credentials.get('password'):
+            await client.login()
+
+        try:
+            details = await client.get_post(gallery_id)
+        except Exception as e:
+            log_debug_red('[ContentSearch] gallery: joyreactor id=%s ERROR: %s', gallery_id, e)
+            return JSONResponse(status_code=500, content={'error': str(e)})
+
+        if not details or not details.post:
+            log_debug_red('[ContentSearch] gallery: joyreactor id=%s not found', gallery_id)
+            return JSONResponse(status_code=404, content={'error': 'post not found'})
+
+        post = details.post
+        contents = details.contents or []
+        pages = []
+        for i, c in enumerate(contents, 1):
+            image_url = _normalize_gallery_url(c.url)
+            preview_url = _normalize_gallery_url(c.preview_url)
+            pages.append({
+                'page_number': i,
+                'image_url': image_url,
+                'preview_url': preview_url,
+                'page_url': image_url,
+                'poster_url': preview_url,
+                'file_url': image_url,
+                'width': c.width,
+                'height': c.height,
+                'type': c.content_type,
+            })
+
+        tag_list = [{'name': t.name} for t in post.tags]
+        tag_names = [t.name for t in post.tags]
+        total_pages = len(pages)
+        return {
+            'title': post.text or '',
+            'pages': pages,
+            'total_pages': total_pages,
+            'tags': tag_list,
+            'author': post.author.username if post.author else '',
+            'nsfw': post.nsfw,
+            'need_proxy': False,
+            'total': total_pages,
+            'meta': _make_gallery_page(
+                total=total_pages,
+                pages=pages,
+                tags=tag_names,
+                meta={
+                    'title': post.text or '',
+                    'artist': post.author.username if post.author else '',
+                    'type': 'joyreactor',
+                    'source_url': f'https://joyreactor.cc/post/{gallery_id}',
+                    'need_proxy': False,
+                },
+            )['meta'],
+        }
+
+    # ── Plugin ────────────────────────────────────────────────────────────
+    if source == 'plugin':
+        if not gallery_url:
+            log_debug_red('[ContentSearch] gallery: plugin missing url, returning 400')
+            return JSONResponse(status_code=400, content={'error': 'url is required for plugin gallery'})
+
+        # Determine site from optional site param or extract from URL hostname
+        site = (request.query_params.get('site') or '').strip()
+        if not site:
+            try:
+                parsed = urlparse(gallery_url)
+                hostname = parsed.hostname or ''
+                site = hostname.split('.')[0] if hostname else ''
+            except Exception:
+                site = ''
+
+        _, instance = get_plugin_for_site(site)
+        if not instance:
+            log_debug_red('[ContentSearch] gallery: plugin no plugin for site="%s", returning 503', site)
+            return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
+
+        get_pages_fn = None
+        get_details_fn = None
+        if hasattr(instance, 'scraper') and instance.scraper and hasattr(instance.scraper, 'get_pages'):
+            get_pages_fn = instance.scraper.get_pages
+            if hasattr(instance.scraper, 'get_details'):
+                get_details_fn = instance.scraper.get_details
+        elif hasattr(instance, 'get_pages'):
+            get_pages_fn = instance.get_pages
+            if hasattr(instance, 'get_details'):
+                get_details_fn = instance.get_details
+
+        if not get_pages_fn:
+            log_debug_red('[ContentSearch] gallery: plugin site="%s" has no get_pages support', site)
+            return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" does not support gallery'})
+
+        try:
+            pages = get_pages_fn(gallery_url)
+            if not pages:
+                log_debug_red('[ContentSearch] gallery: plugin no pages found for url="%s"', gallery_url)
+                return JSONResponse(status_code=404, content={'error': 'no pages found for this manga'})
+
+            page_urls = [_normalize_gallery_url(_safe_get_page_field(p, 'image_url', '')) for p in pages]
+            page_types = [_safe_get_page_field(p, 'type', 'image') for p in pages]
+            page_posters = [_normalize_gallery_url(_safe_get_page_field(p, 'preview_url', '')) for p in pages]
+
+            details_obj = None
+            if get_details_fn:
+                try:
+                    details = get_details_fn(gallery_url)
+                    if isinstance(details, dict):
+                        inner = details.get('details') or details
+                        details_obj = SimpleNamespace(
+                            title=inner.get('title', ''),
+                            tags=inner.get('tags', []),
+                            description=inner.get('description', ''),
+                            author=inner.get('author', ''),
+                            cover_url=inner.get('cover_url', ''),
+                        )
+                    elif details:
+                        details_obj = details
+                except Exception:
+                    pass
+
+            meta = instance.get_metadata()
+            plugin_gallery_type = meta.get('gallery_type', 'manga')
+
+            need_proxy = any(host in site for host in NEEDS_PROXY) or any(
+                any(host in u for host in NEEDS_PROXY) for u in page_urls
+            )
+
+            pages_list = [
+                {
+                    'page_url': page_urls[i],
+                    'poster_url': page_posters[i] if page_posters[i] else None,
+                    'file_url': page_urls[i],
+                    'type': page_types[i],
+                }
+                for i in range(len(page_urls))
+            ]
+
+            plugin_tags = details_obj.tags if details_obj else []
+            return {
+                'success': True,
+                'page_urls': page_urls,
+                'page_types': page_types,
+                'page_posters': page_posters,
+                'pages': pages_list,
+                'num_pages': len(pages),
+                'title': details_obj.title if details_obj else '',
+                'tags': plugin_tags,
+                'description': details_obj.description if details_obj else '',
+                'author': details_obj.author if details_obj else '',
+                'cover_url': _normalize_gallery_url(details_obj.cover_url) if details_obj else '',
+                'gallery_type': plugin_gallery_type,
+                'need_proxy': need_proxy,
+                'total': len(pages),
+                'meta': _make_gallery_page(
+                    total=len(pages),
+                    pages=pages_list,
+                    tags=plugin_tags,
+                    meta={
+                        'title': details_obj.title if details_obj else '',
+                        'artist': details_obj.author if details_obj else '',
+                        'type': plugin_gallery_type or 'plugin',
+                        'source_url': gallery_url,
+                        'need_proxy': need_proxy,
+                    },
+                )['meta'],
+            }
+        except Exception as e:
+            import traceback
+            log_debug_red('[ContentSearch] gallery: plugin site="%s" url="%s" error=%s', site, gallery_url, e)
+            log_error('[content-search-gallery] plugin error site=%s: %s\n%s', site, e, traceback.format_exc())
+            return JSONResponse(status_code=500, content={'error': str(e)})
+
+    # ── Unknown source ────────────────────────────────────────────────────
+    log_debug_red('[ContentSearch] gallery: unknown source="%s", returning 400', source)
+    return JSONResponse(status_code=400, content={'error': f'unknown source: {source}. Supported: nhentai, joyreactor, plugin'})
 
 
 @content_search_router.get('/api/content-mgmt/search/download')

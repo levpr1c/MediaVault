@@ -210,6 +210,16 @@ function handleOpenSource(): void {
   if (props.file) emit('open-source', props.file)
 }
 
+/* ───── Date helper ───── */
+
+function formatDate(date: string): string {
+  if (!date) return ''
+  const d = new Date(date)
+  return !isNaN(d.getTime())
+    ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+    : date
+}
+
 /* ───── Escape helper ───── */
 
 function esc(str: string): string {
@@ -239,6 +249,15 @@ function esc(str: string): string {
         :title="deleteMode ? 'Exit delete mode' : 'Delete tags'"
         @click="toggleDeleteMode"
       >&#x2715;</button>
+    </div>
+
+    <!-- Author/date metadata (from content search) -->
+    <div v-if="file._author || file._createdAt" class="lb-meta-card" style="margin-bottom:6px">
+      <img v-if="file._avatarUrl" class="lb-meta-avatar" :src="file._avatarUrl" alt="" loading="lazy">
+      <div>
+        <div v-if="file._author" class="lb-meta-author">{{ file._author }}</div>
+        <div v-if="file._createdAt" class="lb-meta-date">{{ formatDate(file._createdAt) }}</div>
+      </div>
     </div>
 
     <!-- Download button -->

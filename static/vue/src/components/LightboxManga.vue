@@ -107,32 +107,28 @@ function next(): void {
   <div class="lb-manga-viewer">
     <div class="manga-area">
       <div
-        class="manga-track"
-        :style="{ transform: `translateX(-${currentSpread * 100}%)` }"
+        v-for="(spread, i) in spreads"
+        :key="i"
+        v-show="i === currentSpread"
+        class="manga-spread"
       >
-        <div
-          v-for="(spread, i) in spreads"
-          :key="i"
-          class="manga-spread"
-        >
-          <template v-for="(page, j) in spread.pages" :key="j">
-            <video
-              v-if="page.type === 'video'"
-              :src="mediaUrlFn(page.url)"
-              :poster="page.poster ? mediaUrlFn(page.poster) : ''"
-              controls
-              preload="none"
-              class="manga-page"
-            ></video>
-            <img
-              v-else
-              :src="mediaUrlFn(page.url)"
-              loading="lazy"
-              alt=""
-              class="manga-page"
-            />
-          </template>
-        </div>
+        <template v-for="(page, j) in spread.pages" :key="j">
+          <video
+            v-if="page.type === 'video'"
+            :src="mediaUrlFn(page.url)"
+            :poster="page.poster ? mediaUrlFn(page.poster) : ''"
+            controls
+            preload="none"
+            class="manga-page"
+          ></video>
+          <img
+            v-else
+            :src="mediaUrlFn(page.url)"
+            loading="lazy"
+            alt=""
+            class="manga-page"
+          />
+        </template>
       </div>
     </div>
     <button
@@ -165,18 +161,13 @@ function next(): void {
 .manga-area {
   width: 100%;
   height: 100%;
-  overflow: hidden;
-}
-
-.manga-track {
   display: flex;
-  height: 100%;
-  gap: 3px;
-  transition: transform .25s cubic-bezier(.4, 0, .2, 1);
+  align-items: center;
+  justify-content: center;
 }
 
 .manga-spread {
-  flex: 0 0 100%;
+  width: 100%;
   height: 100%;
   display: flex;
   justify-content: center;

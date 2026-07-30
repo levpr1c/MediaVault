@@ -1279,7 +1279,7 @@ body { overflow: hidden; }
 }
 
 /* ─── Lightbox metadata panel ─── */
-.lb-metadata {
+.lb-meta-card {
   display: flex;
   align-items: center;
   gap: 10px;

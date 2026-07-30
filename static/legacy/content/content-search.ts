@@ -1401,7 +1401,7 @@ function renderMetadata(lb: CsLbInstance, file: CsLightboxItem): void {
     var header = panel && panel.querySelector('.lb-header');
     if (!header) return;
 
-    var existing = header.querySelector('.lb-metadata');
+    var existing = header.querySelector('.lb-meta-card');
     if (existing) existing.remove();
 
     var author = file._author;
@@ -1410,7 +1410,7 @@ function renderMetadata(lb: CsLbInstance, file: CsLightboxItem): void {
 
     if (!author && !date) return;
 
-    var html = '<div class="lb-metadata">';
+    var html = '<div class="lb-meta-card">';
     if (avatarUrl) {
       html += '<img class="lb-meta-avatar" src="' + avatarUrl.replace(/"/g, '&quot;') + '" alt="" loading="lazy">';
     }

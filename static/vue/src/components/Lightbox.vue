@@ -21,6 +21,9 @@ export interface LightboxFile {
   _displayName?: string
   _sourceSite?: string
   _source?: string
+  _author?: string
+  _createdAt?: string
+  _avatarUrl?: string
   [key: string]: unknown
 }
 export interface CatItem { name: string; color: string }
@@ -636,6 +639,7 @@ function onImgLoad(i: number, e: Event) {
 
 /* ───────── Shell escape dispatch ───────── */
 function onShellEscape() {
+  if (showShortcutsHelp.value) { showShortcutsHelp.value = false; return }
   if (isZoomed.value) { exitZoom(); return }
   if (document.fullscreenElement) return
   doClose()
@@ -924,8 +928,9 @@ onUnmounted(() => {
               @play="videoPlaying = true"
               @pause="videoPlaying = false"
               @click="toggleVideoPlay"
-              @dblclick="toggleVideoFullscreen"
-              ref="videoElement"
+      @dblclick="toggleVideoFullscreen"
+      @keydown.space.prevent="toggleVideoPlay"
+      ref="videoElement"
             ></video>
 
             <!-- Image -->
@@ -941,6 +946,38 @@ onUnmounted(() => {
               </div>
             </div>
           </template>
+          <!-- Toolbar -->
+          <LightboxToolbar
+            v-if="mode === 'default'"
+            :prefix="p"
+            :isVideo
+            :zoomPercent
+            :positionText
+            :slideshowActive
+            :toolbarPos
+            :toolbarHidden
+            :mediaLoaded
+            :isZoomed
+            :showOpenSource
+            :videoPlaying
+            :isVideoFullscreen
+            :videoCurrentTime
+            :videoDuration
+            :videoVolume
+            :currentFile
+            :downloadLabelFn="toolbarDownloadLabelFn"
+            @zoom-toggle="toggleZoom"
+            @zoom-in="zoomIn"
+            @zoom-out="zoomOut"
+            @zoom-reset="resetZoomToOriginal"
+            @slideshow-toggle="toggleSlideshow"
+            @download="handleToolbarDownload"
+            @open-source="openSource"
+            @video-toggle-play="toggleVideoPlay"
+            @video-toggle-fullscreen="toggleVideoFullscreen"
+            @video-seek="seekVideo"
+            @video-volume="setVideoVolume"
+          />
         </div>
 
         <!-- Tag panel -->
@@ -966,39 +1003,6 @@ onUnmounted(() => {
           @remove-tag="removeTag"
           @download="handleDownload"
           @open-source="openSource"
-        />
-
-        <!-- Toolbar -->
-        <LightboxToolbar
-          v-if="mode === 'default'"
-          :prefix="p"
-          :isVideo
-          :zoomPercent
-          :positionText
-          :slideshowActive
-          :toolbarPos
-          :toolbarHidden
-          :mediaLoaded
-          :isZoomed
-          :showOpenSource
-          :videoPlaying
-          :isVideoFullscreen
-          :videoCurrentTime
-          :videoDuration
-          :videoVolume
-          :currentFile
-          :downloadLabelFn="toolbarDownloadLabelFn"
-          @zoom-toggle="toggleZoom"
-          @zoom-in="zoomIn"
-          @zoom-out="zoomOut"
-          @zoom-reset="resetZoomToOriginal"
-          @slideshow-toggle="toggleSlideshow"
-          @download="handleToolbarDownload"
-          @open-source="openSource"
-          @video-toggle-play="toggleVideoPlay"
-          @video-toggle-fullscreen="toggleVideoFullscreen"
-          @video-seek="seekVideo"
-          @video-volume="setVideoVolume"
         />
       </div>
 
@@ -1035,6 +1039,39 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
+
+      <!-- Zoom overlay toolbar -->
+      <LightboxToolbar
+        v-if="isZoomed && mode === 'default'"
+        :prefix="p"
+        :isVideo
+        :zoomPercent
+        :positionText
+        :slideshowActive
+        :toolbarPos
+        :toolbarHidden
+        :mediaLoaded
+        :isZoomed
+        :showOpenSource
+        :videoPlaying
+        :isVideoFullscreen
+        :videoCurrentTime
+        :videoDuration
+        :videoVolume
+        :currentFile
+        :downloadLabelFn="toolbarDownloadLabelFn"
+        @zoom-toggle="toggleZoom"
+        @zoom-in="zoomIn"
+        @zoom-out="zoomOut"
+        @zoom-reset="resetZoomToOriginal"
+        @slideshow-toggle="toggleSlideshow"
+        @download="handleToolbarDownload"
+        @open-source="openSource"
+        @video-toggle-play="toggleVideoPlay"
+        @video-toggle-fullscreen="toggleVideoFullscreen"
+        @video-seek="seekVideo"
+        @video-volume="setVideoVolume"
+      />
 
       <!-- LightboxZoom (fullscreen spread zoom for manga/gallery) -->
       <LightboxZoom
@@ -1101,8 +1138,9 @@ onUnmounted(() => {
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
 .shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.15);padding:6px 10px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);transition:opacity .4s ease, width .3s ease, padding .3s ease;flex-shrink:0}
 .shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed!important;bottom:8px!important;left:50%!important;transform:translateX(-50%)!important;z-index:10002}
+.shared-lightbox .zoom-overlay .lightbox-toolbar{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);z-index:10002}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
-.shared-lightbox .lightbox-toolbar.lb-video-toolbar{padding:6px 14px;gap:8px;max-width:420px}
+.shared-lightbox .lightbox-toolbar.lb-video-toolbar{padding:6px 14px;gap:8px;max-width:520px}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:rgba(255,255,255,.8);width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}

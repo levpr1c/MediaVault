@@ -171,10 +171,16 @@ function formatTime(s: number): string {
   flex-shrink: 0;
 }
 
-.lb-video-seek, .lb-volume-slider {
+.lb-video-seek {
   -webkit-appearance: none; appearance: none;
   height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
-  cursor: pointer; min-width: 60px;
+  cursor: pointer; min-width: 120px;
+}
+
+.lb-volume-slider {
+  -webkit-appearance: none; appearance: none;
+  height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
+  cursor: pointer; min-width: 80px;
 }
 
 .lb-video-seek::-webkit-slider-thumb, .lb-volume-slider::-webkit-slider-thumb {

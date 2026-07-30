@@ -686,7 +686,7 @@ function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
     const header = panel && panel.querySelector('.lb-header')
     if (!header) return
 
-    const existing = header.querySelector('.lb-metadata')
+    const existing = header.querySelector('.lb-meta-card')
     if (existing) existing.remove()
 
     const author = file._author
@@ -695,7 +695,7 @@ function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
     if (!author && !date) return
 
     const div = document.createElement('div')
-    div.className = 'lb-metadata'
+    div.className = 'lb-meta-card'
     if (avatarUrl) {
       const img = document.createElement('img')
       img.className = 'lb-meta-avatar'

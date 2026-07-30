@@ -10,6 +10,7 @@ import os
 import re
 import time
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -73,6 +74,20 @@ def _safe_get_page_field(page, field, default=''):
     return default
 
 
+def _normalize_gallery_url(path: str) -> str:
+    """Normalize a gallery/media URL for frontend use.
+
+    External http(s) or /api/ URLs are returned as-is.
+    Local paths are wrapped with /api/media?path=... proxy.
+    This mirrors the frontend _mediaUrlFn logic server-side.
+    """
+    if not path:
+        return ''
+    if path.startswith('http://') or path.startswith('https://') or path.startswith('/api/'):
+        return path
+    return '/api/media?path=' + quote(path, safe='')
+
+
 # ── JoyReactor gallery prefetch cache ──
 _jr_prefetch_cache: dict[str, dict] = {}
 _jr_prefetch_cache_ts: dict[str, float] = {}
@@ -113,8 +128,8 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
             for i, c in enumerate(contents, 1):
                 pages.append({
                     'page_number': i,
-                    'image_url': c.url,
-                    'preview_url': c.preview_url,
+                    'image_url': _normalize_gallery_url(c.url),
+                    'preview_url': _normalize_gallery_url(c.preview_url),
                     'width': c.width,
                     'height': c.height,
                     'type': c.content_type,
@@ -559,6 +574,10 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
         log_debug_red('[ContentSearch] nhentai_gallery: gid=%s not found (404)', gid)
         return JSONResponse(status_code=404, content={'error': 'gallery not found'})
     log_debug_red('[ContentSearch] nhentai_gallery: gid=%s found, media_id=%s tags=%d', gid, meta.get('media_id'), len(meta.get('tags', [])))
+    # Нормализуем URL для фронтенда
+    meta['file_url'] = _normalize_gallery_url(meta.get('file_url', ''))
+    meta['preview_url'] = _normalize_gallery_url(meta.get('preview_url', ''))
+    meta['page_urls'] = [_normalize_gallery_url(u) for u in meta.get('page_urls', [])]
     meta['need_proxy'] = True
     return meta
 
@@ -609,8 +628,8 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     for i, c in enumerate(contents, 1):
         pages.append({
             'page_number': i,
-            'image_url': c.url,
-            'preview_url': c.preview_url,
+            'image_url': _normalize_gallery_url(c.url),
+            'preview_url': _normalize_gallery_url(c.preview_url),
             'width': c.width,
             'height': c.height,
             'type': c.content_type,
@@ -665,9 +684,9 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
             log_debug_red('[ContentSearch] plugin_gallery: no pages found for url="%s"', manga_url)
             return JSONResponse(status_code=404, content={'error': 'no pages found for this manga'})
 
-        page_urls = [_safe_get_page_field(p, 'image_url', '') for p in pages]
+        page_urls = [_normalize_gallery_url(_safe_get_page_field(p, 'image_url', '')) for p in pages]
         page_types = [_safe_get_page_field(p, 'type', 'image') for p in pages]
-        page_posters = [_safe_get_page_field(p, 'preview_url', '') for p in pages]
+        page_posters = [_normalize_gallery_url(_safe_get_page_field(p, 'preview_url', '')) for p in pages]
 
         details_obj = None
         if get_details_fn:
@@ -701,7 +720,7 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
             'tags': details_obj.tags if details_obj else [],
             'description': details_obj.description if details_obj else '',
             'author': details_obj.author if details_obj else '',
-            'cover_url': details_obj.cover_url if details_obj else '',
+            'cover_url': _normalize_gallery_url(details_obj.cover_url) if details_obj else '',
             'gallery_type': gallery_type,
             'need_proxy': any(host in site for host in NEEDS_PROXY) or any(
                 any(host in u for host in NEEDS_PROXY) for u in page_urls

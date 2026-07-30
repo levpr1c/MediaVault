@@ -1,0 +1,188 @@
+<script setup lang="ts">
+import {
+  PhMagnifyingGlassPlus, PhMinus, PhPlus,
+  PhRectangle, PhArrowSquareOut, PhDownloadSimple,
+  PhSpeakerSimpleHigh, PhCornersIn, PhCornersOut,
+  PhPause, PhPlay,
+} from '@phosphor-icons/vue'
+
+import { useShellState } from '../composables/useMediaUrl'
+
+/* ───────── Props ───────── */
+
+const props = defineProps<{
+  prefix?: string
+  isVideo: boolean
+  zoomPercent: string
+  positionText: string
+  slideshowActive: boolean
+  toolbarPos: Record<string, string>
+  toolbarHidden: boolean
+  mediaLoaded: boolean
+  isZoomed: boolean
+  showOpenSource: boolean
+  videoPlaying: boolean
+  isVideoFullscreen: boolean
+  videoCurrentTime: number
+  videoDuration: number
+  videoVolume: number
+  currentFile?: { path?: string; [key: string]: unknown } | null
+  downloadLabelFn?: ((file: Record<string, unknown>) => string) | null
+}>()
+
+/* ───────── Emits ───────── */
+
+const emit = defineEmits<{
+  'zoom-toggle': []
+  'zoom-in': []
+  'zoom-out': []
+  'zoom-reset': []
+  'slideshow-toggle': []
+  'download': [file: Record<string, unknown>]
+  'open-source': []
+  'video-toggle-play': []
+  'video-toggle-fullscreen': []
+  'video-seek': [value: number]
+  'video-volume': [value: number]
+}>()
+
+/* ───────── Manga mode guard ───────── */
+
+const { mangaMode } = useShellState()
+
+/* ───────── Helpers ───────── */
+
+const p = () => props.prefix || 'lb'
+
+function formatTime(s: number): string {
+  if (!s || !isFinite(s)) return '0:00'
+  const m = Math.floor(s / 60)
+  const sec = Math.floor(s % 60)
+  return `${m}:${sec.toString().padStart(2, '0')}`
+}
+</script>
+
+<template>
+  <div
+    v-if="!mangaMode"
+    :id="p() + 'Toolbar'"
+    class="lightbox-toolbar"
+    :class="{
+      'lb-toolbar-hidden': toolbarHidden || !mediaLoaded,
+      'lb-video-toolbar': isVideo,
+      'lb-zoom-toolbar': isZoomed,
+    }"
+    :style="{
+      top: toolbarPos.top,
+      left: toolbarPos.left,
+      bottom: toolbarPos.bottom,
+      transform: toolbarPos.transform,
+    }"
+  >
+    <!-- Non-video toolbar: zoom, position, slideshow, open source -->
+    <template v-if="!isVideo">
+      <button @click="emit('zoom-toggle')" title="Zoom">
+        <PhMagnifyingGlassPlus :size="18" weight="bold" />
+      </button>
+      <button :id="p() + 'ZoomOutBtn'" title="Zoom Out" @click="emit('zoom-out')">
+        <PhMinus :size="18" weight="bold" />
+      </button>
+      <span class="zoom-level" :id="p() + 'ZoomLevel'">{{ zoomPercent }}</span>
+      <span class="lb-pos" :id="p() + 'Position'">{{ positionText }}</span>
+      <button :id="p() + 'ZoomInBtn'" title="Zoom In" @click="emit('zoom-in')">
+        <PhPlus :size="18" weight="bold" />
+      </button>
+      <button :id="p() + 'ZoomResetBtn'" title="Reset Zoom" @click="emit('zoom-reset')">
+        <PhRectangle :size="18" weight="bold" />
+      </button>
+      <button
+        v-if="showOpenSource"
+        :id="p() + 'OpenSourceBtn'"
+        title="Open source"
+        @click="emit('open-source')"
+      >
+        <PhArrowSquareOut :size="18" weight="bold" />
+      </button>
+      <button
+        @click="emit('slideshow-toggle')"
+        :title="slideshowActive ? 'Stop Slideshow' : 'Start Slideshow'"
+      >
+        <PhPause v-if="slideshowActive" :size="18" weight="bold" />
+        <PhPlay v-else :size="18" weight="bold" />
+      </button>
+    </template>
+
+    <!-- Video toolbar: fullscreen, play/pause, seek, volume, position, open source -->
+    <template v-else>
+      <button class="lb-video-btn" @click="emit('video-toggle-fullscreen')" title="Fullscreen">
+        <PhCornersIn v-if="isVideoFullscreen" :size="18" weight="bold" />
+        <PhCornersOut v-else :size="18" weight="bold" />
+      </button>
+      <button
+        class="lb-video-btn"
+        @click="emit('video-toggle-play')"
+        :title="videoPlaying ? 'Pause' : 'Play'"
+      >
+        <PhPause v-if="videoPlaying" :size="18" weight="bold" />
+        <PhPlay v-else :size="18" weight="bold" />
+      </button>
+      <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
+      <input
+        type="range"
+        min="0"
+        :max="videoDuration || 0"
+        step="0.1"
+        :value="videoCurrentTime"
+        @input="emit('video-seek', parseFloat(($event.target as HTMLInputElement).value))"
+        class="lb-video-seek"
+      />
+      <div class="lb-video-volume-wrap">
+        <PhSpeakerSimpleHigh :size="16" weight="bold" />
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          :value="videoVolume"
+          @input="emit('video-volume', parseFloat(($event.target as HTMLInputElement).value))"
+          class="lb-volume-slider"
+        />
+      </div>
+      <span class="lb-pos" :id="p() + 'Position'">{{ positionText }}</span>
+      <button
+        v-if="showOpenSource"
+        :id="p() + 'OpenSourceBtn'"
+        title="Open source"
+        @click="emit('open-source')"
+      >
+        <PhArrowSquareOut :size="18" weight="bold" />
+      </button>
+    </template>
+
+    <!-- Download button (shown for both video and image when file has a path) -->
+    <template v-if="currentFile?.path">
+      <span class="lb-toolbar-sep"></span>
+      <button
+        :id="p() + 'DownloadBtn'"
+        title="Download"
+        class="lb-download-btn"
+        @click="emit('download', currentFile as Record<string, unknown>)"
+      >
+        <PhDownloadSimple :size="18" weight="bold" />
+        <span v-if="downloadLabelFn" style="font-size:12px;margin-left:2px">
+          {{ downloadLabelFn(currentFile as Record<string, unknown>) }}
+        </span>
+      </button>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.lb-toolbar-sep {
+  display: inline-block;
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.15);
+  flex-shrink: 0;
+}
+</style>

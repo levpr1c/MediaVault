@@ -274,8 +274,8 @@ function esc(str: string): string {
 
 /* ───────── Toolbar auto-hide ───────── */
 function resetHideTimer() {
-  cancelHideTimer()
   toolbarHidden.value = false
+  cancelHideTimer()
   hideTimer = setTimeout(() => { toolbarHidden.value = true }, 2000)
 }
 function cancelHideTimer() {
@@ -449,15 +449,10 @@ function sizeAuto() {
 
 function onMediaLoad(e: Event) {
   mediaLoaded.value = true
-  const target = e.target as HTMLImageElement | HTMLVideoElement
-  let w: number | undefined
-  let h: number | undefined
-  if ('naturalWidth' in target && target.naturalWidth) {
-    w = target.naturalWidth; h = target.naturalHeight
-  } else if ('videoWidth' in target && target.videoWidth) {
-    w = target.videoWidth; h = target.videoHeight
-  }
-  if (w && h) sizeLb(w, h)
+  const target = e.target as (HTMLImageElement | HTMLVideoElement)
+  const w = 'naturalWidth' in target ? target.naturalWidth : ('videoWidth' in target ? target.videoWidth : 0)
+  const h = 'naturalHeight' in target ? target.naturalHeight : ('videoHeight' in target ? target.videoHeight : 0)
+  if (w) sizeLb(w, h)
   navFading.value = false
   applySlideIn()
   nextTick(() => {
@@ -936,7 +931,6 @@ onUnmounted(() => {
             <!-- Image -->
             <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
               <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
-                <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
                 <img
                   :src="_mediaUrlFn(item.path)"
                   class="zoom-fit"
@@ -1030,7 +1024,6 @@ onUnmounted(() => {
           :style="{ transform: overlayTransform }"
         >
           <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
-            <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
             <img
               :src="_mediaUrlFn(item.path)"
               class="zoom-overlay-img"
@@ -1088,14 +1081,14 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);pointer-events:none}
-.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;flex-direction:row;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;flex-direction:row;position:relative;max-width:95vw;overflow:hidden;border-radius:12px;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
 .shared-lightbox .lightbox-media{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative;min-height:200px}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
-.shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2)}
+.shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2);pointer-events:none}
 .shared-lightbox .lb-metadata{height:100%;overflow-y:auto;width:320px;flex-shrink:0}
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:15%;z-index:5;cursor:pointer}
 .lb-nav-zone.left{left:0}
@@ -1155,12 +1148,7 @@ onUnmounted(() => {
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}
 .zoom-overlay-canvas .zoom-overlay-img{max-width:50vw;max-height:90vh;object-fit:contain;cursor:grab;user-select:none;-webkit-user-drag:none}
 
-/* Loading progress bar */
-.lb-img-wrap{position:relative;display:inline-block}
-.lb-loading-bar{position:absolute;top:0;left:0;right:0;height:3px;z-index:10;overflow:hidden;border-radius:0 0 2px 2px}
-.lb-loading-bar::after{content:'';position:absolute;top:0;left:-50%;height:100%;width:50%;background:linear-gradient(90deg,transparent,var(--accent,#4a9eff),#a78bfa,transparent);animation:lbLoadBar 1.2s infinite ease-in-out}
-@keyframes lbLoadBar{0%{left:-50%}100%{left:100%}}
-.lb-loading-bar.loaded{opacity:0;transition:opacity .3s}
+
 .lb-shortcuts-overlay{position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);backdrop-filter:blur(6px);animation:fadeIn .15s ease}
 .lb-shortcuts-panel{background:rgba(40,40,40,.95);border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:20px 24px;min-width:280px;max-width:360px;box-shadow:0 8px 40px rgba(0,0,0,.5);backdrop-filter:blur(12px)}
 .lb-shortcuts-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}

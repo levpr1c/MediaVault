@@ -101,15 +101,11 @@ function next(): void {
   emit('page-down')
 }
 
-
 </script>
 
 <template>
   <div class="lb-manga-viewer">
-    <div
-      ref="mangaArea"
-      class="manga-area"
-    >
+    <div class="manga-area">
       <div
         class="manga-track"
         :style="{ transform: `translateX(-${currentSpread * 100}%)` }"
@@ -170,7 +166,6 @@ function next(): void {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  cursor: zoom-in;
 }
 
 .manga-track {

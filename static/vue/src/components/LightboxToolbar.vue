@@ -171,33 +171,18 @@ function formatTime(s: number): string {
   flex-shrink: 0;
 }
 
-.lb-video-seek,
-.lb-volume-slider {
-  height: 4px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 2px;
-  cursor: pointer;
-  min-width: 60px;
-  appearance: none;
-  -webkit-appearance: none;
+.lb-video-seek, .lb-volume-slider {
+  -webkit-appearance: none; appearance: none;
+  height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
+  cursor: pointer; min-width: 60px;
 }
 
-.lb-video-seek::-webkit-slider-thumb,
-.lb-volume-slider::-webkit-slider-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
-  appearance: none;
-  -webkit-appearance: none;
+.lb-video-seek::-webkit-slider-thumb, .lb-volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 12px; height: 12px;
+  border-radius: 50%; background: #fff; border: none;
 }
 
-.lb-video-seek::-moz-range-thumb,
-.lb-volume-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #fff;
-  border: none;
+.lb-video-seek::-moz-range-thumb, .lb-volume-slider::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 50%; background: #fff; border: none;
 }
 </style>

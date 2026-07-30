@@ -84,6 +84,7 @@ _DEFAULT_SETTINGS = {
     'fetch_backend': {}, 'browser_cache': 'default',
     'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
     'downloads_dir': 'Downloads', 'log_level': 'info',
+    'prefetch_jr_gallery': True,
 }
 
 
@@ -101,6 +102,7 @@ def load_settings() -> dict:
     s.setdefault('comics_dir', 'Comics')
     s.setdefault('downloads_dir', 'Downloads')
     s.setdefault('log_level', 'info')
+    s.setdefault('prefetch_jr_gallery', True)
     return s
 
 

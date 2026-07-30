@@ -57,6 +57,9 @@ _AI_TAG_PATTERNS = [
     'ai_art', 'deepfake', 'ai generated',
 ]
 
+# Hosts requiring proxy routing for hotlink prevention (e.g. NHentai blocks hotlinks)
+NEEDS_PROXY: set[str] = {'nhentai.net'}
+
 content_search_router = APIRouter()
 
 
@@ -68,6 +71,69 @@ def _safe_get_page_field(page, field, default=''):
     if isinstance(page, dict):
         return page.get(field, default)
     return default
+
+
+# ── JoyReactor gallery prefetch cache ──
+_jr_prefetch_cache: dict[str, dict] = {}
+_jr_prefetch_cache_ts: dict[str, float] = {}
+_JR_PREFETCH_TTL = 300  # 5 minutes
+
+
+async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
+    """Background task: prefetch JoyReactor gallery pages for all posts.
+
+    Caches gallery data in _jr_prefetch_cache with TTL so that
+    api_content_search_joyreactor_gallery can return data instantly.
+    """
+    log_debug_red('[JR Prefetch] starting prefetch for %d posts', len(post_ids))
+    credentials = settings.get('credentials', {}).get('joyreactor', {})
+
+    from backends.joyreactor.client import GraphQLClient
+    client = GraphQLClient(
+        username=credentials.get('username', ''),
+        password=credentials.get('password', ''),
+    )
+    if credentials.get('username') and credentials.get('password'):
+        await client.login()
+
+    now = time.time()
+    for post_id in post_ids:
+        # Skip if already cached and fresh
+        if post_id in _jr_prefetch_cache:
+            if now - _jr_prefetch_cache_ts.get(post_id, 0) < _JR_PREFETCH_TTL:
+                continue
+
+        try:
+            details = await client.get_post(post_id)
+            if not details or not details.post:
+                continue
+
+            contents = details.contents or []
+            pages = []
+            for i, c in enumerate(contents, 1):
+                pages.append({
+                    'page_number': i,
+                    'image_url': c.url,
+                    'preview_url': c.preview_url,
+                    'width': c.width,
+                    'height': c.height,
+                    'type': c.content_type,
+                })
+
+            _jr_prefetch_cache[post_id] = {
+                'title': details.post.text or '',
+                'pages': pages,
+                'total_pages': len(pages),
+                'tags': [{'name': t.name} for t in details.post.tags],
+                'author': details.post.author.username if details.post.author else '',
+                'nsfw': details.post.nsfw,
+            }
+            _jr_prefetch_cache_ts[post_id] = time.time()
+            log_debug_red('[JR Prefetch] cached post_id=%s pages=%d', post_id, len(pages))
+        except Exception as e:
+            log_debug_red('[JR Prefetch] failed post_id=%s error=%s', post_id, e)
+
+    log_debug_red('[JR Prefetch] done prefetch for %d posts', len(post_ids))
 
 
 async def search_joyreactor(query, page=1, settings=None):
@@ -298,6 +364,15 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             results['joyreactor'] = {'results': [], 'total': 0}
             log_debug_red('[ContentSearch] joyreactor ERROR: %s', e)
 
+    # ── Background prefetch of JoyReactor gallery pages ──
+    jr_data = results.get('joyreactor', {})
+    jr_results_list = jr_data.get('results', [])
+    if jr_results_list and settings.get('prefetch_jr_gallery', True):
+        jr_post_ids = [r.get('id', '') for r in jr_results_list if r.get('id', '')]
+        if jr_post_ids:
+            log_debug_red('[ContentSearch] launching JR prefetch for %d posts', len(jr_post_ids))
+            asyncio.create_task(_prefetch_jr_pages(jr_post_ids, settings))
+
     for s in plugin_sites:
         instance = plugin_site_map[s]
         log_debug_red('[ContentSearch] plugin %s: searching query="%s" page=%d', s, q, page)
@@ -484,6 +559,7 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
         log_debug_red('[ContentSearch] nhentai_gallery: gid=%s not found (404)', gid)
         return JSONResponse(status_code=404, content={'error': 'gallery not found'})
     log_debug_red('[ContentSearch] nhentai_gallery: gid=%s found, media_id=%s tags=%d', gid, meta.get('media_id'), len(meta.get('tags', [])))
+    meta['need_proxy'] = True
     return meta
 
 
@@ -500,6 +576,13 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     credentials = settings.get('credentials', {}).get('joyreactor', {})
     auth = 'credentials' if credentials.get('username') else 'anonymous'
     log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s auth=%s', post_id, auth)
+
+    # ── Check prefetch cache ──
+    if settings.get('prefetch_jr_gallery', True):
+        cached = _jr_prefetch_cache.get(post_id)
+        if cached and time.time() - _jr_prefetch_cache_ts.get(post_id, 0) < _JR_PREFETCH_TTL:
+            log_debug_red('[ContentSearch] joyreactor_gallery: returning cached prefetch for post_id=%s', post_id)
+            return cached
 
     from backends.joyreactor.client import GraphQLClient
     client = GraphQLClient(
@@ -541,6 +624,7 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
         'tags': [{'name': t.name} for t in post.tags],
         'author': post.author.username if post.author else '',
         'nsfw': post.nsfw,
+        'need_proxy': False,
     }
 
 
@@ -619,6 +703,9 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
             'author': details_obj.author if details_obj else '',
             'cover_url': details_obj.cover_url if details_obj else '',
             'gallery_type': gallery_type,
+            'need_proxy': any(host in site for host in NEEDS_PROXY) or any(
+                any(host in u for host in NEEDS_PROXY) for u in page_urls
+            ),
         }
     except Exception as e:
         import traceback

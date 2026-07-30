@@ -2,13 +2,11 @@
 /**
  * LightboxZoom — Fullscreen spread zoom overlay.
  *
- * Dispatches requestFullscreen on mount, exitFullscreen on close.
- * Does NOT listen to fullscreenchange — LightboxShell owns that.
- * Escape handling: browser exits fullscreen natively; LightboxShell
- * checks document.fullscreenElement and guards against double-close.
+ * Full-viewport overlay with navigation. Close emits `close` to parent.
+ * LightboxShell owns the Escape dispatch.
  */
 
-import { ref, onMounted, computed, type ComputedRef } from 'vue'
+import { computed } from 'vue'
 
 export interface SpreadPage {
   url: string
@@ -26,7 +24,9 @@ const props = defineProps<{
   onNavigate: (dir: number) => void
 }>()
 
-const mangaArea = ref<HTMLElement | null>(null)
+const emit = defineEmits<{
+  'close': []
+}>()
 
 const currentSpreadData = computed(() => props.spreads[props.currentSpread])
 
@@ -44,21 +44,10 @@ function prev(): void {
 function next(): void {
   props.onNavigate(1)
 }
-
-function close(): void {
-  document.exitFullscreen()
-}
-
-onMounted(() => {
-  const el = mangaArea.value
-  if (el) {
-    el.requestFullscreen()
-  }
-})
 </script>
 
 <template>
-  <div ref="mangaArea" class="manga-area">
+  <div class="manga-area">
     <div class="manga-spread" v-if="currentSpreadData">
       <template v-for="(page, j) in currentSpreadData.pages" :key="j">
         <video
@@ -100,7 +89,7 @@ onMounted(() => {
 
     <button
       class="manga-nav manga-close"
-      @click="close"
+      @click="$emit('close')"
       aria-label="Close zoom"
     >
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">

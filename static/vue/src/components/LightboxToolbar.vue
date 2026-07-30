@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
-  PhRectangle, PhArrowSquareOut, PhDownloadSimple,
+  PhRectangle, PhArrowSquareOut,
   PhSpeakerSimpleHigh, PhCornersIn, PhCornersOut,
   PhPause, PhPlay,
 } from '@phosphor-icons/vue'
@@ -159,21 +159,6 @@ function formatTime(s: number): string {
       </button>
     </template>
 
-    <!-- Download button (shown for both video and image when file has a path) -->
-    <template v-if="currentFile?.path">
-      <span class="lb-toolbar-sep"></span>
-      <button
-        :id="p() + 'DownloadBtn'"
-        title="Download"
-        class="lb-download-btn"
-        @click="emit('download', currentFile as Record<string, unknown>)"
-      >
-        <PhDownloadSimple :size="18" weight="bold" />
-        <span v-if="downloadLabelFn" style="font-size:12px;margin-left:2px">
-          {{ downloadLabelFn(currentFile as Record<string, unknown>) }}
-        </span>
-      </button>
-    </template>
   </div>
 </template>
 
@@ -184,5 +169,35 @@ function formatTime(s: number): string {
   height: 18px;
   background: rgba(255, 255, 255, 0.15);
   flex-shrink: 0;
+}
+
+.lb-video-seek,
+.lb-volume-slider {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  cursor: pointer;
+  min-width: 60px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.lb-video-seek::-webkit-slider-thumb,
+.lb-volume-slider::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.lb-video-seek::-moz-range-thumb,
+.lb-volume-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  border: none;
 }
 </style>

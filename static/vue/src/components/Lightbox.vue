@@ -275,6 +275,7 @@ function esc(str: string): string {
 /* ───────── Toolbar auto-hide ───────── */
 function resetHideTimer() {
   cancelHideTimer()
+  toolbarHidden.value = false
   hideTimer = setTimeout(() => { toolbarHidden.value = true }, 2000)
 }
 function cancelHideTimer() {
@@ -418,14 +419,14 @@ function initSizeBox() {}
 function sizeLb(iw: number, ih: number) {
   if (!iw || !ih) return
   const maxH = window.innerHeight * 0.9
-  const maxW = window.innerWidth * 0.95 - panelWidth.value
+  const maxW = window.innerWidth * 0.95
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
   let photoH = Math.min(maxH, ih)
   let photoW = photoH * aspect
   if (photoW > maxW) { photoW = maxW; photoH = photoW / aspect }
-  let boxW = photoW * 1.28 + panelWidth.value
+  let boxW = photoW * 1.28 + (props.tagPanel ? 320 : 0)
   let boxH = photoH
   if (!isDesktop.value && props.tagPanel) {
     const panel = box.querySelector('.lb-metadata') as HTMLElement | null
@@ -445,16 +446,18 @@ function sizeAuto() {
   const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
   if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
 }
-const panelWidth = computed(() => {
-  if (!props.tagPanel) return 0
-  const el = contentRef.value?.querySelector('.lb-metadata')
-  return el ? (el as HTMLElement).offsetWidth || 300 : 300
-})
 
 function onMediaLoad(e: Event) {
   mediaLoaded.value = true
-  const img = e.target as HTMLImageElement
-  if (img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
+  const target = e.target as HTMLImageElement | HTMLVideoElement
+  let w: number | undefined
+  let h: number | undefined
+  if ('naturalWidth' in target && target.naturalWidth) {
+    w = target.naturalWidth; h = target.naturalHeight
+  } else if ('videoWidth' in target && target.videoWidth) {
+    w = target.videoWidth; h = target.videoHeight
+  }
+  if (w && h) sizeLb(w, h)
   navFading.value = false
   applySlideIn()
   nextTick(() => {
@@ -634,6 +637,13 @@ function onImgLoad(i: number, e: Event) {
     return
   }
   onMediaLoad(e)
+}
+
+/* ───────── Shell escape dispatch ───────── */
+function onShellEscape() {
+  if (isZoomed.value) { exitZoom(); return }
+  if (document.fullscreenElement) return
+  doClose()
 }
 
 /* ───────── Open / Close ───────── */
@@ -848,9 +858,11 @@ onUnmounted(() => {
     <!-- Renderless keyboard + fullscreenchange handler -->
     <LightboxShell
       :isOpen="!!(isOpen && !!currentFile)"
-      :onClose="doClose"
       :prefix="p"
       :mode="mode"
+      :isVideo
+      :isZoomed
+      @escape="onShellEscape"
       @navigate-prev="navigatePrev"
       @navigate-next="navigateNext"
       @zoom-in="zoomIn"
@@ -858,6 +870,7 @@ onUnmounted(() => {
       @zoom-reset="resetZoomToOriginal"
       @toggle-slideshow="toggleSlideshow"
       @fullscreen-change="onDocumentFullscreenChange"
+      @toggle-help="showShortcutsHelp = !showShortcutsHelp"
     />
     <div
       v-if="isOpen && currentFile"
@@ -887,8 +900,8 @@ onUnmounted(() => {
           class="lightbox-media"
           :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1 }"
         >
-          <LightboxManga v-if="mode === 'manga'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" />
-          <LightboxGallery v-else-if="mode === 'gallery'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" />
+          <LightboxManga v-if="mode === 'manga'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" @page-up="navigatePrev" @page-down="navigateNext" />
+          <LightboxGallery v-else-if="mode === 'gallery'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" @page-up="navigatePrev" @page-down="navigateNext" />
           <template v-else>
             <!-- Navigation arrows/zones -->
             <template v-if="arrowNav">
@@ -936,6 +949,31 @@ onUnmounted(() => {
           </template>
         </div>
 
+        <!-- Tag panel -->
+        <LightboxPanel
+          v-if="tagPanel"
+          :file="currentFile"
+          :readonly
+          :hexToRgba="_hexToRgba"
+          :getCatListFn="_getCatListFn"
+          :getTagCategoryNameFn="_getTagCategoryNameFn"
+          :getFilteredDataFn="_getFilteredDataFn"
+          :downloadLabelFn
+          :nameFn="_nameFn"
+          :onDownload="panelOnDownload"
+          :onOpenSource
+          :onTagClick
+          :onSearchByTag
+          :gallerySetSearchFn
+          :galleryApplyFilterFn
+          :prefix="p"
+          :isAdmin
+          @add-tag="addTag"
+          @remove-tag="removeTag"
+          @download="handleDownload"
+          @open-source="openSource"
+        />
+
         <!-- Toolbar -->
         <LightboxToolbar
           v-if="mode === 'default'"
@@ -969,31 +1007,6 @@ onUnmounted(() => {
           @video-volume="setVideoVolume"
         />
       </div>
-
-      <!-- Tag panel -->
-      <LightboxPanel
-        v-if="tagPanel && mode === 'default'"
-        :file="currentFile"
-        :readonly
-        :hexToRgba="_hexToRgba"
-        :getCatListFn="_getCatListFn"
-        :getTagCategoryNameFn="_getTagCategoryNameFn"
-        :getFilteredDataFn="_getFilteredDataFn"
-        :downloadLabelFn
-        :nameFn="_nameFn"
-        :onDownload="panelOnDownload"
-        :onOpenSource
-        :onTagClick
-        :onSearchByTag
-        :gallerySetSearchFn
-        :galleryApplyFilterFn
-        :prefix="p"
-        :isAdmin
-        @add-tag="addTag"
-        @remove-tag="removeTag"
-        @download="handleDownload"
-        @open-source="openSource"
-      />
 
       <!-- Zoom overlay (FLIP zoom for images) -->
       <div
@@ -1036,6 +1049,7 @@ onUnmounted(() => {
         :spreads
         :currentSpread="currentSpreadIndex"
         :onNavigate="(dir: number) => { currentSpreadIndex = Math.max(0, Math.min(spreads.length - 1, currentSpreadIndex + dir)) }"
+        @close="isZoomed = false"
       />
 
       <!-- Keyboard shortcuts help -->
@@ -1074,14 +1088,15 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.55);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);pointer-events:none}
-.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;flex-direction:row;position:relative;max-width:95vw;border-radius:12px;overflow:hidden;background:rgba(32,32,32,0.85);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 40px rgba(0,0,0,.5)}
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
-.shared-lightbox .lightbox-media{flex:1;flex-shrink:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;min-width:300px;min-height:200px}
+.shared-lightbox .lightbox-media{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative;min-height:200px}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2)}
+.shared-lightbox .lb-metadata{height:100%;overflow-y:auto;width:320px;flex-shrink:0}
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:15%;z-index:5;cursor:pointer}
 .lb-nav-zone.left{left:0}
 .lb-nav-zone.right{right:0}
@@ -1131,7 +1146,7 @@ onUnmounted(() => {
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
-.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease;position:relative;overflow:hidden}
+.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease;position:relative}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}
 .shared-lightbox .lightbox-media.nav-fading.slide-next{transform:translateX(-30px)}
 .shared-lightbox .lightbox-media.nav-fading.slide-prev{transform:translateX(30px)}

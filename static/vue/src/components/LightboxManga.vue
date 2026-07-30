@@ -101,14 +101,7 @@ function next(): void {
   emit('page-down')
 }
 
-const mangaArea = ref<HTMLElement | null>(null)
 
-function requestFullscreen(): void {
-  if (!mangaArea.value) return
-  mangaArea.value.requestFullscreen().catch(() => {
-    // Fullscreen may be denied by browser policy — silently ignore
-  })
-}
 </script>
 
 <template>
@@ -116,7 +109,6 @@ function requestFullscreen(): void {
     <div
       ref="mangaArea"
       class="manga-area"
-      @click="requestFullscreen"
     >
       <div
         class="manga-track"

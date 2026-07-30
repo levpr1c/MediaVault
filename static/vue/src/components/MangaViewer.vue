@@ -198,7 +198,9 @@ function onZoom(): void {
 }
 
 .manga-page {
-  max-height: 100%;
+  min-width: 0;
+  height: 100%;
+  width: auto;
   max-width: calc(50% - 2px);
   object-fit: contain;
   border-radius: 2px;

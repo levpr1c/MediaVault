@@ -34,13 +34,13 @@ class JoyReactorGraphQLNoLogin:
 
     Usage:
         scraper = JoyReactorGraphQLNoLogin()
-        post = scraper.get_post(12345)
-        results = scraper.search("fate")
+        post = await scraper.get_post(12345)
+        results = await scraper.search("fate")
     """
 
     GRAPHQL_ENDPOINT = "https://api.joyreactor.cc/graphql"
 
-    def __init__(self, session: httpx.Client | None = None, timeout: int = DEFAULT_TIMEOUT):
+    def __init__(self, session: httpx.AsyncClient | None = None, timeout: int = DEFAULT_TIMEOUT):
         self.session = session or self._create_session(timeout=timeout)
         self._webm_url_cache: dict[int, list[dict]] = {}
         self._image_url_cache: dict[int, dict[int, dict]] = {}
@@ -48,8 +48,8 @@ class JoyReactorGraphQLNoLogin:
         self._cache_ts: dict[int, float] = {}  # post_id -> timestamp when cached
 
     @staticmethod
-    def _create_session(timeout: int = DEFAULT_TIMEOUT) -> httpx.Client:
-        return httpx.Client(
+    def _create_session(timeout: int = DEFAULT_TIMEOUT) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
             headers={
                 "User-Agent": USER_AGENT,
                 "Accept": "application/json, text/plain, */*",
@@ -59,18 +59,18 @@ class JoyReactorGraphQLNoLogin:
             timeout=timeout,
         )
 
-    def _graphql(self, query: str, variables: dict) -> dict:
+    async def _graphql(self, query: str, variables: dict) -> dict:
         """Execute a GraphQL query and return the data dict."""
         payload = {"query": query, "variables": variables}
         logger.debug("POST %s vars=%r", self.GRAPHQL_ENDPOINT, variables)
-        resp = self.session.post(self.GRAPHQL_ENDPOINT, json=payload)
+        resp = await self.session.post(self.GRAPHQL_ENDPOINT, json=payload)
         resp.raise_for_status()
         data = resp.json()
         if "errors" in data:
             logger.warning("GraphQL errors: %s", data["errors"])
         return data.get("data", {})
 
-    def _get_webm_content_urls(self, post_id: int) -> list[dict]:
+    async def _get_webm_content_urls(self, post_id: int) -> list[dict]:
         """Fetch webm/mp4 video URLs and poster URLs from post HTML page.
 
         Caches results per post_id (key = numeric post_id).
@@ -95,7 +95,7 @@ class JoyReactorGraphQLNoLogin:
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Referer": f"https://joyreactor.cc/post/{post_id}",
             }
-            resp = self.session.get(
+            resp = await self.session.get(
                 f"https://joyreactor.cc/post/{post_id}",
                 headers=headers,
             )
@@ -164,12 +164,12 @@ class JoyReactorGraphQLNoLogin:
         self._webm_url_cache[post_id] = result
         return result
 
-    def _get_image_content_urls(self, post_id: int) -> dict[int, dict]:
+    async def _get_image_content_urls(self, post_id: int) -> dict[int, dict]:
         if post_id in self._image_url_cache:
             return self._image_url_cache[post_id]
         # Invalidate video cache to force re-fetch of HTML with image extraction
         self._webm_url_cache.pop(post_id, None)
-        self._get_webm_content_urls(post_id)
+        await self._get_webm_content_urls(post_id)
         return self._image_url_cache.get(post_id, {})
 
     def clear_cache(self) -> None:
@@ -196,7 +196,7 @@ class JoyReactorGraphQLNoLogin:
 
     # ─── Public API ───
 
-    def get_post(self, post_id: str | int) -> PostDetails | None:
+    async def get_post(self, post_id: str | int) -> PostDetails | None:
         """Fetch a single post via public GraphQL API.
 
         Args:
@@ -240,7 +240,7 @@ class JoyReactorGraphQLNoLogin:
             }
         }
         """
-        data = self._graphql(q, {"id": encoded})
+        data = await self._graphql(q, {"id": encoded})
         node = data.get("node")
         if not node:
             return None
@@ -249,9 +249,9 @@ class JoyReactorGraphQLNoLogin:
             logger.info("Post %d is NSFW — content requires auth", post_id)
             return None
 
-        return self._parse_post_node_full(node, post_id)
+        return await self._parse_post_node_full(node, post_id)
 
-    def search(self, query: str = "", tag_names: list[str] | None = None,
+    async def search(self, query: str = "", tag_names: list[str] | None = None,
                username: str = "", page: int = 1) -> SearchResult:
         """Search posts by query, tags, and/or author via public GraphQL API.
 
@@ -308,7 +308,7 @@ class JoyReactorGraphQLNoLogin:
         }}
         """
 
-        data = self._graphql(q, var_values)
+        data = await self._graphql(q, var_values)
         search = data.get("search", {})
         post_pager = search.get("postPager", {})
         total = post_pager.get("count", 0)
@@ -395,7 +395,7 @@ class JoyReactorGraphQLNoLogin:
 
     # ─── Internal: Parse GraphQL node ───
 
-    def _parse_post_node_full(self, node: dict, fallback_numeric_id: int = 0) -> PostDetails | None:
+    async def _parse_post_node_full(self, node: dict, fallback_numeric_id: int = 0) -> PostDetails | None:
         """Parse a GraphQL Post node into Post + contents.
 
         Uses 'attributes' (PostAttributePicture) instead of 'images'
@@ -434,10 +434,10 @@ class JoyReactorGraphQLNoLogin:
         preview_url: str | None = None
 
         # Fetch video URLs once for the entire post (not per-attribute)
-        webm_entries = self._get_webm_content_urls(numeric_id)
+        webm_entries = await self._get_webm_content_urls(numeric_id)
         video_lookup: dict[int, dict] = {e["attr_id"]: e for e in webm_entries if e.get("attr_id") is not None}
 
-        image_lookup = self._get_image_content_urls(numeric_id)
+        image_lookup = await self._get_image_content_urls(numeric_id)
 
         post_slug = self._build_slug(Post(
             id=relay_id, numeric_id=numeric_id, tags=tags, author=author,

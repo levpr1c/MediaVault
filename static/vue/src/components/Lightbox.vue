@@ -66,28 +66,13 @@ const emit = defineEmits<{
 
 /* ───────── Defaults ───────── */
 
-/* Proxy-url fallback for external (http) URLs.
-   1. Try /api/media?path=<url> (proxy) first.
-   2. If proxy returns non-2xx → fall back to the direct URL on next render.
-   Uses a reactive Map so Vue re-renders when probe results arrive.        */
-const _proxyUrlStatus = reactive(new Map<string, boolean>()) // path → proxyOk
-
 const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   if (!path || !path.trim()) return ''
   /* Paths starting with /api/ are already API endpoints — use as-is */
   if (path.startsWith('/api/')) return path
-  /* Local paths — unchanged behaviour, always proxy */
-  if (!path.startsWith('http://') && !path.startsWith('https://')) {
-    const b = (window as any).CONFIG?.cacheBuster
-    return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
-  }
-
-  /* External URLs — return direct URL if proxy already known to fail */
-  if (_proxyUrlStatus.get(path) === false) {
-    return path
-  }
-
-  /* Build proxy URL (used by default) */
+  /* External http/https URLs — direct, no proxy needed */
+  if (path.startsWith('http://') || path.startsWith('https://')) return path
+  /* Local paths — proxy through backend */
   const b = (window as any).CONFIG?.cacheBuster
   return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 })
@@ -897,12 +882,6 @@ function onImgLoad(i: number, e: Event) {
 }
 function onImgError(i: number) {
   imgLoadedSet.add(i)
-  const item = multiItems.value[i]
-  if (!item) return
-  const path = item.path
-  if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
-    _proxyUrlStatus.set(path, false)
-  }
 }
 
 function onVideoError() {
@@ -910,15 +889,7 @@ function onVideoError() {
   if (!media) return
   const video = media.querySelector('video')
   if (video) {
-    // Try direct URL fallback for external URLs first
-    const path = currentFile.value?.path
-    if (path && (path.startsWith('http://') || path.startsWith('https://')) && _proxyUrlStatus.get(path) !== false) {
-      _proxyUrlStatus.set(path, false)
-      videoKey.value++  // Force video element re-mount with direct URL
-      return  // Don't show error yet — let Vue re-render with direct URL
-    }
-
-    // Not an external URL, or already tried fallback — show error
+    // Show error state
     video.pause()
     video.removeAttribute('src')
     video.load()
@@ -1350,6 +1321,7 @@ onUnmounted(() => {
 
         <!-- Toolbar — stays inside .lightbox-content; uses position:fixed in zoom mode via CSS -->
         <div
+          v-if="!isMangaFile"
           ref="toolbarRef"
           :id="p + 'Toolbar'"
           class="lightbox-toolbar"

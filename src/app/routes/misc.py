@@ -21,6 +21,8 @@ from ..database import _remove_stale_record
 from ..i18n import LOCALE
 from ..tasks.scan import quick_scan as _quick_scan
 
+import credential_store
+
 from .. import render_template
 from ..auth import _admin_required, require_admin, require_auth
 from ..config import UA

@@ -6,6 +6,7 @@ Provides authenticated access to JoyReactor's GraphQL API:
   - Rate limiting (500ms) + exponential backoff on 429
 """
 
+import asyncio
 import base64
 import contextlib
 import logging
@@ -43,15 +44,15 @@ class GraphQLClient:
     """GraphQL client for JoyReactor API.
 
     Handles authentication, rate limiting, and response parsing.
-    All API calls go through httpx.Client() which persists cookies.
+    All API calls go through httpx.AsyncClient() which persists cookies.
 
     Usage:
         client = GraphQLClient(username="user", password="pass")
-        if client.login():
-            results = client.search(query="fate")
+        await client.login()
+        results = await client.search(query="fate")
     """
 
-    def __init__(self, username: str = "", password: str = "", session: httpx.Client | None = None):
+    def __init__(self, username: str = "", password: str = "", session: httpx.AsyncClient | None = None):
         self.username = username
         self.password = password
         self.session = session or self._create_session()
@@ -64,8 +65,8 @@ class GraphQLClient:
         self._cache_ts: dict[int, float] = {}  # post_id -> timestamp when cached
 
     @staticmethod
-    def _create_session() -> httpx.Client:
-        return httpx.Client(
+    def _create_session() -> httpx.AsyncClient:
+        return httpx.AsyncClient(
             headers={
                 "User-Agent": UA,
                 "Content-Type": "application/json",
@@ -74,7 +75,7 @@ class GraphQLClient:
             timeout=30,
         )
 
-    def _get_webm_content_urls(self, post_id: int) -> list[dict]:
+    async def _get_webm_content_urls(self, post_id: int) -> list[dict]:
         """Fetch all webm/video URLs from post HTML page.
 
         Caches results per post_id (key = numeric post_id).
@@ -99,7 +100,7 @@ class GraphQLClient:
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Referer": f"https://joyreactor.cc/post/{post_id}",
             }
-            resp = self.session.get(
+            resp = await self.session.get(
                 f"https://joyreactor.cc/post/{post_id}",
                 headers=headers,
             )
@@ -175,12 +176,12 @@ class GraphQLClient:
         self._webm_url_cache[post_id] = results
         return results
 
-    def _get_image_content_urls(self, post_id: int) -> dict[int, dict]:
+    async def _get_image_content_urls(self, post_id: int) -> dict[int, dict]:
         if post_id in self._image_url_cache:
             return self._image_url_cache[post_id]
         # Invalidate video cache to force re-fetch of HTML with image extraction
         self._webm_url_cache.pop(post_id, None)
-        self._get_webm_content_urls(post_id)
+        await self._get_webm_content_urls(post_id)
         return self._image_url_cache.get(post_id, {})
 
     def clear_cache(self) -> None:
@@ -191,7 +192,7 @@ class GraphQLClient:
 
     # ─── Auth ───
 
-    def login(self) -> bool:
+    async def login(self) -> bool:
         """Authenticate via GraphQL login mutation.
 
         Sends: mutation login(name, password) { me { username token } }
@@ -215,7 +216,7 @@ class GraphQLClient:
         }
         """
         try:
-            data = self._raw_query(query, {"name": self.username, "password": self.password}, _no_retry=True)
+            data = await self._raw_query(query, {"name": self.username, "password": self.password}, _no_retry=True)
             me = data.get("login", {}).get("me", {})
             if me.get("username"):
                 self._token = me.get("token")
@@ -230,42 +231,42 @@ class GraphQLClient:
             logger.error("Login HTTP error: %s", e)
             return False
 
-    def _ensure_auth(self):
+    async def _ensure_auth(self):
         """Ensure session is still valid; re-login if needed."""
         if not self._is_authenticated:
-            if not self.login():
+            if not await self.login():
                 raise AuthError("Not authenticated and login failed")
             return
         # Probe with me() — if 401, re-login
         try:
-            me = self._raw_query("query Me { me { id } }", {}, _no_retry=True)
+            me = await self._raw_query("query Me { me { id } }", {}, _no_retry=True)
             if me.get("me") is None:
                 logger.info("Session expired, re-logging...")
                 self._is_authenticated = False
-                if not self.login():
+                if not await self.login():
                     raise AuthError("Re-login failed")
         except httpx.HTTPStatusError as e:
             if e.response.status_code in (401, 403):
                 logger.info("Session expired (HTTP %d), re-logging...", e.response.status_code)
                 self._is_authenticated = False
-                if not self.login():
+                if not await self.login():
                     raise AuthError(f"Re-login failed after HTTP {e.response.status_code}") from e
             else:
                 raise
 
     # ─── Rate Limiting ───
 
-    def _rate_limit(self):
+    async def _rate_limit(self):
         """Ensure minimum interval between requests (500ms)."""
         now = time.monotonic()
         elapsed = now - self._last_request_time
         if elapsed < MIN_INTERVAL:
-            time.sleep(MIN_INTERVAL - elapsed)
+            await asyncio.sleep(MIN_INTERVAL - elapsed)
         self._last_request_time = time.monotonic()
 
     # ─── Core Request ───
 
-    def _raw_query(self, query: str, variables: dict[str, Any], _no_retry: bool = False) -> dict:
+    async def _raw_query(self, query: str, variables: dict[str, Any], _no_retry: bool = False) -> dict:
         """Execute a raw GraphQL query and return the data dict.
 
         Args:
@@ -282,21 +283,21 @@ class GraphQLClient:
             httpx.HTTPError: On network errors.
         """
         if not _no_retry:
-            self._ensure_auth()
+            await self._ensure_auth()
 
-        self._rate_limit()
+        await self._rate_limit()
 
         payload = {"query": query, "variables": variables}
         backoff = 1
 
         for attempt in range(6):  # max 5 retries
             try:
-                resp = self.session.post(ENDPOINT, json=payload)
+                resp = await self.session.post(ENDPOINT, json=payload)
 
                 if resp.status_code == 429:
                     if attempt < 5:
                         logger.warning("Rate limited (429), backoff %ds", backoff)
-                        time.sleep(backoff)
+                        await asyncio.sleep(backoff)
                         backoff = min(backoff * 2, MAX_BACKOFF)
                         continue
                     raise RateLimitError("Rate limited after 5 retries")
@@ -311,30 +312,30 @@ class GraphQLClient:
                         if "login" in msg.lower() or "auth" in msg.lower() or "session" in msg.lower():
                             logger.warning("Auth error in response: %s", msg)
                             self._is_authenticated = False
-                            self._ensure_auth()
+                            await self._ensure_auth()
                             continue  # retry after re-auth
 
                 return body.get("data", {})
 
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 429 and attempt < 5:
-                    time.sleep(backoff)
+                    await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, MAX_BACKOFF)
                     continue
                 raise
 
         return {}  # unreachable but satisfies mypy
 
-    def _query(self, query: str, variables: dict[str, Any] | None = None) -> dict:
+    async def _query(self, query: str, variables: dict[str, Any] | None = None) -> dict:
         """Execute a GraphQL query with auth and error handling.
 
         Returns the 'data' portion of the response.
         """
-        return self._raw_query(query, variables or {})
+        return await self._raw_query(query, variables or {})
 
     # ─── Public API Methods ───
 
-    def search(
+    async def search(
         self,
         query: str = "",
         tag_names: list[str] | None = None,
@@ -395,7 +396,7 @@ class GraphQLClient:
             }}
         }}
         """
-        data = self._raw_query(q, var_values)
+        data = await self._raw_query(q, var_values)
 
         search = data.get("search", {})
         post_pager = search.get("postPager", {})
@@ -536,7 +537,7 @@ class GraphQLClient:
             file_url=file_url,
         )
 
-    def get_post(self, post_id: str) -> PostDetails | None:
+    async def get_post(self, post_id: str) -> PostDetails | None:
         """Get full post details by ID (Relay ID or numeric).
 
         Args:
@@ -579,17 +580,17 @@ class GraphQLClient:
             }
         }
         """
-        data = self._query(q, {"id": relay_id})
+        data = await self._query(q, {"id": relay_id})
         node = data.get("node")
         if not node:
             return None
 
-        post, contents = self._parse_post_node_full(node)
+        post, contents = await self._parse_post_node_full(node)
         if post is None:
             return None
         return PostDetails(post=post, contents=contents)
 
-    def tag_autocomplete(self, mask: str) -> list[str]:
+    async def tag_autocomplete(self, mask: str) -> list[str]:
         """Get tag suggestions for autocomplete.
 
         Args:
@@ -603,10 +604,10 @@ class GraphQLClient:
             tagAutocomplete(mask: $mask)
         }
         """
-        data = self._query(q, {"mask": mask})
+        data = await self._query(q, {"mask": mask})
         return data.get("tagAutocomplete", []) or []
 
-    def me(self) -> User | None:
+    async def me(self) -> User | None:
         """Get current authenticated user info.
 
         Returns:
@@ -622,7 +623,7 @@ class GraphQLClient:
         }
         """
         try:
-            data = self._query(q)
+            data = await self._query(q)
             u = data.get("me")
             if u:
                 return User(
@@ -634,7 +635,7 @@ class GraphQLClient:
             pass
         return None
 
-    def get_user_posts(self, username: str, page: int = 1) -> SearchResult:
+    async def get_user_posts(self, username: str, page: int = 1) -> SearchResult:
         """Get posts by a specific user.
 
         Args:
@@ -644,9 +645,9 @@ class GraphQLClient:
         Returns:
             SearchResult with user's posts.
         """
-        return self.search(username=username, page=page)
+        return await self.search(username=username, page=page)
 
-    def get_tag_posts(self, tag_name: str, page: int = 1) -> SearchResult:
+    async def get_tag_posts(self, tag_name: str, page: int = 1) -> SearchResult:
         """Get posts by tag.
 
         Args:
@@ -656,7 +657,7 @@ class GraphQLClient:
         Returns:
             SearchResult with tagged posts.
         """
-        return self.search(tag_names=[tag_name], page=page)
+        return await self.search(tag_names=[tag_name], page=page)
 
     # ─── Response Parsing ───
 
@@ -752,7 +753,7 @@ class GraphQLClient:
                 parts.append(tag_name)
         return '-'.join(parts)
 
-    def _parse_post_node_full(self, node: dict) -> tuple[Post | None, list[PostContent]]:
+    async def _parse_post_node_full(self, node: dict) -> tuple[Post | None, list[PostContent]]:
         post = self._parse_post_node(node)
         if not post:
             return None, []
@@ -761,14 +762,14 @@ class GraphQLClient:
         contents: list[PostContent] = []
 
         # Fetch all video URLs once, build lookup by attr_num
-        webm_entries = self._get_webm_content_urls(post.numeric_id)
+        webm_entries = await self._get_webm_content_urls(post.numeric_id)
         video_lookup: dict[int, dict] = {}
         for entry in webm_entries:
             aid = entry.get("attr_id")
             if aid is not None:
                 video_lookup[aid] = entry
 
-        image_lookup = self._get_image_content_urls(post.numeric_id)
+        image_lookup = await self._get_image_content_urls(post.numeric_id)
 
         # Build slug from tags+author for URL fallback
         post_slug = self._build_slug(post)

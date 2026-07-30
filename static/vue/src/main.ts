@@ -103,6 +103,9 @@ const state: LbState = reactive({
   zoomMode: null,
 })
 
+/* ── Expose state for ContentSearch watch ── */
+;(window as any).__lbState = state
+
 /* ── Global API ── */
 window.Lb = {
   open(index: number, data?: LightboxFile[], opts?: LbOptions) {

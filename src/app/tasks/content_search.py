@@ -180,11 +180,12 @@ def bg_download_file(url, source, tags_str, tags_by_category):
 
     was_downloaded = False
     if not os.path.exists(target_path):
-        r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_LONG, stream=True)
-        r.raise_for_status()
-        with open(target_path, 'wb') as f:
-            for chunk in r.iter_content(chunk_size=8192):
-                f.write(chunk)
+        with httpx.Client(timeout=HTTP_TIMEOUT_LONG) as client:
+            with client.stream('GET', url, headers={'User-Agent': 'MediaVault/1.0'}) as r:
+                r.raise_for_status()
+                with open(target_path, 'wb') as f:
+                    for chunk in r.iter_bytes(chunk_size=8192):
+                        f.write(chunk)
         was_downloaded = True
 
     _ensure_db_schema()
@@ -222,10 +223,11 @@ def bg_download_file(url, source, tags_str, tags_by_category):
                        [merged, width or existing.get('width', 0), height or existing.get('height', 0),
                         int(os.path.getmtime(target_path)), rel_path])
         else:
+            phash = _compute_dhash(target_path) if ftype == 'image' else ''
             db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [rel_path, os.path.basename(rel_path), ftype, stat.st_size, int(stat.st_mtime), merged, width, height,
-                 int(time.time()), folder_type])
+                 int(time.time()), folder_type, phash])
         db.commit()
         db.close()
 
@@ -370,10 +372,11 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
             db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
                        [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
         else:
+            phash = _compute_dhash(target_path) if ftype == 'image' else ''
             db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                 int(time.time()), folder_type])
+                 int(time.time()), folder_type, phash])
         # Save individual tags to file_tags table
         if api_tags:
             for tag in api_tags:
@@ -468,9 +471,9 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
         password=credentials.get('password', ''),
     )
     if credentials.get('username') and credentials.get('password'):
-        client.login()
+        await client.login()
 
-    details = client.get_post(post_id)
+    details = await client.get_post(post_id)
     if not details or not details.post:
         raise ValueError(f'Post {post_id} not found')
 
@@ -481,6 +484,9 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
     # ── Create target directory ──
     dl_dir = settings.get('downloads_dir', 'Downloads')
     safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80] if title else ''
+    # Generate slug from title for filename format {slug}-{post_id}_{n}
+    slug = re.sub(r'[^a-zA-Z0-9-]', '-', title.lower()).strip('-')[:80] if title else ''
+    slug = re.sub(r'-+', '-', slug)  # collapse multiple hyphens
     folder_name = f'{safe_title}_{post_id}' if safe_title else str(post_id)
     target_dir = os.path.join(media_dir, dl_dir, 'JoyReactor', folder_name)
     os.makedirs(target_dir, exist_ok=True)
@@ -531,7 +537,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
             else:
                 ext = 'jpg'
 
-        filename = f'{i:03d}.{ext}'
+        filename = f'{slug}-{post_id}_{i}.{ext}'
         target_path = os.path.join(target_dir, filename)
 
         if os.path.exists(target_path):
@@ -581,10 +587,11 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
             db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
                        [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
         else:
+            phash = _compute_dhash(target_path) if ftype == 'image' else ''
             db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                 int(time.time()), folder_type])
+                 int(time.time()), folder_type, phash])
         # Save individual tags to file_tags table
         if all_tags:
             for tag in all_tags:

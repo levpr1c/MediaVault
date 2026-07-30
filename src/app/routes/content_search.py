@@ -29,6 +29,7 @@ from ..i18n import _t
 from ..plugins import get_plugin_download_folder, get_plugin_for_site
 from ..services.booru_client import BooruClientFactory
 from ..tasks.content_search import (
+    _compute_dhash,
     _get_aspect_ratio_tag,
     _get_auto_tags,
     _get_file_type,
@@ -69,7 +70,7 @@ def _safe_get_page_field(page, field, default=''):
     return default
 
 
-def search_joyreactor(query, page=1, settings=None):
+async def search_joyreactor(query, page=1, settings=None):
     """Поиск через JoyReactor GraphQL API."""
     log_debug_red('[ContentSearch] search_joyreactor: query="%s" page=%d', query, page)
     from backends.joyreactor.client import GraphQLClient
@@ -81,9 +82,9 @@ def search_joyreactor(query, page=1, settings=None):
 
     client = GraphQLClient(username=username, password=password)
     if username and password:
-        client.login()
+        await client.login()
 
-    result = client.search(query=query, page=page)
+    result = await client.search(query=query, page=page)
 
     posts = []
     for p in result.results:
@@ -176,6 +177,20 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     standard_for_pool = [s for s in standard_sites if s != 'joyreactor']
     if standard_for_pool:
         log_debug_red('[ContentSearch] pool search: sites=%s query="%s" page=%d', standard_for_pool, q, page)
+        def _make_timed_search(src, query, page, settings):
+            async def _search():
+                t0 = time.monotonic()
+                try:
+                    result = await search_tags(src, query, page, settings)
+                    dt = time.monotonic() - t0
+                    log_debug('[ContentSearch] timing source=%s dt=%.2fs', src, dt)
+                    return result
+                except Exception as e:
+                    dt = time.monotonic() - t0
+                    log_debug('[ContentSearch] timing source=%s dt=%.2fs ERROR=%s', src, dt, e)
+                    raise
+            return _search
+
         coros = {}
         for s in standard_for_pool:
             site_q = q
@@ -186,7 +201,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             if s == 'nhentai':
                 log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
             log_debug_red('[ContentSearch] pool: launching search_tags(%s, "%s", page=%d)', s, site_q, page)
-            coros[s] = search_tags(s, site_q, page, settings)
+            coros[s] = _make_timed_search(s, site_q, page, settings)()
         results_list = await asyncio.gather(*coros.values(), return_exceptions=True)
         for s, result in zip(coros.keys(), results_list):
             if isinstance(result, Exception):
@@ -229,6 +244,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             if not client:
                 log_debug_red('[ContentSearch] booru %s: no client available, skipping', site_key)
                 continue
+            t0 = time.monotonic()
             try:
                 log_debug_red('[ContentSearch] booru %s: searching query="%s" page=%d', site_key, site_q, page)
                 raw = client.search(site_q, page=page, limit=100)
@@ -257,25 +273,35 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                     'total': raw.get('total', len(mapped)),
                 }
                 total += results[site_key]['total']
+                dt = time.monotonic() - t0
+                log_debug('[ContentSearch] timing source=%s dt=%.2fs', site_key, dt)
                 log_debug_red('[ContentSearch] booru %s: %d results total=%d', site_key, len(mapped), results[site_key]['total'])
             except Exception as e:
+                dt = time.monotonic() - t0
+                log_debug('[ContentSearch] timing source=%s dt=%.2fs ERROR=%s', site_key, dt, e)
                 results[site_key] = {'results': [], 'total': 0}
                 log_debug_red('[ContentSearch] booru %s ERROR: %s', site_key, e)
 
     if 'joyreactor' in standard_sites:
         log_debug_red('[ContentSearch] joyreactor: searching query="%s" page=%d', q, page)
+        t0 = time.monotonic()
         try:
-            results['joyreactor'] = search_joyreactor(q, page, settings)
+            results['joyreactor'] = await search_joyreactor(q, page, settings)
             total += results['joyreactor'].get('total', 0)
             jr_count = len(results['joyreactor'].get('results', []))
+            dt = time.monotonic() - t0
+            log_debug('[ContentSearch] timing source=joyreactor dt=%.2fs', dt)
             log_debug_red('[ContentSearch] joyreactor: %d results total=%d', jr_count, results['joyreactor'].get('total', 0))
         except Exception as e:
+            dt = time.monotonic() - t0
+            log_debug('[ContentSearch] timing source=joyreactor dt=%.2fs ERROR=%s', dt, e)
             results['joyreactor'] = {'results': [], 'total': 0}
             log_debug_red('[ContentSearch] joyreactor ERROR: %s', e)
 
     for s in plugin_sites:
         instance = plugin_site_map[s]
         log_debug_red('[ContentSearch] plugin %s: searching query="%s" page=%d', s, q, page)
+        t0 = time.monotonic()
         try:
             plugin_results = instance.search(q, page=page)
             raw = plugin_results.get('results', [])
@@ -293,8 +319,12 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                 'total': plugin_results.get('total', 0),
             }
             total += results[s]['total']
+            dt = time.monotonic() - t0
+            log_debug('[ContentSearch] timing source=%s dt=%.2fs', s, dt)
             log_debug_red('[ContentSearch] plugin %s: %d results total=%d', s, results[s]['total'], results[s]['total'])
         except Exception as e:
+            dt = time.monotonic() - t0
+            log_debug('[ContentSearch] timing source=%s dt=%.2fs ERROR=%s', s, dt, e)
             results[s] = {'results': [], 'total': 0}
             log_debug_red('[ContentSearch] plugin %s ERROR: %s', s, e)
 
@@ -449,7 +479,7 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     log_debug_red('[ContentSearch] nhentai_gallery: gid=%s backend=%s', gid, backend_name)
     from backends.api_raw import ApiRawBackend
     backend = ApiRawBackend()
-    meta = backend._fetch_nhentai(gid, settings)
+    meta = await backend._fetch_nhentai(gid, settings)
     if not meta or not meta.get('media_id'):
         log_debug_red('[ContentSearch] nhentai_gallery: gid=%s not found (404)', gid)
         return JSONResponse(status_code=404, content={'error': 'gallery not found'})
@@ -477,10 +507,10 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
         password=credentials.get('password', ''),
     )
     if credentials.get('username') and credentials.get('password'):
-        client.login()
+        await client.login()
 
     try:
-        details = client.get_post(post_id)
+        details = await client.get_post(post_id)
     except Exception as e:
         log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s ERROR: %s', post_id, e)
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -492,17 +522,12 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     post = details.post
     contents = details.contents or []
 
-    def _wrap_url(url: str) -> str:
-        if url and url.startswith('http'):
-            return '/api/media?path=' + url
-        return url
-
     pages = []
     for i, c in enumerate(contents, 1):
         pages.append({
             'page_number': i,
-            'image_url': _wrap_url(c.url),
-            'preview_url': _wrap_url(c.preview_url),
+            'image_url': c.url,
+            'preview_url': c.preview_url,
             'width': c.width,
             'height': c.height,
             'type': c.content_type,
@@ -671,11 +696,12 @@ async def _download_content(url, source, tags_str, tags_by_category):
     if not os.path.exists(target_path):
         try:
             log_debug_red('[ContentSearch] download: fetching url="%s" -> "%s"', url[:80], target_path)
-            r = httpx.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_LONG, stream=True)
-            r.raise_for_status()
-            with open(target_path, 'wb') as f:
-                for chunk in r.iter_content(chunk_size=8192):
-                    f.write(chunk)
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG) as client:
+                async with client.stream('GET', url, headers={'User-Agent': 'MediaVault/1.0'}) as r:
+                    r.raise_for_status()
+                    with open(target_path, 'wb') as f:
+                        async for chunk in r.aiter_bytes(chunk_size=8192):
+                            f.write(chunk)
             log_info('[ContentSearch] Downloaded: %s -> %s', url, target_path)
             was_downloaded = True
         except Exception as e:
@@ -721,10 +747,11 @@ async def _download_content(url, source, tags_str, tags_by_category):
                        [merged, width or existing.get('width', 0), height or existing.get('height', 0),
                         int(os.path.getmtime(target_path)), rel_path])
         else:
+            phash = _compute_dhash(target_path) if ftype == 'image' else ''
             db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [rel_path, name, ftype, stat.st_size, int(stat.st_mtime), merged, width, height,
-                 int(time.time()), folder_type]
+                 int(time.time()), folder_type, phash]
             )
         db.commit()
         db.close()
@@ -930,10 +957,11 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
             db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
                        [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
         else:
+            phash = _compute_dhash(target_path) if ftype == 'image' else ''
             db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                 int(time.time()), folder_type]
+                 int(time.time()), folder_type, phash]
             )
         if api_tags:
             for tag in api_tags:

@@ -597,14 +597,18 @@ const lbCurrentFile = computed(() => {
 
 watch(lbCurrentFile, (file: any) => {
   if (!file) return
-  // NHentai
+
+  // Render metadata panel for every file change
+  renderMetadata({ _el: (s: string) => document.getElementById('cs' + s) } as any, file as any)
+
+  // NHentai — async fetch pages if not yet loaded
   if (file._gid && file._mid && (!file._pageUrls || file._pageUrls.length === 0)) {
     if (file._galleryFetched) return
     file._galleryFetched = true
     fetchNhentaiGallery(file as any)
     return
   }
-  // Plugin gallery
+  // Plugin gallery — async fetch pages
   if (pluginSourceTypes.value[file._source] === 'gallery' && file._gid && file._galleryUrl) {
     if (!file._pageUrls || file._pageUrls.length === 0) {
       if (file._galleryFetched) return
@@ -613,7 +617,7 @@ watch(lbCurrentFile, (file: any) => {
       return
     }
   }
-  // JoyReactor
+  // JoyReactor — async fetch pages
   if (file._source === 'jr' && file._gid) {
     if (!file._pageUrls || file._pageUrls.length === 0) {
       if (file._galleryFetched) return
@@ -622,8 +626,6 @@ watch(lbCurrentFile, (file: any) => {
       return
     }
   }
-  // Call renderMetadata for any file change
-  renderMetadata(null as any, file as any)
 })
 
 // ── JoyReactor Download ────────────────────────────────────────

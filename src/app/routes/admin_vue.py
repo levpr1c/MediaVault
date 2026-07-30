@@ -541,11 +541,11 @@ async def _step_search_joyreactor(settings: dict, custom_tag: str = '') -> tuple
     t0 = _time.monotonic()
     if username and password:
         client = GraphQLClient(username=username, password=password)
-        client.login()
+        await client.login()
     else:
         client = JoyReactorGraphQLNoLogin()
 
-    result = client.search(query=tag, page=1)
+    result = await client.search(query=tag, page=1)
     posts = []
     for p in result.results:
         preview_url = p.preview_url or ''
@@ -703,7 +703,7 @@ async def _step_details_joyreactor(settings: dict, search_cache: dict | None = N
     t0 = _time.monotonic()
     if username and password:
         client = GraphQLClient(username=username, password=password)
-        client.login()
+        await client.login()
     else:
         client = JoyReactorGraphQLNoLogin()
 
@@ -711,7 +711,7 @@ async def _step_details_joyreactor(settings: dict, search_cache: dict | None = N
     if search_cache and search_cache.get('results'):
         first = search_cache['results'][0]
         post_id = first.get('id', post_id)
-    post = client.get_post(post_id)
+    post = await client.get_post(post_id)
     latency = (_time.monotonic() - t0) * 1000
 
     if post is None:

@@ -34,7 +34,6 @@ interface LbState {
   galleryRefreshFn: ((path: string, tags: string) => void) | null
   gallerySetSearchFn: ((tag: string) => void) | null
   galleryApplyFilterFn: (() => void) | null
-  onMangaZoom: ((pages: string[], curSpread: number, totalSpreads: number) => void) | null
   onOpenSource: ((file: Record<string, unknown>) => string | null) | null
   slideshowInterval: number | null
 }
@@ -66,7 +65,6 @@ function createDefaultState(): LbState {
     galleryRefreshFn: null,
     gallerySetSearchFn: null,
     galleryApplyFilterFn: null,
-    onMangaZoom: null,
     onOpenSource: null,
     slideshowInterval: null,
   }
@@ -164,23 +162,11 @@ describe('window.Lb API contract', () => {
   it('open() silently ignores onRenderMedia from legacy callers', () => {
     const state = createDefaultState()
     const api = createLbApi(state)
-    const onMangaZoom = vi.fn()
 
     // Legacy caller passes onRenderMedia — should be stripped, not stored
-    api.open(0, [], { onRenderMedia: vi.fn() as any, onMangaZoom })
+    api.open(0, [], { onRenderMedia: vi.fn() as any })
 
     expect((state as any).onRenderMedia).toBeUndefined()
-    expect(state.onMangaZoom).toBe(onMangaZoom)
-  })
-
-  it('open() forwards onMangaZoom callback', () => {
-    const state = createDefaultState()
-    const api = createLbApi(state)
-    const onMangaZoom = vi.fn()
-
-    api.open(0, [], { onMangaZoom })
-
-    expect(state.onMangaZoom).toBe(onMangaZoom)
   })
 
   it('open() forwards all options in a single call', () => {

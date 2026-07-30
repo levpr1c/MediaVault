@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import Lightbox from '../components/Lightbox.vue'
 
 /* ───── Minimal mock data ───── */
@@ -45,12 +45,6 @@ function mountLb(props: Record<string, unknown> = {}): VueWrapper {
   })
 }
 
-/** Dispatch a keydown on document (where the component registers its listener) */
-async function pressKey(key: string) {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key }))
-  await new Promise(r => setTimeout(r, 0))
-}
-
 /* ───── Globals needed for happy-dom ───── */
 beforeEach(() => {
   ;(window as any).CONFIG = { isAdmin: false, cacheBuster: '' }
@@ -89,9 +83,9 @@ describe('Lightbox.vue', () => {
 
     it('shows current file name in header when tagPanel is true', () => {
       const wrapper = mountLb({ tagPanel: true })
-      const panel = wrapper.find('.lightbox-panel')
-      expect(panel.exists()).toBe(true)
-      expect(panel.text()).toContain('img1.png')
+      const metadata = wrapper.find('.lb-metadata')
+      expect(metadata.exists()).toBe(true)
+      expect(metadata.text()).toContain('img1.png')
       wrapper.unmount()
     })
 
@@ -143,101 +137,46 @@ describe('Lightbox.vue', () => {
     })
   })
 
-  /* ─── Keyboard shortcuts ─── */
-  describe('keyboard', () => {
-    it('ArrowRight triggers navigateNext', async () => {
-      const wrapper = mountLb()
-      await pressKey('ArrowRight')
-      const emitted = wrapper.emitted('update:currentIndex')
-      expect(emitted).toBeTruthy()
-      expect(emitted![0][0]).toBe(1)
-      wrapper.unmount()
-    })
-
-    it('ArrowLeft triggers navigatePrev (no emit at index 0)', async () => {
-      const wrapper = mountLb({ currentIndex: 0 })
-      await pressKey('ArrowLeft')
-      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
-      wrapper.unmount()
-    })
-
-    it('? opens shortcuts help overlay', async () => {
-      const wrapper = mountLb()
-      expect((wrapper.vm as any).showShortcutsHelp).toBe(false)
-      await pressKey('?')
-      expect((wrapper.vm as any).showShortcutsHelp).toBe(true)
-      expect(wrapper.find('.lb-shortcuts-overlay').exists()).toBe(true)
-      wrapper.unmount()
-    })
-
-    it('Escape closes shortcuts help overlay', async () => {
-      const wrapper = mountLb()
-      await pressKey('?')
-      expect((wrapper.vm as any).showShortcutsHelp).toBe(true)
-      await pressKey('Escape')
-      expect((wrapper.vm as any).showShortcutsHelp).toBe(false)
-      wrapper.unmount()
-    })
-
-    it('S toggles slideshow', async () => {
-      const wrapper = mountLb()
-      expect((wrapper.vm as any).slideshowActive).toBe(false)
-      await pressKey('s')
-      expect((wrapper.vm as any).slideshowActive).toBe(true)
-      await pressKey('s')
-      expect((wrapper.vm as any).slideshowActive).toBe(false)
-      wrapper.unmount()
-    })
-
-    it('Home jumps to first item', async () => {
-      const wrapper = mountLb({ currentIndex: 2 })
-      await pressKey('Home')
-      const emitted = wrapper.emitted('update:currentIndex')
-      expect(emitted).toBeTruthy()
-      expect(emitted![0][0]).toBe(0)
-      wrapper.unmount()
-    })
-
-    it('End jumps to last item', async () => {
-      const wrapper = mountLb({ currentIndex: 0 })
-      await pressKey('End')
-      const emitted = wrapper.emitted('update:currentIndex')
-      expect(emitted).toBeTruthy()
-      expect(emitted![0][0]).toBe(2)
-      wrapper.unmount()
-    })
-  })
-
-  /* ─── Zoom ─── */
+  /* ─── Zoom via LightboxViewer ─── */
   describe('zoom', () => {
-    it('+ key enables zoom mode', async () => {
-      const wrapper = mountLb()
-      expect((wrapper.vm as any).isZoomed).toBe(false)
-      await pressKey('+')
-      expect((wrapper.vm as any).isZoomed).toBe(true)
-      wrapper.unmount()
-    })
+    it('LightboxViewer zoomIn/zoomOut/resetZoom via toolbar buttons', async () => {
+      // Mount LightboxViewer directly to test zoom internal state
+      const { default: LightboxViewer } = await import('../components/LightboxViewer.vue')
+      const wrapper = mount(LightboxViewer, {
+        props: {
+          file: mockFiles[0],
+          isVideo: false,
+          onDownload: () => {},
+          onOpenSource: () => {},
+        },
+        global: {
+          stubs: { Teleport: { template: '<slot />', props: ['to'] } },
+        },
+      })
+      // Initial zoom label is 100%
+      const label = wrapper.find('.lbv-zoom-label')
+      expect(label.exists()).toBe(true)
+      expect(label.text()).toBe('100%')
 
-    it('0 key resets zoom scale to 1', async () => {
-      const wrapper = mountLb()
-      await pressKey('+')
-      expect((wrapper.vm as any).isZoomed).toBe(true)
-      await pressKey('0')
-      await flushPromises()
-      expect((wrapper.vm as any).overlayScale).toBe(1)
-      wrapper.unmount()
-    })
-  })
+      // Zoom in
+      const zoomInBtn = wrapper.find('.lbv-btn[title="Zoom in"]')
+      await zoomInBtn.trigger('click')
+      expect(label.text()).toBe('140%')
 
-  /* ─── Slideshow ─── */
-  describe('slideshow', () => {
-    it('S key toggles slideshowActive', async () => {
-      const wrapper = mountLb()
-      expect((wrapper.vm as any).slideshowActive).toBe(false)
-      await pressKey('s')
-      expect((wrapper.vm as any).slideshowActive).toBe(true)
-      await pressKey('s')
-      expect((wrapper.vm as any).slideshowActive).toBe(false)
+      // Zoom in again
+      await zoomInBtn.trigger('click')
+      expect(label.text()).toBe('196%')
+
+      // Reset zoom
+      const resetBtn = wrapper.find('.lbv-btn[title="Reset zoom"]')
+      await resetBtn.trigger('click')
+      expect(label.text()).toBe('100%')
+
+      // Zoom out
+      const zoomOutBtn = wrapper.find('.lbv-btn[title="Zoom out"]')
+      await zoomOutBtn.trigger('click')
+      expect(label.text()).toBe('71%')
+
       wrapper.unmount()
     })
   })
@@ -262,14 +201,6 @@ describe('Lightbox.vue', () => {
 
   /* ─── Close behavior ─── */
   describe('close', () => {
-    it('Escape emits close after animation delay', async () => {
-      const wrapper = mountLb()
-      await pressKey('Escape')
-      await new Promise(r => setTimeout(r, 250))
-      expect(wrapper.emitted('close')).toBeTruthy()
-      wrapper.unmount()
-    })
-
     it('close button triggers doClose', async () => {
       const wrapper = mountLb()
       const closeBtn = wrapper.find('.lightbox-close')

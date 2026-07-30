@@ -91,6 +91,18 @@ const panelOnDownload = props.onDownload as any
 /* ───────── Provide (root-level) ───────── */
 provideMediaUrl(_mediaUrlFn)
 
+/* currentFile and positionText must be defined before mode / pageUrls etc. */
+const currentFile = computed<LightboxFile | null>(() => {
+  if (props.currentIndex >= 0 && props.currentIndex < props.data.length) {
+    return props.data[props.currentIndex]
+  }
+  return null
+})
+const positionText = computed(() => {
+  if (props.currentIndex < 0) return ''
+  return `${props.currentIndex + 1} / ${props.data.length}`
+})
+
 const p = computed(() => props.prefix || 'lb')
 const mode = computed(() => {
   const f = currentFile.value as any
@@ -181,16 +193,6 @@ let hideTimer: ReturnType<typeof setTimeout> | null = null
 let resizeRAF: number | null = null
 
 /* ───────── Computed ───────── */
-const currentFile = computed<LightboxFile | null>(() => {
-  if (props.currentIndex >= 0 && props.currentIndex < props.data.length) {
-    return props.data[props.currentIndex]
-  }
-  return null
-})
-const positionText = computed(() => {
-  if (props.currentIndex < 0) return ''
-  return `${props.currentIndex + 1} / ${props.data.length}`
-})
 const zoomPercent = computed(() => {
   if (isZoomed.value) return Math.round(overlayScale.value * 100) + '%'
   return '100%'

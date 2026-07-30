@@ -128,8 +128,8 @@ def _ensure_common_meta(db):
         db.execute("INSERT INTO tag_categories (name, color) VALUES ('meta', '#999999')")
     for tag in _COMMON_META_TAGS:
         db.execute(
-            "INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) "
-            "VALUES (?, ?, 'auto', ?)",
+            "INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated, site_id) "
+            "VALUES (?, ?, 'auto', ?, '')",
             [tag, 'meta', int(time.time())]
         )
 
@@ -165,8 +165,8 @@ def _ensure_categories(dan_result):
         )
         for tag in tags:
             db.execute("""
-                INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                VALUES (?, ?, 'danbooru', ?)
+                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                VALUES (?, ?, 'danbooru', ?, '')
                 ON CONFLICT(tag_name) DO UPDATE SET
                     category = excluded.category,
                     source = 'danbooru',
@@ -217,12 +217,13 @@ def _ensure_r34_categories(r34_tags):
                 [cat, cat_color_map.get(cat, '#cccccc')]
             )
             db.execute("""
-                INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                VALUES (?, ?, 'rule34', ?)
+                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                VALUES (?, ?, 'rule34', ?, '')
                 ON CONFLICT(tag_name) DO UPDATE SET
                     category = excluded.category,
                     source = 'rule34',
-                    last_updated = excluded.last_updated
+                    last_updated = excluded.last_updated,
+                    site_id = excluded.site_id
             """, [tag, cat, int(time.time())])
         db.commit()
         db.close()

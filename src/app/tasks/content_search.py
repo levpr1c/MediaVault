@@ -181,7 +181,10 @@ def bg_download_file(url, source, tags_str, tags_by_category):
     was_downloaded = False
     if not os.path.exists(target_path):
         with httpx.Client(timeout=HTTP_TIMEOUT_LONG) as client:
-            with client.stream('GET', url, headers={'User-Agent': 'MediaVault/1.0'}) as r:
+            _headers: dict[str, str] = {'User-Agent': 'MediaVault/1.0'}
+            if 'donmai.us' in urlparse(url).netloc:
+                _headers['Referer'] = 'https://danbooru.donmai.us/'
+            with client.stream('GET', url, headers=_headers) as r:
                 r.raise_for_status()
                 with open(target_path, 'wb') as f:
                     for chunk in r.iter_bytes(chunk_size=8192):
@@ -431,12 +434,13 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                 ntype = api_tag_types.get(tag_name, 'tag')
                 cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
                 db.execute("""
-                    INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                    VALUES (?, ?, 'nhentai', ?)
+                    INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                    VALUES (?, ?, 'nhentai', ?, '')
                     ON CONFLICT(tag_name) DO UPDATE SET
                         category = excluded.category,
                         source = 'nhentai',
-                        last_updated = excluded.last_updated
+                        last_updated = excluded.last_updated,
+                        site_id = excluded.site_id
                 """, [tag_name, cat, int(time.time())])
             db.commit()
             db.close()
@@ -821,10 +825,11 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
                         cat_name = 'translator'
                     db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                                [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                    db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                        VALUES (?, ?, ?, ?)
+                    db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                        VALUES (?, ?, ?, ?, '')
                         ON CONFLICT(tag_name) DO UPDATE SET
-                            category = excluded.category, last_updated = excluded.last_updated""",
+                            category = excluded.category, last_updated = excluded.last_updated,
+                            site_id = excluded.site_id""",
                                [ttag, cat_name, site, int(time.time())])
             except Exception:
                 pass

@@ -381,9 +381,10 @@ def _comics_auto_create_bg(media_dir):
                     db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                                [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
                     for tag in tag_list:
-                        db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                            VALUES (?, ?, ?, ?) ON CONFLICT(tag_name) DO UPDATE SET
-                                category = excluded.category, last_updated = excluded.last_updated""",
+                        db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                            VALUES (?, ?, ?, ?, '') ON CONFLICT(tag_name) DO UPDATE SET
+                                category = excluded.category, last_updated = excluded.last_updated,
+                                site_id = excluded.site_id""",
                                    [tag, cat_name, 'auto', int(time.time())])
                 db.commit()
                 created += 1
@@ -638,12 +639,13 @@ def _comics_enrich_metadata_bg(media_dir):
                     for tag_name in nhentai_tags:
                         ntype = nhentai_tag_types.get(tag_name, 'tag')
                         cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
-                        db5.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                            VALUES (?, ?, ?, ?) ON CONFLICT(tag_name) DO UPDATE SET
+                        db5.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                            VALUES (?, ?, ?, ?, ?) ON CONFLICT(tag_name) DO UPDATE SET
                                 category = excluded.category,
                                 source = 'nhentai',
-                                last_updated = excluded.last_updated""",
-                                   [tag_name, cat, int(time.time())])
+                                last_updated = excluded.last_updated,
+                                site_id = excluded.site_id""",
+                                   [tag_name, cat, 'nhentai', int(time.time()), ''])
                     db5.commit()
                     db5.close()
                 except Exception as e:
@@ -658,11 +660,12 @@ def _comics_enrich_metadata_bg(media_dir):
                                                 'copyright':'#4488ff','translator':'#ff8800',
                                                 'general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
                     for tag_name, cat in plugin_extra_tags.items():
-                        db6.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                            VALUES (?, ?, ?, ?) ON CONFLICT(tag_name) DO UPDATE SET
+                        db6.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                            VALUES (?, ?, ?, ?, '') ON CONFLICT(tag_name) DO UPDATE SET
                                 category = excluded.category,
                                 source = excluded.source,
-                                last_updated = excluded.last_updated""",
+                                last_updated = excluded.last_updated,
+                                site_id = excluded.site_id""",
                                    [tag_name, cat, source, int(time.time())])
                     db6.commit()
                     db6.close()
@@ -1058,7 +1061,7 @@ async def api_categories_post(request: Request):
         elif action == 'assign_tag':
             existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [data['tag']]).fetchone()
             source = existing[0] if existing else data.get('source', 'manual')
-            db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [data['tag'], data['category'], source, int(time.time())])
+            db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (?, ?, ?, ?, '')", [data['tag'], data['category'], source, int(time.time())])
         elif action == 'add_tag':
             tag_name = data.get('tag_name') or data.get('tag')
             cat_name = data.get('cat_name') or data.get('category')
@@ -1076,7 +1079,7 @@ async def api_categories_post(request: Request):
                     db.close()
                     return {'ok': True, 'already_exists': True}
             source = data.get('source', 'manual')
-            cur = db.execute("INSERT INTO tag_category_members (tag_name, category, source, last_updated) VALUES (?, ?, ?, ?)", [tag_name, cat_name, source, int(time.time())])
+            cur = db.execute("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (?, ?, ?, ?, '')", [tag_name, cat_name, source, int(time.time())])
             if cur.rowcount > 0:
                 log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
         elif action == 'remove_tag':

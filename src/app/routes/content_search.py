@@ -697,7 +697,10 @@ async def _download_content(url, source, tags_str, tags_by_category):
         try:
             log_debug_red('[ContentSearch] download: fetching url="%s" -> "%s"', url[:80], target_path)
             async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG) as client:
-                async with client.stream('GET', url, headers={'User-Agent': 'MediaVault/1.0'}) as r:
+                _headers: dict[str, str] = {'User-Agent': 'MediaVault/1.0'}
+                if 'donmai.us' in parsed.netloc:
+                    _headers['Referer'] = 'https://danbooru.donmai.us/'
+                async with client.stream('GET', url, headers=_headers) as r:
                     r.raise_for_status()
                     with open(target_path, 'wb') as f:
                         async for chunk in r.aiter_bytes(chunk_size=8192):
@@ -1009,12 +1012,13 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
                             ntype = api_tag_types.get(tag_name, 'tag')
                             cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
                             db.execute("""
-                                INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                                VALUES (?, ?, 'nhentai', ?)
+                                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                                VALUES (?, ?, 'nhentai', ?, '')
                                 ON CONFLICT(tag_name) DO UPDATE SET
                                     category = excluded.category,
                                     source = 'nhentai',
-                                    last_updated = excluded.last_updated
+                                    last_updated = excluded.last_updated,
+                                    site_id = excluded.site_id
                             """, [tag_name, cat, int(time.time())])
                         db.commit()
                         log_info('[ContentSearch] manga gid=%s: inserted %d tags into tag_category_members',

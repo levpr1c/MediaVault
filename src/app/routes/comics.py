@@ -249,12 +249,13 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
             db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                        [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
             db.execute("""
-                INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                VALUES (?, ?, ?, ?, '')
                 ON CONFLICT(tag_name) DO UPDATE SET
                     category = excluded.category,
                     source = excluded.source,
-                    last_updated = excluded.last_updated
+                    last_updated = excluded.last_updated,
+                    site_id = excluded.site_id
             """, [tag, cat, cat_source, int(time.time())])
 
         _ensure_scan_results_table()
@@ -364,9 +365,10 @@ def api_comics_metadata_import(request: Request, admin_user: dict = Depends(requ
             for tag in tag_list:
                 db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
                            [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated)
-                    VALUES (?, ?, ?, ?) ON CONFLICT(tag_name) DO UPDATE SET
-                        category = excluded.category, last_updated = excluded.last_updated""",
+                db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                    VALUES (?, ?, ?, ?, '') ON CONFLICT(tag_name) DO UPDATE SET
+                        category = excluded.category, last_updated = excluded.last_updated,
+                        site_id = excluded.site_id""",
                            [tag, cat_name, 'auto', int(time.time())])
 
         db.commit()

@@ -831,12 +831,10 @@ function onDocumentFullscreenChange(): void {
 
 onMounted(() => {
   window.addEventListener('resize', onResize)
-  document.addEventListener('fullscreenchange', onDocumentFullscreenChange)
   contentRO = new ResizeObserver(() => { if (!isZoomed.value) updateToolbarPos() })
 })
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
-  document.removeEventListener('fullscreenchange', onDocumentFullscreenChange)
   cancelHideTimer()
   if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
@@ -847,6 +845,20 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
+    <!-- Renderless keyboard + fullscreenchange handler -->
+    <LightboxShell
+      :isOpen="!!(isOpen && !!currentFile)"
+      :onClose="doClose"
+      :prefix="p"
+      :mode="mode"
+      @navigate-prev="navigatePrev"
+      @navigate-next="navigateNext"
+      @zoom-in="zoomIn"
+      @zoom-out="zoomOut"
+      @zoom-reset="resetZoomToOriginal"
+      @toggle-slideshow="toggleSlideshow"
+      @fullscreen-change="onDocumentFullscreenChange"
+    />
     <div
       v-if="isOpen && currentFile"
       :id="p + 'Overlay'"

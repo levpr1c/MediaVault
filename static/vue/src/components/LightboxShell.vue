@@ -1,4 +1,12 @@
 <script setup lang="ts">
+/**
+ * LightboxShell — Renderless keyboard + fullscreenchange handler.
+ *
+ * This component renders NO DOM. It registers document-level event
+ * listeners on mount and emits navigation/zoom/slideshow events
+ * to the parent Lightbox.vue. All keyboard dispatch including the
+ * fullscreen-aware Escape guard lives here.
+ */
 import { onMounted, onUnmounted, inject } from 'vue'
 import { MEDIA_URL_FN_KEY } from '../composables/useMediaUrl'
 
@@ -70,37 +78,4 @@ onUnmounted(() => {
 })
 </script>
 
-<template>
-  <Teleport to="body">
-    <div
-      v-if="isOpen"
-      class="lightbox-overlay"
-      @click.self="onClose"
-    >
-      <div class="lightbox-container">
-        <slot />
-      </div>
-    </div>
-  </Teleport>
-</template>
-
-<style scoped>
-.lightbox-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.85);
-  transition: opacity 0.2s ease;
-}
-.lightbox-container {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-</style>
+<!-- Renderless — no template, no DOM. -->

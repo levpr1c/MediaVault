@@ -130,6 +130,8 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
                     'page_number': i,
                     'image_url': _normalize_gallery_url(c.url),
                     'preview_url': _normalize_gallery_url(c.preview_url),
+                    'page_url': _normalize_gallery_url(c.url),
+                    'poster_url': _normalize_gallery_url(c.preview_url),
                     'width': c.width,
                     'height': c.height,
                     'type': c.content_type,
@@ -578,6 +580,8 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     meta['file_url'] = _normalize_gallery_url(meta.get('file_url', ''))
     meta['preview_url'] = _normalize_gallery_url(meta.get('preview_url', ''))
     meta['page_urls'] = [_normalize_gallery_url(u) for u in meta.get('page_urls', [])]
+    file_url = meta.get('file_url', '')
+    meta['pages'] = [{'page_url': u, 'poster_url': file_url} for u in meta.get('page_urls', [])]
     meta['need_proxy'] = True
     return meta
 
@@ -630,6 +634,8 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
             'page_number': i,
             'image_url': _normalize_gallery_url(c.url),
             'preview_url': _normalize_gallery_url(c.preview_url),
+            'page_url': _normalize_gallery_url(c.url),
+            'poster_url': _normalize_gallery_url(c.preview_url),
             'width': c.width,
             'height': c.height,
             'type': c.content_type,
@@ -710,11 +716,19 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
         gallery_type = meta.get('gallery_type', 'manga')
 
         log_debug_red('[ContentSearch] plugin_gallery: site="%s" pages=%d gallery_type=%s', site, len(pages), gallery_type)
+        pages_list = [
+            {
+                'page_url': page_urls[i],
+                'poster_url': page_posters[i] if page_posters[i] else None,
+            }
+            for i in range(len(page_urls))
+        ]
         return {
             'success': True,
             'page_urls': page_urls,
             'page_types': page_types,
             'page_posters': page_posters,
+            'pages': pages_list,
             'num_pages': len(pages),
             'title': details_obj.title if details_obj else '',
             'tags': details_obj.tags if details_obj else [],

@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import {
-  PhX, PhCaretLeft, PhCaretRight, PhDownloadSimple,
-  PhMagnifyingGlassPlus, PhMinus, PhPlus,
-  PhRectangle, PhArrowSquareOut,
-  PhSpeakerSimpleHigh, PhCornersIn, PhCornersOut,
-  PhPause, PhPlay
-} from '@phosphor-icons/vue'
+import { PhX } from '@phosphor-icons/vue'
+import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
 
-import MangaViewer from './MangaViewer.vue'
-import GalleryViewer from './GalleryViewer.vue'
+import LightboxShell from './LightboxShell.vue'
+import LightboxManga from './LightboxManga.vue'
+import LightboxGallery from './LightboxGallery.vue'
+import LightboxViewer from './LightboxViewer.vue'
+import LightboxToolbar from './LightboxToolbar.vue'
+import LightboxPanel from './LightboxPanel.vue'
+import LightboxZoom from './LightboxZoom.vue'
 
 /* ───────── Types ───────── */
 export interface LightboxFile {
@@ -25,7 +25,7 @@ export interface LightboxFile {
 }
 export interface CatItem { name: string; color: string }
 
-/* ───────── Props ───────── */
+/* ───────── Props (ALL 33 — API compat with main.ts) ───────── */
 const props = defineProps<{
   prefix?: string
   tagPanel?: boolean
@@ -65,14 +65,10 @@ const emit = defineEmits<{
 }>()
 
 /* ───────── Defaults ───────── */
-
 const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   if (!path || !path.trim()) return ''
-  /* Paths starting with /api/ are already API endpoints — use as-is */
   if (path.startsWith('/api/')) return path
-  /* External http/https URLs — direct, no proxy needed */
   if (path.startsWith('http://') || path.startsWith('https://')) return path
-  /* Local paths — proxy through backend */
   const b = (window as any).CONFIG?.cacheBuster
   return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 })
@@ -88,6 +84,35 @@ const _getFilteredDataFn = props.getFilteredDataFn || (() => [] as LightboxFile[
 const _getCatListFn = props.getCatListFn || (() => [] as CatItem[])
 const _getTagCategoryNameFn = props.getTagCategoryNameFn || (() => '')
 
+/* ─── Type-cast wrappers for sub-components ─── */
+const toolbarDownloadLabelFn = props.downloadLabelFn as ((file: Record<string, unknown>) => string) | null
+const panelOnDownload = props.onDownload as any
+
+/* ───────── Provide (root-level) ───────── */
+provideMediaUrl(_mediaUrlFn)
+
+const p = computed(() => props.prefix || 'lb')
+const mode = computed(() => {
+  const f = currentFile.value as any
+  if (f && f._pageUrls?.length > 0) {
+    return f._galleryType === 'spread' ? 'gallery' : 'manga'
+  }
+  return 'default'
+})
+const pageUrls = computed(() => (currentFile.value as any)?._pageUrls ?? [])
+const pageTypes = computed(() => (currentFile.value as any)?._pageTypes)
+const pagePosters = computed(() => (currentFile.value as any)?._pagePosters)
+const galleryTitle = computed(() => (currentFile.value as any)?._galleryTitle)
+
+const mangaModeRef = ref(mode.value !== 'default')
+
+function setContainerSize(w: number, h: number): void {
+  sizeLb(w, h)
+}
+
+provideShellState(p.value, mangaModeRef, setContainerSize)
+watch(mode, (m) => { mangaModeRef.value = m !== 'default' })
+
 /* ───────── Internal state ───────── */
 const isZoomed = ref(false)
 const overlayScale = ref(1)
@@ -98,41 +123,33 @@ let dragStartX = 0
 let dragStartY = 0
 let dragStarted = false
 const videoKey = ref(0)
-const deleteMode = ref(false)
-const deleteSelected = ref<string[]>([])
 const toolbarHidden = ref(false)
-const autocompleteItems = ref<{ tag: string; color: string }[]>([])
-const showAutocomplete = ref(false)
-const tagInputValue = ref('')
-const uniqueId = ref(Date.now())
+const mediaLoaded = ref(false)
+const imgLoadedSet = reactive(new Set<number>())
 const isOpenReady = ref(false)
 const navFading = ref(false)
 const pulseActive = ref(false)
-const slideDirection = ref(0) // 0=none, 1=next, -1=prev
-const mediaLoaded = ref(false)
-const imgLoadedSet = reactive(new Set<number>())
+const slideDirection = ref(0)
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
 let slideshowTimer: ReturnType<typeof setTimeout> | null = null
 const toolbarPos = ref<Record<string, string>>({ bottom: '8px', left: '50%', transform: 'translateX(-50%)' })
 let contentRO: ResizeObserver | null = null
 
-/* ───────── FLIP zoom state ───────── */
+/* ─── FLIP zoom state ─── */
 const flipActive = ref(false)
 const flipNoTransition = ref(false)
 const flipSourceRect = ref<DOMRect | null>(null)
 const flipTargetRect = ref<DOMRect | null>(null)
 const overlayExiting = ref(false)
 
-/* ───────── Refs ───────── */
-const mediaRef = ref<HTMLElement | null>(null)
+/* ─── Refs ─── */
 const contentRef = ref<HTMLElement | null>(null)
-const toolbarRef = ref<HTMLElement | null>(null)
 const overlayRef = ref<HTMLElement | null>(null)
-const tagInputRef = ref<HTMLInputElement | null>(null)
+const mediaRef = ref<HTMLElement | null>(null)
 const lbContainerRef = ref<HTMLDivElement | null>(null)
 
-/* ───────── Video state ───────── */
+/* ─── Video state ─── */
 const videoPlaying = ref(false)
 const videoCurrentTime = ref(0)
 const videoDuration = ref(0)
@@ -140,16 +157,11 @@ const videoVolume = ref(1)
 const videoElement = ref<HTMLVideoElement | null>(null)
 const isVideoFullscreen = ref(false)
 
-/* ───────── Drag state ───────── */
-let dragState: {
-  startX: number; startY: number
-  scrollLeft: number; scrollTop: number
-  startPanX: number; startPanY: number
-  grabbed: boolean
-} | null = null
+/* ─── Drag state (zoom overlay) ─── */
+let dragState: { startX: number; startY: number; scrollLeft: number; scrollTop: number; startPanX: number; startPanY: number; grabbed: boolean } | null = null
 let lastDragTime = 0
 
-/* ───────── Touch state ───────── */
+/* ─── Touch state ─── */
 let touchStartX = 0
 let touchStartY = 0
 let touchStartTime = 0
@@ -157,19 +169,18 @@ let lastTapTime = 0
 let pinchStartDist = 0
 let pinchStartScale = 1
 
-/* ───────── Overlay touch state ───────── */
+/* ─── Overlay touch state ─── */
 let overlayTouchStartX = 0
 let overlayTouchStartY = 0
 let overlayPinchStartDist = 0
 let overlayPinchStartScale = 1
 let overlayTouchMoved = false
 
-/* ───────── Timer state ───────── */
+/* ─── Timer state ─── */
 let hideTimer: ReturnType<typeof setTimeout> | null = null
 let resizeRAF: number | null = null
 
 /* ───────── Computed ───────── */
-const p = computed(() => props.prefix || 'lb')
 const currentFile = computed<LightboxFile | null>(() => {
   if (props.currentIndex >= 0 && props.currentIndex < props.data.length) {
     return props.data[props.currentIndex]
@@ -186,11 +197,6 @@ const zoomPercent = computed(() => {
 })
 const isAdmin = computed(() => (window as any).CONFIG?.isAdmin === true)
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
-const panelWidth = computed(() => {
-  if (!props.tagPanel) return 0
-  const el = contentRef.value?.querySelector('.lightbox-panel')
-  return el ? (el as HTMLElement).offsetWidth || 300 : 300
-})
 const hasVideoExt = (path: string) => {
   const ext = (path || '').split('.').pop()?.toLowerCase() || ''
   return ['mp4', 'webm', 'mov', 'avi', 'mkv'].includes(ext)
@@ -198,23 +204,6 @@ const hasVideoExt = (path: string) => {
 const mediaUrl = computed(() => currentFile.value ? _mediaUrlFn(currentFile.value.path) : '')
 const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value.path) : false)
 const isMultiPage = computed(() => false)
-const isMangaFile = computed(() => {
-  const f = currentFile.value
-  return !!(f && (f as any)._pageUrls?.length > 0 && (f as any)._galleryType !== 'spread')
-})
-const isGalleryFile = computed(() => {
-  const f = currentFile.value
-  return !!(f && (f as any)._pageUrls?.length > 0 && (f as any)._galleryType === 'spread')
-})
-const viewerData = computed(() => {
-  const f = currentFile.value as any
-  return {
-    pageUrls: f?._pageUrls ?? [],
-    pageTypes: f?._pageTypes,
-    pagePosters: f?._pagePosters,
-    title: f?._galleryTitle,
-  }
-})
 const multiItems = computed<LightboxFile[]>(() => {
   if (!currentFile.value) return []
   if (!isMultiPage.value) return [currentFile.value]
@@ -223,17 +212,13 @@ const multiItems = computed<LightboxFile[]>(() => {
 })
 const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) : 'Media viewer')
 const isDesktop = computed(() => typeof window !== 'undefined' && window.innerWidth > 768)
-
 const toolbarZoomClass = computed(() => ({
   'lb-toolbar-hidden': toolbarHidden.value || !mediaLoaded.value,
   'lb-video-toolbar': isVideo.value,
   'lb-zoom-toolbar': isZoomed.value
 }))
-
-/* ───────── Slideshow computed ───────── */
 const _slideshowInterval = computed(() => props.slideshowInterval || 3000)
-
-/* ───────── Tag panel computed ───────── */
+const zoomActive = computed(() => isZoomed.value && (mode.value === 'manga' || mode.value === 'gallery'))
 const groupedTags = computed(() => {
   if (!currentFile.value) return { groups: [] as { cat: CatItem; tags: string[] }[], noCat: [] as string[] }
   const tags = parseTags(currentFile.value.tags || '')
@@ -254,18 +239,24 @@ const groupedTags = computed(() => {
   })
   return { groups, noCat }
 })
+const spreads = computed(() => {
+  const urls = pageUrls.value
+  if (!urls.length) return []
+  const result: Array<{ pages: Array<{ url: string; type?: string; poster?: string }> }> = []
+  for (let i = 0; i < urls.length; i += 2) {
+    const items: Array<{ url: string; type?: string; poster?: string }> = [{ url: urls[i], type: pageTypes.value?.[i], poster: pagePosters.value?.[i] }]
+    if (i + 1 < urls.length) {
+      items.push({ url: urls[i + 1], type: pageTypes.value?.[i + 1], poster: pagePosters.value?.[i + 1] })
+    }
+    result.push({ pages: items })
+  }
+  return result
+})
+const currentSpreadIndex = ref(0)
 
-/* ───────── ID helpers ───────── */
-function _id(name: string) {
-  return p.value + name.charAt(0).toUpperCase() + name.slice(1)
-}
+/* ───────── Helpers ───────── */
+function _id(name: string) { return p.value + name.charAt(0).toUpperCase() + name.slice(1) }
 
-/* ───────── onMangaZoom bridge ───────── */
-function onMangaZoom(pages: string[], curSpread: number, totalSpreads: number) {
-  if (props.onMangaZoom) props.onMangaZoom(pages, curSpread, totalSpreads)
-}
-
-/* ───────── Utility ───────── */
 function parseTags(str: string): string[] {
   if (!str || !str.trim()) return []
   return str.split(',').map(t => t.trim()).filter(Boolean)
@@ -280,33 +271,23 @@ function esc(str: string): string {
 /* ───────── Toolbar auto-hide ───────── */
 function resetHideTimer() {
   cancelHideTimer()
-  hideTimer = setTimeout(() => {
-    toolbarHidden.value = true
-  }, 2000)
+  hideTimer = setTimeout(() => { toolbarHidden.value = true }, 2000)
 }
-
 function cancelHideTimer() {
   if (hideTimer !== null) { clearTimeout(hideTimer); hideTimer = null }
 }
 
-/* ───────── Zoom methods ───────── */
+/* ───────── Zoom methods (overlay zoom for non-manga/gallery) ───────── */
 function resetZoom() {
   isZoomed.value = false
   overlayScale.value = 1
   dragState = null
-  if (mediaRef.value) {
-    mediaRef.value.style.alignItems = 'center'
-    mediaRef.value.style.justifyContent = 'center'
-    mediaRef.value.style.cursor = 'zoom-in'
-    mediaRef.value.style.overflow = ''
-  }
 }
 
 const overlayTransform = computed(() => {
   let tx = overlayX.value
   let ty = overlayY.value
   let sc = overlayScale.value
-
   if (flipActive.value && flipSourceRect.value && flipTargetRect.value) {
     const s = flipSourceRect.value
     const t = flipTargetRect.value
@@ -321,7 +302,6 @@ const overlayTransform = computed(() => {
     ty = (srcCY - dstCY) / scl
     sc = scl
   }
-
   return `translate(calc(-50% + ${tx}px), calc(-50% + ${ty}px)) scale(${sc})`
 })
 
@@ -330,7 +310,6 @@ function exitZoom() {
   overlayExiting.value = true
   flipActive.value = false
   flipNoTransition.value = false
-
   setTimeout(() => {
     overlayExiting.value = false
     isZoomed.value = false
@@ -341,52 +320,35 @@ function exitZoom() {
     overlayY.value = 0
     isDragging.value = false
     document.body.style.overflow = ''
-    // Animate toolbar back below content
-    nextTick(() => {
-      requestAnimationFrame(() => {
-        updateToolbarPos()
-      })
-    })
   }, 200)
 }
 
 function toggleZoom() {
   if (isVideo.value) return
-  if (isZoomed.value) {
-    exitZoom()
+  if (mode.value === 'manga' || mode.value === 'gallery') {
+    isZoomed.value = !isZoomed.value
     return
   }
-
-  // Capture source position from the thumbnail image
+  if (isZoomed.value) { exitZoom(); return }
   const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-  if (img) {
-    flipSourceRect.value = img.getBoundingClientRect()
-  } else {
-    flipSourceRect.value = null
-  }
-
+  if (img) flipSourceRect.value = img.getBoundingClientRect()
+  else flipSourceRect.value = null
   isZoomed.value = true
   overlayScale.value = 1
   overlayX.value = 0
   overlayY.value = 0
   document.body.style.overflow = 'hidden'
-  // Toolbar stays at bottom of media container during zoom
   toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
-
-  // After Vue renders the overlay, capture its position and start FLIP
   nextTick(() => {
     if (!flipSourceRect.value) return
     const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
     if (canvasEl) {
-      const tgt = canvasEl.getBoundingClientRect()
-      flipTargetRect.value = tgt
+      flipTargetRect.value = canvasEl.getBoundingClientRect()
       flipActive.value = true
       flipNoTransition.value = true
-
-      // Force layout, then remove no-transition and flip to animate to final position
       requestAnimationFrame(() => {
         flipNoTransition.value = false
-        void document.body.offsetHeight // force reflow
+        void document.body.offsetHeight
         flipActive.value = false
       })
     }
@@ -401,19 +363,14 @@ function zoomIn() {
     toggleZoom()
   }
 }
-
 function zoomOut() {
   if (isZoomed.value) {
     overlayScale.value = Math.max(0.3, overlayScale.value / 1.4)
     if (overlayScale.value <= 0.3) exitZoom()
   } else {
-    // Open zoom mode with photo scaled down (mirror of zoomIn)
     const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-    if (img) {
-      flipSourceRect.value = img.getBoundingClientRect()
-    } else {
-      flipSourceRect.value = null
-    }
+    if (img) flipSourceRect.value = img.getBoundingClientRect()
+    else flipSourceRect.value = null
     isZoomed.value = true
     overlayScale.value = 0.7
     overlayX.value = 0
@@ -436,18 +393,24 @@ function zoomOut() {
     })
   }
 }
-
+function resetZoomToOriginal() {
+  if (isZoomed.value) {
+    overlayScale.value = 1
+    overlayX.value = 0
+    overlayY.value = 0
+  } else {
+    const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
+    if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
+    nextTick(scheduleToolbarPos)
+  }
+}
 function triggerPulse() {
   pulseActive.value = true
   setTimeout(() => { pulseActive.value = false }, 250)
 }
 
 /* ───────── Sizing ───────── */
-function initSizeBox() {
-  // Container sizes naturally from content — no forced height override.
-  // sizeLb() sets explicit width/height after image loads.
-}
-
+function initSizeBox() {}
 function sizeLb(iw: number, ih: number) {
   if (!iw || !ih) return
   const maxH = window.innerHeight * 0.9
@@ -455,57 +418,102 @@ function sizeLb(iw: number, ih: number) {
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
-  // Don't upscale beyond natural image size — keeps small images from
-  // looking tiny inside an oversized container on high-res screens
   let photoH = Math.min(maxH, ih)
   let photoW = photoH * aspect
-  if (photoW > maxW) {
-    photoW = maxW
-    photoH = photoW / aspect
-  }
-  // Container: photo area gets +14% width padding, panel is additional
+  if (photoW > maxW) { photoW = maxW; photoH = photoW / aspect }
   let boxW = photoW * 1.28 + panelWidth.value
   let boxH = photoH
   if (!isDesktop.value && props.tagPanel) {
-    const panel = box.querySelector('.lightbox-panel') as HTMLElement | null
+    const panel = box.querySelector('.lb-metadata') as HTMLElement | null
     if (panel) boxH = photoH + panel.offsetHeight
   }
-  const oldW = box.offsetWidth, oldH = box.offsetHeight
+  const oldW = box.offsetWidth; const oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
-  if (!same) {
-    box.style.width = boxW + 'px'
-    box.style.height = boxH + 'px'
-  }
+  if (!same) { box.style.width = boxW + 'px'; box.style.height = boxH + 'px' }
   scheduleToolbarPos()
 }
-
 function resetSize() {
   const box = contentRef.value
-  if (box) {
-    box.style.width = ''
-    box.style.height = ''
-  }
+  if (box) { box.style.width = ''; box.style.height = '' }
 }
-
 function sizeAuto() {
   if (isZoomed.value) return
   const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
   if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
 }
+const panelWidth = computed(() => {
+  if (!props.tagPanel) return 0
+  const el = contentRef.value?.querySelector('.lb-metadata')
+  return el ? (el as HTMLElement).offsetWidth || 300 : 300
+})
+
+function onMediaLoad(e: Event) {
+  mediaLoaded.value = true
+  const img = e.target as HTMLImageElement
+  if (img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
+  navFading.value = false
+  applySlideIn()
+  nextTick(() => {
+    overlayRef.value?.classList.remove('initial-open')
+    requestAnimationFrame(() => {
+      updateToolbarPos()
+      toolbarHidden.value = false
+      resetHideTimer()
+    })
+  })
+}
+function applySlideIn() {
+  if (slideDirection.value === 0 || !mediaRef.value) return
+  const media = mediaRef.value
+  const fromX = slideDirection.value === 1 ? 30 : -30
+  slideDirection.value = 0
+  nextTick(() => {
+    media.style.transition = 'none'
+    media.style.opacity = '0'
+    media.style.transform = `translateX(${fromX}px)`
+    void media.offsetHeight
+    media.style.transition = ''
+    media.style.opacity = ''
+    media.style.transform = ''
+  })
+}
 
 /* ───────── Navigation ───────── */
-function cleanupVideoError() {
+function stopVideoPlayback() {
   const media = mediaRef.value
   if (!media) return
-  const errDiv = media.querySelector('div')
-  if (errDiv && errDiv.textContent?.includes('Failed to load video')) errDiv.remove()
+  const video = media.querySelector('video')
+  if (!video) return
+  try { video.pause() } catch { /* ignore */ }
+  video.removeAttribute('src')
+  video.load()
+}
+
+function navigatePrev() {
+  if (slideshowActive.value) scheduleSlideshowNext()
+  if (props.currentIndex > 0) {
+    stopVideoPlayback()
+    slideDirection.value = -1
+    navFading.value = true
+    const newIndex = props.currentIndex - 1
+    emit('update:currentIndex', newIndex)
+    if (props.onNavigate) props.onNavigate(-1, props.data[newIndex])
+  }
+}
+function navigateNext() {
+  if (slideshowActive.value) scheduleSlideshowNext()
+  if (props.currentIndex < props.data.length - 1) {
+    stopVideoPlayback()
+    slideDirection.value = 1
+    navFading.value = true
+    const newIndex = props.currentIndex + 1
+    emit('update:currentIndex', newIndex)
+    if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
+  }
 }
 
 /* ───────── Slideshow ───────── */
-function startSlideshow() {
-  slideshowActive.value = true
-  scheduleSlideshowNext()
-}
+function startSlideshow() { slideshowActive.value = true; scheduleSlideshowNext() }
 function stopSlideshow() {
   slideshowActive.value = false
   if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
@@ -522,91 +530,9 @@ function scheduleSlideshowNext() {
   }, _slideshowInterval.value)
 }
 
-function navigatePrev() {
-  if (slideshowActive.value) scheduleSlideshowNext()
-  if (props.currentIndex > 0) {
-    stopVideoPlayback()
-    slideDirection.value = -1
-    navFading.value = true
-    cleanupVideoError()
-    const newIndex = props.currentIndex - 1
-    emit('update:currentIndex', newIndex)
-    if (props.onNavigate) props.onNavigate(-1, props.data[newIndex])
-  }
-}
-
-function navigateNext() {
-  if (slideshowActive.value) scheduleSlideshowNext()
-  if (props.currentIndex < props.data.length - 1) {
-    stopVideoPlayback()
-    slideDirection.value = 1
-    navFading.value = true
-    cleanupVideoError()
-    const newIndex = props.currentIndex + 1
-    emit('update:currentIndex', newIndex)
-    if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
-  }
-}
-
-function applySlideIn() {
-  if (slideDirection.value === 0 || !mediaRef.value) return
-  const media = mediaRef.value
-  const fromX = slideDirection.value === 1 ? 30 : -30
-  slideDirection.value = 0
-  // FLIP: jump to slide-in start position without transition, then animate to final
-  nextTick(() => {
-    media.style.transition = 'none'
-    media.style.opacity = '0'
-    media.style.transform = `translateX(${fromX}px)`
-    void media.offsetHeight // force reflow
-    media.style.transition = ''
-    media.style.opacity = ''
-    media.style.transform = ''
-  })
-}
-
 /* ───────── Tag operations ───────── */
-function showAutocompleteDropdown(query: string) {
-  if (!props.tagPanel || !currentFile.value) return
-  if (!query) { showRelatedTags(); return }
-  const q = query.trim().toLowerCase()
-  const matches: { tag: string; color: string }[] = []
-  const allData = _getFilteredDataFn()
-  for (let i = 0; i < allData.length && matches.length < 20; i++) {
-    const tags = parseTags(allData[i].tags || '')
-    for (const t of tags) {
-      if (t.toLowerCase().includes(q) && !matches.find(m => m.tag === t)) {
-        const cat = _getTagCategoryNameFn(t)
-        matches.push({ tag: t, color: cat || '' })
-      }
-    }
-  }
-  matches.sort((a, b) => a.tag.localeCompare(b.tag))
-  autocompleteItems.value = matches.slice(0, 10)
-  showAutocomplete.value = autocompleteItems.value.length > 0
-}
-
-function showRelatedTags() {
-  if (!props.tagPanel || props.currentIndex < 0 || !currentFile.value) return
-  const fileTags = parseTags(currentFile.value.tags || '')
-  const allData = _getFilteredDataFn()
-  const tagCounts: Record<string, number> = {}
-  for (const item of allData) {
-    for (const t of parseTags(item.tags || '')) {
-      if (!fileTags.includes(t)) tagCounts[t] = (tagCounts[t] || 0) + 1
-    }
-  }
-  const sorted = Object.keys(tagCounts).sort((a, b) => tagCounts[b] - tagCounts[a]).slice(0, 10)
-  autocompleteItems.value = sorted.map(tag => ({ tag, color: _getTagCategoryNameFn(tag) || '' }))
-  showAutocomplete.value = autocompleteItems.value.length > 0
-}
-
-function addTag(tagStr?: string) {
-  if (!props.tagPanel || !currentFile.value) return
-  const tag = (tagStr || tagInputValue.value).trim()
-  if (!tag) return
-  tagInputValue.value = ''
-  showAutocomplete.value = false
+function addTag(tag: string) {
+  if (!currentFile.value) return
   const file = currentFile.value
   const currentTags = parseTags(file.tags || '')
   if (currentTags.includes(tag)) return
@@ -621,82 +547,22 @@ function addTag(tagStr?: string) {
     }).catch((e: unknown) => { console.error('Failed to save tag:', e) })
   }
 }
-
-function onTagInputFocus() {
-  if (!tagInputValue.value) showRelatedTags()
-}
-
-function addTagFromInput() {
-  tagInputValue.value = tagInputValue.value.trim()
-  addTag()
-}
-
-function toggleDeleteMode() {
-  deleteMode.value = !deleteMode.value
-  if (!deleteMode.value) deleteSelected.value = []
-}
-
-function toggleTagDeletion(tag: string) {
-  const idx = deleteSelected.value.indexOf(tag)
-  if (idx !== -1) deleteSelected.value.splice(idx, 1)
-  else deleteSelected.value.push(tag)
-}
-
-function deleteSelectedTags() {
-  if (!deleteSelected.value.length || !currentFile.value) return
+function removeTag(tag: string) {
+  if (!currentFile.value) return
   const file = currentFile.value
-  const newTags = parseTags(file.tags || '').filter(t => !deleteSelected.value.includes(t))
+  const newTags = parseTags(file.tags || '').filter(t => t !== tag)
   const joined = newTags.join(',')
   if (props.onSaveTags) {
     props.onSaveTags(file.path, joined).then(data => {
       if (data && data.ok !== false) {
         file.tags = joined
-        deleteMode.value = false
-        deleteSelected.value = []
         if (props.galleryRefreshFn) props.galleryRefreshFn(file.path, joined)
       }
-    }).catch((e: unknown) => { console.error('Failed to delete tags:', e) })
-  }
-}
-
-function onTagChipClick(tag: string) {
-  props.onTagClick?.(tag)
-  if (deleteMode.value && isAdmin.value && !props.readonly) {
-    toggleTagDeletion(tag)
-  } else if (props.onSearchByTag) {
-    if (props.gallerySetSearchFn) props.gallerySetSearchFn(tag)
-    if (props.galleryApplyFilterFn) props.galleryApplyFilterFn()
-    doClose()
-  }
-}
-
-function onAutocompleteSelect(tag: string) {
-  tagInputValue.value = tag
-  addTag(tag)
-}
-
-function resetZoomToOriginal() {
-  if (isZoomed.value) {
-    overlayScale.value = 1
-    overlayX.value = 0
-    overlayY.value = 0
-  } else {
-    const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
-    if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
-    nextTick(scheduleToolbarPos)
+    }).catch((e: unknown) => { console.error('Failed to delete tag:', e) })
   }
 }
 
 /* ───────── Video controls ───────── */
-function onVideoTimeUpdate(e: Event) {
-  const v = e.target as HTMLVideoElement
-  videoCurrentTime.value = v.currentTime
-  videoDuration.value = v.duration || 0
-}
-
-function onVideoPlay() { videoPlaying.value = true }
-function onVideoPause() { videoPlaying.value = false }
-
 function toggleVideoPlay() {
   const media = mediaRef.value
   if (!media) return
@@ -704,31 +570,23 @@ function toggleVideoPlay() {
   if (!v) return
   if (v.paused) v.play().catch(() => {}); else v.pause()
 }
-
 function toggleVideoFullscreen() {
   const video = videoElement.value
   if (!video) return
-  if (document.fullscreenElement) {
-    document.exitFullscreen()
-  } else {
-    video.requestFullscreen()
-  }
+  if (document.fullscreenElement) document.exitFullscreen()
+  else video.requestFullscreen()
 }
-
-function seekVideo(e: Event) {
+function seekVideo(value: number) {
   const video = videoElement.value
-  if (video) video.currentTime = parseFloat((e.target as HTMLInputElement).value)
+  if (video) video.currentTime = value
 }
-
-function setVideoVolume(e: Event) {
-  const val = parseFloat((e.target as HTMLInputElement).value)
-  videoVolume.value = val
+function setVideoVolume(value: number) {
+  videoVolume.value = value
   const media = mediaRef.value
   if (!media) return
   const v = media.querySelector('video') as HTMLVideoElement | null
-  if (v) v.volume = val
+  if (v) v.volume = value
 }
-
 function formatTime(s: number): string {
   if (!s || !isFinite(s)) return '0:00'
   const m = Math.floor(s / 60)
@@ -736,19 +594,69 @@ function formatTime(s: number): string {
   return `${m}:${sec.toString().padStart(2, '0')}`
 }
 
-function openSource() {
-  if (!currentFile.value) return
+/* ───────── Download / Open source ───────── */
+function handleDownload(file: LightboxFile) {
+  if (props.onDownload) props.onDownload(file)
+}
+function handleToolbarDownload(file: Record<string, unknown>) {
+  return handleDownload(file as LightboxFile)
+}
+function openSource(file?: LightboxFile): string | null {
+  const f = file || currentFile.value
+  if (!f) return null
   if (props.onOpenSource) {
-    const url = props.onOpenSource(currentFile.value)
-    if (url) window.open(url, '_blank')
-  } else if (props.tagPanel && currentFile.value.path) {
+    const url = props.onOpenSource(f)
+    if (url) { window.open(url, '_blank'); return url }
+    return null
+  }
+  if (props.tagPanel && f.path) {
     const paths = _getVisualOrderFn()
     const orderParam = paths.length > 1 ? '&order=' + encodeURIComponent(paths.join('|')).slice(0, 8000) : ''
-    window.open('/mediavault/view?path=' + encodeURIComponent(currentFile.value.path) + orderParam, '_blank')
+    const url = '/mediavault/view?path=' + encodeURIComponent(f.path) + orderParam
+    window.open(url, '_blank')
+    return url
   }
+  return null
 }
 
-/* ───────── Image preloading ───────── */
+/* ───────── onImgLoad bridge for zoom overlay images ───────── */
+function onImgLoad(i: number, e: Event) {
+  const img = e.target as HTMLImageElement
+  if (!img || !img.isConnected) {
+    nextTick(() => {
+      const retry = e.target as HTMLImageElement
+      if (retry?.isConnected) onMediaLoad(e)
+    })
+    return
+  }
+  onMediaLoad(e)
+}
+
+/* ───────── Open / Close ───────── */
+function doOpen(_index: number) {
+  resetZoom()
+  toolbarHidden.value = true
+  if (!isOpenReady.value) { isOpenReady.value = false; nextTick(() => { isOpenReady.value = true }) }
+  cancelHideTimer()
+  try { history.pushState({ lightbox: true }, '') } catch { /* noop */ }
+  const overlay = overlayRef.value
+  if (overlay) {
+    overlay.classList.add('initial-open')
+    if (currentFile.value?.path) {
+      const thumbEl = document.querySelector(`.gallery-item[data-path="${currentFile.value.path}"]`)
+      if (thumbEl) overlay.classList.add('lb-zoom-from-thumb')
+      else overlay.classList.remove('lb-zoom-from-thumb')
+    }
+  }
+  nextTick(() => {
+    initSizeBox()
+    preloadImages()
+    if (contentRO && contentRef.value) {
+      contentRO.disconnect()
+      contentRO.observe(contentRef.value)
+    }
+  })
+}
 function preloadImages() {
   const data = props.data
   if (!data || !data.length) return
@@ -757,64 +665,6 @@ function preloadImages() {
   const next = data[props.currentIndex + 1]
   if (next?.path) { const img = new Image(); img.src = _mediaUrlFn(next.path) }
 }
-
-/* ───────── Overlay click ───────── */
-function onOverlayClick(e: MouseEvent) {
-  if (isZoomed.value) return
-  const target = e.target as HTMLElement
-  // Close when clicking dark background area (overlay-bg or overlay container itself)
-  if (target === overlayRef.value || target === e.currentTarget || target.closest('.sl-overlay-bg')) {
-    if (Date.now() - lastDragTime > 200) doClose()
-  }
-}
-
-/* ───────── Open / Close ───────── */
-function doOpen(index: number) {
-  if (isZoomed.value) exitZoom()
-  resetZoom()
-  deleteMode.value = false
-  deleteSelected.value = []
-  toolbarHidden.value = true
-  if (!isOpenReady.value) {
-    isOpenReady.value = false
-    nextTick(() => { isOpenReady.value = true })
-  }
-  cancelHideTimer()
-  try { history.pushState({ lightbox: true }, '') } catch (_e) { /* noop */ }
-  // Add initial-open class to suppress transition on first render
-  const overlay = overlayRef.value
-  if (overlay) overlay.classList.add('initial-open')
-  // Detect thumbnail for zoom-from-thumb animation
-  if (overlay && currentFile.value?.path) {
-    const thumbEl = document.querySelector(`.gallery-item[data-path="${currentFile.value.path}"]`)
-    if (thumbEl) {
-      overlay.classList.add('lb-zoom-from-thumb')
-    } else {
-      overlay.classList.remove('lb-zoom-from-thumb')
-    }
-  }
-  nextTick(() => {
-    initSizeBox()
-    preloadImages()
-    // Toolbar positioning deferred to onMediaLoad — prevents toolbar at page bottom before image loads
-    // Observe for future resizes (tag panel toggle, window resize)
-    if (contentRO && contentRef.value) {
-      contentRO.disconnect()
-      contentRO.observe(contentRef.value)
-    }
-  })
-}
-
-function stopVideoPlayback() {
-  const media = mediaRef.value
-  if (!media) return
-  const video = media.querySelector('video')
-  if (!video) return
-  try { video.pause() } catch { /* ignore */ }
-  video.removeAttribute('src')
-  video.load()
-}
-
 function doClose() {
   document.body.style.overflow = ''
   stopSlideshow()
@@ -822,16 +672,11 @@ function doClose() {
   stopVideoPlayback()
   cancelHideTimer()
   isOpenReady.value = false
-  deleteMode.value = false
-  deleteSelected.value = []
-  autocompleteItems.value = []
-  showAutocomplete.value = false
-
   const overlay = overlayRef.value
   if (overlay) {
     overlay.classList.add('closing')
     setTimeout(() => {
-      try { history.back() } catch { /* history API unavailable in some contexts */ }
+      try { history.back() } catch { /* noop */ }
       emit('update:isOpen', false)
       emit('close')
       if (props.onClose) props.onClose()
@@ -845,214 +690,16 @@ function doClose() {
 
 /* ───────── Toolbar position ───────── */
 function updateToolbarPos() {
-  /* Always center toolbar at bottom of viewport */
   toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
 }
-
 function scheduleToolbarPos() { updateToolbarPos() }
 
-/* ───────── Media rendering ───────── */
-function onMediaLoad(e: Event) {
-  mediaLoaded.value = true
-  const img = e.target as HTMLImageElement
-  if (img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
-  navFading.value = false
-  applySlideIn()
-  nextTick(() => {
-    overlayRef.value?.classList.remove('initial-open')
-    requestAnimationFrame(() => {
-      updateToolbarPos()
-      toolbarHidden.value = false
-      resetHideTimer()
-    })
-  })
-}
-function onImgLoad(i: number, e: Event) {
-  imgLoadedSet.add(i)
-  const img = e.target as HTMLImageElement
-  if (!img || !img.isConnected) {
-    // Cached image: load event fired before DOM connected. Retry after DOM update.
-    nextTick(() => {
-      const retry = e.target as HTMLImageElement
-      if (retry?.isConnected) onMediaLoad(e)
-    })
-    return
-  }
-  onMediaLoad(e)
-}
-function onImgError(i: number) {
-  imgLoadedSet.add(i)
-}
-
-function onVideoError() {
-  const media = mediaRef.value
-  if (!media) return
-  const video = media.querySelector('video')
-  if (video) {
-    // Show error state
-    video.pause()
-    video.removeAttribute('src')
-    video.load()
-    video.style.display = 'none'
-    const errDiv = document.createElement('div')
-    errDiv.style.cssText = 'display:flex;align-items:center;justify-content:center;color:#aaa;font-size:14px;padding:40px;gap:8px'
-    errDiv.innerHTML = '<span style="font-size:20px">\u26A0</span> Failed to load video'
-    media.appendChild(errDiv)
-    sizeLb(400, 200)
-    mediaLoaded.value = true
-    nextTick(() => {
-      requestAnimationFrame(() => {
-        updateToolbarPos()
-        toolbarHidden.value = false
-        resetHideTimer()
-      })
-    })
-  }
-}
-
-function onVideoLoaded(e: Event) {
-  const video = e.target as HTMLVideoElement
-  videoElement.value = video
-  navFading.value = false
-  applySlideIn()
-  // Catch autoplay AbortError (browser may block unmuted autoplay)
-  video.play().catch(() => {})
-  // Size lightbox to video dimensions
-  if (video.videoWidth && video.videoHeight) sizeLb(video.videoWidth, video.videoHeight)
-  mediaLoaded.value = true
-  nextTick(() => {
-    overlayRef.value?.classList.remove('initial-open')
-    requestAnimationFrame(() => {
-      updateToolbarPos()
-      toolbarHidden.value = false
-      resetHideTimer()
-    })
-  })
-}
-
-function onMediaClick(e: MouseEvent) {
-  const img = e.target as HTMLImageElement
-  if (img.tagName === 'IMG' && img.classList.contains('zoom-fit')) {
-    toggleZoom()
-  }
-}
-
-/* ───────── Drag-to-pan (simplified — overlay zoom only) ───────── */
-function onMediaMouseDown(_e: MouseEvent) {
-  /* drag-to-pan removed — overlay zoom handles interaction */
-}
-
-function onMediaMouseMove(_e: MouseEvent) {
-  /* drag-to-pan removed */
-}
-
-function onMediaMouseUp() {
-  dragState = null
-}
-
-function onMediaMouseLeave() {
-  dragState = null
-}
-
-/* ───────── Touch events ───────── */
-function onTouchStart(e: TouchEvent) {
-  resetHideTimer()
-  if (e.touches.length === 2) {
-    const dx = e.touches[0].screenX - e.touches[1].screenX
-    const dy = e.touches[0].screenY - e.touches[1].screenY
-    pinchStartDist = Math.sqrt(dx * dx + dy * dy)
-    pinchStartScale = isZoomed.value ? overlayScale.value : 1
-  } else if (e.touches.length === 1) {
-    const t = e.changedTouches[0]
-    touchStartX = t.screenX
-    touchStartY = t.screenY
-    touchStartTime = Date.now()
-  }
-}
-
-function onTouchMove(e: TouchEvent) {
-  if (e.touches.length === 2 && pinchStartDist > 0 && isZoomed.value) {
-    e.preventDefault()
-    const dx = e.touches[0].screenX - e.touches[1].screenX
-    const dy = e.touches[0].screenY - e.touches[1].screenY
-    const dist = Math.sqrt(dx * dx + dy * dy)
-    const ratio = dist / pinchStartDist
-    const newScale = Math.max(0.5, Math.min(5, pinchStartScale * ratio))
-    overlayScale.value = newScale
-  }
-}
-
-function onTouchEnd(e: TouchEvent) {
-  pinchStartDist = 0
-  const dt = Date.now() - touchStartTime
-  if (dt > 400) return
-  const t = e.changedTouches[0]
-  const dx = t.screenX - touchStartX
-  const dy = t.screenY - touchStartY
-  // Double-tap detection (tap = dt < 300 and movement < 10px)
-  const dist = Math.sqrt(dx * dx + dy * dy)
-  if (dt < 300 && dist < 10) {
-    if (Date.now() - lastTapTime < 300) {
-      e.preventDefault()
-      if (isZoomed.value) { exitZoom() } else { toggleZoom() }
-    }
-    lastTapTime = Date.now()
-    return
-  }
-  if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return
-  if (dx < 0) navigateNext(); else navigatePrev()
-}
-
-/* ───────── Keyboard ───────── */
-function onKeydown(e: KeyboardEvent) {
-  if (!props.isOpen) return
-  if (showShortcutsHelp.value) {
-    if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); showShortcutsHelp.value = false; return }
-    e.preventDefault(); return
-  }
-  if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'TEXTAREA') {
-    if (e.key === 'Enter' && (e.target as HTMLElement).id === _id('TagInput')) {
-      addTagFromInput()
-    }
-    return
-  }
-  if (e.key === 'Escape') {
-    if (isZoomed.value) { exitZoom(); return }
-    doClose(); return
-  }
-  // Zoom mode: WASD + arrows = pan, +/- zoom, 0 reset
-  if (isZoomed.value) {
-    const PAN = 120
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); overlayX.value += PAN / overlayScale.value }
-    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); overlayX.value -= PAN / overlayScale.value }
-    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); overlayY.value += PAN / overlayScale.value }
-    if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); overlayY.value -= PAN / overlayScale.value }
-    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
-    if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
-    if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
-    if (e.key === 'PageUp') { e.preventDefault(); navigatePrev() }
-    if (e.key === 'PageDown') { e.preventDefault(); navigateNext() }
-    return
-  }
-  // Normal mode: arrows navigate
-  if (e.key === '?') { e.preventDefault(); showShortcutsHelp.value = true; return }
-  if (e.key === 'ArrowLeft') { e.preventDefault(); navigatePrev() }
-  if (e.key === 'ArrowRight') { e.preventDefault(); navigateNext() }
-  if (e.key === 'PageUp') { e.preventDefault(); navigatePrev() }
-  if (e.key === 'PageDown') { e.preventDefault(); navigateNext() }
-  if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomIn() }
-  if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut() }
-  if (e.key === '0') { e.preventDefault(); resetZoomToOriginal() }
-  if (e.key === 'Home') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', 0) } }
-  if (e.key === 'End') { e.preventDefault(); if (props.data.length > 0) { emit('update:currentIndex', props.data.length - 1) } }
-  if (e.key === 's' || e.key === 'S') { e.preventDefault(); toggleSlideshow() }
-}
-
-/* ───────── Wheel zoom ───────── */
-function onWheel(e: WheelEvent) {
-  if (e.ctrlKey || e.metaKey) {
-    e.preventDefault()
-    if (e.deltaY < 0) zoomIn(); else zoomOut()
+/* ───────── Overlay click ───────── */
+function onOverlayClick(e: MouseEvent) {
+  if (isZoomed.value) return
+  const target = e.target as HTMLElement
+  if (target === overlayRef.value || target === e.currentTarget || target.closest('.sl-overlay-bg')) {
+    if (Date.now() - lastDragTime > 200) doClose()
   }
 }
 
@@ -1065,15 +712,12 @@ function onOverlayMouseDown(e: MouseEvent) {
   dragStartY = e.clientY
   e.preventDefault()
 }
-
 function onOverlayMouseMove(e: MouseEvent) {
   resetHideTimer()
   if (!isDragging.value) return
   const dx = e.clientX - dragStartX
   const dy = e.clientY - dragStartY
-  if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
-    dragStarted = true
-  }
+  if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) dragStarted = true
   if (dragStarted) {
     overlayX.value += dx / overlayScale.value
     overlayY.value += dy / overlayScale.value
@@ -1081,14 +725,10 @@ function onOverlayMouseMove(e: MouseEvent) {
     dragStartY = e.clientY
   }
 }
-
 function onOverlayMouseUp() {
   isDragging.value = false
-  if (!dragStarted) {
-    exitZoom()
-  }
+  if (!dragStarted) exitZoom()
 }
-
 function onOverlayWheel(e: WheelEvent) {
   e.preventDefault()
   const factor = e.deltaY > 0 ? 0.9 : 1.1
@@ -1122,7 +762,6 @@ function onOverlayTouchStart(e: TouchEvent) {
     dragStartY = e.touches[0].clientY
   }
 }
-
 function onOverlayTouchMove(e: TouchEvent) {
   if (e.touches.length === 2 && overlayPinchStartDist > 0) {
     e.preventDefault()
@@ -1139,10 +778,7 @@ function onOverlayTouchMove(e: TouchEvent) {
   } else if (e.touches.length === 1 && isDragging.value) {
     const dx = e.touches[0].clientX - dragStartX
     const dy = e.touches[0].clientY - dragStartY
-    if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
-      dragStarted = true
-      overlayTouchMoved = true
-    }
+    if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) { dragStarted = true; overlayTouchMoved = true }
     if (dragStarted) {
       overlayX.value += dx / overlayScale.value
       overlayY.value += dy / overlayScale.value
@@ -1151,13 +787,10 @@ function onOverlayTouchMove(e: TouchEvent) {
     }
   }
 }
-
-function onOverlayTouchEnd(e: TouchEvent) {
+function onOverlayTouchEnd(_e: TouchEvent) {
   isDragging.value = false
   overlayPinchStartDist = 0
-  if (!overlayTouchMoved && e.changedTouches.length === 1) {
-    exitZoom()
-  }
+  if (!overlayTouchMoved) exitZoom()
 }
 
 /* ───────── Window resize ───────── */
@@ -1171,51 +804,29 @@ function onResize() {
 
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
-  if (!open) {
-    stopVideoPlayback()
-    return
-  }
+  if (!open) { stopVideoPlayback(); return }
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
 })
-
 watch(() => props.currentIndex, () => {
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.isOpen) doOpen(props.currentIndex)
 })
-
-// Re-position toolbar when tag panel opens/closes (content height changes)
-watch(() => props.tagPanel, () => {
-  nextTick(scheduleToolbarPos)
-})
-
-// Auto-enter zoom mode when zoomMode prop is set
+watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
 watch(() => props.zoomMode, (val) => {
-  if (val && props.isOpen && !isZoomed.value) {
-    nextTick(() => toggleZoom())
-  }
+  if (val && props.isOpen && !isZoomed.value) { nextTick(() => toggleZoom()) }
 })
+watch(() => currentFile.value, () => { currentSpreadIndex.value = 0 })
 
 /* ───────── Lifecycle ───────── */
-function onFullscreenChange() {
-  isVideoFullscreen.value = !!document.fullscreenElement
-}
-
 onMounted(() => {
-  document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
-  document.addEventListener('fullscreenchange', onFullscreenChange)
-  contentRO = new ResizeObserver(() => {
-    if (!isZoomed.value) updateToolbarPos()
-  })
+  contentRO = new ResizeObserver(() => { if (!isZoomed.value) updateToolbarPos() })
 })
-
 onUnmounted(() => {
-  document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
-  document.removeEventListener('fullscreenchange', onFullscreenChange)
   cancelHideTimer()
   if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
@@ -1237,7 +848,6 @@ onUnmounted(() => {
       :aria-label="ariaLabel"
       @click="onOverlayClick"
       @mousemove="resetHideTimer"
-      @touchstart.passive="onTouchStart"
     >
       <div class="sl-overlay-bg"></div>
 
@@ -1254,33 +864,17 @@ onUnmounted(() => {
           :id="p + 'Media'"
           class="lightbox-media"
           :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1 }"
-          @wheel.passive="onWheel"
-          @mousedown="onMediaMouseDown"
-          @mousemove="onMediaMouseMove"
-          @mouseup="onMediaMouseUp"
-          @mouseleave="onMediaMouseLeave"
-          @touchmove.passive="onTouchMove"
-          @touchend.passive="onTouchEnd"
-          @click="onMediaClick"
-          @contextmenu.prevent="onMediaClick"
         >
-          <!-- Manga Viewer -->
-          <template v-if="isMangaFile && !isGalleryFile">
-            <MangaViewer v-bind="viewerData" @zoom="onMangaZoom" />
-          </template>
-          <!-- Gallery Viewer -->
-          <template v-else-if="isGalleryFile">
-            <GalleryViewer v-bind="viewerData" />
-          </template>
-          <!-- Default media content (non-manga files) -->
+          <LightboxManga v-if="mode === 'manga'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" />
+          <LightboxGallery v-else-if="mode === 'gallery'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" />
           <template v-else>
-            <!-- Left navigation -->
+            <!-- Navigation arrows/zones -->
             <template v-if="arrowNav">
               <button class="lb-arrow left" :id="p + 'ArrowLeft'" title="Previous" @click.stop="navigatePrev">
-                <PhCaretLeft :size="20" weight="bold" />
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg>
               </button>
               <button class="lb-arrow right" :id="p + 'ArrowRight'" title="Next" @click.stop="navigateNext">
-                <PhCaretRight :size="20" weight="bold" />
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg>
               </button>
             </template>
             <template v-else>
@@ -1288,22 +882,23 @@ onUnmounted(() => {
               <div class="lb-nav-zone right" :id="p + 'NavRight'" @click.stop="navigateNext"></div>
             </template>
 
-            <!-- Media content -->
+            <!-- Video -->
             <video
               :key="videoKey"
               v-if="isVideo && mediaUrl"
               :src="mediaUrl"
               autoplay
               style="max-width:100%;max-height:100%;display:block;object-fit:contain"
-              @error="onVideoError"
-              @loadeddata="onVideoLoaded"
-              @timeupdate="onVideoTimeUpdate"
-              @play="onVideoPlay"
-              @pause="onVideoPause"
+              @loadeddata="onMediaLoad"
+              @timeupdate="(e) => { const v = e.target as HTMLVideoElement; videoCurrentTime = v.currentTime; videoDuration = v.duration || 0 }"
+              @play="videoPlaying = true"
+              @pause="videoPlaying = false"
               @click="toggleVideoPlay"
               @dblclick="toggleVideoFullscreen"
               ref="videoElement"
             ></video>
+
+            <!-- Image -->
             <div v-if="!isVideo" class="zoom-canvas" :class="{ 'multi-page': isMultiPage && isDesktop }">
               <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
                 <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
@@ -1312,173 +907,75 @@ onUnmounted(() => {
                   class="zoom-fit"
                   :alt="esc(_nameFn(item))"
                   @load="onImgLoad(i, $event)"
-                  @error="onImgError(i)"
+                  @error="() => imgLoadedSet.add(i)"
                 />
               </div>
             </div>
           </template>
         </div>
 
-        <!-- Toolbar — stays inside .lightbox-content; uses position:fixed in zoom mode via CSS -->
-        <div
-          v-if="!isMangaFile"
-          ref="toolbarRef"
-          :id="p + 'Toolbar'"
-          class="lightbox-toolbar"
-          :class="toolbarZoomClass"
-          :style="{ top: toolbarPos.top, left: toolbarPos.left, bottom: toolbarPos.bottom, transform: toolbarPos.transform }"
-        >
-          <template v-if="!isVideo">
-            <button @click="toggleZoom" title="Zoom">
-              <PhMagnifyingGlassPlus :size="18" weight="bold" />
-            </button>
-            <button :id="p + 'ZoomOutBtn'" title="Zoom Out" @click="zoomOut">
-              <PhMinus :size="18" weight="bold" />
-            </button>
-            <span class="zoom-level" :id="p + 'ZoomLevel'">{{ zoomPercent }}</span>
-            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-            <button :id="p + 'ZoomInBtn'" title="Zoom In" @click="zoomIn">
-              <PhPlus :size="18" weight="bold" />
-            </button>
-            <button :id="p + 'ZoomResetBtn'" title="Reset Zoom" @click="resetZoomToOriginal">
-              <PhRectangle :size="18" weight="bold" />
-            </button>
-            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-              <PhArrowSquareOut :size="18" weight="bold" />
-            </button>
-            <button @click="toggleSlideshow" :title="slideshowActive ? 'Stop Slideshow' : 'Start Slideshow'">
-              <PhPause v-if="slideshowActive" :size="18" weight="bold" />
-              <PhPlay v-else :size="18" weight="bold" />
-            </button>
-          </template>
-          <template v-else>
-            <button class="lb-video-btn" @click="toggleVideoFullscreen" title="Fullscreen">
-              <PhCornersIn v-if="isVideoFullscreen" :size="18" weight="bold" />
-              <PhCornersOut v-else :size="18" weight="bold" />
-            </button>
-            <button class="lb-video-btn" @click="toggleVideoPlay" :title="videoPlaying ? 'Pause' : 'Play'">
-              <PhPause v-if="videoPlaying" :size="18" weight="bold" />
-              <PhPlay v-else :size="18" weight="bold" />
-            </button>
-            <span class="zoom-level">{{ formatTime(videoCurrentTime) }} / {{ formatTime(videoDuration) }}</span>
-            <input type="range" min="0" :max="videoDuration || 0" step="0.1"
-                   :value="videoCurrentTime" @input="seekVideo"
-                   class="lb-video-seek" />
-            <div class="lb-video-volume-wrap">
-              <PhSpeakerSimpleHigh :size="16" weight="bold" />
-              <input type="range" min="0" max="1" step="0.05" :value="videoVolume" @input="setVideoVolume" class="lb-volume-slider" />
-            </div>
-            <span class="lb-pos" :id="p + 'Position'">{{ positionText }}</span>
-            <button v-if="showOpenSource" :id="p + 'OpenSourceBtn'" title="Open source" @click="openSource">
-              <PhArrowSquareOut :size="18" weight="bold" />
-            </button>
-          </template>
-        </div>
-
-        </div>
-
-        <!-- Tag panel -->
-        <div v-if="tagPanel" :id="p + 'Panel'" class="lightbox-panel">
-          <div class="lb-header">
-            <h3>{{ esc(_nameFn(currentFile)) }}</h3>
-            <button
-              v-if="isAdmin && !readonly"
-              :class="['lb-del-btn', { active: deleteMode }]"
-              :title="deleteMode ? 'Exit delete mode' : 'Delete tags'"
-              @click="toggleDeleteMode"
-            >&#x2715;</button>
-          </div>
-
-          <!-- Download button -->
-          <div v-if="onDownload && currentFile.path" style="margin-bottom:4px">
-            <button :id="p + 'DownloadBtn'" class="lb-download-btn" title="Download" @click="onDownload(currentFile)">
-              <PhDownloadSimple :size="18" weight="bold" />
-              <span v-if="downloadLabelFn">{{ downloadLabelFn(currentFile) }}</span>
-            </button>
-          </div>
-
-          <div class="meta">{{ currentFile.width && currentFile.width > 0 ? currentFile.width + '\u00D7' + currentFile.height : '' }}</div>
-
-          <!-- Delete mode warning -->
-          <div v-if="deleteMode && isAdmin && !readonly" style="font-size:11px;color:#ff4444;margin-bottom:6px">Select tags to delete</div>
-
-          <!-- Delete bar -->
-          <div v-if="deleteMode && isAdmin && !readonly" class="lb-del-bar">
-            <span class="lb-del-count">{{ deleteSelected.length }} selected</span>
-            <button v-if="deleteSelected.length > 0" class="btn-sm lb-del-confirm" @click="deleteSelectedTags">Delete</button>
-            <button class="btn-sm lb-del-cancel" @click="deleteMode = false; deleteSelected = []">Done</button>
-          </div>
-
-          <!-- Tag chips -->
-          <template v-if="groupedTags.groups.length || groupedTags.noCat.length">
-            <div v-for="g in groupedTags.groups" :key="g.cat.name" class="lb-section-grp" style="margin-bottom:10px">
-              <div class="lb-section-header" :style="{ color: g.cat.color }">
-                <span class="lb-cat-dot" :style="{ background: g.cat.color }"></span>
-                {{ g.cat.name }}
-              </div>
-              <div class="lb-section-tags">
-                <span
-                  v-for="tag in g.tags"
-                  :key="tag"
-                  :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
-                  :style="{
-                    color: g.cat.color,
-                    background: _hexToRgba(g.cat.color, 0.08),
-                    WebkitTextStroke: '0.5px ' + g.cat.color,
-                    userSelect: deleteMode ? 'none' : 'auto',
-                  }"
-                  :data-tag="tag"
-                  @click="onTagChipClick(tag)"
-                >{{ (deleteMode ? (deleteSelected.includes(tag) ? '\u2713 ' : '\u25CB ') : '') + tag }}</span>
-        </div>
+        <!-- Toolbar -->
+        <LightboxToolbar
+          v-if="mode === 'default'"
+          :prefix="p"
+          :isVideo
+          :zoomPercent
+          :positionText
+          :slideshowActive
+          :toolbarPos
+          :toolbarHidden
+          :mediaLoaded
+          :isZoomed
+          :showOpenSource
+          :videoPlaying
+          :isVideoFullscreen
+          :videoCurrentTime
+          :videoDuration
+          :videoVolume
+          :currentFile
+          :downloadLabelFn="toolbarDownloadLabelFn"
+          @zoom-toggle="toggleZoom"
+          @zoom-in="zoomIn"
+          @zoom-out="zoomOut"
+          @zoom-reset="resetZoomToOriginal"
+          @slideshow-toggle="toggleSlideshow"
+          @download="handleToolbarDownload"
+          @open-source="openSource"
+          @video-toggle-play="toggleVideoPlay"
+          @video-toggle-fullscreen="toggleVideoFullscreen"
+          @video-seek="seekVideo"
+          @video-volume="setVideoVolume"
+        />
       </div>
-            <div v-if="groupedTags.noCat.length" class="lb-section-grp" style="margin-bottom:8px">
-              <span
-                v-for="tag in groupedTags.noCat"
-                :key="tag"
-                :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
-                :style="{ userSelect: deleteMode ? 'none' : 'auto' }"
-                :data-tag="tag"
-                @click="onTagChipClick(tag)"
-              >{{ (deleteMode ? (deleteSelected.includes(tag) ? '\u2713 ' : '\u25CB ') : '') + tag }}</span>
-            </div>
-          </template>
-          <div v-else class="lb-meta-text">No tags</div>
 
-          <!-- Tag input -->
-          <div v-if="!readonly && isAdmin" class="lb-input-row">
-            <input
-              ref="tagInputRef"
-              :id="p + 'TagInput'"
-              type="text"
-              placeholder="Add tag"
-              v-model="tagInputValue"
-              @input="showAutocompleteDropdown(tagInputValue)"
-              @focus="onTagInputFocus"
-              @keydown.enter="addTagFromInput"
-            />
-          </div>
+      <!-- Tag panel -->
+      <LightboxPanel
+        v-if="tagPanel && mode === 'default'"
+        :file="currentFile"
+        :readonly
+        :hexToRgba="_hexToRgba"
+        :getCatListFn="_getCatListFn"
+        :getTagCategoryNameFn="_getTagCategoryNameFn"
+        :getFilteredDataFn="_getFilteredDataFn"
+        :downloadLabelFn
+        :nameFn="_nameFn"
+        :onDownload="panelOnDownload"
+        :onOpenSource
+        :onTagClick
+        :onSearchByTag
+        :gallerySetSearchFn
+        :galleryApplyFilterFn
+        :prefix="p"
+        :isAdmin
+        @add-tag="addTag"
+        @remove-tag="removeTag"
+        @download="handleDownload"
+        @open-source="openSource"
+      />
 
-          <!-- Autocomplete -->
-          <div :id="p + 'Autocomplete'" class="lb-autocomplete-wrap">
-            <div v-if="showAutocomplete && autocompleteItems.length" class="lb-autocomplete-dropdown">
-              <div
-                v-for="item in autocompleteItems"
-                :key="item.tag"
-                class="ac-item"
-                :data-tag="item.tag"
-                :style="item.color ? { color: item.color, borderLeft: '3px solid ' + item.color, paddingLeft: '9px', background: _hexToRgba(item.color, 0.08) } : {}"
-                @mousedown.prevent="onAutocompleteSelect(item.tag)"
-              >{{ item.tag }}</div>
-            </div>
-          </div>
-
-        </div>
-
-
-      <!-- Zoom overlay -->
+      <!-- Zoom overlay (FLIP zoom for images) -->
       <div
-        v-if="isZoomed"
+        v-if="isZoomed && mode === 'default'"
         class="zoom-overlay"
         :class="{ grabbing: isDragging, exiting: overlayExiting }"
         @click.self="exitZoom"
@@ -1491,8 +988,12 @@ onUnmounted(() => {
         @touchmove="onOverlayTouchMove"
         @touchend="onOverlayTouchEnd"
       >
-        <div v-if="!isVideo" class="zoom-overlay-canvas" :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
-          :style="{ transform: overlayTransform }">
+        <div
+          v-if="!isVideo"
+          class="zoom-overlay-canvas"
+          :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
+          :style="{ transform: overlayTransform }"
+        >
           <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
             <div :class="['lb-loading-bar', { loaded: imgLoadedSet.has(i) }]"></div>
             <img
@@ -1500,23 +1001,32 @@ onUnmounted(() => {
               class="zoom-overlay-img"
               :alt="esc(_nameFn(item))"
               @load="onImgLoad(i, $event)"
-              @error="onImgError(i)"
+              @error="() => imgLoadedSet.add(i)"
               @mousedown="onOverlayMouseDown"
             />
           </div>
         </div>
-
       </div>
+
+      <!-- LightboxZoom (fullscreen spread zoom for manga/gallery) -->
+      <LightboxZoom
+        v-if="zoomActive"
+        :spreads
+        :currentSpread="currentSpreadIndex"
+        :onNavigate="(dir: number) => { currentSpreadIndex = Math.max(0, Math.min(spreads.length - 1, currentSpreadIndex + dir)) }"
+      />
 
       <!-- Keyboard shortcuts help -->
       <div v-if="showShortcutsHelp" class="lb-shortcuts-overlay" @click.self="showShortcutsHelp = false">
         <div class="lb-shortcuts-panel">
           <div class="lb-shortcuts-header">
             <h3>Keyboard Shortcuts</h3>
-            <button @click="showShortcutsHelp = false"><PhX :size="18" weight="bold" /></button>
+            <button @click="showShortcutsHelp = false">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
           </div>
           <div class="lb-shortcuts-grid">
-            <div class="lb-shortcut"><kbd>←</kbd><kbd>→</kbd><span>Navigate prev/next</span></div>
+            <div class="lb-shortcut"><kbd>&larr;</kbd><kbd>&rarr;</kbd><span>Navigate prev/next</span></div>
             <div class="lb-shortcut"><kbd>PgDn</kbd><span>Next manga gallery</span></div>
             <div class="lb-shortcut"><kbd>PgUp</kbd><span>Prev manga gallery</span></div>
             <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>
@@ -1567,44 +1077,15 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-toolbar button:hover{background:rgba(255,255,255,.12);color:#fff}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:rgba(255,255,255,.5);font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
 .shared-lightbox .lightbox-toolbar .lb-pos{color:rgba(255,255,255,.5);font-size:11px;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
-.lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s;font-size:13px}
-.lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
-.lb-video-seek{flex:1;min-width:60px;max-width:200px;accent-color:#4a9eff}
-.lb-video-volume-wrap{display:flex;align-items:center;gap:4px}
-.shared-lightbox .lightbox-panel{width:300px;flex:0 0 300px;min-width:300px;background:rgba(32,32,32,0.85);padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;color:#e0e0e0}
-.shared-lightbox .lightbox-panel h3{font-size:14px;font-weight:600;word-break:break-all;flex:1;margin:0}
-.shared-lightbox .lightbox-panel .meta{font-size:12px;color:var(--text2,#888)}
-.shared-lightbox .lightbox-panel .tag-chip{display:inline-block;padding:4px 10px;border-radius:6px;font-size:13px;line-height:1.6;cursor:pointer;transition:opacity .15s}
-.shared-lightbox .lightbox-panel .tag-chip:hover{opacity:.85}
-.shared-lightbox .lightbox-panel .tag-chip.sel{outline:2px solid #ff4444;outline-offset:1px;background:rgba(255,68,68,0.15)}
-.shared-lightbox .lightbox-panel input[type="text"]{flex:1;width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--text);font-size:13px}
-.shared-lightbox .lightbox-panel .lb-section-header{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;display:flex;align-items:center;gap:4px}
-.shared-lightbox .lightbox-panel .lb-section-tags{display:flex;flex-wrap:wrap;gap:4px}
-.shared-lightbox .lightbox-panel .lb-section-grp{display:flex;flex-wrap:wrap;gap:4px}
-.shared-lightbox .lightbox-panel .lb-meta-text{margin-bottom:10px;font-size:13px;color:var(--text2)}
-.shared-lightbox .lightbox-panel .ac-item{padding:6px 10px;font-size:13px;cursor:pointer;transition:background .1s}
-.shared-lightbox .lightbox-panel .ac-item:hover{background:rgba(255,255,255,.08)}
-.shared-lightbox .lightbox-panel .lb-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}
-.shared-lightbox .lightbox-panel .lb-input-row{display:flex;gap:6px}
-.shared-lightbox .lightbox-panel .lb-autocomplete-wrap{position:relative}
-.shared-lightbox .lightbox-panel .lb-autocomplete-dropdown{position:absolute;bottom:100%;left:0;right:0;margin-bottom:4px;background:var(--surface,#222);border:1px solid var(--border,#444);border-radius:4px;z-index:10;max-height:200px;overflow-y:auto}
-.shared-lightbox .lightbox-panel .lb-del-bar{display:flex;align-items:center;gap:6px;margin-bottom:8px;padding:6px 0;border-top:1px solid var(--border,#444)}
-.shared-lightbox .lightbox-panel .lb-del-count{font-size:12px;color:var(--text2,#888);flex:1}
-.shared-lightbox .lightbox-panel .lb-del-confirm{background:#ff4444;color:#fff;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px}
-.shared-lightbox .lightbox-panel .lb-del-cancel{background:var(--surface2,#333);color:var(--text,#eee);border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px}
-.shared-lightbox .lightbox-panel .lb-cat-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
 .shared-lightbox .lb-download-btn{background:var(--surface2,#333);border:1px solid var(--border,#444);border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--text,#eee);font-size:16px;line-height:1;transition:all .15s}
 .shared-lightbox .lb-download-btn:hover{background:var(--accent,#4a9eff);color:#fff;border-color:var(--accent,#4a9eff)}
 .shared-lightbox .lightbox-content.lb-pulse{animation:lbPulse .25s ease}
 
 .shared-lightbox.lb-zoom-from-thumb .lightbox-content{animation:lbZoomFromThumb .25s cubic-bezier(0.22,1,0.36,1) forwards}
 .shared-lightbox:not(.lb-zoom-from-thumb).open .lightbox-content{animation:lbPopIn .18s ease-out forwards}
-@keyframes lbZoomFromThumb{from{transform:scale(0.25);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes lbZoomFromThumb{from{transform:scale(0.25);opacity:1}to{transform:scale(1);opacity:1}}
 @keyframes lbPopIn{from{transform:scale(0.88);opacity:0.4}to{transform:scale(1);opacity:1}}
 @keyframes lbPulse{0%{transform:scale(1)}50%{transform:scale(1.005)}100%{transform:scale(1)}}
-.lb-del-btn{background:none;border:none;color:var(--text2,#888);cursor:pointer;font-size:14px;padding:4px;border-radius:4px;display:flex;opacity:.4;transition:opacity .15s}
-.lb-del-btn.active{opacity:1;color:#ff4444}
-.lb-del-btn:hover{opacity:1}
 
 /* Zoom overlay */
 .zoom-overlay{position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;animation:fadeIn .3s ease;cursor:grab}
@@ -1617,7 +1098,6 @@ onUnmounted(() => {
 @media(max-width:768px){
 .shared-lightbox{align-items:flex-start;overflow-y:auto}
 .shared-lightbox .lightbox-content{max-width:100vw;border-radius:0;border:none;flex-direction:column}
-.shared-lightbox .lightbox-panel{width:100%;max-height:35vh;padding:12px;border-top:1px solid var(--border,#444)}
 .shared-lightbox .lightbox-toolbar{font-size:12px;padding:4px 8px}
 .shared-lightbox .lightbox-toolbar button{font-size:13px;padding:4px 8px}
 .shared-lightbox .lightbox-close{top:8px;right:8px;width:36px;height:36px}
@@ -1637,28 +1117,6 @@ onUnmounted(() => {
 .zoom-overlay-canvas.multi-page{flex-direction:row}
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}
 .zoom-overlay-canvas .zoom-overlay-img{max-width:50vw;max-height:90vh;object-fit:contain;cursor:grab;user-select:none;-webkit-user-drag:none}
-
-/* Volume slider */
-.lb-volume-slider{-webkit-appearance:none;appearance:none;height:3px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle;transition:background .15s;min-width:0;max-width:80px}
-.lb-volume-slider:hover{background:rgba(255,255,255,.3)}
-.lb-volume-slider:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7);border-radius:3px}
-.lb-volume-slider::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;transition:transform .1s}
-.lb-volume-slider::-webkit-slider-thumb:hover{transform:scale(1.2)}
-.lb-volume-slider::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;border:none;transition:transform .1s}
-.lb-volume-slider::-moz-range-thumb:hover{transform:scale(1.2)}
-.lb-volume-slider::-moz-range-track{background:rgba(255,255,255,.2);height:3px;border-radius:2px}
-.lb-volume-slider::-moz-range-progress{background:rgba(255,255,255,.4);height:3px;border-radius:2px}
-.shared-lightbox .lightbox-toolbar .lb-video-seek{flex:1;min-width:60px;max-width:200px}
-.shared-lightbox .lightbox-toolbar .lb-video-volume-wrap{display:flex;align-items:center;gap:4px}
-.shared-lightbox .lightbox-toolbar .lb-video-btn{background:transparent;border:1px solid rgba(255,255,255,.2);color:#fff;width:28px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .15s}
-.shared-lightbox .lightbox-toolbar .lb-video-btn:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.3)}
-.lb-video-seek{-webkit-appearance:none;appearance:none;flex:1;height:3px;min-width:0;max-width:200px;border-radius:2px;background:rgba(255,255,255,.2);outline:none;cursor:pointer;vertical-align:middle;overflow:hidden}
-.lb-video-seek:hover{background:rgba(255,255,255,.3)}
-.lb-video-seek:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(74,158,255,.7);border-radius:3px}
-.lb-video-seek::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;border-radius:50%;background:#fff;cursor:pointer;transition:transform .1s}
-.lb-video-seek::-webkit-slider-thumb:hover{transform:scale(1.2)}
-.lb-video-seek::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:#fff;border:none;cursor:pointer;transition:transform .1s}
-.lb-video-seek::-moz-range-thumb:hover{transform:scale(1.2)}
 
 /* Loading progress bar */
 .lb-img-wrap{position:relative;display:inline-block}

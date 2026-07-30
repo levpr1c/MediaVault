@@ -10,6 +10,8 @@ export const MANGA_MODE_KEY: InjectionKey<Ref<boolean>> = Symbol('mangaMode')
 
 export const SET_CONTAINER_SIZE_KEY: InjectionKey<(w: number, h: number) => void> = Symbol('setContainerSize')
 
+export const IS_FULLSCREEN_KEY: InjectionKey<Ref<boolean>> = Symbol('isFullscreen')
+
 /* ── Default URL resolver ── */
 /* Reads (window as any).CONFIG?.cacheBuster on every call — do not capture in closure */
 
@@ -39,10 +41,12 @@ export function provideShellState(
   prefix: string,
   mangaModeRef: Ref<boolean>,
   setContainerSize: (w: number, h: number) => void,
+  isFullscreenRef?: Ref<boolean>,
 ): void {
   provide(PREFIX_KEY, prefix)
   provide(MANGA_MODE_KEY, mangaModeRef)
   provide(SET_CONTAINER_SIZE_KEY, setContainerSize)
+  if (isFullscreenRef) provide(IS_FULLSCREEN_KEY, isFullscreenRef)
 }
 
 /* ── ShellState return type ── */
@@ -51,6 +55,7 @@ export interface ShellState {
   prefix: string
   mangaMode: Ref<boolean>
   setContainerSize: (w: number, h: number) => void
+  isFullscreen: Ref<boolean>
 }
 
 /* ── useShellState ── */
@@ -59,10 +64,12 @@ export function useShellState(): ShellState {
   const prefix = inject(PREFIX_KEY, 'lb')
   const mangaMode = inject(MANGA_MODE_KEY, null)
   const setContainerSize = inject(SET_CONTAINER_SIZE_KEY, null)
+  const isFullscreen = inject(IS_FULLSCREEN_KEY, null)
 
   return {
     prefix,
     mangaMode: mangaMode ?? ref(false),
     setContainerSize: setContainerSize ?? (() => {}),
+    isFullscreen: isFullscreen ?? ref(false),
   }
 }

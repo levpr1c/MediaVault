@@ -8,10 +8,20 @@
  * checks document.fullscreenElement and guards against double-close.
  */
 
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, type ComputedRef } from 'vue'
+
+export interface SpreadPage {
+  url: string
+  type?: string
+  poster?: string
+}
+
+export interface Spread {
+  pages: SpreadPage[]
+}
 
 const props = defineProps<{
-  spreads: any[]
+  spreads: Spread[]
   currentSpread: number
   onNavigate: (dir: number) => void
 }>()

@@ -518,6 +518,16 @@ function fetchPluginGallery(file: CsLightboxItem): void {
 
 // ── JoyReactor Gallery Fetch ────────────────────────────────────
 
+interface JoyreactorPage {
+  image_url: string
+  type: string
+  preview_url: string
+}
+
+interface JoyreactorTag {
+  name: string
+}
+
 function fetchJoyreactorGallery(file: CsLightboxItem): void {
   fetch('/api/content-mgmt/search/joyreactor-gallery?id=' + file._gid)
     .then(r => r.json())
@@ -526,12 +536,14 @@ function fetchJoyreactorGallery(file: CsLightboxItem): void {
       file._galleryTitle = meta.title || file._galleryTitle
       file._displayName = meta.title || file._displayName
       if (meta.pages && meta.pages.length) {
-        file._pageUrls = meta.pages.map((p: any) => p.image_url)
-        file._pageTypes = meta.pages.map((p: any) => p.type)
-        file._pagePosters = meta.pages.map((p: any) => p.preview_url)
+        const pages = meta.pages as JoyreactorPage[]
+        file._pageUrls = pages.map(p => p.image_url)
+        file._pageTypes = pages.map(p => p.type)
+        file._pagePosters = pages.map(p => p.preview_url)
         file._numPages = meta.total_pages || meta.pages.length
         if (meta.tags && meta.tags.length) {
-          file.tags = meta.tags.map((t: any) => typeof t === 'string' ? t : t.name).join(', ')
+          const tagItems = meta.tags as Array<string | JoyreactorTag>
+          file.tags = tagItems.map(t => typeof t === 'string' ? t : t.name).join(', ')
         }
       }
     })
@@ -546,34 +558,37 @@ const lbCurrentFile = computed(() => {
   return st.data?.[st.currentIndex] ?? null
 })
 
-watch(lbCurrentFile, (file: any) => {
+watch(lbCurrentFile, (file: LightboxFile | null) => {
   if (!file) return
 
   // Render metadata panel for every file change
-  renderMetadata({ _el: (s: string) => document.getElementById('cs' + s) } as any, file as any)
+  const lbInstance: LbInstance = { _el: (s: string) => document.getElementById('cs' + s) }
+  renderMetadata(lbInstance, file as unknown as CsLightboxItem)
+
+  const csFile = file as unknown as CsLightboxItem
 
   // NHentai — async fetch pages if not yet loaded
-  if (file._gid && file._mid && (!file._pageUrls || file._pageUrls.length === 0)) {
-    if (file._galleryFetched) return
-    file._galleryFetched = true
-    fetchNhentaiGallery(file as any)
+  if (csFile._gid && csFile._mid && (!csFile._pageUrls || csFile._pageUrls.length === 0)) {
+    if (csFile._galleryFetched) return
+    csFile._galleryFetched = true
+    fetchNhentaiGallery(csFile)
     return
   }
   // Plugin gallery — async fetch pages
-  if (pluginSourceTypes.value[file._source] === 'gallery' && file._gid && file._galleryUrl) {
-    if (!file._pageUrls || file._pageUrls.length === 0) {
-      if (file._galleryFetched) return
-      file._galleryFetched = true
-      fetchPluginGallery(file as any)
+  if (pluginSourceTypes.value[csFile._source] === 'gallery' && csFile._gid && csFile._galleryUrl) {
+    if (!csFile._pageUrls || csFile._pageUrls.length === 0) {
+      if (csFile._galleryFetched) return
+      csFile._galleryFetched = true
+      fetchPluginGallery(csFile)
       return
     }
   }
   // JoyReactor — async fetch pages
-  if (file._source === 'jr' && file._gid) {
-    if (!file._pageUrls || file._pageUrls.length === 0) {
-      if (file._galleryFetched) return
-      file._galleryFetched = true
-      fetchJoyreactorGallery(file as any)
+  if (csFile._source === 'jr' && csFile._gid) {
+    if (!csFile._pageUrls || csFile._pageUrls.length === 0) {
+      if (csFile._galleryFetched) return
+      csFile._galleryFetched = true
+      fetchJoyreactorGallery(csFile)
       return
     }
   }
@@ -665,7 +680,7 @@ function updateNhCategories(lb: LbInstance, tbc: Record<string, string[]>): void
 
 // ── Render Metadata ─────────────────────────────────────────────
 
-function renderMetadata(lb: any, file: CsLightboxItem): void {
+function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
   setTimeout(() => {
     const panel = lb._el('Panel')
     const header = panel && panel.querySelector('.lb-header')

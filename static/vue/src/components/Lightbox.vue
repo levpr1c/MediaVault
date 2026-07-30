@@ -86,7 +86,8 @@ const _getTagCategoryNameFn = props.getTagCategoryNameFn || (() => '')
 
 /* ─── Type-cast wrappers for sub-components ─── */
 const toolbarDownloadLabelFn = props.downloadLabelFn as ((file: Record<string, unknown>) => string) | null
-const panelOnDownload = props.onDownload as any
+/** Wrapper to satisfy LightboxPanel's expected onDownload prop type */
+const panelOnDownload = props.onDownload ?? undefined
 
 /* ───────── Provide (root-level) ───────── */
 provideMediaUrl(_mediaUrlFn)
@@ -116,13 +117,14 @@ const pageTypes = computed(() => (currentFile.value as any)?._pageTypes)
 const pagePosters = computed(() => (currentFile.value as any)?._pagePosters)
 const galleryTitle = computed(() => (currentFile.value as any)?._galleryTitle)
 
+const isFullscreen = ref(false)
 const mangaModeRef = ref(mode.value !== 'default')
 
 function setContainerSize(w: number, h: number): void {
   sizeLb(w, h)
 }
 
-provideShellState(p.value, mangaModeRef, setContainerSize)
+provideShellState(p.value, mangaModeRef, setContainerSize, isFullscreen)
 watch(mode, (m) => { mangaModeRef.value = m !== 'default' })
 
 /* ───────── Internal state ───────── */
@@ -823,12 +825,18 @@ watch(() => props.zoomMode, (val) => {
 watch(() => currentFile.value, () => { currentSpreadIndex.value = 0 })
 
 /* ───────── Lifecycle ───────── */
+function onDocumentFullscreenChange(): void {
+  isFullscreen.value = !!document.fullscreenElement
+}
+
 onMounted(() => {
   window.addEventListener('resize', onResize)
+  document.addEventListener('fullscreenchange', onDocumentFullscreenChange)
   contentRO = new ResizeObserver(() => { if (!isZoomed.value) updateToolbarPos() })
 })
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('fullscreenchange', onDocumentFullscreenChange)
   cancelHideTimer()
   if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)

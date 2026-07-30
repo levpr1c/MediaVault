@@ -6,7 +6,7 @@
  * (no DOM traversal hack) and emit-based navigation (no keydown listener).
  */
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
-import { MEDIA_URL_FN_KEY, SET_CONTAINER_SIZE_KEY } from '../composables/useMediaUrl'
+import { MEDIA_URL_FN_KEY, SET_CONTAINER_SIZE_KEY, useShellState } from '../composables/useMediaUrl'
 
 /* ───────── Emits ─────────
  * page-up / page-down are emitted at navigation boundaries so the
@@ -27,6 +27,7 @@ const props = defineProps<{
 /* ───────── Inject ───────── */
 const mediaUrlFn = inject(MEDIA_URL_FN_KEY, (path: string): string => path)
 const setContainerSize = inject(SET_CONTAINER_SIZE_KEY, (_w: number, _h: number): void => {})
+const { isFullscreen } = useShellState()
 
 /* ───────── Types ───────── */
 interface SpreadItem {
@@ -69,7 +70,6 @@ const totalSpreads = computed(() => spreads.value.length)
 const curSpread = ref(0)
 const spreadRefs: Record<number, HTMLElement> = {}
 const spreadOpacity = reactive<Record<number, number>>({})
-const isFs = ref(false)
 
 function setSpreadRef(sIdx: number, el: unknown): void {
   if (el instanceof HTMLElement) {
@@ -225,10 +225,6 @@ function toggleFullscreen(): void {
   }
 }
 
-function onFsChange(): void {
-  isFs.value = !!document.fullscreenElement
-}
-
 /* ───────── Single image load ───────── */
 function onSingleImgLoad(e: Event): void {
   const img = e.target as HTMLImageElement
@@ -260,13 +256,11 @@ watch(() => props.pageUrls, () => {
 /* ───────── Lifecycle ───────── */
 onMounted(() => {
   window.addEventListener('resize', onResize)
-  document.addEventListener('fullscreenchange', onFsChange)
   nextTick(() => showSpread(0))
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
-  document.removeEventListener('fullscreenchange', onFsChange)
   if (resizeRaf !== null) cancelAnimationFrame(resizeRaf)
 })
 </script>
@@ -304,12 +298,12 @@ onUnmounted(() => {
       <!-- Fullscreen toggle -->
       <button
         class="gal-fs-btn"
-        :title="isFs ? 'Exit fullscreen' : 'Fullscreen'"
+        :title="isFullscreen ? 'Exit fullscreen' : 'Fullscreen'"
         @click="toggleFullscreen"
       >
         <!-- CornersOut / CornersIn icon -->
         <svg
-          v-if="!isFs"
+          v-if="!isFullscreen"
           width="18" height="18" viewBox="0 0 24 24"
           fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round"

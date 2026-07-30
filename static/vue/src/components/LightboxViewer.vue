@@ -14,10 +14,18 @@ import { MEDIA_URL_FN_KEY, SET_CONTAINER_SIZE_KEY } from '../composables/useMedi
 
 defineOptions({ name: 'LightboxViewer' })
 
+/** Minimal file interface for the viewer */
+interface ViewerFile {
+  path?: string
+  name?: string
+  tags?: string
+  [key: string]: unknown
+}
+
 /* ───────── Props ───────── */
 
 const props = defineProps<{
-  file: any
+  file: ViewerFile
   isVideo: boolean
   onDownload: () => void
   onOpenSource: () => void

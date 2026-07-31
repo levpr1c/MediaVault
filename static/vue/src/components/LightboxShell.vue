@@ -58,7 +58,7 @@ function onKeydown(e: KeyboardEvent) {
     if (e.key === '+' || e.key === '=') { e.preventDefault(); emit('zoom-in'); return }
     if (e.key === '-' || e.key === '_') { e.preventDefault(); emit('zoom-out'); return }
     if (e.key === '0') { e.preventDefault(); emit('zoom-reset'); return }
-    if (e.key === ' ' && props.isVideo) { e.preventDefault(); emit('video-toggle-play'); return }
+    if (e.key === ' ') { e.preventDefault(); if (props.isVideo) emit('video-toggle-play'); return }
     if (e.key === 'Home') { e.preventDefault(); emit('go-first'); return }
     if (e.key === 'End') { e.preventDefault(); emit('go-last'); return }
     return

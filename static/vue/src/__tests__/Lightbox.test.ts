@@ -290,4 +290,53 @@ describe('Lightbox.vue', () => {
       wrapper.unmount()
     })
   })
+
+  /* ─── Manga PgUp/PgDn → FILE change (todo 7) ─── */
+  describe('manga pgup/pgdn file change', () => {
+    const mangaFiles = [
+      { id: 'm1', path: '/test/m1.png', name: 'm1.png', type: 'image', _pageUrls: ['/test/m1p1.png', '/test/m1p2.png'] },
+      { id: 'm2', path: '/test/m2.png', name: 'm2.png', type: 'image', _pageUrls: ['/test/m2p1.png', '/test/m2p2.png'] },
+    ]
+
+    it('manga, PgUp → currentIndex changes (FILE change, not spread)', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 1 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      await nextTick()
+      const emitted = wrapper.emitted('update:currentIndex')
+      expect(emitted).toBeTruthy()
+      expect(emitted![0][0]).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('manga, PgDn → currentIndex changes (FILE change, not spread)', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      await nextTick()
+      const emitted = wrapper.emitted('update:currentIndex')
+      expect(emitted).toBeTruthy()
+      expect(emitted![0][0]).toBe(1)
+      wrapper.unmount()
+    })
+
+    it('manga mounts with @page-up/@page-down wired (no mount errors)', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      await nextTick()
+      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('manga, PgUp at first file does not navigate below 0 (boundary safe)', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      await nextTick()
+      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
+      wrapper.unmount()
+    })
+  })
 })

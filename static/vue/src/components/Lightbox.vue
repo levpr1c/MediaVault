@@ -579,19 +579,13 @@ function onShellZoomOut() {
     zoomOut()
   }
 }
+// PgUp/PgDn change the FILE in every mode (spread flipping stays on ←/→,
+// which route through onShellNavigatePrev/Next → mangaRef.prevSpread/nextSpread)
 function onShellPageUp() {
-  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
-    mangaRef.value.prevSpread()
-  } else {
-    navigatePrev()
-  }
+  navigatePrev()
 }
 function onShellPageDown() {
-  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
-    mangaRef.value.nextSpread()
-  } else {
-    navigateNext()
-  }
+  navigateNext()
 }
 function goFirst() {
   emit('update:currentIndex', 0)
@@ -1214,9 +1208,9 @@ onUnmounted(() => {
             </button>
           </div>
           <div class="lb-shortcuts-grid">
-            <div class="lb-shortcut"><kbd>&larr;</kbd><kbd>&rarr;</kbd><span>Navigate prev/next</span></div>
-            <div class="lb-shortcut"><kbd>PgDn</kbd><span>Next manga gallery</span></div>
-            <div class="lb-shortcut"><kbd>PgUp</kbd><span>Prev manga gallery</span></div>
+            <div class="lb-shortcut"><kbd>PgUp</kbd><kbd>PgDn</kbd><span>Prev/Next file (all modes)</span></div>
+            <div class="lb-shortcut"><kbd>&larr;</kbd><kbd>&rarr;</kbd><span>Prev/Next spread (manga) / file (gallery/default)</span></div>
+            <div class="lb-shortcut"><kbd>Space</kbd><span>Pause video</span></div>
             <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>
             <div class="lb-shortcut"><kbd>0</kbd><span>Reset zoom</span></div>
             <div class="lb-shortcut"><kbd>S</kbd><span>Toggle slideshow</span></div>

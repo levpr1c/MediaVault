@@ -122,14 +122,16 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
     """
     log_debug_red('[JR Prefetch] starting prefetch for %d posts', len(post_ids))
     credentials = settings.get('credentials', {}).get('joyreactor', {})
+    username = credentials.get('username', '')
+    password = credentials.get('password', '')
 
-    from backends.joyreactor.client import GraphQLClient
-    client = GraphQLClient(
-        username=credentials.get('username', ''),
-        password=credentials.get('password', ''),
-    )
-    if credentials.get('username') and credentials.get('password'):
+    if username and password:
+        from backends.joyreactor.client import GraphQLClient
+        client = GraphQLClient(username=username, password=password)
         await client.login()
+    else:
+        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
+        client = JoyReactorGraphQLNoLogin()
 
     now = time.time()
     for post_id in post_ids:
@@ -195,16 +197,19 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
 async def search_joyreactor(query, page=1, settings=None):
     """Поиск через JoyReactor GraphQL API."""
     log_debug_red('[ContentSearch] search_joyreactor: query="%s" page=%d', query, page)
-    from backends.joyreactor.client import GraphQLClient
 
     credentials = (settings or {}).get('credentials', {}).get('joyreactor', {})
     username = credentials.get('username', '')
     password = credentials.get('password', '')
     log_debug_red('[ContentSearch] search_joyreactor: auth=%s', 'credentials' if username else 'anonymous')
 
-    client = GraphQLClient(username=username, password=password)
     if username and password:
+        from backends.joyreactor.client import GraphQLClient
+        client = GraphQLClient(username=username, password=password)
         await client.login()
+    else:
+        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
+        client = JoyReactorGraphQLNoLogin()
 
     result = await client.search(query=query, page=page)
 
@@ -524,13 +529,17 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
                 r['author'] = artists[0] if artists else ''
                 r.setdefault('created_at', '')
             elif site_key == 'rule34':
-                tags = r.get('tags', [])
-                author = ''
-                for tag in tags:
-                    if isinstance(tag, str) and tag.startswith('author:'):
-                        author = tag[len('author:'):].strip()
-                        break
-                r['author'] = author
+                owner = r.get('owner', '')
+                if owner:
+                    r['author'] = owner
+                else:
+                    tags = r.get('tags', [])
+                    author = ''
+                    for tag in tags:
+                        if isinstance(tag, str) and tag.startswith('author:'):
+                            author = tag[len('author:'):].strip()
+                            break
+                    r['author'] = author
                 r.setdefault('created_at', '')
             elif site_key == 'nhentai':
                 artist_tags = r.get('tag_artist') or []
@@ -667,13 +676,15 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
             log_debug_red('[ContentSearch] joyreactor_gallery: returning cached prefetch for post_id=%s', post_id)
             return cached
 
-    from backends.joyreactor.client import GraphQLClient
-    client = GraphQLClient(
-        username=credentials.get('username', ''),
-        password=credentials.get('password', ''),
-    )
-    if credentials.get('username') and credentials.get('password'):
+    username = credentials.get('username', '')
+    password = credentials.get('password', '')
+    if username and password:
+        from backends.joyreactor.client import GraphQLClient
+        client = GraphQLClient(username=username, password=password)
         await client.login()
+    else:
+        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
+        client = JoyReactorGraphQLNoLogin()
 
     try:
         details = await client.get_post(post_id)
@@ -924,13 +935,15 @@ async def api_content_search_gallery(request: Request, user: dict = Depends(requ
                 log_debug_red('[ContentSearch] gallery: joyreactor returning cached prefetch for id=%s', gallery_id)
                 return cached
 
-        from backends.joyreactor.client import GraphQLClient
-        client = GraphQLClient(
-            username=credentials.get('username', ''),
-            password=credentials.get('password', ''),
-        )
-        if credentials.get('username') and credentials.get('password'):
+        username = credentials.get('username', '')
+        password = credentials.get('password', '')
+        if username and password:
+            from backends.joyreactor.client import GraphQLClient
+            client = GraphQLClient(username=username, password=password)
             await client.login()
+        else:
+            from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
+            client = JoyReactorGraphQLNoLogin()
 
         try:
             details = await client.get_post(gallery_id)

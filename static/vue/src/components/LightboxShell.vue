@@ -51,11 +51,16 @@ function onKeydown(e: KeyboardEvent) {
   }
   // Dispatch by mode
   if (props.mode === 'manga' || props.mode === 'gallery') {
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); emit('page-up'); return }
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); emit('page-down'); return }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); emit('navigate-prev'); return }
+    if (e.key === 'ArrowRight') { e.preventDefault(); emit('navigate-next'); return }
+    if (e.key === 'PageUp') { e.preventDefault(); emit('page-up'); return }
+    if (e.key === 'PageDown') { e.preventDefault(); emit('page-down'); return }
     if (e.key === '+' || e.key === '=') { e.preventDefault(); emit('zoom-in'); return }
     if (e.key === '-' || e.key === '_') { e.preventDefault(); emit('zoom-out'); return }
     if (e.key === '0') { e.preventDefault(); emit('zoom-reset'); return }
+    if (e.key === ' ' && props.isVideo) { e.preventDefault(); emit('video-toggle-play'); return }
+    if (e.key === 'Home') { e.preventDefault(); emit('go-first'); return }
+    if (e.key === 'End') { e.preventDefault(); emit('go-last'); return }
     return
   }
   // Default mode

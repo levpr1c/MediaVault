@@ -510,6 +510,8 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                     ct = upstream.headers.get('content-type', 'application/octet-stream')
                     if not ct.startswith('image/') and not ct.startswith('video/'):
                         log_debug_yellow('api_media: upstream content-type %s is not an image or video', ct)
+                        if 'text/html' in ct:
+                            raise HTTPException(502, detail='Upstream returned non-image content (text/html)')
                         raise HTTPException(404)
                     _PROXY_MAX_BYTES = 10 * 1024 * 1024
                     body = upstream.content[:_PROXY_MAX_BYTES]

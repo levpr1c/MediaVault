@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { inject, ref, computed } from 'vue'
 import { MANGA_MODE_KEY } from '../composables/useMediaUrl'
-import { PhDownloadSimple, PhArrowSquareOut } from '@phosphor-icons/vue'
+import { PhDownloadSimple } from '@phosphor-icons/vue'
 import type { LightboxFile, CatItem } from './Lightbox.vue'
 
 /* ───── Types ───── */
@@ -251,15 +251,6 @@ function esc(str: string): string {
       >&#x2715;</button>
     </div>
 
-    <!-- Author/date metadata (from content search) -->
-    <div v-if="file._author || file._createdAt" class="lb-meta-card" style="margin-bottom:6px">
-      <img v-if="file._avatarUrl" class="lb-meta-avatar" :src="file._avatarUrl" alt="" loading="lazy">
-      <div>
-        <div v-if="file._author" class="lb-meta-author">{{ file._author }}</div>
-        <div v-if="file._createdAt" class="lb-meta-date">{{ formatDate(file._createdAt) }}</div>
-      </div>
-    </div>
-
     <!-- Download button -->
     <div v-if="onDownload && file.path" style="margin-bottom:4px">
       <button
@@ -275,19 +266,6 @@ function esc(str: string): string {
 
     <!-- Meta (dimensions) -->
     <div class="meta">{{ file.width && file.width > 0 ? file.width + '\u00D7' + file.height : '' }}</div>
-
-    <!-- Open source -->
-    <div v-if="onOpenSource" style="margin-bottom:4px">
-      <button
-        :id="p + 'OpenSourceBtn'"
-        class="lb-open-source-btn"
-        title="Open source"
-        @click="handleOpenSource"
-      >
-        <PhArrowSquareOut :size="16" weight="bold" />
-        <span>Open source</span>
-      </button>
-    </div>
 
     <!-- Delete mode warning -->
     <div

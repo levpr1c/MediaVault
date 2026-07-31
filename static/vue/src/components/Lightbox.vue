@@ -6,7 +6,6 @@ import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
 import LightboxShell from './LightboxShell.vue'
 import LightboxManga from './LightboxManga.vue'
 import LightboxGallery from './LightboxGallery.vue'
-import LightboxViewer from './LightboxViewer.vue'
 import LightboxToolbar from './LightboxToolbar.vue'
 import LightboxPanel from './LightboxPanel.vue'
 import LightboxZoom from './LightboxZoom.vue'
@@ -164,6 +163,7 @@ const overlayExiting = ref(false)
 const contentRef = ref<HTMLElement | null>(null)
 const overlayRef = ref<HTMLElement | null>(null)
 const mediaRef = ref<HTMLElement | null>(null)
+const mangaRef = ref<{ prevSpread: () => void; nextSpread: () => void } | null>(null)
 const lbContainerRef = ref<HTMLDivElement | null>(null)
 
 /* ─── Video state ─── */
@@ -418,7 +418,16 @@ function triggerPulse() {
 }
 
 /* ───────── Sizing ───────── */
-function initSizeBox() {}
+function initSizeBox() {
+  if (mode.value === 'manga' || mode.value === 'gallery') {
+    const box = contentRef.value
+    if (!box) return
+    const maxW = window.innerWidth * 0.95
+    const maxH = window.innerHeight * 0.9
+    box.style.width = maxW + 'px'
+    box.style.height = maxH + 'px'
+  }
+}
 function sizeLb(iw: number, ih: number) {
   if (!iw || !ih) return
   const maxH = window.innerHeight * 0.9
@@ -429,11 +438,12 @@ function sizeLb(iw: number, ih: number) {
   let photoH = Math.min(maxH, ih)
   let photoW = photoH * aspect
   if (photoW > maxW) { photoW = maxW; photoH = photoW / aspect }
-  let boxW = photoW * 1.28 + (props.tagPanel ? 320 : 0)
-  let boxH = photoH
+  const PAD = 0.14
+  let boxW = photoW * (1 + PAD * 2) + (props.tagPanel ? 320 : 0)
+  let boxH = Math.min(maxH, photoH * (1 + PAD * 2))
   if (!isDesktop.value && props.tagPanel) {
     const panel = box.querySelector('.lb-metadata') as HTMLElement | null
-    if (panel) boxH = photoH + panel.offsetHeight
+    if (panel) boxH = Math.min(maxH, boxH + panel.offsetHeight)
   }
   const oldW = box.offsetWidth; const oldH = box.offsetHeight
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
@@ -515,6 +525,56 @@ function navigateNext() {
     emit('update:currentIndex', newIndex)
     if (props.onNavigate) props.onNavigate(1, props.data[newIndex])
   }
+}
+
+/* ───────── Context-aware handlers for Shell keyboard events ───────── */
+function onShellNavigatePrev() {
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    mangaRef.value.prevSpread()
+  } else {
+    navigatePrev()
+  }
+}
+function onShellNavigateNext() {
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    mangaRef.value.nextSpread()
+  } else {
+    navigateNext()
+  }
+}
+function onShellZoomIn() {
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    isZoomed.value = true
+  } else {
+    zoomIn()
+  }
+}
+function onShellZoomOut() {
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    isZoomed.value = false
+  } else {
+    zoomOut()
+  }
+}
+function onShellPageUp() {
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    mangaRef.value.prevSpread()
+  } else {
+    navigatePrev()
+  }
+}
+function onShellPageDown() {
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    mangaRef.value.nextSpread()
+  } else {
+    navigateNext()
+  }
+}
+function goFirst() {
+  emit('update:currentIndex', 0)
+}
+function goLast() {
+  emit('update:currentIndex', props.data.length - 1)
 }
 
 /* ───────── Slideshow ───────── */
@@ -631,16 +691,25 @@ function onImgLoad(i: number, e: Event) {
     nextTick(() => {
       const retry = e.target as HTMLImageElement
       if (retry?.isConnected) onMediaLoad(e)
+      retry?.setAttribute('loaded', '')
     })
     return
   }
   onMediaLoad(e)
+  img.setAttribute('loaded', '')
 }
 
 /* ───────── Shell escape dispatch ───────── */
 function onShellEscape() {
   if (showShortcutsHelp.value) { showShortcutsHelp.value = false; return }
-  if (isZoomed.value) { exitZoom(); return }
+  if (isZoomed.value) {
+    if (mode.value === 'manga' || mode.value === 'gallery') {
+      isZoomed.value = false
+    } else {
+      exitZoom()
+    }
+    return
+  }
   if (document.fullscreenElement) return
   doClose()
 }
@@ -829,7 +898,15 @@ watch(() => props.currentIndex, () => {
 })
 watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
 watch(() => props.zoomMode, (val) => {
-  if (val && props.isOpen && !isZoomed.value) { nextTick(() => toggleZoom()) }
+  if (val && props.isOpen && !isZoomed.value) {
+    nextTick(() => {
+      if (mode.value === 'manga' || mode.value === 'gallery') {
+        isZoomed.value = true
+      } else {
+        toggleZoom()
+      }
+    })
+  }
 })
 watch(() => currentFile.value, () => { currentSpreadIndex.value = 0 })
 
@@ -862,14 +939,19 @@ onUnmounted(() => {
       :isVideo
       :isZoomed
       @escape="onShellEscape"
-      @navigate-prev="navigatePrev"
-      @navigate-next="navigateNext"
-      @zoom-in="zoomIn"
-      @zoom-out="zoomOut"
+      @navigate-prev="onShellNavigatePrev"
+      @navigate-next="onShellNavigateNext"
+      @page-up="onShellPageUp"
+      @page-down="onShellPageDown"
+      @zoom-in="onShellZoomIn"
+      @zoom-out="onShellZoomOut"
       @zoom-reset="resetZoomToOriginal"
       @toggle-slideshow="toggleSlideshow"
       @fullscreen-change="onDocumentFullscreenChange"
       @toggle-help="showShortcutsHelp = !showShortcutsHelp"
+      @video-toggle-play="toggleVideoPlay"
+      @go-first="goFirst"
+      @go-last="goLast"
     />
     <div
       v-if="isOpen && currentFile"
@@ -899,7 +981,14 @@ onUnmounted(() => {
           class="lightbox-media"
           :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1 }"
         >
-          <LightboxManga v-if="mode === 'manga'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" @page-up="navigatePrev" @page-down="navigateNext" />
+          <LightboxManga
+            v-if="mode === 'manga'"
+            ref="mangaRef"
+            :pageUrls :pageTypes :pagePosters :title="galleryTitle"
+            @toggle-zoom="isZoomed = !isZoomed"
+            @toggle-help="showShortcutsHelp = !showShortcutsHelp"
+            @update:current-spread="currentSpreadIndex = $event"
+          />
           <LightboxGallery v-else-if="mode === 'gallery'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" @page-up="navigatePrev" @page-down="navigateNext" />
           <template v-else>
             <!-- Navigation arrows/zones -->
@@ -948,7 +1037,7 @@ onUnmounted(() => {
           </template>
           <!-- Toolbar -->
           <LightboxToolbar
-            v-if="mode === 'default'"
+            v-if="mode === 'default' && !isZoomed"
             :prefix="p"
             :isVideo
             :zoomPercent
@@ -1126,6 +1215,12 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2);pointer-events:none}
+/* Loading shimmer for lightbox images */
+.lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:4px}
+.lb-img-wrap::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.08) 50%,transparent 100%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;pointer-events:none;z-index:1}
+@keyframes lb-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+.lb-img-wrap img{opacity:0;transition:opacity .3s ease}
+.lb-img-wrap img[loaded]{opacity:1}
 .shared-lightbox .lb-metadata{height:100%;overflow-y:auto;width:320px;flex-shrink:0}
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:15%;z-index:5;cursor:pointer}
 .lb-nav-zone.left{left:0}
@@ -1173,10 +1268,11 @@ onUnmounted(() => {
 }
 
 /* Multi-page canvas */
-.zoom-canvas{flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:4px;width:100%;max-width:100%;max-height:100%;padding:0 4vw;box-sizing:border-box}
+.zoom-canvas{flex-shrink:0;display:flex;align-items:center;justify-content:center;gap:4px;width:100%;max-width:100%;height:100%;padding:0 4vw;box-sizing:border-box}
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
+.lb-img-wrap{height:100%;display:flex;align-items:center;justify-content:center}
 .shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease;position:relative}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}
 .shared-lightbox .lightbox-media.nav-fading.slide-next{transform:translateX(-30px)}

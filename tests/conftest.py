@@ -1,0 +1,127 @@
+"""pytest configuration for MediaVault FastAPI backend smoke tests.
+
+Patches DB and settings paths before any app module imports,
+creates a temp database with a test admin user, and provides
+client/auth_client fixtures for smoke tests.
+"""
+
+import atexit
+import contextlib
+import importlib.util
+import os
+import sys
+import tempfile
+
+# ── Patch paths BEFORE any app package import ──────────────────────────
+#
+# This is CRITICAL: importing the `app` package triggers __init__.py,
+# which imports `database.py` at module level (creating async_engine
+# and binding _DB_PATH). We must patch _DB_PATH in the config module
+# BEFORE that happens.
+#
+# We use importlib to load config.py directly (without triggering
+# app.__init__.py → database.py import chain).
+
+_test_db_fd, _test_db_path = tempfile.mkstemp(suffix='_mediavault_test.db')
+os.close(_test_db_fd)
+
+_test_settings_dir = tempfile.mkdtemp()
+
+# Load config.py directly into sys.modules under both possible names
+_config_spec = importlib.util.spec_from_file_location(
+    'app.config',
+    os.path.join(os.path.dirname(__file__), '..', 'src', 'app', 'config.py'),
+)
+_app_config = importlib.util.module_from_spec(_config_spec)
+sys.modules['app.config'] = _app_config
+sys.modules['src.app.config'] = _app_config
+_config_spec.loader.exec_module(_app_config)
+
+# Now patch BEFORE anything else can import database.py
+_app_config._DB_PATH = _test_db_path
+_app_config._DB_DIR = os.path.dirname(_test_db_path)
+_app_config.SETTINGS_DIR = _test_settings_dir
+_app_config.SETTINGS_FILE = os.path.join(_test_settings_dir, 'settings.json')
+
+# ── Now safe to import the rest of the app ─────────────────────────────
+
+import pytest
+from fastapi.testclient import TestClient
+from werkzeug.security import generate_password_hash
+
+from app import create_app
+from app.auth import _invalidate_users_cache
+from app.database import _ensure_db_schema, get_db
+
+_TEST_SETTINGS = {
+    'media_dir': '',
+    'theme': 'dark',
+    'effects': False,
+    'three_bg': False,
+    'cache_buster': 0,
+    'startup_scan_count': 0,
+    'startup_scan_dir': '',
+    'fetch_backend': {},
+    'browser_cache': 'default',
+    'log_level': 'info',
+    'gallery_dir': 'Gallery',
+    'comics_dir': 'Comics',
+    'downloads_dir': 'Downloads',
+    'secret_key': 'test-secret-key-mediavault-smoke',
+}
+
+_app = create_app(settings=_TEST_SETTINGS)
+
+# ── Bootstrap test database ─────────────────────────────────────────────
+
+_ensure_db_schema()
+db = get_db()
+db.execute(
+    "INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+    ['admin', generate_password_hash('admin123'), 'admin'],
+)
+db.commit()
+db.close()
+
+# Reset auth cache so next _has_users() call picks up the test user
+_invalidate_users_cache()
+
+# ── Cleanup at exit ─────────────────────────────────────────────────────
+
+
+def _cleanup() -> None:
+    with contextlib.suppress(Exception):
+        os.unlink(_test_db_path)
+    with contextlib.suppress(Exception):
+        import shutil
+
+        shutil.rmtree(_test_settings_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup)
+
+
+# ── Fixtures ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def app():
+    """Return the MediaVault FastAPI application instance."""
+    return _app
+
+
+@pytest.fixture
+def client(app):
+    """Return a TestClient without authentication."""
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def auth_client(client):
+    """Return a TestClient authenticated as admin."""
+    resp = client.post('/api/login', json={'username': 'admin', 'password': 'admin123'})
+    assert resp.status_code == 200, f'admin login failed: {resp.text}'
+    data = resp.json()
+    assert data.get('ok') is True, f'unexpected login response: {data}'
+    return client

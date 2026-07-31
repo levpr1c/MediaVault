@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import {
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
   PhRectangle, PhArrowSquareOut,
-  PhSpeakerSimpleHigh, PhCornersIn, PhCornersOut,
+  PhSpeakerSimpleHigh, PhSpeakerSimpleSlash, PhCornersIn, PhCornersOut,
   PhPause, PhPlay,
 } from '@phosphor-icons/vue'
 
@@ -59,6 +60,22 @@ function formatTime(s: number): string {
   const m = Math.floor(s / 60)
   const sec = Math.floor(s % 60)
   return `${m}:${sec.toString().padStart(2, '0')}`
+}
+
+/* ───────── Mute state ───────── */
+
+const isMuted = ref(false)
+const prevVolume = ref(1)
+
+function toggleMute(): void {
+  if (isMuted.value) {
+    isMuted.value = false
+    emit('video-volume', prevVolume.value)
+  } else {
+    isMuted.value = true
+    prevVolume.value = props.videoVolume
+    emit('video-volume', 0)
+  }
 }
 </script>
 
@@ -137,7 +154,10 @@ function formatTime(s: number): string {
         class="lb-video-seek"
       />
       <div class="lb-video-volume-wrap">
-        <PhSpeakerSimpleHigh :size="16" weight="bold" />
+        <button class="lb-vol-btn" @click.stop="toggleMute" :title="isMuted ? 'Unmute' : 'Mute'">
+          <PhSpeakerSimpleSlash v-if="isMuted" :size="16" weight="bold" />
+          <PhSpeakerSimpleHigh v-else :size="16" weight="bold" />
+        </button>
         <input
           type="range"
           min="0"
@@ -174,13 +194,40 @@ function formatTime(s: number): string {
 .lb-video-seek {
   -webkit-appearance: none; appearance: none;
   height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
-  cursor: pointer; min-width: 120px;
+  cursor: pointer; min-width: 60px;
 }
 
 .lb-volume-slider {
   -webkit-appearance: none; appearance: none;
   height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
-  cursor: pointer; min-width: 80px;
+  cursor: pointer; min-width: 60px;
+}
+
+.lb-video-volume-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.lb-vol-btn {
+  background: none;
+  border: none;
+  color: rgba(255,255,255,.8);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+  transition: background .15s, color .15s;
+}
+
+.lb-vol-btn:hover {
+  background: rgba(255,255,255,.12);
+  color: #fff;
 }
 
 .lb-video-seek::-webkit-slider-thumb, .lb-volume-slider::-webkit-slider-thumb {

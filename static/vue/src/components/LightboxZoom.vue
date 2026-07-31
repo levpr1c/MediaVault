@@ -6,7 +6,8 @@
  * LightboxShell owns the Escape dispatch.
  */
 
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
+import { MEDIA_URL_FN_KEY } from '../composables/useMediaUrl'
 
 export interface SpreadPage {
   url: string
@@ -27,6 +28,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'close': []
 }>()
+
+const mediaUrlFn = inject(MEDIA_URL_FN_KEY) || ((p: string) => p)
 
 const currentSpreadData = computed(() => props.spreads[props.currentSpread])
 
@@ -52,15 +55,15 @@ function next(): void {
       <template v-for="(page, j) in currentSpreadData.pages" :key="j">
         <video
           v-if="page.type === 'video'"
-          :src="page.url"
-          :poster="page.poster ?? ''"
+          :src="mediaUrlFn(page.url)"
+          :poster="page.poster ? mediaUrlFn(page.poster) : ''"
           controls
           preload="none"
           class="manga-page"
         ></video>
         <img
           v-else
-          :src="page.url"
+          :src="mediaUrlFn(page.url)"
           alt=""
           class="manga-page"
         />

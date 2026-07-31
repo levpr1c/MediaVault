@@ -137,50 +137,6 @@ describe('Lightbox.vue', () => {
     })
   })
 
-  /* ─── Zoom via LightboxViewer ─── */
-  describe('zoom', () => {
-    it('LightboxViewer zoomIn/zoomOut/resetZoom via toolbar buttons', async () => {
-      // Mount LightboxViewer directly to test zoom internal state
-      const { default: LightboxViewer } = await import('../components/LightboxViewer.vue')
-      const wrapper = mount(LightboxViewer, {
-        props: {
-          file: mockFiles[0],
-          isVideo: false,
-          onDownload: () => {},
-          onOpenSource: () => {},
-        },
-        global: {
-          stubs: { Teleport: { template: '<slot />', props: ['to'] } },
-        },
-      })
-      // Initial zoom label is 100%
-      const label = wrapper.find('.lbv-zoom-label')
-      expect(label.exists()).toBe(true)
-      expect(label.text()).toBe('100%')
-
-      // Zoom in
-      const zoomInBtn = wrapper.find('.lbv-btn[title="Zoom in"]')
-      await zoomInBtn.trigger('click')
-      expect(label.text()).toBe('140%')
-
-      // Zoom in again
-      await zoomInBtn.trigger('click')
-      expect(label.text()).toBe('196%')
-
-      // Reset zoom
-      const resetBtn = wrapper.find('.lbv-btn[title="Reset zoom"]')
-      await resetBtn.trigger('click')
-      expect(label.text()).toBe('100%')
-
-      // Zoom out
-      const zoomOutBtn = wrapper.find('.lbv-btn[title="Zoom out"]')
-      await zoomOutBtn.trigger('click')
-      expect(label.text()).toBe('71%')
-
-      wrapper.unmount()
-    })
-  })
-
   /* ─── Tags ─── */
   describe('tags', () => {
     it('renders tag chips from current file', () => {

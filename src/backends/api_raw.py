@@ -375,6 +375,7 @@ class ApiRawBackend:
                         'width': int(p.get('width', 0) or 0),
                         'height': int(p.get('height', 0) or 0),
                         'created_at': p.get('created_at', ''),
+                        'owner': p.get('owner', ''),
                         'source': 'rule34',
                     })
                 log_debug_red('[Rule34] search: status=%d, total=%d, results=%d', r.status_code, total, len(results))

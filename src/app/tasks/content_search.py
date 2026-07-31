@@ -467,15 +467,17 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
         raise ValueError('storage_empty')
 
     # ── Fetch post details via GraphQL ──
-    from backends.joyreactor.client import GraphQLClient
-
     credentials = settings.get('credentials', {}).get('joyreactor', {})
-    client = GraphQLClient(
-        username=credentials.get('username', ''),
-        password=credentials.get('password', ''),
-    )
-    if credentials.get('username') and credentials.get('password'):
+    username = credentials.get('username', '')
+    password = credentials.get('password', '')
+
+    if username and password:
+        from backends.joyreactor.client import GraphQLClient
+        client = GraphQLClient(username=username, password=password)
         await client.login()
+    else:
+        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
+        client = JoyReactorGraphQLNoLogin()
 
     details = await client.get_post(post_id)
     if not details or not details.post:

@@ -118,6 +118,13 @@ const pageUrls = computed(() => (currentFile.value as any)?._pageUrls ?? [])
 const pageTypes = computed(() => (currentFile.value as any)?._pageTypes)
 const pagePosters = computed(() => (currentFile.value as any)?._pagePosters)
 const galleryTitle = computed(() => (currentFile.value as any)?._galleryTitle)
+type PageSize = { width?: number; height?: number }
+/** Page dimensions (may arrive async after open) — drives aspect pre-size */
+const pageSizes = computed<PageSize[] | null>(() => {
+  const f = currentFile.value as (LightboxFile & { _pageSizes?: PageSize[] }) | null
+  const s = f?._pageSizes
+  return Array.isArray(s) && s.length > 0 ? s : null
+})
 
 const isFullscreen = ref(false)
 const mangaModeRef = ref(mode.value !== 'default')
@@ -449,6 +456,22 @@ function sizeLb(iw: number, ih: number) {
   const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
   if (!same) { box.style.width = boxW + 'px'; box.style.height = boxH + 'px' }
   scheduleToolbarPos()
+}
+/** Pre-size the container to the content aspect immediately (no 16:9 box):
+ *  manga/gallery → spread aspect (sum of two page widths / max height),
+ *  fallback to initSizeBox when page sizes are unknown. */
+function applyPreSize() {
+  if (mode.value === 'manga' || mode.value === 'gallery') {
+    const f = currentFile.value as (LightboxFile & { _pageSizes?: PageSize[] }) | null
+    const [p0, p1] = f?._pageSizes || []
+    const w = (p0?.width || 0) + (p1?.width || 0)
+    const h = Math.max(p0?.height || 0, p1?.height || 0)
+    if (w > 0 && h > 0) sizeLb(w, h)
+    else initSizeBox()
+  } else {
+    const f = currentFile.value
+    if (f && f.width && f.height) sizeLb(f.width, f.height)
+  }
 }
 function resetSize() {
   const box = contentRef.value
@@ -912,7 +935,13 @@ watch(() => props.zoomMode, (val) => {
     })
   }
 })
-watch(() => currentFile.value, () => { currentSpreadIndex.value = 0 })
+watch(() => currentFile.value, () => {
+  currentSpreadIndex.value = 0
+  // nextTick: contentRef is only mounted after render (overlay v-if)
+  nextTick(applyPreSize)
+}, { immediate: true })
+// Re-apply when page sizes arrive late (async gallery fetch) or mode flips
+watch([pageSizes, mode], () => { applyPreSize() })
 
 /* ───────── Lifecycle ───────── */
 function onDocumentFullscreenChange(): void {

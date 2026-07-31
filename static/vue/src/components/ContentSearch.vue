@@ -476,6 +476,11 @@ function fetchNhentaiGallery(file: CsLightboxItem): void {
       file._displayName = meta.title || file._displayName
       if (meta.page_urls && meta.page_urls.length) {
         file._pageUrls = meta.page_urls
+        // Page sizes for aspect pre-size (T5): meta.pages carry width/height,
+        // meta.page_sizes carries {w,h} — prefer the width/height shape.
+        const sizeSrc: Array<{ width?: number; height?: number; w?: number; h?: number }> =
+          (meta.pages && meta.pages.length) ? meta.pages : (meta.page_sizes || [])
+        file._pageSizes = sizeSrc.map(s => ({ width: s.width ?? s.w, height: s.height ?? s.h }))
         file._numPages = meta.num_pages || meta.page_urls.length
         const tbc: Record<string, string[]> = {}
         if (meta.tag_artist && meta.tag_artist.length) tbc.artist = meta.tag_artist
@@ -522,6 +527,8 @@ interface JoyreactorPage {
   image_url: string
   type: string
   preview_url: string
+  width?: number
+  height?: number
 }
 
 interface JoyreactorTag {
@@ -540,6 +547,7 @@ function fetchJoyreactorGallery(file: CsLightboxItem): void {
         file._pageUrls = pages.map(p => p.image_url)
         file._pageTypes = pages.map(p => p.type)
         file._pagePosters = pages.map(p => p.preview_url)
+        file._pageSizes = pages.map(p => ({ width: p.width, height: p.height }))
         file._numPages = meta.total_pages || meta.pages.length
         if (meta.tags && meta.tags.length) {
           const tagItems = meta.tags as Array<string | JoyreactorTag>

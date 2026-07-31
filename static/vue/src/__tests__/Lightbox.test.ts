@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
-import Lightbox from '../components/Lightbox.vue'
+import { nextTick, reactive } from 'vue'
+import Lightbox, { type LightboxFile } from '../components/Lightbox.vue'
 
 /* ───── Minimal mock data ───── */
 const mockFiles = [
@@ -44,6 +44,28 @@ function mountLb(props: Record<string, unknown> = {}): VueWrapper {
       },
     },
   })
+}
+
+// Real Teleport (no stub): content lands in document.body, patched in place on
+// re-render — matches production. Stubbing Teleport in an SFC causes VTU to
+// remount the teleported subtree on ANY re-render, wiping inline styles.
+function mountLbReal(props: Record<string, unknown> = {}): VueWrapper {
+  return mount(Lightbox, {
+    props: {
+      isOpen: true,
+      currentIndex: 0,
+      data: mockFiles,
+      ...props,
+    },
+    global: {
+      stubs: { ...iconStubs },
+    },
+  })
+}
+
+function boxSize(): { w: number; h: number } {
+  const el = document.body.querySelector('.lightbox-content') as HTMLElement | null
+  return { w: el ? parseFloat(el.style.width) : NaN, h: el ? parseFloat(el.style.height) : NaN }
 }
 
 /* ───── Globals needed for happy-dom ───── */
@@ -194,6 +216,77 @@ describe('Lightbox.vue', () => {
       await wrap.find('img').trigger('error')
       await nextTick()
       expect(wrap.classes()).not.toContain('lb-loaded')
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Aspect pre-size (no 16:9 box before load) ─── */
+  describe('aspect pre-size', () => {
+    beforeEach(() => {
+      document.body.innerHTML = ''
+    })
+
+    it('default-mode file with width/height sizes the box immediately (ratio ~2:3)', async () => {
+      // Taller viewport so the PAD factor is not capped by maxH (ratio stays exact)
+      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      const wrapper = mountLbReal({
+        data: [{ id: '1', path: '/test/img1.png', name: 'img1.png', type: 'image', width: 800, height: 1200 }],
+      })
+      await nextTick()
+      const { w, h } = boxSize()
+      expect(w).toBeGreaterThan(0)
+      expect(h).toBeGreaterThan(0)
+      expect(w / h).toBeCloseTo(2 / 3, 2)
+      wrapper.unmount()
+    })
+
+    it('manga file sizes box to spread aspect (sum widths / max height, ratio ~10:7)', async () => {
+      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      const wrapper = mountLbReal({
+        data: [{
+          id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
+          _pageUrls: ['/test/p1.png', '/test/p2.png'],
+          _pageSizes: [{ width: 500, height: 700 }, { width: 500, height: 700 }],
+        }],
+      })
+      await nextTick()
+      const { w, h } = boxSize()
+      expect(w).toBeGreaterThan(0)
+      expect(h).toBeGreaterThan(0)
+      expect(w / h).toBeCloseTo(10 / 7, 2)
+      wrapper.unmount()
+    })
+
+    it('manga file without page sizes falls back to initSizeBox (95vw x 90vh), no crash', async () => {
+      const wrapper = mountLbReal({
+        data: [{
+          id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
+          _pageUrls: ['/test/p1.png', '/test/p2.png'],
+        }],
+      })
+      await nextTick()
+      const { w, h } = boxSize()
+      expect(w).toBeCloseTo(window.innerWidth * 0.95, 1)
+      expect(h).toBeCloseTo(window.innerHeight * 0.9, 1)
+      wrapper.unmount()
+    })
+
+    it('re-sizes when page sizes arrive after open (async gallery fetch)', async () => {
+      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      const file = reactive<LightboxFile>({
+        id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
+        _pageUrls: ['/test/p1.png', '/test/p2.png'],
+      })
+      const wrapper = mountLbReal({ data: [file] })
+      await nextTick()
+      const before = boxSize()
+      expect(before.h).toBeCloseTo(window.innerHeight * 0.9, 1)
+      file._pageSizes = [{ width: 500, height: 700 }, { width: 500, height: 700 }]
+      await nextTick()
+      const after = boxSize()
+      expect(after.w).toBeGreaterThan(0)
+      expect(after.h).toBeGreaterThan(0)
+      expect(after.w / after.h).toBeCloseTo(10 / 7, 2)
       wrapper.unmount()
     })
   })

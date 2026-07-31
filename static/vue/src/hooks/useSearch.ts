@@ -64,6 +64,7 @@ export interface CsLightboxItem {
   _token?: string
   _galleryFetched?: boolean
   _galleryType?: string
+  _pageSizes?: Array<{ width?: number; height?: number }>
   _author?: string
   _avatarUrl?: string
   _createdAt?: string

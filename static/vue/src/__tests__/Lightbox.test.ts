@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import Lightbox from '../components/Lightbox.vue'
 
 /* ───── Minimal mock data ───── */
@@ -164,6 +165,35 @@ describe('Lightbox.vue', () => {
       await closeBtn.trigger('click')
       await new Promise(r => setTimeout(r, 250))
       expect(wrapper.emitted('close')).toBeTruthy()
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Shimmer gate (lb-loaded class on .lb-img-wrap) ─── */
+  describe('shimmer gate', () => {
+    it('adds lb-loaded to .lb-img-wrap after img load event', async () => {
+      const wrapper = mountLb()
+      const wrap = wrapper.find('.lb-img-wrap')
+      const img = wrap.find('img')
+      expect(img.exists()).toBe(true)
+      await img.trigger('load')
+      await nextTick()
+      expect(wrap.classes()).toContain('lb-loaded')
+      wrapper.unmount()
+    })
+
+    it('does not add lb-loaded before img load event', () => {
+      const wrapper = mountLb()
+      expect(wrapper.find('.lb-img-wrap').classes()).not.toContain('lb-loaded')
+      wrapper.unmount()
+    })
+
+    it('does not add lb-loaded on img error event', async () => {
+      const wrapper = mountLb()
+      const wrap = wrapper.find('.lb-img-wrap')
+      await wrap.find('img').trigger('error')
+      await nextTick()
+      expect(wrap.classes()).not.toContain('lb-loaded')
       wrapper.unmount()
     })
   })

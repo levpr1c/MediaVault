@@ -692,11 +692,15 @@ function onImgLoad(i: number, e: Event) {
       const retry = e.target as HTMLImageElement
       if (retry?.isConnected) onMediaLoad(e)
       retry?.setAttribute('loaded', '')
+      const wrap = img.closest('.lb-img-wrap')
+      wrap?.classList.add('lb-loaded')
     })
     return
   }
   onMediaLoad(e)
   img.setAttribute('loaded', '')
+  const wrap = img.closest('.lb-img-wrap')
+  wrap?.classList.add('lb-loaded')
 }
 
 /* ───────── Shell escape dispatch ───────── */
@@ -1218,6 +1222,7 @@ onUnmounted(() => {
 /* Loading shimmer for lightbox images */
 .lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:4px}
 .lb-img-wrap::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.08) 50%,transparent 100%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;pointer-events:none;z-index:1}
+.lb-img-wrap.lb-loaded::before{animation:none;opacity:0}
 @keyframes lb-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
 .lb-img-wrap img{opacity:0;transition:opacity .3s ease}
 .lb-img-wrap img[loaded]{opacity:1}

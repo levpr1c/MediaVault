@@ -1131,7 +1131,7 @@ onUnmounted(() => {
         @mousemove="onOverlayMouseMove"
         @mouseup="onOverlayMouseUp"
         @wheel.prevent="onOverlayWheel"
-        @dblclick.stop="exitZoom"
+        @dblclick.stop="resetZoomToOriginal"
         @contextmenu.prevent
         @touchstart="onOverlayTouchStart"
         @touchmove="onOverlayTouchMove"

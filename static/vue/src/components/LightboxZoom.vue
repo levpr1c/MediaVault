@@ -6,8 +6,9 @@
  * LightboxShell owns the Escape dispatch.
  */
 
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { MEDIA_URL_FN_KEY } from '../composables/useMediaUrl'
+import { useZoomPan } from '../composables/useZoomPan'
 
 export interface SpreadPage {
   url: string
@@ -31,6 +32,21 @@ const emit = defineEmits<{
 
 const mediaUrlFn = inject(MEDIA_URL_FN_KEY) || ((p: string) => p)
 
+/* ─── Zoom + pan (manga/gallery fullscreen) ─── */
+const areaRef = ref<HTMLElement | null>(null)
+const { scale, x, y, zoomIn, zoomOut, reset, onWheel, onPointerDown, onPointerMove, onPointerUp, isDragging } =
+  useZoomPan(areaRef)
+
+const spreadStyle = computed(() => ({
+  transform: `translate(${x.value}px, ${y.value}px) scale(${scale.value})`,
+}))
+
+// Ignore drag start on nav/zoom/close buttons (they are children of .manga-area)
+function onAreaPointerDown(e: PointerEvent): void {
+  if ((e.target as HTMLElement).closest('button')) return
+  onPointerDown(e)
+}
+
 const currentSpreadData = computed(() => props.spreads[props.currentSpread])
 
 const totalSpreads = computed(() => props.spreads.length)
@@ -50,8 +66,22 @@ function next(): void {
 </script>
 
 <template>
-  <div class="manga-area">
-    <div class="manga-spread" v-if="currentSpreadData">
+  <div
+    class="manga-area"
+    ref="areaRef"
+    @wheel.prevent="onWheel"
+    @pointerdown="onAreaPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerUp"
+    @dblclick="reset"
+  >
+    <div
+      class="manga-spread"
+      :class="{ 'no-transition': isDragging }"
+      :style="spreadStyle"
+      v-if="currentSpreadData"
+    >
       <template v-for="(page, j) in currentSpreadData.pages" :key="j">
         <video
           v-if="page.type === 'video'"
@@ -68,6 +98,24 @@ function next(): void {
           class="manga-page"
         />
       </template>
+    </div>
+
+    <div class="manga-zoom-toolbar">
+      <button class="manga-zoom-btn manga-zoom-minus" @click="zoomOut" aria-label="Zoom out">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+          <path d="M5 12h14"/>
+        </svg>
+      </button>
+      <button class="manga-zoom-btn manga-zoom-reset" @click="reset" aria-label="Reset zoom">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+          <rect x="4" y="4" width="16" height="16" rx="2"/>
+        </svg>
+      </button>
+      <button class="manga-zoom-btn manga-zoom-plus" @click="zoomIn" aria-label="Zoom in">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+      </button>
     </div>
 
     <button
@@ -125,6 +173,42 @@ function next(): void {
   height: 100%;
   padding: 8px;
   box-sizing: border-box;
+  transform-origin: center center;
+  transition: transform .15s ease;
+}
+
+.manga-spread.no-transition {
+  transition: none;
+}
+
+.manga-zoom-toolbar {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  gap: 4px;
+  background: rgba(0, 0, 0, .5);
+  padding: 4px;
+  border-radius: 22px;
+}
+
+.manga-zoom-btn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .15s;
+}
+
+.manga-zoom-btn:hover {
+  background: rgba(255, 255, 255, .2);
 }
 
 .manga-page {

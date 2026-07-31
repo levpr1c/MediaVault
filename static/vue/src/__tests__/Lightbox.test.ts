@@ -339,4 +339,59 @@ describe('Lightbox.vue', () => {
       wrapper.unmount()
     })
   })
+
+  /* ─── Default overlay: .zoom-level sync with overlayScale (todo 8) ─── */
+  describe('default overlay zoom-level sync', () => {
+    // Teleport stub remounts the subtree on ANY re-render → never cache a
+    // wrapper across interactions; re-find .zoom-level each time (T6 lesson).
+    const levelText = (wrapper: VueWrapper) => wrapper.find('.zoom-level').text()
+
+    it('.zoom-level matches overlayScale after toolbar zoom-in/zoom-out and wheel', async () => {
+      const wrapper = mountLb() // default mode (no _pageUrls)
+      // First zoom-in click on the REGULAR toolbar opens the overlay (zoomMode
+      // prop would not fire its watch at mount — it only reacts to changes).
+      await wrapper.find('#lbZoomInBtn').trigger('click')
+      await nextTick()
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+      expect(levelText(wrapper)).toBe('100%')
+
+      await wrapper.find('#lbZoomInBtn').trigger('click') // 1 * 1.4 = 1.4
+      await nextTick()
+      expect(levelText(wrapper)).toBe('140%')
+
+      await wrapper.find('#lbZoomInBtn').trigger('click') // 1.4 * 1.4 = 1.96
+      await nextTick()
+      expect(levelText(wrapper)).toBe('196%')
+
+      await wrapper.find('#lbZoomOutBtn').trigger('click') // 1.96 / 1.4 = 1.4
+      await nextTick()
+      expect(levelText(wrapper)).toBe('140%')
+
+      await wrapper.find('.zoom-overlay').trigger('wheel', { deltaY: -100 }) // 1.4 * 1.1 = 1.54
+      await nextTick()
+      expect(levelText(wrapper)).toBe('154%')
+
+      await wrapper.find('#lbZoomResetBtn').trigger('click') // reset → 1
+      await nextTick()
+      expect(levelText(wrapper)).toBe('100%')
+      wrapper.unmount()
+    })
+
+    it('dblclick on the overlay resets zoom to 100% instead of closing it', async () => {
+      const wrapper = mountLb()
+      await wrapper.find('#lbZoomInBtn').trigger('click')
+      await nextTick()
+      await wrapper.find('#lbZoomInBtn').trigger('click')
+      await nextTick()
+      expect(levelText(wrapper)).toBe('140%')
+
+      await wrapper.find('.zoom-overlay').trigger('dblclick')
+      await nextTick()
+      expect(levelText(wrapper)).toBe('100%')
+      // Overlay stays open after dblclick (reset, not exit)
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+      expect(wrapper.emitted('close')).toBeFalsy()
+      wrapper.unmount()
+    })
+  })
 })

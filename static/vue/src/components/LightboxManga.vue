@@ -142,13 +142,8 @@ function next(): void {
 <template>
   <div class="lb-manga-viewer">
     <div class="manga-area">
-      <div
-        v-for="(spread, i) in spreads"
-        :key="i"
-        :class="{ 'manga-spread-active': i === currentSpread }"
-        class="manga-spread"
-      >
-        <template v-for="(page, j) in spread.pages" :key="j">
+      <div v-if="spreads.length" class="manga-spread" :key="currentSpread">
+        <template v-for="(page, j) in spreads[currentSpread]?.pages ?? []" :key="j">
           <video
             v-if="page.type === 'video'"
             :src="mediaUrlFn(page.url)"
@@ -222,16 +217,17 @@ function next(): void {
 .manga-spread {
   width: 100%;
   height: 100%;
+  flex-shrink: 0;
   display: flex;
   justify-content: center;
   align-items: center;
   gap: 3px;
-  opacity: 0;
-  transition: opacity 250ms ease;
+  animation: lbSpreadFade 250ms ease;
 }
 
-.manga-spread-active {
-  opacity: 1;
+@keyframes lbSpreadFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .manga-page {

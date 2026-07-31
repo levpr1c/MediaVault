@@ -12,6 +12,8 @@ from datetime import datetime
 
 import httpx
 
+from app.helpers import log_debug_red
+
 from .models import Post, PostContent, PostDetails, SearchResult, Tag, User
 from .parsers.image_url import build_full_url, build_preview_url, parse_relay_id
 
@@ -135,16 +137,22 @@ class JoyReactorGraphQLNoLogin:
                     "attr_id": attr_id,
                 })
 
-            # Also extract image URLs (with slug) from same HTML
+            # Also extract image URLs (with slug) from same HTML.
             image_results: dict[int, dict] = {}
             img_full_urls = re.findall(
-                r'<a[^>]*href="([^"]*pics/post/full/[^"]+\.(?:jpe?g|png|gif|webp))"', html
+                r'(?:<a[^>]*href|<img[^>]*(?:data-src|src))="'
+                r'([^"]*pics/post/full/[^"]+\.(?:jpe?g|png|gif|webp))"',
+                html,
             )
             img_preview_urls = re.findall(
                 r'<img[^>]*src="([^"]*pics/post/(?!full)[^"]+\.(?:jpe?g|png|gif|webp))"', html
             )
             for url in img_full_urls:
-                if url and not url.startswith("http"):
+                # Protocol-relative URL (//img...): prepend https:, NOT _cdn,
+                # otherwise we get a doubled host (https://img...//img...).
+                if url.startswith("//"):
+                    url = "https:" + url
+                elif url and not url.startswith("http"):
                     url = _cdn + url
                 m = re.search(r'-(\d+)\.\w+$', url)
                 if m:
@@ -470,6 +478,10 @@ class JoyReactorGraphQLNoLogin:
                 else:
                     url = build_full_url(attr_num, img_type, post_slug)
                     pv = build_preview_url(attr_num, img_type, post_slug)
+                    log_debug_red(
+                        '[JoyReactor] slug-fallback url=%s post_id=%s attr=%s',
+                        url, numeric_id, attr_num,
+                    )
             elif img_type.lower() in ("mp4", "webm"):
                 content_type = "video"
                 entry = video_lookup.get(attr_num)
@@ -487,6 +499,10 @@ class JoyReactorGraphQLNoLogin:
                 else:
                     url = build_full_url(attr_num, img_type, post_slug)
                     pv = build_preview_url(attr_num, img_type, post_slug)
+                    log_debug_red(
+                        '[JoyReactor] slug-fallback url=%s post_id=%s attr=%s',
+                        url, numeric_id, attr_num,
+                    )
 
             if not preview_url:
                 preview_url = pv

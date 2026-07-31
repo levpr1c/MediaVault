@@ -108,6 +108,31 @@ def _make_gallery_page(total: int, pages: list, tags: list, meta: dict) -> dict:
     }
 
 
+def _build_nhentai_gallery_pages(meta: dict) -> list[dict]:
+    """Build unified gallery pages from nhentai meta (pure, no network).
+
+    Each page keeps backward-compatible fields (file_url/page_url/poster_url/type)
+    plus optional width/height taken from meta['page_sizes'] by index.
+    """
+    page_urls = meta.get('page_urls', []) or []
+    page_sizes = meta.get('page_sizes') or []
+    file_url = meta.get('file_url', '')
+    gallery_pages = []
+    for i, u in enumerate(page_urls):
+        size = page_sizes[i] if isinstance(page_sizes, list) and i < len(page_sizes) else {}
+        if not isinstance(size, dict):
+            size = {}
+        gallery_pages.append({
+            'file_url': u,
+            'page_url': u,
+            'poster_url': file_url,
+            'type': 'image',
+            'width': size.get('w'),
+            'height': size.get('h'),
+        })
+    return gallery_pages
+
+
 # ── JoyReactor gallery prefetch cache ──
 _jr_prefetch_cache: dict[str, dict] = {}
 _jr_prefetch_cache_ts: dict[str, float] = {}
@@ -629,19 +654,14 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     meta['preview_url'] = _normalize_gallery_url(meta.get('preview_url', ''))
     page_urls = [_normalize_gallery_url(u) for u in meta.get('page_urls', [])]
     meta['page_urls'] = page_urls
-    file_url = meta.get('file_url', '')
     # Unified gallery pages (superset of old pages — backward-compatible)
-    gallery_pages = [
-        {'file_url': u, 'page_url': u, 'poster_url': file_url, 'type': 'image'}
-        for u in page_urls
-    ]
-    meta['pages'] = gallery_pages
+    meta['pages'] = _build_nhentai_gallery_pages(meta)
     meta['total'] = len(page_urls)
     meta['tags'] = meta.get('tags', [])
     artist = (meta.get('tag_artist') or [None])[0] if meta.get('tag_artist') else None
     meta['meta'] = _make_gallery_page(
         total=meta['total'],
-        pages=gallery_pages,
+        pages=meta['pages'],
         tags=meta['tags'],
         meta={
             'title': meta.get('title', ''),

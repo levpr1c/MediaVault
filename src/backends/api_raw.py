@@ -242,13 +242,30 @@ class ApiRawBackend:
                         tag_category.append(name)
                     else:
                         tag_general.append(name)
-                # Page URLs from pages array
+                # Page URLs + dimensions from pages array (v2 API: pages carry width/height)
                 pages = d.get('pages', [])
+                images = d.get('images', [])
                 page_urls = []
+                page_sizes = []
                 for p in pages:
                     path = p.get('path', '')
-                    if path:
-                        page_urls.append(f"https://i.nhentai.net/{path}")
+                    if not path:
+                        continue
+                    page_urls.append(f"https://i.nhentai.net/{path}")
+                    w = p.get('width')
+                    h = p.get('height')
+                    if w is None or h is None:
+                        # Fallback: images[] entries carry dimensions as {t: {w, h}}
+                        img_sizes = {}
+                        for img in images:
+                            if img.get('path') == path:
+                                img_sizes = img.get('t', {}) or {}
+                                break
+                        if w is None:
+                            w = img_sizes.get('w')
+                        if h is None:
+                            h = img_sizes.get('h')
+                    page_sizes.append({'w': w, 'h': h})
                 # Cover/thumbnail from relative paths
                 cover_path = d.get('cover', {}).get('path', '')
                 thumb_path = d.get('thumbnail', {}).get('path', '')
@@ -269,6 +286,7 @@ class ApiRawBackend:
                     'file_url': f"https://i.nhentai.net/{cover_path}" if cover_path else '',
                     'preview_url': f"https://t.nhentai.net/{thumb_path}" if thumb_path else '',
                     'page_urls': page_urls,
+                    'page_sizes': page_sizes,
                 }
         except Exception as e:
             log_debug_red('[NHentai] fetch exception: %s', e)

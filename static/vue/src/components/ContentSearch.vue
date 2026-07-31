@@ -1486,6 +1486,7 @@ watch(pageItems, () => {
 .cs-card-thumb {
   position: relative;
   width: 100%;
+  min-height: 120px;
   background: var(--surface2, #222);
 }
 
@@ -1518,6 +1519,7 @@ watch(pageItems, () => {
 
 .cs-fc-badge {
   position: absolute;
+  z-index: 2;
   bottom: 6px;
   right: 6px;
   padding: 2px 6px;
@@ -1530,6 +1532,7 @@ watch(pageItems, () => {
 
 .cs-vid-badge {
   position: absolute;
+  z-index: 2;
   top: 6px;
   right: 6px;
   width: 20px;
@@ -1546,6 +1549,7 @@ watch(pageItems, () => {
 
 .cs-ai-badge {
   position: absolute;
+  z-index: 2;
   top: 6px;
   left: 6px;
   padding: 2px 6px;

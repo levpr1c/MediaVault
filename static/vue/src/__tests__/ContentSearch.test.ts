@@ -391,8 +391,15 @@ function inlineStyle(el: Element): string {
   return (el as HTMLElement).style.cssText
 }
 
+function strokeOf(el: Element): string {
+  // happy-dom хранит vendor-prefixed WebkitTextStroke под ключом WebkitTextStroke,
+  // но не сериализует его в cssText (см. LightboxPanel.test.ts)
+  const s = (el as HTMLElement).style as unknown as Record<string, string>
+  return s['WebkitTextStroke'] ?? ''
+}
+
 describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
-  it('happy: чип artist — rgba(255,68,68,0.10)+border, чип uncategorized — нейтральный, label цветной', async () => {
+  it('happy: чип artist — rgba(255,68,68,0.08)+WebkitTextStroke 0.5px, чип uncategorized — нейтральный, label цветной', async () => {
     const wrapper = await mountWithPayload({
       results: {
         rule34: {
@@ -420,13 +427,13 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     expect(labelStyle).toMatch(/#ff4444|255,\s*68,\s*68/)
 
     const chipStyleText = inlineStyle(artistGroup.find('.cs-tag-chip').element)
-    expect(chipStyleText).toMatch(/rgba\(255,\s*68,\s*68/)
-    expect(chipStyleText).toMatch(/1px\s+solid/)
+    expect(chipStyleText).toMatch(/rgba\(255,\s*68,\s*68,\s*0\.08\)/)
     expect(chipStyleText).toMatch(/#ff4444|255,\s*68,\s*68/)
+    expect(strokeOf(artistGroup.find('.cs-tag-chip').element)).toBe('0.5px #ff4444')
 
     const uncatChipStyle = inlineStyle(uncatGroup.find('.cs-tag-chip').element)
     expect(uncatChipStyle).not.toMatch(/rgba\(/)
-    expect(uncatChipStyle).not.toMatch(/1px\s+solid/)
+    expect(strokeOf(uncatGroup.find('.cs-tag-chip').element)).toBe('')
 
     wrapper.unmount()
   })
@@ -454,8 +461,8 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     expect(labelStyle).toMatch(/#ffaa00|255,\s*170,\s*0/)
 
     const chipStyleText = inlineStyle(group.find('.cs-tag-chip').element)
-    expect(chipStyleText).toMatch(/rgba\(255,\s*170,\s*0/)
-    expect(chipStyleText).toMatch(/1px\s+solid/)
+    expect(chipStyleText).toMatch(/rgba\(255,\s*170,\s*0,\s*0\.08\)/)
+    expect(strokeOf(group.find('.cs-tag-chip').element)).toBe('0.5px #ffaa00')
 
     wrapper.unmount()
   })
@@ -479,9 +486,9 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     })
 
     const chipStyleText = inlineStyle(wrapper.find('.cs-tag-chip').element)
-    expect(chipStyleText).toMatch(/rgba\(136,\s*136,\s*136/)
-    expect(chipStyleText).toMatch(/1px\s+solid/)
+    expect(chipStyleText).toMatch(/rgba\(136,\s*136,\s*136,\s*0\.08\)/)
     expect(chipStyleText).toMatch(/#888/)
+    expect(strokeOf(wrapper.find('.cs-tag-chip').element)).toBe('0.5px #888')
 
     wrapper.unmount()
   })

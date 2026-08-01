@@ -291,16 +291,17 @@ function _hexToRgba(hex: string, a: number): string {
 }
 
 /**
- * Inline-стиль цветного чипа категории (Б7а): background rgba(color, 0.10),
- * border 1px solid color, color. Uncategorized — нейтральный (без инлайн-стиля).
+ * Inline-стиль цветного чипа категории (Б7а): background rgba(color, 0.08) +
+ * WebkitTextStroke 0.5px color + color — как в LightboxPanel.vue (без border).
+ * Uncategorized — нейтральный (без инлайн-стиля).
  */
 function chipStyle(cat: string): Record<string, string> | undefined {
   if (cat === 'uncategorized') return undefined
   const color = catColors.value[cat] || FALLBACK_CAT_COLORS[cat] || '#888'
   return {
     color,
-    background: _hexToRgba(color, 0.10),
-    border: `1px solid ${color}`,
+    background: _hexToRgba(color, 0.08),
+    WebkitTextStroke: '0.5px ' + color,
   }
 }
 
@@ -1630,7 +1631,9 @@ watch(pageItems, () => {
   border-radius: 4px;
   background: var(--surface2, #2a2a2a);
   color: var(--text2, #aaa);
-  /* transparent border — цветные чипы (инлайн: 1px solid color) не меняют высоту */
+  /* transparent border — цветные чипы больше не получают инлайн-border (как в
+     лайтбоксе: rgba фон 0.08 + WebkitTextStroke 0.5px); border сохранён для
+     стабильной высоты чипов между цветными и нейтральными */
   border: 1px solid transparent;
 }
 

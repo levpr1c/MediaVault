@@ -6,7 +6,7 @@
  * LightboxShell owns the Escape dispatch.
  */
 
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { MEDIA_URL_FN_KEY } from '../composables/useMediaUrl'
 import { useZoomPan } from '../composables/useZoomPan'
 
@@ -34,12 +34,17 @@ const mediaUrlFn = inject(MEDIA_URL_FN_KEY) || ((p: string) => p)
 
 /* ─── Zoom + pan (manga/gallery fullscreen) ─── */
 const areaRef = ref<HTMLElement | null>(null)
+const spreadRef = ref<HTMLElement | null>(null)
 const { scale, x, y, zoomIn, zoomOut, reset, onWheel, onPointerDown, onPointerMove, onPointerUp, isDragging } =
-  useZoomPan(areaRef)
+  useZoomPan(areaRef, spreadRef)
 
 const spreadStyle = computed(() => ({
   transform: `translate(${x.value}px, ${y.value}px) scale(${scale.value})`,
 }))
+
+// New spread → fresh zoom state (scale 1, centered) — never carry a pan/zoom
+// from the previous spread into the next one.
+watch(() => props.currentSpread, () => reset())
 
 // Ignore drag start on nav/zoom/close buttons (they are children of .manga-area)
 function onAreaPointerDown(e: PointerEvent): void {
@@ -78,6 +83,7 @@ function next(): void {
   >
     <div
       class="manga-spread"
+      ref="spreadRef"
       :class="{ 'no-transition': isDragging }"
       :style="spreadStyle"
       v-if="currentSpreadData"
@@ -169,9 +175,9 @@ function next(): void {
   justify-content: center;
   align-items: center;
   gap: 4px;
-  width: 100%;
-  height: 100%;
-  padding: 8px;
+  width: max-content;
+  max-width: 92vw;
+  max-height: 88vh;
   box-sizing: border-box;
   transform-origin: center center;
   transition: transform .15s ease;
@@ -213,9 +219,10 @@ function next(): void {
 
 .manga-page {
   min-width: 0;
-  height: 100%;
+  max-height: 88vh;
   width: auto;
-  max-width: calc(50% - 4px);
+  max-width: 46vw;
+  height: auto;
   object-fit: contain;
   border-radius: 2px;
 }

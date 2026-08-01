@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import Lightbox, { type LightboxFile } from '../components/Lightbox.vue'
+import LightboxZoom from '../components/LightboxZoom.vue'
 
 /* ───── Minimal mock data ───── */
 const mockFiles = [
@@ -391,6 +392,54 @@ describe('Lightbox.vue', () => {
       // Overlay stays open after dblclick (reset, not exit)
       expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
       expect(wrapper.emitted('close')).toBeFalsy()
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Manga zoom integration: LightboxZoom mounts on zoom-in (B4) ─── */
+  describe('manga zoom integration', () => {
+    // One file with 4 pages → 2 spreads (p1+p2, p3+p4) — nav moves the spread.
+    const mangaZoomFiles = [
+      { id: 'z1', path: '/test/z1.png', name: 'z1.png', type: 'image', _pageUrls: ['/test/z1p1.png', '/test/z1p2.png', '/test/z1p3.png', '/test/z1p4.png'] },
+    ]
+    // LightboxManga also uses .manga-area/.manga-spread/.manga-page — scope
+    // every assertion to the LightboxZoom subtree via findComponent.
+    const zoom = (wrapper: VueWrapper) => wrapper.findComponent(LightboxZoom)
+
+    it('manga "+" mounts LightboxZoom with the spread; close unmounts it', async () => {
+      const wrapper = mountLb({ data: mangaZoomFiles, currentIndex: 0 })
+      await nextTick()
+      // Keyboard '+' (as emitted by LightboxShell) → onShellZoomIn → isZoomed
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
+      await nextTick()
+      expect(zoom(wrapper).exists()).toBe(true)
+      // Active spread renders BOTH pages; counter shows the spread position
+      expect(zoom(wrapper).findAll('.manga-page').length).toBe(2)
+      expect(zoom(wrapper).find('.manga-counter').text()).toBe('1 / 2')
+
+      await zoom(wrapper).find('.manga-close').trigger('click')
+      await nextTick()
+      expect(zoom(wrapper).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('manga zoom-in: prev/next spread nav updates the counter and resets zoom', async () => {
+      const wrapper = mountLb({ data: mangaZoomFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
+      await nextTick()
+
+      // Zoom in so the reset is observable
+      await zoom(wrapper).find('.manga-zoom-plus').trigger('click')
+      expect(zoom(wrapper).find('.manga-spread').attributes('style')).toContain('scale(1.25)')
+
+      // Next spread → LightboxZoom's internal onNavigate updates
+      // currentSpreadIndex in the parent → prop change → reset + counter bump
+      await zoom(wrapper).find('.manga-next').trigger('click')
+      await nextTick()
+      expect(zoom(wrapper).find('.manga-counter').text()).toBe('2 / 2')
+      expect(zoom(wrapper).find('.manga-spread').attributes('style')).toContain('translate(0px, 0px)')
+      expect(zoom(wrapper).find('.manga-spread').attributes('style')).toContain('scale(1)')
       wrapper.unmount()
     })
   })

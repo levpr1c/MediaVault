@@ -7,9 +7,16 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue'
  * buttons) goes through one `setTransform()` write point — exactly ONE ref
  * update per zoom/pan step, no watch chains (avoids the oscillation mistake).
  *
- * Pan is clamped so the scaled content never detaches from its container:
- * `|x| <= (scale - 1) * baseW / 2`, same for y with baseH. The base size is
- * read from `containerRef` (or 0 → no pan when no container is provided).
+ * Pan is clamped so the scaled content never detaches from its container.
+ *
+ * Default (no contentRef — content fills the container, e.g. the default
+ * single-photo zoom): `|x| <= (scale - 1) * containerW / 2`, same for y.
+ *
+ * With `contentRef` (natural-size content centered inside a fullscreen
+ * container, e.g. the manga spread): the clamp is computed from the REAL
+ * content size — `|x| <= max(0, (scale * contentW - containerW) / 2)` — so pan
+ * only unlocks once the scaled content overflows the container, and the
+ * content never runs into "emptiness" inside the fullscreen overlay.
  *
  * Wheel zooms to the cursor: the content point under the pointer keeps its
  * position, so x/y are adjusted consistently with the scale factor.
@@ -24,6 +31,12 @@ const WHEEL_FACTOR_OUT = 0.9
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v))
+}
+
+// clamp(-0, -0, +0) yields -0 (Object.is(-0, 0) === false, renders as
+// translate(-0px)); normalize so a zero pan is a clean +0.
+function normZero(v: number): number {
+  return v === 0 ? 0 : v
 }
 
 export interface UseZoomPanReturn {
@@ -42,7 +55,10 @@ export interface UseZoomPanReturn {
   isDragging: Ref<boolean>
 }
 
-export function useZoomPan(containerRef: Ref<HTMLElement | null> | null = null): UseZoomPanReturn {
+export function useZoomPan(
+  containerRef: Ref<HTMLElement | null> | null = null,
+  contentRef: Ref<HTMLElement | null> | null = null,
+): UseZoomPanReturn {
   const scale = ref(ZOOM_MIN)
   const x = ref(0)
   const y = ref(0)
@@ -58,6 +74,19 @@ export function useZoomPan(containerRef: Ref<HTMLElement | null> | null = null):
 
   /* ─── Pan bounds ─── */
   function maxPan(axis: 'w' | 'h', sc: number): number {
+    const contentEl = contentRef?.value
+    if (contentEl) {
+      // Natural-size content centered in a fullscreen container: pan unlocks
+      // only once the scaled content overflows the container on that axis,
+      // clamped to the overflow half — content never leaves the bounds in
+      // either direction. Zero-size content (no layout) → 0, never NaN.
+      const containerEl = containerRef?.value
+      const cw = contentEl.clientWidth || contentEl.offsetWidth || 0
+      const ch = contentEl.clientHeight || contentEl.offsetHeight || 0
+      const cW = containerEl?.clientWidth || 0
+      const cH = containerEl?.clientHeight || 0
+      return Math.max(0, (sc * (axis === 'w' ? cw : ch) - (axis === 'w' ? cW : cH)) / 2)
+    }
     const el = containerRef?.value
     const base = el ? (axis === 'w' ? el.clientWidth : el.clientHeight) : 0
     return ((sc - 1) * base) / 2
@@ -65,8 +94,8 @@ export function useZoomPan(containerRef: Ref<HTMLElement | null> | null = null):
 
   function clampPan(vx: number, vy: number, sc: number): { x: number; y: number } {
     return {
-      x: clamp(vx, -maxPan('w', sc), maxPan('w', sc)),
-      y: clamp(vy, -maxPan('h', sc), maxPan('h', sc)),
+      x: normZero(clamp(vx, -maxPan('w', sc), maxPan('w', sc))),
+      y: normZero(clamp(vy, -maxPan('h', sc), maxPan('h', sc))),
     }
   }
 

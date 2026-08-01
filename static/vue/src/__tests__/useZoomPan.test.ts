@@ -16,6 +16,25 @@ function makeHarness(width = 1000, height = 600): {
   return { el, containerRef, zp: useZoomPan(containerRef) }
 }
 
+/* Harness for the natural-size content case: a container + a content element
+   with its OWN layout size (manga spread). Sizes are faked — happy-dom has no
+   layout, so clientWidth/clientHeight are always 0 unless defined. */
+function makeContentHarness(contentW = 800, contentH = 400, width = 1000, height = 600): {
+  containerEl: HTMLElement
+  contentEl: HTMLElement
+  zp: ReturnType<typeof useZoomPan>
+} {
+  const containerEl = document.createElement('div')
+  Object.defineProperty(containerEl, 'clientWidth', { value: width, configurable: true })
+  Object.defineProperty(containerEl, 'clientHeight', { value: height, configurable: true })
+  const contentEl = document.createElement('div')
+  Object.defineProperty(contentEl, 'clientWidth', { value: contentW, configurable: true })
+  Object.defineProperty(contentEl, 'clientHeight', { value: contentH, configurable: true })
+  const containerRef: Ref<HTMLElement | null> = ref(containerEl)
+  const contentRef: Ref<HTMLElement | null> = ref(contentEl)
+  return { containerEl, contentEl, zp: useZoomPan(containerRef, contentRef) }
+}
+
 function wheel(deltaY: number, clientX = 500, clientY = 300): WheelEvent {
   const e = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true })
   // happy-dom's WheelEvent constructor drops clientX/clientY from its init —
@@ -147,5 +166,82 @@ describe('useZoomPan', () => {
     expect(zp.isZoomed.value).toBe(false)
     zp.onWheel(wheel(-100)) // 1.1
     expect(zp.isZoomed.value).toBe(true)
+  })
+
+  /* ─── contentRef: natural-size content (manga spread) pan bounds ─── */
+
+  it('contentRef: scale=2 clamps pan to (scale*content - container)/2 per axis', () => {
+    // Container 1000×600, content 800×400 → maxPan X = (2*800-1000)/2 = 300,
+    // maxPan Y = (2*400-600)/2 = 100.
+    const { zp } = makeContentHarness(800, 400, 1000, 600)
+    for (let i = 0; i < 4; i++) zp.zoomIn() // 1.25 → 1.5 → 1.75 → 2
+
+    // Drag far down-right → clamped to +300/+100
+    zp.onPointerDown(pointerDown(0, 0))
+    zp.onPointerMove(pointerMove(10000, 10000))
+    expect(zp.x.value).toBe(300)
+    expect(zp.y.value).toBe(100)
+
+    // Drag far up-left → clamped to -300/-100
+    zp.onPointerMove(pointerMove(-10000, -10000))
+    expect(zp.x.value).toBe(-300)
+    expect(zp.y.value).toBe(-100)
+  })
+
+  it('contentRef: intermediate drags stay inside [-maxPan, maxPan] (never leave bounds)', () => {
+    const { zp } = makeContentHarness(800, 400, 1000, 600)
+    for (let i = 0; i < 4; i++) zp.zoomIn() // scale 2 → maxX = 300, maxY = 100
+
+    // Any pan offset must keep the scaled content fully inside the container:
+    // x ∈ [-300, 300], y ∈ [-100, 100].
+    const attempts: Array<[number, number]> = [
+      [150, 0],
+      [-250, 40],
+      [999, -999],
+      [0, 0],
+      [120, -80],
+    ]
+    for (const [dx, dy] of attempts) {
+      zp.onPointerDown(pointerDown(0, 0))
+      zp.onPointerMove(pointerMove(dx, dy))
+      expect(zp.x.value).toBeGreaterThanOrEqual(-300)
+      expect(zp.x.value).toBeLessThanOrEqual(300)
+      expect(zp.y.value).toBeGreaterThanOrEqual(-100)
+      expect(zp.y.value).toBeLessThanOrEqual(100)
+    }
+  })
+
+  it('contentRef: no pan at scale=1 when content fits inside the container', () => {
+    // (1*800 - 1000)/2 = -100 → clamped to 0 by max(0, …): a natural-size
+    // spread that fits must stay centered, not "run into emptiness".
+    const { zp } = makeContentHarness(800, 400, 1000, 600)
+    zp.onPointerDown(pointerDown(0, 0))
+    zp.onPointerMove(pointerMove(300, 300))
+    expect(zp.x.value).toBe(0)
+    expect(zp.y.value).toBe(0)
+    expect(zp.isZoomed.value).toBe(false)
+  })
+
+  it('contentRef: zero-size content (no layout) clamps to 0, never NaN', () => {
+    // happy-dom has no layout → both client sizes are 0 unless faked.
+    const { zp } = makeContentHarness(0, 0, 0, 0)
+    for (let i = 0; i < 4; i++) zp.zoomIn() // scale 2
+    expect(zp.scale.value).toBe(2)
+    zp.onWheel(wheel(-100, 300, 200))
+    expect(Number.isNaN(zp.x.value)).toBe(false)
+    expect(Number.isNaN(zp.y.value)).toBe(false)
+    expect(zp.x.value).toBe(0)
+    expect(zp.y.value).toBe(0)
+  })
+
+  it('contentRef: zoom out re-clamps pan to the smaller bounds', () => {
+    const { zp } = makeContentHarness(800, 400, 1000, 600)
+    for (let i = 0; i < 4; i++) zp.zoomIn() // scale 2 → maxX = 300
+    zp.onPointerDown(pointerDown(0, 0))
+    zp.onPointerMove(pointerMove(10000, 0))
+    expect(zp.x.value).toBe(300)
+
+    zp.zoomOut() // scale 1.75 → maxX = (1.75*800-1000)/2 = 200
+    expect(zp.x.value).toBe(200)
   })
 })

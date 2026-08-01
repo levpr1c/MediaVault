@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ContentSearch from '../components/ContentSearch.vue'
@@ -205,6 +206,282 @@ describe('ContentSearch.vue grid card DOM behavior', () => {
     expect(wrapper.find('.cs-card').exists()).toBe(true)
     expect(wrapper.find('.cs-card-skeleton').exists()).toBe(false)
     expect(wrapper.find('.cs-card-thumb img').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── SITE_MAP: joyreactor → 'jr' (T4, Б6а) ──────────────────────
+//
+// До фикса SITE_MAP не содержал joyreactor → _source = 'joyreactor'
+// (фолбэк `|| siteKey` в useSearch.ts), и весь JR-флоу
+// (fetchJoyreactorGallery, buildLightboxPath, resultToLightboxItem,
+//  onDownload) был мёртв — все ветки ждут `_source === 'jr'`.
+// ═══════════════════════════════════════════════════════════════
+
+/** Reactive __lbState + Lb.open, повторяющий реальное поведение main.ts */
+function mountCsJr() {
+  const state = reactive({ data: [] as unknown[], currentIndex: 0, isOpen: false })
+  ;(window as unknown as { __lbState?: unknown }).__lbState = state
+  ;(window as unknown as { Lb?: unknown }).Lb = {
+    open: vi.fn((_index: number, data: unknown[], _opts: unknown) => {
+      state.data = data as unknown[]
+      state.currentIndex = _index
+      state.isOpen = true
+    }),
+    close: vi.fn(() => {
+      state.isOpen = false
+    }),
+  }
+  const wrapper = mountCs()
+  return { wrapper, state }
+}
+
+function jrGalleryMeta() {
+  return {
+    pages: [
+      {
+        image_url: 'https://img10.joyreactor.cc/p1.jpg',
+        type: 'image',
+        preview_url: 'https://img10.joyreactor.cc/prev1.jpg',
+        width: 100,
+        height: 200,
+      },
+    ],
+    total_pages: 5,
+    title: 'JR Meta',
+    tags: ['b'],
+  }
+}
+
+function jrStubFetch(searchPayload: Record<string, unknown>): ReturnType<typeof vi.fn> {
+  const fn = vi.fn((url: string | URL | Request) => {
+    const u = String(url)
+    if (u.includes('/api/content-mgmt/plugin-sources')) {
+      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
+    }
+    if (u.includes('/api/tags/autocomplete')) {
+      return Promise.resolve({ ok: true, json: async () => [] })
+    }
+    if (u.includes('/api/content-mgmt/search/joyreactor-gallery')) {
+      return Promise.resolve({ ok: true, json: async () => jrGalleryMeta() })
+    }
+    if (u.includes('/api/content-mgmt/search')) {
+      return Promise.resolve({ ok: true, json: async () => searchPayload })
+    }
+    return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+describe('ContentSearch.vue SITE_MAP: joyreactor → jr (T4)', () => {
+  it('site_key joyreactor → _source "jr", fetchJoyreactorGallery вызван, pageUrls заполнены', async () => {
+    const jrPayload = {
+      results: {
+        joyreactor: {
+          results: [
+            {
+              id: 3001,
+              preview_url: 'https://img10.joyreactor.cc/prev.jpg',
+              file_url: 'https://img10.joyreactor.cc/img.jpg',
+              file_count: 5,
+              title: 'JR Post',
+              tags: ['a'],
+            },
+          ],
+          total: 1,
+        },
+      },
+      cat_colors: {},
+    }
+    const fn = jrStubFetch(jrPayload)
+    const { wrapper, state } = mountCsJr()
+    await flushPromises()
+
+    await wrapper.find('.cs-input').setValue('jr')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    // открываем лайтбокс по JR-карточке
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+
+    const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+    expect(lbOpen).toHaveBeenCalledTimes(1)
+    const items = lbOpen.mock.calls[0][1] as Array<{ _source: string; _sourceSite: string; path: string }>
+    expect(items[0]._source).toBe('jr')
+    expect(items[0]._sourceSite).toBe('JoyReactor')
+    // lightbox path для JR-файла берёт file_url (buildLightboxPath :344-345)
+    expect(items[0].path).toBe('https://img10.joyreactor.cc/img.jpg')
+
+    // watch → fetchJoyreactorGallery → эндпоинт joyreactor-gallery
+    const urls = fn.mock.calls.map((c: unknown[]) => String(c[0]))
+    expect(urls.some(u => u.includes('/api/content-mgmt/search/joyreactor-gallery?id=3001'))).toBe(true)
+
+    // ответ галереи применён к item (pageUrls из meta.pages)
+    const file = (state.data[0] as Record<string, unknown>)
+    expect(file._pageUrls).toEqual(['https://img10.joyreactor.cc/p1.jpg'])
+    expect(file._numPages).toBe(5)
+
+    wrapper.unmount()
+  })
+
+  it('regression: rule34/danbooru/nhentai/plugin — маппинг SITE_MAP и фолбэк не сломаны', async () => {
+    const multiPayload = {
+      results: {
+        joyreactor: { results: [{ id: 3101, file_url: 'https://img10.joyreactor.cc/j.jpg' }], total: 1 },
+        rule34: { results: [{ id: 3102, file_url: 'https://r34.com/f.jpg' }], total: 1 },
+        danbooru: { results: [{ id: 3103, file_url: 'https://dan.com/f.jpg' }], total: 1 },
+        nhentai: { results: [{ id: 3104, mid: 44, file_url: 'https://t.nhentai.net/galleries/44/thumb.jpg' }], total: 1 },
+        myplugin: { results: [{ id: 3105, url: 'https://plugin.example/g' }], total: 1 },
+      },
+      cat_colors: {},
+    }
+    jrStubFetch(multiPayload)
+    const { wrapper } = mountCsJr()
+    await flushPromises()
+
+    await wrapper.find('.cs-input').setValue('multi')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+
+    const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+    const items = lbOpen.mock.calls[0][1] as Array<{ _source: string; path: string }>
+    const sources = items.map(i => i._source)
+    expect(sources).toEqual(['jr', 'r34', 'dan', 'nhentai', 'myplugin'])
+    // прежнее поведение: nhentai не трогаем, path из file_url
+    expect(items[3].path).toBe('https://t.nhentai.net/galleries/44/thumb.jpg')
+    // фолбэк `|| siteKey` для записи без SITE_MAP — как раньше, без краха
+    expect(items[4]._source).toBe('myplugin')
+
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── Б7а: цветные чипы тегов на карточках ───────────────────────
+
+async function mountWithPayload(payload: Record<string, unknown>): Promise<VueWrapper> {
+  const fn = vi.fn((url: string | URL | Request) => {
+    const u = String(url)
+    if (u.includes('/api/content-mgmt/plugin-sources')) {
+      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
+    }
+    if (u.includes('/api/content-mgmt/search')) {
+      return Promise.resolve({ ok: true, json: async () => payload })
+    }
+    return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+  })
+  vi.stubGlobal('fetch', fn)
+
+  const wrapper = mountCs()
+  await flushPromises()
+  await wrapper.find('.cs-input').setValue('tags')
+  await wrapper.find('.cs-search-btn').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
+function inlineStyle(el: Element): string {
+  return (el as HTMLElement).style.cssText
+}
+
+describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
+  it('happy: чип artist — rgba(255,68,68,0.10)+border, чип uncategorized — нейтральный, label цветной', async () => {
+    const wrapper = await mountWithPayload({
+      results: {
+        rule34: {
+          results: [
+            {
+              id: 3003,
+              preview_url: 'https://example.com/p.jpg',
+              file_count: 1,
+              tags_by_category: { artist: ['a'], uncategorized: ['x'] },
+            },
+          ],
+          total: 1,
+        },
+      },
+      cat_colors: {},
+    })
+
+    const groups = wrapper.findAll('.cs-tag-group')
+    expect(groups.length).toBe(2)
+
+    const artistGroup = groups.find(g => g.find('.cs-tag-group-label').text() === 'artist')!
+    const uncatGroup = groups.find(g => g.find('.cs-tag-group-label').text() === 'uncategorized')!
+
+    const labelStyle = inlineStyle(artistGroup.find('.cs-tag-group-label').element)
+    expect(labelStyle).toMatch(/#ff4444|255,\s*68,\s*68/)
+
+    const chipStyleText = inlineStyle(artistGroup.find('.cs-tag-chip').element)
+    expect(chipStyleText).toMatch(/rgba\(255,\s*68,\s*68/)
+    expect(chipStyleText).toMatch(/1px\s+solid/)
+    expect(chipStyleText).toMatch(/#ff4444|255,\s*68,\s*68/)
+
+    const uncatChipStyle = inlineStyle(uncatGroup.find('.cs-tag-chip').element)
+    expect(uncatChipStyle).not.toMatch(/rgba\(/)
+    expect(uncatChipStyle).not.toMatch(/1px\s+solid/)
+
+    wrapper.unmount()
+  })
+
+  it('failure: категория вне catColors/FALLBACK (DB-override) → фолбэк #888 без краха', async () => {
+    const wrapper = await mountWithPayload({
+      results: {
+        rule34: {
+          results: [
+            {
+              id: 3004,
+              preview_url: 'https://example.com/p.jpg',
+              file_count: 1,
+              tags_by_category: { series: ['saga'] },
+            },
+          ],
+          total: 1,
+        },
+      },
+      cat_colors: { series: '#ffaa00' },
+    })
+
+    const group = wrapper.find('.cs-tag-group')
+    const labelStyle = inlineStyle(group.find('.cs-tag-group-label').element)
+    expect(labelStyle).toMatch(/#ffaa00|255,\s*170,\s*0/)
+
+    const chipStyleText = inlineStyle(group.find('.cs-tag-chip').element)
+    expect(chipStyleText).toMatch(/rgba\(255,\s*170,\s*0/)
+    expect(chipStyleText).toMatch(/1px\s+solid/)
+
+    wrapper.unmount()
+  })
+
+  it('failure: неизвестная категория → фолбэк FALLBACK/#888, без краха', async () => {
+    const wrapper = await mountWithPayload({
+      results: {
+        rule34: {
+          results: [
+            {
+              id: 3005,
+              preview_url: 'https://example.com/p.jpg',
+              file_count: 1,
+              tags_by_category: { mystery: ['zzz'] },
+            },
+          ],
+          total: 1,
+        },
+      },
+      cat_colors: {},
+    })
+
+    const chipStyleText = inlineStyle(wrapper.find('.cs-tag-chip').element)
+    expect(chipStyleText).toMatch(/rgba\(136,\s*136,\s*136/)
+    expect(chipStyleText).toMatch(/1px\s+solid/)
+    expect(chipStyleText).toMatch(/#888/)
 
     wrapper.unmount()
   })

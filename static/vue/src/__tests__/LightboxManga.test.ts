@@ -23,7 +23,7 @@ function mountManga(pageUrls: string[], pageTypes?: string[]): VueWrapper {
    happy-dom's Image never fires load events, so we stub it with a
    controllable class:
    - autoFireImages=true  → assigning src fires onload synchronously
-     (keeps the pre-Б1 navigation tests working);
+     (instant nav tests keep working; preload settles at mount);
    - autoFireImages=false → tests fire onload/onerror manually, or rely
      on the 10s race-protected timeout via vi.useFakeTimers().        */
 interface MockImageEntry {
@@ -156,101 +156,123 @@ describe('LightboxManga.vue', () => {
     })
   })
 
-  /* ─── Б1: spread navigation waits for the target spread's photos ─── */
-  describe('spread navigation waits for target spread image load', () => {
-    it('(a) nextSpread does NOT switch until target images load, then switches', async () => {
+  /* ─── Б1: навигация мгновенная, префетч следующего разворота в фоне ─── */
+  describe('Б1: instant navigation + background prefetch', () => {
+    it('(a) nextSpread changes currentSpread IMMEDIATELY (no onload wait)', async () => {
       autoFireImages = false
       const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
       await nextTick()
+
+      // mount: currentSpread watch prefetched spread 1 in the background
+      expect(mockImages.map(i => i.src)).toEqual(['/p3.jpg', '/p4.jpg'])
+
       const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
       const p = nav.nextSpread()
       await nextTick()
 
-      // target images created, but onload not fired yet → still on spread 1
-      expect(mockImages).toHaveLength(2)
-      expect(mockImages.map(i => i.src)).toEqual(['/p3.jpg', '/p4.jpg'])
-      expect(wrapper.find('.manga-counter').text()).toBe('1-2 / 4')
-      expect(wrapper.emitted('update:current-spread')).toBeFalsy()
-      // loading indicator visible while waiting
+      // navigation is instant — it never waits for the photos' onload
+      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
+      expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
+      // target spread is not ready yet → shimmer is shown as a fallback
       expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(true)
 
-      // now the photos finish loading → navigation proceeds
+      // photos finish loading → shimmer removed
       mockImages.forEach(i => i.onload?.())
       await p
-      await nextTick()
-
-      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
-      expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
-      const srcs = wrapper.findAll('.manga-page').map(pg => pg.attributes('src'))
-      expect(srcs).toEqual(['/p3.jpg', '/p4.jpg'])
-      // loading indicator removed after navigation completes
-      expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
-      wrapper.unmount()
-    })
-
-    it('(b) onerror also unlocks navigation (no hang)', async () => {
-      autoFireImages = false
-      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
-      await nextTick()
-      const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
-      const p = nav.nextSpread()
-      await nextTick()
-      expect(wrapper.find('.manga-counter').text()).toBe('1-2 / 4')
-      expect(wrapper.emitted('update:current-spread')).toBeFalsy()
-
-      mockImages.forEach(i => i.onerror?.())
-      await p
-      await nextTick()
-
-      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
-      expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
-      wrapper.unmount()
-    })
-
-    it('(c) 10s timeout unlocks navigation even if onload never fires', async () => {
-      autoFireImages = false
-      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
-      await nextTick()
-      vi.useFakeTimers()
-      const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
-      const p = nav.nextSpread()
-      await nextTick()
-
-      // photos never load → still on spread 1
-      expect(wrapper.find('.manga-counter').text()).toBe('1-2 / 4')
-      expect(wrapper.emitted('update:current-spread')).toBeFalsy()
-
-      // 10s race-protected timeout fires → navigation must proceed
-      vi.advanceTimersByTime(10_000)
-      await p
-      await nextTick()
-
-      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
-      expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
-      wrapper.unmount()
-    })
-
-    it('(d) async navigation returns a Promise (preloadSpread is awaited)', async () => {
-      autoFireImages = false
-      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
-      await nextTick()
-      const vm = wrapper.vm as unknown as {
-        nextSpread: () => Promise<void>
-        prevSpread: () => Promise<void>
-      }
-      const nextP = vm.nextSpread()
-      expect(nextP).toBeInstanceOf(Promise)
-      const prevP = vm.prevSpread()
-      expect(prevP).toBeInstanceOf(Promise)
-
-      // resolve both pending navigation chains (prev target = spread 0, next target = spread 1)
-      mockImages.forEach(i => {
-        i.onload?.()
-        i.onerror?.()
+      await vi.waitFor(() => {
+        expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
       })
+      wrapper.unmount()
+    })
+
+    it('(b) fast double-flip: both transitions instant, no race/hang', async () => {
+      autoFireImages = false
+      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg', '/p5.jpg', '/p6.jpg'])
       await nextTick()
-      await nextP
-      await prevP
+      const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
+
+      // two flips back-to-back before ANY onload fires
+      const p1 = nav.nextSpread()
+      const p2 = nav.nextSpread()
+      await nextTick()
+
+      expect(wrapper.find('.manga-counter').text()).toBe('5-6 / 6')
+      expect(wrapper.emitted('update:current-spread')!.map(e => e[0])).toEqual([1, 2])
+      // spread 2 preload started from the direct call (spread 3 does not exist)
+      expect(mockImages.map(i => i.src)).toEqual(['/p3.jpg', '/p4.jpg', '/p5.jpg', '/p6.jpg'])
+      // still on an unloaded spread → shimmer as fallback
+      expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(true)
+
+      // settle all preloads → current spread (2) ready → shimmer removed
+      mockImages.forEach(i => i.onload?.())
+      await Promise.all([p1, p2])
+      await vi.waitFor(() => {
+        expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
+      })
+      wrapper.unmount()
+    })
+
+    it('(c) preload onerror is swallowed — no unhandled rejection', async () => {
+      const unhandled: unknown[] = []
+      const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+      process.on('unhandledRejection', onUnhandled)
+      try {
+        autoFireImages = false
+        const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
+        await nextTick()
+        const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
+        await nav.nextSpread()
+        await nextTick()
+
+        // all pending images error out → preload settles via allSettled
+        mockImages.forEach(i => i.onerror?.())
+        await vi.waitFor(() => {
+          expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
+        })
+
+        expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
+        expect(unhandled).toEqual([])
+        wrapper.unmount()
+      } finally {
+        process.off('unhandledRejection', onUnhandled)
+      }
+    })
+
+    it('(d) watch prefetches the NEXT spread after currentSpread changes', async () => {
+      autoFireImages = false
+      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg', '/p5.jpg', '/p6.jpg'])
+      await nextTick()
+
+      // mount prefetch: spread 1
+      expect(mockImages.map(i => i.src)).toEqual(['/p3.jpg', '/p4.jpg'])
+
+      const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
+      nav.nextSpread()
+      await nextTick()
+
+      // watch fired → spread 2 prefetched in the background
+      expect(mockImages.map(i => i.src)).toEqual(['/p3.jpg', '/p4.jpg', '/p5.jpg', '/p6.jpg'])
+      wrapper.unmount()
+    })
+
+    it('(e) broken URL: 10s timeout unlocks the prefetch, shimmer is fallback only', async () => {
+      autoFireImages = false
+      vi.useFakeTimers()
+      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
+      await nextTick()
+      const nav = wrapper.vm as unknown as { nextSpread: () => Promise<void> }
+      nav.nextSpread()
+      await nextTick()
+
+      // navigation never hangs even though onload never fires
+      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
+      expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(true)
+
+      // 10s race-protected timeout fires → prefetch settles → shimmer removed
+      vi.advanceTimersByTime(10_000)
+      await vi.waitFor(() => {
+        expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
+      })
       wrapper.unmount()
     })
   })

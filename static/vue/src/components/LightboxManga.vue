@@ -26,6 +26,13 @@ const currentSpread = ref(0)
 const loadedUpTo = ref(0)
 const loading = ref(false)
 
+// Б1: loadedSet — развороты, чей preload уже завершился (onload/onerror/таймаут).
+// Навигация к готовому развороту мгновенная и без шиммера.
+const loadedSet = new Set<number>()
+// Б1: защита от дублей — не более одного in-flight preload на разворот.
+const inFlight = new Set<number>()
+const noop = (): void => {}
+
 interface SpreadPage {
   url: string
   type: string | undefined
@@ -75,6 +82,12 @@ watch(() => props.pageUrls, () => {
   loadSpreads()
 }, { immediate: true })
 
+// Б1: после смены текущего разворота — фоновая подгрузка следующего
+// (fire-and-forget: навигация никогда не ждёт сеть)
+watch(() => currentSpread.value, () => {
+  preloadSpread(currentSpread.value + 1).catch(noop)
+}, { immediate: true })
+
 function goToSpread(idx: number): void {
   if (totalSpreads.value <= 0) return
   if (idx < 0) idx = 0
@@ -87,12 +100,13 @@ function goToSpread(idx: number): void {
   }
 }
 
-// Б1: preloadSpread waits for onload/onerror of ALL pages of the target
-// spread (10s race-protected timeout, Promise.allSettled), so navigation
-// never switches to a spread whose photos are still blank.
+// Б1: preloadSpread ждёт onload/onerror ВСЕХ страниц целевого разворота
+// (10s race-protected таймаут, Promise.allSettled), но никогда не блокирует
+// навигацию — вызывается fire-and-forget из watch/prev/nextSpread.
 async function preloadSpread(idx: number): Promise<void> {
   const spread = spreads.value[idx]
-  if (!spread) return
+  if (!spread || loadedSet.has(idx) || inFlight.has(idx)) return
+  inFlight.add(idx)
   const load = (src: string) => new Promise<HTMLImageElement | null>(res => {
     const img = new Image()
     const t = setTimeout(() => res(null), 10000)
@@ -100,35 +114,44 @@ async function preloadSpread(idx: number): Promise<void> {
     img.onerror = () => { clearTimeout(t); res(null) }
     img.src = src
   })
-  await Promise.allSettled(
-    spread.pages
-      .filter(page => page.type !== 'video')
-      .map(page => load(mediaUrlFn(page.url)))
-  )
+  try {
+    await Promise.allSettled(
+      spread.pages
+        .filter(page => page.type !== 'video')
+        .map(page => load(mediaUrlFn(page.url)))
+    )
+  } finally {
+    inFlight.delete(idx)
+    loadedSet.add(idx)
+    // текущий разворот готов → снимаем шиммер
+    if (currentSpread.value === idx) loading.value = false
+  }
 }
 
+// Б1: навигация мгновенная — goToSpread сразу, preload НЕ блокирует.
+// Шиммер (loading) — только фолбэк, пока целевой разворот ещё не готов.
 async function prevSpread(): Promise<void> {
   const target = currentSpread.value - 1
   if (target < 0) return
-  loading.value = true
-  try {
-    await preloadSpread(target)
-    goToSpread(target)
-  } finally {
+  if (!loadedSet.has(target)) {
+    loading.value = true
+    preloadSpread(target).catch(noop)
+  } else {
     loading.value = false
   }
+  goToSpread(target)
 }
 
 async function nextSpread(): Promise<void> {
   const target = currentSpread.value + 1
   if (target >= totalSpreads.value) return
-  loading.value = true
-  try {
-    await preloadSpread(target)
-    goToSpread(target)
-  } finally {
+  if (!loadedSet.has(target)) {
+    loading.value = true
+    preloadSpread(target).catch(noop)
+  } else {
     loading.value = false
   }
+  goToSpread(target)
 }
 
 function toggleZoom(): void {

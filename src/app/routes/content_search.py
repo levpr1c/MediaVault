@@ -20,6 +20,7 @@ from ..auth import require_admin, require_auth
 from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, load_settings
 from ..database import (
     _NHENTAI_TYPE_MAP,
+    _R34_CAT_PREFIXES,
     _ensure_categories,
     _ensure_db_schema,
     find_file_in_db,
@@ -549,6 +550,11 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
             uncategorized = []
             for t in remaining:
                 db_cat = db_cat_map.get(t)
+                # Rule34 namespace prefix heuristic (mirrors database._categorize_r34_tag):
+                # 'artist:x' → artist, 'character:y' → character, 'series:z' → copyright,
+                # even without a DB record. Unknown prefixes stay uncategorized.
+                if not db_cat and isinstance(t, str) and ':' in t:
+                    db_cat = _R34_CAT_PREFIXES.get(t.split(':', 1)[0].lower())
                 if db_cat:
                     tags_by_cat.setdefault(db_cat, []).append(t)
                 else:

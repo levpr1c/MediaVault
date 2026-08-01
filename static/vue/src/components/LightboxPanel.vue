@@ -30,6 +30,8 @@ const props = defineProps<{
   galleryApplyFilterFn?: (() => void) | null
   prefix?: string
   isAdmin?: boolean
+  /** Category → tags source of truth (Content Search `_tagsByCategory`); overrides file.tags grouping */
+  tagsByCategory?: Record<string, string[]>
 }>()
 
 /* ───── Emits ───── */
@@ -71,12 +73,46 @@ function parseTags(str: string): string[] {
 
 /* ───── Grouped tags (computed from file + category data) ───── */
 
+const FALLBACK_CAT_COLORS: Record<string, string> = {
+  artist: '#ff4444',
+  character: '#44cc44',
+  copyright: '#4488ff',
+  translator: '#ff8800',
+  general: '#cccccc',
+  meta: '#999999',
+  language: '#aa66cc',
+  category: '#ffaa00',
+  uncategorized: '#666666',
+}
+
 const groupedTags = computed<GroupedTags>(() => {
   if (!props.file) return { groups: [], noCat: [] }
-  const tags = parseTags(props.file.tags || '')
   const catList = props.getCatListFn?.() || []
   const catLookup: Record<string, CatItem> = {}
   catList.forEach(c => { catLookup[c.name] = c })
+
+  // tagsByCategory prop is the source of truth when present and non-empty:
+  // group order + colors come from it, including tags absent from file.tags.
+  const tbc = props.tagsByCategory
+  if (tbc && Object.keys(tbc).length) {
+    const groups: { cat: CatItem; tags: string[] }[] = []
+    const noCat: string[] = []
+    for (const catName in tbc) {
+      const tags = (tbc[catName] || []).filter(Boolean)
+      if (!tags.length) continue
+      if (catName === 'uncategorized') {
+        noCat.push(...tags)
+      } else {
+        groups.push({
+          cat: catLookup[catName] || { name: catName, color: FALLBACK_CAT_COLORS[catName] || '#888' },
+          tags,
+        })
+      }
+    }
+    return { groups, noCat }
+  }
+
+  const tags = parseTags(props.file.tags || '')
   const groups: { cat: CatItem; tags: string[] }[] = []
   const groupMap: Record<string, string[]> = {}
   const noCat: string[] = []

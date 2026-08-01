@@ -231,6 +231,10 @@ const toolbarZoomClass = computed(() => ({
   'lb-zoom-toolbar': isZoomed.value
 }))
 const _slideshowInterval = computed(() => props.slideshowInterval || 3000)
+const currentTagsByCategory = computed<Record<string, string[]> | undefined>(() => {
+  const f = currentFile.value as (LightboxFile & { _tagsByCategory?: Record<string, string[]> }) | null
+  return f?._tagsByCategory
+})
 const groupedTags = computed(() => {
   if (!currentFile.value) return { groups: [] as { cat: CatItem; tags: string[] }[], noCat: [] as string[] }
   const tags = parseTags(currentFile.value.tags || '')
@@ -1109,6 +1113,7 @@ onUnmounted(() => {
           :galleryApplyFilterFn
           :prefix="p"
           :isAdmin
+          :tagsByCategory="currentTagsByCategory"
           @add-tag="addTag"
           @remove-tag="removeTag"
           @download="handleDownload"

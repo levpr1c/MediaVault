@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import Lightbox, { type LightboxFile } from '../components/Lightbox.vue'
+import LightboxManga from '../components/LightboxManga.vue'
 import LightboxZoom from '../components/LightboxZoom.vue'
 
 /* ───── Minimal mock data ───── */
@@ -292,15 +293,131 @@ describe('Lightbox.vue', () => {
     })
   })
 
-  /* ─── Manga PgUp/PgDn → FILE change (todo 7) ─── */
-  describe('manga pgup/pgdn file change', () => {
+  /* ─── Resize keeps spread aspect (Б3a: onResize → applyPreSize in manga) ─── */
+  describe('resize keeps spread aspect', () => {
+    beforeEach(() => {
+      document.body.innerHTML = ''
+    })
+
+    it('manga + resize keeps the spread aspect, does NOT collapse to a single photo', async () => {
+      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      const wrapper = mountLbReal({
+        data: [{
+          id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
+          _pageUrls: ['/test/p1.png', '/test/p2.png'],
+          _pageSizes: [{ width: 500, height: 700 }, { width: 500, height: 700 }],
+        }],
+      })
+      await nextTick()
+      const before = boxSize()
+      expect(before.w / before.h).toBeCloseTo(10 / 7, 2)
+      // Give the first .manga-page img natural dimensions: the OLD sizeAuto
+      // branch read it and collapsed the box to ONE photo (5:7).
+      const img = document.body.querySelector('.manga-page') as HTMLImageElement | null
+      expect(img).toBeTruthy()
+      Object.defineProperty(img!, 'naturalWidth', { value: 500, configurable: true })
+      Object.defineProperty(img!, 'naturalHeight', { value: 700, configurable: true })
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0 })
+      window.dispatchEvent(new Event('resize'))
+      await nextTick()
+      const after = boxSize()
+      expect(after.w).toBeGreaterThan(0)
+      expect(after.h).toBeGreaterThan(0)
+      expect(after.w / after.h).toBeCloseTo(10 / 7, 2)
+      wrapper.unmount()
+    })
+
+    it('default mode + resize still re-sizes from the image (sizeAuto branch unchanged)', async () => {
+      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      const wrapper = mountLbReal({
+        data: [{ id: '1', path: '/test/img1.png', name: 'img1.png', type: 'image' }],
+      })
+      await nextTick()
+      const img = document.body.querySelector('.lightbox-media img') as HTMLImageElement | null
+      expect(img).toBeTruthy()
+      Object.defineProperty(img!, 'naturalWidth', { value: 800, configurable: true })
+      Object.defineProperty(img!, 'naturalHeight', { value: 1200, configurable: true })
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0 })
+      window.dispatchEvent(new Event('resize'))
+      await nextTick()
+      const { w, h } = boxSize()
+      expect(w).toBeGreaterThan(0)
+      expect(h).toBeGreaterThan(0)
+      expect(w / h).toBeCloseTo(2 / 3, 2)
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Manga PgUp/PgDn → SPREAD navigation (Б3c; reverses wave-e T7 for manga) ─── */
+  describe('manga pgup/pgdn spread navigation', () => {
+    // One file with 4 pages → 2 spreads (p1+p2, p3+p4) — PgDn moves the spread.
     const mangaFiles = [
-      { id: 'm1', path: '/test/m1.png', name: 'm1.png', type: 'image', _pageUrls: ['/test/m1p1.png', '/test/m1p2.png'] },
+      { id: 'm1', path: '/test/m1.png', name: 'm1.png', type: 'image', _pageUrls: ['/test/m1p1.png', '/test/m1p2.png', '/test/m1p3.png', '/test/m1p4.png'] },
       { id: 'm2', path: '/test/m2.png', name: 'm2.png', type: 'image', _pageUrls: ['/test/m2p1.png', '/test/m2p2.png'] },
     ]
+    // happy-dom's Image never fires load → autoFire on src assignment so the
+    // async prevSpread/nextSpread complete (pattern from LightboxManga.test.ts).
+    let autoFireImages: boolean
+    class MockImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      get src(): string { return this._src }
+      set src(value: string) { this._src = value; if (autoFireImages) this.onload?.() }
+    }
+    beforeEach(() => {
+      autoFireImages = true
+      vi.stubGlobal('Image', MockImage)
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
 
-    it('manga, PgUp → currentIndex changes (FILE change, not spread)', async () => {
-      const wrapper = mountLb({ data: mangaFiles, currentIndex: 1 })
+    const manga = (wrapper: VueWrapper) => wrapper.findComponent(LightboxManga)
+    const counter = (wrapper: VueWrapper) => manga(wrapper).find('.manga-counter').text()
+    // spread nav is async (preloadSpread → allSettled → goToSpread → flush)
+    const flushNav = async () => { await new Promise(r => setTimeout(r, 0)); await nextTick() }
+
+    it('manga, PgDn → nextSpread: counter "3-4 / 4", NO file change', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      expect(counter(wrapper)).toBe('1-2 / 4')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      await flushNav()
+      expect(counter(wrapper)).toBe('3-4 / 4')
+      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('manga, PgUp → prevSpread: counter back to "1-2 / 4", NO file change', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      await flushNav()
+      expect(counter(wrapper)).toBe('3-4 / 4')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      await flushNav()
+      expect(counter(wrapper)).toBe('1-2 / 4')
+      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('manga, PgUp at the first spread does not navigate (boundary safe)', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      await flushNav()
+      expect(counter(wrapper)).toBe('1-2 / 4')
+      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
+      expect(manga(wrapper).emitted('update:current-spread')).toBeFalsy()
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Default/gallery PgUp/PgDn → FILE change (Б3c fallback, unchanged) ─── */
+  describe('default pgup/pgdn file change', () => {
+    it('default (non-manga), PgUp → file change (currentIndex decremented)', async () => {
+      const wrapper = mountLb({ currentIndex: 1 })
       await nextTick()
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
       await nextTick()
@@ -310,33 +427,14 @@ describe('Lightbox.vue', () => {
       wrapper.unmount()
     })
 
-    it('manga, PgDn → currentIndex changes (FILE change, not spread)', async () => {
-      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+    it('default (non-manga), PgDn → file change (currentIndex incremented)', async () => {
+      const wrapper = mountLb({ currentIndex: 0 })
       await nextTick()
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
       await nextTick()
       const emitted = wrapper.emitted('update:currentIndex')
       expect(emitted).toBeTruthy()
       expect(emitted![0][0]).toBe(1)
-      wrapper.unmount()
-    })
-
-    it('manga mounts with @page-up/@page-down wired (no mount errors)', async () => {
-      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
-      await nextTick()
-      expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
-      await nextTick()
-      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
-      wrapper.unmount()
-    })
-
-    it('manga, PgUp at first file does not navigate below 0 (boundary safe)', async () => {
-      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
-      await nextTick()
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
-      await nextTick()
-      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
       wrapper.unmount()
     })
   })

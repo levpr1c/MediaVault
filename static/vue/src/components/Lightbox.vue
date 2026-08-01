@@ -579,13 +579,21 @@ function onShellZoomOut() {
     zoomOut()
   }
 }
-// PgUp/PgDn change the FILE in every mode (spread flipping stays on ←/→,
-// which route through onShellNavigatePrev/Next → mangaRef.prevSpread/nextSpread)
+// PgUp/PgDn: in manga → spread flip (same as ←/→ via mangaRef); in
+// gallery/default → file change.
 function onShellPageUp() {
-  navigatePrev()
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    mangaRef.value.prevSpread()
+  } else {
+    navigatePrev()
+  }
 }
 function onShellPageDown() {
-  navigateNext()
+  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
+    mangaRef.value.nextSpread()
+  } else {
+    navigateNext()
+  }
 }
 function goFirst() {
   emit('update:currentIndex', 0)
@@ -900,7 +908,12 @@ function onOverlayTouchEnd(_e: TouchEvent) {
 function onResize() {
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   resizeRAF = requestAnimationFrame(() => {
-    if (props.isOpen && !isZoomed.value) sizeAuto()
+    if (props.isOpen && !isZoomed.value) {
+      // manga/gallery: keep the SPREAD aspect — sizeAuto reads the first
+      // .manga-page img and would collapse the box to a single photo.
+      if (mode.value === 'manga' || mode.value === 'gallery') applyPreSize()
+      else sizeAuto()
+    }
     if (props.isOpen && !isZoomed.value) updateToolbarPos()
   })
 }
@@ -1208,7 +1221,7 @@ onUnmounted(() => {
             </button>
           </div>
           <div class="lb-shortcuts-grid">
-            <div class="lb-shortcut"><kbd>PgUp</kbd><kbd>PgDn</kbd><span>Prev/Next file (all modes)</span></div>
+            <div class="lb-shortcut"><kbd>PgUp</kbd><kbd>PgDn</kbd><span>Prev/Next spread (manga) / file (gallery/default)</span></div>
             <div class="lb-shortcut"><kbd>&larr;</kbd><kbd>&rarr;</kbd><span>Prev/Next spread (manga) / file (gallery/default)</span></div>
             <div class="lb-shortcut"><kbd>Space</kbd><span>Pause video</span></div>
             <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>

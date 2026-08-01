@@ -369,7 +369,16 @@ function buildLightboxPath(r: CsResultWithSource): string {
   } else if (r._source === 'eh') {
     path = r.thumbnail || r.preview_url || ''
   } else if (r._source === 'jr') {
-    path = r.file_url || r.preview_url || r.thumbnail || ''
+    // Видео-посты: file_url из поиска — битый /pics/post/full/*.webm (настоящий
+    // URL живёт в /pics/post/webm/ и доступен только через joyreactor-gallery).
+    // В default-режиме лайтбокса показываем постер (preview_url), само видео
+    // придёт через _pageUrls → manga-режим (LightboxManga рендерит page.type==='video').
+    // Фото и гифы (рендерятся как <img>) — file_url как есть.
+    if (isVideoUrl(r.file_url || '')) {
+      path = r.preview_url || r.thumbnail || ''
+    } else {
+      path = r.file_url || r.preview_url || r.thumbnail || ''
+    }
   } else {
     path = r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
   }

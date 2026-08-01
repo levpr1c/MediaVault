@@ -493,3 +493,77 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     wrapper.unmount()
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── JR выдача в лайтбокс: фото/видео/гиф (buildLightboxPath) ────
+//
+// Бэкенд в search-результате для видео-постов отдаёт битый file_url
+// (/pics/post/full/*.webm — настоящий URL в /pics/post/webm/ доступен
+// только через joyreactor-gallery). buildLightboxPath для jr должен
+// в default-режиме отдавать ПОСТЕР (preview_url), а не битое видео;
+// фото и гифы (рендерятся как <img>) — file_url как есть.
+// ═══════════════════════════════════════════════════════════════
+
+describe('ContentSearch.vue JR выдача в лайтбокс: фото/видео/гиф', () => {
+  async function openLbForJr(payload: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
+    jrStubFetch(payload)
+    const { wrapper } = mountCsJr()
+    await flushPromises()
+    await wrapper.find('.cs-input').setValue('jr')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+    const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+    const items = lbOpen.mock.calls[0][1] as Array<Record<string, unknown>>
+    wrapper.unmount()
+    return items
+  }
+
+  function jrPayload(fileUrl: string, previewUrl: string): Record<string, unknown> {
+    return {
+      results: {
+        joyreactor: {
+          results: [{ id: 3201, preview_url: previewUrl, file_url: fileUrl, file_count: 1, tags: ['a'] }],
+          total: 1,
+        },
+      },
+      cat_colors: {},
+    }
+  }
+
+  it('video-пост: path = постер (preview_url), НЕ битый file_url (.webm)', async () => {
+    const items = await openLbForJr(jrPayload(
+      'https://img10.joyreactor.cc/pics/post/full/slug-123.webm',
+      'https://img10.joyreactor.cc/pics/post/static/slug-123.jpeg',
+    ))
+    // битый webm из поиска НЕ должен попадать в path (лайтбокс показал бы чёрный <video>)
+    expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/static/slug-123.jpeg')
+    // а настоящий видео-URL придёт через joyreactor-gallery → _pageUrls (watch)
+    expect(items[0]._gid).toBe(3201)
+  })
+
+  it('gif-пост: path = file_url (.gif, рендерится как <img>, браузер анимирует)', async () => {
+    const items = await openLbForJr(jrPayload(
+      'https://img10.joyreactor.cc/pics/post/full/slug-456.gif',
+      'https://img10.joyreactor.cc/pics/post/slug-456.gif',
+    ))
+    expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/full/slug-456.gif')
+  })
+
+  it('фото-пост: path = file_url (.jpg)', async () => {
+    const items = await openLbForJr(jrPayload(
+      'https://img10.joyreactor.cc/pics/post/full/slug-789.jpg',
+      'https://img10.joyreactor.cc/pics/post/slug-789.jpg',
+    ))
+    expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/full/slug-789.jpg')
+  })
+
+  it('video-пост без preview_url: path пустой (фолбэк), без краха', async () => {
+    const items = await openLbForJr(jrPayload(
+      'https://img10.joyreactor.cc/pics/post/full/slug-111.webm',
+      '',
+    ))
+    expect(items[0].path).toBe('')
+  })
+})

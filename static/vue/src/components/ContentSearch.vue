@@ -278,6 +278,32 @@ function getTruncatedTags(r: CsResultWithSource): string {
   return tagsStr.length > 80 ? tagsStr.slice(0, 80) + '...' : tagsStr || 'no tags'
 }
 
+/* ── Colored tag chips ────────────────────────────────────────── */
+
+/** hex (#rrggbb / #rgb) → rgba string, рецепт LightboxPanel.vue:50-55 + поддержка 3-значного hex */
+function _hexToRgba(hex: string, a: number): string {
+  let h = hex.replace('#', '')
+  if (h.length === 3) h = h.split('').map(c => c + c).join('')
+  const r = parseInt(h.slice(0, 2), 16)
+  const g = parseInt(h.slice(2, 4), 16)
+  const b = parseInt(h.slice(4, 6), 16)
+  return `rgba(${r},${g},${b},${a})`
+}
+
+/**
+ * Inline-стиль цветного чипа категории (Б7а): background rgba(color, 0.10),
+ * border 1px solid color, color. Uncategorized — нейтральный (без инлайн-стиля).
+ */
+function chipStyle(cat: string): Record<string, string> | undefined {
+  if (cat === 'uncategorized') return undefined
+  const color = catColors.value[cat] || FALLBACK_CAT_COLORS[cat] || '#888'
+  return {
+    color,
+    background: _hexToRgba(color, 0.10),
+    border: `1px solid ${color}`,
+  }
+}
+
 function getSourceLabel(r: CsResultWithSource): string {
   return sourceLabels.value[r._source] || r._source
 }
@@ -1089,7 +1115,7 @@ watch(pageItems, () => {
                   <span class="cs-tag-group-label" :style="{ color: catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888' }">
                     {{ cat }}
                   </span>
-                  <span v-for="tag in tags.slice(0, 3)" :key="tag" class="cs-tag-chip">{{ tag }}</span>
+                  <span v-for="tag in tags.slice(0, 3)" :key="tag" class="cs-tag-chip" :style="chipStyle(cat)">{{ tag }}</span>
                   <span v-if="tags.length > 3" class="cs-tag-more">+{{ tags.length - 3 }}</span>
                 </div>
               </div>
@@ -1604,6 +1630,8 @@ watch(pageItems, () => {
   border-radius: 4px;
   background: var(--surface2, #2a2a2a);
   color: var(--text2, #aaa);
+  /* transparent border — цветные чипы (инлайн: 1px solid color) не меняют высоту */
+  border: 1px solid transparent;
 }
 
 .cs-tag-group {

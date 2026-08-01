@@ -296,7 +296,8 @@ class ApiRawBackend:
         """NHentai search via v2 JSON API (public, no key needed).
 
         Search API returns simplified results with relative thumbnail paths.
-        Full metadata (tags, page URLs) requires fetch_gallery per item.
+        Tags are resolved from tag_ids via a batch /api/v2/tags/ids call;
+        full page metadata still requires fetch_gallery per item.
 
         If query is purely numeric, treat it as a gallery ID lookup
         via _fetch_nhentai() instead of a search.
@@ -313,6 +314,12 @@ class ApiRawBackend:
                         'thumbnail': meta.get('preview_url', ''),
                         'preview_url': meta.get('preview_url', ''),
                         'tags': meta.get('tags', []),
+                        'tag_artist': meta.get('tag_artist', []),
+                        'tag_character': meta.get('tag_character', []),
+                        'tag_copyright': meta.get('tag_copyright', []),
+                        'tag_general': meta.get('tag_general', []),
+                        'tag_language': meta.get('tag_language', []),
+                        'tag_category': meta.get('tag_category', []),
                         'pages': meta.get('num_pages', 0),
                     }],
                     'total': 1,
@@ -332,8 +339,44 @@ class ApiRawBackend:
             if r.status_code != 200:
                 return {'results': [], 'total': 0}
             d = r.json()
+            galleries = d.get('result', [])
+            # v2 search returns tag_ids (int[]) — batch-resolve via /api/v2/tags/ids, max 100/request (no N+1: search rate limit ~20/min)
+            unique_ids = set()
+            for g in galleries:
+                unique_ids.update(g.get('tag_ids') or [])
+            tag_map = {}
+            if unique_ids:
+                tag_map = await self._resolve_nhentai_tag_ids(sorted(unique_ids))
             results = []
-            for g in d.get('result', []):
+            for g in galleries:
+                tag_names = []
+                tag_artist = []
+                tag_character = []
+                tag_copyright = []
+                tag_general = []
+                tag_language = []
+                tag_category = []
+                for tid in (g.get('tag_ids') or []):
+                    entry = tag_map.get(tid)
+                    if not entry:
+                        continue
+                    name = entry.get('name', '')
+                    if not name:
+                        continue
+                    tag_names.append(name)
+                    ttype = entry.get('type', '')
+                    if ttype == 'artist':
+                        tag_artist.append(name)
+                    elif ttype == 'character':
+                        tag_character.append(name)
+                    elif ttype == 'parody':
+                        tag_copyright.append(name)
+                    elif ttype == 'language':
+                        tag_language.append(name)
+                    elif ttype == 'category':
+                        tag_category.append(name)
+                    else:
+                        tag_general.append(name)
                 mid = str(g.get('media_id', '') or '')
                 thumb_rel = g.get('thumbnail', '')
                 results.append({
@@ -342,7 +385,13 @@ class ApiRawBackend:
                     'mid': mid,
                     'thumbnail': f"https://t.nhentai.net/{thumb_rel}" if thumb_rel else '',
                     'preview_url': f"https://t.nhentai.net/{thumb_rel}" if thumb_rel else '',
-                    'tags': [],
+                    'tags': tag_names,
+                    'tag_artist': tag_artist,
+                    'tag_character': tag_character,
+                    'tag_copyright': tag_copyright,
+                    'tag_general': tag_general,
+                    'tag_language': tag_language,
+                    'tag_category': tag_category,
                     'pages': g.get('num_pages', 0),
                 })
             total = d.get('total', len(results))
@@ -351,6 +400,32 @@ class ApiRawBackend:
         except Exception as e:
             log_debug_red('[NHentai] search exception: %s', e)
         return {'results': [], 'total': 0}
+
+    async def _resolve_nhentai_tag_ids(self, tag_ids):
+        """Batch-resolve nhentai tag IDs to {id: {type, name}} via /api/v2/tags/ids.
+
+        Chunked at 100 ids per request. On failure logs and returns an empty map —
+        the caller falls back to results without tags (search must never crash).
+        """
+        tag_map = {}
+        try:
+            async with httpx.AsyncClient() as client:
+                for i in range(0, len(tag_ids), 100):
+                    chunk = tag_ids[i:i + 100]
+                    r = await client.get(
+                        'https://nhentai.net/api/v2/tags/ids',
+                        params={'ids': ','.join(str(t) for t in chunk)},
+                        headers={'User-Agent': UA},
+                        timeout=HTTP_TIMEOUT_MEDIUM
+                    )
+                    log_debug_red('[NHentai] tags/ids: status=%d, ids=%d', r.status_code, len(chunk))
+                    if r.status_code == 200:
+                        for entry in r.json():
+                            if isinstance(entry, dict) and entry.get('id') is not None:
+                                tag_map[entry['id']] = entry
+        except Exception as e:
+            log_debug_red('[NHentai] tags/ids exception: %s', e)
+        return tag_map
 
     async def search(self, site, query, page=1, settings=None):
         """Search for posts by tag/category/author query."""

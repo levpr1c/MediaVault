@@ -774,6 +774,9 @@ class GraphQLClient:
         # Build slug from tags+author for URL fallback
         post_slug = self._build_slug(post)
 
+        # Dedup guard for the HTML merge below: attr_nums already emitted here
+        seen_attr_nums: set[int] = set()
+
         for attr in attributes:
             img = attr.get("image") or {}
             if not img:
@@ -790,6 +793,7 @@ class GraphQLClient:
                 _, attr_num = parse_relay_id(attr_relay_id)
             except ValueError:
                 continue
+            seen_attr_nums.add(attr_num)
 
             content_type = "image"
             if img_type.lower() in ("gif",):
@@ -808,8 +812,14 @@ class GraphQLClient:
                     url = video_entry["video_url"]
                     pv = video_entry.get("poster_url") or build_preview_url(attr_num, "jpg")
                 else:
-                    logger.warning("No video URL found for attr_num=%d in post %s (type=%s), skipping", attr_num, post.numeric_id, img_type)
-                    continue
+                    logger.warning(
+                        "No video URL found for attr_num=%d in post %s (type=%s), using slug fallback",
+                        attr_num, post.numeric_id, img_type,
+                    )
+                    # Keep the content slot (do NOT skip) — mirrors the image
+                    # branch below; the CDN may still serve the constructed URL.
+                    url = build_full_url(attr_num, img_type, post_slug)
+                    pv = build_preview_url(attr_num, img_type, post_slug)
             else:
                 # For images: prefer constructed slug URL over HTML-extracted
                 # HTML extraction may return slug-less URLs which CDN serves
@@ -826,6 +836,36 @@ class GraphQLClient:
                 height=height,
             )
             contents.append(content)
+
+        # Merge HTML-extracted media that the GraphQL attributes list did not
+        # expose: the post HTML can contain more images/videos than the API
+        # node reports. Dedup by attr_num via seen_attr_nums.
+        for attr_num, img_entry in image_lookup.items():
+            if attr_num in seen_attr_nums:
+                continue
+            url = img_entry.get("url") if img_entry else None
+            if not url:
+                continue
+            url_ext = (url.rsplit(".", 1)[-1] or "").lower()
+            contents.append(PostContent(
+                id=base64.b64encode(f"PostAttributePicture:{attr_num}".encode()).decode(),
+                url=url,
+                preview_url=img_entry.get("preview_url") or build_preview_url(attr_num, url_ext or "jpeg", post_slug),
+                content_type="gif" if url_ext == "gif" else "image",
+            ))
+
+        for attr_num, video_entry in video_lookup.items():
+            if attr_num in seen_attr_nums:
+                continue
+            video_url = video_entry.get("video_url") if video_entry else None
+            if not video_url:
+                continue
+            contents.append(PostContent(
+                id=base64.b64encode(f"PostAttributePicture:{attr_num}".encode()).decode(),
+                url=video_url,
+                preview_url=video_entry.get("poster_url") or build_preview_url(attr_num, "jpg", post_slug),
+                content_type="video",
+            ))
 
         post.file_count = len(contents)
         return post, contents

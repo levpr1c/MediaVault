@@ -108,6 +108,56 @@ def _make_gallery_page(total: int, pages: list, tags: list, meta: dict) -> dict:
     }
 
 
+def _build_jr_gallery_result(post, contents: list, post_id: str) -> dict:
+    """Build the JoyReactor gallery result dict.
+
+    Shared by _prefetch_jr_pages, api_content_search_joyreactor_gallery and the
+    unified api_content_search_gallery so the prefetch cache and the direct
+    response can never diverge (e.g. a stale single-image cache entry).
+    """
+    pages = []
+    for i, c in enumerate(contents, 1):
+        image_url = _normalize_gallery_url(c.url)
+        preview_url = _normalize_gallery_url(c.preview_url)
+        pages.append({
+            'page_number': i,
+            'image_url': image_url,
+            'preview_url': preview_url,
+            'page_url': image_url,
+            'poster_url': preview_url,
+            'file_url': image_url,
+            'width': c.width,
+            'height': c.height,
+            'type': c.content_type,
+        })
+
+    total_pages = len(pages)
+    tag_list = [{'name': t.name} for t in post.tags]
+    tag_names = [t.name for t in post.tags]
+    return {
+        'title': post.text or '',
+        'pages': pages,
+        'total_pages': total_pages,
+        'tags': tag_list,
+        'author': post.author.username if post.author else '',
+        'nsfw': post.nsfw,
+        'need_proxy': False,
+        'total': total_pages,
+        'meta': _make_gallery_page(
+            total=total_pages,
+            pages=pages,
+            tags=tag_names,
+            meta={
+                'title': post.text or '',
+                'artist': post.author.username if post.author else '',
+                'type': 'joyreactor',
+                'source_url': f'https://joyreactor.cc/post/{post_id}',
+                'need_proxy': False,
+            },
+        )['meta'],
+    }
+
+
 def _build_nhentai_gallery_pages(meta: dict) -> list[dict]:
     """Build unified gallery pages from nhentai meta (pure, no network).
 
@@ -171,48 +221,9 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
                 continue
 
             contents = details.contents or []
-            pages = []
-            for i, c in enumerate(contents, 1):
-                image_url = _normalize_gallery_url(c.url)
-                preview_url = _normalize_gallery_url(c.preview_url)
-                pages.append({
-                    'page_number': i,
-                    'image_url': image_url,
-                    'preview_url': preview_url,
-                    'page_url': image_url,
-                    'poster_url': preview_url,
-                    'file_url': image_url,
-                    'width': c.width,
-                    'height': c.height,
-                    'type': c.content_type,
-                })
-
-            total_pages = len(pages)
-            tag_list = [{'name': t.name} for t in details.post.tags]
-            tag_names = [t.name for t in details.post.tags]
-            _jr_prefetch_cache[post_id] = {
-                'title': details.post.text or '',
-                'pages': pages,
-                'total_pages': total_pages,
-                'tags': tag_list,
-                'author': details.post.author.username if details.post.author else '',
-                'nsfw': details.post.nsfw,
-                'total': total_pages,
-                'meta': _make_gallery_page(
-                    total=total_pages,
-                    pages=pages,
-                    tags=tag_names,
-                    meta={
-                        'title': details.post.text or '',
-                        'artist': details.post.author.username if details.post.author else '',
-                        'type': 'joyreactor',
-                        'source_url': f'https://joyreactor.cc/post/{post_id}',
-                        'need_proxy': False,
-                    },
-                )['meta'],
-            }
+            _jr_prefetch_cache[post_id] = _build_jr_gallery_result(details.post, contents, post_id)
             _jr_prefetch_cache_ts[post_id] = time.time()
-            log_debug_red('[JR Prefetch] cached post_id=%s pages=%d', post_id, len(pages))
+            log_debug_red('[JR Prefetch] cached post_id=%s pages=%d', post_id, len(contents))
         except Exception as e:
             log_debug_red('[JR Prefetch] failed post_id=%s error=%s', post_id, e)
 
@@ -719,49 +730,14 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     post = details.post
     contents = details.contents or []
 
-    pages = []
-    for i, c in enumerate(contents, 1):
-        image_url = _normalize_gallery_url(c.url)
-        preview_url = _normalize_gallery_url(c.preview_url)
-        pages.append({
-            'page_number': i,
-            'image_url': image_url,
-            'preview_url': preview_url,
-            'page_url': image_url,
-            'poster_url': preview_url,
-            'file_url': image_url,
-            'width': c.width,
-            'height': c.height,
-            'type': c.content_type,
-        })
+    result = _build_jr_gallery_result(post, contents, post_id)
+    # Write the fresh result into the prefetch cache so a later request within
+    # TTL never serves a stale (e.g. single-image) prefetch entry.
+    _jr_prefetch_cache[post_id] = result
+    _jr_prefetch_cache_ts[post_id] = time.time()
 
-    log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s pages=%d tags=%d', post_id, len(pages), len(post.tags))
-    tag_list = [{'name': t.name} for t in post.tags]
-    tag_names = [t.name for t in post.tags]
-    total_pages = len(pages)
-    return {
-        'title': post.text or '',
-        'pages': pages,
-        'total_pages': total_pages,
-        'tags': tag_list,
-        'author': post.author.username if post.author else '',
-        'nsfw': post.nsfw,
-        'need_proxy': False,
-        # Unified GalleryPage fields (backward-compatible)
-        'total': total_pages,
-        'meta': _make_gallery_page(
-            total=total_pages,
-            pages=pages,
-            tags=tag_names,
-            meta={
-                'title': post.text or '',
-                'artist': post.author.username if post.author else '',
-                'type': 'joyreactor',
-                'source_url': f'https://joyreactor.cc/post/{post_id}',
-                'need_proxy': False,
-            },
-        )['meta'],
-    }
+    log_debug_red('[ContentSearch] joyreactor_gallery: post_id=%s pages=%d tags=%d', post_id, len(contents), len(post.tags))
+    return result
 
 
 @content_search_router.get('/api/content-mgmt/search/plugin-gallery')
@@ -977,47 +953,13 @@ async def api_content_search_gallery(request: Request, user: dict = Depends(requ
 
         post = details.post
         contents = details.contents or []
-        pages = []
-        for i, c in enumerate(contents, 1):
-            image_url = _normalize_gallery_url(c.url)
-            preview_url = _normalize_gallery_url(c.preview_url)
-            pages.append({
-                'page_number': i,
-                'image_url': image_url,
-                'preview_url': preview_url,
-                'page_url': image_url,
-                'poster_url': preview_url,
-                'file_url': image_url,
-                'width': c.width,
-                'height': c.height,
-                'type': c.content_type,
-            })
 
-        tag_list = [{'name': t.name} for t in post.tags]
-        tag_names = [t.name for t in post.tags]
-        total_pages = len(pages)
-        return {
-            'title': post.text or '',
-            'pages': pages,
-            'total_pages': total_pages,
-            'tags': tag_list,
-            'author': post.author.username if post.author else '',
-            'nsfw': post.nsfw,
-            'need_proxy': False,
-            'total': total_pages,
-            'meta': _make_gallery_page(
-                total=total_pages,
-                pages=pages,
-                tags=tag_names,
-                meta={
-                    'title': post.text or '',
-                    'artist': post.author.username if post.author else '',
-                    'type': 'joyreactor',
-                    'source_url': f'https://joyreactor.cc/post/{gallery_id}',
-                    'need_proxy': False,
-                },
-            )['meta'],
-        }
+        result = _build_jr_gallery_result(post, contents, gallery_id)
+        # Fresh result into the prefetch cache — same desync fix as the
+        # dedicated joyreactor-gallery endpoint.
+        _jr_prefetch_cache[gallery_id] = result
+        _jr_prefetch_cache_ts[gallery_id] = time.time()
+        return result
 
     # ── Plugin ────────────────────────────────────────────────────────────
     if source == 'plugin':

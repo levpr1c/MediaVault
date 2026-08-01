@@ -451,6 +451,9 @@ class JoyReactorGraphQLNoLogin:
             id=relay_id, numeric_id=numeric_id, tags=tags, author=author,
         ))
 
+        # Dedup guard for the HTML merge below: attr_nums already emitted here
+        seen_attr_nums: set[int] = set()
+
         for attr in node.get("attributes", []) or []:
             img = attr.get("image") or {}
             if not img:
@@ -467,6 +470,7 @@ class JoyReactorGraphQLNoLogin:
                 _, attr_num = parse_relay_id(attr_relay_id)
             except ValueError:
                 continue
+            seen_attr_nums.add(attr_num)
 
             content_type = "image"
             if img_type.lower() in ("gif",):
@@ -514,6 +518,35 @@ class JoyReactorGraphQLNoLogin:
                 content_type=content_type,
                 width=width,
                 height=height,
+            ))
+
+        # Mirror of the auth client merge: HTML can expose more images/videos
+        # than the GraphQL attributes list. Dedup by attr_num.
+        for attr_num, img_entry in image_lookup.items():
+            if attr_num in seen_attr_nums:
+                continue
+            url = img_entry.get("url") if img_entry else None
+            if not url:
+                continue
+            url_ext = (url.rsplit(".", 1)[-1] or "").lower()
+            contents.append(PostContent(
+                id=base64.b64encode(f"PostAttributePicture:{attr_num}".encode()).decode(),
+                url=url,
+                preview_url=img_entry.get("preview_url") or build_preview_url(attr_num, url_ext or "jpeg", post_slug),
+                content_type="gif" if url_ext == "gif" else "image",
+            ))
+
+        for attr_num, video_entry in video_lookup.items():
+            if attr_num in seen_attr_nums:
+                continue
+            video_url = video_entry.get("video_url") if video_entry else None
+            if not video_url:
+                continue
+            contents.append(PostContent(
+                id=base64.b64encode(f"PostAttributePicture:{attr_num}".encode()).decode(),
+                url=video_url,
+                preview_url=video_entry.get("poster_url") or build_preview_url(attr_num, "jpg", post_slug),
+                content_type="video",
             ))
 
         post = Post(

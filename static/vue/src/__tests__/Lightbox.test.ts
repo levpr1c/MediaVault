@@ -367,6 +367,50 @@ describe('Lightbox.vue', () => {
     })
   })
 
+  /* ─── Zoom keeps spread aspect: onMediaLoad must NOT collapse the manga
+         spread box to a single photo when the zoom overlay imgs fire load ─── */
+  describe('zoom keeps spread aspect', () => {
+    beforeEach(() => {
+      document.body.innerHTML = ''
+    })
+
+    it('manga spread keeps 10:7 aspect when entering zoom (overlay img load does not collapse the box)', async () => {
+      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      const wrapper = mountLbReal({
+        data: [{
+          id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
+          _pageUrls: ['/test/p1.png', '/test/p2.png'],
+          _pageSizes: [{ width: 500, height: 700 }, { width: 500, height: 700 }],
+        }],
+      })
+      await nextTick()
+      const before = boxSize()
+      expect(before.w).toBeGreaterThan(0)
+      expect(before.h).toBeGreaterThan(0)
+      expect(before.w / before.h).toBeCloseTo(10 / 7, 2)
+
+      // Enter zoom: the overlay imgs mount and fire load with a SINGLE page's
+      // natural size — without the onMediaLoad guard this collapses the box
+      // to one photo (5:7).
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
+      await nextTick()
+      expect(document.body.querySelector('.zoom-overlay')).toBeTruthy()
+      const overlayImgs = document.body.querySelectorAll('.zoom-overlay-img')
+      expect(overlayImgs.length).toBe(2)
+      for (const img of overlayImgs) {
+        Object.defineProperty(img, 'naturalWidth', { value: 500, configurable: true })
+        Object.defineProperty(img, 'naturalHeight', { value: 700, configurable: true })
+        img.dispatchEvent(new Event('load'))
+      }
+      await nextTick()
+      const after = boxSize()
+      expect(after.w).toBeGreaterThan(0)
+      expect(after.h).toBeGreaterThan(0)
+      expect(after.w / after.h).toBeCloseTo(10 / 7, 2)
+      wrapper.unmount()
+    })
+  })
+
   /* ─── Manga PgUp/PgDn → FILE change; ←/→ → SPREAD change (Б3c wave-g) ─── */
   describe('manga pgup/pgdn file change, arrows spread nav', () => {
     // One file with 4 pages → 2 spreads (p1+p2, p3+p4) — arrows move the spread.

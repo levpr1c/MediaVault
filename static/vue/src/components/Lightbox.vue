@@ -490,7 +490,7 @@ function onMediaLoad(e: Event) {
   const target = e.target as (HTMLImageElement | HTMLVideoElement)
   const w = 'naturalWidth' in target ? target.naturalWidth : ('videoWidth' in target ? target.videoWidth : 0)
   const h = 'naturalHeight' in target ? target.naturalHeight : ('videoHeight' in target ? target.videoHeight : 0)
-  if (w) sizeLb(w, h)
+  if (w && !isZoomed.value) sizeLb(w, h)
   navFading.value = false
   applySlideIn()
   nextTick(() => {

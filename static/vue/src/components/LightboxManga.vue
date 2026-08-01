@@ -24,6 +24,7 @@ const totalPages = computed(() => props.pageUrls.length)
 const totalSpreads = computed(() => Math.ceil(totalPages.value / 2))
 const currentSpread = ref(0)
 const loadedUpTo = ref(0)
+const loading = ref(false)
 
 interface SpreadPage {
   url: string
@@ -86,27 +87,48 @@ function goToSpread(idx: number): void {
   }
 }
 
-function preloadSpread(idx: number): void {
+// Б1: preloadSpread waits for onload/onerror of ALL pages of the target
+// spread (10s race-protected timeout, Promise.allSettled), so navigation
+// never switches to a spread whose photos are still blank.
+async function preloadSpread(idx: number): Promise<void> {
   const spread = spreads.value[idx]
   if (!spread) return
-  for (const page of spread.pages) {
-    if (page.type !== 'video') {
-      const img = new Image()
-      img.src = mediaUrlFn(page.url)
-    }
+  const load = (src: string) => new Promise<HTMLImageElement | null>(res => {
+    const img = new Image()
+    const t = setTimeout(() => res(null), 10000)
+    img.onload = () => { clearTimeout(t); res(img) }
+    img.onerror = () => { clearTimeout(t); res(null) }
+    img.src = src
+  })
+  await Promise.allSettled(
+    spread.pages
+      .filter(page => page.type !== 'video')
+      .map(page => load(mediaUrlFn(page.url)))
+  )
+}
+
+async function prevSpread(): Promise<void> {
+  const target = currentSpread.value - 1
+  if (target < 0) return
+  loading.value = true
+  try {
+    await preloadSpread(target)
+    goToSpread(target)
+  } finally {
+    loading.value = false
   }
 }
 
-function prevSpread(): void {
-  const target = currentSpread.value - 1
-  if (target >= 0) preloadSpread(target)
-  goToSpread(target)
-}
-
-function nextSpread(): void {
+async function nextSpread(): Promise<void> {
   const target = currentSpread.value + 1
-  if (target < totalSpreads.value) preloadSpread(target)
-  goToSpread(target)
+  if (target >= totalSpreads.value) return
+  loading.value = true
+  try {
+    await preloadSpread(target)
+    goToSpread(target)
+  } finally {
+    loading.value = false
+  }
 }
 
 function toggleZoom(): void {
@@ -142,7 +164,7 @@ function next(): void {
 <template>
   <div class="lb-manga-viewer">
     <div class="manga-area">
-      <div v-if="spreads.length" class="manga-spread" :key="currentSpread">
+      <div v-if="spreads.length" class="manga-spread" :class="{ 'manga-loading': loading }" :key="currentSpread">
         <template v-for="(page, j) in spreads[currentSpread]?.pages ?? []" :key="j">
           <video
             v-if="page.type === 'video'"
@@ -223,6 +245,25 @@ function next(): void {
   align-items: center;
   gap: 3px;
   animation: lbSpreadFade 250ms ease;
+}
+
+/* Б1: subtle shimmer overlay while the target spread's photos load */
+.manga-loading {
+  position: relative;
+}
+
+.manga-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, .35);
+  animation: lbMangaShimmer 800ms ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+@keyframes lbMangaShimmer {
+  from { opacity: .2; }
+  to { opacity: .6; }
 }
 
 @keyframes lbSpreadFade {

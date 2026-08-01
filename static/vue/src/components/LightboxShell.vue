@@ -61,6 +61,7 @@ function onKeydown(e: KeyboardEvent) {
     if (e.key === ' ') { e.preventDefault(); if (props.isVideo) emit('video-toggle-play'); return }
     if (e.key === 'Home') { e.preventDefault(); emit('go-first'); return }
     if (e.key === 'End') { e.preventDefault(); emit('go-last'); return }
+    if (e.key === '?' || e.key === '/') { e.preventDefault(); emit('toggle-help'); return }
     return
   }
   // Default mode

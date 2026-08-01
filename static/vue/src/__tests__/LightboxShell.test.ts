@@ -87,6 +87,35 @@ describe('LightboxShell.vue', () => {
     wrapper.unmount()
   })
 
+  /* (d) '?' and '/' in manga/gallery → toggle-help (Б3c wave-g); '?' in default keeps previous behavior */
+  it('manga mode, ? → emits toggle-help', () => {
+    const wrapper = mountShell({ mode: 'manga' })
+    fireKey('?')
+    expect(wrapper.emitted('toggle-help')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('manga mode, / → emits toggle-help', () => {
+    const wrapper = mountShell({ mode: 'manga' })
+    fireKey('/')
+    expect(wrapper.emitted('toggle-help')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('gallery mode, ? → emits toggle-help', () => {
+    const wrapper = mountShell({ mode: 'gallery' })
+    fireKey('?')
+    expect(wrapper.emitted('toggle-help')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('default mode, ? → emits toggle-help (previous behavior)', () => {
+    const wrapper = mountShell({ mode: 'default' })
+    fireKey('?')
+    expect(wrapper.emitted('toggle-help')).toBeTruthy()
+    wrapper.unmount()
+  })
+
   /* Ignored when closed or typing in an input */
   it('does nothing when isOpen=false', () => {
     const wrapper = mountShell({ isOpen: false })

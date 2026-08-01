@@ -367,9 +367,9 @@ describe('Lightbox.vue', () => {
     })
   })
 
-  /* ─── Manga PgUp/PgDn → SPREAD navigation (Б3c; reverses wave-e T7 for manga) ─── */
-  describe('manga pgup/pgdn spread navigation', () => {
-    // One file with 4 pages → 2 spreads (p1+p2, p3+p4) — PgDn moves the spread.
+  /* ─── Manga PgUp/PgDn → FILE change; ←/→ → SPREAD change (Б3c wave-g) ─── */
+  describe('manga pgup/pgdn file change, arrows spread nav', () => {
+    // One file with 4 pages → 2 spreads (p1+p2, p3+p4) — arrows move the spread.
     const mangaFiles = [
       { id: 'm1', path: '/test/m1.png', name: 'm1.png', type: 'image', _pageUrls: ['/test/m1p1.png', '/test/m1p2.png', '/test/m1p3.png', '/test/m1p4.png'] },
       { id: 'm2', path: '/test/m2.png', name: 'm2.png', type: 'image', _pageUrls: ['/test/m2p1.png', '/test/m2p2.png'] },
@@ -397,34 +397,61 @@ describe('Lightbox.vue', () => {
     // spread nav is async (preloadSpread → allSettled → goToSpread → flush)
     const flushNav = async () => { await new Promise(r => setTimeout(r, 0)); await nextTick() }
 
-    it('manga, PgDn → nextSpread: counter "3-4 / 4", NO file change', async () => {
+    it('manga, PgUp → file change (update:currentIndex decremented), prevSpread NOT called', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 1 })
+      await nextTick()
+      expect(counter(wrapper)).toBe('1-2 / 2')
+      const prevSpy = vi.spyOn(manga(wrapper).vm as any, 'prevSpread')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      await nextTick()
+      expect(prevSpy).not.toHaveBeenCalled()
+      const emitted = wrapper.emitted('update:currentIndex')
+      expect(emitted).toBeTruthy()
+      expect(emitted![0][0]).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('manga, PgDn → file change (update:currentIndex incremented), nextSpread NOT called', async () => {
+      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      await nextTick()
+      const nextSpy = vi.spyOn(manga(wrapper).vm as any, 'nextSpread')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      await nextTick()
+      expect(nextSpy).not.toHaveBeenCalled()
+      const emitted = wrapper.emitted('update:currentIndex')
+      expect(emitted).toBeTruthy()
+      expect(emitted![0][0]).toBe(1)
+      wrapper.unmount()
+    })
+
+    it('manga, ArrowRight → nextSpread: counter "3-4 / 4", NO file change', async () => {
       const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
       await nextTick()
       expect(counter(wrapper)).toBe('1-2 / 4')
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
       await flushNav()
       expect(counter(wrapper)).toBe('3-4 / 4')
       expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
       wrapper.unmount()
     })
 
-    it('manga, PgUp → prevSpread: counter back to "1-2 / 4", NO file change', async () => {
+    it('manga, ArrowLeft → prevSpread: counter back to "1-2 / 4", NO file change', async () => {
       const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
       await nextTick()
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
       await flushNav()
       expect(counter(wrapper)).toBe('3-4 / 4')
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }))
       await flushNav()
       expect(counter(wrapper)).toBe('1-2 / 4')
       expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
       wrapper.unmount()
     })
 
-    it('manga, PgUp at the first spread does not navigate (boundary safe)', async () => {
+    it('manga, ArrowLeft at the first spread does not navigate (boundary safe)', async () => {
       const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
       await nextTick()
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }))
       await flushNav()
       expect(counter(wrapper)).toBe('1-2 / 4')
       expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
@@ -454,6 +481,24 @@ describe('Lightbox.vue', () => {
       const emitted = wrapper.emitted('update:currentIndex')
       expect(emitted).toBeTruthy()
       expect(emitted![0][0]).toBe(1)
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Keyboard shortcuts help (Б3c wave-g): PgUp/PgDn = file, ←/→ = spreads,
+         ? = help. '?' opens the overlay from default mode (previous behavior). ─── */
+  describe('keyboard shortcuts help', () => {
+    it('help text: PgUp/PgDn = Prev/Next file, ←/→ = spreads in manga, ? = help', async () => {
+      const wrapper = mountLb()
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', cancelable: true }))
+      await nextTick()
+      const grid = wrapper.find('.lb-shortcuts-grid')
+      expect(grid.exists()).toBe(true)
+      const text = grid.text()
+      expect(text).toContain('Prev/Next file')
+      expect(text).toContain('spread (manga)')
+      expect(text).toContain('Show this help')
       wrapper.unmount()
     })
   })

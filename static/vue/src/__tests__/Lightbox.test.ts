@@ -1,9 +1,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import Lightbox, { type LightboxFile } from '../components/Lightbox.vue'
 import LightboxManga from '../components/LightboxManga.vue'
 import LightboxZoom from '../components/LightboxZoom.vue'
+
+/* ───── CSS source contract (happy-dom не инжектит <style> из SFC — см. notepad wave-e T4) ───── */
+const SFC_PATH = join(process.cwd(), 'src/components/Lightbox.vue')
+const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8')
+
+function cssBlock(selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = SFC_SOURCE.match(new RegExp(esc + '\\s*\\{([^}]*)\\}'))
+  return m ? m[1]! : ''
+}
 
 /* ───── Minimal mock data ───── */
 const mockFiles = [
@@ -219,6 +231,14 @@ describe('Lightbox.vue', () => {
       await nextTick()
       expect(wrap.classes()).not.toContain('lb-loaded')
       wrapper.unmount()
+    })
+
+    it('.lb-img-wrap.lb-loaded has background:transparent, base rule keeps the rgba pre-load bg', () => {
+      // Source contract: happy-dom doesn't inject the SFC <style>, so assert the CSS in the source.
+      const loaded = cssBlock('.lb-img-wrap.lb-loaded')
+      expect(loaded).toMatch(/background:\s*transparent/)
+      const base = cssBlock('.lb-img-wrap')
+      expect(base).toContain('background:rgba(255,255,255,0.04)')
     })
   })
 

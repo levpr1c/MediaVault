@@ -1259,6 +1259,8 @@ onUnmounted(() => {
 .lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:4px}
 .lb-img-wrap::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.08) 50%,transparent 100%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;pointer-events:none;z-index:1}
 .lb-img-wrap.lb-loaded::before{animation:none;opacity:0}
+/* Static pre-load bg hides once the image is loaded (no light glow around non-fullscreen photos) */
+.lb-img-wrap.lb-loaded{background:transparent}
 @keyframes lb-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
 .lb-img-wrap img{opacity:0;transition:opacity .3s ease}
 .lb-img-wrap img[loaded]{opacity:1}

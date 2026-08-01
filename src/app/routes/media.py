@@ -58,6 +58,13 @@ PROXY_HEADERS = {
     "Accept-Encoding": "gzip, deflate, br",
 }
 
+# ── Per-site referers for CDN hosts ──
+# CDN отдаёт контент только с referer основного сайта (img*.joyreactor.cc
+# → https://joyreactor.cc/, эталон: tasks/content_search.py). Ключ — суффикс hostname (endswith).
+REFERER_MAP = {
+    '.joyreactor.cc': 'https://joyreactor.cc/',
+}
+
 
 # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -436,6 +443,10 @@ async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
                 referer = 'https://danbooru.donmai.us/'
             else:
                 referer = f'{parsed.scheme}://{parsed.netloc}/'
+                for suffix, site_referer in REFERER_MAP.items():
+                    if parsed.netloc.endswith(suffix):
+                        referer = site_referer
+                        break
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=PROXY_HEADERS) as client:
                 resp = await client.get(url, headers={**PROXY_HEADERS, "Referer": referer})
             if resp.status_code == 200:
@@ -506,11 +517,15 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
                                 status_code=upstream.status_code,
                                 media_type=upstream.headers.get('content-type', 'text/plain'),
                             )
+                        log_warning('api_media: upstream returned %d %s for %s',
+                                    upstream.status_code, upstream.reason_phrase, filepath)
                         raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
                     ct = upstream.headers.get('content-type', 'application/octet-stream')
                     if not ct.startswith('image/') and not ct.startswith('video/'):
                         log_debug_yellow('api_media: upstream content-type %s is not an image or video', ct)
                         if 'text/html' in ct:
+                            log_warning('api_media: upstream returned non-image content (text/html) %d %s for %s',
+                                        upstream.status_code, upstream.reason_phrase, filepath)
                             raise HTTPException(502, detail='Upstream returned non-image content (text/html)')
                         raise HTTPException(404)
                     _PROXY_MAX_BYTES = 10 * 1024 * 1024

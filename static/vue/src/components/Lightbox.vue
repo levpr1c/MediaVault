@@ -8,7 +8,6 @@ import LightboxManga from './LightboxManga.vue'
 import LightboxGallery from './LightboxGallery.vue'
 import LightboxToolbar from './LightboxToolbar.vue'
 import LightboxPanel from './LightboxPanel.vue'
-import LightboxZoom from './LightboxZoom.vue'
 
 /* ───────── Types ───────── */
 export interface LightboxFile {
@@ -232,7 +231,6 @@ const toolbarZoomClass = computed(() => ({
   'lb-zoom-toolbar': isZoomed.value
 }))
 const _slideshowInterval = computed(() => props.slideshowInterval || 3000)
-const zoomActive = computed(() => isZoomed.value && (mode.value === 'manga' || mode.value === 'gallery'))
 const groupedTags = computed(() => {
   if (!currentFile.value) return { groups: [] as { cat: CatItem; tags: string[] }[], noCat: [] as string[] }
   const tags = parseTags(currentFile.value.tags || '')
@@ -267,6 +265,10 @@ const spreads = computed(() => {
   return result
 })
 const currentSpreadIndex = ref(0)
+const currentSpreadPages = computed(() => {
+  const spread = spreads.value[currentSpreadIndex.value]
+  return spread ? spread.pages : []
+})
 
 /* ───────── Helpers ───────── */
 function _id(name: string) { return p.value + name.charAt(0).toUpperCase() + name.slice(1) }
@@ -340,10 +342,6 @@ function exitZoom() {
 
 function toggleZoom() {
   if (isVideo.value) return
-  if (mode.value === 'manga' || mode.value === 'gallery') {
-    isZoomed.value = !isZoomed.value
-    return
-  }
   if (isZoomed.value) { exitZoom(); return }
   const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
   if (img) flipSourceRect.value = img.getBoundingClientRect()
@@ -566,18 +564,10 @@ function onShellNavigateNext() {
   }
 }
 function onShellZoomIn() {
-  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
-    isZoomed.value = true
-  } else {
-    zoomIn()
-  }
+  zoomIn()
 }
 function onShellZoomOut() {
-  if ((mode.value === 'manga' || mode.value === 'gallery') && mangaRef.value) {
-    isZoomed.value = false
-  } else {
-    zoomOut()
-  }
+  zoomOut()
 }
 // PgUp/PgDn: in manga → spread flip (same as ←/→ via mangaRef); in
 // gallery/default → file change.
@@ -732,11 +722,7 @@ function onImgLoad(i: number, e: Event) {
 function onShellEscape() {
   if (showShortcutsHelp.value) { showShortcutsHelp.value = false; return }
   if (isZoomed.value) {
-    if (mode.value === 'manga' || mode.value === 'gallery') {
-      isZoomed.value = false
-    } else {
-      exitZoom()
-    }
+    exitZoom()
     return
   }
   if (document.fullscreenElement) return
@@ -847,10 +833,13 @@ function onOverlayWheel(e: WheelEvent) {
   const img = (e.currentTarget as HTMLElement).querySelector('.zoom-overlay-img') as HTMLElement | null
   if (img) {
     const rect = img.getBoundingClientRect()
-    const mouseX = e.clientX - rect.left - rect.width / 2
-    const mouseY = e.clientY - rect.top - rect.height / 2
-    overlayX.value = mouseX - (mouseX - overlayX.value) * (newScale / overlayScale.value)
-    overlayY.value = mouseY - (mouseY - overlayY.value) * (newScale / overlayScale.value)
+    // Zoom to cursor: skip when coordinates are unavailable (headless/layout-less DOM)
+    if (Number.isFinite(e.clientX) && Number.isFinite(rect.width)) {
+      const mouseX = e.clientX - rect.left - rect.width / 2
+      const mouseY = e.clientY - rect.top - rect.height / 2
+      overlayX.value = mouseX - (mouseX - overlayX.value) * (newScale / overlayScale.value)
+      overlayY.value = mouseY - (mouseY - overlayY.value) * (newScale / overlayScale.value)
+    }
   }
   overlayScale.value = newScale
 }
@@ -1025,7 +1014,7 @@ onUnmounted(() => {
             v-if="mode === 'manga'"
             ref="mangaRef"
             :pageUrls :pageTypes :pagePosters :title="galleryTitle"
-            @toggle-zoom="isZoomed = !isZoomed"
+            @toggle-zoom="toggleZoom"
             @toggle-help="showShortcutsHelp = !showShortcutsHelp"
             @update:current-spread="currentSpreadIndex = $event"
           />
@@ -1077,7 +1066,7 @@ onUnmounted(() => {
           </template>
           <!-- Toolbar -->
           <LightboxToolbar
-            v-if="mode === 'default' && !isZoomed"
+            v-if="!isZoomed"
             :prefix="p"
             :isVideo
             :zoomPercent
@@ -1135,9 +1124,9 @@ onUnmounted(() => {
         />
       </div>
 
-      <!-- Zoom overlay (FLIP zoom for images) -->
+      <!-- Zoom overlay (FLIP zoom, unified for all modes) -->
       <div
-        v-if="isZoomed && mode === 'default'"
+        v-if="isZoomed"
         class="zoom-overlay"
         :class="{ grabbing: isDragging, exiting: overlayExiting }"
         @click.self="exitZoom"
@@ -1156,7 +1145,28 @@ onUnmounted(() => {
           :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
           :style="{ transform: overlayTransform }"
         >
-          <div v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
+          <template v-if="mode === 'manga' || mode === 'gallery'">
+            <div v-for="(page, i) in currentSpreadPages" :key="i" class="lb-img-wrap">
+              <video
+                v-if="page.type === 'video'"
+                :src="_mediaUrlFn(page.url)"
+                :poster="page.poster ? _mediaUrlFn(page.poster) : undefined"
+                class="zoom-overlay-img"
+                controls
+                @mousedown="onOverlayMouseDown"
+              />
+              <img
+                v-else
+                :src="_mediaUrlFn(page.url)"
+                class="zoom-overlay-img"
+                :alt="esc(_nameFn(currentFile!))"
+                @load="onImgLoad(i, $event)"
+                @error="() => imgLoadedSet.add(i)"
+                @mousedown="onOverlayMouseDown"
+              />
+            </div>
+          </template>
+          <div v-else v-for="(item, i) in multiItems" :key="i" class="lb-img-wrap">
             <img
               :src="_mediaUrlFn(item.path)"
               class="zoom-overlay-img"
@@ -1171,7 +1181,7 @@ onUnmounted(() => {
 
       <!-- Zoom overlay toolbar -->
       <LightboxToolbar
-        v-if="isZoomed && mode === 'default'"
+        v-if="isZoomed"
         :prefix="p"
         :isVideo
         :zoomPercent
@@ -1200,15 +1210,6 @@ onUnmounted(() => {
         @video-toggle-fullscreen="toggleVideoFullscreen"
         @video-seek="seekVideo"
         @video-volume="setVideoVolume"
-      />
-
-      <!-- LightboxZoom (fullscreen spread zoom for manga/gallery) -->
-      <LightboxZoom
-        v-if="zoomActive"
-        :spreads
-        :currentSpread="currentSpreadIndex"
-        :onNavigate="(dir: number) => { currentSpreadIndex = Math.max(0, Math.min(spreads.length - 1, currentSpreadIndex + dir)) }"
-        @close="isZoomed = false"
       />
 
       <!-- Keyboard shortcuts help -->

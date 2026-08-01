@@ -81,7 +81,7 @@ function toggleMute(): void {
 
 <template>
   <div
-    v-if="!mangaMode"
+    v-if="!mangaMode || isZoomed"
     :id="p() + 'Toolbar'"
     class="lightbox-toolbar"
     :class="{

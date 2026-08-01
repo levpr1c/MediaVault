@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Lightbox, { type LightboxFile } from '../components/Lightbox.vue'
 import LightboxManga from '../components/LightboxManga.vue'
-import LightboxZoom from '../components/LightboxZoom.vue'
 
 /* ───── CSS source contract (happy-dom не инжектит <style> из SFC — см. notepad wave-e T4) ───── */
 const SFC_PATH = join(process.cwd(), 'src/components/Lightbox.vue')
@@ -514,50 +513,101 @@ describe('Lightbox.vue', () => {
     })
   })
 
-  /* ─── Manga zoom integration: LightboxZoom mounts on zoom-in (B4) ─── */
-  describe('manga zoom integration', () => {
-    // One file with 4 pages → 2 spreads (p1+p2, p3+p4) — nav moves the spread.
+  /* ─── Unified zoom overlay (Б4): manga/gallery reuse the SAME .zoom-overlay
+         as single-photo — it renders the CURRENT SPREAD; LightboxZoom is gone ─── */
+  describe('manga unified zoom overlay', () => {
+    // 4 pages → 2 spreads (p1+p2, p3+p4); spread index lives in Lightbox.vue
     const mangaZoomFiles = [
       { id: 'z1', path: '/test/z1.png', name: 'z1.png', type: 'image', _pageUrls: ['/test/z1p1.png', '/test/z1p2.png', '/test/z1p3.png', '/test/z1p4.png'] },
     ]
-    // LightboxManga also uses .manga-area/.manga-spread/.manga-page — scope
-    // every assertion to the LightboxZoom subtree via findComponent.
-    const zoom = (wrapper: VueWrapper) => wrapper.findComponent(LightboxZoom)
+    // happy-dom's Image never fires load → autoFire so preloadSpread/allSettled completes
+    let autoFireImages: boolean
+    class MockImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      get src(): string { return this._src }
+      set src(value: string) { this._src = value; if (autoFireImages) this.onload?.() }
+    }
+    beforeEach(() => {
+      autoFireImages = true
+      vi.stubGlobal('Image', MockImage)
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+    const flushNav = async () => { await new Promise(r => setTimeout(r, 0)); await nextTick() }
+    const canvasStyle = (wrapper: VueWrapper) => wrapper.find('.zoom-overlay-canvas').attributes('style') || ''
 
-    it('manga "+" mounts LightboxZoom with the spread; close unmounts it', async () => {
+    it('manga "+" mounts the unified .zoom-overlay with the current spread; LightboxZoom is gone', async () => {
       const wrapper = mountLb({ data: mangaZoomFiles, currentIndex: 0 })
       await nextTick()
-      // Keyboard '+' (as emitted by LightboxShell) → onShellZoomIn → isZoomed
       document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
       await nextTick()
-      expect(zoom(wrapper).exists()).toBe(true)
-      // Active spread renders BOTH pages; counter shows the spread position
-      expect(zoom(wrapper).findAll('.manga-page').length).toBe(2)
-      expect(zoom(wrapper).find('.manga-counter').text()).toBe('1 / 2')
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+      expect(wrapper.find('.zoom-overlay-canvas').exists()).toBe(true)
+      expect(wrapper.find('.zoom-overlay .manga-area').exists()).toBe(false)
+      expect(wrapper.findAll('.manga-area').length).toBe(1)
+      expect(wrapper.findAll('.zoom-overlay-canvas .zoom-overlay-img').length).toBe(2)
+      expect(wrapper.find('.lightbox-toolbar').exists()).toBe(true)
 
-      await zoom(wrapper).find('.manga-close').trigger('click')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+      await new Promise(r => setTimeout(r, 250))
       await nextTick()
-      expect(zoom(wrapper).exists()).toBe(false)
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(false)
       wrapper.unmount()
     })
 
-    it('manga zoom-in: prev/next spread nav updates the counter and resets zoom', async () => {
+    it('manga zoom: wheel scales the overlay canvas > 1, dblclick resets to scale(1)', async () => {
       const wrapper = mountLb({ data: mangaZoomFiles, currentIndex: 0 })
       await nextTick()
       document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
       await nextTick()
+      expect(canvasStyle(wrapper)).toContain('scale(1)')
 
-      // Zoom in so the reset is observable
-      await zoom(wrapper).find('.manga-zoom-plus').trigger('click')
-      expect(zoom(wrapper).find('.manga-spread').attributes('style')).toContain('scale(1.25)')
-
-      // Next spread → LightboxZoom's internal onNavigate updates
-      // currentSpreadIndex in the parent → prop change → reset + counter bump
-      await zoom(wrapper).find('.manga-next').trigger('click')
+      await wrapper.find('.zoom-overlay').trigger('wheel', { deltaY: -100 })
       await nextTick()
-      expect(zoom(wrapper).find('.manga-counter').text()).toBe('2 / 2')
-      expect(zoom(wrapper).find('.manga-spread').attributes('style')).toContain('translate(0px, 0px)')
-      expect(zoom(wrapper).find('.manga-spread').attributes('style')).toContain('scale(1)')
+      expect(canvasStyle(wrapper)).toContain('scale(1.1)')
+
+      await wrapper.find('.zoom-overlay').trigger('dblclick')
+      await nextTick()
+      expect(canvasStyle(wrapper)).toContain('scale(1)')
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('manga zoom: toolbar zoom-toggle closes the overlay (isZoomed=false)', async () => {
+      const wrapper = mountLb({ data: mangaZoomFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
+      await nextTick()
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+      await wrapper.find('.lightbox-toolbar button[title="Zoom"]').trigger('click')
+      await new Promise(r => setTimeout(r, 250))
+      await nextTick()
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('manga zoom: spread change swaps the overlay content; odd spread renders 1 page without NaN pan', async () => {
+      const oddFiles = [
+        { id: 'o1', path: '/test/o1.png', name: 'o1.png', type: 'image', _pageUrls: ['/test/o1p1.png', '/test/o1p2.png', '/test/o1p3.png'] },
+      ]
+      const wrapper = mountLb({ data: oddFiles, currentIndex: 0 })
+      await nextTick()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '+', cancelable: true }))
+      await nextTick()
+      expect(wrapper.findAll('.zoom-overlay-canvas .zoom-overlay-img').length).toBe(2)
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+      await flushNav()
+      expect(wrapper.findAll('.zoom-overlay-canvas .zoom-overlay-img').length).toBe(1)
+
+      await wrapper.find('.zoom-overlay').trigger('wheel', { deltaY: -100 })
+      await nextTick()
+      const style = canvasStyle(wrapper)
+      expect(style).not.toContain('NaN')
+      expect(style).toContain('scale(1.1)')
       wrapper.unmount()
     })
   })

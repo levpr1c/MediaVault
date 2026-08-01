@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from app.helpers import log_debug_red
+
 from .models import Post, PostContent, PostDetails, SearchResult, Tag, User
 from .parsers.image_url import build_full_url, build_preview_url, build_video_poster_url, parse_relay_id
 
@@ -109,10 +111,17 @@ class GraphQLClient:
 
             _cdn = "https://img10.joyreactor.cc"
 
-            # Two separate findall calls — one for video URLs, one for posters
-            video_urls_raw = re.findall(r'data-src="([^"]*)"', html)
+            # Только .webm/.mp4 из data-src: lazy-картинки тоже используют
+            # data-src (их .jpg/.webp/.png URL не должны стать видео).
+            video_urls_raw = [
+                u for u in re.findall(r'data-src="([^"]*)"', html)
+                if re.search(r'\.(?:webm|mp4)(?:\?|$)', u, re.IGNORECASE)
+            ]
             if not video_urls_raw:
-                video_urls_raw = re.findall(r'<source\s+[^>]*src="([^"]*)"', html)
+                video_urls_raw = [
+                    u for u in re.findall(r'<source\s+[^>]*src="([^"]*)"', html)
+                    if re.search(r'\.(?:webm|mp4)(?:\?|$)', u, re.IGNORECASE)
+                ]
             poster_urls_raw = re.findall(r'poster="([^"]*)"', html)
 
             # Pair by position — poster list may be shorter than video list
@@ -168,9 +177,16 @@ class GraphQLClient:
                 if m:
                     image_results.setdefault(int(m.group(1)), {})["preview_url"] = url
             self._image_url_cache[post_id] = image_results
+            log_debug_red(
+                "[JoyReactor] webm-экстракция поста %d: найдено URL=%s",
+                post_id, [r["video_url"] for r in results],
+            )
 
-        except Exception:
-            logger.warning("Не удалось получить webm URL для поста %d", post_id)
+        except Exception as e:
+            log_debug_red(
+                "[JoyReactor] webm-экстракция поста %d упала: %s (%s)",
+                post_id, type(e).__name__, e,
+            )
 
         self._cache_ts[post_id] = time.time()
         self._webm_url_cache[post_id] = results
@@ -812,14 +828,13 @@ class GraphQLClient:
                     url = video_entry["video_url"]
                     pv = video_entry.get("poster_url") or build_preview_url(attr_num, "jpg")
                 else:
+                    # Пропуск слота: slug-fallback для webm/mp4 даёт битый URL
+                    # (видео живёт в /pics/post/webm/, а не /pics/post/full/).
                     logger.warning(
-                        "No video URL found for attr_num=%d in post %s (type=%s), using slug fallback",
+                        "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота",
                         attr_num, post.numeric_id, img_type,
                     )
-                    # Keep the content slot (do NOT skip) — mirrors the image
-                    # branch below; the CDN may still serve the constructed URL.
-                    url = build_full_url(attr_num, img_type, post_slug)
-                    pv = build_preview_url(attr_num, img_type, post_slug)
+                    continue
             else:
                 # For images: prefer constructed slug URL over HTML-extracted
                 # HTML extraction may return slug-less URLs which CDN serves

@@ -1,8 +1,13 @@
 """Unit tests for JoyReactor HTML full-image-URL extraction.
 
 Covers the HTML regex in graphql_no_login._get_webm_content_urls:
-<a href>, <img src>, <img data-src>, protocol-relative URLs, and the
-slug-fallback logging path in _parse_post_node_full.
+<a href>, <img src>, <img data-src>, protocol-relative URLs, the
+slug-fallback logging path in _parse_post_node_full, and (Б6б):
+the webm data-src extension filter, error logging with post_id,
+and the video-slot skip (no slug-fallback for webm/mp4).
+
+Mocks reflect the real post structure: .image-container wrappers,
+lazy <img data-src>, <video data-src=/pics/post/webm/...> + poster.
 
 No network access: the session is faked with canned HTML strings.
 """
@@ -11,6 +16,7 @@ import base64
 import logging
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.helpers import _set_log_level
@@ -41,11 +47,20 @@ def _relay_id(type_name: str, num: int) -> str:
 
 
 async def test_anchor_href_full_url():
-    html = '<a href="https://img.joyreactor.cc/pics/post/full/x-1.jpg">pic</a>'
+    # Реальная структура: .image-container + lazy img (data-src) с preview URL.
+    html = (
+        '<div class="image-container">'
+        '<a href="https://img.joyreactor.cc/pics/post/full/x-1.jpg" target="_blank">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/x-1.jpg" alt="">'
+        '</a></div>'
+    )
     scraper = JoyReactorGraphQLNoLogin(session=_FakeSession(html))
     await scraper._get_webm_content_urls(1)
     assert scraper._image_url_cache[1] == {
-        1: {"url": "https://img.joyreactor.cc/pics/post/full/x-1.jpg"}
+        1: {
+            "url": "https://img.joyreactor.cc/pics/post/full/x-1.jpg",
+            "preview_url": "https://img.joyreactor.cc/pics/post/x-1.jpg",
+        }
     }
 
 
@@ -59,7 +74,13 @@ async def test_img_src_full_url():
 
 
 async def test_img_data_src_full_url():
-    html = '<img data-src="https://img.joyreactor.cc/pics/post/full/x-3.webp">'
+    # lazy img с data-src — реальная структура поста; НЕ путать с video data-src.
+    html = (
+        '<div class="image-container">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/full/x-3.webp" '
+        'class="post-image" alt="">'
+        '</div>'
+    )
     scraper = JoyReactorGraphQLNoLogin(session=_FakeSession(html))
     await scraper._get_webm_content_urls(3)
     assert scraper._image_url_cache[3] == {
@@ -153,10 +174,17 @@ def _contents_of(parsed) -> list[PostContent]:
 async def test_html_merge_adds_missing_attr_num(client_factory):
     # HTML exposes THREE attr_nums; the GraphQL node only exposes two —
     # the third must be merged in from the HTML extraction (Б6).
+    # Реальная структура: .image-container + lazy img data-src (preview URL).
     html = (
-        '<a href="https://img.joyreactor.cc/pics/post/full/x-101.jpg">1</a>'
-        '<a href="https://img.joyreactor.cc/pics/post/full/x-202.gif">2</a>'
-        '<a href="https://img.joyreactor.cc/pics/post/full/x-303.png">3</a>'
+        '<div class="image-container">'
+        '<a href="https://img.joyreactor.cc/pics/post/full/x-101.jpg">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/x-101.jpg"></a></div>'
+        '<div class="image-container">'
+        '<a href="https://img.joyreactor.cc/pics/post/full/x-202.gif">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/x-202.gif"></a></div>'
+        '<div class="image-container">'
+        '<a href="https://img.joyreactor.cc/pics/post/full/x-303.png">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/x-303.png"></a></div>'
     )
     scraper = client_factory(html)
     parsed = await scraper._parse_post_node_full(_make_node([
@@ -190,10 +218,11 @@ async def test_html_merge_dedup_by_attr_num(client_factory):
     assert len([c for c in contents if parse_relay_id(c.id)[1] == 101]) == 1
 
 
-async def test_video_without_url_uses_slug_fallback(monkeypatch):
-    # Auth client: a video attribute with no HTML-extracted URL must NOT be
-    # skipped (the old `continue` lost the content slot) — fall back to
-    # build_full_url exactly like the image branch.
+@pytest.mark.parametrize("client_factory", [_new_auth_client, _new_no_login_client])
+async def test_video_without_url_slot_skipped_not_slug_fallback(client_factory, monkeypatch, caplog):
+    # Webm/mp4 атрибут без HTML-URL из data-src → слот ПРОПУСКАЕТСЯ с warning.
+    # Slug-fallback для видео не строится: /pics/post/full/ паттерн для webm
+    # гарантированно битый (image_url.py), поэтому build_full_url не вызывается.
     calls: list[tuple] = []
 
     def fake_build_full_url(attr_id: int, image_type: str, slug: str = "") -> str:
@@ -201,13 +230,109 @@ async def test_video_without_url_uses_slug_fallback(monkeypatch):
         return f"https://mock-cdn/{attr_id}.{image_type}"
 
     monkeypatch.setattr("backends.joyreactor.client.build_full_url", fake_build_full_url)
-    scraper = _new_auth_client("<html><body>no video srcs</body></html>")
-    post, contents = await scraper._parse_post_node_full(_make_node([_make_attr(505, "webm")]))
-    assert post is not None
-    assert len(contents) == 1
-    assert contents[0].content_type == "video"
-    assert contents[0].url == "https://mock-cdn/505.webm"
-    assert calls == [(505, "webm", "testuser")]
+    monkeypatch.setattr("backends.joyreactor.graphql_no_login.build_full_url", fake_build_full_url)
+    caplog.set_level(logging.WARNING)
+    scraper = client_factory("<html><body>no video srcs</body></html>")
+    parsed = await scraper._parse_post_node_full(_make_node([_make_attr(505, "webm")]))
+    contents = _contents_of(parsed)
+    assert len(contents) == 0
+    assert calls == []
+    assert any("505" in r.getMessage() and "video" in r.getMessage() for r in caplog.records)
+
+
+# ─── Б6б: webm-экстракция — фильтр по расширению, лог ошибок ────────────────
+
+
+def _auth_with_session(session) -> GraphQLClient:
+    return GraphQLClient(session=session)
+
+
+def _no_login_with_session(session) -> JoyReactorGraphQLNoLogin:
+    return JoyReactorGraphQLNoLogin(session=session)
+
+
+@pytest.mark.parametrize("client_factory", [_new_auth_client, _new_no_login_client])
+async def test_webm_extract_filters_only_webm_mp4(client_factory):
+    # Реальная структура поста: video data-src=/pics/post/webm/ + poster,
+    # lazy-картинки с data-src (.webp/.jpg) — они НЕ должны попасть в видео.
+    html = (
+        '<div class="image-container">'
+        '<video data-src="/pics/post/webm/testuser-505.webm" '
+        'poster="/pics/post/static/testuser-505.jpeg"></video></div>'
+        '<div class="image-container">'
+        '<video data-src="/pics/post/mp4/testuser-606.mp4" '
+        'poster="/pics/post/static/testuser-606.jpeg"></video></div>'
+        '<div class="image-container">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/full/x-1.webp" '
+        'alt="" class="post-image"></div>'
+        '<div class="image-container">'
+        '<img data-src="https://img.joyreactor.cc/pics/post/x-2.jpg" '
+        'alt="" class="post-image"></div>'
+    )
+    scraper = client_factory(html)
+    entries = await scraper._get_webm_content_urls(999)
+    assert len(entries) == 2
+    urls = [e["video_url"] for e in entries]
+    assert all(u.endswith((".webm", ".mp4")) for u in urls)
+    assert any(u.endswith("505.webm") for u in urls)
+    assert any(u.endswith("606.mp4") for u in urls)
+    assert all(not u.endswith((".webp", ".jpg")) for u in urls)
+
+
+@pytest.mark.parametrize("client_builder", [_auth_with_session, _no_login_with_session])
+async def test_webm_extract_fetch_error_logs_and_returns_empty(client_builder, caplog):
+    _set_log_level("debug")
+    caplog.set_level(logging.DEBUG, logger="mediavault")
+    try:
+        class _FakeRaisingSession:
+            async def get(self, url: str, headers: dict | None = None):
+                raise httpx.ConnectError("connection refused")
+
+        scraper = client_builder(_FakeRaisingSession())
+        entries = await scraper._get_webm_content_urls(777)
+        assert entries == []
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("777" in m and "ConnectError" in m for m in messages)
+    finally:
+        _set_log_level("info")
+
+
+@pytest.mark.parametrize("client_builder", [_auth_with_session, _no_login_with_session])
+async def test_webm_extract_non_2xx_cached_not_relogged(client_builder, caplog):
+    _set_log_level("debug")
+    caplog.set_level(logging.DEBUG, logger="mediavault")
+    try:
+        class _FakeErrorResponse:
+            def __init__(self, request: httpx.Request) -> None:
+                self.request = request
+
+            def raise_for_status(self) -> None:
+                raise httpx.HTTPStatusError(
+                    "Not Found",
+                    request=self.request,
+                    response=httpx.Response(404, request=self.request),
+                )
+
+        class _FakeNon2xxSession:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def get(self, url: str, headers: dict | None = None):
+                self.calls += 1
+                return _FakeErrorResponse(httpx.Request("GET", url))
+
+        session = _FakeNon2xxSession()
+        scraper = client_builder(session)
+        first = await scraper._get_webm_content_urls(888)
+        second = await scraper._get_webm_content_urls(888)
+        assert first == []
+        assert second == []
+        # Второй вызов идёт из кэша (calls == 1) — ошибка логируется один раз.
+        assert session.calls == 1
+        messages = [r.getMessage() for r in caplog.records]
+        assert sum("888" in m and "HTTPStatusError" in m for m in messages) == 1
+    finally:
+        _set_log_level("info")
 
 
 class _FakeJRClient:

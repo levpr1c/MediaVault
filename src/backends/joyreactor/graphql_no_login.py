@@ -105,7 +105,10 @@ class JoyReactorGraphQLNoLogin:
             html = resp.text
 
             _cdn = "https://img10.joyreactor.cc"
-            video_urls = re.findall(r'data-src="([^"]*)"', html)
+            video_urls = [
+                u for u in re.findall(r'data-src="([^"]*)"', html)
+                if re.search(r'\.(?:webm|mp4)(?:\?|$)', u, re.IGNORECASE)
+            ]
             poster_urls = re.findall(r'poster="([^"]*)"', html)
 
             for i, video_url_raw in enumerate(video_urls):
@@ -164,9 +167,16 @@ class JoyReactorGraphQLNoLogin:
                 if m:
                     image_results.setdefault(int(m.group(1)), {})["preview_url"] = url
             self._image_url_cache[post_id] = image_results
+            log_debug_red(
+                "[JoyReactor] webm-экстракция поста %d: найдено URL=%s",
+                post_id, [r["video_url"] for r in result],
+            )
 
-        except Exception:
-            logger.warning("Не удалось получить webm URL для поста %d", post_id)
+        except Exception as e:
+            log_debug_red(
+                "[JoyReactor] webm-экстракция поста %d упала: %s (%s)",
+                post_id, type(e).__name__, e,
+            )
 
         self._cache_ts[post_id] = time.time()
         self._webm_url_cache[post_id] = result
@@ -489,12 +499,17 @@ class JoyReactorGraphQLNoLogin:
             elif img_type.lower() in ("mp4", "webm"):
                 content_type = "video"
                 entry = video_lookup.get(attr_num)
-                if entry:
-                    url = entry["video_url"] or build_full_url(attr_num, img_type)
+                if entry and entry.get("video_url"):
+                    url = entry["video_url"]
                     pv = entry["poster_url"] or build_preview_url(attr_num, img_type)
                 else:
-                    url = build_full_url(attr_num, img_type)
-                    pv = build_preview_url(attr_num, img_type)
+                    # Пропуск слота: slug-fallback для webm/mp4 даёт битый URL
+                    # (видео живёт в /pics/post/webm/, а не /pics/post/full/).
+                    logger.warning(
+                        "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота",
+                        attr_num, numeric_id, img_type,
+                    )
+                    continue
             else:
                 img_entry = image_lookup.get(attr_num)
                 if img_entry and img_entry.get("url"):

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { useSearch, type CsResultWithSource, type CsLightboxItem } from '../hooks/useSearch'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useSearch, type CsResultWithSource, type CsLightboxItem, type CsTaskStatus } from '../hooks/useSearch'
 import { useMasonry } from '../composables/useMasonry'
 
 interface CsCatItem {
@@ -656,9 +656,49 @@ function onJrVideoError(e: Event): void {
   fetchJoyreactorGallery(csFile)
 }
 
-// ── JoyReactor Download ────────────────────────────────────────
+// ── JoyReactor Download (Wave F) ───────────────────────────────
+// 1-2 файла → сразу mode='files' (без папки). 3+ файлов → модальный
+// диалог «по одному» / «set» (папка + metadata.json). Прогресс через
+// notify() + pollTask() (готовый паттерн useDownload.ts).
 
-function downloadJoyreactor(file: CsLightboxItem) {
+type JrDownloadMode = 'files' | 'set'
+
+interface JrDialogState {
+  file: CsLightboxItem
+  fileCount: number
+}
+
+const jrDialog = ref<JrDialogState | null>(null)
+const jrDialogEl = ref<HTMLElement | null>(null)
+
+function jrFileCount(file: CsLightboxItem): number {
+  return file._numPages ?? file._pageUrls?.length ?? 1
+}
+
+function downloadJoyreactor(file: CsLightboxItem): void {
+  const id = file._gid
+  if (!id) return
+  const fileCount = jrFileCount(file)
+  if (fileCount <= 2) {
+    startJrDownload(file, 'files')
+    return
+  }
+  jrDialog.value = { file, fileCount }
+  void nextTick(() => jrDialogEl.value?.focus())
+}
+
+function closeJrDialog(): void {
+  jrDialog.value = null
+}
+
+function confirmJrDownload(mode: JrDownloadMode): void {
+  const pending = jrDialog.value
+  if (!pending) return
+  jrDialog.value = null
+  startJrDownload(pending.file, mode)
+}
+
+function startJrDownload(file: CsLightboxItem, mode: JrDownloadMode): void {
   const id = file._gid
   if (!id) return
   const title = file._galleryTitle || file._displayName || ''
@@ -666,15 +706,63 @@ function downloadJoyreactor(file: CsLightboxItem) {
   fetch('/api/content-mgmt/search/download-joyreactor', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, title, tags }),
+    body: JSON.stringify({ id, title, tags, mode }),
   })
     .then(r => r.json())
-    .then(data => {
+    .then((data: { error?: string; task_id?: string }) => {
+      if (data.error) {
+        notify(data.error, 'error')
+        return
+      }
       if (data.task_id) {
-        console.log('[JoyReactor] download started:', data.task_id)
+        notify('Download started', 'info')
+        pollTask(data.task_id, (err, result) => {
+          if (err) {
+            notify(err, 'error')
+            return
+          }
+          notify(`Download completed: ${result?.count || 0} files`, 'success')
+        })
       }
     })
-    .catch(err => console.error('[JoyReactor] download error:', err))
+    .catch(() => {
+      notify('Download failed', 'error')
+    })
+}
+
+/** Уведомления через window.Shared.notify (копия паттерна useDownload.ts) */
+function notify(msg: string, type: 'info' | 'success' | 'error' | 'warn' = 'info'): void {
+  try {
+    window.Shared?.notify?.(msg, type)
+  } catch {
+    console.log(`[${type}] ${msg}`)
+  }
+}
+
+/** Поллинг статуса таска каждые 2s до завершения/ошибки (копия паттерна useDownload.ts) */
+function pollTask(
+  taskId: string,
+  onDone: (err: string | null, result?: { count: number; comics_id?: number }) => void,
+): void {
+  const iv = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/content-mgmt/search/task/${taskId}`)
+      if (!res.ok) return
+      const status: CsTaskStatus = await res.json()
+
+      if (status.status === 'completed') {
+        clearInterval(iv)
+        onDone(null, status.result)
+      } else if (status.status === 'failed') {
+        clearInterval(iv)
+        onDone(status.message || 'Download failed')
+      } else if (status.status === 'running' && status.total && status.total > 0) {
+        notify(`Download: ${status.progress || 0}/${status.total}`, 'info')
+      }
+    } catch {
+      // Keep polling on network errors
+    }
+  }, 2000)
 }
 
 // ── Single Page Render (Gallery Plugin) ─────────────────────────
@@ -1193,6 +1281,36 @@ watch(pageItems, () => {
         <PhCaretRight :size="14" weight="bold" />
       </button>
     </div>
+
+    <!-- JR Download Mode Dialog (Wave F): 3+ файлов → «по одному» / «set» -->
+    <Teleport to="body">
+      <div v-if="jrDialog" class="cs-jr-overlay" @click.self="closeJrDialog">
+        <div
+          ref="jrDialogEl"
+          class="cs-jr-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="JoyReactor download mode"
+          tabindex="-1"
+          @keydown.esc.stop="closeJrDialog"
+        >
+          <div class="cs-jr-dialog-title">
+            <PhGlobe :size="16" weight="fill" />
+            <span>Скачивание с JoyReactor</span>
+          </div>
+          <div class="cs-jr-dialog-sub">Файлов в посте: {{ jrDialog.fileCount }}</div>
+          <div class="cs-jr-dialog-actions">
+            <button class="cs-jr-dialog-btn" @click="confirmJrDownload('files')">
+              Скачать по одному (без папки)
+            </button>
+            <button class="cs-jr-dialog-btn cs-jr-dialog-btn--primary" @click="confirmJrDownload('set')">
+              Скачать как set (папка + metadata.json)
+            </button>
+          </div>
+          <button class="cs-jr-dialog-cancel" @click="closeJrDialog">Отмена</button>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1733,6 +1851,116 @@ watch(pageItems, () => {
 @keyframes cs-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
+}
+
+/* ── JR Download Mode Dialog (Wave F) ── */
+.cs-jr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: csDialogFade 0.15s ease;
+}
+
+.cs-jr-dialog {
+  width: min(360px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--border, #333);
+  border-radius: 12px;
+  background: var(--surface, #1a1a1a);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  outline: none;
+  animation: csDialogPop 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cs-jr-dialog:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary, #6366f1), 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.cs-jr-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text, #e0e0e0);
+  margin-bottom: 4px;
+}
+
+.cs-jr-dialog-sub {
+  font-size: 12px;
+  color: var(--text2, #aaa);
+  margin-bottom: 14px;
+}
+
+.cs-jr-dialog-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cs-jr-dialog-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border: 1px solid var(--border, #333);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text, #e0e0e0);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-jr-dialog-btn:hover {
+  border-color: var(--primary, #6366f1);
+  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.2));
+}
+
+.cs-jr-dialog-btn--primary {
+  background: var(--primary, #6366f1);
+  border-color: var(--primary, #6366f1);
+  color: #fff;
+}
+
+.cs-jr-dialog-btn--primary:hover {
+  background: var(--primary-hover, #5558e6);
+  box-shadow: none;
+}
+
+.cs-jr-dialog-cancel {
+  margin-top: 12px;
+  width: 100%;
+  padding: 7px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.cs-jr-dialog-cancel:hover {
+  color: var(--text, #e0e0e0);
+}
+
+@keyframes csDialogFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes csDialogPop {
+  from { opacity: 0; transform: scale(0.96) translateY(4px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 /* ── Responsive ── */

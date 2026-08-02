@@ -617,3 +617,252 @@ describe('ContentSearch.vue Wave B: jr-video-error фолбэк', () => {
     wrapper.unmount()
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── Wave F: JR download mode files/set (диалог выбора) ──────────
+//
+// downloadJoyreactor (:661):
+//   file_count <= 2 → сразу POST mode='files' (без диалога)
+//   3+ файлов → модальный диалог «по одному» vs «set» (+ отмена)
+//   POST body: { id, title, tags, mode } — mode 'files' | 'set'
+//   console.log заменён на notify() + pollTask() (паттерн useDownload)
+// Диалог телепортится в document.body (Teleport to="body", как Lightbox).
+// ═══════════════════════════════════════════════════════════════
+
+/** flushPromises под fake timers НЕ работает (setTimeout) — только микротаски */
+async function flushMicrotasks(times = 12): Promise<void> {
+  for (let i = 0; i < times; i++) await Promise.resolve()
+}
+
+/** jrStubFetch + download-joyreactor (task_id) + task-статус (completed) */
+function jrDlStubFetch(
+  searchPayload: Record<string, unknown>,
+  galleryMeta: Record<string, unknown> = { ...jrGalleryMeta(), title: 'JR Post 3501', tags: ['a'] },
+): ReturnType<typeof vi.fn> {
+  const fn = vi.fn((url: string | URL | Request) => {
+    const u = String(url)
+    if (u.includes('/api/content-mgmt/plugin-sources')) {
+      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
+    }
+    if (u.includes('/api/tags/autocomplete')) {
+      return Promise.resolve({ ok: true, json: async () => [] })
+    }
+    if (u.includes('/api/content-mgmt/search/joyreactor-gallery')) {
+      return Promise.resolve({ ok: true, json: async () => galleryMeta })
+    }
+    if (u.includes('/api/content-mgmt/search/download-joyreactor')) {
+      return Promise.resolve({ ok: true, json: async () => ({ task_id: 'task-jr-1' }) })
+    }
+    if (u.includes('/api/content-mgmt/search/task/')) {
+      return Promise.resolve({ ok: true, json: async () => ({ status: 'completed', result: { count: 3 } }) })
+    }
+    if (u.includes('/api/content-mgmt/search')) {
+      return Promise.resolve({ ok: true, json: async () => searchPayload })
+    }
+    return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+function jrPayload(files: number, id = 3501): Record<string, unknown> {
+  return {
+    results: {
+      joyreactor: {
+        results: [
+          {
+            id,
+            preview_url: 'https://img10.joyreactor.cc/prev.jpg',
+            file_url: 'https://img10.joyreactor.cc/img.jpg',
+            file_count: files,
+            title: 'JR Post ' + id,
+            tags: ['a'],
+          },
+        ],
+        total: 1,
+      },
+    },
+    cat_colors: {},
+  }
+}
+
+/** Открыть лайтбокс по первой JR-карточке; вернуть items + onDownload-колбэк */
+async function openJrLb(fn: ReturnType<typeof vi.fn>, wrapper: VueWrapper): Promise<{
+  items: Array<Record<string, unknown>>
+  onDownload: (f: Record<string, unknown>) => void
+}> {
+  await wrapper.find('.cs-input').setValue('jr')
+  await wrapper.find('.cs-search-btn').trigger('click')
+  await flushPromises()
+  await wrapper.findAll('.cs-card')[0].trigger('click')
+  await flushPromises()
+  const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+  return {
+    items: lbOpen.mock.calls[0][1] as Array<Record<string, unknown>>,
+    onDownload: lbOpen.mock.calls[0][2].onDownload as (f: Record<string, unknown>) => void,
+  }
+}
+
+/** Тела всех POST-вызовов download-joyreactor */
+function dlBodies(fn: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
+  return fn.mock.calls
+    .filter(c => String(c[0]).includes('download-joyreactor'))
+    .map(c => JSON.parse(String((c[1] as { body: string }).body)) as Record<string, unknown>)
+}
+
+function dialogOverlay(): Element | null {
+  return document.body.querySelector('.cs-jr-overlay')
+}
+
+describe('ContentSearch.vue Wave F: JR download mode files/set', () => {
+  it('1-2 файла: без диалога, сразу POST mode=files', async () => {
+    // галерея не должна раздуть file_count: pages=[] → _numPages остаётся 2
+    const fn = jrDlStubFetch(jrPayload(2), { pages: [], total_pages: 2 })
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+    expect(items[0]._numPages).toBe(2)
+
+    // fake timers ДО POST, чтобы setInterval из pollTask не утёк в реальное время
+    vi.useFakeTimers()
+    try {
+      onDownload(items[0])
+      await flushMicrotasks()
+      expect(dlBodies(fn)).toEqual([{ id: 3501, title: 'JR Post 3501', tags: 'a', mode: 'files' }])
+      expect(dialogOverlay()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    wrapper.unmount()
+  })
+
+  it('3+ файла: диалог показан, POST ещё не отправлен', async () => {
+    const fn = jrDlStubFetch(jrPayload(5))
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+
+    onDownload(items[0])
+    await flushPromises()
+
+    const overlay = dialogOverlay()
+    expect(overlay).not.toBeNull()
+    expect(overlay!.textContent).toContain('Скачать по одному')
+    expect(overlay!.textContent).toContain('Скачать как set')
+    expect(dlBodies(fn).length).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('выбор «по одному» → POST mode=files, диалог закрыт', async () => {
+    const fn = jrDlStubFetch(jrPayload(5))
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+    onDownload(items[0])
+    await flushPromises()
+
+    const btn = Array.from(document.body.querySelectorAll('.cs-jr-dialog-btn'))
+      .find(b => b.textContent!.includes('по одному'))!
+    vi.useFakeTimers()
+    try {
+      ;(btn as HTMLButtonElement).click()
+      await flushMicrotasks()
+      expect(dlBodies(fn)).toEqual([{ id: 3501, title: 'JR Post 3501', tags: 'a', mode: 'files' }])
+      expect(dialogOverlay()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    wrapper.unmount()
+  })
+
+  it('выбор «set» → POST mode=set, диалог закрыт', async () => {
+    const fn = jrDlStubFetch(jrPayload(5))
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+    onDownload(items[0])
+    await flushPromises()
+
+    const btn = Array.from(document.body.querySelectorAll('.cs-jr-dialog-btn'))
+      .find(b => b.textContent!.includes('set'))!
+    vi.useFakeTimers()
+    try {
+      ;(btn as HTMLButtonElement).click()
+      await flushMicrotasks()
+      expect(dlBodies(fn)).toEqual([{ id: 3501, title: 'JR Post 3501', tags: 'a', mode: 'set' }])
+      expect(dialogOverlay()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    wrapper.unmount()
+  })
+
+  it('отмена → без POST, диалог закрыт', async () => {
+    const fn = jrDlStubFetch(jrPayload(5))
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+    onDownload(items[0])
+    await flushPromises()
+
+    ;(document.body.querySelector('.cs-jr-dialog-cancel') as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect(dlBodies(fn).length).toBe(0)
+    expect(dialogOverlay()).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('клик по фону и Esc закрывают диалог без POST', async () => {
+    const fn = jrDlStubFetch(jrPayload(5))
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+
+    // клик по фону (.self на overlay)
+    onDownload(items[0])
+    await flushPromises()
+    ;(document.body.querySelector('.cs-jr-overlay') as HTMLElement).click()
+    await flushPromises()
+    expect(dialogOverlay()).toBeNull()
+    expect(dlBodies(fn).length).toBe(0)
+
+    // Esc внутри диалога (keydown.esc.stop на .cs-jr-dialog)
+    onDownload(items[0])
+    await flushPromises()
+    const dialog = document.body.querySelector('.cs-jr-dialog') as HTMLElement
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(dialogOverlay()).toBeNull()
+    expect(dlBodies(fn).length).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('завершение таска → notify progress/успеха (pollTask), выбор set', async () => {
+    const fn = jrDlStubFetch(jrPayload(5))
+    const wrapper = mountCsJr().wrapper
+    await flushPromises()
+    const { items, onDownload } = await openJrLb(fn, wrapper)
+    onDownload(items[0])
+    await flushPromises()
+
+    const btn = Array.from(document.body.querySelectorAll('.cs-jr-dialog-btn'))
+      .find(b => b.textContent!.includes('set'))!
+    const notify = (window as unknown as { Shared: { notify: ReturnType<typeof vi.fn> } }).Shared.notify
+
+    vi.useFakeTimers()
+    try {
+      ;(btn as HTMLButtonElement).click()
+      await flushMicrotasks()
+      expect(dlBodies(fn)).toEqual([{ id: 3501, title: 'JR Post 3501', tags: 'a', mode: 'set' }])
+      expect(notify).toHaveBeenCalledWith('Download started', 'info')
+
+      // интервал 2000ms → статус completed (count: 3) → success
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(notify).toHaveBeenCalledWith('Download completed: 3 files', 'success')
+    } finally {
+      vi.useRealTimers()
+    }
+    wrapper.unmount()
+  })
+})

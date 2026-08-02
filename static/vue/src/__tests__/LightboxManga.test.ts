@@ -108,12 +108,11 @@ describe('LightboxManga.vue', () => {
 
   /* ─── Navigation ─── */
   describe('navigation', () => {
-    it('nextSpread advances to spread 2 and updates counter to "3-4 / 4"', async () => {
+    it('nextSpread advances to spread 2 and emits update:current-spread=1', async () => {
       const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
       await nextTick()
       await (wrapper.vm as unknown as { nextSpread: () => Promise<void> }).nextSpread()
       await nextTick()
-      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
       expect(wrapper.emitted('update:current-spread')).toBeTruthy()
       expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
       const srcs = wrapper.findAll('.manga-page').map(p => p.attributes('src'))
@@ -126,7 +125,9 @@ describe('LightboxManga.vue', () => {
       await nextTick()
       ;(wrapper.vm as unknown as { prevSpread: () => void }).prevSpread()
       await nextTick()
-      expect(wrapper.find('.manga-counter').text()).toBe('1-2 / 4')
+      // current spread stays 0: pages 1-2 still rendered, no update:current-spread emit
+      const srcs = wrapper.findAll('.manga-page').map(p => p.attributes('src'))
+      expect(srcs).toEqual(['/p1.jpg', '/p2.jpg'])
       expect(wrapper.emitted('update:current-spread')).toBeFalsy()
       wrapper.unmount()
     })
@@ -134,13 +135,12 @@ describe('LightboxManga.vue', () => {
 
   /* ─── Edge cases ─── */
   describe('edge cases', () => {
-    it('odd page count: 1 page -> 1 spread, 1 page, counter "1 / 1"', async () => {
+    it('odd page count: 1 page -> 1 spread, 1 page', async () => {
       const wrapper = mountManga(['/p1.jpg'])
       await nextTick()
       const spreads = wrapper.findAll('.manga-spread')
       expect(spreads).toHaveLength(1)
       expect(spreads[0].findAll('.manga-page')).toHaveLength(1)
-      expect(wrapper.find('.manga-counter').text()).toBe('1 / 1')
       wrapper.unmount()
     })
 
@@ -148,7 +148,6 @@ describe('LightboxManga.vue', () => {
       const wrapper = mountManga([])
       await nextTick()
       expect(wrapper.findAll('.manga-spread')).toHaveLength(0)
-      expect(wrapper.find('.manga-counter').exists()).toBe(false)
       ;(wrapper.vm as unknown as { nextSpread: () => void }).nextSpread()
       ;(wrapper.vm as unknown as { prevSpread: () => void }).prevSpread()
       await nextTick()
@@ -183,7 +182,6 @@ describe('LightboxManga.vue', () => {
       await nextTick()
 
       // navigation is instant — it never waits for the photos' onload
-      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
       expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
       // target spread is not ready yet → shimmer is shown as a fallback
       expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(true)
@@ -208,7 +206,6 @@ describe('LightboxManga.vue', () => {
       const p2 = nav.nextSpread()
       await nextTick()
 
-      expect(wrapper.find('.manga-counter').text()).toBe('5-6 / 6')
       expect(wrapper.emitted('update:current-spread')!.map(e => e[0])).toEqual([1, 2])
       // spread 2 preload started from the direct call (spread 3 does not exist)
       expect(mockImages.map(i => i.src)).toEqual(['/p3.jpg', '/p4.jpg', '/p5.jpg', '/p6.jpg'])
@@ -242,7 +239,7 @@ describe('LightboxManga.vue', () => {
           expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
         })
 
-        expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
+        expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
         expect(unhandled).toEqual([])
         wrapper.unmount()
       } finally {
@@ -277,7 +274,7 @@ describe('LightboxManga.vue', () => {
       await nextTick()
 
       // navigation never hangs even though onload never fires
-      expect(wrapper.find('.manga-counter').text()).toBe('3-4 / 4')
+      expect(wrapper.emitted('update:current-spread')![0][0]).toBe(1)
       expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(true)
 
       // 10s race-protected timeout fires → prefetch settles → shimmer removed

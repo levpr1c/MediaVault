@@ -481,7 +481,8 @@ describe('Lightbox.vue', () => {
     })
 
     const manga = (wrapper: VueWrapper) => wrapper.findComponent(LightboxManga)
-    const counter = (wrapper: VueWrapper) => manga(wrapper).find('.manga-counter').text()
+    // Волна D: счётчик разворота переехал в тулбар — positionText показывает диапазон {start}-{end} / {n}
+    const counter = (wrapper: VueWrapper) => wrapper.find('.lightbox-toolbar .lb-pos').text()
     // spread nav is async (preloadSpread → allSettled → goToSpread → flush)
     const flushNav = async () => { await new Promise(r => setTimeout(r, 0)); await nextTick() }
 
@@ -524,16 +525,21 @@ describe('Lightbox.vue', () => {
     })
 
     it('manga, ArrowLeft → prevSpread: counter back to "1-2 / 4", NO file change', async () => {
-      const wrapper = mountLb({ data: mangaFiles, currentIndex: 0 })
+      // mountLbReal: stub-Teleport remount сбросил бы currentSpread манги на re-render,
+      // ArrowLeft упёрся бы в границу и positionText не вернулся бы к "1-2 / 4"
+      const wrapper = mountLbReal({ data: mangaFiles, currentIndex: 0 })
       await nextTick()
+      const pos = () => document.body.querySelector('.lightbox-toolbar .lb-pos')?.textContent ?? ''
+      expect(pos()).toBe('1-2 / 4')
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
       await flushNav()
-      expect(counter(wrapper)).toBe('3-4 / 4')
+      expect(pos()).toBe('3-4 / 4')
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true }))
       await flushNav()
-      expect(counter(wrapper)).toBe('1-2 / 4')
+      expect(pos()).toBe('1-2 / 4')
       expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
       wrapper.unmount()
+      document.body.innerHTML = ''
     })
 
     it('manga, ArrowLeft at the first spread does not navigate (boundary safe)', async () => {
@@ -544,6 +550,78 @@ describe('Lightbox.vue', () => {
       expect(counter(wrapper)).toBe('1-2 / 4')
       expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
       expect(manga(wrapper).emitted('update:current-spread')).toBeFalsy()
+      wrapper.unmount()
+    })
+  })
+
+  /* ─── Волна D: счётчик разворота = positionText тулбара в manga/gallery;
+         default-режим не изменился ({n} / {total}) ─── */
+  describe('manga toolbar positionText (wave D)', () => {
+    let autoFireImages: boolean
+    class MockImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      get src(): string { return this._src }
+      set src(value: string) { this._src = value; if (autoFireImages) this.onload?.() }
+    }
+    beforeEach(() => {
+      autoFireImages = true
+      vi.stubGlobal('Image', MockImage)
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+    const flushNav = async () => { await new Promise(r => setTimeout(r, 0)); await nextTick() }
+    const posText = (wrapper: VueWrapper) => wrapper.find('.lightbox-toolbar .lb-pos').text()
+
+    it('manga: toolbar positionText shows the spread range and follows spread flips ("1-2 / 4" → "3-4 / 4")', async () => {
+      const wrapper = mountLb({
+        data: [{
+          id: 'w1', path: '/test/w1.png', name: 'w1.png', type: 'image',
+          _pageUrls: ['/test/w1p1.png', '/test/w1p2.png', '/test/w1p3.png', '/test/w1p4.png'],
+        }],
+      })
+      await nextTick()
+      expect(posText(wrapper)).toBe('1-2 / 4')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+      await flushNav()
+      expect(posText(wrapper)).toBe('3-4 / 4')
+      expect(wrapper.emitted('update:currentIndex')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('manga: odd page count — single page spread shows "1 / 1"', async () => {
+      const wrapper = mountLb({
+        data: [{
+          id: 'w2', path: '/test/w2.png', name: 'w2.png', type: 'image',
+          _pageUrls: ['/test/w2p1.png'],
+        }],
+      })
+      await nextTick()
+      expect(posText(wrapper)).toBe('1 / 1')
+      wrapper.unmount()
+    })
+
+    it('manga: 3 pages — trailing odd page of spread 2 shows "3 / 3"', async () => {
+      const wrapper = mountLb({
+        data: [{
+          id: 'w3', path: '/test/w3.png', name: 'w3.png', type: 'image',
+          _pageUrls: ['/test/w3p1.png', '/test/w3p2.png', '/test/w3p3.png'],
+        }],
+      })
+      await nextTick()
+      expect(posText(wrapper)).toBe('1-2 / 3')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))
+      await flushNav()
+      expect(posText(wrapper)).toBe('3 / 3')
+      wrapper.unmount()
+    })
+
+    it('default mode: positionText unchanged "{n} / {total}"', async () => {
+      const wrapper = mountLb({ currentIndex: 1 })
+      await nextTick()
+      expect(wrapper.find('.lightbox-toolbar .lb-pos').text()).toBe('2 / 3')
       wrapper.unmount()
     })
   })

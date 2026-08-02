@@ -217,15 +217,6 @@ function toggleZoom(): void {
 
 defineExpose({ prevSpread, nextSpread, spreadMedia })
 
-const counterLabel = computed(() => {
-  if (totalPages.value === 0) return ''
-  const pageStart = currentSpread.value * 2 + 1
-  const pageEnd = Math.min(pageStart + 1, totalPages.value)
-  return pageStart === pageEnd
-    ? `${pageStart} / ${totalPages.value}`
-    : `${pageStart}-${pageEnd} / ${totalPages.value}`
-})
-
 const currentSpreadData = computed(() => {
   if (spreads.value.length === 0 || currentSpread.value < 0) return null
   return spreads.value[currentSpread.value] ?? null
@@ -282,7 +273,6 @@ function next(): void {
     >
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M9 18l6-6-6-6"/></svg>
     </button>
-    <span v-if="totalPages > 0" class="manga-counter">{{ counterLabel }}</span>
     <button
       v-if="totalPages > 0"
       class="manga-zoom-btn"
@@ -406,21 +396,6 @@ function next(): void {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-}
-
-.manga-counter {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10;
-  background: rgba(0, 0, 0, .7);
-  color: #fff;
-  padding: 4px 14px;
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 600;
-  pointer-events: none;
 }
 
 /* ─── Zoom button ─── */

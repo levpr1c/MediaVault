@@ -101,6 +101,16 @@ const currentFile = computed<LightboxFile | null>(() => {
   return null
 })
 const positionText = computed(() => {
+  // Волна D: manga/gallery — диапазон разворота {start}-{end} / {n} вместо позиции файла
+  if (mode.value === 'manga' || mode.value === 'gallery') {
+    const total = pageUrls.value.length
+    if (total === 0) return ''
+    const pageStart = currentSpreadIndex.value * 2 + 1
+    const pageEnd = Math.min(pageStart + 1, total)
+    return pageStart === pageEnd
+      ? `${pageStart} / ${total}`
+      : `${pageStart}-${pageEnd} / ${total}`
+  }
   if (props.currentIndex < 0) return ''
   return `${props.currentIndex + 1} / ${props.data.length}`
 })
@@ -522,6 +532,8 @@ function dispatchJrVideoError(file: LightboxFile): void {
 function onMangaMediaLoaded(): void {
   mediaLoaded.value = true
   navFading.value = false
+  // Волна D: счётчик теперь в тулбаре — показываем его после загрузки разворота (как в default-режиме)
+  resetHideTimer()
 }
 function onMangaMediaError(): void {
   mediaLoaded.value = true

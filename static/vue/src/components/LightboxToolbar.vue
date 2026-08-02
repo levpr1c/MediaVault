@@ -7,8 +7,6 @@ import {
   PhPause, PhPlay,
 } from '@phosphor-icons/vue'
 
-import { useShellState } from '../composables/useMediaUrl'
-
 /* ───────── Props ───────── */
 
 const props = defineProps<{
@@ -47,10 +45,6 @@ const emit = defineEmits<{
   'video-volume': [value: number]
 }>()
 
-/* ───────── Manga mode guard ───────── */
-
-const { mangaMode } = useShellState()
-
 /* ───────── Helpers ───────── */
 
 const p = () => props.prefix || 'lb'
@@ -81,7 +75,6 @@ function toggleMute(): void {
 
 <template>
   <div
-    v-if="!mangaMode || isZoomed"
     :id="p() + 'Toolbar'"
     class="lightbox-toolbar"
     :class="{

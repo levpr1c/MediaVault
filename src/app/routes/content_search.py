@@ -1544,7 +1544,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
 
-    post_id = (data.get('id') or '').strip()
+    post_id = str(data.get('id') or '').strip()
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     mode = (data.get('mode') or 'set').strip()

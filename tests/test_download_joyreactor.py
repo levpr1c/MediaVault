@@ -289,3 +289,27 @@ def test_route_defaults_mode_to_set(auth_client, tmp_path, monkeypatch):
     )
     assert resp.status_code == 200
     assert captured['args'][4] == 'set'
+
+
+def test_route_accepts_numeric_id(auth_client, tmp_path, monkeypatch):
+    captured = {}
+
+    def _fake_start(task_type, fn, *args, **kwargs):
+        captured['args'] = args
+        return 'fake-task-id'
+
+    monkeypatch.setattr('app.routes.content_search.start_background_task', _fake_start)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / '.keep').write_text('mounted', encoding='utf-8')
+    monkeypatch.setattr(
+        'app.routes.content_search.load_settings',
+        lambda: {'media_dir': str(tmp_path), 'downloads_dir': 'Downloads'},
+    )
+
+    resp = auth_client.post(
+        '/api/content-mgmt/search/download-joyreactor',
+        json={'id': 3501, 'mode': 'files'},
+    )
+    assert resp.status_code == 200
+    assert resp.json()['task_id'] == 'fake-task-id'
+    assert captured['args'][0] == '3501'

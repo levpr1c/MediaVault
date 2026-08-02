@@ -452,14 +452,39 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 
 
-async def bg_download_joyreactor(post_id, title, tags_str, settings):
+def _joyreactor_slug(client, post, title=''):
+    """Build a CDN-compatible filename slug from post tags/author.
+
+    Prefers client._build_slug(post) (author username + tag names), which both
+    JoyReactor clients implement; falls back to a slug derived from the post
+    title. Output is sanitized to filename-safe characters and truncated.
+    """
+    slug = ''
+    build = getattr(client, '_build_slug', None)
+    if callable(build):
+        try:
+            slug = str(build(post))
+        except Exception:
+            slug = ''
+    if not slug and title:
+        slug = re.sub(r'[^a-zA-Z0-9-]', '-', title.lower()).strip('-')
+    slug = re.sub(r'[^a-zA-Z0-9-]', '-', slug).strip('-')
+    slug = re.sub(r'-+', '-', slug)
+    return slug[:80].rstrip('-')
+
+
+async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set'):
     """Background task: download all files from a JoyReactor post.
 
     1. Fetches post via GraphQLClient.get_post()
-    2. Creates {media_dir}/Downloads/JoyReactor/{safe_title}_{post_id}/
-    3. Downloads each content file (images, videos)
+    2. mode='set': creates {media_dir}/Downloads/JoyReactor/{safe_title}_{post_id}/
+       and writes a metadata.json; mode='files': downloads straight into
+       {media_dir}/Downloads/JoyReactor/ without a post folder or metadata.json
+    3. Downloads each content file (images, videos) as {slug}-{post_id+offset}.{ext}
     4. Indexes all downloaded files in the DB with tags
     """
+    if mode not in ('files', 'set'):
+        raise ValueError(f'Invalid JoyReactor download mode "{mode}"')
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         raise ValueError('Media directory not configured')
@@ -487,14 +512,24 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
     if not contents:
         raise ValueError(f'Post {post_id} has no downloadable content')
 
+    try:
+        post_numeric = int(post_id)
+    except (TypeError, ValueError):
+        post_numeric = details.post.numeric_id
+
     # ── Create target directory ──
     dl_dir = settings.get('downloads_dir', 'Downloads')
-    safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80] if title else ''
-    # Generate slug from title for filename format {slug}-{post_id}_{n}
-    slug = re.sub(r'[^a-zA-Z0-9-]', '-', title.lower()).strip('-')[:80] if title else ''
-    slug = re.sub(r'-+', '-', slug)  # collapse multiple hyphens
-    folder_name = f'{safe_title}_{post_id}' if safe_title else str(post_id)
-    target_dir = os.path.join(media_dir, dl_dir, 'JoyReactor', folder_name)
+    # Slug from post tags (CDN-compatible), fallback to title / post id
+    slug = _joyreactor_slug(client, details.post, title)
+    if not slug:
+        slug = str(post_numeric)
+    joy_dir = os.path.join(media_dir, dl_dir, 'JoyReactor')
+    if mode == 'set':
+        safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80] if title else ''
+        folder_name = f'{safe_title}_{post_id}' if safe_title else str(post_id)
+        target_dir = os.path.join(joy_dir, folder_name)
+    else:
+        target_dir = joy_dir
     os.makedirs(target_dir, exist_ok=True)
 
     _ensure_db_schema()
@@ -529,10 +564,10 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
 
     dl_tasks = []
     dl_meta = []
-    for i, content in enumerate(contents, 1):
+    for i, content in enumerate(contents):
         url = content.url
         if not url:
-            log_error('[BgTask] joyreactor post=%s: content %d has no url, skipping', post_id, i)
+            log_error('[BgTask] joyreactor post=%s: content %d has no url, skipping', post_id, i + 1)
             errors += 1
             continue
 
@@ -543,7 +578,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
             else:
                 ext = 'jpg'
 
-        filename = f'{slug}-{post_id}_{i}.{ext}'
+        filename = f'{slug}-{post_numeric + i}.{ext}'
         target_path = os.path.join(target_dir, filename)
 
         if os.path.exists(target_path):
@@ -557,12 +592,12 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
     for (n, filename, ext), result in zip(dl_meta, dl_results):
         target_path = os.path.join(target_dir, filename)
         if isinstance(result, Exception):
-            log_error('[BgTask] joyreactor post=%s: file %d FAILED: %s', post_id, n, result)
+            log_error('[BgTask] joyreactor post=%s: file %d FAILED: %s', post_id, n + 1, result)
             errors += 1
         else:
             downloaded[n] = (target_path, filename, ext)
             log_debug('[BgTask] joyreactor post=%s: file %d/%d downloaded',
-                      post_id, n, len(contents))
+                      post_id, n + 1, len(contents))
 
     # ── Index downloaded files in DB ──
     count = 0
@@ -607,7 +642,31 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings):
         db.close()
         count += 1
 
-    return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir}
+    # ── metadata.json for set mode (following bg_download_plugin convention) ──
+    if mode == 'set':
+        try:
+            files = [filename for _, (_, filename, _) in sorted(downloaded.items())]
+            metadata = {
+                'version': 1,
+                'post_id': str(post_numeric),
+                'slug': slug,
+                'title': title or (details.post.title or f'JoyReactor post {post_numeric}'),
+                'source': 'joyreactor',
+                'source_id': str(post_numeric),
+                'source_url': f'https://joyreactor.cc/post/{post_numeric}',
+                'tags': sorted(all_tags),
+                'count': len(downloaded),
+                'files': files,
+                'cover': files[0] if files else None,
+                'download_date': int(time.time()),
+            }
+            with open(os.path.join(target_dir, 'metadata.json'), 'w', encoding='utf-8') as mf:
+                json.dump(metadata, mf, ensure_ascii=False, indent=2)
+            log_info('[BgTask] joyreactor post=%s: metadata.json created', post_id)
+        except Exception as e:
+            log_error('[BgTask] joyreactor post=%s: metadata.json creation failed: %s', post_id, e)
+
+    return {'ok': True, 'count': count, 'errors': errors, 'dir': '' if mode == 'files' else target_dir}
 
 
 async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_comic=False, comic_title=''):

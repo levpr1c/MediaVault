@@ -1547,7 +1547,12 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     post_id = (data.get('id') or '').strip()
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
-    log_debug_red('[ContentSearch] download_joyreactor: post_id="%s" title="%s" user=%s', post_id, title, user.get('username', ''))
+    mode = (data.get('mode') or 'set').strip()
+    if mode not in ('files', 'set'):
+        log_debug_red('[ContentSearch] download_joyreactor: invalid mode="%s", returning 400', mode)
+        return JSONResponse(status_code=400, content={'error': 'invalid mode'})
+    log_debug_red('[ContentSearch] download_joyreactor: post_id="%s" title="%s" mode="%s" user=%s',
+                  post_id, title, mode, user.get('username', ''))
 
     if not post_id:
         log_debug_red('[ContentSearch] download_joyreactor: missing post_id, returning 400')
@@ -1562,7 +1567,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
         return JSONResponse(status_code=400, content={'error': 'storage_empty', 'message': _t('contentSearchStorageEmpty')})
 
     task_id = start_background_task('joyreactor_download', bg_download_joyreactor,
-                                    post_id, title, tags_str, settings)
+                                    post_id, title, tags_str, settings, mode)
     log_debug_red('[ContentSearch] download_joyreactor: started task_id=%s post_id=%s', task_id, post_id)
     return {'task_id': task_id}
 

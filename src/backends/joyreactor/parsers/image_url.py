@@ -4,14 +4,15 @@ Images (jpeg/png/gif/webp):
   https://img10.joyreactor.cc/pics/post/full/-<attr_id>.<ext>   (full size)
   https://img10.joyreactor.cc/pics/post/-<attr_id>.<ext>        (preview)
 
-Webm/MP4 videos do NOT follow this pattern. The correct URL
-is obtained via HTML extraction from joyreactor.cc/post/{id}:
-  <video data-src="/pics/post/webm/{slug}-{attr_id}.webm"
-         poster="/pics/post/static/{slug}-{attr_id}.jpeg">
+Videos (webm/mp4) follow their own CDN pattern:
+  https://img10.joyreactor.cc/pics/post/webm/{slug}-{attr_id}.webm   (video file)
+  https://img10.joyreactor.cc/pics/post/static/{slug}-{attr_id}.jpeg (poster)
 
-The slug is derived from tags+author but is unreliable to construct,
-so client.py: _get_webm_content_urls() fetches the post HTML and
-extracts data-src and poster via re.search().
+The slug is derived from tags+author but is unreliable to construct
+(garbage slug → 404), so client.py: _get_webm_content_urls() fetches
+the post HTML and extracts data-src and poster via re.search() as the
+authoritative source. build_video_url()/build_video_poster_url() are
+used for search-result slots where HTML extraction is not available.
 
 The API returns attr.id (numeric) and image.type (MIME type like "jpeg").
 """
@@ -50,6 +51,27 @@ def build_video_poster_url(attr_id: int, slug: str = "") -> str:
     """
     slug_part = f"{slug}-" if slug else "-"
     return f"{IMAGE_HOST}/pics/post/static/{slug_part}{attr_id}.jpeg"
+
+
+def build_video_url(attr_id: int, slug: str, fmt: str = "webm") -> str:
+    """Build video file URL (webm/mp4) for the JoyReactor CDN.
+
+    Videos live under /pics/post/webm/, NOT /pics/post/full/ — using
+    build_full_url() for a video slot produces a guaranteed 404.
+
+    Pattern: https://img10.joyreactor.cc/pics/post/webm/{slug}-{attr_id}.{fmt}
+
+    Args:
+        attr_id: Numeric attachment ID from API (attr.id).
+        slug: CDN slug derived from author+tags (e.g. "Beerka762-Эротика").
+              When empty, produces ``-{attr_id}.{fmt}`` (backward compatible).
+        fmt: File extension — "webm" (default) or "mp4".
+
+    Returns:
+        Video file URL on the CDN.
+    """
+    slug_part = f"{slug}-" if slug else "-"
+    return f"{IMAGE_HOST}/pics/post/webm/{slug_part}{attr_id}.{fmt}"
 
 
 def build_full_url(attr_id: int, image_type: str, slug: str = "") -> str:

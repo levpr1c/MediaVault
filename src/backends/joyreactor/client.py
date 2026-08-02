@@ -17,10 +17,16 @@ from typing import Any
 
 import httpx
 
-from app.helpers import log_debug_red
+from app.helpers import log_debug, log_debug_red, log_error
 
 from .models import Post, PostContent, PostDetails, SearchResult, Tag, User
-from .parsers.image_url import build_full_url, build_preview_url, build_video_poster_url, parse_relay_id
+from .parsers.image_url import (
+    build_full_url,
+    build_preview_url,
+    build_video_poster_url,
+    build_video_url,
+    parse_relay_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +82,30 @@ class GraphQLClient:
             },
             timeout=30,
         )
+
+    def log_jr_error(self, ctx: str, exc: Exception) -> None:
+        """Log a JoyReactor error with exception type, repr, and __cause__ chain.
+
+        ``str(exc)`` is often empty for transport-level errors (e.g. a bare
+        ``httpx.ConnectError``), which is why the log records
+        ``type(exc).__name__`` and ``repr(exc)`` — plus the cause
+        (``exc.__cause__``) when one is attached.
+
+        Args:
+            ctx: Human-readable context, usually the method name.
+            exc: The caught exception to log.
+        """
+        cause = exc.__cause__
+        if cause is not None:
+            log_error(
+                "[JoyReactor] %s: %s: %r (cause: %s: %r)",
+                ctx, type(exc).__name__, exc, type(cause).__name__, cause,
+            )
+        else:
+            log_error(
+                "[JoyReactor] %s: %s: %r",
+                ctx, type(exc).__name__, exc,
+            )
 
     async def _get_webm_content_urls(self, post_id: int) -> list[dict]:
         """Fetch all webm/video URLs from post HTML page.
@@ -183,10 +213,7 @@ class GraphQLClient:
             )
 
         except Exception as e:
-            log_debug_red(
-                "[JoyReactor] webm-экстракция поста %d упала: %s (%s)",
-                post_id, type(e).__name__, e,
-            )
+            self.log_jr_error(f"_get_webm_content_urls(post_id={post_id})", e)
 
         self._cache_ts[post_id] = time.time()
         self._webm_url_cache[post_id] = results
@@ -244,7 +271,7 @@ class GraphQLClient:
                 logger.error("Login failed: %s", errors)
             return False
         except httpx.HTTPError as e:
-            logger.error("Login HTTP error: %s", e)
+            self.log_jr_error("login", e)
             return False
 
     async def _ensure_auth(self):
@@ -268,6 +295,7 @@ class GraphQLClient:
                 if not await self.login():
                     raise AuthError(f"Re-login failed after HTTP {e.response.status_code}") from e
             else:
+                self.log_jr_error("_ensure_auth", e)
                 raise
 
     # ─── Rate Limiting ───
@@ -496,6 +524,12 @@ class GraphQLClient:
                     if not preview_url:
                         preview_url = build_video_poster_url(attr_num, slug)
                     if not file_url:
+                        # Search не делает HTML-экстракцию: видео-слот остаётся
+                        # без file_url, URL видео доступен в file_previews.
+                        log_debug(
+                            "[JoyReactor] _parse_search_post_node: видео attr_num=%d не получил file_url (search)",
+                            attr_num,
+                        )
                         file_url = None
                 else:
                     if not preview_url:
@@ -519,8 +553,10 @@ class GraphQLClient:
                 width = img.get("width")
                 height = img.get("height")
                 if img_type.lower() in ("mp4", "webm"):
+                    # Видео живёт в /pics/post/webm/, а не /full/ —
+                    # build_full_url для webm/mp4 даёт битый URL (404).
                     file_previews.append({
-                        "url": build_full_url(attr_num, img_type, slug),
+                        "url": build_video_url(attr_num, slug),
                         "preview_url": build_video_poster_url(attr_num, slug),
                         "type": "video",
                         "width": width,

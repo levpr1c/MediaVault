@@ -15,6 +15,8 @@ const emit = defineEmits<{
   'toggle-zoom': []
   'toggle-help': []
   'update:current-spread': [value: number]
+  'media-loaded': []
+  'media-error': []
 }>()
 
 const mediaUrlFn = inject(MEDIA_URL_FN_KEY) || ((p: string) => p)
@@ -44,6 +46,61 @@ interface Spread {
 }
 
 const spreads = ref<Spread[]>([])
+
+// ─── Волна B: media-loaded/media-error эмиты + spreadMedia счётчик ───
+// Видео-страницы (preload="none") считаются загруженными сразу на mount —
+// постер/контролы видимы, реальная загрузка идёт по требованию. Картинки
+// досчитываются по @load/@error. flush:'post' — счётчик инициализируется
+// ПОСЛЕ рендера, но ДО браузерных load-событий (тесты триггерят их руками).
+const spreadMedia = ref<{ total: number; settled: number; errored: number } | null>(null)
+let mediaEmittedForSpread = false
+let lastSpreadSig = ''
+
+function maybeEmitMediaSettled(): void {
+  const c = spreadMedia.value
+  if (!c || mediaEmittedForSpread || c.settled < c.total) return
+  mediaEmittedForSpread = true
+  if (c.errored > 0) emit('media-error')
+  else emit('media-loaded')
+}
+
+function onPageMediaLoad(): void {
+  const c = spreadMedia.value
+  if (!c || c.settled >= c.total) return
+  c.settled++
+  maybeEmitMediaSettled()
+}
+
+function onPageMediaError(): void {
+  const c = spreadMedia.value
+  if (!c || c.settled >= c.total) return
+  c.settled++
+  c.errored++
+  maybeEmitMediaSettled()
+}
+
+// Пересчёт счётчика при смене разворота/списка. lastSpreadSig дедуплицирует
+// повторные срабатывания на ТОМ ЖЕ развороте (loadSpreads догружает следующие
+// спреды, не меняя текущий) — иначе сброс mediaEmittedForSpread дал бы
+// двойной media-loaded, а пересчёт settled обнулил бы уже загруженные img.
+watch([currentSpread, spreads], () => {
+  const spread = spreads.value[currentSpread.value]
+  if (!spread) {
+    spreadMedia.value = null
+    lastSpreadSig = ''
+    return
+  }
+  const sig = `${currentSpread.value}|${spread.pages.map(p => p.url).join('~')}`
+  if (sig === lastSpreadSig) return
+  lastSpreadSig = sig
+  let settled = 0
+  for (const page of spread.pages) {
+    if (page.type === 'video') settled++
+  }
+  spreadMedia.value = { total: spread.pages.length, settled, errored: 0 }
+  mediaEmittedForSpread = false
+  maybeEmitMediaSettled()
+}, { flush: 'post' })
 
 function loadSpreads(): void {
   if (loadedUpTo.value >= totalPages.value) return
@@ -158,7 +215,7 @@ function toggleZoom(): void {
   emit('toggle-zoom')
 }
 
-defineExpose({ prevSpread, nextSpread })
+defineExpose({ prevSpread, nextSpread, spreadMedia })
 
 const counterLabel = computed(() => {
   if (totalPages.value === 0) return ''
@@ -196,6 +253,8 @@ function next(): void {
             controls
             preload="none"
             class="manga-page"
+            @loadeddata="onPageMediaLoad"
+            @error="onPageMediaError"
           ></video>
           <img
             v-else
@@ -203,6 +262,8 @@ function next(): void {
             loading="lazy"
             alt=""
             class="manga-page"
+            @load="onPageMediaLoad"
+            @error="onPageMediaError"
           />
         </template>
       </div>

@@ -216,6 +216,17 @@ const hasVideoExt = (path: string) => {
 }
 const mediaUrl = computed(() => currentFile.value ? _mediaUrlFn(currentFile.value.path) : '')
 const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value.path) : false)
+/* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
+   показываем, пока битый file_url грузится/падает до фолбэка joyreactor-gallery).
+   LightboxFile имеет index signature [key: string]: unknown → _poster это unknown,
+   приводим через пересечение типов (strict TS, без as any). Пустой _poster → undefined
+   (атрибут poster не ставится). */
+const videoPoster = computed<string | undefined>(() => {
+  const file = currentFile.value
+  if (!file) return undefined
+  const poster = (file as LightboxFile & { _poster?: string })._poster
+  return poster ? _mediaUrlFn(poster) : undefined
+})
 const isMultiPage = computed(() => false)
 const multiItems = computed<LightboxFile[]>(() => {
   if (!currentFile.value) return []
@@ -502,6 +513,35 @@ function onMediaLoad(e: Event) {
     })
   })
 }
+/* ─── Волна B: manga media events + video/img error fallbacks ─── */
+function dispatchJrVideoError(file: LightboxFile): void {
+  const target = overlayRef.value ?? document
+  target.dispatchEvent(new CustomEvent('jr-video-error', { detail: { gid: (file as any)._gid, file }, bubbles: true }))
+}
+
+function onMangaMediaLoaded(): void {
+  mediaLoaded.value = true
+  navFading.value = false
+}
+function onMangaMediaError(): void {
+  mediaLoaded.value = true
+  navFading.value = false
+}
+function onVideoError(): void {
+  mediaLoaded.value = false
+  navFading.value = false
+  const f = currentFile.value
+  if (f && f._source === 'jr') dispatchJrVideoError(f)
+}
+function onImgError(i: number): void {
+  imgLoadedSet.add(i)
+  navFading.value = false
+}
+function onZoomOverlayVideoError(): void {
+  const f = currentFile.value
+  if (f && f._source === 'jr') dispatchJrVideoError(f)
+}
+
 function applySlideIn() {
   if (slideDirection.value === 0 || !mediaRef.value) return
   const media = mediaRef.value
@@ -913,6 +953,7 @@ watch(() => props.isOpen, (open) => {
 watch(() => props.currentIndex, () => {
   mediaLoaded.value = false
   imgLoadedSet.clear()
+  videoKey.value++
   if (props.isOpen) doOpen(props.currentIndex)
 })
 watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
@@ -1013,6 +1054,8 @@ onUnmounted(() => {
             @toggle-zoom="toggleZoom"
             @toggle-help="showShortcutsHelp = !showShortcutsHelp"
             @update:current-spread="currentSpreadIndex = $event"
+            @media-loaded="onMangaMediaLoaded"
+            @media-error="onMangaMediaError"
           />
           <LightboxGallery v-else-if="mode === 'gallery'" :pageUrls :pageTypes :pagePosters :title="galleryTitle" @page-up="navigatePrev" @page-down="navigateNext" />
           <template v-else>
@@ -1035,6 +1078,7 @@ onUnmounted(() => {
               :key="videoKey"
               v-if="isVideo && mediaUrl"
               :src="mediaUrl"
+              :poster="videoPoster"
               autoplay
               style="max-width:100%;max-height:100%;display:block;object-fit:contain"
               @loadeddata="onMediaLoad"
@@ -1044,6 +1088,7 @@ onUnmounted(() => {
               @click="toggleVideoPlay"
       @dblclick="toggleVideoFullscreen"
       @keydown.space.prevent="toggleVideoPlay"
+      @error="onVideoError"
       ref="videoElement"
             ></video>
 
@@ -1055,7 +1100,7 @@ onUnmounted(() => {
                   class="zoom-fit"
                   :alt="esc(_nameFn(item))"
                   @load="onImgLoad(i, $event)"
-                  @error="() => imgLoadedSet.add(i)"
+                  @error="onImgError(i)"
                 />
               </div>
             </div>
@@ -1151,6 +1196,7 @@ onUnmounted(() => {
                 class="zoom-overlay-img"
                 controls
                 @mousedown="onOverlayMouseDown"
+                @error="onZoomOverlayVideoError"
               />
               <img
                 v-else

@@ -532,14 +532,15 @@ describe('ContentSearch.vue JR выдача в лайтбокс: фото/вид
     }
   }
 
-  it('video-пост: path = постер (preview_url), НЕ битый file_url (.webm)', async () => {
+  it('video-пост: path = file_url (битый webm), постер уходит в _poster (Wave B)', async () => {
     const items = await openLbForJr(jrPayload(
       'https://img10.joyreactor.cc/pics/post/full/slug-123.webm',
       'https://img10.joyreactor.cc/pics/post/static/slug-123.jpeg',
     ))
-    // битый webm из поиска НЕ должен попадать в path (лайтбокс показал бы чёрный <video>)
-    expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/static/slug-123.jpeg')
-    // а настоящий видео-URL придёт через joyreactor-gallery → _pageUrls (watch)
+    // Wave B: лайтбокс пробует file_url (он битый → jr-video-error → фолбэк
+    // joyreactor-gallery c настоящим /pics/post/webm/), постер сохраняем в _poster
+    expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/full/slug-123.webm')
+    expect(items[0]._poster).toBe('https://img10.joyreactor.cc/pics/post/static/slug-123.jpeg')
     expect(items[0]._gid).toBe(3201)
   })
 
@@ -559,11 +560,60 @@ describe('ContentSearch.vue JR выдача в лайтбокс: фото/вид
     expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/full/slug-789.jpg')
   })
 
-  it('video-пост без preview_url: path пустой (фолбэк), без краха', async () => {
+  it('video-пост без preview_url: path = file_url, _poster пустой, без краха (Wave B)', async () => {
     const items = await openLbForJr(jrPayload(
       'https://img10.joyreactor.cc/pics/post/full/slug-111.webm',
       '',
     ))
-    expect(items[0].path).toBe('')
+    expect(items[0].path).toBe('https://img10.joyreactor.cc/pics/post/full/slug-111.webm')
+    expect(items[0]._poster).toBe('')
+  })
+})
+/* ════════════════════════════════════════════════════════════════════════════════════════════════════ */
+// ── Wave B: jr-video-error фолбэк (сброс _galleryFetched + повторный fetchJoyreactorGallery) ──
+/* ════════════════════════════════════════════════════════════════════════════════════════════════════ */
+
+describe('ContentSearch.vue Wave B: jr-video-error фолбэк', () => {
+  it('jr-video-error → _galleryFetched=false + повторный fetchJoyreactorGallery', async () => {
+    const jrPayloadVideo = {
+      results: {
+        joyreactor: {
+          results: [
+            {
+              id: 3301,
+              preview_url: 'https://img10.joyreactor.cc/prev.jpg',
+              file_url: 'https://img10.joyreactor.cc/pics/post/full/slug-3301.webm',
+              file_count: 5,
+              tags: ['a'],
+            },
+          ],
+          total: 1,
+        },
+      },
+      cat_colors: {},
+    }
+    const fn = jrStubFetch(jrPayloadVideo)
+    const { wrapper, state } = mountCsJr()
+    await flushPromises()
+    await wrapper.find('.cs-input').setValue('jr')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+
+    const galleryCalls = () => fn.mock.calls.filter(c => String(c[0]).includes('joyreactor-gallery')).length
+    expect(galleryCalls()).toBe(1)
+
+    const file = state.data[0] as Record<string, unknown>
+    // первый fetch прошёл → галерея применена
+    expect(file._pageUrls).toEqual(['https://img10.joyreactor.cc/p1.jpg'])
+
+    // лайтбокс сообщает: видео не загрузилось (битый file_url)
+    document.dispatchEvent(new CustomEvent('jr-video-error', { detail: { gid: 3301, file } }))
+    await flushPromises()
+
+    expect(file._galleryFetched).toBe(false)
+    expect(galleryCalls()).toBe(2)
+    wrapper.unmount()
   })
 })

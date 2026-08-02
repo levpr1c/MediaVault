@@ -744,4 +744,151 @@ describe('Lightbox.vue', () => {
       wrapper.unmount()
     })
   })
+
+  /* ─── Волна B: manga media-loaded сбрасывает nav-fading,
+         videoKey инкремент, video/img ошибки ─── */
+  describe('Wave B: manga media events, videoKey, error fallbacks', () => {
+    let autoFireImages: boolean
+    class MockImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      private _src = ''
+      get src(): string { return this._src }
+      set src(value: string) { this._src = value; if (autoFireImages) this.onload?.() }
+    }
+    beforeEach(() => {
+      autoFireImages = true
+      vi.stubGlobal('Image', MockImage)
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('manga: PgDn file change + manga media-loaded → nav-fading reset, mediaLoaded=true', async () => {
+      document.body.innerHTML = ''
+      const wrapper = mountLbReal({
+        data: [
+          { id: 'm1', path: '/test/m1.png', name: 'm1.png', type: 'image', _pageUrls: ['/test/m1p1.png', '/test/m1p2.png'] },
+          { id: 'm2', path: '/test/m2.png', name: 'm2.png', type: 'image', _pageUrls: ['/test/m2p1.png', '/test/m2p2.png'] },
+        ],
+        currentIndex: 0,
+      })
+      await nextTick()
+      expect((wrapper.vm as any).navFading).toBe(false)
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', cancelable: true }))
+      await nextTick()
+      expect(wrapper.emitted('update:currentIndex')![0][0]).toBe(1)
+      expect((wrapper.vm as any).navFading).toBe(true)
+
+      // родитель применяет новый индекс (main.ts)
+      await wrapper.setProps({ currentIndex: 1 })
+      await nextTick()
+      const media = document.body.querySelector('.lightbox-media')!
+      expect(media.classList.contains('nav-fading')).toBe(true)
+
+      // новый разворот загрузился → LightboxManga эмитит media-loaded
+      const imgs = media.querySelectorAll('.manga-page')
+      expect(imgs.length).toBe(2)
+      imgs.forEach(i => i.dispatchEvent(new Event('load')))
+      await nextTick()
+
+      expect(media.classList.contains('nav-fading')).toBe(false)
+      expect((wrapper.vm as any).mediaLoaded).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('videoKey increments on every currentIndex change (video element recreated)', async () => {
+      const wrapper = mountLb()
+      const before = (wrapper.vm as any).videoKey
+      await wrapper.setProps({ currentIndex: 1 })
+      await nextTick()
+      expect((wrapper.vm as any).videoKey).toBe(before + 1)
+      await wrapper.setProps({ currentIndex: 2 })
+      await nextTick()
+      expect((wrapper.vm as any).videoKey).toBe(before + 2)
+      wrapper.unmount()
+    })
+
+    it('default-mode JR video error dispatches jr-video-error (fallback refetch bridge)', async () => {
+      const onJrError = vi.fn()
+      document.addEventListener('jr-video-error', onJrError)
+      try {
+        document.body.innerHTML = ''
+        const wrapper = mountLbReal({
+          data: [{ id: 'v1', path: '/test/broken.webm', name: 'v1.webm', type: 'video', _source: 'jr', _gid: 3001 }],
+        })
+        await nextTick()
+        const video = document.body.querySelector('.lightbox-media video')
+        expect(video).toBeTruthy()
+        video!.dispatchEvent(new Event('error'))
+        await nextTick()
+        expect(onJrError).toHaveBeenCalledTimes(1)
+        // ошибка видео также размораживает nav-fade
+        expect((wrapper.vm as any).navFading).toBe(false)
+        wrapper.unmount()
+      } finally {
+        document.removeEventListener('jr-video-error', onJrError)
+      }
+    })
+
+    it('default-mode non-JR video error: no jr-video-error dispatch, nav-fading reset', async () => {
+      const onJrError = vi.fn()
+      document.addEventListener('jr-video-error', onJrError)
+      try {
+        document.body.innerHTML = ''
+        const wrapper = mountLbReal({
+          data: [{ id: 'v2', path: '/test/plain.mp4', name: 'v2.mp4', type: 'video' }],
+        })
+        await nextTick()
+        const video = document.body.querySelector('.lightbox-media video')
+        expect(video).toBeTruthy()
+        video!.dispatchEvent(new Event('error'))
+        await nextTick()
+        expect(onJrError).not.toHaveBeenCalled()
+        expect((wrapper.vm as any).navFading).toBe(false)
+        wrapper.unmount()
+      } finally {
+        document.removeEventListener('jr-video-error', onJrError)
+      }
+    })
+
+    it('default-mode img error resets nav-fading', async () => {
+      document.body.innerHTML = ''
+      const wrapper = mountLbReal({ currentIndex: 1 })
+      await nextTick()
+      const media = document.body.querySelector('.lightbox-media')!
+      const img = media.querySelector('img')
+      expect(img).toBeTruthy()
+      ;(wrapper.vm as any).navFading = true
+      await nextTick()
+      img!.dispatchEvent(new Event('error'))
+      await nextTick()
+      expect((wrapper.vm as any).navFading).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('default-mode JR video binds poster from _poster; без _poster → атрибута нет', async () => {
+      document.body.innerHTML = ''
+      const wrapper = mountLbReal({
+        mediaUrlFn: (p: string) => '/m/' + p,
+        data: [
+          { id: 'vp1', path: '/test/broken.webm', name: 'vp1.webm', type: 'video', _source: 'jr', _poster: '/test/poster.jpg' },
+          { id: 'vp2', path: '/test/broken2.webm', name: 'vp2.webm', type: 'video', _source: 'jr' },
+        ],
+      })
+      await nextTick()
+      const video = document.body.querySelector('.lightbox-media video')
+      expect(video).toBeTruthy()
+      expect(video!.getAttribute('poster')).toBe('/m//test/poster.jpg')
+
+      // айтем без _poster → атрибут poster не ставится (videoPoster === undefined)
+      await wrapper.setProps({ currentIndex: 1 })
+      await nextTick()
+      const video2 = document.body.querySelector('.lightbox-media video')
+      expect(video2).toBeTruthy()
+      expect(video2!.hasAttribute('poster')).toBe(false)
+      wrapper.unmount()
+    })
+  })
 })

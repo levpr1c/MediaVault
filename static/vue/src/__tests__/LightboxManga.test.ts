@@ -302,4 +302,73 @@ describe('LightboxManga.vue', () => {
       expect(base).toMatch(/transition:\s*background \.4s ease, box-shadow \.4s ease/)
     })
   })
+
+  /* ─── Волна B: media-loaded/media-error эмиты + spreadMedia счётчик ─── */
+  describe('Wave B: media-loaded/media-error + spreadMedia counter', () => {
+    it('emits media-loaded once ALL current spread imgs load', async () => {
+      const wrapper = mountManga(['/p1.jpg', '/p2.jpg'])
+      await nextTick()
+      const imgs = wrapper.findAll('.manga-page')
+      expect(imgs).toHaveLength(2)
+      // счётчик инициализирован до load-событий: ещё ничего не эмитится
+      expect(wrapper.emitted('media-loaded')).toBeFalsy()
+      await imgs[0].trigger('load')
+      await imgs[1].trigger('load')
+      await nextTick()
+      expect(wrapper.emitted('media-loaded')).toHaveLength(1)
+      expect(wrapper.emitted('media-error')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('emits media-error when a page img errors (spread settled)', async () => {
+      const wrapper = mountManga(['/p1.jpg', '/p2.jpg'])
+      await nextTick()
+      const imgs = wrapper.findAll('.manga-page')
+      await imgs[0].trigger('error')
+      await imgs[1].trigger('load')
+      await nextTick()
+      expect(wrapper.emitted('media-error')).toHaveLength(1)
+      expect(wrapper.emitted('media-loaded')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('spreadMedia counter is {total, settled, errored}; video pages settle at mount (preload=none)', async () => {
+      const wrapper = mountManga(['/p1.jpg', '/v1.mp4'], ['image', 'video'])
+      await nextTick()
+      // видео пре-сетлится на mount, картинка ещё висит
+      expect((wrapper.vm as any).spreadMedia).toEqual({ total: 2, settled: 1, errored: 0 })
+      await wrapper.find('img.manga-page').trigger('load')
+      await nextTick()
+      expect((wrapper.vm as any).spreadMedia).toEqual({ total: 2, settled: 2, errored: 0 })
+      expect(wrapper.emitted('media-loaded')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('video-only spread emits media-loaded at mount without any loadeddata', async () => {
+      const wrapper = mountManga(['/v1.mp4'], ['video'])
+      await nextTick()
+      expect((wrapper.vm as any).spreadMedia).toEqual({ total: 1, settled: 1, errored: 0 })
+      expect(wrapper.emitted('media-loaded')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('re-emits media-loaded after navigating to the next spread (counter resets)', async () => {
+      const wrapper = mountManga(['/p1.jpg', '/p2.jpg', '/p3.jpg', '/p4.jpg'])
+      await nextTick()
+      let imgs = wrapper.findAll('.manga-page')
+      await imgs[0].trigger('load')
+      await imgs[1].trigger('load')
+      await nextTick()
+      expect(wrapper.emitted('media-loaded')).toHaveLength(1)
+
+      await (wrapper.vm as unknown as { nextSpread: () => Promise<void> }).nextSpread()
+      await nextTick()
+      imgs = wrapper.findAll('.manga-page')
+      await imgs[0].trigger('load')
+      await imgs[1].trigger('load')
+      await nextTick()
+      expect(wrapper.emitted('media-loaded')).toHaveLength(2)
+      wrapper.unmount()
+    })
+  })
 })

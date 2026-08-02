@@ -369,16 +369,12 @@ function buildLightboxPath(r: CsResultWithSource): string {
   } else if (r._source === 'eh') {
     path = r.thumbnail || r.preview_url || ''
   } else if (r._source === 'jr') {
-    // Видео-посты: file_url из поиска — битый /pics/post/full/*.webm (настоящий
-    // URL живёт в /pics/post/webm/ и доступен только через joyreactor-gallery).
-    // В default-режиме лайтбокса показываем постер (preview_url), само видео
-    // придёт через _pageUrls → manga-режим (LightboxManga рендерит page.type==='video').
-    // Фото и гифы (рендерятся как <img>) — file_url как есть.
-    if (isVideoUrl(r.file_url || '')) {
-      path = r.preview_url || r.thumbnail || ''
-    } else {
-      path = r.file_url || r.preview_url || r.thumbnail || ''
-    }
+    // Волна B: file_url из поиска (даже битый /pics/post/full/*.webm) — лайтбокс
+    // пробует проиграть его; ошибка видео эмитит 'jr-video-error' (Lightbox.vue),
+    // ContentSearch сбрасывает _galleryFetched и перезапрашивает
+    // joyreactor-gallery (настоящий /pics/post/webm/ URL → manga-режим).
+    // Постер видео-поста сохраняем в item._poster (resultToLightboxItem).
+    path = r.file_url || r.preview_url || r.thumbnail || ''
   } else {
     path = r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
   }
@@ -430,6 +426,11 @@ function resultToLightboxItem(r: CsResultWithSource): LightboxFile {
     item._gid = r.id
     item._numPages = r.file_count || 1
     item._galleryTitle = r.title || ''
+    // Волна B: постер видео-поста (file_url битый — постер показываем в
+    // default-режиме до фолбэка joyreactor-gallery). Фото/гифы без _poster.
+    if (isVideoUrl(r.file_url || '')) {
+      item._poster = r.preview_url || r.thumbnail || ''
+    }
   }
 
   if (r.author) item._author = r.author
@@ -637,6 +638,23 @@ watch(lbCurrentFile, (file: LightboxFile | null) => {
     }
   }
 })
+
+// ── Wave B: JR video error fallback ─────────────────────────────
+// Lightbox эмитит 'jr-video-error' (bubbles) при ошибке битого file_url
+// видео-поста → сбрасываем _galleryFetched и перезапрашиваем
+// joyreactor-gallery (настоящие /pics/post/webm/ URL → manga-режим).
+function onJrVideoError(e: Event): void {
+  const detail = (e as CustomEvent).detail as { gid?: string | number; file?: CsLightboxItem } | undefined
+  if (!detail) return
+  let csFile = detail.file
+  if (!csFile) {
+    const st = (window as any).__lbState
+    csFile = (st?.data ?? []).find((f: CsLightboxItem) => f._source === 'jr' && f._gid === detail.gid)
+  }
+  if (!csFile || csFile._source !== 'jr') return
+  csFile._galleryFetched = false
+  fetchJoyreactorGallery(csFile)
+}
 
 // ── JoyReactor Download ────────────────────────────────────────
 
@@ -865,10 +883,12 @@ function onDocumentClick(e: MouseEvent): void {
 
 onMounted(() => {
   document.addEventListener('mousedown', onDocumentClick)
+  document.addEventListener('jr-video-error', onJrVideoError)
 })
 
 onUnmounted(() => {
   document.removeEventListener('mousedown', onDocumentClick)
+  document.removeEventListener('jr-video-error', onJrVideoError)
   if (autocompleteTimer) clearTimeout(autocompleteTimer)
 })
 

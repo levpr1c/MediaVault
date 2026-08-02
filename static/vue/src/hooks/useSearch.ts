@@ -60,6 +60,7 @@ export interface CsLightboxItem {
   _pageUrls?: string[]
   _pageTypes?: string[]
   _pagePosters?: string[]
+  _poster?: string
   _galleryUrl?: string
   _token?: string
   _galleryFetched?: boolean

@@ -8,8 +8,13 @@ _parse_search_post_node video-slot fix: search file_previews must use
 Also covers log_jr_error (exception type + repr + __cause__ chain) and
 the login() error path that previously logged an empty "Login HTTP error: ".
 
+Wave G: non-exception log enrichment — login() with empty/non-empty
+`errors`, the _raw_query auth-error warning with an empty message, and
+the "No video URL found" warnings (video_lookup miss vs. empty video_url).
+
 No network access: _parse_search_post_node is a pure sync parser; the
-GraphQL client is constructed with credentials only (no requests made).
+GraphQL client is constructed with credentials only (no requests made);
+_parse_post_node_full is driven with mocked _get_webm/_get_image_content_urls.
 """
 
 import base64
@@ -20,6 +25,7 @@ import pytest
 
 from app.helpers import _set_log_level
 from backends.joyreactor.client import GraphQLClient
+from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
 from backends.joyreactor.parsers.image_url import (
     EXT_MAP,
     build_full_url,
@@ -224,3 +230,156 @@ async def test_ensure_auth_unexpected_status_logs_error(monkeypatch, caplog):
         await client._ensure_auth()
     messages = [r.getMessage() for r in caplog.records]
     assert any('_ensure_auth' in m and 'HTTPStatusError' in m for m in messages)
+
+
+# ─── login(): empty / non-empty errors ──────────────────────────────────
+
+
+async def test_login_empty_errors_logs_type_repr_and_reason(monkeypatch, caplog):
+    client = GraphQLClient(username='user', password='pass')
+
+    async def _mock(query, variables, _no_retry=False):
+        return {"login": {"me": None}}
+
+    monkeypatch.setattr(client, '_raw_query', _mock)
+    caplog.set_level(logging.ERROR, logger='mediavault')
+    result = await client.login()
+    assert result is False
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        'Login failed' in m
+        and 'type=list' in m
+        and 'errors=[]' in m
+        and 'me=None' in m
+        for m in messages
+    )
+    assert not any(m == 'Login failed: []' for m in messages)
+
+
+async def test_login_non_empty_errors_logs_repr(monkeypatch, caplog):
+    client = GraphQLClient(username='user', password='pass')
+
+    async def _mock(query, variables, _no_retry=False):
+        return {"errors": [{"message": "invalid credentials"}], "login": {"me": None}}
+
+    monkeypatch.setattr(client, '_raw_query', _mock)
+    caplog.set_level(logging.ERROR, logger='mediavault')
+    result = await client.login()
+    assert result is False
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        'Login failed' in m and 'invalid credentials' in m and 'type=list' in m
+        for m in messages
+    )
+
+
+# ─── _raw_query: auth-error warning with empty message ──────────────────
+
+
+class _FakeResponse:
+    def __init__(self, body: dict):
+        self._body = body
+        self.status_code = 200
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._body
+
+
+class _FakeSession:
+    def __init__(self, body: dict):
+        self._body = body
+
+    async def post(self, url, **kwargs):
+        return _FakeResponse(self._body)
+
+
+async def test_raw_query_auth_error_empty_message_logs_repr(monkeypatch, caplog):
+    client = GraphQLClient(
+        username='user',
+        password='pass',
+        session=_FakeSession({"errors": [{"message": ""}], "data": {}}),
+    )
+
+    async def _no_auth():
+        return None
+
+    monkeypatch.setattr(client, '_ensure_auth', _no_auth)
+    caplog.set_level(logging.WARNING, logger='mediavault')
+    result = await client._raw_query('query X { x }', {})
+    assert result == {}
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        'Auth error in response' in m
+        and "err={'message': ''}" in m
+        and 'type=dict' in m
+        for m in messages
+    )
+
+
+# ─── "No video URL found": missing attr_num vs. empty video_url ─────────
+
+
+async def test_no_video_url_missing_lookup_logs_reason(monkeypatch, caplog):
+    client = GraphQLClient(username='u', password='p')
+
+    async def _no_webm(post_id):
+        return []
+
+    async def _no_images(post_id):
+        return {}
+
+    monkeypatch.setattr(client, '_get_webm_content_urls', _no_webm)
+    monkeypatch.setattr(client, '_get_image_content_urls', _no_images)
+    caplog.set_level(logging.WARNING, logger='mediavault')
+    post, contents = await client._parse_post_node_full(_make_node(42, [_make_video_attr(505)]))
+    assert post is not None
+    assert contents == []
+    messages = [r.getMessage() for r in caplog.records]
+    assert any('No video URL found' in m and '505' in m and 'missing' in m for m in messages)
+
+
+async def test_no_video_url_empty_entry_logs_reason(monkeypatch, caplog):
+    client = GraphQLClient(username='u', password='p')
+
+    async def _webm(post_id):
+        return [{"attr_id": 505, "video_url": "", "poster_url": None}]
+
+    async def _no_images(post_id):
+        return {}
+
+    monkeypatch.setattr(client, '_get_webm_content_urls', _webm)
+    monkeypatch.setattr(client, '_get_image_content_urls', _no_images)
+    caplog.set_level(logging.WARNING, logger='mediavault')
+    post, contents = await client._parse_post_node_full(_make_node(42, [_make_video_attr(505)]))
+    assert post is not None
+    assert contents == []
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        'No video URL found' in m
+        and '505' in m
+        and 'empty video_url' in m
+        and "entry={'attr_id': 505" in m
+        for m in messages
+    )
+
+
+async def test_no_login_no_video_url_missing_logs_reason(monkeypatch, caplog):
+    client = JoyReactorGraphQLNoLogin()
+
+    async def _no_webm(post_id):
+        return []
+
+    async def _no_images(post_id):
+        return {}
+
+    monkeypatch.setattr(client, '_get_webm_content_urls', _no_webm)
+    monkeypatch.setattr(client, '_get_image_content_urls', _no_images)
+    caplog.set_level(logging.WARNING, logger='mediavault')
+    post = await client._parse_post_node_full(_make_node(42, [_make_video_attr(505)]))
+    assert post is not None
+    assert post.contents == []
+    messages = [r.getMessage() for r in caplog.records]
+    assert any('No video URL found' in m and '505' in m and 'missing' in m for m in messages)

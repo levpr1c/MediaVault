@@ -260,7 +260,7 @@ class GraphQLClient:
         """
         try:
             data = await self._raw_query(query, {"name": self.username, "password": self.password}, _no_retry=True)
-            me = data.get("login", {}).get("me", {})
+            me = (data.get("login") or {}).get("me") or {}
             if me.get("username"):
                 self._token = me.get("token")
                 self._is_authenticated = True
@@ -268,7 +268,12 @@ class GraphQLClient:
                 return True
             errors = data.get("errors", [])
             if errors:
-                logger.error("Login failed: %s", errors)
+                logger.error("Login failed: errors=%r (type=%s)", errors, type(errors).__name__)
+            else:
+                logger.error(
+                    "Login failed: errors=%r (type=%s) — сервер вернул me=%r без ошибок (data=%r)",
+                    errors, type(errors).__name__, data.get("login", {}).get("me"), data,
+                )
             return False
         except httpx.HTTPError as e:
             self.log_jr_error("login", e)
@@ -352,12 +357,21 @@ class GraphQLClient:
                 if "errors" in body and not _no_retry:
                     # Check if auth-related error
                     for err in body.get("errors", []):
-                        msg = err.get("message", "")
+                        msg = err.get("message", "") or ""
                         if "login" in msg.lower() or "auth" in msg.lower() or "session" in msg.lower():
-                            logger.warning("Auth error in response: %s", msg)
+                            logger.warning(
+                                "Auth error in response: %s (err=%r, type=%s)",
+                                msg, err, type(err).__name__,
+                            )
                             self._is_authenticated = False
                             await self._ensure_auth()
                             continue  # retry after re-auth
+                        if not msg:
+                            # Empty message: cannot classify, but record repr+type
+                            logger.warning(
+                                "Auth error in response: empty message, err=%r (type=%s)",
+                                err, type(err).__name__,
+                            )
 
                 return body.get("data", {})
 
@@ -866,10 +880,18 @@ class GraphQLClient:
                 else:
                     # Пропуск слота: slug-fallback для webm/mp4 даёт битый URL
                     # (видео живёт в /pics/post/webm/, а не /pics/post/full/).
-                    logger.warning(
-                        "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота",
-                        attr_num, post.numeric_id, img_type,
-                    )
+                    if video_entry is None:
+                        logger.warning(
+                            "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота: "
+                            "attr_num отсутствует в video_lookup (причина: missing)",
+                            attr_num, post.numeric_id, img_type,
+                        )
+                    else:
+                        logger.warning(
+                            "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота: "
+                            "video_url пуст или отсутствует, entry=%r (причина: empty video_url)",
+                            attr_num, post.numeric_id, img_type, video_entry,
+                        )
                     continue
             else:
                 # For images: prefer constructed slug URL over HTML-extracted

@@ -505,10 +505,18 @@ class JoyReactorGraphQLNoLogin:
                 else:
                     # Пропуск слота: slug-fallback для webm/mp4 даёт битый URL
                     # (видео живёт в /pics/post/webm/, а не /pics/post/full/).
-                    logger.warning(
-                        "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота",
-                        attr_num, numeric_id, img_type,
-                    )
+                    if entry is None:
+                        logger.warning(
+                            "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота: "
+                            "attr_num отсутствует в video_lookup (причина: missing)",
+                            attr_num, numeric_id, img_type,
+                        )
+                    else:
+                        logger.warning(
+                            "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота: "
+                            "video_url пуст или отсутствует, entry=%r (причина: empty video_url)",
+                            attr_num, numeric_id, img_type, entry,
+                        )
                     continue
             else:
                 img_entry = image_lookup.get(attr_num)

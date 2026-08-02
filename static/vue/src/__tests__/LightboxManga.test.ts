@@ -1,8 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import LightboxManga from '../components/LightboxManga.vue'
 import { MEDIA_URL_FN_KEY } from '../composables/useMediaUrl'
+
+/* ───── CSS source contract (happy-dom не инжектит <style> из SFC) ───── */
+const MANGA_SFC_PATH = join(process.cwd(), 'src/components/LightboxManga.vue')
+const MANGA_SFC_SOURCE = readFileSync(MANGA_SFC_PATH, 'utf8')
+
+function mangaCssBlock(selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = MANGA_SFC_SOURCE.match(new RegExp(esc + '\\s*\\{([^}]*)\\}'))
+  return m ? m[1]! : ''
+}
 
 /* ───── Mount helper (identity mediaUrlFn avoids injection warning) ───── */
 function mountManga(pageUrls: string[], pageTypes?: string[]): VueWrapper {
@@ -274,6 +286,20 @@ describe('LightboxManga.vue', () => {
         expect(wrapper.find('.manga-spread.manga-loading').exists()).toBe(false)
       })
       wrapper.unmount()
+    })
+  })
+
+  /* ─── Волна C: glow-фон области манги во время manga-loading ─── */
+  describe('glow during manga-loading (wave C)', () => {
+    it('.manga-area:has(.manga-loading) uses --accent-glow (CSS source contract)', () => {
+      const rule = mangaCssBlock('.manga-area:has(.manga-loading)')
+      expect(rule).toContain('--accent-glow')
+      expect(rule).toMatch(/box-shadow:/)
+    })
+
+    it('.manga-area base rule transitions background/box-shadow so the glow fades out', () => {
+      const base = mangaCssBlock('.manga-area')
+      expect(base).toMatch(/transition:\s*background \.4s ease, box-shadow \.4s ease/)
     })
   })
 })

@@ -257,6 +257,8 @@ function next(): void {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* Волна C: плавное появление/гашение glow при входе/выходе из manga-loading */
+  transition: background .4s ease, box-shadow .4s ease;
 }
 
 .manga-spread {
@@ -287,6 +289,13 @@ function next(): void {
 @keyframes lbMangaShimmer {
   from { opacity: .2; }
   to { opacity: .6; }
+}
+
+/* Волна C: акцентное свечение области манги, пока целевой разворот грузится
+   (дополняет тёмный shimmer — не ломает его) */
+.manga-area:has(.manga-loading) {
+  background: var(--accent-glow);
+  box-shadow: inset 0 0 80px var(--accent-glow);
 }
 
 @keyframes lbSpreadFade {

@@ -1,24 +1,6 @@
-/* MediaVault Vue — skeleton / loading placeholder styles */
+/* MediaVault Vue — lb-img-wrap base styles */
 
 .lb-img-wrap {
   position: relative;
   display: inline-block;
-}
-.lb-skeleton {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, var(--surface2) 25%, var(--surface3) 50%, var(--surface2) 75%);
-  background-size: 200% 100%;
-  animation: lbShimmer 1.5s infinite;
-  border-radius: 4px;
-  z-index: 1;
-}
-.lb-skeleton.loaded {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.3s;
-}
-@keyframes lbShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
 }

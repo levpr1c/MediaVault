@@ -241,6 +241,50 @@ describe('Lightbox.vue', () => {
     })
   })
 
+  /* ─── Волна C: glow-фон области медиа, пока контент не загружен (lb-loading) ─── */
+  describe('lb-loading glow (wave C)', () => {
+    it('.lightbox-media.lb-loading uses --accent-glow (CSS source contract)', () => {
+      const rule = cssBlock('.lightbox-media.lb-loading')
+      expect(rule).toContain('--accent-glow')
+      expect(rule).toMatch(/box-shadow:/)
+    })
+
+    it('adds lb-loading to .lightbox-media while media is not loaded, removes after load', async () => {
+      document.body.innerHTML = ''
+      // mountLbReal: реальный Teleport → img.isConnected=true, иначе onMediaLoad
+      // не вызывается (retry-ветка onImgLoad требует подключённого элемента)
+      const wrapper = mountLbReal()
+      const media = document.body.querySelector('.lightbox-media')
+      expect(media!.classList.contains('lb-loading')).toBe(true)
+      media!.querySelector('img')!.dispatchEvent(new Event('load'))
+      await nextTick()
+      expect(document.body.querySelector('.lightbox-media')!.classList.contains('lb-loading')).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('does NOT add lb-loading in manga mode (manga glows via its own .manga-area:has(.manga-loading))', async () => {
+      let autoFireImages = true
+      class MockImage {
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        private _src = ''
+        get src(): string { return this._src }
+        set src(value: string) { this._src = value; if (autoFireImages) this.onload?.() }
+      }
+      vi.stubGlobal('Image', MockImage)
+      try {
+        const wrapper = mountLb({
+          data: [{ id: 'm1', path: '/test/m1.png', name: 'm1.png', type: 'image', _pageUrls: ['/test/p1.png', '/test/p2.png'] }],
+        })
+        await nextTick()
+        expect(wrapper.find('.lightbox-media').classes()).not.toContain('lb-loading')
+        wrapper.unmount()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+  })
+
   /* ─── Aspect pre-size (no 16:9 box before load) ─── */
   describe('aspect pre-size', () => {
     beforeEach(() => {

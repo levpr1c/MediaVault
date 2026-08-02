@@ -1004,7 +1004,7 @@ onUnmounted(() => {
           ref="mediaRef"
           :id="p + 'Media'"
           class="lightbox-media"
-          :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1 }"
+          :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1, 'lb-loading': !mediaLoaded && !isZoomed && mode === 'default' }"
         >
           <LightboxManga
             v-if="mode === 'manga'"
@@ -1314,10 +1314,12 @@ onUnmounted(() => {
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
 .lb-img-wrap{height:100%;display:flex;align-items:center;justify-content:center}
-.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease;position:relative}
+.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease,background .4s ease,box-shadow .4s ease;position:relative}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}
 .shared-lightbox .lightbox-media.nav-fading.slide-next{transform:translateX(-30px)}
 .shared-lightbox .lightbox-media.nav-fading.slide-prev{transform:translateX(30px)}
+/* Волна C: акцентное свечение области медиа, пока контент не загружен (класс снимается после onMediaLoad → transition гаснет) */
+.lightbox-media.lb-loading{background:var(--accent-glow);box-shadow:inset 0 0 80px var(--accent-glow)}
 .zoom-overlay-canvas{position:fixed;z-index:9999;top:50%;left:50%;display:flex;gap:4px;align-items:center;justify-content:center;transform-origin:center center;transition:transform .3s cubic-bezier(0.16,1,0.3,1),opacity .3s}
 .zoom-overlay-canvas.multi-page{flex-direction:row}
 .zoom-overlay-canvas.flip-no-transition{transition:none!important}

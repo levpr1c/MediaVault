@@ -6,7 +6,6 @@
 import datetime as _dt
 import json
 import os
-import threading
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -21,7 +20,7 @@ from ..i18n import LOCALE
 admin_router = APIRouter()
 
 
-from ..state import settings as _settings
+from ..state import settings as _settings, spawn_task
 
 
 # ── Routes ────────────────────────────────────────────────────────────────
@@ -150,7 +149,7 @@ async def api_rescan_full(request: Request, user: dict = Depends(require_admin))
     if scan_module._scan_in_progress:
         log_debug('rescan_full: scan already in progress')
         return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-    threading.Thread(target=scan_module.full_scan, daemon=True).start()
+    spawn_task('scan-full', scan_module.full_scan())
     return {'ok': True, 'async': True}
 
 
@@ -167,7 +166,7 @@ async def api_scan_folder(request: Request, user: dict = Depends(require_admin))
     if scan_module._scan_in_progress:
         log_debug('scan_folder: scan already in progress')
         return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-    threading.Thread(target=scan_module.quick_scan, args=(True,), daemon=True).start()
+    spawn_task('scan-quick', scan_module.quick_scan(True))
     return {'ok': True, 'async': True}
 
 
@@ -180,7 +179,7 @@ async def api_scan_status(request: Request, user: dict = Depends(require_admin))
 @admin_router.get('/api/admin/scan-progress')
 async def api_admin_scan_progress(request: Request, user: dict = Depends(require_admin)):
     from ..tasks import scan as scan_module
-    with scan_module._scan_progress_lock:
+    async with scan_module._scan_progress_lock:
         return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
 
 

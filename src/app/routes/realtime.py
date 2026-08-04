@@ -40,11 +40,11 @@ class _ScanProgressBroadcaster:
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
 
-    def _get_progress(self) -> dict:
-        """Читает текущий прогресс из tasks/scan.py (thread-safe)."""
+    async def _get_progress(self) -> dict:
+        """Читает текущий прогресс из tasks/scan.py (async-safe)."""
         try:
             from ..tasks import scan as scan_module
-            with scan_module._scan_progress_lock:
+            async with scan_module._scan_progress_lock:
                 return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
         except Exception as e:
             log_error('realtime: failed to read scan progress: %s', e)
@@ -54,7 +54,7 @@ class _ScanProgressBroadcaster:
         """Фоновая петля: опрашивает прогресс и шлёт всем клиентам."""
         while True:
             try:
-                snapshot = self._get_progress()
+                snapshot = await self._get_progress()
                 if snapshot != self._last_snapshot:
                     self._last_snapshot = snapshot
                     dead: list[asyncio.Queue] = []
@@ -121,7 +121,7 @@ async def _scan_progress_stream(request: Request) -> AsyncGenerator[str, None]:
     q = await _broadcaster.subscribe()
     try:
         # Отправляем текущий статус сразу при подключении
-        current = _broadcaster._get_progress()
+        current = await _broadcaster._get_progress()
         yield _format_sse(current)
 
         while True:
@@ -188,7 +188,7 @@ async def websocket_scan_progress(websocket: WebSocket) -> None:
     q = await _broadcaster.subscribe()
     try:
         # Отправляем текущий статус сразу при подключении
-        current = _broadcaster._get_progress()
+        current = await _broadcaster._get_progress()
         await websocket.send_json(current)
 
         while True:

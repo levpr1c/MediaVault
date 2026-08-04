@@ -339,7 +339,7 @@ async def api_clear_all(request: Request, user: dict = Depends(require_admin)):
         except Exception:
             pass
     if _state.settings.get('media_dir'):
-        threading.Thread(target=_quick_scan, daemon=True).start()
+        _state.spawn_task('scan-quick', _quick_scan())
     log_info('clear_all: done, background scan started')
     return {'ok': True}
 
@@ -393,6 +393,6 @@ async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
     s['startup_scan_count'] = 0
     _save_settings(s)
     if _state.settings.get('media_dir'):
-        threading.Thread(target=_quick_scan, daemon=True).start()
+        _state.spawn_task('scan-quick', _quick_scan())
     log_info('delete_all: done, background scan started')
     return {'ok': True}

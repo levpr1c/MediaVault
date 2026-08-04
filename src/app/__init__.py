@@ -3,9 +3,14 @@
 Экспорт: create_app
 """
 
+import asyncio
 import json
 import os
 import secrets
+import traceback
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -19,11 +24,12 @@ from .config import (
     SETTINGS_DIR,
     SETTINGS_FILE,
     _basedir,
+    _ensure_db_dir,
     load_settings,
     save_settings,
 )
 from .database import get_db  # noqa: F401  — re-export for plugins
-from .helpers import LOG, _set_log_level, log_debug, log_info  # noqa: F401  — re-export
+from .helpers import LOG, _set_log_level, log_debug, log_error, log_info  # noqa: F401  — re-export
 from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
 
 __all__ = [
@@ -103,6 +109,55 @@ def _load_default_settings() -> dict:
 # ── App Factory ────────────────────────────────────────────
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Стартовый hook: `alembic upgrade head` перед первым запросом.
+
+    Гарантирует актуальную схему БД на каждом старте приложения
+    (один раз, не на каждый запрос).
+
+    Почему asyncio.to_thread: lifespan исполняется внутри уже запущенного
+    event loop, а src/alembic/env.py (run_migrations_online) вызывает
+    asyncio.run() — внутри loop это бросило бы RuntimeError. В worker-потоке
+    asyncio.run() легален, поэтому env.py остаётся без изменений.
+    """
+    # Директория БД должна существовать; сам файл + таблицы создаёт baseline
+    _ensure_db_dir()
+
+    from alembic import command
+    from alembic.config import Config
+
+    # alembic.ini лежит в src/ (рядом с create_app() в src/app/)
+    cfg = Config(str(Path(__file__).parent.parent / 'alembic.ini'))
+
+    # file_config читается лениво и кешируется — принудительно загружаем ini,
+    # чтобы после обнуления config_file_name остались доступны опции (script_location).
+    cfg.get_main_option('script_location')
+    # env.py вызывает fileConfig(disable_existing_loggers=True), который ставит
+    # disabled=True ВСЕМ существующим логгерам приложения и вешает свой handler
+    # на root — логирование умерло бы на всё время процесса. Обнуляем
+    # config_file_name: env.py проверяет `is not None` и пропускает fileConfig().
+    cfg.config_file_name = None
+
+    try:
+        await asyncio.to_thread(command.upgrade, cfg, 'head')
+        migrated = True
+    except Exception as e:
+        migrated = False
+        migration_error = (e, traceback.format_exc())
+
+    if migrated:
+        # log_info виден с --debug, как и остальные info-логи приложения
+        log_info('DB schema ready (alembic upgrade head)')
+    else:
+        # Ошибка миграции не должна ронять старт приложения
+        e, tb = migration_error
+        log_error('Database migration failed: %s', e)
+        log_error('%s', tb)
+
+    yield
+
+
 def create_app(settings: dict | None = None) -> FastAPI:
     """Создаёт и конфигурирует FastAPI-приложение MediaVault.
 
@@ -114,6 +169,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     """
     app = FastAPI(
         title='MediaVault',
+        lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,

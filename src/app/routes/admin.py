@@ -28,7 +28,7 @@ from ..state import settings as _settings
 
 @admin_router.get('/admin')
 async def admin_panel(request: Request):
-    if _has_users():
+    if await _has_users():
         if not request.session.get('authenticated'):
             return RedirectResponse('/login', status_code=303)
         if request.session.get('role') != 'admin':

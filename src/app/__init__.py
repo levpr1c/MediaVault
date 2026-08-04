@@ -185,7 +185,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
             return await call_next(request)
 
         from .auth import _has_users
-        if not _has_users():
+        if not await _has_users():
             return await call_next(request)
 
         if not request.session.get('authenticated'):

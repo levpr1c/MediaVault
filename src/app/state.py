@@ -5,15 +5,21 @@
 круговых зависимостей.
 """
 
+import asyncio
 import threading
 from typing import Any
+
+from .helpers import log_error
 
 # ── Настройки (кэш, синхронизируется с settings.json) ──
 settings: dict[str, Any] = {}
 
 # ── Состояние сканирования ──
-scan_lock = threading.Lock()
+scan_lock = asyncio.Lock()
 scan_in_progress = False
+# scan_progress_lock/find_originals_lock остаются threading.Lock:
+# их потребители — sync-фоновые задачи (tagfetch bg, misc find_originals),
+# конвертируются вместе с ними в wave 5 (todos 14/15).
 scan_progress_lock = threading.Lock()
 scan_progress: dict[str, Any] = {
     'status': 'idle',
@@ -49,12 +55,41 @@ md5_cache: dict[str, Any] = {}
 
 # ── Фоновые задачи скачивания ──
 download_tasks: dict[str, Any] = {}
-download_tasks_lock = threading.Lock()
+download_tasks_lock = asyncio.Lock()
 
 # ── Поиск оригиналов (find-originals) ──
 find_originals_progress: dict[str, dict[str, Any]] = {}
 find_originals_task_counter: int = 0
 find_originals_lock = threading.Lock()
+
+# ── Реестр фоновых задач (fire-and-forget, без «Task was destroyed») ──
+_bg_tasks: set[asyncio.Task] = set()
+
+
+def spawn_task(name: str, coro) -> asyncio.Task:
+    """Запускает фоновую задачу с учётом времени жизни.
+
+    Fire-and-forget: задача держится в _bg_tasks (сильная ссылка —
+    защита от GC-предупреждений «Task was destroyed»), по завершении
+    удаляется из множества. Исключения логируются через log_error,
+    CancelledError игнорируется. name — человекочитаемое имя для отладки.
+    Возвращает asyncio.Task — вызывающий может держать ссылку для
+    отмены/проверки статуса (см. realtime._ScanProgressBroadcaster).
+    """
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(coro)
+
+    def _on_done(t: asyncio.Task) -> None:
+        _bg_tasks.discard(t)
+        if t.cancelled():
+            return
+        exc = t.exception()
+        if exc is not None:
+            log_error('background task %s failed: %s', name, exc)
+
+    _bg_tasks.add(task)
+    task.add_done_callback(_on_done)
+    return task
 
 # ── Хранилище учётных данных (инициализируется в create_app()) ──
 credential_store = None  # type: ignore

@@ -3,7 +3,6 @@
 Экспорт: dedup_router
 """
 
-import asyncio
 import os
 
 from fastapi import APIRouter, Depends, Request
@@ -19,7 +18,7 @@ from ..helpers import (
     log_info,
     log_warning,
 )
-from ..state import settings as _settings, rehash_progress
+from ..state import settings as _settings, rehash_progress, spawn_task
 
 dedup_router = APIRouter()
 
@@ -122,7 +121,7 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
             finally:
                 db2.close()
 
-        asyncio.create_task(_run())
+        spawn_task('rehash', _run())
         return {'ok': True, 'total': total}
     except Exception as e:
         log_error('rehash error: %s', e)

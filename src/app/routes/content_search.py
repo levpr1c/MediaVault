@@ -29,6 +29,7 @@ from ..helpers import log_debug, log_debug_red, log_error, log_info
 from ..i18n import _t
 from ..plugins import get_plugin_download_folder, get_plugin_for_site
 from ..services.booru_client import BooruClientFactory
+from ..state import spawn_task
 from ..tasks.content_search import (
     _compute_dhash,
     _get_aspect_ratio_tag,
@@ -468,7 +469,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
         jr_post_ids = [r.get('id', '') for r in jr_results_list if r.get('id', '')]
         if jr_post_ids:
             log_debug_red('[ContentSearch] launching JR prefetch for %d posts', len(jr_post_ids))
-            asyncio.create_task(_prefetch_jr_pages(jr_post_ids, settings))
+            spawn_task('content-search-jr-prefetch', _prefetch_jr_pages(jr_post_ids, settings))
 
     for s in plugin_sites:
         instance = plugin_site_map[s]
@@ -1600,7 +1601,7 @@ async def api_content_search_download_plugin_async(request: Request, user: dict 
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
     log_debug_red('[ContentSearch] task_status: task_id="%s" user=%s', task_id, user.get('username', ''))
-    with download_tasks_lock:
+    async with download_tasks_lock:
         t = download_tasks.get(task_id)
         if not t:
             log_debug_red('[ContentSearch] task_status: task_id="%s" not found', task_id)

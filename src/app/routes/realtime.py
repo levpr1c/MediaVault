@@ -17,6 +17,7 @@ from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
 from ..helpers import log_error, log_info
+from ..state import spawn_task
 
 realtime_router = APIRouter()
 
@@ -76,8 +77,7 @@ class _ScanProgressBroadcaster:
         if self._task is not None and not self._task.done():
             return
         try:
-            loop = asyncio.get_running_loop()
-            self._task = loop.create_task(self._broadcast_loop())
+            self._task = spawn_task('realtime-scan-progress-broadcast', self._broadcast_loop())
             log_info('realtime: scan-progress broadcast loop started')
         except RuntimeError:
             pass

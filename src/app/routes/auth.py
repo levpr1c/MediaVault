@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ..auth import _has_users, require_auth
+from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_db
 
 auth_router = APIRouter()
@@ -15,7 +15,7 @@ auth_router = APIRouter()
 
 @auth_router.get('/api/auth_status')
 def api_auth_status(request: Request):
-    if not _has_users():
+    if not _has_users_sync():
         return {'authenticated': True, 'password_set': False}
     return {'authenticated': bool(request.session.get('authenticated')), 'password_set': True,
             'username': request.session.get('username') if request.session.get('authenticated') else None}
@@ -26,7 +26,7 @@ async def api_login(request: Request):
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
-    if not _has_users():
+    if not await _has_users():
         return JSONResponse(status_code=400, content={'error': 'no_users'})
     username = data.get('username', '').strip().lower()
     password = data.get('password', '')

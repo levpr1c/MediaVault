@@ -9,7 +9,6 @@ import hashlib
 import mimetypes
 import os
 import re
-import threading
 import time
 from urllib.parse import urlparse
 
@@ -45,7 +44,7 @@ media_router = APIRouter()
 
 # ── Module-level state (for api_fetch_file) ──
 
-_lock = threading.Lock()
+_lock = asyncio.Lock()
 _api_cache: dict = {}
 _md5_cache: dict = {}
 
@@ -784,7 +783,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     if not filepath or not os.path.exists(filepath):
         return JSONResponse(status_code=404, content={'error': 'file not found'})
     api_cache, md5_cache = _api_cache, _md5_cache
-    with _lock:
+    async with _lock:
         fname_md5 = _md5_from_filename(os.path.basename(rel_path))
         md5 = md5_cache.get(rel_path)
         if not md5:

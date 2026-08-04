@@ -1,7 +1,7 @@
 """Аутентификация для FastAPI: Depends-функции + exception handler.
 
 Экспорт: require_auth, require_admin, api_error_handler,
-         _has_users, _invalidate_users_cache,
+         _has_users, _has_users_sync, _invalidate_users_cache,
          _admin_required, _auth_required
 """
 
@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from .helpers import LOG_LEVEL, log_debug, log_debug_red, log_error
 
@@ -23,8 +24,30 @@ def _invalidate_users_cache() -> None:
     _has_users_cached = None
 
 
-def _has_users() -> bool:
-    """Проверяет, есть ли в БД хотя бы один пользователь (с кэшированием)."""
+async def _has_users() -> bool:
+    """Проверяет, есть ли в БД хотя бы один пользователь (с кэшированием).
+
+    Async-вариант для async-роутов и middleware (async session).
+    Кэш общий с _has_users_sync.
+    """
+    global _has_users_cached
+    if _has_users_cached is None:
+        try:
+            from .database import get_async_session
+            async with get_async_session() as session:
+                row = (await session.execute(text('SELECT COUNT(*) FROM users'))).one()
+            _has_users_cached = bool(row and row[0] > 0)
+        except Exception:
+            return False
+    return bool(_has_users_cached)
+
+
+def _has_users_sync() -> bool:
+    """Sync-вариант _has_users для legacy sync-кода.
+
+    Используется sync-хелперами _auth_required/_admin_required и sync-роутом
+    api_auth_status — там нет event loop. Кэш общий с async-вариантом.
+    """
     global _has_users_cached
     if _has_users_cached is None:
         try:
@@ -47,7 +70,7 @@ async def require_auth(request: Request) -> dict[str, Any]:
     Если пользователей нет — разрешает доступ без логина.
     Возвращает dict с user info или бросает HTTPException.
     """
-    if not _has_users():
+    if not await _has_users():
         log_debug_red('[Auth] require_auth: path=%s, has_users=False (no users -> auto-auth as admin)', request.url.path)
         return {'authenticated': True, 'username': 'admin', 'role': 'admin'}
 
@@ -90,7 +113,7 @@ async def require_admin(request: Request) -> dict[str, Any]:
 
 def _auth_required(request: Request) -> None | JSONResponse:
     """Sync проверка аутентификации: возвращает None (OK) или JSONResponse (401)."""
-    if not _has_users():
+    if not _has_users_sync():
         return None
     session = request.session
     if not session.get('authenticated'):

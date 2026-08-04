@@ -82,16 +82,74 @@ function boxSize(): { w: number; h: number } {
 }
 
 /* ───── Globals needed for happy-dom ───── */
+
+/** Viewport size reported by the ResizeObserver mock (happy-dom has no layout). */
+let viewportSize = { width: 1280, height: 800 }
+/** Callbacks of every live ResizeObserverMock — lets tests fire manual "resize". */
+const roCallbacks: ResizeObserverCallback[] = []
+
+class ResizeObserverMock {
+  private readonly callback: ResizeObserverCallback
+  constructor(cb: ResizeObserverCallback) {
+    this.callback = cb
+    roCallbacks.push(cb)
+  }
+  observe(): void {
+    // Deliver the initial entry synchronously — mirrors the real RO contract
+    // (first observation) and gives happy-dom deterministic viewport sizes.
+    this.fire()
+  }
+  unobserve(): void {}
+  disconnect(): void {
+    const i = roCallbacks.indexOf(this.callback)
+    if (i >= 0) roCallbacks.splice(i, 1)
+  }
+  fire(): void {
+    this.callback(
+      [{ contentRect: { width: viewportSize.width, height: viewportSize.height } } as ResizeObserverEntry],
+      this as unknown as ResizeObserver,
+    )
+  }
+}
+
+/** Simulate a viewport resize: update the reported size and notify observers. */
+function setViewportSize(width: number, height: number): void {
+  viewportSize = { width, height }
+  for (const cb of [...roCallbacks]) {
+    cb(
+      [{ contentRect: { width, height } } as ResizeObserverEntry],
+      null as unknown as ResizeObserver,
+    )
+  }
+}
+
+/** Stub window.matchMedia to control the 768px breakpoint. */
+function stubMatchMedia(matches: boolean): void {
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => {
+    const listeners: Array<(e: MediaQueryListEvent) => void> = []
+    const mql = {
+      matches,
+      media: query,
+      onchange: null,
+      addEventListener: (_t: string, cb: (e: MediaQueryListEvent) => void): void => { listeners.push(cb) },
+      removeEventListener: (_t: string, cb: (e: MediaQueryListEvent) => void): void => {
+        const i = listeners.indexOf(cb)
+        if (i >= 0) listeners.splice(i, 1)
+      },
+      addListener: (cb: (e: MediaQueryListEvent) => void): void => { listeners.push(cb) },
+      removeListener: (cb: (e: MediaQueryListEvent) => void): void => {
+        const i = listeners.indexOf(cb)
+        if (i >= 0) listeners.splice(i, 1)
+      },
+    }
+    return mql as unknown as MediaQueryList
+  })
+}
+
 beforeEach(() => {
   ;(window as any).CONFIG = { isAdmin: false, cacheBuster: '' }
-  Object.defineProperty(window, 'innerWidth', { value: 1280, writable: true, configurable: true })
-  Object.defineProperty(window, 'innerHeight', { value: 800, writable: true, configurable: true })
-
-  class ResizeObserverMock {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
+  viewportSize = { width: 1280, height: 800 }
+  roCallbacks.length = 0
   ;(globalThis as any).ResizeObserver = ResizeObserverMock
 
   vi.spyOn(window.history, 'pushState').mockImplementation(() => {})
@@ -293,7 +351,7 @@ describe('Lightbox.vue', () => {
 
     it('default-mode file with width/height sizes the box immediately (ratio ~2:3)', async () => {
       // Taller viewport so the PAD factor is not capped by maxH (ratio stays exact)
-      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      viewportSize = { width: 1280, height: 2000 }
       const wrapper = mountLbReal({
         data: [{ id: '1', path: '/test/img1.png', name: 'img1.png', type: 'image', width: 800, height: 1200 }],
       })
@@ -306,7 +364,7 @@ describe('Lightbox.vue', () => {
     })
 
     it('manga file sizes box to spread aspect (sum widths / max height, ratio ~10:7)', async () => {
-      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      viewportSize = { width: 1280, height: 2000 }
       const wrapper = mountLbReal({
         data: [{
           id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
@@ -331,13 +389,13 @@ describe('Lightbox.vue', () => {
       })
       await nextTick()
       const { w, h } = boxSize()
-      expect(w).toBeCloseTo(window.innerWidth * 0.95, 1)
-      expect(h).toBeCloseTo(window.innerHeight * 0.9, 1)
+      expect(w).toBeCloseTo(viewportSize.width * 0.95, 1)
+      expect(h).toBeCloseTo(viewportSize.height * 0.9, 1)
       wrapper.unmount()
     })
 
     it('re-sizes when page sizes arrive after open (async gallery fetch)', async () => {
-      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      viewportSize = { width: 1280, height: 2000 }
       const file = reactive<LightboxFile>({
         id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
         _pageUrls: ['/test/p1.png', '/test/p2.png'],
@@ -345,7 +403,7 @@ describe('Lightbox.vue', () => {
       const wrapper = mountLbReal({ data: [file] })
       await nextTick()
       const before = boxSize()
-      expect(before.h).toBeCloseTo(window.innerHeight * 0.9, 1)
+      expect(before.h).toBeCloseTo(viewportSize.height * 0.9, 1)
       file._pageSizes = [{ width: 500, height: 700 }, { width: 500, height: 700 }]
       await nextTick()
       const after = boxSize()
@@ -353,6 +411,42 @@ describe('Lightbox.vue', () => {
       expect(after.h).toBeGreaterThan(0)
       expect(after.w / after.h).toBeCloseTo(10 / 7, 2)
       wrapper.unmount()
+    })
+
+    /* Волна F1: размер бокса реактивен к viewport (ResizeObserver) */
+    it('re-sizes the box when the viewport RO reports a new size (reactive width)', async () => {
+      const wrapper = mountLbReal({
+        data: [{
+          id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
+          _pageUrls: ['/test/p1.png', '/test/p2.png'],
+        }],
+      })
+      await nextTick()
+      const before = boxSize()
+      expect(before.w).toBeCloseTo(viewportSize.width * 0.95, 1)
+
+      setViewportSize(640, 400)
+      await nextTick()
+      const after = boxSize()
+      expect(after.w).toBeCloseTo(640 * 0.95, 1)
+      expect(after.h).toBeCloseTo(400 * 0.9, 1)
+      wrapper.unmount()
+    })
+
+    /* Волна F1: breakpoint 768 через matchMedia (isDesktop, multiItems) */
+    it('768px breakpoint: isDesktop/multiItems follow matchMedia', async () => {
+      stubMatchMedia(true)
+      const mobile = mountLb({ data: mockFiles, currentIndex: 0 })
+      await nextTick()
+      expect((mobile.vm as any).isDesktop).toBe(false)
+      expect((mobile.vm as any).multiItems).toHaveLength(1)
+      mobile.unmount()
+
+      stubMatchMedia(false)
+      const desktop = mountLb({ data: mockFiles, currentIndex: 0 })
+      await nextTick()
+      expect((desktop.vm as any).isDesktop).toBe(true)
+      desktop.unmount()
     })
   })
 
@@ -363,7 +457,7 @@ describe('Lightbox.vue', () => {
     })
 
     it('manga + resize keeps the spread aspect, does NOT collapse to a single photo', async () => {
-      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      viewportSize = { width: 1280, height: 2000 }
       const wrapper = mountLbReal({
         data: [{
           id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',
@@ -391,7 +485,7 @@ describe('Lightbox.vue', () => {
     })
 
     it('default mode + resize still re-sizes from the image (sizeAuto branch unchanged)', async () => {
-      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      viewportSize = { width: 1280, height: 2000 }
       const wrapper = mountLbReal({
         data: [{ id: '1', path: '/test/img1.png', name: 'img1.png', type: 'image' }],
       })
@@ -419,7 +513,7 @@ describe('Lightbox.vue', () => {
     })
 
     it('manga spread keeps 10:7 aspect when entering zoom (overlay img load does not collapse the box)', async () => {
-      Object.defineProperty(window, 'innerHeight', { value: 2000, writable: true, configurable: true })
+      viewportSize = { width: 1280, height: 2000 }
       const wrapper = mountLbReal({
         data: [{
           id: '1', path: '/test/manga.png', name: 'manga.png', type: 'image',

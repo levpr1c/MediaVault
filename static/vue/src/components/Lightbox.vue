@@ -2,6 +2,8 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { PhX } from '@phosphor-icons/vue'
 import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
+import { useMediaQuery } from '../composables/useMediaQuery'
+import { useViewportSize } from '../composables/useViewportSize'
 
 import LightboxShell from './LightboxShell.vue'
 import LightboxManga from './LightboxManga.vue'
@@ -238,14 +240,20 @@ const videoPoster = computed<string | undefined>(() => {
   return poster ? _mediaUrlFn(poster) : undefined
 })
 const isMultiPage = computed(() => false)
+/* Волна F1: breakpoint через matchMedia (данные меняются, не только стили) —
+   мобильный режим показывает только текущий файл, desktop — соседний в спреде. */
+const isMobileView = useMediaQuery('(max-width: 768px)', false)
+const isDesktop = computed(() => !isMobileView.value)
+/* Волна F1: reactive viewport size (ResizeObserver на documentElement) —
+   заменяет innerWidth/innerHeight в sizeLb/initSizeBox. */
+const viewport = useViewportSize()
 const multiItems = computed<LightboxFile[]>(() => {
   if (!currentFile.value) return []
   if (!isMultiPage.value) return [currentFile.value]
-  if (typeof window !== 'undefined' && window.innerWidth <= 768) return [currentFile.value]
+  if (isMobileView.value) return [currentFile.value]
   return [currentFile.value, props.data[props.currentIndex + 1]].filter(Boolean) as LightboxFile[]
 })
 const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) : 'Media viewer')
-const isDesktop = computed(() => typeof window !== 'undefined' && window.innerWidth > 768)
 const toolbarZoomClass = computed(() => ({
   'lb-toolbar-hidden': toolbarHidden.value || !mediaLoaded.value,
   'lb-video-toolbar': isVideo.value,
@@ -452,16 +460,16 @@ function initSizeBox() {
   if (mode.value === 'manga' || mode.value === 'gallery') {
     const box = contentRef.value
     if (!box) return
-    const maxW = window.innerWidth * 0.95
-    const maxH = window.innerHeight * 0.9
+    const maxW = viewport.width.value * 0.95
+    const maxH = viewport.height.value * 0.9
     box.style.width = maxW + 'px'
     box.style.height = maxH + 'px'
   }
 }
 function sizeLb(iw: number, ih: number) {
   if (!iw || !ih) return
-  const maxH = window.innerHeight * 0.9
-  const maxW = window.innerWidth * 0.95
+  const maxH = viewport.height.value * 0.9
+  const maxW = viewport.width.value * 0.95
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
@@ -987,6 +995,16 @@ watch(() => currentFile.value, () => {
 }, { immediate: true })
 // Re-apply when page sizes arrive late (async gallery fetch) or mode flips
 watch([pageSizes, mode], () => { applyPreSize() })
+// Волна F1: viewport изменился (RO-событие) → пере-считать размер контейнера.
+// Дублирует window-resize onResize, но гарантирует сходимость и когда RO
+// срабатывает раньше/позже события resize.
+watch([viewport.width, viewport.height], () => {
+  if (props.isOpen && !isZoomed.value) {
+    if (mode.value === 'manga' || mode.value === 'gallery') applyPreSize()
+    else sizeAuto()
+    updateToolbarPos()
+  }
+})
 
 /* ───────── Lifecycle ───────── */
 function onDocumentFullscreenChange(): void {

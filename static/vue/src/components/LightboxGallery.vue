@@ -7,6 +7,7 @@
  */
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
 import { MEDIA_URL_FN_KEY, SET_CONTAINER_SIZE_KEY, useShellState } from '../composables/useMediaUrl'
+import { useViewportSize } from '../composables/useViewportSize'
 
 /* ───────── Emits ─────────
  * page-up / page-down are emitted at navigation boundaries so the
@@ -28,6 +29,9 @@ const props = defineProps<{
 const mediaUrlFn = inject(MEDIA_URL_FN_KEY, (path: string): string => path)
 const setContainerSize = inject(SET_CONTAINER_SIZE_KEY, (_w: number, _h: number): void => {})
 const { isFullscreen } = useShellState()
+/* Волна F1: reactive viewport size — заменяет innerWidth/innerHeight
+   в calcContainerSize (95vw / 90vh). */
+const viewport = useViewportSize()
 
 /* ───────── Types ───────── */
 interface SpreadItem {
@@ -157,15 +161,15 @@ function calcContainerSize(spreadEl: HTMLElement): void {
       sumAspect += img.naturalWidth / img.naturalHeight
     }
   }
-  const maxW = window.innerWidth * 0.95
-  const maxH = window.innerHeight * 0.9
+  const maxW = viewport.width.value * 0.95
+  const maxH = viewport.height.value * 0.9
 
   if (sumAspect <= 0) {
     setContainerSize(maxW, maxH)
     return
   }
 
-  const boxH = Math.min(maxH, window.innerHeight * 0.9)
+  const boxH = Math.min(maxH, viewport.height.value * 0.9)
   let mediaW = boxH * sumAspect
   if (mediaW > maxW) {
     mediaW = maxW

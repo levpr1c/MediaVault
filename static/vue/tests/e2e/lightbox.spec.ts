@@ -334,4 +334,32 @@ test.describe('Lightbox E2E', () => {
     const pos = page.locator('.lb-pos')
     await expect(pos).toContainText('3 / 3', { timeout: 5_000 })
   })
+
+  /* ── 20. Mobile/desktop breakpoint (768px) ─────────────── */
+
+  test('lightbox works below and above the 768px breakpoint', async ({ page }) => {
+    await page.goto(`${BASE}/mediavault/gallery`)
+    const lb = page.locator('.shared-lightbox')
+    const pos = page.locator('.lb-pos')
+
+    /* Mobile viewport (< 768): single-file mode must keep working */
+    await page.setViewportSize({ width: 480, height: 800 })
+    await openLightboxViaApi(page, 0)
+    await expect(lb).toBeVisible({ timeout: 5_000 })
+    await expect(pos).toContainText('1 / 3', { timeout: 5_000 })
+    await page.keyboard.press('ArrowRight')
+    await expect(pos).toContainText('2 / 3', { timeout: 3_000 })
+    await page.keyboard.press('Escape')
+    await expect(lb).not.toBeVisible({ timeout: 5_000 })
+
+    /* Desktop viewport (> 768): gallery mode still works */
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await openLightboxViaApi(page, 0)
+    await expect(lb).toBeVisible({ timeout: 5_000 })
+    await expect(pos).toContainText('1 / 3', { timeout: 5_000 })
+    await page.keyboard.press('ArrowRight')
+    await expect(pos).toContainText('2 / 3', { timeout: 3_000 })
+    await page.keyboard.press('Escape')
+    await expect(lb).not.toBeVisible({ timeout: 5_000 })
+  })
 })

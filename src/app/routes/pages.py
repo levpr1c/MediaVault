@@ -19,7 +19,7 @@ from sqlalchemy import text
 from .. import render_template
 from ..auth import require_admin
 from ..config import _VIDEO_EXTS, SETTINGS_FILE
-from ..database import get_async_session, get_db
+from ..database import get_async_session
 from ..i18n import LOCALE, _t, get_lang
 
 pages_router = APIRouter()
@@ -95,11 +95,10 @@ def _safe_media_path(requested_path, allow_restricted=False):
     return result
 
 
-def _find_file_in_db(file_rel_path):
+async def _find_file_in_db(file_rel_path):
     """Ищет файл в БД по относительному пути."""
     s = _get_settings()
     try:
-        db = get_db()
         attempts = [
             file_rel_path,
             '/' + file_rel_path,
@@ -112,13 +111,15 @@ def _find_file_in_db(file_rel_path):
                 attempts.append(child + '/' + file_rel_path.lstrip('/'))
         attempts.append(os.path.basename(file_rel_path))
         row = None
-        for a in attempts:
-            row = db.execute(
-                'SELECT path, name, tags, type FROM files WHERE path = ?', [a]
-            ).fetchone()
-            if row:
-                break
-        db.close()
+        async with get_async_session() as session:
+            for a in attempts:
+                result = await session.execute(
+                    text('SELECT path, name, tags, type FROM files WHERE path = :path'),
+                    {'path': a},
+                )
+                row = result.fetchone()
+                if row:
+                    break
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
     except Exception:
@@ -126,16 +127,19 @@ def _find_file_in_db(file_rel_path):
     return None
 
 
-def _get_tag_categories():
+async def _get_tag_categories():
     """Returns ({tag: color}, {tag: (category, color)}) dicts."""
     try:
-        db = get_db()
-        rows = db.execute(
-            'SELECT m.tag_name, m.category, c.color '
-            'FROM tag_category_members m '
-            'JOIN tag_categories c ON m.category = c.name'
-        ).fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        'SELECT m.tag_name, m.category, c.color '
+                        'FROM tag_category_members m '
+                        'JOIN tag_categories c ON m.category = c.name'
+                    )
+                )
+            ).fetchall()
         tag_colors = {}
         cat_map = {}
         for tag_name, cat_name, color in rows:
@@ -233,13 +237,13 @@ async def mediavault_view_route(request: Request):
     rel_for_db = raw_path
     if raw_path.startswith(media_dir):
         rel_for_db = os.path.relpath(raw_path, media_dir)
-    row = _find_file_in_db(rel_for_db)
+    row = await _find_file_in_db(rel_for_db)
     tags_html = ''
     if row and row['tags']:
         db_tags = [t.strip() for t in row['tags'].split(',') if t.strip()]
         if db_tags:
             try:
-                _, cat_map = _get_tag_categories()
+                _, cat_map = await _get_tag_categories()
             except Exception:
                 cat_map = {}
             groups = {}

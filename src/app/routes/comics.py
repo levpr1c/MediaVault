@@ -294,8 +294,8 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
                     {'tag': tag, 'cat': cat, 'cat_source': cat_source, 'ts': int(time.time())},
                 )
 
-            _ensure_scan_results_table()
-            _mark_tags_found(rel)
+            await _ensure_scan_results_table()
+            await _mark_tags_found(rel)
 
             await session.commit()
         return {'ok': True, 'tag': tag}

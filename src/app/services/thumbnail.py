@@ -24,7 +24,7 @@ from ..config import (
     _VIDEO_EXTS,
     load_settings,
 )
-from ..database import get_db, get_async_session
+from ..database import get_async_session
 from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
 
 
@@ -115,7 +115,12 @@ def _compute_dhash(filepath: str) -> str:
 
 
 def get_thumbnail(filepath: str) -> bytes | None:
-    """Get thumbnail bytes for a file — from DB cache or freshly generated."""
+    """Get thumbnail bytes for a file — from DB cache or freshly generated.
+
+    Sync-функция: вызывается из воркер-потоков (asyncio.to_thread в media.py
+    api_thumbnail и db_mgmt regen). БД — напрямую через sqlite3.connect(_DB_PATH)
+    (паттерн db_mgmt.py), т.к. sync-путь get_db упразднён в B7.
+    """
     if not filepath or not os.path.exists(filepath):
         log_debug('_get_thumbnail: path missing or not exists: %s', filepath)
         return None
@@ -124,16 +129,16 @@ def get_thumbnail(filepath: str) -> bytes | None:
     fsize = os.path.getsize(filepath)
     if os.path.exists(_DB_PATH):
         try:
-            db = get_db()
-            row = db.execute(
+            conn = sqlite3.connect(_DB_PATH, timeout=30)
+            row = conn.execute(
                 'SELECT data, mtime FROM thumbnail_cache WHERE path = ?',
                 [h]
             ).fetchone()
             if row and row[1] == file_mtime:
-                db.close()
+                conn.close()
                 log_debug('_get_thumbnail CACHE HIT  path=%s size=%d thumb_bytes=%d', filepath, fsize, len(row[0]))
                 return row[0]
-            db.close()
+            conn.close()
             if row:
                 log_debug('_get_thumbnail CACHE STALE path=%s (mtime changed: cached=%d current=%d)', filepath, row[1], file_mtime)
             else:
@@ -146,13 +151,13 @@ def get_thumbnail(filepath: str) -> bytes | None:
     if data:
         log_debug('_get_thumbnail GENERATED  path=%s size=%d thumb_bytes=%d time=%.2fs', filepath, fsize, len(data), elapsed)
         try:
-            db = get_db()
-            db.execute(
+            conn = sqlite3.connect(_DB_PATH, timeout=30)
+            conn.execute(
                 'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
                 [h, sqlite3.Binary(data), file_mtime]
             )
-            db.commit()
-            db.close()
+            conn.commit()
+            conn.close()
             log_debug('_get_thumbnail SAVED TO DB  path=%s thumb_bytes=%d', filepath, len(data))
         except Exception as e:
             log_debug('_get_thumbnail db write error path=%s: %s', filepath, e)
@@ -223,15 +228,19 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
 
 
 def _regen_all_thumbnails() -> None:
-    """Regenerate all thumbnails for all image/video files in the DB."""
+    """Regenerate all thumbnails for all image/video files in the DB.
+
+    Sync-функция (выполняется в воркер-потоке через asyncio.to_thread из
+    db_mgmt.py) — БД через raw sqlite3.connect (get_db упразднён в B7).
+    """
     try:
         s = load_settings()
         media_dir = s.get('media_dir', '')
-        db = get_db()
-        db.execute('DELETE FROM thumbnail_cache')
-        db.commit()
-        files = db.execute('SELECT path FROM files WHERE type IN ("image", "video")').fetchall()
-        db.close()
+        conn = sqlite3.connect(_DB_PATH, timeout=30)
+        conn.execute('DELETE FROM thumbnail_cache')
+        conn.commit()
+        files = conn.execute('SELECT path FROM files WHERE type IN ("image", "video")').fetchall()
+        conn.close()
         total = len(files)
         generated = 0
         skipped = 0

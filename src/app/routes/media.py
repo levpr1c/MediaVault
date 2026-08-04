@@ -25,7 +25,6 @@ from ..database import (
     _ensure_categories,
     _has_non_meta_tags,
     get_async_session,
-    get_db,
 )
 from ..helpers import (
     _RESTRICTED_FOLDERS,
@@ -112,7 +111,7 @@ def _safe_media_path(requested_path: str, settings: dict, allow_restricted: bool
     return result
 
 
-def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
+async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
     """Search for a file by basename in media_dir. Update DB or delete stale record."""
     md = settings.get('media_dir', '')
     if not md or not os.path.isdir(md):
@@ -130,10 +129,12 @@ def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
         new_rel = os.path.relpath(found, md)
         if os.path.exists(_DB_PATH):
             try:
-                db = get_db()
-                db.execute('UPDATE files SET path = ? WHERE path = ?', [new_rel, old_rel_path])
-                db.commit()
-                db.close()
+                async with get_async_session() as session:
+                    await session.execute(
+                        text('UPDATE files SET path = :new_path WHERE path = :old_path'),
+                        {'new_path': new_rel, 'old_path': old_rel_path},
+                    )
+                    await session.commit()
                 log_info_green('[Relocate] %s → %s', old_rel_path, new_rel)
             except Exception as e:
                 log_error('[Relocate] DB update failed: %s', e)
@@ -149,25 +150,28 @@ def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
     # Not found → delete stale record
     if os.path.exists(_DB_PATH):
         try:
-            db = get_db()
-            db.execute('DELETE FROM file_tags WHERE path = ?', [old_rel_path])
-            db.execute('DELETE FROM files WHERE path = ?', [old_rel_path])
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': old_rel_path})
+                await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': old_rel_path})
+                await session.commit()
             log_info_green('[Relocate] Deleted stale DB record: %s', old_rel_path)
         except Exception as e:
             log_error('[Relocate] DB delete failed: %s', e)
     return None
 
 
-def _get_tag_categories() -> tuple[dict, dict]:
+async def _get_tag_categories() -> tuple[dict, dict]:
     """Returns ({tag: color}, {tag: (category, color)}) dicts."""
     try:
-        db = get_db()
-        rows = db.execute(
-            'SELECT m.tag_name, m.category, c.color FROM tag_category_members m JOIN tag_categories c ON m.category = c.name'
-        ).fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        'SELECT m.tag_name, m.category, c.color FROM tag_category_members m '
+                        'JOIN tag_categories c ON m.category = c.name'
+                    )
+                )
+            ).fetchall()
         tag_colors = {}
         cat_map = {}
         for tag_name, cat_name, color in rows:
@@ -213,12 +217,11 @@ def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple
     return ('1=0', {})
 
 
-def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
+async def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
     """Ищет файл в БД по относительному пути."""
     if not os.path.exists(_DB_PATH):
         return None
     try:
-        db = get_db()
         attempts = [
             file_rel_path,
             '/' + file_rel_path,
@@ -231,11 +234,15 @@ def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
                 attempts.append(child + '/' + file_rel_path.lstrip('/'))
         attempts.append(os.path.basename(file_rel_path))
         row = None
-        for a in attempts:
-            row = db.execute('SELECT path, name, tags, type FROM files WHERE path = ?', [a]).fetchone()
-            if row:
-                break
-        db.close()
+        async with get_async_session() as session:
+            for a in attempts:
+                result = await session.execute(
+                    text('SELECT path, name, tags, type FROM files WHERE path = :path'),
+                    {'path': a},
+                )
+                row = result.fetchone()
+                if row:
+                    break
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
     except Exception:
@@ -244,6 +251,8 @@ def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
 
 
 def compute_md5(filepath: str) -> str:
+    """CPU-bound MD5 (hashlib + file read). Остаётся sync — из async-роутов
+    вызывается через `asyncio.to_thread` (см. api_fetch_file)."""
     h = hashlib.md5()
     with open(filepath, 'rb') as f:
         for chunk in iter(lambda: f.read(65536), b''):
@@ -252,48 +261,56 @@ def compute_md5(filepath: str) -> str:
 
 
 def _md5_from_filename(filename: str) -> str | None:
-    """Extract MD5 hash from filename if it starts with a 32-char hex string."""
+    """Extract MD5 hash from filename if it starts with a 32-char hex string.
+
+    Чистый sync-хелпер без I/O (regex) — оставлен sync, вызывается из
+    async-роутов напрямую (микросекунды, блокировать loop не может).
+    """
     m = re.match(r'^([0-9a-fA-F]{32})', filename)
     return m.group(1).lower() if m else None
 
 
-def _ensure_scan_results_table() -> None:
+async def _ensure_scan_results_table() -> None:
     """Create the scan_results table for persistent found status."""
     if not os.path.exists(_DB_PATH):
         return
     try:
-        db = get_db()
-        db.execute('CREATE TABLE IF NOT EXISTS scan_results (path TEXT PRIMARY KEY, tags_found INTEGER DEFAULT 1, found_at INTEGER NOT NULL)')
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(
+                text('CREATE TABLE IF NOT EXISTS scan_results (path TEXT PRIMARY KEY, tags_found INTEGER DEFAULT 1, found_at INTEGER NOT NULL)')
+            )
+            await session.commit()
     except Exception:
         pass
 
 
-def _mark_tags_found(rel_path: str) -> None:
+async def _mark_tags_found(rel_path: str) -> None:
     """Mark a file as having tags found."""
     if not os.path.exists(_DB_PATH):
         return
     try:
-        db = get_db()
-        db.execute('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (?, 1, ?)', [rel_path, int(time.time())])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(
+                text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 1, :found_at)'),
+                {'path': rel_path, 'found_at': int(time.time())},
+            )
+            await session.commit()
         log_debug_green('tags_found marked for %s', rel_path)
     except Exception:
         pass
 
 
-def _mark_tags_not_found(rel_path: str) -> None:
+async def _mark_tags_not_found(rel_path: str) -> None:
     """Mark a file as checked but no API tags found."""
     if not os.path.exists(_DB_PATH):
         return
     try:
-        db = get_db()
-        db.execute('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (?, 0, ?)',
-                   [rel_path, int(time.time())])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(
+                text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 0, :found_at)'),
+                {'path': rel_path, 'found_at': int(time.time())},
+            )
+            await session.commit()
         log_error('tags_not_found marked for %s', rel_path)
     except Exception:
         pass
@@ -362,7 +379,7 @@ async def api_gallery(request: Request):
                     params,
                 )
                 rows = result.fetchall()
-            tag_colors, _ = _get_tag_categories()
+            tag_colors, _ = await _get_tag_categories()
             categories = tag_colors
             seen = set()
             files = []
@@ -530,7 +547,7 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
     if not safe or not os.path.exists(safe):
         # HTTP URLs should skip _relocate_or_clean — it does os.walk across entire media_dir
         if not filepath.startswith('http'):
-            safe = _relocate_or_clean(filepath, settings)
+            safe = await _relocate_or_clean(filepath, settings)
         if not safe:
             if filepath.startswith('http'):
                 log_debug('api_media: proxying external URL=%s', filepath)
@@ -690,11 +707,11 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        safe = _relocate_or_clean(filepath, settings)
+        safe = await _relocate_or_clean(filepath, settings)
         if not safe:
             log_debug_yellow('api_thumbnail: not found path=%s', filepath)
             raise HTTPException(404)
-    data = get_thumbnail(safe)
+    data = await asyncio.to_thread(get_thumbnail, safe)
     if data:
         cache_control = _cache_control_header(settings)
         etag = f'"{int(os.path.getmtime(safe))}-{len(data)}"'
@@ -754,11 +771,11 @@ async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
         rel_for_db = raw_path
         if media_dir and raw_path.startswith(media_dir):
             rel_for_db = os.path.relpath(raw_path, media_dir)
-        row = find_file_in_db(rel_for_db, settings)
+        row = await find_file_in_db(rel_for_db, settings)
         if row:
             info['db_tags'] = row['tags']
             try:
-                tag_colors, _ = _get_tag_categories()
+                tag_colors, _ = await _get_tag_categories()
                 info['tag_categories'] = tag_colors
             except Exception:
                 info['tag_categories'] = {}
@@ -819,7 +836,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
         fname_md5 = _md5_from_filename(os.path.basename(rel_path))
         md5 = md5_cache.get(rel_path)
         if not md5:
-            md5 = fname_md5 or compute_md5(filepath)
+            md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
             md5_cache[rel_path] = md5
         log_debug_red('[FetchFile] md5=%s (fname_md5=%s)', md5, fname_md5)
         creds = settings.get('credentials', {})
@@ -848,7 +865,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
         r34_tags0 = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags0 = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
         if fname_md5 and md5 == fname_md5 and (bool(r34_tags0) != bool(dan_tags0)):
-            content_md5 = compute_md5(filepath)
+            content_md5 = await asyncio.to_thread(compute_md5, filepath)
             if content_md5 != fname_md5:
                 missing_r34 = not r34_tags0
                 log_debug('api_fetch_file filename MD5 only found %s, trying content MD5 %s for %s',
@@ -870,15 +887,15 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     # Save Danbooru categories to DB on fetch
     if isinstance(dan_result, dict) and dan_result.get('tags'):
         with contextlib.suppress(Exception):
-            _ensure_categories(dan_result)
+            await _ensure_categories(dan_result)
     tag_categories = {}
     db_tags = ''
     if os.path.exists(_DB_PATH):
-        row = find_file_in_db(rel_path, settings)
+        row = await find_file_in_db(rel_path, settings)
         if row:
             db_tags = row['tags']
         try:
-            tag_colors, _ = _get_tag_categories()
+            tag_colors, _ = await _get_tag_categories()
             tag_categories = tag_colors
         except Exception:
             pass
@@ -886,11 +903,11 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
     log_debug_red('[FetchFile] r34 tags=%d, dan tags=%d', len(r34_tags), len(dan_tags))
     if r34_tags or dan_tags:
-        _ensure_scan_results_table()
-        _mark_tags_found(rel_path)
+        await _ensure_scan_results_table()
+        await _mark_tags_found(rel_path)
     else:
-        _ensure_scan_results_table()
-        _mark_tags_not_found(rel_path)
+        await _ensure_scan_results_table()
+        await _mark_tags_not_found(rel_path)
     if r34_tags or dan_tags:
         log_info_green('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
     else:

@@ -7,10 +7,12 @@ import json
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
+from sqlalchemy import text
 
 from .. import render_template
 from ..auth import require_admin
 from ..config import load_settings
+from ..database import get_async_session
 from ..helpers import log_error
 
 admin_vue_router = APIRouter()
@@ -196,15 +198,13 @@ async def api_admin_vue_ping_test(request: Request, user: dict = Depends(require
 
             # Try to get a random tag from DB
             try:
-                from ..database import get_db
-
-                db = get_db()
-                row = db.execute(
-                    'SELECT name FROM tag_category_members WHERE source = ? ORDER BY RANDOM() LIMIT 1', [src]
-                ).fetchone()
-                if row:
-                    tag = row[0]
-                db.close()
+                async with get_async_session() as session:
+                    row = (await session.execute(
+                        text('SELECT name FROM tag_category_members WHERE source = :src ORDER BY RANDOM() LIMIT 1'),
+                        {'src': src},
+                    )).fetchone()
+                    if row:
+                        tag = row[0]
             except Exception:
                 pass
 
@@ -498,16 +498,13 @@ async def _step_search(src_id: str, settings: dict, plugin_names: list[str] | No
 
     tag = custom_tag or _FALLBACK_TAGS.get(src_id, 'cat')
     try:
-        from ..database import get_db
-
-        db = get_db()
-        row = db.execute(
-            'SELECT name FROM tag_category_members WHERE source = ? ORDER BY RANDOM() LIMIT 1',
-            [src_id],
-        ).fetchone()
-        if row:
-            tag = row[0]
-        db.close()
+        async with get_async_session() as session:
+            row = (await session.execute(
+                text('SELECT name FROM tag_category_members WHERE source = :src ORDER BY RANDOM() LIMIT 1'),
+                {'src': src_id},
+            )).fetchone()
+            if row:
+                tag = row[0]
     except Exception:
         pass
 

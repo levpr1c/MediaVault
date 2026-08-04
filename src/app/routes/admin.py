@@ -10,11 +10,12 @@ import threading
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import text
 
 from .. import render_template
 from ..auth import _has_users, _invalidate_users_cache, require_admin
 from ..config import _DB_PATH, load_settings, save_settings
-from ..database import get_db
+from ..database import get_async_session
 from ..i18n import LOCALE
 
 admin_router = APIRouter()
@@ -35,9 +36,9 @@ async def admin_panel(request: Request):
             return RedirectResponse('/', status_code=303)
     s = load_settings()
     theme = s.get('theme', 'dark')
-    db = get_db()
-    row = db.execute('SELECT id FROM users WHERE id = ?', [request.session.get('user_id', 0)]).fetchone()
-    db.close()
+    async with get_async_session() as session:
+        row = (await session.execute(text('SELECT id FROM users WHERE id = :uid'),
+                                     {'uid': request.session.get('user_id', 0)})).fetchone()
     return render_template(request, 'admin/admin.html', page='admin', theme=theme, s=s,
                            self_id=row[0] if row else 0,
                            LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False))
@@ -53,9 +54,9 @@ async def content_page_legacy(request: Request):
 @admin_router.get('/api/admin/users')
 async def api_admin_users(request: Request, user: dict = Depends(require_admin)):
     try:
-        db = get_db()
-        rows = db.execute('SELECT id, username, role, created_at FROM users ORDER BY id').fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (await session.execute(
+                text('SELECT id, username, role, created_at FROM users ORDER BY id'))).fetchall()
         users = [{'id': r[0], 'username': r[1], 'role': r[2], 'created_at': r[3]} for r in rows]
         return {'users': users}
     except Exception as e:
@@ -74,11 +75,11 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     try:
         from werkzeug.security import generate_password_hash
-        db = get_db()
-        db.execute('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
-                   [username, generate_password_hash(password), role])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(
+                text('INSERT INTO users (username, password_hash, role) VALUES (:username, :password_hash, :role)'),
+                {'username': username, 'password_hash': generate_password_hash(password), 'role': role})
+            await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
@@ -88,10 +89,10 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
 @admin_router.delete('/api/admin/users/{user_id}')
 async def api_admin_delete_user(user_id: int, request: Request, user: dict = Depends(require_admin)):
     try:
-        db = get_db()
-        db.execute('DELETE FROM users WHERE id = ? AND role != \'admin\'', [user_id])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(text('DELETE FROM users WHERE id = :uid AND role != \'admin\''),
+                                  {'uid': user_id})
+            await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
@@ -107,10 +108,10 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
     if role not in ('admin', 'user'):
         return JSONResponse(status_code=400, content={'error': 'invalid_role'})
     try:
-        db = get_db()
-        db.execute('UPDATE users SET role = ? WHERE id = ?', [role, user_id])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(text('UPDATE users SET role = :role WHERE id = :uid'),
+                                  {'role': role, 'uid': user_id})
+            await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
@@ -127,11 +128,10 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     try:
         from werkzeug.security import generate_password_hash
-        db = get_db()
-        db.execute('UPDATE users SET password_hash = ? WHERE id = ?',
-                   [generate_password_hash(password), user_id])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(text('UPDATE users SET password_hash = :phash WHERE id = :uid'),
+                                  {'phash': generate_password_hash(password), 'uid': user_id})
+            await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
@@ -186,21 +186,20 @@ async def api_admin_scan_progress(request: Request, user: dict = Depends(require
 
 @admin_router.get('/api/admin/dashboard')
 async def api_admin_dashboard(request: Request, user: dict = Depends(require_admin)):
-    db = get_db()
-    try:
-        total = db.execute('SELECT COUNT(*) FROM files').fetchone()[0]
+    async with get_async_session() as session:
+        total = (await session.execute(text('SELECT COUNT(*) FROM files'))).fetchone()[0]
 
-        comics_total = db.execute(
-            'SELECT COUNT(*) FROM comics'
-        ).fetchone()[0]
+        comics_total = (await session.execute(
+            text('SELECT COUNT(*) FROM comics')
+        )).fetchone()[0]
 
         db_size = os.path.getsize(_DB_PATH) if os.path.exists(_DB_PATH) else 0
         db_size_str = f'{db_size / 1024 / 1024:.1f} MB' if db_size > 0 else '0 MB'
 
         _AUTO_TAGS = {'photo', 'video', 'gif', 'animated', 'sound'}
-        all_tags_rows = db.execute(
-            "SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ''"
-        ).fetchall()
+        all_tags_rows = (await session.execute(
+            text("SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ''")
+        )).fetchall()
         tagged = 0
         auto_tagged = 0
         for row in all_tags_rows:
@@ -211,7 +210,7 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
                 auto_tagged += 1
         untagged = total - len(all_tags_rows)
 
-        rows = db.execute("SELECT type, COUNT(*) as cnt FROM files GROUP BY type").fetchall()
+        rows = (await session.execute(text("SELECT type, COUNT(*) as cnt FROM files GROUP BY type"))).fetchall()
         img_cnt = video_cnt = other_cnt = 0
         for t, cnt in rows:
             t_lower = t.lower() if t else ''
@@ -222,20 +221,20 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
             else:
                 other_cnt += cnt
 
-        nhentai_cnt = db.execute("SELECT COUNT(*) FROM files WHERE path LIKE '%nHentai%'").fetchone()[0]
-        danbooru_cnt = db.execute("SELECT COUNT(*) FROM files WHERE path LIKE '%Danbooru%'").fetchone()[0]
-        rule34_cnt = db.execute("SELECT COUNT(*) FROM files WHERE path LIKE '%Rule34%'").fetchone()[0]
+        nhentai_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%nHentai%'"))).fetchone()[0]
+        danbooru_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%Danbooru%'"))).fetchone()[0]
+        rule34_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%Rule34%'"))).fetchone()[0]
         known = nhentai_cnt + danbooru_cnt + rule34_cnt
         local_cnt = total - known
 
-        by_date = db.execute(
-            'SELECT DATE(created_at, \'unixepoch\') as day, COUNT(*) as cnt FROM files WHERE created_at > 0 GROUP BY day ORDER BY day'
-        ).fetchall()
+        by_date = (await session.execute(
+            text('SELECT DATE(created_at, \'unixepoch\') as day, COUNT(*) as cnt FROM files WHERE created_at > 0 GROUP BY day ORDER BY day')
+        )).fetchall()
         by_date_list = [{'date': r[0], 'count': r[1]} for r in by_date]
 
-        recent = db.execute(
-            'SELECT path, name, type, created_at FROM files WHERE name IS NOT NULL ORDER BY created_at DESC LIMIT 10'
-        ).fetchall()
+        recent = (await session.execute(
+            text('SELECT path, name, type, created_at FROM files WHERE name IS NOT NULL ORDER BY created_at DESC LIMIT 10')
+        )).fetchall()
         recent_list = [{
             'id': i + 1,
             'filename': r[1] or '',
@@ -265,8 +264,6 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
             'by_date': by_date_list,
             'recent_activity': recent_list,
         }
-    finally:
-        db.close()
 
 
 @admin_router.get('/api/admin/backends/status')

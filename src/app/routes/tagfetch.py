@@ -6,17 +6,16 @@ Export: tagfetch_router
 """
 
 import asyncio
-import concurrent.futures
 import contextlib
 import json
 import os
 import re
-import threading
 import time
 
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import text
 
 from ..auth import _admin_required
 from ..config import (
@@ -40,7 +39,7 @@ from ..database import (
     _get_tag_categories,
     _has_non_meta_tags,
     find_file_in_db,
-    get_db,
+    get_async_session,
 )
 from ..helpers import (
     log_debug,
@@ -57,6 +56,7 @@ from ..state import (
     scan_progress,
     scan_progress_lock,
     settings,
+    spawn_task,
 )
 from ..tasks.scan import (
     _scan_in_progress,
@@ -75,14 +75,18 @@ from ..tasks.scan import (
 from backends import fetch_tags
 
 tagfetch_router = APIRouter()
-_db_lock = threading.Lock()
+# _db_lock: защищает блок записи прогресса/тегов в api_auto_scan. Единственный
+# потребитель — async-генератор SSE, работающий в event loop → asyncio.Lock
+# (Todo 14). Threading-версия была бы блокирующей для loop при контенции.
+_db_lock = asyncio.Lock()
 
 
-def _check_internet():
+async def _check_internet():
     """Quick internet connectivity check."""
     for url in ('https://rule34.xxx/', 'https://danbooru.donmai.us/'):
         try:
-            r = httpx.get(url, timeout=HTTP_TIMEOUT_SHORT)
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SHORT) as client:
+                r = await client.get(url)
             if r.status_code < 500:
                 return True
         except Exception:
@@ -98,10 +102,35 @@ def merge_tags(existing, new):
     return ','.join(sorted(parts))
 
 
+def _walk_tree(media_dir):
+    """Собирает (root, dirs, files) из os.walk, отфильтровывая dot-каталоги.
+
+    CPU-bound (os.walk): выполняется в отдельном потоке через asyncio.to_thread.
+    """
+    result = []
+    for root, dirs, files in os.walk(media_dir):
+        dirs[:] = [d for d in dirs if not d.startswith('.')]
+        result.append((root, dirs, files))
+    return result
+
+
+def _content_md5_sync(filepath):
+    """Content MD5 (CPU-bound файловое чтение): в отдельном потоке."""
+    try:
+        import hashlib
+        h = hashlib.md5()
+        with open(filepath, 'rb') as f:
+            for chunk in iter(lambda: f.read(8192), b''):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
 # ── Helper functions (background tasks) ─────────────────────────────────
 
 
-def _comics_auto_tagfetch_bg(media_dir):
+async def _comics_auto_tagfetch_bg(media_dir):
     """Walk Comics/ and Downloads/nHentai/, fetch tags via R34+Dan, save to DB."""
     with scan_progress_lock:
         scan_progress['status'] = 'scanning'
@@ -113,8 +142,7 @@ def _comics_auto_tagfetch_bg(media_dir):
     log_info('comics_auto_tagfetch: starting background task')
 
     all_files = []
-    for root, dirs, files in os.walk(media_dir):
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
+    for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
         for f in files:
             if f.startswith('.'):
                 continue
@@ -125,9 +153,8 @@ def _comics_auto_tagfetch_bg(media_dir):
     total = len(all_files)
     log_info('comics_auto_tagfetch: found %d files', total)
 
-    ensure_auto_scan_table()
-    ensure_scan_results_table()
-
+    await ensure_auto_scan_table()
+    await ensure_scan_results_table()
 
     saved = errors = skipped = 0
     for idx, rel_path in enumerate(all_files, 1):
@@ -137,28 +164,28 @@ def _comics_auto_tagfetch_bg(media_dir):
                 skipped += 1
                 continue
 
-            existing = find_file_in_db(rel_path)
+            existing = await find_file_in_db(rel_path)
             if existing and _has_non_meta_tags(existing['tags']):
                 skipped += 1
                 continue
-            if was_tags_not_found(rel_path):
+            if await was_tags_not_found(rel_path):
                 skipped += 1
                 continue
-            if is_auto_scanned(rel_path):
+            if await is_auto_scanned(rel_path):
                 skipped += 1
                 continue
 
             fname_md5 = _md5_from_filename(os.path.basename(rel_path))
             md5 = md5_cache.get(rel_path)
             if not md5:
-                md5 = fname_md5 or compute_md5(filepath)
+                md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
                 md5_cache[rel_path] = md5
 
-            r34_result = asyncio.run(fetch_tags('rule34', md5, settings))
-            time.sleep(API_DELAY)
+            r34_result = await fetch_tags('rule34', md5, settings)
+            await asyncio.sleep(API_DELAY)
             api_cache[f'{md5}_r34'] = r34_result
-            dan_result = asyncio.run(fetch_tags('danbooru', md5, settings))
-            time.sleep(API_DELAY)
+            dan_result = await fetch_tags('danbooru', md5, settings)
+            await asyncio.sleep(API_DELAY)
             api_cache[f'{md5}_dan'] = dan_result
 
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
@@ -166,26 +193,26 @@ def _comics_auto_tagfetch_bg(media_dir):
 
             # Content MD5 fallback if filename-MD5 only hit one site
             if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-                content_md5 = compute_md5(filepath)
+                content_md5 = await asyncio.to_thread(compute_md5, filepath)
                 if content_md5 != fname_md5:
                     if not r34_tags:
-                        r34_result = asyncio.run(fetch_tags('rule34', content_md5, settings))
-                        time.sleep(API_DELAY)
+                        r34_result = await fetch_tags('rule34', content_md5, settings)
+                        await asyncio.sleep(API_DELAY)
                         api_cache[f'{content_md5}_r34'] = r34_result
                     if not dan_tags:
-                        dan_result = asyncio.run(fetch_tags('danbooru', content_md5, settings))
-                        time.sleep(API_DELAY)
+                        dan_result = await fetch_tags('danbooru', content_md5, settings)
+                        await asyncio.sleep(API_DELAY)
                         api_cache[f'{content_md5}_dan'] = dan_result
                     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
             # Filename MD5 fallback if content MD5 found nothing
             if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-                r34_result = asyncio.run(fetch_tags('rule34', fname_md5, settings))
-                time.sleep(API_DELAY)
+                r34_result = await fetch_tags('rule34', fname_md5, settings)
+                await asyncio.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_r34'] = r34_result
-                dan_result = asyncio.run(fetch_tags('danbooru', fname_md5, settings))
-                time.sleep(API_DELAY)
+                dan_result = await fetch_tags('danbooru', fname_md5, settings)
+                await asyncio.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_dan'] = dan_result
                 r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                 dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -193,42 +220,39 @@ def _comics_auto_tagfetch_bg(media_dir):
             all_tags = list(set(r34_tags + dan_tags))
             has_tags = bool(all_tags)
 
-            mark_auto_scanned(rel_path)
+            await mark_auto_scanned(rel_path)
             if has_tags:
-                mark_tags_found(rel_path)
+                await mark_tags_found(rel_path)
             else:
-                mark_tags_not_found(rel_path)
+                await mark_tags_not_found(rel_path)
 
             if has_tags:
-                db = get_db()
-                try:
+                async with get_async_session() as session:
                     existing_tags = existing['tags'] if existing else ''
-                    auto_tags_str = get_auto_tags(filepath)
+                    auto_tags_str = await get_auto_tags(filepath)
                     auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
                     merged = merge_tags(existing_tags, all_tags + auto_tags_list)
 
                     if existing:
-                        db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, rel_path])
+                        await session.execute(text('UPDATE files SET tags = :tags WHERE path = :path'), {'tags': merged, 'path': rel_path})
                     else:
                         fname = os.path.basename(rel_path)
                         ext = os.path.splitext(fname)[1].lower()
                         ftype = _get_file_type(ext)
                         size = os.path.getsize(filepath)
                         mtime = int(os.path.getmtime(filepath))
-                        w, h = _get_image_dimensions(filepath) if ftype == 'image' else (0, 0)
-                        db.execute(
-                            'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
-                            'VALUES (?,?,?,?,?,?,?,?,?)',
-                            [rel_path, fname, ftype, size, mtime, merged, w, h, int(time.time())]
+                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype == 'image' else (0, 0)
+                        await session.execute(
+                            text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
+                                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
+                            {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time())}
                         )
-                    db.commit()
-                finally:
-                    db.close()
+                    await session.commit()
 
                 if dan_tags:
-                    _ensure_categories(dan_result)
+                    await _ensure_categories(dan_result)
                 if r34_tags:
-                    _ensure_r34_categories(r34_tags)
+                    await _ensure_r34_categories(r34_tags)
 
             if total > 0 and idx % 10 == 0:
                 with scan_progress_lock:
@@ -253,7 +277,7 @@ def _comics_auto_tagfetch_bg(media_dir):
 
 # ── Comics auto-create from folders (Downloads/nHentai/*, Comics/*) ──
 
-def _comics_auto_create_bg(media_dir):
+async def _comics_auto_create_bg(media_dir):
     """Walk Comics/ and Downloads/nHentai/ subdirs, create comics from folders."""
     with scan_progress_lock:
         scan_progress['status'] = 'scanning'
@@ -279,8 +303,7 @@ def _comics_auto_create_bg(media_dir):
     # Walk Comics/, Downloads/nHentai/, and plugin download folders
     known_prefixes = ['Comics/', 'Downloads/nHentai/'] + sorted(plugin_path_map.keys(), key=len, reverse=True)
     skip_root_dirs = {'Comics', 'Downloads', 'Downloads/nHentai'} | plugin_root_dirs
-    for root, dirs, files in os.walk(media_dir):
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
+    for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
         rel = os.path.relpath(root, media_dir)
         if not any(rel.startswith(p) for p in known_prefixes):
             continue
@@ -301,14 +324,12 @@ def _comics_auto_create_bg(media_dir):
         folder_name = os.path.basename(folder_rel)
         try:
             # Check if any file from this folder is already in comic_pages
-            db = get_db()
-            try:
-                existing = db.execute(
-                    'SELECT 1 FROM comic_pages cp JOIN comics c ON cp.comic_id = c.id WHERE cp.file_path LIKE ? LIMIT 1',
-                    [folder_rel + '/%']
-                ).fetchone()
-            finally:
-                db.close()
+            existing = None
+            async with get_async_session() as session:
+                existing = (await session.execute(
+                    text('SELECT 1 FROM comic_pages cp JOIN comics c ON cp.comic_id = c.id WHERE cp.file_path LIKE :prefix LIMIT 1'),
+                    {'prefix': folder_rel + '/%'}
+                )).fetchone()
             if existing:
                 log_debug('comics_auto_create[%d/%d] SKIP %s — already in DB', idx, len(folders), folder_rel)
                 skipped += 1
@@ -347,10 +368,9 @@ def _comics_auto_create_bg(media_dir):
                               idx, len(folders), folder_rel, e)
 
             tags_set = set()
-            db = get_db()
-            try:
+            async with get_async_session() as session:
                 for rp in rel_paths:
-                    row = db.execute('SELECT tags FROM files WHERE path = ?', [rp]).fetchone()
+                    row = (await session.execute(text('SELECT tags FROM files WHERE path = :path'), {'path': rp})).fetchone()
                     if row and row[0]:
                         for t in row[0].split(','):
                             t = t.strip()
@@ -360,39 +380,35 @@ def _comics_auto_create_bg(media_dir):
                     t = t.strip()
                     if t:
                         tags_set.add(t)
-            finally:
-                db.close()
 
             tags_str = ','.join(sorted(tags_set)) if tags_set else ''
 
-            db = get_db()
-            try:
-                c = db.execute(
-                    'INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
-                    [meta_title, cover, meta_source, meta_source_id, tags_str]
-                )
-                comic_id = c.lastrowid
-                for i, rp in enumerate(rel_paths, 1):
-                    db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
-                               [comic_id, i, rp])
-                for cat_name, tag_list in meta_tbc.items():
-                    db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                               [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                    for tag in tag_list:
-                        db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                            VALUES (?, ?, ?, ?, '') ON CONFLICT(tag_name) DO UPDATE SET
-                                category = excluded.category, last_updated = excluded.last_updated,
-                                site_id = excluded.site_id""",
-                                   [tag, cat_name, 'auto', int(time.time())])
-                db.commit()
-                created += 1
-                log_debug('comics_auto_create[%d/%d] CREATED comic=%d title=%s pages=%d tags=%d meta_json=%d',
-                         idx, len(folders), comic_id, meta_title, len(rel_paths), len(tags_set), 1 if os.path.exists(meta_path) else 0)
-            except Exception as e:
-                log_error('comics_auto_create[%d/%d] DB ERROR %s: %s', idx, len(folders), folder_rel, e)
-                errors += 1
-            finally:
-                db.close()
+            async with get_async_session() as session:
+                try:
+                    c = await session.execute(
+                        text('INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (:title, :cover, :source, :source_id, :tags)'),
+                        {'title': meta_title, 'cover': cover, 'source': meta_source, 'source_id': meta_source_id, 'tags': tags_str}
+                    )
+                    comic_id = c.lastrowid
+                    for i, rp in enumerate(rel_paths, 1):
+                        await session.execute(text('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (:comic_id, :page_number, :file_path)'),
+                                              {'comic_id': comic_id, 'page_number': i, 'file_path': rp})
+                    for cat_name, tag_list in meta_tbc.items():
+                        await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                                              {'name': cat_name, 'color': {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')})
+                        for tag in tag_list:
+                            await session.execute(text("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                                VALUES (:tag, :cat, 'auto', :ts, '') ON CONFLICT(tag_name) DO UPDATE SET
+                                    category = excluded.category, last_updated = excluded.last_updated,
+                                    site_id = excluded.site_id"""),
+                                                  {'tag': tag, 'cat': cat_name, 'ts': int(time.time())})
+                    await session.commit()
+                    created += 1
+                    log_debug('comics_auto_create[%d/%d] CREATED comic=%d title=%s pages=%d tags=%d meta_json=%d',
+                             idx, len(folders), comic_id, meta_title, len(rel_paths), len(tags_set), 1 if os.path.exists(meta_path) else 0)
+                except Exception as e:
+                    log_error('comics_auto_create[%d/%d] DB ERROR %s: %s', idx, len(folders), folder_rel, e)
+                    errors += 1
         except Exception as e:
             log_error('comics_auto_create[%d/%d] ERROR %s: %s', idx, len(folders), folder_rel, e)
             errors += 1
@@ -406,7 +422,7 @@ def _comics_auto_create_bg(media_dir):
              created, skipped, errors, len(folders))
 
 
-def _comics_enrich_metadata_bg(media_dir):
+async def _comics_enrich_metadata_bg(media_dir):
     """Enrich existing comics: create metadata.json if missing, fetch NHentai tags by gid."""
     with scan_progress_lock:
         scan_progress['status'] = 'scanning'
@@ -417,11 +433,8 @@ def _comics_enrich_metadata_bg(media_dir):
         scan_progress['error'] = ''
     log_info('comics_enrich_metadata: starting background task')
 
-    db = get_db()
-    try:
-        comics = db.execute('SELECT id, title, cover_path, source, source_id, tags FROM comics ORDER BY id').fetchall()
-    finally:
-        db.close()
+    async with get_async_session() as session:
+        comics = (await session.execute(text('SELECT id, title, cover_path, source, source_id, tags FROM comics ORDER BY id'))).fetchall()
 
     processed = errors = 0
     total = len(comics)
@@ -435,14 +448,12 @@ def _comics_enrich_metadata_bg(media_dir):
             scan_progress['folders_done'] = idx
             scan_progress['current_folder'] = title or f'#{comic_id}'
         try:
-            db2 = get_db()
-            try:
-                page = db2.execute(
-                    'SELECT file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number LIMIT 1',
-                    [comic_id]
-                ).fetchone()
-            finally:
-                db2.close()
+            page = None
+            async with get_async_session() as session:
+                page = (await session.execute(
+                    text('SELECT file_path FROM comic_pages WHERE comic_id = :comic_id ORDER BY page_number LIMIT 1'),
+                    {'comic_id': comic_id}
+                )).fetchone()
             if not page:
                 log_debug('comics_enrich_metadata[%d/%d] SKIP id=%d — no pages', idx, total, comic_id)
                 continue
@@ -473,8 +484,9 @@ def _comics_enrich_metadata_bg(media_dir):
             plugin_extra_fields = {}  # author/series/translator/source_url
             if source == 'nhentai' and source_id:
                 try:
-                    r = httpx.get(f'https://nhentai.net/api/v2/galleries/{source_id}', timeout=HTTP_TIMEOUT_MEDIUM,
-                        headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
+                    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM) as client:
+                        r = await client.get(f'https://nhentai.net/api/v2/galleries/{source_id}',
+                            headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
                     if r.status_code == 200:
                         d = r.json()
                         for t in d.get('tags', []):
@@ -501,7 +513,7 @@ def _comics_enrich_metadata_bg(media_dir):
                                 pass
                         if not manga_url:
                             manga_url = source_id
-                        details = instance.scraper.get_details(manga_url)
+                        details = await asyncio.to_thread(instance.scraper.get_details, manga_url)
                         if details:
                             inner = details.get('details') if isinstance(details, dict) else details
                             if inner and inner.get('author'):
@@ -554,14 +566,11 @@ def _comics_enrich_metadata_bg(media_dir):
                     cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
                     tbc.setdefault(cat, []).append(tag)
 
-            db3 = get_db()
-            try:
-                pages = db3.execute(
-                    'SELECT file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number',
-                    [comic_id]
-                ).fetchall()
-            finally:
-                db3.close()
+            async with get_async_session() as session:
+                pages = (await session.execute(
+                    text('SELECT file_path FROM comic_pages WHERE comic_id = :comic_id ORDER BY page_number'),
+                    {'comic_id': comic_id}
+                )).fetchall()
 
             page_basenames = [os.path.basename(p[0]) for p in pages]
             cover_basename = os.path.basename(cover_path) if cover_path else ''
@@ -604,69 +613,64 @@ def _comics_enrich_metadata_bg(media_dir):
 
             new_tags_str = ','.join(all_tags) if all_tags else ''
             update_fields = []
-            update_vals = []
             if new_tags_str != (tags_str or ''):
-                update_fields.append('tags=?')
-                update_vals.append(new_tags_str)
+                update_fields.append(('tags', new_tags_str))
             # Save source/source_id if extracted from folder name
             _orig_source, orig_source_id = row[3], row[4]
             if not orig_source_id and source_id:
-                update_fields.append('source=?')
-                update_vals.append(source)
-                update_fields.append('source_id=?')
-                update_vals.append(source_id)
+                update_fields.append(('source', source))
+                update_fields.append(('source_id', source_id))
             if update_fields:
-                db4 = get_db()
-                try:
-                    db4.execute(f'UPDATE comics SET {",".join(update_fields)} WHERE id=?',
-                               update_vals + [comic_id])
-                    db4.commit()
-                except Exception as e:
-                    log_error('comics_enrich_metadata[%d/%d] DB update error: %s', idx, total, e)
-                finally:
-                    db4.close()
+                async with get_async_session() as session:
+                    try:
+                        set_clause = ', '.join(f'{col} = :{col}' for col, _ in update_fields)
+                        params = {col: val for col, val in update_fields}
+                        params['comic_id'] = comic_id
+                        await session.execute(text(f'UPDATE comics SET {set_clause} WHERE id = :comic_id'),
+                                              params)
+                        await session.commit()
+                    except Exception as e:
+                        log_error('comics_enrich_metadata[%d/%d] DB update error: %s', idx, total, e)
 
             if nhentai_tags and nhentai_tag_types:
                 try:
-                    db5 = get_db()
-                    for cat_name in set(_NHENTAI_TYPE_MAP.values()):
-                        db5.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                                    [cat_name, {'artist':'#ff4444','character':'#44cc44',
-                                                'copyright':'#4488ff','translator':'#ff8800',
-                                                'general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                    for tag_name in nhentai_tags:
-                        ntype = nhentai_tag_types.get(tag_name, 'tag')
-                        cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
-                        db5.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                            VALUES (?, ?, ?, ?, ?) ON CONFLICT(tag_name) DO UPDATE SET
-                                category = excluded.category,
-                                source = 'nhentai',
-                                last_updated = excluded.last_updated,
-                                site_id = excluded.site_id""",
-                                   [tag_name, cat, 'nhentai', int(time.time()), ''])
-                    db5.commit()
-                    db5.close()
+                    async with get_async_session() as session:
+                        for cat_name in set(_NHENTAI_TYPE_MAP.values()):
+                            await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                                                  {'name': cat_name, 'color': {'artist':'#ff4444','character':'#44cc44',
+                                                                              'copyright':'#4488ff','translator':'#ff8800',
+                                                                              'general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')})
+                        for tag_name in nhentai_tags:
+                            ntype = nhentai_tag_types.get(tag_name, 'tag')
+                            cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
+                            await session.execute(text("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                                VALUES (:tag, :cat, 'nhentai', :ts, :site_id) ON CONFLICT(tag_name) DO UPDATE SET
+                                    category = excluded.category,
+                                    source = 'nhentai',
+                                    last_updated = excluded.last_updated,
+                                    site_id = excluded.site_id"""),
+                                                  {'tag': tag_name, 'cat': cat, 'ts': int(time.time()), 'site_id': ''})
+                        await session.commit()
                 except Exception as e:
                     log_error('comics_enrich_metadata[%d/%d] tag_category_members error: %s', idx, total, e)
 
             if plugin_extra_tags:
                 try:
-                    db6 = get_db()
-                    for cat_name in ('artist', 'character', 'copyright', 'translator', 'general', 'meta'):
-                        db6.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                                    [cat_name, {'artist':'#ff4444','character':'#44cc44',
-                                                'copyright':'#4488ff','translator':'#ff8800',
-                                                'general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                    for tag_name, cat in plugin_extra_tags.items():
-                        db6.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                            VALUES (?, ?, ?, ?, '') ON CONFLICT(tag_name) DO UPDATE SET
-                                category = excluded.category,
-                                source = excluded.source,
-                                last_updated = excluded.last_updated,
-                                site_id = excluded.site_id""",
-                                   [tag_name, cat, source, int(time.time())])
-                    db6.commit()
-                    db6.close()
+                    async with get_async_session() as session:
+                        for cat_name in ('artist', 'character', 'copyright', 'translator', 'general', 'meta'):
+                            await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                                                  {'name': cat_name, 'color': {'artist':'#ff4444','character':'#44cc44',
+                                                                              'copyright':'#4488ff','translator':'#ff8800',
+                                                                              'general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')})
+                        for tag_name, cat in plugin_extra_tags.items():
+                            await session.execute(text("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                                VALUES (:tag, :cat, :source, :ts, '') ON CONFLICT(tag_name) DO UPDATE SET
+                                    category = excluded.category,
+                                    source = excluded.source,
+                                    last_updated = excluded.last_updated,
+                                    site_id = excluded.site_id"""),
+                                                  {'tag': tag_name, 'cat': cat, 'source': source, 'ts': int(time.time())})
+                        await session.commit()
                 except Exception as e:
                     log_error('comics_enrich_metadata[%d/%d] plugin tag_category_members error for source=%s: %s', idx, total, source, e)
 
@@ -686,7 +690,7 @@ def _comics_enrich_metadata_bg(media_dir):
     log_info('comics_enrich_metadata done: processed=%d errors=%d total=%d', processed, errors, total)
 
 
-def _gallery_auto_tagfetch_bg(media_dir):
+async def _gallery_auto_tagfetch_bg(media_dir):
     """Walk gallery files (non-Comics/nHentai), fetch tags via R34+Dan, save to DB."""
     with scan_progress_lock:
         scan_progress['status'] = 'scanning'
@@ -698,8 +702,7 @@ def _gallery_auto_tagfetch_bg(media_dir):
     log_info('gallery_auto_tagfetch: starting background task')
 
     all_files = []
-    for root, dirs, files in os.walk(media_dir):
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
+    for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
         for f in files:
             if f.startswith('.'):
                 continue
@@ -711,8 +714,8 @@ def _gallery_auto_tagfetch_bg(media_dir):
     total = len(all_files)
     log_info('gallery_auto_tagfetch: found %d files', total)
 
-    ensure_auto_scan_table()
-    ensure_scan_results_table()
+    await ensure_auto_scan_table()
+    await ensure_scan_results_table()
 
     saved = errors = skipped = 0
     for idx, rel_path in enumerate(all_files, 1):
@@ -722,53 +725,53 @@ def _gallery_auto_tagfetch_bg(media_dir):
                 skipped += 1
                 continue
 
-            existing = find_file_in_db(rel_path)
+            existing = await find_file_in_db(rel_path)
             if existing and _has_non_meta_tags(existing['tags']):
                 skipped += 1
                 continue
-            if was_tags_not_found(rel_path):
+            if await was_tags_not_found(rel_path):
                 skipped += 1
                 continue
-            if is_auto_scanned(rel_path):
+            if await is_auto_scanned(rel_path):
                 skipped += 1
                 continue
 
             fname_md5 = _md5_from_filename(os.path.basename(rel_path))
             md5 = md5_cache.get(rel_path)
             if not md5:
-                md5 = fname_md5 or compute_md5(filepath)
+                md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
                 md5_cache[rel_path] = md5
 
-            r34_result = asyncio.run(fetch_tags('rule34', md5, settings))
-            time.sleep(API_DELAY)
+            r34_result = await fetch_tags('rule34', md5, settings)
+            await asyncio.sleep(API_DELAY)
             api_cache[f'{md5}_r34'] = r34_result
-            dan_result = asyncio.run(fetch_tags('danbooru', md5, settings))
-            time.sleep(API_DELAY)
+            dan_result = await fetch_tags('danbooru', md5, settings)
+            await asyncio.sleep(API_DELAY)
             api_cache[f'{md5}_dan'] = dan_result
 
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
             dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
             if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-                content_md5 = compute_md5(filepath)
+                content_md5 = await asyncio.to_thread(compute_md5, filepath)
                 if content_md5 != fname_md5:
                     if not r34_tags:
-                        r34_result = asyncio.run(fetch_tags('rule34', content_md5, settings))
-                        time.sleep(API_DELAY)
+                        r34_result = await fetch_tags('rule34', content_md5, settings)
+                        await asyncio.sleep(API_DELAY)
                         api_cache[f'{content_md5}_r34'] = r34_result
                     if not dan_tags:
-                        dan_result = asyncio.run(fetch_tags('danbooru', content_md5, settings))
-                        time.sleep(API_DELAY)
+                        dan_result = await fetch_tags('danbooru', content_md5, settings)
+                        await asyncio.sleep(API_DELAY)
                         api_cache[f'{content_md5}_dan'] = dan_result
                     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
             if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-                r34_result = asyncio.run(fetch_tags('rule34', fname_md5, settings))
-                time.sleep(API_DELAY)
+                r34_result = await fetch_tags('rule34', fname_md5, settings)
+                await asyncio.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_r34'] = r34_result
-                dan_result = asyncio.run(fetch_tags('danbooru', fname_md5, settings))
-                time.sleep(API_DELAY)
+                dan_result = await fetch_tags('danbooru', fname_md5, settings)
+                await asyncio.sleep(API_DELAY)
                 api_cache[f'{fname_md5}_dan'] = dan_result
                 r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
                 dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -776,42 +779,39 @@ def _gallery_auto_tagfetch_bg(media_dir):
             all_tags = list(set(r34_tags + dan_tags))
             has_tags = bool(all_tags)
 
-            mark_auto_scanned(rel_path)
+            await mark_auto_scanned(rel_path)
             if has_tags:
-                mark_tags_found(rel_path)
+                await mark_tags_found(rel_path)
             else:
-                mark_tags_not_found(rel_path)
+                await mark_tags_not_found(rel_path)
 
             if has_tags:
-                db = get_db()
-                try:
+                async with get_async_session() as session:
                     existing_tags = existing['tags'] if existing else ''
-                    auto_tags_str = get_auto_tags(filepath)
+                    auto_tags_str = await get_auto_tags(filepath)
                     auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
                     merged = merge_tags(existing_tags, all_tags + auto_tags_list)
 
                     if existing:
-                        db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, rel_path])
+                        await session.execute(text('UPDATE files SET tags = :tags WHERE path = :path'), {'tags': merged, 'path': rel_path})
                     else:
                         fname = os.path.basename(rel_path)
                         ext = os.path.splitext(fname)[1].lower()
                         ftype = _get_file_type(ext)
                         size = os.path.getsize(filepath)
                         mtime = int(os.path.getmtime(filepath))
-                        w, h = _get_image_dimensions(filepath) if ftype == 'image' else (0, 0)
-                        db.execute(
-                            'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
-                            'VALUES (?,?,?,?,?,?,?,?,?)',
-                            [rel_path, fname, ftype, size, mtime, merged, w, h, int(time.time())]
+                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype == 'image' else (0, 0)
+                        await session.execute(
+                            text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
+                                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
+                            {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time())}
                         )
-                    db.commit()
-                finally:
-                    db.close()
+                    await session.commit()
 
                 if dan_tags:
-                    _ensure_categories(dan_result)
+                    await _ensure_categories(dan_result)
                 if r34_tags:
-                    _ensure_r34_categories(r34_tags)
+                    await _ensure_r34_categories(r34_tags)
 
             if total > 0 and idx % 10 == 0:
                 with scan_progress_lock:
@@ -844,22 +844,23 @@ async def api_auto_status(request: Request):
     if not paths:
         return {}
     log_debug('auto_status checking %d paths', len(paths))
-    ensure_scan_results_table()
+    await ensure_scan_results_table()
     result = {}
     for p in paths:
         md5 = md5_cache.get(p, '')
         status = 'no_tags'
         found_src = []
         has_db_tags = False
+        row = None
         if os.path.exists(_DB_PATH):
-            row = find_file_in_db(p)
+            row = await find_file_in_db(p)
             if row and _has_non_meta_tags(row['tags']):
                 has_db_tags = True
         if has_db_tags:
             status = 'db'
-        elif has_tags_found(p):
+        elif await has_tags_found(p):
             status = 'found'
-        elif was_tags_not_found(p):
+        elif await was_tags_not_found(p):
             status = 'not_found'
         elif md5:
             r34 = api_cache.get(f'{md5}_r34', {})
@@ -885,20 +886,21 @@ async def api_check_status(request: Request):
     paths = data.get('paths', []) if data else []
     if not paths:
         return {}
-    ensure_scan_results_table()
+    await ensure_scan_results_table()
     result = {}
     for p in paths:
         status = 'no_tags'
         has_db_tags = False
+        row = None
         if os.path.exists(_DB_PATH):
-            row = find_file_in_db(p)
+            row = await find_file_in_db(p)
             if row and _has_non_meta_tags(row['tags']):
                 has_db_tags = True
         if has_db_tags:
             status = 'db'
-        elif has_tags_found(p):
+        elif await has_tags_found(p):
             status = 'found'
-        elif was_tags_not_found(p):
+        elif await was_tags_not_found(p):
             status = 'not_found'
         else:
             md5 = md5_cache.get(p, '')
@@ -938,9 +940,8 @@ async def api_popular_tags_get(request: Request):
     if not os.path.exists(_DB_PATH):
         return {'tags': []}
     try:
-        db = get_db()
-        rows = db.execute('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""').fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (await session.execute(text('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""'))).fetchall()
         counter = {}
         for r in rows:
             tag_str = r[0]
@@ -961,18 +962,18 @@ async def api_popular_tags_post(request: Request):
     if not os.path.exists(_DB_PATH):
         return {'tags': []}
     try:
-        db = get_db()
         data = await request.json()
         paths = data.get('paths', []) if data else []
-        if paths:
-            placeholders = ','.join(['?'] * len(paths))
-            rows = db.execute(
-                f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""',
-                paths
-            ).fetchall()
-        else:
-            rows = []
-        db.close()
+        async with get_async_session() as session:
+            if paths:
+                placeholders = ', '.join(f':p{i}' for i in range(len(paths)))
+                params = {f'p{i}': p for i, p in enumerate(paths)}
+                rows = (await session.execute(
+                    text(f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""'),
+                    params
+                )).fetchall()
+            else:
+                rows = []
         counter = {}
         for r in rows:
             tag_str = r[0]
@@ -993,25 +994,25 @@ async def api_categories_get(request: Request):
     if not os.path.exists(_DB_PATH):
         return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}
     try:
-        db = get_db()
         sources_param = request.query_params.get('sources', '')
-        if sources_param:
-            sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
-            placeholders = ','.join('?' * len(sources_list))
-            rows = db.execute(f'''
-                SELECT c.name, c.color, m.tag_name
-                FROM tag_categories c
-                LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
-                ORDER BY c.name, m.tag_name
-            ''', sources_list).fetchall()
-        else:
-            rows = db.execute('''
-                SELECT c.name, c.color, m.tag_name
-                FROM tag_categories c
-                LEFT JOIN tag_category_members m ON c.name = m.category
-                ORDER BY c.name, m.tag_name
-            ''').fetchall()
-        db.close()
+        async with get_async_session() as session:
+            if sources_param:
+                sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
+                placeholders = ', '.join(f':s{i}' for i in range(len(sources_list)))
+                params = {f's{i}': s for i, s in enumerate(sources_list)}
+                rows = (await session.execute(text(f'''
+                    SELECT c.name, c.color, m.tag_name
+                    FROM tag_categories c
+                    LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
+                    ORDER BY c.name, m.tag_name
+                '''), params)).fetchall()
+            else:
+                rows = (await session.execute(text('''
+                    SELECT c.name, c.color, m.tag_name
+                    FROM tag_categories c
+                    LEFT JOIN tag_category_members m ON c.name = m.category
+                    ORDER BY c.name, m.tag_name
+                '''))).fetchall()
         cat_names = []
         cat_colors = {}
         members_full = {}
@@ -1045,61 +1046,57 @@ async def api_categories_post(request: Request):
     if not os.path.exists(_DB_PATH):
         return JSONResponse(status_code=500, content={'error': 'no database'})
     try:
-        db = get_db()
         data = await request.json()
         if data is None:
             return JSONResponse(status_code=400, content={'error': 'no data'})
         action = data.get('action', '')
-        if action == 'add_category':
-            db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)", [data['name'], data.get('color', '#888888')])
-        elif action == 'assign_tag':
-            existing = db.execute("SELECT source FROM tag_category_members WHERE tag_name = ?", [data['tag']]).fetchone()
-            source = existing[0] if existing else data.get('source', 'manual')
-            db.execute("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (?, ?, ?, ?, '')", [data['tag'], data['category'], source, int(time.time())])
-        elif action == 'add_tag':
-            tag_name = data.get('tag_name') or data.get('tag')
-            cat_name = data.get('cat_name') or data.get('category')
-            log_debug('[Tagfetch] add_tag: tag=%s category=%s source=%s', tag_name, cat_name, data.get('source', 'manual'))
-            existing = db.execute("SELECT category, source FROM tag_category_members WHERE tag_name = ?", [tag_name]).fetchone()
-            if existing:
-                existing_category = existing[0]
-                source = existing[1]
-                if existing_category != cat_name:
-                    log_debug('[Tagfetch] add_tag: tag=%s conflict — exists in category=%s, requested=%s', tag_name, existing_category, cat_name)
-                    db.close()
-                    return {'ok': True, 'conflict': True, 'existing_category': existing_category}
-                else:
-                    log_debug('[Tagfetch] add_tag: tag=%s already exists in category=%s (source=%s, unchanged)', tag_name, existing_category, source)
-                    db.close()
-                    return {'ok': True, 'already_exists': True}
-            source = data.get('source', 'manual')
-            cur = db.execute("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (?, ?, ?, ?, '')", [tag_name, cat_name, source, int(time.time())])
-            if cur.rowcount > 0:
-                log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
-        elif action == 'remove_tag':
-            db.execute("DELETE FROM tag_category_members WHERE tag_name = ?", [data['tag']])
-        elif action == 'rename':
-            db.execute("UPDATE tag_categories SET name = ? WHERE name = ?", [data['new_name'], data['old_name']])
-        elif action == 'rename_tag':
-            old = data['old_tag']
-            new = data['new_tag']
-            db.execute("UPDATE tag_category_members SET tag_name = ? WHERE tag_name = ?", [new, old])
-            db.execute("UPDATE files SET tags = REPLACE(tags, ?, ?) WHERE tags LIKE ?", [old, new, '%' + old + '%'])
-        elif action == 'delete_category':
-            name = data['name']
-            db.execute("DELETE FROM tag_category_members WHERE category = ?", [name])
-            db.execute("DELETE FROM tag_categories WHERE name = ?", [name])
-        elif action == 'update_color':
-            db.execute("UPDATE tag_categories SET color = ? WHERE name = ?", [data['color'], data['name']])
-        elif action == 'delete_all':
-            db.execute("DELETE FROM tag_category_members")
-            db.execute("DELETE FROM tag_categories")
-        elif action == 'check_exists':
-            exists = db.execute("SELECT 1 FROM tag_categories WHERE name = ?", [data['name']]).fetchone() is not None
-            db.close()
-            return {'exists': exists}
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            if action == 'add_category':
+                await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"), {'name': data['name'], 'color': data.get('color', '#888888')})
+            elif action == 'assign_tag':
+                existing = (await session.execute(text("SELECT source FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})).fetchone()
+                source = existing[0] if existing else data.get('source', 'manual')
+                await session.execute(text("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': data['tag'], 'cat': data['category'], 'source': source, 'ts': int(time.time())})
+            elif action == 'add_tag':
+                tag_name = data.get('tag_name') or data.get('tag')
+                cat_name = data.get('cat_name') or data.get('category')
+                log_debug('[Tagfetch] add_tag: tag=%s category=%s source=%s', tag_name, cat_name, data.get('source', 'manual'))
+                existing = (await session.execute(text("SELECT category, source FROM tag_category_members WHERE tag_name = :tag"), {'tag': tag_name})).fetchone()
+                if existing:
+                    existing_category = existing[0]
+                    source = existing[1]
+                    if existing_category != cat_name:
+                        log_debug('[Tagfetch] add_tag: tag=%s conflict — exists in category=%s, requested=%s', tag_name, existing_category, cat_name)
+                        return {'ok': True, 'conflict': True, 'existing_category': existing_category}
+                    else:
+                        log_debug('[Tagfetch] add_tag: tag=%s already exists in category=%s (source=%s, unchanged)', tag_name, existing_category, source)
+                        return {'ok': True, 'already_exists': True}
+                source = data.get('source', 'manual')
+                cur = await session.execute(text("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': tag_name, 'cat': cat_name, 'source': source, 'ts': int(time.time())})
+                if cur.rowcount > 0:
+                    log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
+            elif action == 'remove_tag':
+                await session.execute(text("DELETE FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})
+            elif action == 'rename':
+                await session.execute(text("UPDATE tag_categories SET name = :new_name WHERE name = :old_name"), {'new_name': data['new_name'], 'old_name': data['old_name']})
+            elif action == 'rename_tag':
+                old = data['old_tag']
+                new = data['new_tag']
+                await session.execute(text("UPDATE tag_category_members SET tag_name = :new WHERE tag_name = :old"), {'new': new, 'old': old})
+                await session.execute(text("UPDATE files SET tags = REPLACE(tags, :old, :new) WHERE tags LIKE :like"), {'old': old, 'new': new, 'like': '%' + old + '%'})
+            elif action == 'delete_category':
+                name = data['name']
+                await session.execute(text("DELETE FROM tag_category_members WHERE category = :cat"), {'cat': name})
+                await session.execute(text("DELETE FROM tag_categories WHERE name = :name"), {'name': name})
+            elif action == 'update_color':
+                await session.execute(text("UPDATE tag_categories SET color = :color WHERE name = :name"), {'color': data['color'], 'name': data['name']})
+            elif action == 'delete_all':
+                await session.execute(text("DELETE FROM tag_category_members"))
+                await session.execute(text("DELETE FROM tag_categories"))
+            elif action == 'check_exists':
+                exists = (await session.execute(text("SELECT 1 FROM tag_categories WHERE name = :name"), {'name': data['name']})).fetchone() is not None
+                return {'exists': exists}
+            await session.commit()
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -1152,7 +1149,7 @@ async def api_save_file(request: Request):
         save_tags_str = source
 
     try:
-        existing = find_file_in_db(rel_path)
+        existing = await find_file_in_db(rel_path)
         if existing:
             existing_tags = existing['tags'] or ''
             merged_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
@@ -1164,25 +1161,23 @@ async def api_save_file(request: Request):
             w = existing.get('width') or 0
             h = existing.get('height') or 0
             if (not w or not h) and os.path.exists(filepath):
-                w, h = _get_image_dimensions(filepath)
+                w, h = await asyncio.to_thread(_get_image_dimensions, filepath)
             if w and h:
-                ar_tag = get_aspect_ratio_tag(w, h)
+                ar_tag = await get_aspect_ratio_tag(w, h)
                 if ar_tag:
                     merged_set.add(ar_tag)
                 if not existing.get('width') or not existing.get('height'):
-                    db = get_db()
-                    db.execute('UPDATE files SET width=?, height=? WHERE path=?', [w, h, rel_path])
-                    db.commit()
-                    db.close()
+                    async with get_async_session() as session:
+                        await session.execute(text('UPDATE files SET width=:width, height=:height WHERE path=:path'), {'width': w, 'height': h, 'path': rel_path})
+                        await session.commit()
             new_tags = ','.join(sorted(merged_set))
-            db = get_db()
-            db.execute('UPDATE files SET tags=? WHERE path=?', [new_tags, rel_path])
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('UPDATE files SET tags=:tags WHERE path=:path'), {'tags': new_tags, 'path': rel_path})
+                await session.commit()
         else:
             ext = os.path.splitext(filepath)[1].lower()
             ftype = _get_file_type(ext)
-            auto_tags = get_auto_tags(filepath)
+            auto_tags = await get_auto_tags(filepath)
             auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
             for t in save_tags_str.split(','):
                 t = t.strip()
@@ -1192,26 +1187,25 @@ async def api_save_file(request: Request):
             name = os.path.basename(rel_path)
             width = height = 0
             if ftype == 'image':
-                width, height = _get_image_dimensions(filepath)
-            ar_tag = get_aspect_ratio_tag(width, height) if width and height else ''
+                width, height = await asyncio.to_thread(_get_image_dimensions, filepath)
+            ar_tag = await get_aspect_ratio_tag(width, height) if width and height else ''
             if ar_tag:
                 auto_set.add(ar_tag)
             merged = ','.join(sorted(auto_set))
-            db = get_db()
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-                [rel_path, name, ftype, stat.st_size, int(stat.st_mtime), merged, width, height, int(time.time())]
-            )
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
+                    {'path': rel_path, 'name': name, 'type': ftype, 'size': stat.st_size, 'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height, 'created_at': int(time.time())}
+                )
+                await session.commit()
             new_tags = merged
 
         # Mark persistent found status
-        ensure_scan_results_table()
+        await ensure_scan_results_table()
         if api_tags:
-            mark_tags_found(rel_path)
+            await mark_tags_found(rel_path)
         else:
-            mark_tags_not_found(rel_path)
+            await mark_tags_not_found(rel_path)
 
         # Categorise tags from APIs if available
         if source in ('dan', 'both'):
@@ -1219,13 +1213,13 @@ async def api_save_file(request: Request):
             if md5:
                 dan_result = api_cache.get(f'{md5}_dan', {})
                 if dan_result:
-                    _ensure_categories(dan_result)
+                    await _ensure_categories(dan_result)
         if source in ('r34', 'both'):
             md5 = md5_cache.get(rel_path)
             if md5:
                 r34_result = api_cache.get(f'{md5}_r34', {})
                 if r34_result:
-                    _ensure_r34_categories(r34_result.get('tags', []))
+                    await _ensure_r34_categories(r34_result.get('tags', []))
 
         return {'ok': True, 'tags': new_tags}
     except Exception as e:
@@ -1256,7 +1250,7 @@ async def api_save_all_fetched(request: Request):
         filepath = _safe_media_path(rel_path, settings, allow_restricted=True) or ''
         md5 = md5_cache.get(rel_path, '')
         if not md5 and filepath and os.path.exists(filepath):
-            md5 = compute_md5(filepath)
+            md5 = await asyncio.to_thread(compute_md5, filepath)
             md5_cache[rel_path] = md5
         if not md5:
             results.append(result)
@@ -1275,40 +1269,39 @@ async def api_save_all_fetched(request: Request):
         result['tags_count'] = len(chosen)
 
         if dry_run:
-            row = find_file_in_db(rel_path)
+            row = await find_file_in_db(rel_path)
             if row and _has_non_meta_tags(row['tags']):
                 result['db_tags'] = row['tags']
             results.append(result)
             continue
 
         try:
-            row = find_file_in_db(rel_path)
+            row = await find_file_in_db(rel_path)
             existing = row['tags'] if row else ''
-            auto_tags_str = get_auto_tags(filepath)
+            auto_tags_str = await get_auto_tags(filepath)
             auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
             merged = merge_tags(existing, chosen + auto_tags_list)
-            db = get_db()
-            if row:
-                db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, row['path']])
-            else:
-                fname = os.path.basename(rel_path)
-                ext = os.path.splitext(fname)[1].lower()
-                ftype = _get_file_type(ext)
-                size = os.path.getsize(filepath) if filepath and os.path.exists(filepath) else 0
-                mtime = int(os.path.getmtime(filepath)) if filepath and os.path.exists(filepath) else 0
-                width = height = 0
-                if ftype == 'image' and filepath and os.path.exists(filepath):
-                    width, height = _get_image_dimensions(filepath)
-                db.execute(
-                    'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-                    [rel_path, fname, ftype, size, mtime, merged, width, height, int(time.time())]
-                )
-            db.commit()
+            async with get_async_session() as session:
+                if row:
+                    await session.execute(text('UPDATE files SET tags = :tags WHERE path = :path'), {'tags': merged, 'path': row['path']})
+                else:
+                    fname = os.path.basename(rel_path)
+                    ext = os.path.splitext(fname)[1].lower()
+                    ftype = _get_file_type(ext)
+                    size = os.path.getsize(filepath) if filepath and os.path.exists(filepath) else 0
+                    mtime = int(os.path.getmtime(filepath)) if filepath and os.path.exists(filepath) else 0
+                    width = height = 0
+                    if ftype == 'image' and filepath and os.path.exists(filepath):
+                        width, height = await asyncio.to_thread(_get_image_dimensions, filepath)
+                    await session.execute(
+                        text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
+                        {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': width, 'height': height, 'created_at': int(time.time())}
+                    )
+                await session.commit()
             if dan_tags:
-                _ensure_categories(dan_result)
+                await _ensure_categories(dan_result)
             if r34_tags:
-                _ensure_r34_categories(r34_tags)
-            db.close()
+                await _ensure_r34_categories(r34_tags)
             result['saved'] = True
             saved_count += 1
         except Exception as e:
@@ -1318,8 +1311,12 @@ async def api_save_all_fetched(request: Request):
     return {'results': results, 'saved': saved_count, 'total': len(paths)}
 
 
-def _do_lookup(item):
-    """Thread worker: does ONLY HTTP lookups, returns result dict. NO DB access."""
+async def _do_lookup(item):
+    """Lookup worker: does ONLY HTTP lookups, returns result dict. NO DB access.
+
+    Async-версия (Todo 14): раньше была thread-worker'ом, теперь выполняется
+    как asyncio-задача (конкурентность — Semaphore(4) в api_auto_scan).
+    """
     from backends import fetch_tags as _fetch_tags
 
     rel_path = item['rel_path']
@@ -1328,43 +1325,36 @@ def _do_lookup(item):
     fname_md5 = item.get('fname_md5')
     settings = item['settings']
 
-    r34_result = asyncio.run(_fetch_tags('rule34', md5, settings))
-    time.sleep(API_DELAY)
-    dan_result = asyncio.run(_fetch_tags('danbooru', md5, settings))
-    time.sleep(API_DELAY)
+    r34_result = await _fetch_tags('rule34', md5, settings)
+    await asyncio.sleep(API_DELAY)
+    dan_result = await _fetch_tags('danbooru', md5, settings)
+    await asyncio.sleep(API_DELAY)
 
     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
     dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
     # Content MD5 fallback if filename-MD5 only hit one site
     if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-        content_md5 = None
-        with contextlib.suppress(Exception):
-            import hashlib
-            h = hashlib.md5()
-            with open(filepath, 'rb') as f:
-                for chunk in iter(lambda: f.read(8192), b''):
-                    h.update(chunk)
-            content_md5 = h.hexdigest()
+        content_md5 = await asyncio.to_thread(_content_md5_sync, filepath)
         if content_md5 and content_md5 != fname_md5:
             log_debug('auto_scan filename MD5 only found %s, trying content MD5 %s for %s',
                       'dan' if dan_tags else 'r34', content_md5, rel_path)
             if not r34_tags:
-                r34_result = asyncio.run(_fetch_tags('rule34', content_md5, settings))
-                time.sleep(API_DELAY)
+                r34_result = await _fetch_tags('rule34', content_md5, settings)
+                await asyncio.sleep(API_DELAY)
             if not dan_tags:
-                dan_result = asyncio.run(_fetch_tags('danbooru', content_md5, settings))
-                time.sleep(API_DELAY)
+                dan_result = await _fetch_tags('danbooru', content_md5, settings)
+                await asyncio.sleep(API_DELAY)
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
             dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
     # Filename MD5 fallback
     if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
         log_debug('auto_scan trying filename MD5 %s for %s', fname_md5, rel_path)
-        r34_result = asyncio.run(_fetch_tags('rule34', fname_md5, settings))
-        time.sleep(API_DELAY)
-        dan_result = asyncio.run(_fetch_tags('danbooru', fname_md5, settings))
-        time.sleep(API_DELAY)
+        r34_result = await _fetch_tags('rule34', fname_md5, settings)
+        await asyncio.sleep(API_DELAY)
+        dan_result = await _fetch_tags('danbooru', fname_md5, settings)
+        await asyncio.sleep(API_DELAY)
         r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
@@ -1400,7 +1390,7 @@ async def api_auto_scan(request: Request):
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
 
-    if not _check_internet():
+    if not await _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
 
     scan_type = (data.get('scan_type') or 'gallery').strip()
@@ -1410,8 +1400,7 @@ async def api_auto_scan(request: Request):
     if not paths:
         log_debug('auto_scan: no paths provided, walking media_dir')
         all_files = []
-        for root, dirs, files in os.walk(media_dir):
-            dirs[:] = [d for d in dirs if not d.startswith('.')]
+        for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
             for f in files:
                 if f.startswith('.'):
                     continue
@@ -1424,8 +1413,8 @@ async def api_auto_scan(request: Request):
         else:
             paths = [p for p in all_files if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')]
             log_debug('auto_scan[gallery]: found %d files (total %d with Comics/nHentai)', len(paths), total_all)
-    ensure_auto_scan_table()
-    ensure_scan_results_table()
+    await ensure_auto_scan_table()
+    await ensure_scan_results_table()
     log_info('auto_scan starting with %d paths', len(paths))
 
     creds = settings.get('credentials', {})
@@ -1435,7 +1424,8 @@ async def api_auto_scan(request: Request):
               'SET' if creds.get('danbooru', {}).get('login') else 'MISSING',
               'SET' if creds.get('danbooru', {}).get('key') else 'MISSING')
 
-    def generate():
+    async def generate():
+        pending = {}
         try:
             filtered_out = total_all - len(paths)
             yield f'data: {json.dumps({"type": "info", "total_filtered": len(paths), "total_all": total_all, "filtered_out": filtered_out, "scan_type": scan_type})}\n\n'
@@ -1454,18 +1444,18 @@ async def api_auto_scan(request: Request):
                         skipped += 1
                         continue
 
-                    existing = find_file_in_db(rel_path)
+                    existing = await find_file_in_db(rel_path)
                     if existing and _has_non_meta_tags(existing['tags']):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "has_tags"})}\n\n'
                         skipped += 1
                         continue
 
-                    if was_tags_not_found(rel_path):
+                    if await was_tags_not_found(rel_path):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "no_tags_found"})}\n\n'
                         skipped += 1
                         continue
 
-                    if is_auto_scanned(rel_path):
+                    if await is_auto_scanned(rel_path):
                         yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "already_scanned"})}\n\n'
                         skipped += 1
                         continue
@@ -1473,7 +1463,7 @@ async def api_auto_scan(request: Request):
                     fname_md5 = _md5_from_filename(os.path.basename(rel_path))
                     md5 = md5_cache.get(rel_path)
                     if not md5:
-                        md5 = fname_md5 or compute_md5(filepath)
+                        md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
                         md5_cache[rel_path] = md5
 
                     items_to_lookup.append({
@@ -1489,71 +1479,80 @@ async def api_auto_scan(request: Request):
                     log_error('auto_scan[%d/%d] ERROR (pre-filter) %s: %s', idx, total, rel_path, e)
                     errors += 1
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-                futures = {}
-                for item in items_to_lookup:
-                    future = executor.submit(_do_lookup, item)
-                    futures[future] = item
-                    time.sleep(API_DELAY)
+            # HTTP-lookup'и: максимум 4 одновременных (как было в ThreadPoolExecutor).
+            semaphore = asyncio.Semaphore(4)
 
-                for future in concurrent.futures.as_completed(futures):
-                    item = futures[future]
-                    idx = item['idx']
-                    rel_path = item['rel_path']
-                    filepath = item['filepath']
-                    try:
-                        result = future.result()
+            async def _lookup_limited(item):
+                async with semaphore:
+                    return await _do_lookup(item)
 
-                        with _db_lock:
-                            _ensure_categories(result['dan_result'])
-                            if result['r34_tags']:
-                                _ensure_r34_categories(result['r34_tags'])
-                            mark_auto_scanned(rel_path)
-                            if result['has_tags']:
-                                mark_tags_found(rel_path)
-                            else:
-                                mark_tags_not_found(rel_path)
+            for item in items_to_lookup:
+                task = asyncio.create_task(_lookup_limited(item))
+                pending[task] = item
+                await asyncio.sleep(API_DELAY)
 
-                        found_count = len(result['all_tags'])
+            for task in asyncio.as_completed(pending):
+                item = pending[task]
+                idx = item['idx']
+                rel_path = item['rel_path']
+                filepath = item['filepath']
+                try:
+                    result = await task
 
-                        w, h = _get_image_dimensions(filepath) if os.path.isfile(filepath) else (0, 0)
-
-                        tag_colors = {}
-                        with contextlib.suppress(Exception):
-                            tag_colors, _ = _get_tag_categories()
-
-                        r34_result = result['r34_result']
-                        dan_result = result['dan_result']
-
-                        result_data = {
-                            "type": "progress", "index": idx, "total": total,
-                            "status": "ok" if result['has_tags'] else "no_tags",
-                            "path": rel_path, "name": os.path.basename(rel_path),
-                            "found": found_count,
-                            "width": w, "height": h,
-                            "tag_colors": tag_colors,
-                            "dan_artist": dan_result.get('tag_artist', []) if isinstance(dan_result, dict) else [],
-                            "dan_character": dan_result.get('tag_character', []) if isinstance(dan_result, dict) else [],
-                            "dan_copyright": dan_result.get('tag_copyright', []) if isinstance(dan_result, dict) else [],
-                            "dan_meta": dan_result.get('tag_meta', []) if isinstance(dan_result, dict) else [],
-                            "dan_general": dan_result.get('tag_general', []) if isinstance(dan_result, dict) else [],
-                            "r34_tags": r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                        }
-                        yield f'data: {json.dumps(result_data)}\n\n'
-                        if found_count > 0:
-                            log_debug_green('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                    async with _db_lock:
+                        await _ensure_categories(result['dan_result'])
+                        if result['r34_tags']:
+                            await _ensure_r34_categories(result['r34_tags'])
+                        await mark_auto_scanned(rel_path)
+                        if result['has_tags']:
+                            await mark_tags_found(rel_path)
                         else:
-                            log_debug_red('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
-                        saved += 1
+                            await mark_tags_not_found(rel_path)
 
-                    except Exception as e:
-                        log_error('auto_scan[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
-                        errors += 1
+                    found_count = len(result['all_tags'])
+
+                    w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if os.path.isfile(filepath) else (0, 0)
+
+                    tag_colors = {}
+                    with contextlib.suppress(Exception):
+                        tag_colors, _ = await _get_tag_categories()
+
+                    r34_result = result['r34_result']
+                    dan_result = result['dan_result']
+
+                    result_data = {
+                        "type": "progress", "index": idx, "total": total,
+                        "status": "ok" if result['has_tags'] else "no_tags",
+                        "path": rel_path, "name": os.path.basename(rel_path),
+                        "found": found_count,
+                        "width": w, "height": h,
+                        "tag_colors": tag_colors,
+                        "dan_artist": dan_result.get('tag_artist', []) if isinstance(dan_result, dict) else [],
+                        "dan_character": dan_result.get('tag_character', []) if isinstance(dan_result, dict) else [],
+                        "dan_copyright": dan_result.get('tag_copyright', []) if isinstance(dan_result, dict) else [],
+                        "dan_meta": dan_result.get('tag_meta', []) if isinstance(dan_result, dict) else [],
+                        "dan_general": dan_result.get('tag_general', []) if isinstance(dan_result, dict) else [],
+                        "r34_tags": r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+                    }
+                    yield f'data: {json.dumps(result_data)}\n\n'
+                    if found_count > 0:
+                        log_debug_green('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                    else:
+                        log_debug_red('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                    saved += 1
+
+                except Exception as e:
+                    log_error('auto_scan[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
+                    errors += 1
 
             yield f'data: {json.dumps({"type": "done", "saved": saved, "errors": errors, "skipped": skipped, "total": total})}\n\n'
             log_info('auto_scan done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
             log_debug('[Tagfetch] auto_scan: complete, total=%d success=%d failed=%d skipped=%d', total, saved, errors, skipped)
         except GeneratorExit:
+            # Отключение клиента — отменяем незавершённые lookup-задачи,
+            # чтобы не оставлять «Task was destroyed» в логе.
+            for task in pending:
+                task.cancel()
             pass
 
     return StreamingResponse(generate(), media_type='text/event-stream')
@@ -1565,17 +1564,17 @@ async def api_comics_auto_tagfetch(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    if not _check_internet():
+    if not await _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
 
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
 
-    with _scan_lock:
+    async with _scan_lock:
         if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-        threading.Thread(target=_comics_auto_tagfetch_bg, args=(media_dir,), daemon=True).start()
+        spawn_task('comics-auto-tagfetch', _comics_auto_tagfetch_bg(media_dir))
     return {'ok': True, 'async': True}
 
 
@@ -1588,10 +1587,10 @@ async def api_comics_enrich_metadata(request: Request):
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with _scan_lock:
+    async with _scan_lock:
         if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-        threading.Thread(target=_comics_enrich_metadata_bg, args=(media_dir,), daemon=True).start()
+        spawn_task('comics-enrich-metadata', _comics_enrich_metadata_bg(media_dir))
     return {'ok': True, 'async': True}
 
 
@@ -1604,10 +1603,10 @@ async def api_comics_auto_fetch(request: Request):
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with _scan_lock:
+    async with _scan_lock:
         if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-        threading.Thread(target=_comics_auto_create_bg, args=(media_dir,), daemon=True).start()
+        spawn_task('comics-auto-create', _comics_auto_create_bg(media_dir))
     return {'ok': True, 'async': True}
 
 
@@ -1617,15 +1616,15 @@ async def api_auto_fetch_gallery(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    if not _check_internet():
+    if not await _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection.'})
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with _scan_lock:
+    async with _scan_lock:
         if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-        threading.Thread(target=_gallery_auto_tagfetch_bg, args=(media_dir,), daemon=True).start()
+        spawn_task('gallery-auto-tagfetch', _gallery_auto_tagfetch_bg(media_dir))
     return {'ok': True, 'async': True}
 
 
@@ -1635,18 +1634,18 @@ async def api_auto_fetch_all(request: Request):
     auth = _admin_required(request)
     if auth:
         return auth
-    if not _check_internet():
+    if not await _check_internet():
         return JSONResponse(status_code=503, content={'error': 'No internet connection.'})
     media_dir = settings.get('media_dir', '')
     if not media_dir:
         return JSONResponse(status_code=400, content={'error': 'no media dir'})
-    with _scan_lock:
+    async with _scan_lock:
         if _scan_in_progress:
             return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
 
-        def _run_both(md):
-            _gallery_auto_tagfetch_bg(md)
-            _comics_auto_create_bg(md)
+        async def _run_both(md):
+            await _gallery_auto_tagfetch_bg(md)
+            await _comics_auto_create_bg(md)
 
-        threading.Thread(target=_run_both, args=(media_dir,), daemon=True).start()
+        spawn_task('auto-fetch-all', _run_both(media_dir))
     return {'ok': True, 'async': True}

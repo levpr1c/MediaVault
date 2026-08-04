@@ -13,12 +13,12 @@ export const SET_CONTAINER_SIZE_KEY: InjectionKey<(w: number, h: number) => void
 export const IS_FULLSCREEN_KEY: InjectionKey<Ref<boolean>> = Symbol('isFullscreen')
 
 /* ── Default URL resolver ── */
-/* Reads (window as any).CONFIG?.cacheBuster on every call — do not capture in closure */
+/* Reads window.CONFIG?.cacheBuster on every call — do not capture in closure */
 
 function defaultMediaUrlFn(path: string): string {
   if (!path?.trim()) return ''
   if (path.startsWith('/api/') || path.startsWith('http://') || path.startsWith('https://')) return path
-  const b = (window as any).CONFIG?.cacheBuster
+  const b = window.CONFIG?.cacheBuster
   return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 }
 

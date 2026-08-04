@@ -28,6 +28,15 @@ export interface LightboxFile {
 }
 export interface CatItem { name: string; color: string }
 
+/** Extra gallery/manga fields set dynamically by ContentSearch */
+interface GalleryFileMeta {
+  _pageUrls?: string[]
+  _pageTypes?: string[]
+  _pagePosters?: string[]
+  _galleryTitle?: string
+  _galleryType?: string
+}
+
 /* ───────── Props (ALL 33 — API compat with main.ts) ───────── */
 const props = defineProps<{
   prefix?: string
@@ -72,7 +81,7 @@ const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   if (!path || !path.trim()) return ''
   if (path.startsWith('/api/')) return path
   if (path.startsWith('http://') || path.startsWith('https://')) return path
-  const b = (window as any).CONFIG?.cacheBuster
+  const b = window.CONFIG?.cacheBuster
   return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 })
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
@@ -119,16 +128,16 @@ const positionText = computed(() => {
 
 const p = computed(() => props.prefix || 'lb')
 const mode = computed(() => {
-  const f = currentFile.value as any
-  if (f && f._pageUrls?.length > 0) {
+  const f = currentFile.value as (LightboxFile & GalleryFileMeta) | null
+  if (f && f._pageUrls && f._pageUrls.length > 0) {
     return f._galleryType === 'spread' ? 'gallery' : 'manga'
   }
   return 'default'
 })
-const pageUrls = computed(() => (currentFile.value as any)?._pageUrls ?? [])
-const pageTypes = computed(() => (currentFile.value as any)?._pageTypes)
-const pagePosters = computed(() => (currentFile.value as any)?._pagePosters)
-const galleryTitle = computed(() => (currentFile.value as any)?._galleryTitle)
+const pageUrls = computed<string[]>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._pageUrls ?? [])
+const pageTypes = computed<string[] | undefined>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._pageTypes)
+const pagePosters = computed<string[] | undefined>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._pagePosters)
+const galleryTitle = computed<string | undefined>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._galleryTitle)
 type PageSize = { width?: number; height?: number }
 /** Page dimensions (may arrive async after open) — drives aspect pre-size */
 const pageSizes = computed<PageSize[] | null>(() => {
@@ -220,7 +229,7 @@ const zoomPercent = computed(() => {
   if (isZoomed.value) return Math.round(overlayScale.value * 100) + '%'
   return '100%'
 })
-const isAdmin = computed(() => (window as any).CONFIG?.isAdmin === true)
+const isAdmin = computed(() => window.CONFIG?.isAdmin === true)
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
 const hasVideoExt = (path: string) => {
   const ext = (path || '').split('.').pop()?.toLowerCase() || ''
@@ -231,7 +240,7 @@ const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value
 /* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
    показываем, пока битый file_url грузится/падает до фолбэка joyreactor-gallery).
    LightboxFile имеет index signature [key: string]: unknown → _poster это unknown,
-   приводим через пересечение типов (strict TS, без as any). Пустой _poster → undefined
+   приводим через пересечение типов (strict TS, без any-каста). Пустой _poster → undefined
    (атрибут poster не ставится). */
 const videoPoster = computed<string | undefined>(() => {
   const file = currentFile.value
@@ -534,7 +543,7 @@ function onMediaLoad(e: Event) {
 /* ─── Волна B: manga media events + video/img error fallbacks ─── */
 function dispatchJrVideoError(file: LightboxFile): void {
   const target = overlayRef.value ?? document
-  target.dispatchEvent(new CustomEvent('jr-video-error', { detail: { gid: (file as any)._gid, file }, bubbles: true }))
+  target.dispatchEvent(new CustomEvent('jr-video-error', { detail: { gid: (file as LightboxFile & { _gid?: string | number })._gid, file }, bubbles: true }))
 }
 
 function onMangaMediaLoaded(): void {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, computed, ref } from 'vue'
 import { usePingTest } from '../composables/usePingTest'
-import type { PingResult, SourceTestResult } from '../composables/usePingTest'
+import type { PingResult, SourceTestResult, SourceInfo } from '../composables/usePingTest'
 
 const {
   sources,
@@ -104,7 +104,7 @@ function getSourceType(id: string): string {
 
 function getSourceMirror(id: string): string {
   const found = sources.value.find((s) => s.id === id)
-  return (found as any)?.mirror_url ?? ''
+  return (found as (SourceInfo & { mirror_url?: string }) | undefined)?.mirror_url ?? ''
 }
 
 function getStatusIcon(r: PingResult | string | undefined): string {

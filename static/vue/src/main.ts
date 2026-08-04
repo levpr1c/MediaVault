@@ -44,7 +44,7 @@ interface LbOptions {
 }
 
 /* ── State interface ── */
-interface LbState {
+export interface LbState {
   isOpen: boolean
   currentIndex: number
   data: LightboxFile[]
@@ -110,14 +110,14 @@ const state: LbState = reactive({
 })
 
 /* ── Expose state for ContentSearch watch ── */
-;(window as any).__lbState = state
+window.__lbState = state
 
 /* ── Global API ── */
 window.Lb = {
   open(index: number, data?: LightboxFile[], opts?: LbOptions) {
     if (data) state.data = data
     if (opts) {
-      const { onRenderMedia, ...rest } = opts as any
+      const { onRenderMedia, ...rest } = opts as LbOptions & { onRenderMedia?: unknown }
       for (const [key, val] of Object.entries(rest)) {
         if (val !== undefined) {
           ;(state as unknown as Record<string, unknown>)[key] = val
@@ -198,5 +198,6 @@ declare global {
       open: (index: number, data?: LightboxFile[], opts?: LbOptions) => void
       close: () => void
     }
+    __lbState: LbState
   }
 }

@@ -22,7 +22,7 @@ from ..config import (
     load_settings,
     save_settings,
 )
-from ..database import _ensure_db_schema, get_db
+from ..database import get_db
 from ..helpers import (
     log_debug,
     log_debug_green,
@@ -326,7 +326,6 @@ def quick_scan(force=False):
         except Exception:
             pass
 
-        _ensure_db_schema()
         count = 0
         errors = 0
         stale_count = 0
@@ -479,7 +478,6 @@ def full_scan():
 
         log_debug('full_scan: found %d files on disk', total_files)
 
-        _ensure_db_schema()
         db = get_db()
         try:
             db_paths = set(row[0] for row in db.execute('SELECT path FROM files').fetchall())

@@ -23,7 +23,6 @@ from ..auth import require_admin, require_auth
 from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
 from ..database import (
     _ensure_categories,
-    _ensure_db_schema,
     _has_non_meta_tags,
     get_db,
 )
@@ -301,7 +300,6 @@ async def api_gallery(request: Request):
     if not os.path.exists(_DB_PATH):
         return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}}
     try:
-        _ensure_db_schema()
         page = int(request.query_params.get('page') or '1')
         per_page = int(request.query_params.get('per_page') or '0')
         from_date_str = request.query_params.get('from_date')

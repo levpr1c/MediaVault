@@ -22,7 +22,6 @@ from ..database import (
     _NHENTAI_TYPE_MAP,
     _R34_CAT_PREFIXES,
     _ensure_categories,
-    _ensure_db_schema,
     find_file_in_db,
     get_db,
 )
@@ -524,7 +523,6 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     }
     db_cat_map = {}
     try:
-        _ensure_db_schema()
         db = get_db()
         db_rows = db.execute('SELECT tag_name, category FROM tag_category_members').fetchall()
         color_rows = db.execute('SELECT name, color FROM tag_categories').fetchall()
@@ -1175,7 +1173,6 @@ async def _download_content(url, source, tags_str, tags_by_category):
         log_debug_red('[ContentSearch] download: file already exists: "%s"', target_path)
 
     rel_path = os.path.relpath(target_path, media_dir)
-    _ensure_db_schema()
 
     if tags_str:
         existing = find_file_in_db(rel_path)
@@ -1312,7 +1309,6 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': 'Cannot create directory: ' + str(e)})
 
-    _ensure_db_schema()
     gd = settings.get('gallery_dir', 'Gallery')
     cd = settings.get('comics_dir', 'Comics')
     dd = settings.get('downloads_dir', 'Downloads')

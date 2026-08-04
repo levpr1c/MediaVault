@@ -31,7 +31,6 @@ from ..config import (
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
-    _ensure_db_schema,
     find_file_in_db,
     get_db,
 )
@@ -191,7 +190,6 @@ def bg_download_file(url, source, tags_str, tags_by_category):
                         f.write(chunk)
         was_downloaded = True
 
-    _ensure_db_schema()
     if tags_str:
         rel_path = os.path.relpath(target_path, media_dir)
         existing = find_file_in_db(rel_path)
@@ -274,7 +272,6 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
 
     os.makedirs(target_dir, exist_ok=True)
 
-    _ensure_db_schema()
     gd = s.get('gallery_dir', 'Gallery')
     cd = s.get('comics_dir', 'Comics')
     dd = s.get('downloads_dir', 'Downloads')
@@ -532,7 +529,6 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
         target_dir = joy_dir
     os.makedirs(target_dir, exist_ok=True)
 
-    _ensure_db_schema()
     gd = settings.get('gallery_dir', 'Gallery')
     cd = settings.get('comics_dir', 'Comics')
     dd = settings.get('downloads_dir', 'Downloads')
@@ -772,8 +768,6 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
     os.makedirs(target_dir, exist_ok=True)
 
     log_info('[BgTask] plugin site=%s manga=%s: target dir=%s, pages=%d', site, manga_id_str, target_dir, len(pages))
-
-    _ensure_db_schema()
 
     merged_tags_str = ','.join(sorted(all_tags))
 

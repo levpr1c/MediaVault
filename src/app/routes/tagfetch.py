@@ -36,7 +36,6 @@ from ..config import (
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
-    _ensure_db_schema,
     _ensure_r34_categories,
     _get_tag_categories,
     _has_non_meta_tags,
@@ -126,7 +125,6 @@ def _comics_auto_tagfetch_bg(media_dir):
     total = len(all_files)
     log_info('comics_auto_tagfetch: found %d files', total)
 
-    _ensure_db_schema()
     ensure_auto_scan_table()
     ensure_scan_results_table()
 
@@ -713,7 +711,6 @@ def _gallery_auto_tagfetch_bg(media_dir):
     total = len(all_files)
     log_info('gallery_auto_tagfetch: found %d files', total)
 
-    _ensure_db_schema()
     ensure_auto_scan_table()
     ensure_scan_results_table()
 
@@ -888,7 +885,6 @@ async def api_check_status(request: Request):
     paths = data.get('paths', []) if data else []
     if not paths:
         return {}
-    _ensure_db_schema()
     ensure_scan_results_table()
     result = {}
     for p in paths:
@@ -997,7 +993,6 @@ async def api_categories_get(request: Request):
     if not os.path.exists(_DB_PATH):
         return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}
     try:
-        _ensure_db_schema()
         db = get_db()
         sources_param = request.query_params.get('sources', '')
         if sources_param:
@@ -1050,7 +1045,6 @@ async def api_categories_post(request: Request):
     if not os.path.exists(_DB_PATH):
         return JSONResponse(status_code=500, content={'error': 'no database'})
     try:
-        _ensure_db_schema()
         db = get_db()
         data = await request.json()
         if data is None:
@@ -1132,8 +1126,6 @@ async def api_save_file(request: Request):
     filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
     if not filepath or not os.path.exists(filepath):
         return JSONResponse(status_code=404, content={'error': 'file not found'})
-
-    _ensure_db_schema()
 
     # ── Resolve tags to save ──
     api_tags = []
@@ -1255,7 +1247,6 @@ async def api_save_all_fetched(request: Request):
         return JSONResponse(status_code=400, content={'error': 'bad params'})
 
     log_info('save_all_fetched starting: %d paths, dry_run=%s', len(paths), dry_run)
-    _ensure_db_schema()
 
     results = []
     saved_count = 0
@@ -1433,7 +1424,6 @@ async def api_auto_scan(request: Request):
         else:
             paths = [p for p in all_files if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')]
             log_debug('auto_scan[gallery]: found %d files (total %d with Comics/nHentai)', len(paths), total_all)
-    _ensure_db_schema()
     ensure_auto_scan_table()
     ensure_scan_results_table()
     log_info('auto_scan starting with %d paths', len(paths))

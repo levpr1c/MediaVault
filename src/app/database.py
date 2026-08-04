@@ -1,6 +1,6 @@
 """SQLite БД: управление соединениями, схема, категоризация тегов.
 
-Экспорт: get_db, close_db, _ensure_db_schema,
+Экспорт: get_db, close_db,
          _has_non_meta_tags, _ensure_categories, _ensure_r34_categories,
          _ensure_common_meta, _categorize_r34_tag,
          _COMMON_META_TAGS, _R34_CAT_PREFIXES, _NHENTAI_TYPE_MAP,
@@ -225,46 +225,6 @@ def _ensure_r34_categories(r34_tags):
                     last_updated = excluded.last_updated,
                     site_id = excluded.site_id
             """, [tag, cat, int(time.time())])
-        db.commit()
-        db.close()
-    except Exception:
-        pass
-
-
-# ── Схема БД ──
-
-def _ensure_db_schema():
-    """Create all required tables if they don't exist."""
-    _ensure_db_dir()
-    try:
-        db = get_db()
-        db.execute("CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, name TEXT, type TEXT, size INTEGER, mtime INTEGER, tags TEXT, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0, created_at INTEGER, folder_type TEXT DEFAULT 'gallery')")
-        db.execute("CREATE TABLE IF NOT EXISTS tag_categories (name TEXT PRIMARY KEY, color TEXT NOT NULL)")
-        db.execute("CREATE TABLE IF NOT EXISTS tag_category_members (tag_name TEXT PRIMARY KEY, category TEXT NOT NULL, source TEXT DEFAULT 'auto')")
-        db.execute("CREATE TABLE IF NOT EXISTS auto_scan (path TEXT PRIMARY KEY, scanned_at INTEGER NOT NULL)")
-        db.execute("CREATE TABLE IF NOT EXISTS scan_results (path TEXT PRIMARY KEY, tags_found INTEGER DEFAULT 1, found_at INTEGER NOT NULL)")
-        db.execute("CREATE TABLE IF NOT EXISTS thumbnail_cache (path TEXT PRIMARY KEY, data BLOB NOT NULL, mtime INTEGER NOT NULL)")
-        db.execute("CREATE TABLE IF NOT EXISTS comics (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, cover_path TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
-        db.execute("CREATE TABLE IF NOT EXISTS comic_pages (id INTEGER PRIMARY KEY AUTOINCREMENT, comic_id INTEGER NOT NULL, page_number INTEGER NOT NULL, file_path TEXT NOT NULL, FOREIGN KEY (comic_id) REFERENCES comics(id) ON DELETE CASCADE)")
-        db.execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, role TEXT DEFAULT 'user', created_at INTEGER DEFAULT (strftime('%s', 'now')))")
-        # Миграции
-        for attempt in [
-            "ALTER TABLE tag_category_members ADD COLUMN source TEXT DEFAULT 'auto'",
-            "ALTER TABLE files ADD COLUMN folder_type TEXT DEFAULT 'gallery'",
-            "ALTER TABLE tag_category_members ADD COLUMN site_id TEXT DEFAULT ''",
-            "ALTER TABLE tag_category_members ADD COLUMN last_updated INTEGER DEFAULT 0",
-            "ALTER TABLE tag_category_members ADD COLUMN data TEXT DEFAULT '{}'",
-            "ALTER TABLE comics ADD COLUMN source TEXT DEFAULT ''",
-            "ALTER TABLE comics ADD COLUMN source_id TEXT DEFAULT ''",
-            "ALTER TABLE files ADD COLUMN phash TEXT DEFAULT ''",
-        ]:
-            with contextlib.suppress(Exception):
-                db.execute(attempt)
-        with contextlib.suppress(Exception):
-            db.execute("ALTER TABLE comics ADD COLUMN tags TEXT DEFAULT ''")
-        with contextlib.suppress(Exception):
-            db.execute('CREATE INDEX IF NOT EXISTS idx_files_phash ON files(phash)')
-        db.execute("CREATE TABLE IF NOT EXISTS file_tags (path TEXT NOT NULL, tag TEXT NOT NULL, source TEXT DEFAULT 'nhentai', PRIMARY KEY (path, tag))")
         db.commit()
         db.close()
     except Exception:

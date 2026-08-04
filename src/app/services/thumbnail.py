@@ -23,7 +23,7 @@ from ..config import (
     _VIDEO_EXTS,
     load_settings,
 )
-from ..database import _ensure_db_schema, get_db
+from ..database import get_db
 from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
 
 
@@ -146,7 +146,6 @@ def get_thumbnail(filepath: str) -> bytes | None:
         log_debug('_get_thumbnail GENERATED  path=%s size=%d thumb_bytes=%d time=%.2fs', filepath, fsize, len(data), elapsed)
         try:
             db = get_db()
-            _ensure_db_schema()
             db.execute(
                 'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
                 [h, sqlite3.Binary(data), file_mtime]
@@ -204,7 +203,6 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
         # Кэш-запись — синхронная
         try:
             db = get_db()
-            _ensure_db_schema()
             db.execute(
                 'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
                 [h, sqlite3.Binary(data), file_mtime]

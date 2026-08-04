@@ -9,8 +9,14 @@ import atexit
 import contextlib
 import importlib.util
 import os
+import sqlite3
 import sys
 import tempfile
+from pathlib import Path
+
+from alembic.config import Config
+
+from alembic import command
 
 # ── Patch paths BEFORE any app package import ──────────────────────────
 #
@@ -51,7 +57,6 @@ from werkzeug.security import generate_password_hash
 
 from app import create_app
 from app.auth import _invalidate_users_cache
-from app.database import _ensure_db_schema, get_db
 
 _TEST_SETTINGS = {
     'media_dir': '',
@@ -72,16 +77,28 @@ _TEST_SETTINGS = {
 
 _app = create_app(settings=_TEST_SETTINGS)
 
-# ── Bootstrap test database ─────────────────────────────────────────────
+# ── Bootstrap test database via Alembic ─────────────────────────────────
 
-_ensure_db_schema()
-db = get_db()
-db.execute(
+# Рецепт из lifespan create_app() (Todo 2). Порядок важен: script_location
+# мемоизируется при первом чтении ini, поэтому читаем ДО обнуления
+# config_file_name — иначе env.py вызвал бы fileConfig(disable_existing_loggers)
+# и задизейблил все логгеры приложения (ломает caplog-тесты).
+_ALEMBIC_CFG = Config(str(Path(__file__).parent.parent / 'src' / 'alembic.ini'))
+_ALEMBIC_CFG.get_main_option('script_location')
+_ALEMBIC_CFG.config_file_name = None
+# env.py строит URL из app.config._DB_PATH на момент вызова — importlib-патч
+# выше (:31-44) уже подменил его на temp-файл. Вне event loop asyncio.run()
+# в env.py легален.
+command.upgrade(_ALEMBIC_CFG, 'head')
+
+# Admin-пользователь — raw sqlite3 (bootstrap не зависит от app.database).
+_conn = sqlite3.connect(_test_db_path)
+_conn.execute(
     "INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)",
     ['admin', generate_password_hash('admin123'), 'admin'],
 )
-db.commit()
-db.close()
+_conn.commit()
+_conn.close()
 
 # Reset auth cache so next _has_users() call picks up the test user
 _invalidate_users_cache()

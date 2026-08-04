@@ -18,7 +18,7 @@ from ..config import (
     _safe_media_path as _config_safe_media_path,
     load_settings,
 )
-from ..database import _categorize_r34_tag, get_async_session, get_db as _db_conn
+from ..database import _categorize_r34_tag, get_async_session
 from .media import _ensure_scan_results_table, _mark_tags_found
 
 comics_router = APIRouter()
@@ -37,20 +37,24 @@ def _safe_media_path(requested_path, allow_restricted=False):
 # ── Поиск комиксов по названию. ──
 
 @comics_router.get('/api/comics/search')
-def api_comics_search(request: Request):
+async def api_comics_search(request: Request):
     q = (request.query_params.get('q', '') or '').strip().lower()
     if not q:
         return []
     try:
-        db = _db_conn()
-        rows = db.execute('''
-            SELECT c.id, c.title, c.cover_path, c.created_at,
-              (SELECT file_path FROM comic_pages WHERE comic_id = c.id ORDER BY page_number LIMIT 1) as first_page
-            FROM comics c
-            WHERE LOWER(c.title) LIKE ?
-            ORDER BY c.created_at DESC
-        ''', ['%' + q + '%']).fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text('''
+                        SELECT c.id, c.title, c.cover_path, c.created_at,
+                          (SELECT file_path FROM comic_pages WHERE comic_id = c.id ORDER BY page_number LIMIT 1) as first_page
+                        FROM comics c
+                        WHERE LOWER(c.title) LIKE :q
+                        ORDER BY c.created_at DESC
+                    '''),
+                    {'q': '%' + q + '%'},
+                )
+            ).fetchall()
         return [{
             'id': r[0], 'title': r[1],
             'cover': r[2] if r[2] else r[4],
@@ -63,16 +67,19 @@ def api_comics_search(request: Request):
 # ── Список всех комиксов. ──
 
 @comics_router.get('/api/comics/list')
-def api_comics_list(request: Request):
-    db = None
+async def api_comics_list(request: Request):
     try:
-        db = _db_conn()
-        rows = db.execute('''
-            SELECT c.id, c.title, c.cover_path, c.created_at, c.source,
-              (SELECT file_path FROM comic_pages WHERE comic_id = c.id ORDER BY page_number LIMIT 1) as first_page,
-              (SELECT COUNT(*) FROM comic_pages WHERE comic_id = c.id) as page_count
-            FROM comics c ORDER BY c.created_at DESC
-        ''').fetchall()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text('''
+                        SELECT c.id, c.title, c.cover_path, c.created_at, c.source,
+                          (SELECT file_path FROM comic_pages WHERE comic_id = c.id ORDER BY page_number LIMIT 1) as first_page,
+                          (SELECT COUNT(*) FROM comic_pages WHERE comic_id = c.id) as page_count
+                        FROM comics c ORDER BY c.created_at DESC
+                    ''')
+                )
+            ).fetchall()
         return [{
             'id': r[0], 'title': r[1],
             'cover': r[2] if r[2] else r[5],
@@ -82,9 +89,6 @@ def api_comics_list(request: Request):
         } for r in rows]
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
-    finally:
-        if db:
-            db.close()
 
 
 # ── Создание нового комикса из списка файлов. ──
@@ -306,44 +310,56 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
 # ── Metadata export ──
 
 @comics_router.get('/api/comics/metadata-export')
-def api_comics_metadata_export(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_comics_metadata_export(request: Request, admin_user: dict = Depends(require_admin)):
     comic_id_raw = request.query_params.get('comic_id')
     comic_id = int(comic_id_raw) if comic_id_raw else None
     if not comic_id:
         return JSONResponse(status_code=400, content={'error': 'Missing comic_id'})
     try:
-        db = _db_conn()
-        row = db.execute('SELECT id, title, cover_path, created_at, source, source_id, tags FROM comics WHERE id = ?', [comic_id]).fetchone()
-        if not row:
-            db.close()
-            return JSONResponse(status_code=404, content={'error': 'not_found'})
-        pages = db.execute('SELECT page_number, file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number', [comic_id]).fetchall()
-        db.close()
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, title, cover_path, created_at, source, source_id, tags FROM comics WHERE id = :comic_id'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'not_found'})
+            pages = (
+                await session.execute(
+                    text('SELECT page_number, file_path FROM comic_pages WHERE comic_id = :comic_id ORDER BY page_number'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchall()
 
-        tags_list = [t.strip() for t in (row[6] or '').split(',') if t.strip()] if row[6] else []
+            tags_list = [t.strip() for t in (row[6] or '').split(',') if t.strip()] if row[6] else []
 
-        metadata = {
-            'version': 1,
-            'title': row[1],
-            'source': row[4] or '',
-            'source_id': row[5] or '',
-            'tags': tags_list,
-            'cover': os.path.basename(row[2]) if row[2] else '',
-            'pages': [os.path.basename(p[1]) for p in pages]
-        }
+            metadata = {
+                'version': 1,
+                'title': row[1],
+                'source': row[4] or '',
+                'source_id': row[5] or '',
+                'tags': tags_list,
+                'cover': os.path.basename(row[2]) if row[2] else '',
+                'pages': [os.path.basename(p[1]) for p in pages]
+            }
 
-        if row[4] == 'nhentai' and row[5]:
-            metadata['source_url'] = f'https://nhentai.net/g/{row[5]}/'
+            if row[4] == 'nhentai' and row[5]:
+                metadata['source_url'] = f'https://nhentai.net/g/{row[5]}/'
 
-        if tags_list:
-            db2 = _db_conn()
-            placeholders = ','.join('?' * len(tags_list))
-            cat_rows = db2.execute(f'SELECT tag_name, category FROM tag_category_members WHERE tag_name IN ({placeholders})', tags_list).fetchall()
-            db2.close()
-            tbc = {}
-            for cr in cat_rows:
-                tbc.setdefault(cr[1], []).append(cr[0])
-            metadata['tags_by_category'] = tbc
+            if tags_list:
+                placeholders = ','.join(f':t{i}' for i in range(len(tags_list)))
+                bind = {f't{i}': t for i, t in enumerate(tags_list)}
+                cat_rows = (
+                    await session.execute(
+                        text(f'SELECT tag_name, category FROM tag_category_members WHERE tag_name IN ({placeholders})'),
+                        bind,
+                    )
+                ).fetchall()
+                tbc = {}
+                for cr in cat_rows:
+                    tbc.setdefault(cr[1], []).append(cr[0])
+                metadata['tags_by_category'] = tbc
 
         media_dir = _settings().get('media_dir', '/')
         if pages:
@@ -360,53 +376,65 @@ def api_comics_metadata_export(request: Request, admin_user: dict = Depends(requ
 # ── Metadata import ──
 
 @comics_router.post('/api/comics/metadata-import')
-def api_comics_metadata_import(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_comics_metadata_import(request: Request, admin_user: dict = Depends(require_admin)):
     comic_id_raw = request.query_params.get('comic_id')
     comic_id = int(comic_id_raw) if comic_id_raw else None
     if not comic_id:
         return JSONResponse(status_code=400, content={'error': 'Missing comic_id'})
     try:
-        db = _db_conn()
-        row = db.execute('SELECT id FROM comics WHERE id = ?', [comic_id]).fetchone()
-        if not row:
-            db.close()
-            return JSONResponse(status_code=404, content={'error': 'not_found'})
-        page = db.execute('SELECT file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number LIMIT 1', [comic_id]).fetchone()
-        if not page:
-            db.close()
-            return JSONResponse(status_code=404, content={'error': 'no_pages'})
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id FROM comics WHERE id = :comic_id'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'not_found'})
+            page = (
+                await session.execute(
+                    text('SELECT file_path FROM comic_pages WHERE comic_id = :comic_id ORDER BY page_number LIMIT 1'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchone()
+            if not page:
+                return JSONResponse(status_code=404, content={'error': 'no_pages'})
 
-        media_dir = _settings().get('media_dir', '/')
-        folder = os.path.dirname(os.path.join(media_dir, page[0]))
-        meta_path = os.path.join(folder, 'metadata.json')
+            media_dir = _settings().get('media_dir', '/')
+            folder = os.path.dirname(os.path.join(media_dir, page[0]))
+            meta_path = os.path.join(folder, 'metadata.json')
 
-        if not os.path.exists(meta_path):
-            db.close()
-            return JSONResponse(status_code=404, content={'error': 'metadata.json not found in ' + folder})
+            if not os.path.exists(meta_path):
+                return JSONResponse(status_code=404, content={'error': 'metadata.json not found in ' + folder})
 
-        with open(meta_path, encoding='utf-8') as f:
-            meta = json.load(f)
+            with open(meta_path, encoding='utf-8') as f:
+                meta = json.load(f)
 
-        title = meta.get('title', '').strip() or row[1]
-        source = meta.get('source', '')
-        source_id = meta.get('source_id', '')
-        new_tags = ','.join(meta.get('tags', []))
-        db.execute('UPDATE comics SET title=?, source=?, source_id=?, tags=? WHERE id=?',
-                   [title, source, source_id, new_tags, comic_id])
+            title = meta.get('title', '').strip() or row[1]
+            source = meta.get('source', '')
+            source_id = meta.get('source_id', '')
+            new_tags = ','.join(meta.get('tags', []))
+            await session.execute(
+                text('UPDATE comics SET title=:title, source=:source, source_id=:source_id, tags=:tags WHERE id=:comic_id'),
+                {'title': title, 'source': source, 'source_id': source_id, 'tags': new_tags, 'comic_id': comic_id},
+            )
 
-        tbc = meta.get('tags_by_category', {}) or {}
-        for cat_name, tag_list in tbc.items():
-            for tag in tag_list:
-                db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                           [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                    VALUES (?, ?, ?, ?, '') ON CONFLICT(tag_name) DO UPDATE SET
-                        category = excluded.category, last_updated = excluded.last_updated,
-                        site_id = excluded.site_id""",
-                           [tag, cat_name, 'auto', int(time.time())])
+            tbc = meta.get('tags_by_category', {}) or {}
+            for cat_name, tag_list in tbc.items():
+                for tag in tag_list:
+                    await session.execute(
+                        text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                        {'name': cat_name, 'color': {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')},
+                    )
+                    await session.execute(
+                        text("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                            VALUES (:tag, :cat, :src, :ts, '') ON CONFLICT(tag_name) DO UPDATE SET
+                                category = excluded.category, last_updated = excluded.last_updated,
+                                site_id = excluded.site_id"""),
+                        {'tag': tag, 'cat': cat_name, 'src': 'auto', 'ts': int(time.time())},
+                    )
 
-        db.commit()
-        db.close()
+            await session.commit()
         return {'ok': True, 'message': 'Metadata imported', 'title': title}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})

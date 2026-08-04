@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from ..auth import require_admin
-from ..database import get_async_session, get_db
+from ..database import get_async_session
 from ..services.tag_resolver import TagAliasResolver
 from ..state import settings
 
@@ -21,26 +21,25 @@ tags_router = APIRouter()
 
 
 @tags_router.get('/api/tags/autocomplete')
-def api_tags_autocomplete(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_tags_autocomplete(request: Request, admin_user: dict = Depends(require_admin)):
     """Autocomplete: search tags in local DB."""
     q = (request.query_params.get('q', '') or '').strip()
     if not q or len(q) < 2:
         return []
-    db = get_db()
-    try:
-        rows = db.execute(
-            'SELECT DISTINCT tags FROM files WHERE tags IS NOT NULL AND tags != ""'
+    async with get_async_session() as session:
+        rows = (
+            await session.execute(
+                text('SELECT DISTINCT tags FROM files WHERE tags IS NOT NULL AND tags != ""')
+            )
         ).fetchall()
         all_tags = set()
-        for (tags_str,) in rows:
-            for t in tags_str.split(','):
+        for row in rows:
+            for t in row[0].split(','):
                 t = t.strip()
                 if t and q.lower() in t.lower():
                     all_tags.add(t)
         sorted_tags = sorted(all_tags)[:20]
         return sorted_tags
-    finally:
-        db.close()
 
 
 # Добавление/удаление тегов у файла.

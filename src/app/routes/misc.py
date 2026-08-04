@@ -376,7 +376,8 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
         media_dir = _state.settings.get('media_dir', '')
         if not media_dir:
             return JSONResponse(status_code=400, content={'error': 'media_dir not set'})
-        r = httpx.get(file_url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM) as client:
+            r = await client.get(file_url, headers={'User-Agent': UA})
         if r.status_code != 200:
             return JSONResponse(status_code=400, content={'error': f'HTTP {r.status_code}'})
         ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'

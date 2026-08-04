@@ -6,7 +6,6 @@
 """
 
 import asyncio
-import threading
 from typing import Any
 
 from .helpers import log_error
@@ -17,9 +16,9 @@ settings: dict[str, Any] = {}
 # ── Состояние сканирования ──
 scan_lock = asyncio.Lock()
 scan_in_progress = False
-# scan_progress_lock остаётся threading.Lock: его потребители — sync-хэндлеры
-# tagfetch (wave 5 не трогает их), в отличие от find_originals_lock (todo 15).
-scan_progress_lock = threading.Lock()
+# scan_progress_lock — asyncio.Lock: все потребители (tagfetch bg-задачи)
+# async после todo 14, как и find_originals_lock (todo 15).
+scan_progress_lock = asyncio.Lock()
 scan_progress: dict[str, Any] = {
     'status': 'idle',
     'current_folder': '',

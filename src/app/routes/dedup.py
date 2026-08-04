@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from ..auth import require_admin
 from ..config import _DB_PATH
-from ..database import get_async_session, get_db as _db_conn, _relocate_or_clean
+from ..database import get_async_session, _relocate_or_clean
 from ..helpers import (
     log_debug,
     log_debug_yellow,
@@ -44,36 +44,42 @@ def _has_real_tags(tags_str):
 # ── Удаление дубликатов по имени+размеру. Теги дубля объединяются с оригиналом. ──
 
 @dedup_router.post('/api/deduplicate')
-def api_deduplicate(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_deduplicate(request: Request, admin_user: dict = Depends(require_admin)):
     if not os.path.exists(_DB_PATH):
         return JSONResponse(status_code=400, content={'error': 'db not found'})
     try:
-        db = _db_conn()
-        rows = db.execute('SELECT path, name, COALESCE(tags,\'\') as tags, COALESCE(size,0) as sz FROM files ORDER BY name, sz').fetchall()
-        seen = {}
-        remove = []
-        for path, name, tags, sz in rows:
-            parent = os.path.dirname(path)
-            key = (name, sz, parent)
-            if key in seen:
-                prev_path, prev_tags = seen[key]
-                merged = prev_tags
-                dup_tags = tags
-                if dup_tags:
-                    if merged:
-                        merged = ','.join(sorted(set(merged.split(',') + dup_tags.split(','))))
-                    else:
-                        merged = dup_tags
-                log_debug('dedup: merging %s -> %s', path, prev_path)
-                db.execute('UPDATE files SET tags = ? WHERE path = ?', [merged, prev_path])
-                remove.append(path)
-            else:
-                seen[key] = (path, tags)
-        for p in remove:
-            db.execute('DELETE FROM file_tags WHERE path = ?', [p])
-            db.execute('DELETE FROM files WHERE path = ?', [p])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT path, name, COALESCE(tags,'') as tags, COALESCE(size,0) as sz FROM files ORDER BY name, sz")
+                )
+            ).fetchall()
+            seen = {}
+            remove = []
+            for path, name, tags, sz in rows:
+                parent = os.path.dirname(path)
+                key = (name, sz, parent)
+                if key in seen:
+                    prev_path, prev_tags = seen[key]
+                    merged = prev_tags
+                    dup_tags = tags
+                    if dup_tags:
+                        if merged:
+                            merged = ','.join(sorted(set(merged.split(',') + dup_tags.split(','))))
+                        else:
+                            merged = dup_tags
+                    log_debug('dedup: merging %s -> %s', path, prev_path)
+                    await session.execute(
+                        text('UPDATE files SET tags = :tags WHERE path = :path'),
+                        {'tags': merged, 'path': prev_path},
+                    )
+                    remove.append(path)
+                else:
+                    seen[key] = (path, tags)
+            for p in remove:
+                await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})
+                await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': p})
+            await session.commit()
         log_info('dedup: removed %d duplicates', len(remove))
         return {'ok': True, 'removed': len(remove)}
     except Exception as e:
@@ -134,58 +140,64 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
 
 
 @dedup_router.get('/api/rehash-progress')
-def api_rehash_progress(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_rehash_progress(request: Request, admin_user: dict = Depends(require_admin)):
     return rehash_progress
 
 
 # ── Smart duplicate detection (phash + cross-folder + sample_XXX) ──
 
 @dedup_router.post('/api/find-duplicates')
-def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     try:
-        db = _db_conn()
-        media_dir = _settings.get('media_dir', '')
-        rows = db.execute("SELECT path, name, type, COALESCE(size,0) as sz, COALESCE(phash,'') as phash, COALESCE(folder_type,'') as folder_type, COALESCE(tags,'') as tags FROM files").fetchall()
+        async with get_async_session() as session:
+            media_dir = _settings.get('media_dir', '')
+            rows = (
+                await session.execute(
+                    text("SELECT path, name, type, COALESCE(size,0) as sz, COALESCE(phash,'') as phash, COALESCE(folder_type,'') as folder_type, COALESCE(tags,'') as tags FROM files")
+                )
+            ).fetchall()
 
-        # Stale records: files in DB no longer on disk → try relocate, else delete
-        valid_rows = []
-        stale_found = 0
-        relocated = 0
-        for row in rows:
-            path = row[0]
-            full = os.path.join(media_dir, path) if media_dir else path
-            if os.path.exists(full):
-                valid_rows.append(row)
-            else:
-                new_path = _relocate_or_clean(path)
-                if new_path:
-                    relocated += 1
-                    new_row = list(row)
-                    new_row[0] = os.path.relpath(new_path, media_dir) if media_dir else new_path
-                    valid_rows.append(tuple(new_row))
-                else:
-                    stale_found += 1
-        if relocated:
-            log_debug_yellow('find-duplicates: relocated %d files by basename', relocated)
-        if stale_found:
-            log_debug_yellow('find-duplicates: removed %d stale DB records (not found anywhere)', stale_found)
-        rows = valid_rows
-
-        # Auto-compute phash for files missing it (images only)
-        compute_count = 0
-        for i, (path, name, ftype, sz, phash, folder_type, tags) in enumerate(rows):
-            if not phash and ftype == 'image':
+            # Stale records: files in DB no longer on disk → try relocate, else delete
+            valid_rows = []
+            stale_found = 0
+            relocated = 0
+            for row in rows:
+                path = row[0]
                 full = os.path.join(media_dir, path) if media_dir else path
                 if os.path.exists(full):
-                    ph = _compute_dhash(full)
-                    if ph:
-                        db.execute('UPDATE files SET phash = ? WHERE path = ?', [ph, path])
-                        rows[i] = (path, name, ftype, sz, ph, folder_type, tags)
-                        compute_count += 1
-                        if compute_count % 50 == 0:
-                            db.commit()
-        db.commit()
-        db.close()
+                    valid_rows.append(row)
+                else:
+                    new_path = await _relocate_or_clean(path)
+                    if new_path:
+                        relocated += 1
+                        new_row = list(row)
+                        new_row[0] = os.path.relpath(new_path, media_dir) if media_dir else new_path
+                        valid_rows.append(tuple(new_row))
+                    else:
+                        stale_found += 1
+            if relocated:
+                log_debug_yellow('find-duplicates: relocated %d files by basename', relocated)
+            if stale_found:
+                log_debug_yellow('find-duplicates: removed %d stale DB records (not found anywhere)', stale_found)
+            rows = valid_rows
+
+            # Auto-compute phash for files missing it (images only)
+            compute_count = 0
+            for i, (path, name, ftype, sz, phash, folder_type, tags) in enumerate(rows):
+                if not phash and ftype == 'image':
+                    full = os.path.join(media_dir, path) if media_dir else path
+                    if os.path.exists(full):
+                        ph = _compute_dhash(full)
+                        if ph:
+                            await session.execute(
+                                text('UPDATE files SET phash = :phash WHERE path = :path'),
+                                {'phash': ph, 'path': path},
+                            )
+                            rows[i] = (path, name, ftype, sz, ph, folder_type, tags)
+                            compute_count += 1
+                            if compute_count % 50 == 0:
+                                await session.commit()
+            await session.commit()
         # Group by phash only (cross-folder by design)
         phash_groups = {}
         for path, name, ftype, sz, phash, folder_type, tags in rows:

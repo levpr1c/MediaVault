@@ -16,6 +16,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
+from sqlalchemy import text
 from starlette.responses import FileResponse
 
 from ..auth import require_admin, require_auth
@@ -23,6 +24,7 @@ from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_set
 from ..database import (
     _ensure_categories,
     _has_non_meta_tags,
+    get_async_session,
     get_db,
 )
 from ..helpers import (
@@ -176,14 +178,23 @@ def _get_tag_categories() -> tuple[dict, dict]:
         return {}, {}
 
 
-def _folder_sql_clause(ft: str, settings: dict) -> tuple[str, list]:
-    """Return (sql_fragment, params) for a folder type filter."""
+def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple[str, dict]:
+    """Return (sql_fragment, named params) for a folder type filter.
+
+    Именованные параметры :<prefix>_likeN — SQLAlchemy text() не поддерживает
+    позиционные `?`; уникальный prefix на каждый вызов позволяет собрать
+    несколько OR-частей в одном WHERE без коллизий имён параметров.
+    SQL-семантика фрагментов идентична исходному sync-коду (только `?` → `:name`).
+    """
     if ft == 'gallery':
-        return ("folder_type = 'gallery'", [])
+        return ("folder_type = 'gallery'", {})
     if ft == 'comics':
         fdir = settings.get('comics_dir', 'Comics')
         dl_dir = settings.get('downloads_dir', 'Downloads')
-        return ('(path LIKE ? OR path LIKE ?)', [fdir + '/%', dl_dir + '/nhentai/%'])
+        return (
+            f'(path LIKE :{prefix}_like1 OR path LIKE :{prefix}_like2)',
+            {f'{prefix}_like1': fdir + '/%', f'{prefix}_like2': dl_dir + '/nhentai/%'},
+        )
     if ft == 'downloads':
         dl_dir = settings.get('downloads_dir', 'Downloads')
         seen_folders = set()
@@ -196,9 +207,10 @@ def _folder_sql_clause(ft: str, settings: dict) -> tuple[str, list]:
             if dl_folder and dl_folder not in seen_folders:
                 like_patterns.append(f'{dl_dir}/{dl_folder}/%')
                 seen_folders.add(dl_folder)
-        placeholders = ' OR '.join(['path LIKE ?'] * len(like_patterns))
-        return (f"(folder_type = 'downloads' AND ({placeholders}))", like_patterns)
-    return ('1=0', [])
+        placeholders = ' OR '.join(f'path LIKE :{prefix}_like{i}' for i in range(1, len(like_patterns) + 1))
+        params = {f'{prefix}_like{i}': pat for i, pat in enumerate(like_patterns, start=1)}
+        return (f"(folder_type = 'downloads' AND ({placeholders}))", params)
+    return ('1=0', {})
 
 
 def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
@@ -307,70 +319,89 @@ async def api_gallery(request: Request):
         to_date = int(to_date_str) if to_date_str else None
         folder = request.query_params.get('folder')
         folders_str = request.query_params.get('folders')
-        db = get_db()
-        where_clauses = []
-        params = []
-        if from_date is not None:
-            where_clauses.append('mtime >= ?')
-            params.append(from_date)
-        if to_date is not None:
-            where_clauses.append('mtime <= ?')
-            params.append(to_date)
-        _VALID_FOLDERS = ('gallery', 'comics', 'downloads')
-        if folders_str:
-            ftypes = [f.strip() for f in folders_str.split(',') if f.strip() in _VALID_FOLDERS]
-            if ftypes:
-                or_parts = []
-                for ft in ftypes:
-                    cl, p = _folder_sql_clause(ft, settings)
-                    or_parts.append(cl)
-                    params.extend(p)
-                where_clauses.append('(' + ' OR '.join(or_parts) + ')')
-            folder = ','.join(ftypes)
-        elif folder and folder in _VALID_FOLDERS:
-            cl, p = _folder_sql_clause(folder, settings)
-            where_clauses.append(cl)
-            params.extend(p)
-        where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
-        if per_page > 0:
-            offset = (page - 1) * per_page
-            rows = db.execute(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY name ASC LIMIT ? OFFSET ?', params + [per_page, offset]).fetchall()
-        else:
-            rows = db.execute(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY name ASC', params).fetchall()
-        tag_colors, _ = _get_tag_categories()
-        categories = tag_colors
-        seen = set()
-        files = []
-        for r in rows:
-            if r[0] in seen:
-                continue
-            seen.add(r[0])
-            files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'fetched': _has_non_meta_tags(r[2] or '')})
-        total = len(files) if per_page <= 0 else db.execute('SELECT COUNT(DISTINCT path) FROM files' + where_sql, params).fetchone()[0]
-        folder_counts = {}
-        comics_dir = settings.get('comics_dir', 'Comics')
-        downloads_dir = settings.get('downloads_dir', 'Downloads')
-        for ft in ('gallery', 'comics', 'downloads'):
-            if ft == 'gallery':
-                c = db.execute("SELECT COUNT(*) FROM files WHERE folder_type = 'gallery'").fetchone()[0]
-            elif ft == 'comics':
-                c = db.execute('SELECT COUNT(*) FROM files WHERE path LIKE ? OR path LIKE ?', [comics_dir + '/%', downloads_dir + '/nhentai/%']).fetchone()[0]
+        # Асинхронный доступ через Core text() с ЯВНЫМ списком колонок — НЕ
+        # через select(File): живая БД имеет files с 11 колонками (без
+        # content_rating/content_class/source_site), baseline-миграция идемпотентна
+        # и НЕ делает ALTER существующих таблиц → ORM-запрос упал бы
+        # "no such column: content_rating". Решение зафиксировано: text() + named params.
+        async with get_async_session() as session:
+            where_clauses = []
+            params = {}
+            if from_date is not None:
+                where_clauses.append('mtime >= :from_date')
+                params['from_date'] = from_date
+            if to_date is not None:
+                where_clauses.append('mtime <= :to_date')
+                params['to_date'] = to_date
+            _VALID_FOLDERS = ('gallery', 'comics', 'downloads')
+            if folders_str:
+                ftypes = [f.strip() for f in folders_str.split(',') if f.strip() in _VALID_FOLDERS]
+                if ftypes:
+                    or_parts = []
+                    for ft_idx, ft in enumerate(ftypes):
+                        cl, p = _folder_sql_clause(ft, settings, prefix=f'folder{ft_idx}')
+                        or_parts.append(cl)
+                        params.update(p)
+                    where_clauses.append('(' + ' OR '.join(or_parts) + ')')
+                folder = ','.join(ftypes)
+            elif folder and folder in _VALID_FOLDERS:
+                cl, p = _folder_sql_clause(folder, settings, prefix='folder')
+                where_clauses.append(cl)
+                params.update(p)
+            where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
+            if per_page > 0:
+                offset = (page - 1) * per_page
+                result = await session.execute(
+                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY name ASC LIMIT :limit OFFSET :offset'),
+                    {**params, 'limit': per_page, 'offset': offset},
+                )
+                rows = result.fetchall()
             else:
-                c = db.execute("SELECT COUNT(*) FROM files WHERE folder_type = 'downloads' AND (path LIKE ? OR path LIKE ?)", [f'{downloads_dir}/Rule34/%', f'{downloads_dir}/Danbooru/%']).fetchone()[0]
-            if c > 0:
-                folder_counts[ft] = c
-        log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',
-                  folder or 'all', page, per_page, len(files), total)
-        return {
-            'files': files,
-            'categories': categories,
-            'total': total,
-            'page': page,
-            'per_page': per_page,
-            'media_dir_set': bool(settings.get('media_dir', '')),
-            'folder_counts': folder_counts,
-            'current_folder': folder or 'all'
-        }
+                result = await session.execute(
+                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY name ASC'),
+                    params,
+                )
+                rows = result.fetchall()
+            tag_colors, _ = _get_tag_categories()
+            categories = tag_colors
+            seen = set()
+            files = []
+            for r in rows:
+                if r[0] in seen:
+                    continue
+                seen.add(r[0])
+                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'fetched': _has_non_meta_tags(r[2] or '')})
+            total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).fetchone()[0]
+            folder_counts = {}
+            comics_dir = settings.get('comics_dir', 'Comics')
+            downloads_dir = settings.get('downloads_dir', 'Downloads')
+            for ft in ('gallery', 'comics', 'downloads'):
+                if ft == 'gallery':
+                    c = (await session.execute(text("SELECT COUNT(*) FROM files WHERE folder_type = 'gallery'"))).fetchone()[0]
+                elif ft == 'comics':
+                    c = (await session.execute(
+                        text('SELECT COUNT(*) FROM files WHERE path LIKE :comics_like1 OR path LIKE :comics_like2'),
+                        {'comics_like1': comics_dir + '/%', 'comics_like2': downloads_dir + '/nhentai/%'},
+                    )).fetchone()[0]
+                else:
+                    c = (await session.execute(
+                        text("SELECT COUNT(*) FROM files WHERE folder_type = 'downloads' AND (path LIKE :dl_like1 OR path LIKE :dl_like2)"),
+                        {'dl_like1': f'{downloads_dir}/Rule34/%', 'dl_like2': f'{downloads_dir}/Danbooru/%'},
+                    )).fetchone()[0]
+                if c > 0:
+                    folder_counts[ft] = c
+            log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',
+                      folder or 'all', page, per_page, len(files), total)
+            return {
+                'files': files,
+                'categories': categories,
+                'total': total,
+                'page': page,
+                'per_page': per_page,
+                'media_dir_set': bool(settings.get('media_dir', '')),
+                'folder_counts': folder_counts,
+                'current_folder': folder or 'all'
+            }
     except Exception as e:
         log_error('api_gallery: %s', e)
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -745,27 +776,28 @@ async def api_similar(request: Request):
         return JSONResponse(status_code=400, content={'error': 'no path'})
     if not os.path.exists(_DB_PATH):
         return {'results': []}
-    db = get_db()
-    row = db.execute("SELECT tags FROM files WHERE path = ?", [path]).fetchone()
-    if not row or not row[0]:
-        db.close()
-        return {'results': []}
-    tags = [t.strip() for t in row[0].split(',') if t.strip()]
-    if not tags:
-        db.close()
-        return {'results': []}
-    similar = {}
-    for tag in tags:
-        rows = db.execute("""
-            SELECT path, tags FROM files
-            WHERE (',' || tags || ',') LIKE ('%,' || ? || ',%')
-            AND path != ?
-        """, [tag, path]).fetchall()
-        for fpath, ftags in rows:
-            if fpath not in similar:
-                similar[fpath] = {'path': fpath, 'overlap': 0, 'total_tags': len(ftags.split(',')) if ftags else 0}
-            similar[fpath]['overlap'] += 1
-    db.close()
+    # text() с явными колонками, НЕ select(File): живая БД files имеет 11 колонок
+    # без content_rating/content_class/source_site → ORM-запрос упал бы
+    # "no such column". Решение зафиксировано (см. api_gallery).
+    async with get_async_session() as session:
+        row = (await session.execute(text("SELECT tags FROM files WHERE path = :path"), {'path': path})).fetchone()
+        if not row or not row[0]:
+            return {'results': []}
+        tags = [t.strip() for t in row[0].split(',') if t.strip()]
+        if not tags:
+            return {'results': []}
+        similar = {}
+        for tag in tags:
+            result = await session.execute(text("""
+                SELECT path, tags FROM files
+                WHERE (',' || tags || ',') LIKE ('%,' || :tag || ',%')
+                AND path != :path
+            """), {'tag': tag, 'path': path})
+            rows = result.fetchall()
+            for fpath, ftags in rows:
+                if fpath not in similar:
+                    similar[fpath] = {'path': fpath, 'overlap': 0, 'total_tags': len(ftags.split(',')) if ftags else 0}
+                similar[fpath]['overlap'] += 1
     results = sorted(similar.values(), key=lambda x: x['overlap'], reverse=True)[:50]
     return {'results': results}
 

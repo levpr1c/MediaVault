@@ -1,0 +1,41 @@
+name: Deploy Wiki
+
+on:
+  push:
+    branches: [master]
+    paths: ['docs/**']
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: uv sync --only-group dev
+
+      - name: Build docs
+        run: uv run mkdocs build -f docs/mkdocs.yml
+
+      - name: Deploy to pages branch
+        run: |
+          cp -r site /tmp/site
+          git config user.name "Gitea Actions"
+          git config user.email "actions@gitea.local"
+          git checkout --orphan pages
+          git rm -rf .
+          cp -r /tmp/site/* .
+          git add .
+          git commit -m "docs: auto-deploy wiki"
+          git push -f origin pages

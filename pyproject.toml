@@ -1,6 +1,6 @@
 [project]
 name = "mediavault"
-version = "1.4.6"
+version = "1.4.7.2"
 description = "Local web tool for collecting, tagging and viewing media files"
 requires-python = ">=3.11"
 readme = "README.md"

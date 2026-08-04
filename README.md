@@ -33,9 +33,8 @@ uv run python src/run.py
 ```bash
 git clone https://github.com/levpr1c/MediaVault
 cd MediaVault
-python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-venv/bin/python src/legacy/web_app.py
+uv sync
+uv run python src/run.py
 # → http://localhost:5050
 ```
 
@@ -87,11 +86,11 @@ Optional — `python3-keyring` for storing API keys in system keychain (GNOME Ke
 
 | Document | Description |
 |----------|-------------|
-| [📖 User guide](docs/user-guide.md) (Russian) | How to use everything |
-| [🔧 Code guide](docs/code-guide.md) | For developers: architecture, components, patterns |
-| [📊 Audit report](docs/AUDIT-REPORT.md) | Documentation accuracy audit |
+| [📖 User guide](docs/user-guide/index.md) (Russian) | How to use everything |
+| [🔧 Developer guide](docs/developer-guide/index.md) | For developers: architecture, components, patterns |
+| [📊 API reference](docs/api-reference/index.md) | HTTP API documentation |
+| [📚 Docs home](docs/index.md) | Full documentation index |
 | [🤖 Build agent notes](AGENTS.md) | Project conventions and refactoring plan |
-| [🔄 Tech stack review](docs/TECH-STACK-REVIEW.md) | TypeScript migration plan (Hono + Svelte 5 + Bun) |
 
 ## Build binary
 
@@ -149,6 +148,6 @@ sha256sum dist/mediavault-linux-amd64
 ## Verify
 
 ```bash
-venv/bin/python test.py
-# → Syntax checks, linting, and functional tests
+uv run pytest tests/ -v
+# → Runs the test suite
 ```

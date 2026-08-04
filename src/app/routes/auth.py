@@ -5,10 +5,11 @@
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import _has_users, _has_users_sync, require_auth
-from ..database import get_db
+from ..database import get_async_session
 
 auth_router = APIRouter()
 
@@ -31,9 +32,13 @@ async def api_login(request: Request):
     username = data.get('username', '').strip().lower()
     password = data.get('password', '')
     try:
-        db = get_db()
-        row = db.execute('SELECT id, username, password_hash, role FROM users WHERE username = ?', [username]).fetchone()
-        db.close()
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, username, password_hash, role FROM users WHERE username = :username'),
+                    {'username': username},
+                )
+            ).fetchone()
         if row and check_password_hash(row[2], password):
             request.session['authenticated'] = True
             request.session['user_id'] = row[0]
@@ -60,11 +65,15 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
     if len(password) < 4:
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     try:
-        db = get_db()
-        db.execute('UPDATE users SET password_hash = ? WHERE id = ?',
-                   [generate_password_hash(password), request.session['user_id']])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(
+                text('UPDATE users SET password_hash = :password_hash WHERE id = :id'),
+                {
+                    'password_hash': generate_password_hash(password),
+                    'id': request.session['user_id'],
+                },
+            )
+            await session.commit()
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -80,17 +89,22 @@ async def api_account_change_username(request: Request, user: dict = Depends(req
     if not username:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     try:
-        db = get_db()
-        row = db.execute('SELECT password_hash FROM users WHERE id = ?', [request.session['user_id']]).fetchone()
-        if not row:
-            db.close()
-            return JSONResponse(status_code=404, content={'error': 'user_not_found'})
-        if not check_password_hash(row[0], password):
-            db.close()
-            return JSONResponse(status_code=403, content={'error': 'wrong_password'})
-        db.execute('UPDATE users SET username = ? WHERE id = ?', [username, request.session['user_id']])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT password_hash FROM users WHERE id = :id'),
+                    {'id': request.session['user_id']},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if not check_password_hash(row[0], password):
+                return JSONResponse(status_code=403, content={'error': 'wrong_password'})
+            await session.execute(
+                text('UPDATE users SET username = :username WHERE id = :id'),
+                {'username': username, 'id': request.session['user_id']},
+            )
+            await session.commit()
         request.session['username'] = username
         return {'ok': True}
     except Exception as e:

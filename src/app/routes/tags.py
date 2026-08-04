@@ -7,9 +7,10 @@ import os
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from ..auth import require_admin
-from ..database import get_db
+from ..database import get_async_session, get_db
 from ..services.tag_resolver import TagAliasResolver
 from ..state import settings
 
@@ -56,20 +57,25 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     rel = os.path.relpath(path, settings.get('media_dir', '/'))
     if rel.startswith('..'):
         return JSONResponse(status_code=400, content={'error': 'invalid_path'})
-    db = get_db()
-    row = db.execute('SELECT id, tags FROM files WHERE path = ?', [rel]).fetchone()
-    if not row:
-        db.close()
-        return JSONResponse(status_code=404, content={'error': 'file_not_found'})
-    fid, existing_tags = row
-    tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
-    if action == 'add':
-        tag_set.update(tags)
-    else:
-        tag_set.difference_update(tags)
-    db.execute('UPDATE files SET tags = ? WHERE id = ?', [','.join(sorted(tag_set)), fid])
-    db.commit()
-    db.close()
+    async with get_async_session() as session:
+        row = (
+            await session.execute(
+                text('SELECT id, tags FROM files WHERE path = :path'), {'path': rel}
+            )
+        ).fetchone()
+        if not row:
+            return JSONResponse(status_code=404, content={'error': 'file_not_found'})
+        fid, existing_tags = row
+        tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
+        if action == 'add':
+            tag_set.update(tags)
+        else:
+            tag_set.difference_update(tags)
+        await session.execute(
+            text('UPDATE files SET tags = :tags WHERE id = :id'),
+            {'tags': ','.join(sorted(tag_set)), 'id': fid},
+        )
+        await session.commit()
     return {'ok': True, 'tags': ','.join(sorted(tag_set))}
 
 
@@ -83,19 +89,19 @@ async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_adm
     action = data.get('action', 'add')
     if not tag:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
-    db = get_db()
-    try:
-        rows = db.execute('SELECT id, tags FROM files').fetchall()
+    async with get_async_session() as session:
+        rows = (await session.execute(text('SELECT id, tags FROM files'))).fetchall()
         for fid, existing_tags in rows:
             tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
             if action == 'add':
                 tag_set.add(tag)
             else:
                 tag_set.discard(tag)
-            db.execute('UPDATE files SET tags = ? WHERE id = ?', [','.join(sorted(tag_set)), fid])
-        db.commit()
-    finally:
-        db.close()
+            await session.execute(
+                text('UPDATE files SET tags = :tags WHERE id = :id'),
+                {'tags': ','.join(sorted(tag_set)), 'id': fid},
+            )
+        await session.commit()
     return {'ok': True}
 
 

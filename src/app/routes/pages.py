@@ -14,11 +14,12 @@ import urllib.parse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import text
 
 from .. import render_template
 from ..auth import require_admin
 from ..config import _VIDEO_EXTS, SETTINGS_FILE
-from ..database import get_db
+from ..database import get_async_session, get_db
 from ..i18n import LOCALE, _t, get_lang
 
 pages_router = APIRouter()
@@ -322,20 +323,24 @@ async def comics_view_route(request: Request):
     lang = get_lang()
     if comic_id:
         try:
-            db = get_db()
-            comic = db.execute(
-                'SELECT id, title, cover_path, created_at FROM comics WHERE id = ?',
-                [comic_id],
-            ).fetchone()
-            if not comic:
-                db.close()
-                return RedirectResponse('/comics', status_code=303)
-            pages = db.execute(
-                'SELECT id, page_number, file_path FROM comic_pages '
-                'WHERE comic_id = ? ORDER BY page_number',
-                [comic_id],
-            ).fetchall()
-            db.close()
+            async with get_async_session() as session:
+                comic = (
+                    await session.execute(
+                        text('SELECT id, title, cover_path, created_at FROM comics WHERE id = :id'),
+                        {'id': comic_id},
+                    )
+                ).fetchone()
+                if not comic:
+                    return RedirectResponse('/comics', status_code=303)
+                pages = (
+                    await session.execute(
+                        text(
+                            'SELECT id, page_number, file_path FROM comic_pages '
+                            'WHERE comic_id = :comic_id ORDER BY page_number'
+                        ),
+                        {'comic_id': comic_id},
+                    )
+                ).fetchall()
         except Exception:
             return RedirectResponse('/comics', status_code=303)
         pages_data = [

@@ -1,20 +1,22 @@
 """SQLite БД: управление соединениями, схема, категоризация тегов.
 
-Экспорт: get_db, close_db,
+Экспорт: get_db (deprecated, re-export для плагинов),
          _has_non_meta_tags, _ensure_categories, _ensure_r34_categories,
          _ensure_common_meta, _categorize_r34_tag,
+         find_file_in_db, _remove_stale_record, _relocate_or_clean, _get_tag_categories,
          _COMMON_META_TAGS, _R34_CAT_PREFIXES, _NHENTAI_TYPE_MAP,
          async_engine, async_session_factory, get_async_session
 """
 
 from __future__ import annotations
 
-import contextlib
 import os
 import sqlite3
 import time
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -30,19 +32,17 @@ from .state import settings
 # ── Соединение с БД (sync) ──
 
 def get_db():
-    """Opens a DB connection with WAL mode and generous busy timeout."""
+    """Opens a DB connection with WAL mode and generous busy timeout.
+
+    DEPRECATED: sync-путь сохранён только как re-export для плагинов
+    (src/app/__init__.py). Новый код должен использовать `get_async_session()`.
+    """
     _ensure_db_dir()
     conn = sqlite3.connect(_DB_PATH, timeout=30)
     conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('PRAGMA busy_timeout=30000')
     conn.execute('PRAGMA synchronous=NORMAL')
     return conn
-
-
-def close_db(conn):
-    """Закрывает соединение с БД."""
-    with contextlib.suppress(Exception):
-        conn.close()
 
 
 # ── Async SQLAlchemy engine ──
@@ -66,6 +66,17 @@ async_session_factory = async_sessionmaker(
 )
 
 
+@event.listens_for(async_engine.sync_engine, 'connect')
+def _set_sqlite_pragma(dbapi_connection, connection_record):
+    """Применяет PRAGMA на каждое async-соединение (aiosqlite сам их не ставит)."""
+    cursor = dbapi_connection.cursor()
+    cursor.execute('PRAGMA journal_mode=WAL')
+    cursor.execute('PRAGMA busy_timeout=30000')
+    cursor.execute('PRAGMA synchronous=NORMAL')
+    cursor.close()
+
+
+@asynccontextmanager
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     """Async context manager для получения сессии SQLAlchemy.
 
@@ -120,25 +131,33 @@ _NHENTAI_TYPE_MAP = {
 }
 
 
-def _ensure_common_meta(db):
+async def _ensure_common_meta(session: AsyncSession):
     """Добавляет категорию 'meta' и заполняет её типовыми мета-тегами."""
-    db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES ('meta', '#999999')")
-    meta_exists = db.execute("SELECT color FROM tag_categories WHERE name = 'meta'").fetchone()
+    await session.execute(
+        text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES ('meta', '#999999')")
+    )
+    meta_exists = (
+        await session.execute(text("SELECT color FROM tag_categories WHERE name = 'meta'"))
+    ).fetchone()
     if not meta_exists:
-        db.execute("INSERT INTO tag_categories (name, color) VALUES ('meta', '#999999')")
+        await session.execute(
+            text("INSERT INTO tag_categories (name, color) VALUES ('meta', '#999999')")
+        )
     for tag in _COMMON_META_TAGS:
-        db.execute(
-            "INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated, site_id) "
-            "VALUES (?, ?, 'auto', ?, '')",
-            [tag, 'meta', int(time.time())]
+        await session.execute(
+            text(
+                "INSERT OR IGNORE INTO tag_category_members "
+                "(tag_name, category, source, last_updated, site_id) "
+                "VALUES (:tag, 'meta', 'auto', :ts, '')"
+            ),
+            {'tag': tag, 'ts': int(time.time())},
         )
 
 
-def _ensure_categories(dan_result):
+async def _ensure_categories(dan_result):
     """Создаёт категории из Danbooru-ответа (artist, character, copyright, meta, general)."""
     if not dan_result:
         return
-    db = get_db()
     cats = {
         'tag_artist': 'artist',
         'tag_character': 'character',
@@ -155,37 +174,42 @@ def _ensure_categories(dan_result):
         'meta': '#999999',
         'general': '#cccccc',
     }
-    for field, cat_name in cats.items():
-        tags = dan_result.get(field, [])
-        if not tags:
-            continue
-        db.execute(
-            "INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-            [cat_name, cat_colors[cat_name]]
-        )
-        for tag in tags:
-            db.execute("""
-                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                VALUES (?, ?, 'danbooru', ?, '')
-                ON CONFLICT(tag_name) DO UPDATE SET
-                    category = excluded.category,
-                    source = 'danbooru',
-                    last_updated = excluded.last_updated
-            """, [tag, cat_name, int(time.time())])
-    _ensure_common_meta(db)
-    db.commit()
-    db.close()
+    async with get_async_session() as session:
+        for field, cat_name in cats.items():
+            tags = dan_result.get(field, [])
+            if not tags:
+                continue
+            await session.execute(
+                text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                {'name': cat_name, 'color': cat_colors[cat_name]},
+            )
+            for tag in tags:
+                await session.execute(
+                    text("""
+                        INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                        VALUES (:tag, :cat, 'danbooru', :ts, '')
+                        ON CONFLICT(tag_name) DO UPDATE SET
+                            category = excluded.category,
+                            source = 'danbooru',
+                            last_updated = excluded.last_updated
+                    """),
+                    {'tag': tag, 'cat': cat_name, 'ts': int(time.time())},
+                )
+        await _ensure_common_meta(session)
+        await session.commit()
 
 
-def _categorize_r34_tag(tag: str) -> str:
+async def _categorize_r34_tag(tag: str) -> str:
     """Determine category for an R34 tag: check DB membership first, then heuristic prefix."""
     if os.path.exists(_DB_PATH):
         try:
-            db = get_db()
-            row = db.execute(
-                "SELECT category FROM tag_category_members WHERE tag_name = ?", [tag]
-            ).fetchone()
-            db.close()
+            async with get_async_session() as session:
+                row = (
+                    await session.execute(
+                        text("SELECT category FROM tag_category_members WHERE tag_name = :tag"),
+                        {'tag': tag},
+                    )
+                ).fetchone()
             if row:
                 return row[0]
         except Exception:
@@ -197,47 +221,48 @@ def _categorize_r34_tag(tag: str) -> str:
     return 'general'
 
 
-def _ensure_r34_categories(r34_tags):
+async def _ensure_r34_categories(r34_tags):
     """Insert R34 tags into tag_category_members with cross-referenced or heuristic categories."""
     if not r34_tags:
         return
     if not os.path.exists(_DB_PATH):
         return
     try:
-        db = get_db()
-        _ensure_common_meta(db)
-        cat_color_map = {
-            'artist': '#ff4444', 'character': '#44cc44', 'copyright': '#4488ff',
-            'translator': '#ff8800', 'general': '#cccccc', 'meta': '#999999',
-        }
-        for tag in r34_tags:
-            cat = _categorize_r34_tag(tag)
-            db.execute(
-                "INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                [cat, cat_color_map.get(cat, '#cccccc')]
-            )
-            db.execute("""
-                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                VALUES (?, ?, 'rule34', ?, '')
-                ON CONFLICT(tag_name) DO UPDATE SET
-                    category = excluded.category,
-                    source = 'rule34',
-                    last_updated = excluded.last_updated,
-                    site_id = excluded.site_id
-            """, [tag, cat, int(time.time())])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await _ensure_common_meta(session)
+            cat_color_map = {
+                'artist': '#ff4444', 'character': '#44cc44', 'copyright': '#4488ff',
+                'translator': '#ff8800', 'general': '#cccccc', 'meta': '#999999',
+            }
+            for tag in r34_tags:
+                cat = await _categorize_r34_tag(tag)
+                await session.execute(
+                    text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                    {'name': cat, 'color': cat_color_map.get(cat, '#cccccc')},
+                )
+                await session.execute(
+                    text("""
+                        INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                        VALUES (:tag, :cat, 'rule34', :ts, '')
+                        ON CONFLICT(tag_name) DO UPDATE SET
+                            category = excluded.category,
+                            source = 'rule34',
+                            last_updated = excluded.last_updated,
+                            site_id = excluded.site_id
+                    """),
+                    {'tag': tag, 'cat': cat, 'ts': int(time.time())},
+                )
+            await session.commit()
     except Exception:
         pass
 
 
 # ── Поиск и очистка записей ──
 
-def find_file_in_db(file_rel_path):
+async def find_file_in_db(file_rel_path):
     if not os.path.exists(_DB_PATH):
         return None
     try:
-        db = get_db()
         attempts = [
             file_rel_path,
             '/' + file_rel_path,
@@ -250,11 +275,15 @@ def find_file_in_db(file_rel_path):
                 attempts.append(child + '/' + file_rel_path.lstrip('/'))
         attempts.append(os.path.basename(file_rel_path))
         row = None
-        for a in attempts:
-            row = db.execute('SELECT path, name, tags, type FROM files WHERE path = ?', [a]).fetchone()
-            if row:
-                break
-        db.close()
+        async with get_async_session() as session:
+            for a in attempts:
+                result = await session.execute(
+                    text('SELECT path, name, tags, type FROM files WHERE path = :path'),
+                    {'path': a},
+                )
+                row = result.fetchone()
+                if row:
+                    break
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
     except Exception:
@@ -262,18 +291,18 @@ def find_file_in_db(file_rel_path):
     return None
 
 
-def _remove_stale_record(db, rel_path, reason=''):
+async def _remove_stale_record(session: AsyncSession, rel_path, reason=''):
     log_warning('stale record: path=%s reason=%s — removing from DB', rel_path, reason)
     try:
-        db.execute('DELETE FROM file_tags WHERE path = ?', [rel_path])
-        db.execute('DELETE FROM files WHERE path = ?', [rel_path])
+        await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': rel_path})
+        await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': rel_path})
         return True
     except Exception as e:
         log_error('stale record: failed to remove path=%s: %s', rel_path, e)
         return False
 
 
-def _relocate_or_clean(old_rel_path):
+async def _relocate_or_clean(old_rel_path):
     """Search for a file by basename in media_dir. If found, update DB path.
     If not found, delete the stale DB record. Returns new safe path or None."""
     md = settings.get('media_dir', '')
@@ -292,10 +321,12 @@ def _relocate_or_clean(old_rel_path):
         new_rel = os.path.relpath(found, md)
         if os.path.exists(_DB_PATH):
             try:
-                db = get_db()
-                db.execute('UPDATE files SET path = ? WHERE path = ?', [new_rel, old_rel_path])
-                db.commit()
-                db.close()
+                async with get_async_session() as session:
+                    await session.execute(
+                        text('UPDATE files SET path = :new_path WHERE path = :old_path'),
+                        {'new_path': new_rel, 'old_path': old_rel_path},
+                    )
+                    await session.commit()
                 log_info('[Relocate] %s → %s', old_rel_path, new_rel)
             except Exception as e:
                 log_error('[Relocate] DB update failed: %s', e)
@@ -311,25 +342,28 @@ def _relocate_or_clean(old_rel_path):
     # Not found → delete stale record
     if os.path.exists(_DB_PATH):
         try:
-            db = get_db()
-            db.execute('DELETE FROM file_tags WHERE path = ?', [old_rel_path])
-            db.execute('DELETE FROM files WHERE path = ?', [old_rel_path])
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': old_rel_path})
+                await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': old_rel_path})
+                await session.commit()
             log_info('[Relocate] Deleted stale DB record: %s', old_rel_path)
         except Exception as e:
             log_error('[Relocate] DB delete failed: %s', e)
     return None
 
 
-def _get_tag_categories():
+async def _get_tag_categories():
     """Returns ({tag: color}, {tag: (category, color)}) dicts."""
     try:
-        db = get_db()
-        rows = db.execute(
-            'SELECT m.tag_name, m.category, c.color FROM tag_category_members m JOIN tag_categories c ON m.category = c.name'
-        ).fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        'SELECT m.tag_name, m.category, c.color FROM tag_category_members m '
+                        'JOIN tag_categories c ON m.category = c.name'
+                    )
+                )
+            ).fetchall()
         tag_colors = {}
         cat_map = {}
         for tag_name, cat_name, color in rows:

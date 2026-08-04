@@ -13,11 +13,11 @@ import re
 import secrets
 import shutil
 import subprocess
-import threading
 import time
 from urllib.parse import urlparse
 
 import httpx
+from sqlalchemy import text
 
 from ..config import (
     _AUDIO_EXTS,
@@ -32,47 +32,54 @@ from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
     find_file_in_db,
-    get_db,
+    get_async_session,
 )
 from ..helpers import log_debug, log_error, log_info
+from ..state import spawn_task
 
 
 # ── Background download manager ──
 
 download_tasks = {}
-download_tasks_lock = threading.Lock()
+download_tasks_lock = asyncio.Lock()
 
 
 def start_background_task(task_type, fn, *args, **kwargs):
-    """Запускает background задачу. Возвращает task_id."""
+    """Запускает background задачу. Возвращает task_id.
+
+    Синхронная обёртка: вызывается из async-роутов без await (тесты
+    подменяют её sync-функцией, возвращающей task_id). Регистрация — в
+    потоке event loop, поэтому простая запись в dict безопасна; статус
+    задачи обновляется из фоновой корутины под asyncio.Lock.
+    """
     task_id = secrets.token_hex(8)
-    with download_tasks_lock:
-        download_tasks[task_id] = {
-            'type': task_type, 'status': 'running',
-            'progress': 0, 'total': 0, 'errors': 0,
-            'message': '', 'result_data': None
-        }
+    download_tasks[task_id] = {
+        'type': task_type, 'status': 'running',
+        'progress': 0, 'total': 0, 'errors': 0,
+        'message': '', 'result_data': None
+    }
     log_info('[BgTask] start task_id=%s type=%s fn=%s', task_id, task_type, fn.__name__)
-    def _run():
+
+    async def _run():
         try:
-            if asyncio.iscoroutinefunction(fn):
-                result = asyncio.run(fn(*args, **kwargs))
-            else:
-                result = fn(*args, **kwargs)
+            result = fn(*args, **kwargs)
+            if asyncio.iscoroutine(result):
+                result = await result
             if isinstance(result, tuple):
                 result = result[0]
-            with download_tasks_lock:
+            async with download_tasks_lock:
                 t = download_tasks[task_id]
                 t['status'] = 'completed'
                 t['result_data'] = result if isinstance(result, dict) else None
             log_info('[BgTask] completed task_id=%s type=%s', task_id, task_type)
         except Exception as e:
-            with download_tasks_lock:
+            async with download_tasks_lock:
                 t = download_tasks.get(task_id, {})
                 t['status'] = 'failed'
                 t['message'] = str(e)
             log_error('[BgTask] FAILED task_id=%s type=%s: %s', task_id, task_type, e)
-    threading.Thread(target=_run, daemon=True).start()
+
+    spawn_task(f'bg-dl:{task_type}:{task_id}', _run())
     return task_id
 
 
@@ -156,7 +163,7 @@ def _compute_dhash(filepath):
 
 # ── Background задачи ──
 
-def bg_download_file(url, source, tags_str, tags_by_category):
+async def bg_download_file(url, source, tags_str, tags_by_category):
     """Download helper that returns dict or raises on error."""
     s = load_settings()
     media_dir = s.get('media_dir', '')
@@ -179,20 +186,20 @@ def bg_download_file(url, source, tags_str, tags_by_category):
 
     was_downloaded = False
     if not os.path.exists(target_path):
-        with httpx.Client(timeout=HTTP_TIMEOUT_LONG) as client:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG) as client:
             _headers: dict[str, str] = {'User-Agent': 'MediaVault/1.0'}
             if 'donmai.us' in urlparse(url).netloc:
                 _headers['Referer'] = 'https://danbooru.donmai.us/'
-            with client.stream('GET', url, headers=_headers) as r:
+            async with client.stream('GET', url, headers=_headers) as r:
                 r.raise_for_status()
                 with open(target_path, 'wb') as f:
-                    for chunk in r.iter_bytes(chunk_size=8192):
+                    async for chunk in r.aiter_bytes(chunk_size=8192):
                         f.write(chunk)
         was_downloaded = True
 
     if tags_str:
         rel_path = os.path.relpath(target_path, media_dir)
-        existing = find_file_in_db(rel_path)
+        existing = await find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
         ftype = _get_file_type(ext)
         auto_tags = _get_auto_tags(target_path)
@@ -214,30 +221,35 @@ def bg_download_file(url, source, tags_str, tags_by_category):
         dd = s.get('downloads_dir', 'Downloads')
         first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-        db = get_db()
-        if existing:
-            existing_tags = existing['tags'] or ''
-            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-            existing_set.update(auto_set)
-            merged = ','.join(sorted(existing_set))
-            db.execute('UPDATE files SET tags=?, width=?, height=?, mtime=? WHERE path=?',
-                       [merged, width or existing.get('width', 0), height or existing.get('height', 0),
-                        int(os.path.getmtime(target_path)), rel_path])
-        else:
-            phash = _compute_dhash(target_path) if ftype == 'image' else ''
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                [rel_path, os.path.basename(rel_path), ftype, stat.st_size, int(stat.st_mtime), merged, width, height,
-                 int(time.time()), folder_type, phash])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            if existing:
+                existing_tags = existing['tags'] or ''
+                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+                existing_set.update(auto_set)
+                merged = ','.join(sorted(existing_set))
+                await session.execute(
+                    text('UPDATE files SET tags=:tags, width=:width, height=:height, mtime=:mtime WHERE path=:path'),
+                    {'tags': merged, 'width': width or existing.get('width', 0),
+                     'height': height or existing.get('height', 0),
+                     'mtime': int(os.path.getmtime(target_path)), 'path': rel_path}
+                )
+            else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
+                    {'path': rel_path, 'name': os.path.basename(rel_path), 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height,
+                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
+                )
+            await session.commit()
 
     if tags_by_category and source.lower() in ('danbooru', 'dan'):
         dr = {}
         for sc, tl in tags_by_category.items():
             if isinstance(tl, list):
                 dr['tag_' + sc] = tl
-        _ensure_categories(dr)
+        await _ensure_categories(dr)
 
     return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
 
@@ -362,87 +374,110 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
         merged = ','.join(sorted(auto_set))
         first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-        existing = find_file_in_db(rel_path)
-        db = get_db()
-        if existing:
-            existing_tags = existing['tags'] or ''
-            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-            existing_set.update(auto_set)
-            merged = ','.join(sorted(existing_set))
-            db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
-                       [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
-        else:
-            phash = _compute_dhash(target_path) if ftype == 'image' else ''
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                 int(time.time()), folder_type, phash])
-        # Save individual tags to file_tags table
-        if api_tags:
-            for tag in api_tags:
-                db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
-                           [rel_path, tag, 'nhentai'])
-        db.commit()
-        db.close()
+        existing = await find_file_in_db(rel_path)
+        async with get_async_session() as session:
+            if existing:
+                existing_tags = existing['tags'] or ''
+                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+                existing_set.update(auto_set)
+                merged = ','.join(sorted(existing_set))
+                await session.execute(
+                    text('UPDATE files SET tags=:tags, width=:width, height=:height WHERE path=:path'),
+                    {'tags': merged, 'width': w or existing.get('width', 0),
+                     'height': h or existing.get('height', 0), 'path': rel_path}
+                )
+            else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
+                    {'path': rel_path, 'name': filename, 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
+                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
+                )
+            # Save individual tags to file_tags table
+            if api_tags:
+                for tag in api_tags:
+                    await session.execute(
+                        text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
+                        {'path': rel_path, 'tag': tag, 'source': 'nhentai'}
+                    )
+            await session.commit()
         count += 1
 
     comics_id = None
     if count > 0:
         try:
-            db = get_db()
-            existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
-                                  ['nhentai', str(gid)]).fetchone()
-            if existing:
-                comics_id = existing[0]
-                if tags_str:
-                    db.execute('UPDATE comics SET tags=? WHERE id=?', [tags_str, comics_id])
-                db.commit()
-                log_info('[BgTask] manga gid=%s: comics already exists id=%d, updated tags', gid, comics_id)
-                db.close()
-            else:
-                comics_title = title or 'NHentai #' + str(gid)
-                pages_rel = sorted(
-                    os.path.relpath(os.path.join(target_dir, f), media_dir)
-                    for f in os.listdir(target_dir)
-                    if os.path.isfile(os.path.join(target_dir, f))
-                )
-                pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
-                cover = pages_rel[0] if pages_rel else None
-                c = db.execute('INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
-                               [comics_title, cover, 'nhentai', str(gid), tags_str or None])
-                comics_id = c.lastrowid
-                for i, p in enumerate(pages_rel):
-                    db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
-                               [comics_id, i + 1, p])
-                db.commit()
-                log_info('[BgTask] manga gid=%s: comics created id=%d title="%s" pages=%d tags=%d',
-                         gid, comics_id, comics_title, len(pages_rel), len(api_tags))
+            async with get_async_session() as session:
+                existing = (
+                    await session.execute(
+                        text('SELECT id FROM comics WHERE source=:source AND source_id=:source_id'),
+                        {'source': 'nhentai', 'source_id': str(gid)}
+                    )
+                ).fetchone()
+                if existing:
+                    comics_id = existing[0]
+                    if tags_str:
+                        await session.execute(
+                            text('UPDATE comics SET tags=:tags WHERE id=:id'),
+                            {'tags': tags_str, 'id': comics_id}
+                        )
+                    await session.commit()
+                    log_info('[BgTask] manga gid=%s: comics already exists id=%d, updated tags', gid, comics_id)
+                else:
+                    comics_title = title or 'NHentai #' + str(gid)
+                    pages_rel = sorted(
+                        os.path.relpath(os.path.join(target_dir, f), media_dir)
+                        for f in os.listdir(target_dir)
+                        if os.path.isfile(os.path.join(target_dir, f))
+                    )
+                    pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                    cover = pages_rel[0] if pages_rel else None
+                    c = await session.execute(
+                        text('INSERT INTO comics (title, cover_path, source, source_id, tags) '
+                             'VALUES (:title, :cover, :source, :source_id, :tags)'),
+                        {'title': comics_title, 'cover': cover, 'source': 'nhentai',
+                         'source_id': str(gid), 'tags': tags_str or None}
+                    )
+                    comics_id = c.lastrowid
+                    for i, p in enumerate(pages_rel):
+                        await session.execute(
+                            text('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (:comic_id, :page_number, :file_path)'),
+                            {'comic_id': comics_id, 'page_number': i + 1, 'file_path': p}
+                        )
+                    await session.commit()
+                    log_info('[BgTask] manga gid=%s: comics created id=%d title="%s" pages=%d tags=%d',
+                             gid, comics_id, comics_title, len(pages_rel), len(api_tags))
         except Exception as e:
             log_error('[BgTask] Comics auto-create failed for gid=%s: %s', gid, e)
 
     # Insert NHentai tags into tag_category_members for left panel
     if api_tags and api_tag_types:
         try:
-            db = get_db()
-            for _ntype, cat in _NHENTAI_TYPE_MAP.items():
-                db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                           [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
-            for tag_name in api_tags:
-                ntype = api_tag_types.get(tag_name, 'tag')
-                cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
-                db.execute("""
-                    INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                    VALUES (?, ?, 'nhentai', ?, '')
-                    ON CONFLICT(tag_name) DO UPDATE SET
-                        category = excluded.category,
-                        source = 'nhentai',
-                        last_updated = excluded.last_updated,
-                        site_id = excluded.site_id
-                """, [tag_name, cat, int(time.time())])
-            db.commit()
-            db.close()
-            log_info('[BgTask] manga gid=%s: inserted %d tags into tag_category_members',
-                     gid, len(api_tags))
+            async with get_async_session() as session:
+                for _ntype, cat in _NHENTAI_TYPE_MAP.items():
+                    await session.execute(
+                        text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                        {'name': cat, 'color': {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')}
+                    )
+                for tag_name in api_tags:
+                    ntype = api_tag_types.get(tag_name, 'tag')
+                    cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
+                    await session.execute(
+                        text("""
+                            INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                            VALUES (:tag, :cat, 'nhentai', :ts, '')
+                            ON CONFLICT(tag_name) DO UPDATE SET
+                                category = excluded.category,
+                                source = 'nhentai',
+                                last_updated = excluded.last_updated,
+                                site_id = excluded.site_id
+                        """),
+                        {'tag': tag_name, 'cat': cat, 'ts': int(time.time())}
+                    )
+                await session.commit()
+                log_info('[BgTask] manga gid=%s: inserted %d tags into tag_category_members',
+                         gid, len(api_tags))
         except Exception as e:
             log_error('[BgTask] Failed to insert NHentai categories for gid=%s: %s', gid, e)
 
@@ -614,28 +649,35 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
         merged = ','.join(sorted(auto_set))
         first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-        existing = find_file_in_db(rel_path)
-        db = get_db()
-        if existing:
-            existing_tags = existing['tags'] or ''
-            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-            existing_set.update(auto_set)
-            merged = ','.join(sorted(existing_set))
-            db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
-                       [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
-        else:
-            phash = _compute_dhash(target_path) if ftype == 'image' else ''
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                 int(time.time()), folder_type, phash])
-        # Save individual tags to file_tags table
-        if all_tags:
-            for tag in all_tags:
-                db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
-                           [rel_path, tag, 'joyreactor'])
-        db.commit()
-        db.close()
+        existing = await find_file_in_db(rel_path)
+        async with get_async_session() as session:
+            if existing:
+                existing_tags = existing['tags'] or ''
+                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+                existing_set.update(auto_set)
+                merged = ','.join(sorted(existing_set))
+                await session.execute(
+                    text('UPDATE files SET tags=:tags, width=:width, height=:height WHERE path=:path'),
+                    {'tags': merged, 'width': w or existing.get('width', 0),
+                     'height': h or existing.get('height', 0), 'path': rel_path}
+                )
+            else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
+                    {'path': rel_path, 'name': filename, 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
+                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
+                )
+            # Save individual tags to file_tags table
+            if all_tags:
+                for tag in all_tags:
+                    await session.execute(
+                        text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
+                        {'path': rel_path, 'tag': tag, 'source': 'joyreactor'}
+                    )
+            await session.commit()
         count += 1
 
     # ── metadata.json for set mode (following bg_download_plugin convention) ──
@@ -819,9 +861,8 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
     all_images = all(t in ('image', 'gif', '') for t in page_types.values())
     should_create_comic = request_comic and len(downloaded) > 1 and all_images
 
-    # Single connection for all DB ops to avoid "database is locked" from thread contention
-    db = get_db()
-    try:
+    # Single session for all DB ops to avoid "database is locked" from thread contention
+    async with get_async_session() as session:
         for n in sorted(downloaded):
             target_path, filename, ext = downloaded[n]
             rel_path = os.path.relpath(target_path, media_dir)
@@ -841,31 +882,40 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
             first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
             folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
 
-            existing_row = db.execute('SELECT tags FROM files WHERE path=?', [rel_path]).fetchone()
+            existing_row = (
+                await session.execute(text('SELECT tags FROM files WHERE path=:path'), {'path': rel_path})
+            ).fetchone()
             if existing_row:
                 existing_tags = existing_row[0] or ''
                 existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
                 existing_set.update(auto_set)
                 merged = ','.join(sorted(existing_set))
-                db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
-                           [merged, w or 0, h or 0, rel_path])
+                await session.execute(
+                    text('UPDATE files SET tags=:tags, width=:width, height=:height WHERE path=:path'),
+                    {'tags': merged, 'width': w or 0, 'height': h or 0, 'path': rel_path}
+                )
             else:
                 phash = _compute_dhash(target_path) if ftype == 'image' else ''
-                db.execute(
-                    'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                    [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                     int(time.time()), folder_type, phash])
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
+                    {'path': rel_path, 'name': filename, 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
+                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
+                )
             if api_tags:
                 for tag in api_tags:
-                    db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
-                               [rel_path, tag, site])
+                    await session.execute(
+                        text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
+                        {'path': rel_path, 'tag': tag, 'source': site}
+                    )
             count += 1
 
             # Commit every 10 pages to keep WAL manageable
             if count % 10 == 0:
-                db.commit()
+                await session.commit()
 
-        db.commit()
+        await session.commit()
 
         # Insert tags into tag_category_members for category-aware display in lightbox
         if api_tags:
@@ -878,14 +928,18 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
                         cat_name = 'copyright'
                     elif ttag.startswith('translator:'):
                         cat_name = 'translator'
-                    db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                               [cat_name, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')])
-                    db.execute("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                        VALUES (?, ?, ?, ?, '')
-                        ON CONFLICT(tag_name) DO UPDATE SET
-                            category = excluded.category, last_updated = excluded.last_updated,
-                            site_id = excluded.site_id""",
-                               [ttag, cat_name, site, int(time.time())])
+                    await session.execute(
+                        text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                        {'name': cat_name, 'color': {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')}
+                    )
+                    await session.execute(
+                        text("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                            VALUES (:tag, :cat, :site, :ts, '')
+                            ON CONFLICT(tag_name) DO UPDATE SET
+                                category = excluded.category, last_updated = excluded.last_updated,
+                                site_id = excluded.site_id"""),
+                        {'tag': ttag, 'cat': cat_name, 'site': site, 'ts': int(time.time())}
+                    )
             except Exception:
                 pass
 
@@ -939,13 +993,20 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
         comics_id = None
         if should_create_comic and count > 0:
             try:
-                existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
-                                      [site, manga_id_str]).fetchone()
+                existing = (
+                    await session.execute(
+                        text('SELECT id FROM comics WHERE source=:source AND source_id=:source_id'),
+                        {'source': site, 'source_id': manga_id_str}
+                    )
+                ).fetchone()
                 if existing:
                     comics_id = existing[0]
                     if merged_tags_str:
-                        db.execute('UPDATE comics SET tags=? WHERE id=?', [merged_tags_str, comics_id])
-                    db.commit()
+                        await session.execute(
+                            text('UPDATE comics SET tags=:tags WHERE id=:id'),
+                            {'tags': merged_tags_str, 'id': comics_id}
+                        )
+                    await session.commit()
                     log_info('[BgTask] plugin site=%s manga=%s: comics already exists id=%d, updated tags', site, manga_id_str, comics_id)
                 else:
                     resolved_comic_title = comic_title or title or f'{download_folder} #{manga_id_str}'
@@ -957,20 +1018,23 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
                     )
                     pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
                     cover = pages_rel[0] if pages_rel else None
-                    c = db.execute(
-                        'INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
-                        [resolved_comic_title, cover, site, manga_id_str, merged_tags_str or None])
+                    c = await session.execute(
+                        text('INSERT INTO comics (title, cover_path, source, source_id, tags) '
+                             'VALUES (:title, :cover, :source, :source_id, :tags)'),
+                        {'title': resolved_comic_title, 'cover': cover, 'source': site,
+                         'source_id': manga_id_str, 'tags': merged_tags_str or None}
+                    )
                     comics_id = c.lastrowid
                     for i, p in enumerate(pages_rel):
-                        db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
-                                   [comics_id, i + 1, p])
-                    db.commit()
+                        await session.execute(
+                            text('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (:comic_id, :page_number, :file_path)'),
+                            {'comic_id': comics_id, 'page_number': i + 1, 'file_path': p}
+                        )
+                    await session.commit()
                     log_info('[BgTask] plugin site=%s manga=%s: comics created id=%d title="%s" pages=%d tags=%d',
                              site, manga_id_str, comics_id, resolved_comic_title, len(pages_rel), len(all_tags))
             except Exception as e:
                 log_error('[BgTask] Comics auto-create failed for plugin site=%s manga=%s: %s', site, manga_id_str, e)
-    finally:
-        db.close()
 
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 

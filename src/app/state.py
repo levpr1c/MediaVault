@@ -17,9 +17,8 @@ settings: dict[str, Any] = {}
 # ── Состояние сканирования ──
 scan_lock = asyncio.Lock()
 scan_in_progress = False
-# scan_progress_lock/find_originals_lock остаются threading.Lock:
-# их потребители — sync-фоновые задачи (tagfetch bg, misc find_originals),
-# конвертируются вместе с ними в wave 5 (todos 14/15).
+# scan_progress_lock остаётся threading.Lock: его потребители — sync-хэндлеры
+# tagfetch (wave 5 не трогает их), в отличие от find_originals_lock (todo 15).
 scan_progress_lock = threading.Lock()
 scan_progress: dict[str, Any] = {
     'status': 'idle',
@@ -60,7 +59,7 @@ download_tasks_lock = asyncio.Lock()
 # ── Поиск оригиналов (find-originals) ──
 find_originals_progress: dict[str, dict[str, Any]] = {}
 find_originals_task_counter: int = 0
-find_originals_lock = threading.Lock()
+find_originals_lock = asyncio.Lock()
 
 # ── Реестр фоновых задач (fire-and-forget, без «Task was destroyed») ──
 _bg_tasks: set[asyncio.Task] = set()

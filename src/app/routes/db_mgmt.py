@@ -3,10 +3,10 @@
 Экспорт: db_mgmt_router
 """
 
+import asyncio
 import json
 import os
 import sqlite3
-import threading
 import time
 
 from fastapi import APIRouter, Depends, Request
@@ -17,7 +17,7 @@ from starlette.responses import FileResponse
 from .. import state as _state
 from ..auth import require_admin
 from ..config import _DB_PATH, _ensure_db_dir, load_settings as _load_settings, save_settings as _save_settings
-from ..database import get_async_session, get_db as _db_conn
+from ..database import get_async_session
 from ..helpers import (
     log_debug,
     log_debug_green,
@@ -100,7 +100,7 @@ async def api_regenerate_thumbnails(request: Request, user: dict = Depends(requi
             _state.thumb_regen_progress['_started_at'] = None
         else:
             return JSONResponse(status_code=409, content={'error': 'already running'})
-    threading.Thread(target=_regen_all_thumbnails, daemon=True).start()
+    _state.spawn_task('regen-thumbs', asyncio.to_thread(_regen_all_thumbnails))
     return {'ok': True}
 
 
@@ -109,13 +109,13 @@ async def api_regenerate_thumbnails_status(request: Request):
     return _state.thumb_regen_progress
 
 
-def _regen_missing_thumbnails():
+async def _regen_missing_thumbnails():
     try:
         s = _load_settings()
         media_dir = s.get('media_dir', '')
-        db = _db_conn()
-        files = db.execute('SELECT path FROM files WHERE type IN ("image", "video")').fetchall()
-        db.close()
+        async with get_async_session() as session:
+            result = await session.execute(text('SELECT path FROM files WHERE type IN ("image", "video")'))
+            files = result.fetchall()
         total = len(files)
         generated = 0
         skipped = 0
@@ -125,7 +125,7 @@ def _regen_missing_thumbnails():
         for i, row in enumerate(files):
             full = os.path.join(media_dir, row[0]) if media_dir else row[0]
             if os.path.exists(full):
-                data = _get_thumbnail(full)
+                data = await asyncio.to_thread(_get_thumbnail, full)
                 if data:
                     generated += 1
                 else:
@@ -147,7 +147,7 @@ async def api_generate_missing_thumbnails(request: Request, user: dict = Depends
     log_info('generate_missing_thumbnails')
     if _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=409, content={'error': 'already running'})
-    threading.Thread(target=_regen_missing_thumbnails, daemon=True).start()
+    _state.spawn_task('regen-missing', _regen_missing_thumbnails())
     return {'ok': True}
 
 
@@ -158,15 +158,15 @@ async def api_regen_thumbnails_stream(request: Request, user: dict = Depends(req
     if _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=409, content={'error': 'already running'})
 
-    def generate():
+    async def generate():
         try:
             s = _load_settings()
             media_dir = s.get('media_dir', '')
-            db = _db_conn()
-            db.execute('DELETE FROM thumbnail_cache')
-            db.commit()
-            files = db.execute('SELECT path FROM files WHERE type IN ("image", "video")').fetchall()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM thumbnail_cache'))
+                await session.commit()
+                result = await session.execute(text('SELECT path FROM files WHERE type IN ("image", "video")'))
+                files = result.fetchall()
             total = len(files)
             generated = 0
             skipped = 0
@@ -190,7 +190,7 @@ async def api_regen_thumbnails_stream(request: Request, user: dict = Depends(req
 
                 if os.path.exists(full):
                     try:
-                        data = _get_thumbnail(full)
+                        data = await asyncio.to_thread(_get_thumbnail, full)
                         elapsed = time.time() - t0
                         if data:
                             status = 'generated'

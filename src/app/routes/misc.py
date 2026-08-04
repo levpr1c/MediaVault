@@ -6,7 +6,6 @@
 import asyncio
 import json
 import os
-import threading
 import time
 
 import httpx
@@ -247,31 +246,33 @@ async def api_files_without_tags(request: Request, user: dict = Depends(require_
 # ── Find Originals (sample_XXX → MD5 → booru API) ──
 
 
-def _find_sample_originals_task(task_id):
+async def _find_sample_originals_task(task_id):
     """Background task: query DB for sample_XXX files, look up on booru APIs, store progress."""
     try:
-        with _state.find_originals_lock:
+        async with _state.find_originals_lock:
             _state.find_originals_progress[task_id] = {'status': 'running', 'total': 0, 'found': 0, 'errors': 0, 'done': 0, 'results': {}}
-        db = get_db()
         media_dir = _state.settings.get('media_dir', '')
-        rows = db.execute("SELECT path, name, COALESCE(tags,'') as tags FROM files WHERE name LIKE 'sample_%'").fetchall()
+        async with get_async_session() as session:
+            result = await session.execute(
+                text("SELECT path, name, COALESCE(tags,'') as tags FROM files WHERE name LIKE 'sample_%'")
+            )
+            rows = result.fetchall()
 
-        # Stale check: skip + remove sample records whose files no longer exist
-        valid_rows = []
-        stale_count = 0
-        for path, name, tags in rows:
-            full = os.path.join(media_dir, path) if media_dir else path
-            if os.path.exists(full):
-                valid_rows.append((path, name, tags))
-            else:
-                _remove_stale_record(db, path, 'find-originals: sample file not on disk')
-                stale_count += 1
-        if stale_count:
-            log_debug_yellow('find-originals: removed %d stale sample_ records', stale_count)
-            db.commit()
-        rows = valid_rows
+            # Stale check: skip + remove sample records whose files no longer exist
+            valid_rows = []
+            stale_count = 0
+            for path, name, tags in rows:
+                full = os.path.join(media_dir, path) if media_dir else path
+                if os.path.exists(full):
+                    valid_rows.append((path, name, tags))
+                else:
+                    await _remove_stale_record(session, path, 'find-originals: sample file not on disk')
+                    stale_count += 1
+            if stale_count:
+                log_debug_yellow('find-originals: removed %d stale sample_ records', stale_count)
+                await session.commit()
+            rows = valid_rows
 
-        db.close()
         md5_map = {}
         for path, name, tags in rows:
             basename = os.path.splitext(name)[0]
@@ -279,24 +280,24 @@ def _find_sample_originals_task(task_id):
                 md5 = basename[7:]
                 if md5 and len(md5) == 32 and all(c in '0123456789abcdef' for c in md5.lower()):
                     md5_map.setdefault(md5, []).append({'path': path, 'name': name, 'tags': tags})
-        with _state.find_originals_lock:
+        async with _state.find_originals_lock:
             _state.find_originals_progress[task_id]['total'] = len(md5_map)
         results = {}
         for i, md5 in enumerate(md5_map):
             if i > 0:
-                time.sleep(1)
-            with _state.find_originals_lock:
+                await asyncio.sleep(1)
+            async with _state.find_originals_lock:
                 if _state.find_originals_progress[task_id]['status'] == 'cancelled':
                     return
             sample_names = ', '.join(s['name'] for s in md5_map[md5])
             originals = []
-            r34 = asyncio.run(fetch_tags('rule34', md5, _state.settings))
+            r34 = await fetch_tags('rule34', md5, _state.settings)
             if r34.get('tags'):
                 log_debug('find-originals[%s] r34 FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(r34['tags']))
                 originals.append({'source': 'rule34', 'file_url': r34.get('file_url', ''), 'tags': r34['tags']})
             else:
                 log_debug('find-originals[%s] r34 NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
-            dan = asyncio.run(fetch_tags('danbooru', md5, _state.settings))
+            dan = await fetch_tags('danbooru', md5, _state.settings)
             if dan.get('tags'):
                 log_debug('find-originals[%s] dan FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(dan['tags']))
                 flat_tags = dan['tags']
@@ -307,18 +308,18 @@ def _find_sample_originals_task(task_id):
                 log_debug('find-originals[%s] dan NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
             if originals:
                 results[md5] = {'sample_files': md5_map[md5], 'originals': originals}
-            with _state.find_originals_lock:
+            async with _state.find_originals_lock:
                 p = _state.find_originals_progress[task_id]
                 p['done'] += 1
                 if originals:
                     p['found'] += 1
                 p['results'] = results
-        with _state.find_originals_lock:
+        async with _state.find_originals_lock:
             _state.find_originals_progress[task_id]['status'] = 'done'
             _state.find_originals_progress[task_id]['results'] = results
     except Exception as e:
         log_error('find-originals task error: %s', e)
-        with _state.find_originals_lock:
+        async with _state.find_originals_lock:
             _state.find_originals_progress[task_id]['status'] = 'error'
             _state.find_originals_progress[task_id]['error'] = str(e)
 
@@ -326,12 +327,11 @@ def _find_sample_originals_task(task_id):
 @misc_router.post('/api/find-originals')
 async def api_find_originals(request: Request, user: dict = Depends(require_admin)):
     try:
-        with _state.find_originals_lock:
+        async with _state.find_originals_lock:
             _state.find_originals_task_counter += 1
             task_id = str(_state.find_originals_task_counter)
         log_info('find-originals: starting background task %s', task_id)
-        t = threading.Thread(target=_find_sample_originals_task, args=(task_id,), daemon=True)
-        t.start()
+        _state.spawn_task('find-originals', _find_sample_originals_task(task_id))
         return {'ok': True, 'task_id': task_id}
     except Exception as e:
         log_error('find-originals error: %s', e)
@@ -340,7 +340,7 @@ async def api_find_originals(request: Request, user: dict = Depends(require_admi
 
 @misc_router.get('/api/find-originals-progress/{task_id}')
 async def api_find_originals_progress(task_id: str, request: Request, user: dict = Depends(require_admin)):
-    with _state.find_originals_lock:
+    async with _state.find_originals_lock:
         p = _state.find_originals_progress.get(task_id)
         if p is None:
             return JSONResponse(status_code=404, content={'error': 'task not found'})
@@ -349,7 +349,7 @@ async def api_find_originals_progress(task_id: str, request: Request, user: dict
 
 @misc_router.post('/api/find-originals-cancel/{task_id}')
 async def api_find_originals_cancel(task_id: str, request: Request, user: dict = Depends(require_admin)):
-    with _state.find_originals_lock:
+    async with _state.find_originals_lock:
         p = _state.find_originals_progress.get(task_id)
         if p is None:
             return JSONResponse(status_code=404, content={'error': 'task not found'})

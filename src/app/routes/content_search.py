@@ -1232,7 +1232,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
         for short_cat, tag_list in tags_by_category.items():
             if isinstance(tag_list, list):
                 dan_result['tag_' + short_cat] = tag_list
-        _ensure_categories(dan_result)
+        await _ensure_categories(dan_result)
 
     log_debug_red('[ContentSearch] _download_content: done path="%s" downloaded=%s tags_saved=%s', target_path, was_downloaded, bool(tags_str))
     return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
@@ -1632,7 +1632,7 @@ async def api_content_search_download_plugin_async(request: Request, user: dict 
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
     log_debug_red('[ContentSearch] task_status: task_id="%s" user=%s', task_id, user.get('username', ''))
-    with download_tasks_lock:
+    async with download_tasks_lock:
         t = download_tasks.get(task_id)
         if not t:
             log_debug_red('[ContentSearch] task_status: task_id="%s" not found', task_id)

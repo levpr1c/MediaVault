@@ -10,7 +10,6 @@ import logging
 import logging.handlers
 import os
 import sys
-from typing import Any
 
 # ── Логирование ──
 
@@ -54,56 +53,56 @@ def _set_log_level(level: str) -> None:
     }[level])
 
 
-def log_debug(msg: str, *args: Any) -> None:
+def log_debug(msg: str, *args: object) -> None:
     if LOG_LEVEL == 'debug':
         LOG.debug(msg, *args)
 
 
-def log_debug_green(msg: str, *args: Any) -> None:
+def log_debug_green(msg: str, *args: object) -> None:
     if LOG_LEVEL == 'debug':
         LOG.debug(_ANSI_GREEN + msg + _ANSI_RESET, *args)
 
 
-def log_debug_red(msg: str, *args: Any) -> None:
+def log_debug_red(msg: str, *args: object) -> None:
     if LOG_LEVEL == 'debug':
         LOG.debug(_ANSI_RED + msg + _ANSI_RESET, *args)
 
 
-def log_debug_cyan(msg: str, *args: Any) -> None:
+def log_debug_cyan(msg: str, *args: object) -> None:
     if LOG_LEVEL == 'debug':
         LOG.debug(_ANSI_CYAN + msg + _ANSI_RESET, *args)
 
 
-def log_debug_yellow(msg: str, *args: Any) -> None:
+def log_debug_yellow(msg: str, *args: object) -> None:
     if LOG_LEVEL == 'debug':
         LOG.debug(_ANSI_YELLOW + msg + _ANSI_RESET, *args)
 
 
-def log_info(msg: str, *args: Any) -> None:
+def log_info(msg: str, *args: object) -> None:
     LOG.info(msg, *args)
 
 
-def log_info_green(msg: str, *args: Any) -> None:
+def log_info_green(msg: str, *args: object) -> None:
     LOG.info(_ANSI_GREEN + msg + _ANSI_RESET, *args)
 
 
-def log_info_red(msg: str, *args: Any) -> None:
+def log_info_red(msg: str, *args: object) -> None:
     LOG.info(_ANSI_RED + msg + _ANSI_RESET, *args)
 
 
-def log_info_cyan(msg: str, *args: Any) -> None:
+def log_info_cyan(msg: str, *args: object) -> None:
     LOG.info(_ANSI_CYAN + msg + _ANSI_RESET, *args)
 
 
-def log_info_yellow(msg: str, *args: Any) -> None:
+def log_info_yellow(msg: str, *args: object) -> None:
     LOG.info(_ANSI_YELLOW + msg + _ANSI_RESET, *args)
 
 
-def log_error(msg: str, *args: Any) -> None:
+def log_error(msg: str, *args: object) -> None:
     LOG.error(msg, *args)
 
 
-def log_warning(msg: str, *args: Any) -> None:
+def log_warning(msg: str, *args: object) -> None:
     LOG.warning(msg, *args)
 
 

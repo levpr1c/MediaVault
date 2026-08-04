@@ -10,7 +10,8 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Any
+
+from fastapi import FastAPI
 
 from .interface import BasePlugin
 
@@ -138,7 +139,7 @@ class PluginManager:
 
         return instance
 
-    def load_all(self, app: Any) -> dict[str, BasePlugin]:
+    def load_all(self, app: FastAPI) -> dict[str, BasePlugin]:
         """Загрузить все плагины и проинициализировать.
 
         Вызывается при старте MediaVault.

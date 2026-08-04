@@ -13,7 +13,6 @@ import logging
 import re
 import time
 from datetime import datetime
-from typing import Any
 
 import httpx
 
@@ -315,7 +314,7 @@ class GraphQLClient:
 
     # ─── Core Request ───
 
-    async def _raw_query(self, query: str, variables: dict[str, Any], _no_retry: bool = False) -> dict:
+    async def _raw_query(self, query: str, variables: dict[str, str | list[str] | None], _no_retry: bool = False) -> dict:
         """Execute a raw GraphQL query and return the data dict.
 
         Args:
@@ -384,7 +383,7 @@ class GraphQLClient:
 
         return {}  # unreachable but satisfies mypy
 
-    async def _query(self, query: str, variables: dict[str, Any] | None = None) -> dict:
+    async def _query(self, query: str, variables: dict[str, str | list[str] | None] | None = None) -> dict:
         """Execute a GraphQL query with auth and error handling.
 
         Returns the 'data' portion of the response.

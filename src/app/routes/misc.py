@@ -106,8 +106,10 @@ async def api_settings_post(request: Request):
         _set_log_level(data['log_level'])
     save_settings(s)
     _state.settings = load_settings()
-    _state.api_cache = {}
-    _state.md5_cache = {}
+    # .clear(), а не переприсваивание: tagfetch/media держат ссылки на эти dict
+    # (from ..state import api_cache, md5_cache) — переприсваивание их не очистило бы.
+    _state.api_cache.clear()
+    _state.md5_cache.clear()
     scan_needed = bool(s.get('media_dir')) and s['media_dir'] != old_media_dir
     if scan_needed:
         s['startup_scan_count'] = 0

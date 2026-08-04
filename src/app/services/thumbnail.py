@@ -12,6 +12,7 @@ import subprocess
 import time
 
 from PIL import Image
+from sqlalchemy import text
 
 import app.state
 
@@ -23,7 +24,7 @@ from ..config import (
     _VIDEO_EXTS,
     load_settings,
 )
-from ..database import get_db
+from ..database import get_db, get_async_session
 from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
 
 
@@ -166,7 +167,7 @@ def get_thumbnail(filepath: str) -> bytes | None:
 async def get_thumbnail_async(filepath: str) -> bytes | None:
     """Async-версия get_thumbnail: CPU-bound генерация в ProcessPoolExecutor.
 
-    Кэш БД — синхронный (быстрый), генерация thumbnail — в пуле процессов.
+    Кэш БД — через async сессию, генерация thumbnail — в пуле процессов.
     """
 
     from .workers import generate_thumbnail_async
@@ -178,19 +179,19 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
     file_mtime = int(os.path.getmtime(filepath))
     fsize = os.path.getsize(filepath)
 
-    # Кэш-чтение — синхронное (SQLite WAL, быстрое)
+    # Кэш-чтение — async сессия
     if os.path.exists(_DB_PATH):
         try:
-            db = get_db()
-            row = db.execute(
-                'SELECT data, mtime FROM thumbnail_cache WHERE path = ?',
-                [h]
-            ).fetchone()
-            if row and row[1] == file_mtime:
-                db.close()
-                log_debug('_get_thumbnail_async CACHE HIT  path=%s size=%d thumb_bytes=%d', filepath, fsize, len(row[0]))
-                return row[0]
-            db.close()
+            async with get_async_session() as session:
+                row = (
+                    await session.execute(
+                        text('SELECT data, mtime FROM thumbnail_cache WHERE path = :path'),
+                        {'path': h},
+                    )
+                ).fetchone()
+                if row and row[1] == file_mtime:
+                    log_debug('_get_thumbnail_async CACHE HIT  path=%s size=%d thumb_bytes=%d', filepath, fsize, len(row[0]))
+                    return row[0]
         except Exception as e:
             log_debug('_get_thumbnail_async cache read error path=%s: %s', filepath, e)
 
@@ -200,15 +201,17 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
     elapsed = time.time() - t0
     if data:
         log_debug('_get_thumbnail_async GENERATED  path=%s size=%d thumb_bytes=%d time=%.2fs', filepath, fsize, len(data), elapsed)
-        # Кэш-запись — синхронная
+        # Кэш-запись — async сессия
         try:
-            db = get_db()
-            db.execute(
-                'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
-                [h, sqlite3.Binary(data), file_mtime]
-            )
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(
+                    text(
+                        'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) '
+                        'VALUES (:path, :data, :mtime)'
+                    ),
+                    {'path': h, 'data': data, 'mtime': file_mtime},
+                )
+                await session.commit()
         except Exception as e:
             log_debug('_get_thumbnail_async db write error path=%s: %s', filepath, e)
     else:

@@ -16,7 +16,6 @@ dependencies = [
     "beautifulsoup4>=4.12.0",
     "lxml>=5.1.0",
     "werkzeug",
-    "requests",  # transitive dep: external plugins import requests
     # --- New stack (v2 prep) ---
     "fastapi",
     "jinja2",
@@ -35,6 +34,9 @@ dev = [
     "pytest",
     "ruff",
     "basedpyright",
+]
+plugins = [
+    "requests",  # транзитивная для внешних плагинов
 ]
 
 [build-system]

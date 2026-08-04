@@ -40,7 +40,13 @@ uv run mkdocs build -f docs/mkdocs.yml   # → docs/site/
 - **Страница = один функционал.** НЕ раздувать одну страницу, лучше добавить файл в раздел
 - **macros:** повторяющиеся команды выносить в `docs/config/commands.yml` и подставлять `{{ commands.X }}` — чтобы не дублировать
 
-## ЧТО НУЖНО ДОПИСАТЬ (TODO — работа над проектом не завершена)
+## ЧТО НУЖНО ДОПИСАТЬ (TODO — работа над проектом не завершена)  <!-- Gitea config: Gitea НЕ имеет встроенных Pages; используйте Gitea Actions → ветка pages → внешний pages-сервер -->
+
+<!-- 
+NOTE (2026-08-04): Gitea не имеет встроенного `[pages]`/`ENABLE_PAGES` в app.ini 
+(проверено app.example.ini v1.26). Pages = Gitea Actions + внешний pages-сервер 
+(git-pages / pages-server) на ветке `pages`.
+-->
 
 > При обновлении функционала — отмечай здесь что изменилось, и наоборот: когда дописал — убирай из списка.
 >
@@ -65,7 +71,7 @@ uv run mkdocs build -f docs/mkdocs.yml   # → docs/site/
 
 ### Инфраструктура docs
 - [ ] Gitea Actions workflow `.gitea/workflows/docs.yml` — сборка + push в `.gitea/pages`
-- [ ] Gitea Pages: включить `ENABLE_PAGES = true` в `/etc/gitea/app.ini` на сервере
+- [ ] Gitea Pages: включить Actions + настроить внешний pages-сервер на ветке `pages` (Gitea НЕ имеет встроенного `ENABLE_PAGES` в app.ini; см. NOTE выше)
 - [ ] i18n EN (плагин `mkdocs-static-i18n`) — когда RU-контент будет полным
 - [ ] `docs/config/commands.yml` — сейчас пустой (`commands: {}`); вынести повторяющиеся команды в macros
 - [ ] `site/` (вывод сборки) — настроить деплой-скрипт или CI, который пушит его в `.gitea/pages`

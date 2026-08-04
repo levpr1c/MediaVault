@@ -12,6 +12,7 @@ import time
 import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from backends import fetch_tags
 
@@ -26,7 +27,7 @@ import credential_store
 from .. import render_template
 from ..auth import _admin_required, require_admin, require_auth
 from ..config import UA
-from ..database import _has_non_meta_tags, get_db
+from ..database import _has_non_meta_tags, get_async_session
 from ..helpers import (
     _set_log_level,
     log_debug,
@@ -231,14 +232,13 @@ async def api_effects(request: Request):
 @misc_router.get('/api/content-mgmt/files-without-tags')
 async def api_files_without_tags(request: Request, user: dict = Depends(require_auth)):
     try:
-        db = get_db()
-        rows = db.execute("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC").fetchall()
-        result = []
-        for path, name, ftype, tags, width, height, mtime in rows:
-            if not _has_non_meta_tags(tags):
-                result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
-        db.close()
-        return {'ok': True, 'files': result}
+        async with get_async_session() as session:
+            rows = (await session.execute(text("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC"))).fetchall()
+            result = []
+            for path, name, ftype, tags, width, height, mtime in rows:
+                if not _has_non_meta_tags(tags):
+                    result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
+            return {'ok': True, 'files': result}
     except Exception as e:
         log_error('files-without-tags error: %s', e)
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -399,23 +399,26 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
         tags_str = ','.join(tags) if isinstance(tags, list) else tags
         ftype = 'image'
         mtime = int(time.time())
-        db = get_db()
-        # Remove sample files from disk first
-        sample_rows = db.execute("SELECT path FROM files WHERE name LIKE ?", [f'sample_{md5}%']).fetchall()
-        for (spath,) in sample_rows:
-            sample_full = os.path.join(media_dir, spath) if media_dir else spath
-            try:
-                if os.path.exists(sample_full):
-                    os.remove(sample_full)
-            except OSError as e:
-                log_warning('download-original: could not delete sample file %s: %s', spath, e)
-        # Remove sample entries for this md5
-        db.execute("DELETE FROM files WHERE name LIKE ?", [f'sample_{md5}%'])
-        # Insert new file
-        db.execute("INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags) VALUES (?, ?, ?, ?, ?, ?)",
-                   [rel_path, filename, ftype, len(r.content), mtime, tags_str])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            # Remove sample files from disk first
+            sample_rows = (await session.execute(
+                text('SELECT path FROM files WHERE name LIKE :pattern'), {'pattern': f'sample_{md5}%'}
+            )).fetchall()
+            for (spath,) in sample_rows:
+                sample_full = os.path.join(media_dir, spath) if media_dir else spath
+                try:
+                    if os.path.exists(sample_full):
+                        os.remove(sample_full)
+                except OSError as e:
+                    log_warning('download-original: could not delete sample file %s: %s', spath, e)
+            # Remove sample entries for this md5
+            await session.execute(text('DELETE FROM files WHERE name LIKE :pattern'), {'pattern': f'sample_{md5}%'})
+            # Insert new file
+            await session.execute(
+                text('INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags) VALUES (:path, :name, :type, :size, :mtime, :tags)'),
+                {'path': rel_path, 'name': filename, 'type': ftype, 'size': len(r.content), 'mtime': mtime, 'tags': tags_str},
+            )
+            await session.commit()
         log_info_green('download-original: saved %s with %d tags from %s', filename, len(tags) if isinstance(tags, list) else 1, source)
         return {'ok': True, 'path': rel_path, 'tags': tags_str}
     except Exception as e:

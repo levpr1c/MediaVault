@@ -1,0 +1,101 @@
+site_name: MediaVault
+site_description: Документация MediaVault — локальный сборщик, тегировщик и просмотрщик медиа
+site_url: https://pages.example.com/mediavault
+repo_url: https://github.com/levpr1c/MediaVault
+edit_uri: blob/main/docs/
+
+# Относительно папки с этим конфигом (docs/)
+docs_dir: .
+site_dir: ../site
+
+# Служебные файлы, не попадающие на сайт
+exclude_docs: |
+  AGENTS.md
+
+theme:
+  name: material
+  language: ru
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.integrate
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+  - awesome-pages
+  - section-index
+  - macros:
+      include_yaml:
+        - config/commands.yml
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [../src]
+          options:
+            show_source: false
+            show_root_heading: false
+            show_category_heading: true
+            docstring_style: google
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.emoji
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Главная: index.md
+  - Быстрый старт: quickstart.md
+  - Пользователю:
+      - user-guide/index.md
+      - Просмотр: user-guide/mediavault.md
+      - Лайтбокс: user-guide/lightbox.md
+      - Комиксы: user-guide/comics.md
+      - Теги: user-guide/tags.md
+      - Tagfetch (теги из интернета): user-guide/tagfetch.md
+      - Поиск контента: user-guide/content-search.md
+      - Манга (nhentai): user-guide/manga.md
+      - Админка: user-guide/admin.md
+      - Плагины: user-guide/plugins.md
+      - Аккаунты: user-guide/account.md
+  - Разработчику:
+      - developer-guide/index.md
+      - Архитектура: developer-guide/architecture.md
+      - Карта API: developer-guide/api-map.md
+      - Схема БД: developer-guide/models.md
+      - Фронтенд: developer-guide/frontend.md
+      - Тестирование: developer-guide/testing.md
+      - Конвенции: developer-guide/conventions.md
+      - Плагины (dev): developer-guide/plugins-dev.md
+      - Сборка и релиз: developer-guide/build.md
+  - API Reference: api-reference/index.md

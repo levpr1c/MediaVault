@@ -53,5 +53,5 @@ templates/AGENTS.md
 .omo
 .opencode
 
-# Docs (maintained separately)
-docs/
+# Docs — теперь в репо (mkdocs)
+site/

@@ -1601,7 +1601,7 @@ async def api_content_search_download_plugin_async(request: Request, user: dict 
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
     log_debug_red('[ContentSearch] task_status: task_id="%s" user=%s', task_id, user.get('username', ''))
-    async with download_tasks_lock:
+    with download_tasks_lock:
         t = download_tasks.get(task_id)
         if not t:
             log_debug_red('[ContentSearch] task_status: task_id="%s" not found', task_id)

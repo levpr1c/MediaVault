@@ -11,12 +11,13 @@ import time
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import text
 from starlette.responses import FileResponse
 
 from .. import state as _state
 from ..auth import require_admin
 from ..config import _DB_PATH, _ensure_db_dir, load_settings as _load_settings, save_settings as _save_settings
-from ..database import get_db as _db_conn
+from ..database import get_async_session, get_db as _db_conn
 from ..helpers import (
     log_debug,
     log_debug_green,
@@ -74,12 +75,12 @@ async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_a
     log_debug('clear_thumb_cache')
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('DELETE FROM thumbnail_cache')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            count = db.total_changes
-            db.close()
+            async with get_async_session() as session:
+                result = await session.execute(text('DELETE FROM thumbnail_cache'))
+                count = result.rowcount
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('clear_thumb_cache removed %d entries + checkpoint', count)
         except Exception as e:
             log_error('clear_thumb_cache error: %s', e)
@@ -255,11 +256,11 @@ async def api_clear_tag_cache(request: Request, user: dict = Depends(require_adm
     _state.md5_cache.clear()
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('DELETE FROM scan_results')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM scan_results'))
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('clear_tag_cache: cleared scan_results + checkpoint')
         except Exception as e:
             log_error('clear_tag_cache error: %s', e)
@@ -276,14 +277,14 @@ async def api_clear_database(request: Request, user: dict = Depends(require_admi
     if not os.path.exists(_DB_PATH):
         return {'ok': True}
     try:
-        db = _db_conn()
-        db.execute('DELETE FROM files')
-        db.execute('DELETE FROM thumbnail_cache')
-        db.execute('DELETE FROM scan_results')
-        db.execute('DELETE FROM auto_scan')
-        db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(text('DELETE FROM files'))
+            await session.execute(text('DELETE FROM thumbnail_cache'))
+            await session.execute(text('DELETE FROM scan_results'))
+            await session.execute(text('DELETE FROM auto_scan'))
+            await session.commit()
+            # TRUNCATE checkpoint must run outside an open transaction
+            await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
         s = _load_settings()
         s['startup_scan_count'] = 0
         _save_settings(s)
@@ -304,34 +305,34 @@ async def api_clear_all(request: Request, user: dict = Depends(require_admin)):
     log_info('clear_tag_cache')
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('DELETE FROM scan_results')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM scan_results'))
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
         except Exception:
             pass
     log_debug('clear_thumb_cache')
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('DELETE FROM thumbnail_cache')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM thumbnail_cache'))
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
         except Exception:
             pass
     log_info('clear_database')
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('DELETE FROM files')
-            db.execute('DELETE FROM thumbnail_cache')
-            db.execute('DELETE FROM scan_results')
-            db.execute('DELETE FROM auto_scan')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM files'))
+                await session.execute(text('DELETE FROM thumbnail_cache'))
+                await session.execute(text('DELETE FROM scan_results'))
+                await session.execute(text('DELETE FROM auto_scan'))
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             s = _load_settings()
             s['startup_scan_count'] = 0
             _save_settings(s)
@@ -351,13 +352,13 @@ async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
     _state.md5_cache.clear()
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('DELETE FROM tag_category_members')
-            db.execute('DELETE FROM scan_results')
-            db.execute('DELETE FROM auto_scan')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM tag_category_members'))
+                await session.execute(text('DELETE FROM scan_results'))
+                await session.execute(text('DELETE FROM auto_scan'))
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('clear_tags: cleared tag_category_members, scan_results, auto_scan + checkpoint')
         except Exception as e:
             log_error('clear_tags db error: %s', e)
@@ -373,17 +374,17 @@ async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
     _state.md5_cache.clear()
     if os.path.exists(_DB_PATH):
         try:
-            db = _db_conn()
-            db.execute('PRAGMA busy_timeout=15000')
-            db.execute('DELETE FROM files')
-            db.execute('DELETE FROM tag_categories')
-            db.execute('DELETE FROM tag_category_members')
-            db.execute('DELETE FROM scan_results')
-            db.execute('DELETE FROM auto_scan')
-            db.execute('DELETE FROM thumbnail_cache')
-            db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            db.commit()
-            db.close()
+            async with get_async_session() as session:
+                await session.execute(text('PRAGMA busy_timeout=15000'))
+                await session.execute(text('DELETE FROM files'))
+                await session.execute(text('DELETE FROM tag_categories'))
+                await session.execute(text('DELETE FROM tag_category_members'))
+                await session.execute(text('DELETE FROM scan_results'))
+                await session.execute(text('DELETE FROM auto_scan'))
+                await session.execute(text('DELETE FROM thumbnail_cache'))
+                await session.commit()
+                # TRUNCATE checkpoint must run outside an open transaction
+                await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('delete_all: cleared files, categories, scan data, thumbs + checkpoint')
         except Exception as e:
             log_error('delete_all db error: %s', e)

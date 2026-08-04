@@ -15,6 +15,7 @@ from urllib.parse import quote, urlparse
 import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from ..auth import require_admin, require_auth
 from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, load_settings
@@ -23,7 +24,7 @@ from ..database import (
     _R34_CAT_PREFIXES,
     _ensure_categories,
     find_file_in_db,
-    get_db,
+    get_async_session,
 )
 from ..helpers import log_debug, log_debug_red, log_error, log_info
 from ..i18n import _t
@@ -524,10 +525,13 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
     }
     db_cat_map = {}
     try:
-        db = get_db()
-        db_rows = db.execute('SELECT tag_name, category FROM tag_category_members').fetchall()
-        color_rows = db.execute('SELECT name, color FROM tag_categories').fetchall()
-        db.close()
+        async with get_async_session() as session:
+            db_rows = (
+                await session.execute(text('SELECT tag_name, category FROM tag_category_members'))
+            ).fetchall()
+            color_rows = (
+                await session.execute(text('SELECT name, color FROM tag_categories'))
+            ).fetchall()
         for tag_name, cat_name in db_rows:
             db_cat_map[tag_name] = cat_name
         for cat_name, color in color_rows:
@@ -1176,7 +1180,7 @@ async def _download_content(url, source, tags_str, tags_by_category):
     rel_path = os.path.relpath(target_path, media_dir)
 
     if tags_str:
-        existing = find_file_in_db(rel_path)
+        existing = await find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
         ftype = _get_file_type(ext)
         auto_tags = _get_auto_tags(target_path)
@@ -1199,24 +1203,28 @@ async def _download_content(url, source, tags_str, tags_by_category):
         cd = settings.get('comics_dir', 'Comics')
         dd = settings.get('downloads_dir', 'Downloads')
         folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-        db = get_db()
-        if existing:
-            existing_tags = existing['tags'] or ''
-            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-            existing_set.update(auto_set)
-            merged = ','.join(sorted(existing_set))
-            db.execute('UPDATE files SET tags=?, width=?, height=?, mtime=? WHERE path=?',
-                       [merged, width or existing.get('width', 0), height or existing.get('height', 0),
-                        int(os.path.getmtime(target_path)), rel_path])
-        else:
-            phash = _compute_dhash(target_path) if ftype == 'image' else ''
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                [rel_path, name, ftype, stat.st_size, int(stat.st_mtime), merged, width, height,
-                 int(time.time()), folder_type, phash]
-            )
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            if existing:
+                existing_tags = existing['tags'] or ''
+                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+                existing_set.update(auto_set)
+                merged = ','.join(sorted(existing_set))
+                await session.execute(
+                    text('UPDATE files SET tags=:tags, width=:width, height=:height, mtime=:mtime WHERE path=:path'),
+                    {'tags': merged, 'width': width or existing.get('width', 0),
+                     'height': height or existing.get('height', 0),
+                     'mtime': int(os.path.getmtime(target_path)), 'path': rel_path}
+                )
+            else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
+                    {'path': rel_path, 'name': name, 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height,
+                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
+                )
+            await session.commit()
         log_info('[ContentSearch] Saved tags for %s: %d tags', rel_path, len(auto_set))
 
     if tags_by_category and source.lower() in ('danbooru', 'dan'):
@@ -1253,12 +1261,15 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
 
     existing_comics = None
     try:
-        db = get_db()
-        row = db.execute('SELECT id, title FROM comics WHERE source=? AND source_id=?',
-                         ['nhentai', str(gid)]).fetchone()
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, title FROM comics WHERE source=:source AND source_id=:source_id'),
+                    {'source': 'nhentai', 'source_id': str(gid)},
+                )
+            ).fetchone()
         if row:
             existing_comics = {'id': row[0], 'title': row[1]}
-        db.close()
     except Exception:
         pass
 
@@ -1408,28 +1419,34 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
         log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
                  n, len(page_urls), w, h, stat.st_size / 1024, len(auto_set))
 
-        existing = find_file_in_db(rel_path)
-        db = get_db()
-        if existing:
-            existing_tags = existing['tags'] or ''
-            existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-            existing_set.update(auto_set)
-            merged = ','.join(sorted(existing_set))
-            db.execute('UPDATE files SET tags=?, width=?, height=? WHERE path=?',
-                       [merged, w or existing.get('width', 0), h or existing.get('height', 0), rel_path])
-        else:
-            phash = _compute_dhash(target_path) if ftype == 'image' else ''
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                [rel_path, filename, ftype, stat.st_size, int(stat.st_mtime), merged, w, h,
-                 int(time.time()), folder_type, phash]
-            )
-        if api_tags:
-            for tag in api_tags:
-                db.execute('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (?, ?, ?)',
-                           [rel_path, tag, 'nhentai'])
-        db.commit()
-        db.close()
+        existing = await find_file_in_db(rel_path)
+        async with get_async_session() as session:
+            if existing:
+                existing_tags = existing['tags'] or ''
+                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
+                existing_set.update(auto_set)
+                merged = ','.join(sorted(existing_set))
+                await session.execute(
+                    text('UPDATE files SET tags=:tags, width=:width, height=:height WHERE path=:path'),
+                    {'tags': merged, 'width': w or existing.get('width', 0),
+                     'height': h or existing.get('height', 0), 'path': rel_path}
+                )
+            else:
+                phash = _compute_dhash(target_path) if ftype == 'image' else ''
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
+                    {'path': rel_path, 'name': filename, 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
+                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
+                )
+            if api_tags:
+                for tag in api_tags:
+                    await session.execute(
+                        text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
+                        {'path': rel_path, 'tag': tag, 'source': 'nhentai'},
+                    )
+            await session.commit()
         count += 1
 
     log_info('[ContentSearch] Manga downloaded: gid=%s, %d pages, %d errors', gid, count, errors)
@@ -1438,53 +1455,67 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     comics_id = None
     if count > 0:
         try:
-            db = get_db()
-            existing = db.execute('SELECT id FROM comics WHERE source=? AND source_id=?',
-                                  ['nhentai', str(gid)]).fetchone()
-            if existing:
-                comics_id = existing[0]
-                log_info('[ContentSearch] manga gid=%s: comics already exists id=%d, skipping', gid, comics_id)
-                db.close()
-            else:
-                pages_rel = sorted(
-                    os.path.relpath(os.path.join(target_dir, f), media_dir)
-                    for f in os.listdir(target_dir)
-                    if os.path.isfile(os.path.join(target_dir, f))
-                )
-                pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
-                comics_title = title or 'NHentai #' + str(gid)
-                cover = pages_rel[0] if pages_rel else None
-                c = db.execute('INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (?, ?, ?, ?, ?)',
-                               [comics_title, cover, 'nhentai', str(gid), tags_str or None])
-                comics_id = c.lastrowid
-                for i, p in enumerate(pages_rel):
-                    db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
-                               [comics_id, i + 1, p])
-                db.commit()
-                if api_tags and api_tag_types:
-                    try:
-                        for _ntype, cat in _NHENTAI_TYPE_MAP.items():
-                            db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                                       [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
-                        for tag_name in api_tags:
-                            ntype = api_tag_types.get(tag_name, 'tag')
-                            cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
-                            db.execute("""
-                                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                                VALUES (?, ?, 'nhentai', ?, '')
-                                ON CONFLICT(tag_name) DO UPDATE SET
-                                    category = excluded.category,
-                                    source = 'nhentai',
-                                    last_updated = excluded.last_updated,
-                                    site_id = excluded.site_id
-                            """, [tag_name, cat, int(time.time())])
-                        db.commit()
-                        log_info('[ContentSearch] manga gid=%s: inserted %d tags into tag_category_members',
-                                 gid, len(api_tags))
-                    except Exception as e:
-                        log_error('[ContentSearch] Failed to insert NHentai categories for gid=%s: %s', gid, e)
-                db.close()
-                log_info('[ContentSearch] Comics auto-created: id=%d title="%s" pages=%d', comics_id, comics_title, len(pages_rel))
+            async with get_async_session() as session:
+                existing = (
+                    await session.execute(
+                        text('SELECT id FROM comics WHERE source=:source AND source_id=:source_id'),
+                        {'source': 'nhentai', 'source_id': str(gid)},
+                    )
+                ).fetchone()
+                if existing:
+                    comics_id = existing[0]
+                    log_info('[ContentSearch] manga gid=%s: comics already exists id=%d, skipping', gid, comics_id)
+                else:
+                    pages_rel = sorted(
+                        os.path.relpath(os.path.join(target_dir, f), media_dir)
+                        for f in os.listdir(target_dir)
+                        if os.path.isfile(os.path.join(target_dir, f))
+                    )
+                    pages_rel.sort(key=lambda x: int(os.path.splitext(os.path.basename(x))[0]))
+                    comics_title = title or 'NHentai #' + str(gid)
+                    cover = pages_rel[0] if pages_rel else None
+                    c = await session.execute(
+                        text('INSERT INTO comics (title, cover_path, source, source_id, tags) '
+                             'VALUES (:title, :cover_path, :source, :source_id, :tags)'),
+                        {'title': comics_title, 'cover_path': cover, 'source': 'nhentai',
+                         'source_id': str(gid), 'tags': tags_str or None},
+                    )
+                    comics_id = c.lastrowid
+                    for i, p in enumerate(pages_rel):
+                        await session.execute(
+                            text('INSERT INTO comic_pages (comic_id, page_number, file_path) '
+                                 'VALUES (:comic_id, :page_number, :file_path)'),
+                            {'comic_id': comics_id, 'page_number': i + 1, 'file_path': p},
+                        )
+                    await session.commit()
+                    if api_tags and api_tag_types:
+                        try:
+                            for _ntype, cat in _NHENTAI_TYPE_MAP.items():
+                                await session.execute(
+                                    text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                                    {'name': cat, 'color': {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')},
+                                )
+                            for tag_name in api_tags:
+                                ntype = api_tag_types.get(tag_name, 'tag')
+                                cat = _NHENTAI_TYPE_MAP.get(ntype, 'general')
+                                await session.execute(
+                                    text("""
+                                        INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                                        VALUES (:tag_name, :cat, 'nhentai', :ts, '')
+                                        ON CONFLICT(tag_name) DO UPDATE SET
+                                            category = excluded.category,
+                                            source = 'nhentai',
+                                            last_updated = excluded.last_updated,
+                                            site_id = excluded.site_id
+                                    """),
+                                    {'tag_name': tag_name, 'cat': cat, 'ts': int(time.time())},
+                                )
+                            await session.commit()
+                            log_info('[ContentSearch] manga gid=%s: inserted %d tags into tag_category_members',
+                                     gid, len(api_tags))
+                        except Exception as e:
+                            log_error('[ContentSearch] Failed to insert NHentai categories for gid=%s: %s', gid, e)
+                    log_info('[ContentSearch] Comics auto-created: id=%d title="%s" pages=%d', comics_id, comics_title, len(pages_rel))
         except Exception as e:
             log_error('[ContentSearch] Comics auto-create failed: %s', e)
 

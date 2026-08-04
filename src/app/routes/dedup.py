@@ -7,10 +7,11 @@ import os
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from ..auth import require_admin
 from ..config import _DB_PATH
-from ..database import get_db as _db_conn, _relocate_or_clean
+from ..database import get_async_session, get_db as _db_conn, _relocate_or_clean
 from ..helpers import (
     log_debug,
     log_debug_yellow,
@@ -87,9 +88,12 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
     if rehash_progress['status'] == 'running':
         return JSONResponse(status_code=400, content={'error': 'rehash already running'})
     try:
-        db = _db_conn()
-        rows = db.execute("SELECT path FROM files WHERE type='image' AND (phash IS NULL OR phash = '')").fetchall()
-        db.close()
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT path FROM files WHERE type='image' AND (phash IS NULL OR phash = '')")
+                )
+            ).fetchall()
         if not rows:
             return {'ok': True, 'done': 0, 'total': 0}
         total = len(rows)
@@ -99,27 +103,28 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
 
         async def _run():
             from ..services.workers import compute_phash_async
-            db2 = _db_conn()
             try:
-                for i, (row,) in enumerate(rows):
-                    if rehash_progress['status'] != 'running':
-                        break
-                    full = os.path.join(media_dir, row) if media_dir else row
-                    if os.path.exists(full):
-                        ph = await compute_phash_async(full)
-                        if ph:
-                            db2.execute('UPDATE files SET phash = ? WHERE path = ?', [ph, row])
-                    if i % 50 == 0:
-                        db2.commit()
-                    rehash_progress['done'] = i + 1
-                db2.commit()
-                rehash_progress['status'] = 'done'
+                async with get_async_session() as session:
+                    for i, (row,) in enumerate(rows):
+                        if rehash_progress['status'] != 'running':
+                            break
+                        full = os.path.join(media_dir, row) if media_dir else row
+                        if os.path.exists(full):
+                            ph = await compute_phash_async(full)
+                            if ph:
+                                await session.execute(
+                                    text('UPDATE files SET phash = :phash WHERE path = :path'),
+                                    {'phash': ph, 'path': row},
+                                )
+                        if i % 50 == 0:
+                            await session.commit()
+                        rehash_progress['done'] = i + 1
+                    await session.commit()
+                    rehash_progress['status'] = 'done'
             except Exception as e:
                 log_error('rehash error: %s', e)
                 rehash_progress['status'] = 'error'
                 rehash_progress['error'] = str(e)
-            finally:
-                db2.close()
 
         spawn_task('rehash', _run())
         return {'ok': True, 'total': total}
@@ -215,21 +220,20 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
     if not paths:
         return JSONResponse(status_code=400, content={'error': 'no paths'})
     try:
-        db = _db_conn()
-        media_dir = _settings.get('media_dir', '')
-        deleted = 0
-        for p in paths:
-            full = os.path.join(media_dir, p) if media_dir else p
-            try:
-                if os.path.exists(full):
-                    os.remove(full)
-            except OSError as e:
-                log_warning('remove-duplicates: could not delete file %s: %s', p, e)
-            db.execute('DELETE FROM file_tags WHERE path = ?', [p])
-            db.execute('DELETE FROM files WHERE path = ?', [p])
-            deleted += 1
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            media_dir = _settings.get('media_dir', '')
+            deleted = 0
+            for p in paths:
+                full = os.path.join(media_dir, p) if media_dir else p
+                try:
+                    if os.path.exists(full):
+                        os.remove(full)
+                except OSError as e:
+                    log_warning('remove-duplicates: could not delete file %s: %s', p, e)
+                await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})
+                await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': p})
+                deleted += 1
+            await session.commit()
         log_info('remove-duplicates: removed %d files from DB + disk', deleted)
         return {'ok': True, 'removed': deleted}
     except Exception as e:

@@ -9,6 +9,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from ..auth import require_admin
 from ..config import (
@@ -17,7 +18,7 @@ from ..config import (
     _safe_media_path as _config_safe_media_path,
     load_settings,
 )
-from ..database import _categorize_r34_tag, get_db as _db_conn
+from ..database import _categorize_r34_tag, get_async_session, get_db as _db_conn
 from .media import _ensure_scan_results_table, _mark_tags_found
 
 comics_router = APIRouter()
@@ -100,18 +101,24 @@ async def api_comics_add(request: Request, admin_user: dict = Depends(require_ad
     if not paths:
         return JSONResponse(status_code=400, content={'error': 'at least one file required'})
     try:
-        db = _db_conn()
-        _settings().get('media_dir', '')
-        cover = data.get('cover_path') or (paths[0] if paths else None)
-        source = data.get('source', '')
-        source_id = data.get('source_id', '')
-        c = db.execute('INSERT INTO comics (title, cover_path, source, source_id) VALUES (?, ?, ?, ?)',
-                       [title, cover, source, source_id])
-        comic_id = c.lastrowid
-        for i, p in enumerate(paths):
-            db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)', [comic_id, i+1, p])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            _settings().get('media_dir', '')
+            cover = data.get('cover_path') or (paths[0] if paths else None)
+            source = data.get('source', '')
+            source_id = data.get('source_id', '')
+            c = await session.execute(
+                text('INSERT INTO comics (title, cover_path, source, source_id) '
+                     'VALUES (:title, :cover_path, :source, :source_id)'),
+                {'title': title, 'cover_path': cover, 'source': source, 'source_id': source_id},
+            )
+            comic_id = c.lastrowid
+            for i, p in enumerate(paths):
+                await session.execute(
+                    text('INSERT INTO comic_pages (comic_id, page_number, file_path) '
+                         'VALUES (:comic_id, :page_number, :file_path)'),
+                    {'comic_id': comic_id, 'page_number': i+1, 'file_path': p},
+                )
+            await session.commit()
         return {'id': comic_id, 'title': title}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -128,11 +135,10 @@ async def api_comics_delete(request: Request, admin_user: dict = Depends(require
     if not comic_id:
         return JSONResponse(status_code=400, content={'error': 'id required'})
     try:
-        db = _db_conn()
-        db.execute('DELETE FROM comic_pages WHERE comic_id = ?', [comic_id])
-        db.execute('DELETE FROM comics WHERE id = ?', [comic_id])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            await session.execute(text('DELETE FROM comic_pages WHERE comic_id = :comic_id'), {'comic_id': comic_id})
+            await session.execute(text('DELETE FROM comics WHERE id = :comic_id'), {'comic_id': comic_id})
+            await session.commit()
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -149,13 +155,21 @@ async def api_comics_get(request: Request):
     if not comic_id:
         return JSONResponse(status_code=400, content={'error': 'id required'})
     try:
-        db = _db_conn()
-        row = db.execute('SELECT id, title, cover_path FROM comics WHERE id = ?', [comic_id]).fetchone()
-        if not row:
-            db.close()
-            return JSONResponse(status_code=404, content={'error': 'not_found'})
-        pages = db.execute('SELECT page_number, file_path FROM comic_pages WHERE comic_id = ? ORDER BY page_number', [comic_id]).fetchall()
-        db.close()
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, title, cover_path FROM comics WHERE id = :comic_id'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'not_found'})
+            pages = (
+                await session.execute(
+                    text('SELECT page_number, file_path FROM comic_pages WHERE comic_id = :comic_id ORDER BY page_number'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchall()
         return {
             'id': row[0],
             'title': row[1],
@@ -181,14 +195,20 @@ async def api_comics_update(request: Request, admin_user: dict = Depends(require
     if not paths:
         return JSONResponse(status_code=400, content={'error': 'at least one file required'})
     try:
-        db = _db_conn()
-        cover = data.get('cover_path') or paths[0]
-        db.execute('UPDATE comics SET title = ?, cover_path = ? WHERE id = ?', [title, cover, comic_id])
-        db.execute('DELETE FROM comic_pages WHERE comic_id = ?', [comic_id])
-        for i, p in enumerate(paths):
-            db.execute('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)', [comic_id, i+1, p])
-        db.commit()
-        db.close()
+        async with get_async_session() as session:
+            cover = data.get('cover_path') or paths[0]
+            await session.execute(
+                text('UPDATE comics SET title = :title, cover_path = :cover_path WHERE id = :comic_id'),
+                {'title': title, 'cover_path': cover, 'comic_id': comic_id},
+            )
+            await session.execute(text('DELETE FROM comic_pages WHERE comic_id = :comic_id'), {'comic_id': comic_id})
+            for i, p in enumerate(paths):
+                await session.execute(
+                    text('INSERT INTO comic_pages (comic_id, page_number, file_path) '
+                         'VALUES (:comic_id, :page_number, :file_path)'),
+                    {'comic_id': comic_id, 'page_number': i+1, 'file_path': p},
+                )
+            await session.commit()
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -219,54 +239,68 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
     if rel.startswith('..'):
         return JSONResponse(status_code=400, content={'error': 'invalid_path'})
 
-    db = _db_conn()
     try:
-        row = db.execute('SELECT id, tags FROM files WHERE path = ?', [rel]).fetchone()
-        if row:
-            fid, existing_tags = row
-            tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
-            tag_set.add(tag)
-            db.execute('UPDATE files SET tags = ? WHERE id = ?', [','.join(sorted(tag_set)), fid])
-        else:
-            filepath = _safe_media_path(rel, allow_restricted=True)
-            if not filepath or not os.path.exists(filepath):
-                return JSONResponse(status_code=404, content={'error': 'file not found'})
-            ext = os.path.splitext(filepath)[1].lower()
-            ftype = _get_file_type(ext)
-            stat = os.stat(filepath)
-            width, height = 0, 0
-            if ftype == 'image':
-                width, height = _get_image_dimensions(filepath)
-            db.execute(
-                'INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-                [rel, os.path.basename(rel), ftype, stat.st_size, int(stat.st_mtime), tag, width, height, int(time.time())]
-            )
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, tags FROM files WHERE path = :rel'),
+                    {'rel': rel},
+                )
+            ).fetchone()
+            if row:
+                fid, existing_tags = row
+                tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
+                tag_set.add(tag)
+                await session.execute(
+                    text('UPDATE files SET tags = :tags WHERE id = :fid'),
+                    {'tags': ','.join(sorted(tag_set)), 'fid': fid},
+                )
+            else:
+                filepath = _safe_media_path(rel, allow_restricted=True)
+                if not filepath or not os.path.exists(filepath):
+                    return JSONResponse(status_code=404, content={'error': 'file not found'})
+                ext = os.path.splitext(filepath)[1].lower()
+                ftype = _get_file_type(ext)
+                stat = os.stat(filepath)
+                width, height = 0, 0
+                if ftype == 'image':
+                    width, height = _get_image_dimensions(filepath)
+                await session.execute(
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
+                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
+                    {'path': rel, 'name': os.path.basename(rel), 'type': ftype, 'size': stat.st_size,
+                     'mtime': int(stat.st_mtime), 'tags': tag, 'width': width, 'height': height,
+                     'created_at': int(time.time())},
+                )
 
-        if source:
-            cat = 'general'
-            if source == 'r34':
-                cat = _categorize_r34_tag(tag)
-            db.execute("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (?, ?)",
-                       [cat, {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')])
-            db.execute("""
-                INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                VALUES (?, ?, ?, ?, '')
-                ON CONFLICT(tag_name) DO UPDATE SET
-                    category = excluded.category,
-                    source = excluded.source,
-                    last_updated = excluded.last_updated,
-                    site_id = excluded.site_id
-            """, [tag, cat, cat_source, int(time.time())])
+            if source:
+                cat = 'general'
+                if source == 'r34':
+                    cat = await _categorize_r34_tag(tag)
+                await session.execute(
+                    text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
+                    {'name': cat, 'color': {'artist':'#ff4444','character':'#44cc44','copyright':'#4488ff','translator':'#ff8800','general':'#cccccc','meta':'#999999'}.get(cat, '#cccccc')},
+                )
+                await session.execute(
+                    text("""
+                        INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
+                        VALUES (:tag, :cat, :cat_source, :ts, '')
+                        ON CONFLICT(tag_name) DO UPDATE SET
+                            category = excluded.category,
+                            source = excluded.source,
+                            last_updated = excluded.last_updated,
+                            site_id = excluded.site_id
+                    """),
+                    {'tag': tag, 'cat': cat, 'cat_source': cat_source, 'ts': int(time.time())},
+                )
 
-        _ensure_scan_results_table()
-        _mark_tags_found(rel)
+            _ensure_scan_results_table()
+            _mark_tags_found(rel)
 
-        db.commit()
+            await session.commit()
         return {'ok': True, 'tag': tag}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
-    finally:
-        db.close()
 
 
 # ── Metadata export ──

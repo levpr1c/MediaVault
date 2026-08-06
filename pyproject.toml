@@ -69,6 +69,7 @@ ignore = [
     "B008",   # function call in default argument (FastAPI Depends pattern)
     "SIM108", # ternary operator
 ]
+per-file-ignores = { "tests/conftest.py" = ["E402"] }
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "backends", "plugins"]

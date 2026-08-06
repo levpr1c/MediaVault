@@ -6,21 +6,19 @@
 """
 
 import asyncio
-import threading
-from typing import Any
 
 from .helpers import log_error
 
 # ── Настройки (кэш, синхронизируется с settings.json) ──
-settings: dict[str, Any] = {}
+settings: dict[str, object] = {}
 
 # ── Состояние сканирования ──
 scan_lock = asyncio.Lock()
 scan_in_progress = False
-# scan_progress_lock остаётся threading.Lock: его потребители — sync-хэндлеры
-# tagfetch (wave 5 не трогает их), в отличие от find_originals_lock (todo 15).
-scan_progress_lock = threading.Lock()
-scan_progress: dict[str, Any] = {
+# scan_progress_lock — asyncio.Lock: все потребители (tagfetch bg-задачи)
+# async после todo 14, как и find_originals_lock (todo 15).
+scan_progress_lock = asyncio.Lock()
+scan_progress: dict[str, object] = {
     'status': 'idle',
     'current_folder': '',
     'type': '',
@@ -30,7 +28,7 @@ scan_progress: dict[str, Any] = {
 }
 
 # ── Регенерация миниатюр ──
-thumb_regen_progress: dict[str, Any] = {
+thumb_regen_progress: dict[str, object] = {
     'running': False,
     'current': 0,
     'total': 0,
@@ -41,7 +39,7 @@ thumb_regen_progress: dict[str, Any] = {
 thumb_regen_cancel: bool = False
 
 # ── Перехеширование ──
-rehash_progress: dict[str, Any] = {
+rehash_progress: dict[str, object] = {
     'status': 'idle',
     'done': 0,
     'total': 0,
@@ -49,8 +47,8 @@ rehash_progress: dict[str, Any] = {
 }
 
 # ── Кэш API/MD5 ──
-api_cache: dict[str, Any] = {}
-md5_cache: dict[str, Any] = {}
+api_cache: dict[str, object] = {}
+md5_cache: dict[str, object] = {}
 
 # ── Статус источников (для source_status/source_latency_ms гейджей) ──
 # site → {'ok': bool, 'latency_ms': float | None, 'ts': float}
@@ -60,11 +58,11 @@ source_status_cache: dict[str, dict[str, Any]] = {}
 last_scan_duration: float | None = None
 
 # ── Фоновые задачи скачивания ──
-download_tasks: dict[str, Any] = {}
+download_tasks: dict[str, object] = {}
 download_tasks_lock = asyncio.Lock()
 
 # ── Поиск оригиналов (find-originals) ──
-find_originals_progress: dict[str, dict[str, Any]] = {}
+find_originals_progress: dict[str, dict[str, object]] = {}
 find_originals_task_counter: int = 0
 find_originals_lock = asyncio.Lock()
 

@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -64,7 +62,7 @@ def _has_users_sync() -> bool:
 # ── FastAPI Depends-функции ──────────────────────────────
 
 
-async def require_auth(request: Request) -> dict[str, Any]:
+async def require_auth(request: Request) -> dict[str, str | bool]:
     """Depends: проверяет аутентификацию.
 
     Если пользователей нет — разрешает доступ без логина.
@@ -91,7 +89,7 @@ async def require_auth(request: Request) -> dict[str, Any]:
     }
 
 
-async def require_admin(request: Request) -> dict[str, Any]:
+async def require_admin(request: Request) -> dict[str, str | bool]:
     """Depends: проверяет admin роль.
 
     Использование: Depends(require_admin) — вызывает require_auth.

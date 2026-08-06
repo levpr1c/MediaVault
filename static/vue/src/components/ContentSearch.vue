@@ -392,7 +392,7 @@ function fetchJoyreactorGallery(file: CsLightboxItem): void {
 // ── Watch for async page fetch on file change ──────────────────
 
 const lbCurrentFile = computed(() => {
-  const st = (window as any).__lbState
+  const st = window.__lbState
   if (!st) return null
   return st.data?.[st.currentIndex] ?? null
 })
@@ -442,8 +442,8 @@ function onJrVideoError(e: Event): void {
   if (!detail) return
   let csFile = detail.file
   if (!csFile) {
-    const st = (window as any).__lbState
-    csFile = (st?.data ?? []).find((f: CsLightboxItem) => f._source === 'jr' && f._gid === detail.gid)
+    const st = window.__lbState
+    csFile = (st?.data ?? []).find((f) => f._source === 'jr' && f._gid === detail.gid) as unknown as CsLightboxItem | undefined
   }
   if (!csFile || csFile._source !== 'jr') return
   csFile._galleryFetched = false

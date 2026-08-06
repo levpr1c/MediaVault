@@ -20,6 +20,7 @@ from sqlalchemy import text
 from starlette.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 
+from .. import state as _state
 from ..auth import require_admin, require_auth
 from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
 from ..database import (
@@ -47,8 +48,6 @@ media_router = APIRouter()
 # ── Module-level state (for api_fetch_file) ──
 
 _lock = asyncio.Lock()
-_api_cache: dict = {}
-_md5_cache: dict = {}
 
 # ── HTTP proxy constants ──
 PROXY_HEADERS = {
@@ -833,7 +832,9 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
     if not filepath or not os.path.exists(filepath):
         return JSONResponse(status_code=404, content={'error': 'file not found'})
-    api_cache, md5_cache = _api_cache, _md5_cache
+    # Единый кеш API/MD5 живёт в state (state.api_cache/md5_cache) — тот же,
+    # что используют tagfetch и кнопки очистки. Рост dict не ограничен (L4, вне scope).
+    api_cache, md5_cache = _state.api_cache, _state.md5_cache
     async with _lock:
         fname_md5 = _md5_from_filename(os.path.basename(rel_path))
         md5 = md5_cache.get(rel_path)

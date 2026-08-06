@@ -1,6 +1,6 @@
 [project]
 name = "mediavault"
-version = "1.4.6"
+version = "1.4.7.2"
 description = "Local web tool for collecting, tagging and viewing media files"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -16,7 +16,6 @@ dependencies = [
     "beautifulsoup4>=4.12.0",
     "lxml>=5.1.0",
     "werkzeug",
-    "requests",  # transitive dep: external plugins import requests
     # --- New stack (v2 prep) ---
     "fastapi",
     "jinja2",
@@ -36,6 +35,9 @@ dev = [
     "pytest",
     "ruff",
     "basedpyright",
+]
+plugins = [
+    "requests",  # транзитивная для внешних плагинов
 ]
 
 [build-system]
@@ -68,6 +70,7 @@ ignore = [
     "B008",   # function call in default argument (FastAPI Depends pattern)
     "SIM108", # ternary operator
 ]
+per-file-ignores = { "tests/conftest.py" = ["E402"] }
 
 [tool.ruff.lint.isort]
 known-first-party = ["app", "backends", "plugins"]

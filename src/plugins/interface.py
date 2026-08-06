@@ -48,7 +48,8 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+
+from fastapi import FastAPI
 
 
 class BasePlugin(ABC):
@@ -61,7 +62,7 @@ class BasePlugin(ABC):
     """
 
     @abstractmethod
-    def initialize(self, app: Any) -> None:
+    def initialize(self, app: FastAPI) -> None:
         """Зарегистрировать роуты и инициализировать плагин.
 
         Вызывается PluginManager-ом после загрузки плагина.

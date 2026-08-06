@@ -134,7 +134,7 @@ def _content_md5_sync(filepath):
 
 async def _comics_auto_tagfetch_bg(media_dir):
     """Walk Comics/ and Downloads/nHentai/, fetch tags via R34+Dan, save to DB."""
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'scanning'
         scan_progress['type'] = 'comics_tagfetch'
         scan_progress['current_folder'] = 'tagfetch'
@@ -257,7 +257,7 @@ async def _comics_auto_tagfetch_bg(media_dir):
                     await _ensure_r34_categories(r34_tags)
 
             if total > 0 and idx % 10 == 0:
-                with scan_progress_lock:
+                async with scan_progress_lock:
                     scan_progress['folders_done'] = idx
                     scan_progress['total_folders'] = total
                     scan_progress['current_folder'] = rel_path
@@ -269,7 +269,7 @@ async def _comics_auto_tagfetch_bg(media_dir):
             log_error('comics_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
             errors += 1
 
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'done'
         scan_progress['folders_done'] = total
         scan_progress['total_folders'] = total
@@ -281,7 +281,7 @@ async def _comics_auto_tagfetch_bg(media_dir):
 
 async def _comics_auto_create_bg(media_dir):
     """Walk Comics/ and Downloads/nHentai/ subdirs, create comics from folders."""
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'scanning'
         scan_progress['type'] = 'comics_autocreate'
         scan_progress['current_folder'] = ''
@@ -315,12 +315,12 @@ async def _comics_auto_create_bg(media_dir):
         if img_files:
             folders.append((rel, sorted(img_files, key=str.lower)))
 
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['total_folders'] = len(folders)
     log_info('comics_auto_create: found %d comic folders', len(folders))
 
     for idx, (folder_rel, img_files) in enumerate(folders, 1):
-        with scan_progress_lock:
+        async with scan_progress_lock:
             scan_progress['folders_done'] = idx
             scan_progress['current_folder'] = folder_rel
         folder_name = os.path.basename(folder_rel)
@@ -415,7 +415,7 @@ async def _comics_auto_create_bg(media_dir):
             log_error('comics_auto_create[%d/%d] ERROR %s: %s', idx, len(folders), folder_rel, e)
             errors += 1
 
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'done'
         scan_progress['folders_done'] = len(folders)
         scan_progress['total_folders'] = len(folders)
@@ -426,7 +426,7 @@ async def _comics_auto_create_bg(media_dir):
 
 async def _comics_enrich_metadata_bg(media_dir):
     """Enrich existing comics: create metadata.json if missing, fetch NHentai tags by gid."""
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'scanning'
         scan_progress['type'] = 'comics_enrich'
         scan_progress['current_folder'] = ''
@@ -440,13 +440,13 @@ async def _comics_enrich_metadata_bg(media_dir):
 
     processed = errors = 0
     total = len(comics)
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['total_folders'] = total
     log_info('comics_enrich_metadata: found %d comics to process', total)
 
     for idx, row in enumerate(comics, 1):
         comic_id, title, cover_path, source, source_id, tags_str = row
-        with scan_progress_lock:
+        async with scan_progress_lock:
             scan_progress['folders_done'] = idx
             scan_progress['current_folder'] = title or f'#{comic_id}'
         try:
@@ -684,7 +684,7 @@ async def _comics_enrich_metadata_bg(media_dir):
             log_error('comics_enrich_metadata[%d/%d] ERROR id=%d: %s', idx, total, comic_id, e)
             errors += 1
 
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'done'
         scan_progress['folders_done'] = total
         scan_progress['total_folders'] = total
@@ -694,7 +694,7 @@ async def _comics_enrich_metadata_bg(media_dir):
 
 async def _gallery_auto_tagfetch_bg(media_dir):
     """Walk gallery files (non-Comics/nHentai), fetch tags via R34+Dan, save to DB."""
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'scanning'
         scan_progress['type'] = 'gallery_tagfetch'
         scan_progress['current_folder'] = 'tagfetch'
@@ -816,7 +816,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
                     await _ensure_r34_categories(r34_tags)
 
             if total > 0 and idx % 10 == 0:
-                with scan_progress_lock:
+                async with scan_progress_lock:
                     scan_progress['folders_done'] = idx
                     scan_progress['total_folders'] = total
                     scan_progress['current_folder'] = rel_path
@@ -827,7 +827,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
             log_error('gallery_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
             errors += 1
 
-    with scan_progress_lock:
+    async with scan_progress_lock:
         scan_progress['status'] = 'done'
         scan_progress['folders_done'] = total
         scan_progress['total_folders'] = total

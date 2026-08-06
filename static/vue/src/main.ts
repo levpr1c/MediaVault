@@ -2,6 +2,12 @@ import { createApp, h, reactive } from 'vue'
 import type { LightboxFile, CatItem } from './components/Lightbox.vue'
 import LightboxComponent from './components/Lightbox.vue'
 import './style.css'
+
+// ── Legacy-импорты (bridge) ──
+// Импортируем legacy vanilla-JS модули намеренно: шаблоны (templates/*.html)
+// всё ещё подключают их напрямую через <script>, а эти модули полагаются на
+// глобальные объекты (window.Lb, window.Shared, _i18nData) и порядок загрузки.
+// Оставляем до полной миграции шаблонов на Vue — это решение пользователя.
 import '../../legacy/shared/gallery/lightbox'
 import '../../legacy/shared/find-originals'
 import '../../legacy/content/main.js'
@@ -38,7 +44,7 @@ interface LbOptions {
 }
 
 /* ── State interface ── */
-interface LbState {
+export interface LbState {
   isOpen: boolean
   currentIndex: number
   data: LightboxFile[]
@@ -104,14 +110,14 @@ const state: LbState = reactive({
 })
 
 /* ── Expose state for ContentSearch watch ── */
-;(window as any).__lbState = state
+window.__lbState = state
 
 /* ── Global API ── */
 window.Lb = {
   open(index: number, data?: LightboxFile[], opts?: LbOptions) {
     if (data) state.data = data
     if (opts) {
-      const { onRenderMedia, ...rest } = opts as any
+      const { onRenderMedia, ...rest } = opts as LbOptions & { onRenderMedia?: unknown }
       for (const [key, val] of Object.entries(rest)) {
         if (val !== undefined) {
           ;(state as unknown as Record<string, unknown>)[key] = val
@@ -200,5 +206,6 @@ declare global {
       open: (index: number, data?: LightboxFile[], opts?: LbOptions) => void
       close: () => void
     }
+    __lbState: LbState
   }
 }

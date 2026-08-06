@@ -2,6 +2,8 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { PhX } from '@phosphor-icons/vue'
 import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
+import { useMediaQuery } from '../composables/useMediaQuery'
+import { useViewportSize } from '../composables/useViewportSize'
 
 import LightboxShell from './LightboxShell.vue'
 import LightboxManga from './LightboxManga.vue'
@@ -25,6 +27,15 @@ export interface LightboxFile {
   [key: string]: unknown
 }
 export interface CatItem { name: string; color: string }
+
+/** Extra gallery/manga fields set dynamically by ContentSearch */
+interface GalleryFileMeta {
+  _pageUrls?: string[]
+  _pageTypes?: string[]
+  _pagePosters?: string[]
+  _galleryTitle?: string
+  _galleryType?: string
+}
 
 /* ───────── Props (ALL 33 — API compat with main.ts) ───────── */
 const props = defineProps<{
@@ -70,7 +81,7 @@ const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   if (!path || !path.trim()) return ''
   if (path.startsWith('/api/')) return path
   if (path.startsWith('http://') || path.startsWith('https://')) return path
-  const b = (window as any).CONFIG?.cacheBuster
+  const b = window.CONFIG?.cacheBuster
   return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 })
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
@@ -117,16 +128,16 @@ const positionText = computed(() => {
 
 const p = computed(() => props.prefix || 'lb')
 const mode = computed(() => {
-  const f = currentFile.value as any
-  if (f && f._pageUrls?.length > 0) {
+  const f = currentFile.value as (LightboxFile & GalleryFileMeta) | null
+  if (f && f._pageUrls && f._pageUrls.length > 0) {
     return f._galleryType === 'spread' ? 'gallery' : 'manga'
   }
   return 'default'
 })
-const pageUrls = computed(() => (currentFile.value as any)?._pageUrls ?? [])
-const pageTypes = computed(() => (currentFile.value as any)?._pageTypes)
-const pagePosters = computed(() => (currentFile.value as any)?._pagePosters)
-const galleryTitle = computed(() => (currentFile.value as any)?._galleryTitle)
+const pageUrls = computed<string[]>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._pageUrls ?? [])
+const pageTypes = computed<string[] | undefined>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._pageTypes)
+const pagePosters = computed<string[] | undefined>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._pagePosters)
+const galleryTitle = computed<string | undefined>(() => (currentFile.value as (LightboxFile & GalleryFileMeta) | null)?._galleryTitle)
 type PageSize = { width?: number; height?: number }
 /** Page dimensions (may arrive async after open) — drives aspect pre-size */
 const pageSizes = computed<PageSize[] | null>(() => {
@@ -218,7 +229,7 @@ const zoomPercent = computed(() => {
   if (isZoomed.value) return Math.round(overlayScale.value * 100) + '%'
   return '100%'
 })
-const isAdmin = computed(() => (window as any).CONFIG?.isAdmin === true)
+const isAdmin = computed(() => window.CONFIG?.isAdmin === true)
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
 const hasVideoExt = (path: string) => {
   const ext = (path || '').split('.').pop()?.toLowerCase() || ''
@@ -229,7 +240,7 @@ const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value
 /* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
    показываем, пока битый file_url грузится/падает до фолбэка joyreactor-gallery).
    LightboxFile имеет index signature [key: string]: unknown → _poster это unknown,
-   приводим через пересечение типов (strict TS, без as any). Пустой _poster → undefined
+   приводим через пересечение типов (strict TS, без any-каста). Пустой _poster → undefined
    (атрибут poster не ставится). */
 const videoPoster = computed<string | undefined>(() => {
   const file = currentFile.value
@@ -238,14 +249,20 @@ const videoPoster = computed<string | undefined>(() => {
   return poster ? _mediaUrlFn(poster) : undefined
 })
 const isMultiPage = computed(() => false)
+/* Волна F1: breakpoint через matchMedia (данные меняются, не только стили) —
+   мобильный режим показывает только текущий файл, desktop — соседний в спреде. */
+const isMobileView = useMediaQuery('(max-width: 768px)', false)
+const isDesktop = computed(() => !isMobileView.value)
+/* Волна F1: reactive viewport size (ResizeObserver на documentElement) —
+   заменяет innerWidth/innerHeight в sizeLb/initSizeBox. */
+const viewport = useViewportSize()
 const multiItems = computed<LightboxFile[]>(() => {
   if (!currentFile.value) return []
   if (!isMultiPage.value) return [currentFile.value]
-  if (typeof window !== 'undefined' && window.innerWidth <= 768) return [currentFile.value]
+  if (isMobileView.value) return [currentFile.value]
   return [currentFile.value, props.data[props.currentIndex + 1]].filter(Boolean) as LightboxFile[]
 })
 const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) : 'Media viewer')
-const isDesktop = computed(() => typeof window !== 'undefined' && window.innerWidth > 768)
 const toolbarZoomClass = computed(() => ({
   'lb-toolbar-hidden': toolbarHidden.value || !mediaLoaded.value,
   'lb-video-toolbar': isVideo.value,
@@ -452,16 +469,16 @@ function initSizeBox() {
   if (mode.value === 'manga' || mode.value === 'gallery') {
     const box = contentRef.value
     if (!box) return
-    const maxW = window.innerWidth * 0.95
-    const maxH = window.innerHeight * 0.9
+    const maxW = viewport.width.value * 0.95
+    const maxH = viewport.height.value * 0.9
     box.style.width = maxW + 'px'
     box.style.height = maxH + 'px'
   }
 }
 function sizeLb(iw: number, ih: number) {
   if (!iw || !ih) return
-  const maxH = window.innerHeight * 0.9
-  const maxW = window.innerWidth * 0.95
+  const maxH = viewport.height.value * 0.9
+  const maxW = viewport.width.value * 0.95
   const box = contentRef.value
   if (!box) return
   const aspect = iw / ih
@@ -526,7 +543,7 @@ function onMediaLoad(e: Event) {
 /* ─── Волна B: manga media events + video/img error fallbacks ─── */
 function dispatchJrVideoError(file: LightboxFile): void {
   const target = overlayRef.value ?? document
-  target.dispatchEvent(new CustomEvent('jr-video-error', { detail: { gid: (file as any)._gid, file }, bubbles: true }))
+  target.dispatchEvent(new CustomEvent('jr-video-error', { detail: { gid: (file as LightboxFile & { _gid?: string | number })._gid, file }, bubbles: true }))
 }
 
 function onMangaMediaLoaded(): void {
@@ -987,6 +1004,16 @@ watch(() => currentFile.value, () => {
 }, { immediate: true })
 // Re-apply when page sizes arrive late (async gallery fetch) or mode flips
 watch([pageSizes, mode], () => { applyPreSize() })
+// Волна F1: viewport изменился (RO-событие) → пере-считать размер контейнера.
+// Дублирует window-resize onResize, но гарантирует сходимость и когда RO
+// срабатывает раньше/позже события resize.
+watch([viewport.width, viewport.height], () => {
+  if (props.isOpen && !isZoomed.value) {
+    if (mode.value === 'manga' || mode.value === 'gallery') applyPreSize()
+    else sizeAuto()
+    updateToolbarPos()
+  }
+})
 
 /* ───────── Lifecycle ───────── */
 function onDocumentFullscreenChange(): void {

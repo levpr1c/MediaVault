@@ -112,8 +112,10 @@ async def api_settings_post(request: Request):
         s['metrics_token'] = str(data['metrics_token']).strip()
     save_settings(s)
     _state.settings = load_settings()
-    _state.api_cache = {}
-    _state.md5_cache = {}
+    # .clear(), а не переприсваивание: tagfetch/media держат ссылки на эти dict
+    # (from ..state import api_cache, md5_cache) — переприсваивание их не очистило бы.
+    _state.api_cache.clear()
+    _state.md5_cache.clear()
     scan_needed = bool(s.get('media_dir')) and s['media_dir'] != old_media_dir
     if scan_needed:
         s['startup_scan_count'] = 0
@@ -382,7 +384,8 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
         media_dir = _state.settings.get('media_dir', '')
         if not media_dir:
             return JSONResponse(status_code=400, content={'error': 'media_dir not set'})
-        r = httpx.get(file_url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM) as client:
+            r = await client.get(file_url, headers={'User-Agent': UA})
         if r.status_code != 200:
             return JSONResponse(status_code=400, content={'error': f'HTTP {r.status_code}'})
         ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'

@@ -18,7 +18,7 @@ declare global {
   // ──────────────────────────────────────────────────────────────
   interface Shared {
     /** HTML-escape a string for safe DOM insertion */
-    esc(s: any): any
+    esc(s: string): string
     /** Show a toast notification (info/success/error/warn) */
     notify(msg: string, type?: 'info' | 'success' | 'error' | 'warn'): void
     /** Toggle dark/light theme */
@@ -117,13 +117,13 @@ declare global {
     /** Add tag to all selected files */
     addTagToSelected(): void
     /** Get currently filtered gallery data */
-    getFilteredData(): any[]
+    getFilteredData(): LightboxFile[]
     /** Get visual order of gallery items as path array */
     getVisualOrder(): string[]
     /** Refresh a single gallery item's display (path + tags) */
     refreshGalleryItem(path: string, tags: string): void
     /** Get row data by file path */
-    rowByPath(path: string): any
+    rowByPath(path: string): LightboxFile | null
     /** Check if bulk-select mode is active */
     isSelectMode(): boolean
     /** Toggle "fetched only" filter */
@@ -159,11 +159,11 @@ declare global {
     /** Render full popular tags page */
     renderPopularTagsFull(containerId: string): void
     /** Render popular tags from a specific file list */
-    renderContextualPopularTags(containerId: string, fileList: any[]): void
+    renderContextualPopularTags(containerId: string, fileList: LightboxFile[]): void
     /** Render tags grouped by category (artist/copyright/general/...) */
     renderCategorizedTags(
       containerId: string,
-      data: any[] | Record<string, number>,
+      data: LightboxFile[] | Record<string, number>,
     ): void
     /** Get the color for a tag's category (from cache) */
     getTagCategory(tag: string): string | null
@@ -248,10 +248,12 @@ declare global {
     mediaDir?: string
     /** Whether mediaDir exists on disk */
     mediaDirExists?: boolean
-    /** Whether mediaDir has any files */
+    /** Whether mediaDir contains files */
     mediaDirEmpty?: boolean
     /** Cache buster string for thumbnails */
     cacheBuster?: string
+    /** Whether current user is admin (set in base.html) */
+    isAdmin?: boolean
     /** Current subview for tagfetch (e.g. 'manual', 'auto') */
     subview?: string
   }

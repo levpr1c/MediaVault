@@ -135,6 +135,29 @@ thumb_regens_total = _create(
 
 # ── Хелперы ─────────────────────────────────────────────────────────────
 
+# Короткие коды источников из тела запроса → имя сайта для лейбла
+# downloads_total. Неизвестные значения возвращаются как есть
+# (нижний регистр), пустые — 'unknown'.
+_SITE_LABEL_MAP = {
+    'r34': 'rule34', 'dan': 'danbooru', 'nh': 'nhentai',
+    'eh': 'ehentai', 'jr': 'joyreactor',
+}
+
+
+def normalize_site_name(site: str) -> str:
+    """Привести короткий код источника к имени сайта для лейбла.
+
+    r34→rule34, dan→danbooru, nh→nhentai, eh→ehentai, jr→joyreactor;
+    остальное — как есть (plugin name и т.п.), пусто — 'unknown'.
+    """
+    site = (site or '').strip().lower()
+    return _SITE_LABEL_MAP.get(site, site or 'unknown')
+
+
+def record_download(site: str) -> None:
+    """Инкремент downloads_total с нормализованным именем сайта."""
+    downloads_total.labels(site=normalize_site_name(site)).inc()
+
 
 def classify_user_agent(ua: str) -> str:
     """Классифицировать User-Agent по типу устройства.

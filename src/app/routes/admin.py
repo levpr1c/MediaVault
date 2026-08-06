@@ -150,6 +150,8 @@ async def api_rescan_full(request: Request, user: dict = Depends(require_admin))
         log_debug('rescan_full: scan already in progress')
         return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
     spawn_task('scan-full', scan_module.full_scan())
+    from ..services import metrics
+    metrics.scans_total.labels(kind='full').inc()
     return {'ok': True, 'async': True}
 
 
@@ -167,6 +169,8 @@ async def api_scan_folder(request: Request, user: dict = Depends(require_admin))
         log_debug('scan_folder: scan already in progress')
         return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
     spawn_task('scan-quick', scan_module.quick_scan(True))
+    from ..services import metrics
+    metrics.scans_total.labels(kind='quick').inc()
     return {'ok': True, 'async': True}
 
 

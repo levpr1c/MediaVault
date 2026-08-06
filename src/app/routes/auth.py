@@ -44,6 +44,11 @@ async def api_login(request: Request):
             request.session['user_id'] = row[0]
             request.session['username'] = row[1]
             request.session['role'] = row[3]
+            from ..services import metrics
+            metrics.logins_total.labels(
+                device=metrics.classify_user_agent(request.headers.get('User-Agent', '')),
+                role=row[3],
+            ).inc()
             return {'ok': True}
     except Exception:
         pass

@@ -111,6 +111,8 @@ async def api_regenerate_thumbnails(request: Request, user: dict = Depends(requi
         else:
             return JSONResponse(status_code=409, content={'error': 'already running'})
     _state.spawn_task('regen-thumbs', asyncio.to_thread(_regen_all_thumbnails))
+    from ..services import metrics
+    metrics.thumb_regens_total.labels(kind='all').inc()
     return {'ok': True}
 
 
@@ -158,6 +160,8 @@ async def api_generate_missing_thumbnails(request: Request, user: dict = Depends
     if _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=409, content={'error': 'already running'})
     _state.spawn_task('regen-missing', _regen_missing_thumbnails())
+    from ..services import metrics
+    metrics.thumb_regens_total.labels(kind='missing').inc()
     return {'ok': True}
 
 

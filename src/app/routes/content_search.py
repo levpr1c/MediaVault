@@ -296,6 +296,13 @@ async def api_content_search(request: Request, user: dict = Depends(require_admi
         log_debug_red('[ContentSearch] api_content_search: empty query, returning 400')
         return JSONResponse(status_code=400, content={'error': 'no query'})
 
+    # Аналитика: тип поиска — детерминированное правило. Один тег без
+    # пробелов (или запрос с namespace ':') считается tag-поиском,
+    # многословный запрос — text-поиском.
+    from ..services import metrics
+    search_type = 'tag' if (':' in q or ' ' not in q.strip()) else 'text'
+    metrics.searches_total.labels(source=sites_param, type=search_type).inc()
+
     from backends import search_tags
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai', 'jr': 'joyreactor'}
     booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
@@ -1123,6 +1130,7 @@ async def api_content_search_download_post(request: Request, user: dict = Depend
 async def _download_content(url: str, source: str, tags_str: str, tags_by_category: dict):
     """Shared logic for download endpoint."""
     log_debug_red('[ContentSearch] _download_content: source="%s" url="%s"', source, url[:80] if url else '')
+    raw_source = source
     if not url or not source:
         log_debug_red('[ContentSearch] _download_content: missing url or source, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
@@ -1237,6 +1245,8 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
         await _ensure_categories(dan_result)
 
     log_debug_red('[ContentSearch] _download_content: done path="%s" downloaded=%s tags_saved=%s', target_path, was_downloaded, bool(tags_str))
+    from ..services import metrics
+    metrics.record_download(raw_source)
     return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
 
 
@@ -1521,6 +1531,8 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
         except Exception as e:
             log_error('[ContentSearch] Comics auto-create failed: %s', e)
 
+    from ..services import metrics
+    metrics.record_download('nhentai')
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 
 
@@ -1541,6 +1553,8 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
 
     task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category)
     log_debug_red('[ContentSearch] download_async: started task_id=%s source="%s"', task_id, source)
+    from ..services import metrics
+    metrics.record_download(source)
     return {'task_id': task_id}
 
 
@@ -1564,6 +1578,8 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
 
     task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
     log_debug_red('[ContentSearch] download_manga_async: started task_id=%s gid=%s', task_id, gid)
+    from ..services import metrics
+    metrics.record_download('nhentai')
     return {'task_id': task_id}
 
 
@@ -1599,6 +1615,8 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     task_id = start_background_task('joyreactor_download', bg_download_joyreactor,
                                     post_id, title, tags_str, settings, mode)
     log_debug_red('[ContentSearch] download_joyreactor: started task_id=%s post_id=%s', task_id, post_id)
+    from ..services import metrics
+    metrics.record_download('joyreactor')
     return {'task_id': task_id}
 
 
@@ -1627,6 +1645,8 @@ async def api_content_search_download_plugin_async(request: Request, user: dict 
 
     task_id = start_background_task(site, bg_download_plugin, site, manga_url, title, tags_str, instance.scraper, request_comic, comic_title)
     log_debug_red('[ContentSearch] download_plugin_async: started task_id=%s site="%s"', task_id, site)
+    from ..services import metrics
+    metrics.record_download(site)
     return {'task_id': task_id}
 
 

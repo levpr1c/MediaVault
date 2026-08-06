@@ -26,7 +26,13 @@ def _clamp_interval(value) -> int:
 
 
 async def _collect_db_counts() -> dict[str, float]:
-    """Счётчики БД для снапшота (files/comics/users/tags/untagged) + размер файла БД."""
+    """Счётчики БД для снапшота (files/comics/users/tags/untagged) + размер файла БД.
+
+    Побочно ставит гейджи metrics.* — collect_snapshot() читает REGISTRY,
+    поэтому без установки дашборд видит нули.
+    """
+    from ..services import metrics  # lazy — конвенция против cycle import
+
     counts: dict[str, float] = {}
     try:
         async with get_async_session() as session:
@@ -34,7 +40,7 @@ async def _collect_db_counts() -> dict[str, float]:
             counts['comics_total'] = float((await session.execute(text('SELECT COUNT(*) FROM comics'))).scalar() or 0)
             counts['users_total'] = float((await session.execute(text('SELECT COUNT(*) FROM users'))).scalar() or 0)
             counts['tags_total'] = float(
-                (await session.execute(text('SELECT COUNT(DISTINCT name) FROM tag_category_members'))).scalar() or 0
+                (await session.execute(text('SELECT COUNT(DISTINCT tag_name) FROM tag_category_members'))).scalar() or 0
             )
             counts['untagged_files_total'] = float(
                 (await session.execute(text("SELECT COUNT(*) FROM files WHERE tags IS NULL OR tags = ''"))).scalar() or 0
@@ -43,6 +49,10 @@ async def _collect_db_counts() -> dict[str, float]:
         log_error('metrics_snapshot: DB counts failed: %s', e)
     with contextlib.suppress(OSError):
         counts['db_size_bytes'] = float(os.path.getsize(_DB_PATH))
+    # Ключи dict совпадают с именами гейджей в services/metrics.py —
+    # устанавливаем только успешно собранные (частичный сбой не затирает старые).
+    for name, value in counts.items():
+        getattr(metrics, name).set(value)
     return counts
 
 
@@ -59,8 +69,8 @@ async def _write_snapshot() -> None:
     """Одна итерация снапшота: собрать метрики + счётчики БД, INSERT, prune, commit."""
     from ..services import metrics  # lazy — конвенция против cycle import
 
-    snap = metrics.collect_snapshot()
-    snap.update(await _collect_db_counts())
+    snap = await _collect_db_counts()
+    snap.update(metrics.collect_snapshot())
 
     now = int(time.time())
     retention_days = max(1, int(load_settings().get('metrics_retention_days', 7) or 7))
@@ -84,6 +94,22 @@ async def _write_snapshot() -> None:
         await session.commit()
 
 
+async def _wait_interval() -> int:
+    """Ждать интервал из настроек, реагируя на смену значения во время ожидания.
+
+    Сон кусочками по ≤5с: уменьшение интервала в настройках применяется без
+    ожидания старого (при 300s новая настройка 30s иначе сработала бы через 5 минут).
+    """
+    def current_interval() -> int:
+        return _clamp_interval(load_settings().get('metrics_snapshot_interval_sec', 300))
+
+    deadline = time.monotonic() + current_interval()
+    while time.monotonic() < deadline:
+        await asyncio.sleep(min(5.0, max(0.0, deadline - time.monotonic())))
+        deadline = min(deadline, time.monotonic() + current_interval())
+    return current_interval()
+
+
 async def metrics_snapshot_loop() -> None:
     """Бесконечный цикл: интервал из настроек (clamp ≥30), снапшот + retention в итерации."""
     global _snapshot_running
@@ -93,8 +119,7 @@ async def metrics_snapshot_loop() -> None:
     _snapshot_running = True
     try:
         while True:
-            interval = _clamp_interval(load_settings().get('metrics_snapshot_interval_sec', 300))
-            await asyncio.sleep(interval)
+            interval = await _wait_interval()
             try:
                 await _write_snapshot()
                 log_debug('metrics_snapshot: snapshot written (interval=%ds)', interval)

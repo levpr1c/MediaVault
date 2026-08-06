@@ -319,7 +319,9 @@ a:hover {
 /* ── prefers-reduced-motion: все эффекты отключены ── */
 @media (prefers-reduced-motion: reduce) {
   .fx-shine,
+  .fx-shine::after,
   .fx-underline,
+  .fx-underline::after,
   .fx-spring,
   .fx-stagger,
   .fx-stagger > *,

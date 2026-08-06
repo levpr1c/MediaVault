@@ -694,21 +694,18 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .db-page {
-  --bg: #121212;
-  --surface: #1e1e1e;
-  --surface2: #2a2a2a;
-  --surface3: #383838;
-  --text: #e0e0e0;
-  --text2: #999;
-  --accent: #64b5f6;
-  --accent-hover: #42a5f5;
-  --accent-glow: rgba(100, 181, 246, 0.12);
-  --border: #333;
-  --danger: #ef5350;
-  --success: #66bb6a;
-  --font: 'IBM Plex Sans', sans-serif;
-  --radius: 8px;
-  --transition: 0.2s ease;
+  --surface: var(--surface, #1e1e1e);
+  --surface2: var(--surface2, #2a2a2a);
+  --text: var(--text, #e0e0e0);
+  --text2: var(--text2, #999);
+  --accent: var(--accent, #64b5f6);
+  --accent-hover: var(--accent-hover, #42a5f5);
+  --border: var(--border, #333);
+  --danger: var(--danger, #ef5350);
+  --success: var(--success, #66bb6a);
+  --font: var(--font, 'IBM Plex Sans', sans-serif);
+  --radius: var(--radius, 8px);
+  --transition: var(--transition, 0.2s ease);
 
   padding: 28px 32px;
   color: var(--text);

@@ -87,7 +87,8 @@ export function useSSE() {
               const data = parseDataLine(dataLine)
               if (data !== undefined) handlers.onMessage?.(data)
             } catch {
-              // малформенное событие — пропускаем
+              // малформенное событие — сообщаем и продолжаем чтение потока
+              handlers.onError?.(new Error('malformed SSE event'))
             }
           }
         }

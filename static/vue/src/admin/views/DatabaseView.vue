@@ -501,7 +501,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="db-page">
+  <div class="db-page fx-stagger">
     <div class="db-header">
       <h1 class="db-title">{{ t('admin.title.database') }}</h1>
     </div>

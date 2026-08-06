@@ -94,7 +94,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="plugins-page">
+  <div class="plugins-page fx-stagger">
     <div class="plugins-header">
       <h1 class="plugins-title">
         <PhPuzzlePiece class="plugins-title-icon" />

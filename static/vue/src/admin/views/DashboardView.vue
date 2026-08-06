@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhArrowClockwise, PhWarning } from '@phosphor-icons/vue'
 import type { EChartsOption } from 'echarts'
 import { useAdminStore, type MetricsHistoryPoint } from '../stores/useAdminStore'
 import { useECharts } from '../composables/useECharts'
+import { useTilt } from '../composables/fx/tilt'
+import { useCountUp } from '../composables/fx/countUp'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const store = useAdminStore()
 
 const loading = computed(() => store.loading)
@@ -35,23 +37,60 @@ function num(key: string): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0
 }
 
-function formatBytes(n: number): string {
-  if (n <= 0) return '0 MB'
-  const mb = n / 1024 / 1024
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+interface Kpi {
+  label: string
+  raw: number
+  unit?: string
 }
 
-const kpis = computed(() => [
-  { label: t('admin.dashboard.kpiFiles'), value: Math.round(num('files_total')).toLocaleString() },
-  { label: t('admin.dashboard.kpiComics'), value: Math.round(num('comics_total')).toLocaleString() },
-  { label: t('admin.dashboard.kpiDbSize'), value: formatBytes(num('db_size_bytes')) },
-  {
-    label: t('admin.dashboard.kpiTagged'),
-    value: Math.round(Math.max(0, num('files_total') - num('untagged_files_total'))).toLocaleString(),
-  },
-  { label: t('admin.dashboard.kpiUntagged'), value: Math.round(num('untagged_files_total')).toLocaleString() },
-  { label: t('admin.dashboard.kpiUsers'), value: Math.round(num('users_total')).toLocaleString() },
-])
+function formatBytes(n: number): { value: number; unit: string } {
+  if (n <= 0) return { value: 0, unit: 'MB' }
+  const mb = n / 1024 / 1024
+  if (mb >= 1024) return { value: Math.round((mb / 1024) * 10) / 10, unit: 'GB' }
+  return { value: Math.round(mb * 10) / 10, unit: 'MB' }
+}
+
+const kpis = computed<Kpi[]>(() => {
+  const db = formatBytes(num('db_size_bytes'))
+  return [
+    { label: t('admin.dashboard.kpiFiles'), raw: Math.round(num('files_total')) },
+    { label: t('admin.dashboard.kpiComics'), raw: Math.round(num('comics_total')) },
+    { label: t('admin.dashboard.kpiDbSize'), raw: db.value, unit: db.unit },
+    {
+      label: t('admin.dashboard.kpiTagged'),
+      raw: Math.round(Math.max(0, num('files_total') - num('untagged_files_total'))),
+    },
+    { label: t('admin.dashboard.kpiUntagged'), raw: Math.round(num('untagged_files_total')) },
+    { label: t('admin.dashboard.kpiUsers'), raw: Math.round(num('users_total')) },
+  ]
+})
+
+/* KPI-карточки: tilt (≤5°) + spotlight (--mx/--my) + count-up (активная локаль).
+   Рефы через стабильные функции с data-kpi-index — инлайн-функции в v-for
+   пересоздавались бы каждый рендер и рестартовали бы count-up с нуля. */
+const kpiCardEls = ref<(HTMLElement | null)[]>([])
+const kpiValueEls = ref<(HTMLElement | null)[]>([])
+
+function setKpiCardEl(el: unknown): void {
+  const node = el as HTMLElement | null
+  if (!node) return
+  const index = Number(node.dataset.kpiIndex)
+  if (Number.isInteger(index) && index >= 0) kpiCardEls.value[index] = node
+}
+
+function setKpiValueEl(el: unknown): void {
+  const node = el as HTMLElement | null
+  if (!node) return
+  const index = Number(node.dataset.kpiIndex)
+  if (Number.isInteger(index) && index >= 0) kpiValueEls.value[index] = node
+}
+
+for (let i = 0; i < kpis.value.length; i++) {
+  useTilt(computed(() => kpiCardEls.value[i] ?? null), { maxDeg: 5 })
+  useCountUp(computed(() => kpiValueEls.value[i] ?? null), computed(() => kpis.value[i]?.raw ?? 0), {
+    locale: locale.value,
+  })
+}
 
 // ── Производные серии для графиков ──
 function historyByName(name: string): MetricsHistoryPoint[] {
@@ -304,18 +343,28 @@ async function refresh(): Promise<void> {
   renderCharts()
 }
 
+/* Ре-рендер ECharts при смене темы (волна в AdminApp диспатчит событие). */
+function onThemeChanged(): void {
+  renderCharts()
+}
+
 onMounted(() => {
+  window.addEventListener('admin-theme-changed', onThemeChanged)
   void refresh()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('admin-theme-changed', onThemeChanged)
 })
 </script>
 
 <template>
-  <div class="dash-page">
+  <div class="dash-page fx-stagger">
     <div class="dash-header">
       <h1 class="dash-title">{{ t('admin.title.dashboard') }}</h1>
       <div class="dash-header-right">
         <span v-if="updatedAt" class="dash-updated">{{ t('admin.dashboard.updated') }}: {{ updatedAt }}</span>
-        <button class="dash-btn" :disabled="loading" @click="refresh">
+        <button class="dash-btn" :disabled="loading" data-ripple @click="refresh">
           <PhArrowClockwise class="dash-btn-icon" :class="{ 'dash-spin': loading }" />
           {{ t('admin.dashboard.refresh') }}
         </button>
@@ -327,14 +376,24 @@ onMounted(() => {
       <span>{{ loadError }}</span>
     </div>
 
-    <div class="dash-kpis">
-      <div v-for="k in kpis" :key="k.label" class="dash-kpi">
+    <div class="dash-kpis fx-stagger">
+      <div
+        v-for="(k, i) in kpis"
+        :key="k.label"
+        class="dash-kpi"
+        :data-kpi-index="i"
+        :ref="setKpiCardEl"
+        data-ripple
+      >
         <span class="dash-kpi-label">{{ k.label }}</span>
-        <span class="dash-kpi-value">{{ k.value }}</span>
+        <span class="dash-kpi-value">
+          <span :data-kpi-index="i" :ref="setKpiValueEl">0</span>
+          <span v-if="k.unit" class="dash-kpi-unit">{{ k.unit }}</span>
+        </span>
       </div>
     </div>
 
-    <div class="dash-charts">
+    <div class="dash-charts fx-stagger">
       <div class="dash-chart-card">
         <h3 class="dash-chart-title">{{ t('admin.dashboard.chartRequests') }}</h3>
         <div v-if="requestsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
@@ -496,6 +555,7 @@ onMounted(() => {
   margin-bottom: 20px;
 }
 
+/* tilt (transform через useTilt) + spotlight-пятно за курсором (--mx/--my) */
 .dash-kpi {
   display: flex;
   flex-direction: column;
@@ -503,7 +563,12 @@ onMounted(() => {
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface);
+  position: relative;
+  overflow: hidden;
+  will-change: transform;
+  background:
+    radial-gradient(600px circle at var(--mx, 50%) var(--my, 50%), var(--accent-glow), transparent 65%),
+    var(--surface);
 }
 
 .dash-kpi-label {
@@ -518,6 +583,13 @@ onMounted(() => {
   font-size: 24px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.dash-kpi-unit {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+  margin-left: 2px;
 }
 
 /* ─── Charts ─── */

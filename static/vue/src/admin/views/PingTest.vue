@@ -200,7 +200,7 @@ function getProgressWidth(id: string): string {
 </script>
 
 <template>
-  <div class="ping-test-page">
+  <div class="ping-test-page fx-stagger">
     <!-- Header -->
     <div class="pt-header">
       <h1 class="pt-title">
@@ -440,7 +440,7 @@ function getProgressWidth(id: string): string {
 .pt-progress-bar-wrap {
   width: 100%;
   height: 20px;
-  background: #374151;
+  background: var(--pt-track);
   border-radius: 4px;
   overflow: hidden;
   position: relative;
@@ -450,7 +450,7 @@ function getProgressWidth(id: string): string {
   height: 100%;
   display: flex;
   transition: width 0.3s ease;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
 }
 
 .pt-progress-bar--running {
@@ -470,24 +470,28 @@ function getProgressWidth(id: string): string {
 }
 
 .pt-progress-seg--ok {
-  background: #22c55e;
+  background: var(--pt-ok);
+  transform-origin: left center;
+  animation: pt-slash 0.2s ease-out;
 }
 
 .pt-progress-seg--error {
-  background: #ef4444;
+  background: var(--pt-err);
+  transform-origin: left center;
+  animation: pt-slash 0.2s ease-out;
 }
 
 .pt-progress-seg--running {
-  background: #3b82f6;
+  background: var(--pt-run);
   animation: seg-pulse 1.2s ease-in-out infinite;
 }
 
 .pt-progress-seg--idle {
-  background: #4b5563;
+  background: var(--pt-idle);
 }
 
 .pt-progress-seg--cut {
-  clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 0 100%);
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 100%, 0 100%);
 }
 
 @keyframes lbShimmer {
@@ -498,6 +502,21 @@ function getProgressWidth(id: string): string {
 @keyframes seg-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
+}
+
+@keyframes pt-slash {
+  0% {
+    transform: skewX(-15deg) scaleX(1);
+    filter: brightness(1.2);
+  }
+  60% {
+    transform: skewX(0deg) scaleX(1.06);
+    filter: brightness(1.2);
+  }
+  100% {
+    transform: skewX(0deg) scaleX(1);
+    filter: brightness(1);
+  }
 }
 
 /* ─── Actions ─── */

@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { computed, ref, type Component } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse } from '@phosphor-icons/vue'
-import type { Component } from 'vue'
+import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars } from '@phosphor-icons/vue'
+import { useRipple } from './composables/fx/ripple'
+import { useThemeWave } from './composables/fx/themeWave'
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 interface NavItem {
   path: string
@@ -21,11 +23,91 @@ const navItems: NavItem[] = [
   { path: '/plugins', labelKey: 'admin.nav.plugins', icon: PhPuzzlePiece },
   { path: '/ping', labelKey: 'admin.nav.ping', icon: PhPulse },
 ]
+
+/* Тема: голый toggle — вызывается из onThemeWavePeak (на пике волны, T5). */
+const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light')
+const themeIcon = computed<Component>(() => (theme.value === 'dark' ? PhSunDim : PhMoonStars))
+
+function toggleTheme() {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
+  theme.value = next
+  document.documentElement.setAttribute('data-theme', next)
+  fetch('/api/theme', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ theme: next }),
+  })
+}
+
+/* Волна смены темы: смена data-theme + POST происходят на пике волны (~40%). */
+const themeBtnHeaderRef = ref<HTMLElement | null>(null)
+const themeBtnFooterRef = ref<HTMLElement | null>(null)
+
+function onThemeWavePeak(): void {
+  toggleTheme()
+  window.dispatchEvent(new CustomEvent('admin-theme-changed'))
+}
+
+useThemeWave(themeBtnHeaderRef, onThemeWavePeak)
+useThemeWave(themeBtnFooterRef, onThemeWavePeak)
+
+/* Ripple по всему shell: кнопки темы/локали, dash-btn, KPI-карточки и т.д. */
+const shellRef = ref<HTMLElement | null>(null)
+useRipple(shellRef)
+
+/* Локаль: единый механизм legacy (localStorage + кука + documentElement.lang + событие). */
+function toggleLocale() {
+  const next = locale.value === 'en' ? 'ru' : 'en'
+  locale.value = next
+  localStorage.setItem('mediavault_lang', next)
+  document.cookie = 'mediavault_lang=' + next + ';path=/;max-age=31536000'
+  document.documentElement.lang = next
+  document.dispatchEvent(new CustomEvent('languageChanged', { detail: { lang: next } }))
+}
 </script>
 
 <template>
-  <div class="admin-shell">
-    <!-- Sidebar -->
+  <div class="admin-shell" ref="shellRef">
+    <!-- Header (режим <2:1) -->
+    <header class="admin-header">
+      <div class="admin-brand">
+        <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+          <polyline points="22 4 12 14.01 9 11.01" />
+        </svg>
+        <span class="admin-brand-text">MediaVault</span>
+      </div>
+
+      <nav class="admin-nav">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.path"
+          :to="item.path"
+          class="admin-nav-item fx-underline"
+          :class="{ 'admin-nav-item--active': route.path === item.path, 'fx-underline--active': route.path === item.path }"
+          :title="t(item.labelKey)"
+        >
+          <component :is="item.icon" class="admin-nav-icon fx-spring" />
+          <span class="admin-nav-label">{{ t(item.labelKey) }}</span>
+        </RouterLink>
+      </nav>
+
+      <div class="admin-header-actions">
+        <button
+          class="admin-theme-btn"
+          type="button"
+          :title="t('settings.theme.label')"
+          :aria-label="t('settings.theme.label')"
+          ref="themeBtnHeaderRef"
+          data-ripple
+        >
+          <component :is="themeIcon" />
+        </button>
+        <button class="admin-lang-btn" type="button" data-ripple @click="toggleLocale">{{ locale.toUpperCase() }}</button>
+      </div>
+    </header>
+
+    <!-- Sidebar (режим >=2:1) -->
     <aside class="admin-sidebar">
       <div class="admin-brand">
         <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -40,13 +122,28 @@ const navItems: NavItem[] = [
           v-for="item in navItems"
           :key="item.path"
           :to="item.path"
-          class="admin-nav-item"
-          :class="{ 'admin-nav-item--active': route.path === item.path }"
+          class="admin-nav-item fx-underline"
+          :class="{ 'admin-nav-item--active': route.path === item.path, 'fx-underline--active': route.path === item.path }"
+          :title="t(item.labelKey)"
         >
-          <component :is="item.icon" class="admin-nav-icon" />
+          <component :is="item.icon" class="admin-nav-icon fx-spring" />
           <span class="admin-nav-label">{{ t(item.labelKey) }}</span>
         </RouterLink>
       </nav>
+
+      <div class="admin-sidebar-footer">
+        <button
+          class="admin-theme-btn"
+          type="button"
+          :title="t('settings.theme.label')"
+          :aria-label="t('settings.theme.label')"
+          ref="themeBtnFooterRef"
+          data-ripple
+        >
+          <component :is="themeIcon" />
+        </button>
+        <button class="admin-lang-btn" type="button" data-ripple @click="toggleLocale">{{ locale.toUpperCase() }}</button>
+      </div>
     </aside>
 
     <!-- Main content -->
@@ -60,21 +157,59 @@ const navItems: NavItem[] = [
 /* ─── Layout ─── */
 .admin-shell {
   display: flex;
+  flex-direction: column; /* базовое состояние = хеддер (aspect < 2:1) */
   height: 100vh;
-  background: #121212;
-  color: #e0e0e0;
+  background: var(--bg);
+  color: var(--text);
   font-family: 'IBM Plex Sans', sans-serif;
 }
 
-/* ─── Sidebar ─── */
+/* ─── Header (режим <2:1) ─── */
+.admin-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 56px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--surface2);
+}
+
+.admin-header .admin-brand {
+  padding: 0 10px;
+  border-bottom: none;
+}
+
+.admin-header .admin-nav-item {
+  padding: 6px 10px;
+}
+
+.admin-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto; /* spacer: кнопки справа */
+}
+
+/* ─── Sidebar (режим >=2:1) ─── */
 .admin-sidebar {
   width: 220px;
   min-width: 220px;
-  background: #1a1a1a;
-  border-right: 1px solid #2a2a2a;
-  display: flex;
+  background: var(--surface);
+  border-right: 1px solid var(--surface2);
+  display: none; /* базовое состояние = хеддер */
   flex-direction: column;
-  overflow-y: auto;
+  overflow: hidden;
+}
+
+.admin-sidebar-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px;
+  border-top: 1px solid var(--surface2);
+  margin-top: auto; /* кнопки внизу сайдбара */
 }
 
 .admin-brand {
@@ -82,29 +217,40 @@ const navItems: NavItem[] = [
   align-items: center;
   gap: 10px;
   padding: 20px 18px;
-  border-bottom: 1px solid #2a2a2a;
+  border-bottom: 1px solid var(--surface2);
+  transition: opacity var(--transition);
+}
+
+.admin-brand:hover {
+  opacity: 0.85;
 }
 
 .admin-brand-icon {
   width: 22px;
   height: 22px;
-  color: #64b5f6;
+  color: var(--brand); /* зелёный силуэт */
   flex-shrink: 0;
+  transition: transform var(--transition);
+}
+
+.admin-brand:hover .admin-brand-icon {
+  transform: scale(1.05);
 }
 
 .admin-brand-text {
   font-size: 16px;
   font-weight: 700;
-  color: #e0e0e0;
+  color: var(--text);
 }
 
 /* ─── Navigation ─── */
 .admin-nav {
   flex: 1;
-  padding: 12px 8px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row; /* хеддер: горизонтально */
+  align-items: center;
   gap: 2px;
+  padding: 0 4px;
 }
 
 .admin-nav-item {
@@ -113,7 +259,7 @@ const navItems: NavItem[] = [
   gap: 10px;
   padding: 10px 12px;
   border-radius: 8px;
-  color: #999;
+  color: var(--text2);
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
@@ -121,13 +267,13 @@ const navItems: NavItem[] = [
 }
 
 .admin-nav-item:hover {
-  background: #2a2a2a;
-  color: #e0e0e0;
+  background: var(--surface2);
+  color: var(--text);
 }
 
 .admin-nav-item--active {
-  background: rgba(100, 181, 246, 0.12);
-  color: #64b5f6;
+  background: var(--accent-glow);
+  color: var(--accent);
 }
 
 .admin-nav-icon {
@@ -136,8 +282,49 @@ const navItems: NavItem[] = [
   flex-shrink: 0;
 }
 
+/* Пружина иконки при наведении на всю ссылку (не только на svg) */
+.admin-nav-item:hover .fx-spring {
+  transform: scale(1.15);
+}
+
+.admin-nav-item:active .fx-spring {
+  transform: scale(0.9);
+}
+
 .admin-nav-label {
   white-space: nowrap;
+}
+
+/* ─── Кнопки темы/локали (голый toggle, волна — T5) ─── */
+.admin-theme-btn,
+.admin-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative; /* для ripple-инка */
+  overflow: hidden;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+
+.admin-theme-btn:hover,
+.admin-lang-btn:hover {
+  background: var(--surface3);
+  color: var(--text);
+}
+
+.admin-theme-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 /* ─── Main content ─── */
@@ -145,5 +332,34 @@ const navItems: NavItem[] = [
   flex: 1;
   overflow-y: auto;
   position: relative;
+  min-width: 0;
+}
+
+/* ─── Sidebar mode (aspect >= 2:1) — ОДНА media-query ─── */
+@media (min-aspect-ratio: 2/1) {
+  .admin-shell { flex-direction: row; }
+  .admin-sidebar { display: flex; }
+  .admin-header { display: none; }
+  .admin-nav {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 12px 8px;
+    overflow-y: auto;
+  }
+}
+
+/* Коллапс сайдбара: узкие широкие экраны → рейл 64px, иконки + title */
+@media (min-aspect-ratio: 2/1) and (max-width: 1100px) {
+  .admin-sidebar { width: 64px; min-width: 64px; }
+  .admin-brand { justify-content: center; padding: 16px 0; }
+  .admin-nav-item { justify-content: center; }
+  .admin-nav-label, .admin-brand-text { display: none; }
+  .admin-sidebar-footer { flex-direction: column; justify-content: center; padding: 12px 0; }
+}
+
+/* Коллапс хеддера: узкие экраны → иконки + title */
+@media (max-width: 900px) {
+  .admin-header .admin-nav-label { display: none; }
 }
 </style>

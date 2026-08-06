@@ -153,7 +153,7 @@ async function confirmPassword(): Promise<void> {
 </script>
 
 <template>
-  <div class="uv-page">
+  <div class="uv-page fx-stagger">
     <div class="uv-header">
       <h1 class="uv-title">{{ t('admin.title.users') }}</h1>
       <button class="uv-btn uv-btn-primary uv-add-btn" @click="openAdd">

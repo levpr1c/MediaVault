@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="api-page">
+  <div class="api-page fx-stagger">
     <div class="api-header">
       <h1 class="api-title">{{ t('admin.title.apiKeys') }}</h1>
     </div>

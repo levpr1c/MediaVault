@@ -8,7 +8,7 @@
 |---|---|---|
 | **Lightbox** | `static/vue/src/components/Lightbox*.vue` | Полноэкранный просмотр: Shell/Panel/Toolbar/Gallery/Manga |
 | **ContentSearch** | `static/vue/src/components/ContentSearch.vue` | Поиск контента из интернета |
-| **Admin** | `static/vue/src/admin/` | Vue admin panel (роуты `/api/admin-vue/*`) |
+| **Admin** | `static/vue/src/admin/` | Vue admin panel (страницы на `/admin`, API `/api/admin-vue/*`) |
 | **Entry** | `static/vue/src/main.ts` | Lightbox singleton + условные монтирования |
 
 Стек: Vue 3, Vue Router, @phosphor-icons/vue, @primeicons/vue, @yeger/vue-masonry-wall, Tailwind CSS v4. Dev: Vite, Vitest, Playwright, vue-tsc, TS 5.7.
@@ -34,7 +34,7 @@ Vanilla JS без сборщика. Директории:
 
 | Группа | Шаблоны |
 |---|---|
-| Admin | `admin/admin.html`, `admin-vue.html` |
+| Admin | `admin.html` (Vue SPA) |
 | Content-mgmt | `content-mgmt/tags.html`, `content-search.html` |
 | Shared | `shared/gallery.html`, `shared/comics-list.html`, `shared/macros.html`, `shared/popular_tags.html`, `shared/view.html` |
 | Tagfetch | `tagfetch/...` |

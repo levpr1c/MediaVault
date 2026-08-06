@@ -87,7 +87,7 @@ def test_path_normalization_for_digit_segments(client):
     assert client.get('/api/admin/users/7').status_code == 405
 
     users_samples = [
-        s for s in _metric_samples('http_requests_total') if s.labels.get('path', '').startswith('/api/admin/users')
+        s for s in _metric_samples('http_requests_total') if s.labels.get('path', '').startswith('/api/admin/users/')
     ]
     assert users_samples, 'no http_requests_total samples for /api/admin/users*'
     paths = {s.labels['path'] for s in users_samples}

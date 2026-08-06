@@ -3,9 +3,9 @@ import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
 /**
  * Фабрика роутера — история инжектится снаружи, чтобы тесты могли
  * подсунуть createMemoryHistory(), а боевое приложение использует
- * createWebHistory('/admin-vue/') (ренейм base — в T15).
+ * createWebHistory('/admin/') — SPA живёт на /admin (T15).
  */
-export function createAdminRouter(history: RouterHistory = createWebHistory('/admin-vue/')) {
+export function createAdminRouter(history: RouterHistory = createWebHistory('/admin/')) {
   return createRouter({
     history,
     routes: [

@@ -198,8 +198,7 @@
         "preview": "Preview",
         "details": "Details"
       }
-    },
-    "legacyAdmin": "Legacy Admin"
+    }
   },
   "settings": {
     "readonlyNote": "Read-only mode: only administrators can change settings.",

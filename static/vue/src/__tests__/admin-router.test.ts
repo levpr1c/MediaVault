@@ -11,15 +11,21 @@ afterEach(() => {
 
 describe('admin router', () => {
   it('redirects / to /dashboard', async () => {
-    const router = createAdminRouter(createMemoryHistory('/admin-vue/'))
+    const router = createAdminRouter(createMemoryHistory('/admin/'))
     await router.push('/')
     expect(router.currentRoute.value.path).toBe('/dashboard')
   })
 
   it('resolves /dashboard to the dashboard view component', async () => {
-    const router = createAdminRouter(createMemoryHistory('/admin-vue/'))
+    const router = createAdminRouter(createMemoryHistory('/admin/'))
     await router.push('/dashboard')
     expect(router.currentRoute.value.name).toBe('dashboard')
+  })
+
+  it('defaults to web history with base /admin', () => {
+    const router = createAdminRouter()
+    // vue-router нормализует createWebHistory('/admin/') → base '/admin'
+    expect(router.options.history.base).toBe('/admin')
   })
 })
 

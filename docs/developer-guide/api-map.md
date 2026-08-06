@@ -8,7 +8,7 @@ FastAPI, 13 router-модулей, ~120 эндпоинтов. Все роуте�
 |---|---|---|
 | `auth` | `/api/login`, `/api/logout`, `/api/auth_status`, `/api/set_password` | `src/app/routes/auth.py` |
 | `admin` | `/api/admin/users`, `/api/admin/dashboard`, `/api/admin/plugins`, `/api/scan_*` | `src/app/routes/admin.py` |
-| `admin_vue` | `/api/admin-vue/*` (Vue admin panel) | `src/app/routes/admin_vue.py` |
+| `admin_vue` | `/admin` (SPA) + `/api/admin-vue/*` (Ping Test) | `src/app/routes/admin_vue.py` |
 | `media` | `/api/gallery`, `/api/browse`, `/api/thumbnail`, `/api/fileinfo`, `/api/similar` | `src/app/routes/media.py` |
 | `tags` | `/api/tags`, `/api/tags/bulk`, `/api/tags/autocomplete`, `/api/tags/resolve` | `src/app/routes/tags.py` |
 | `tagfetch` | `/api/auto_status`, `/api/categories`, `/api/auto_scan` | `src/app/routes/tagfetch.py` |

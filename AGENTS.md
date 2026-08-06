@@ -90,13 +90,14 @@ MediaVault/
 | `/content-mgmt/tags-manage` | `content-mgmt/tags.html` | Управление тегами |
 | `/content-mgmt/comics-tags` | — | Drag-n-drop теги комиксов |
 | `/content-mgmt/comics-edit` | — | Редактор комиксов |
-| `/admin` | `admin/admin.html` | Админ-панель |
+| `/admin` | `admin.html` (Vue SPA) | Админ-панель |
 
-### API (JSON) — разбит по 12 router-модулям
+### API (JSON) — разбит по router-модулям
 | Router | Маршруты | Описание |
 |--------|----------|----------|
 | `auth` | `/api/login`, `/api/logout`, `/api/auth_status`, `/api/set_password` | Аутентификация |
 | `admin` | `/api/admin/users`, `/api/admin/dashboard`, `/api/admin/plugins`, `/api/scan_*` | Админ |
+| `admin_vue` | `/api/admin-vue/sources`, `/api/admin-vue/ping-test`, `/api/admin-vue/source-test` | Vue SPA Ping Test (страницы на `/admin`) |
 | `media` | `/api/gallery`, `/api/browse`, `/api/thumbnail`, `/api/fileinfo`, `/api/similar` | Медиа |
 | `tags` | `/api/tags`, `/api/tags/bulk`, `/api/tags/autocomplete`, `/api/tags/resolve` | Теги |
 | `tagfetch` | `/api/auto_status`, `/api/categories`, `/api/auto_scan`, `/api/comics/auto-tagfetch*` | Tagfetch |

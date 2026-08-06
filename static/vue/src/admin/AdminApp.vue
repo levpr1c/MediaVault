@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhX } from '@phosphor-icons/vue'
+import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse } from '@phosphor-icons/vue'
 import type { Component } from 'vue'
 
 const route = useRoute()
@@ -47,14 +47,6 @@ const navItems: NavItem[] = [
           <span class="admin-nav-label">{{ t(item.labelKey) }}</span>
         </RouterLink>
       </nav>
-
-      <div class="admin-sidebar-footer">
-        <!-- Legacy Admin: удалится в T15 вместе с ренеймом base -->
-        <a href="/admin" class="admin-back-link">
-          <PhX class="admin-back-icon" />
-          <span>{{ t('admin.legacyAdmin') }}</span>
-        </a>
-      </div>
     </aside>
 
     <!-- Main content -->
@@ -146,35 +138,6 @@ const navItems: NavItem[] = [
 
 .admin-nav-label {
   white-space: nowrap;
-}
-
-/* ─── Sidebar footer ─── */
-.admin-sidebar-footer {
-  padding: 12px 8px;
-  border-top: 1px solid #2a2a2a;
-}
-
-.admin-back-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  color: #777;
-  text-decoration: none;
-  font-size: 13px;
-  transition: all 0.15s ease;
-}
-
-.admin-back-link:hover {
-  background: #2a2a2a;
-  color: #ef5350;
-}
-
-.admin-back-icon {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
 }
 
 /* ─── Main content ─── */

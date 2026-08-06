@@ -4,7 +4,7 @@
 
 ## Vue admin panel
 
-Админка переведена на Vue 3 (маршруты `/api/admin-vue/*`). Разделы:
+Админка — Vue 3 SPA на `/admin` (Ping Test использует `/api/admin-vue/*`). Разделы:
 
 | Раздел | Описание |
 |---|---|

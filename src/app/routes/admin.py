@@ -4,18 +4,15 @@
 """
 
 import datetime as _dt
-import json
 import os
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 
-from .. import render_template
-from ..auth import _has_users, _invalidate_users_cache, require_admin
+from ..auth import _invalidate_users_cache, require_admin
 from ..config import _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
-from ..i18n import LOCALE
 
 admin_router = APIRouter()
 
@@ -24,23 +21,6 @@ from ..state import settings as _settings, spawn_task
 
 
 # ── Routes ────────────────────────────────────────────────────────────────
-
-
-@admin_router.get('/admin')
-async def admin_panel(request: Request):
-    if await _has_users():
-        if not request.session.get('authenticated'):
-            return RedirectResponse('/login', status_code=303)
-        if request.session.get('role') != 'admin':
-            return RedirectResponse('/', status_code=303)
-    s = load_settings()
-    theme = s.get('theme', 'dark')
-    async with get_async_session() as session:
-        row = (await session.execute(text('SELECT id FROM users WHERE id = :uid'),
-                                     {'uid': request.session.get('user_id', 0)})).fetchone()
-    return render_template(request, 'admin/admin.html', page='admin', theme=theme, s=s,
-                           self_id=row[0] if row else 0,
-                           LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False))
 
 
 @admin_router.get('/content-mgmnt')

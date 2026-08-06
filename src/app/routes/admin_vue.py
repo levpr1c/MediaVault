@@ -1,4 +1,4 @@
-"""Admin Vue SPA routes: /admin-vue page + Ping Test SSE + Sources API.
+"""Admin Vue SPA routes: /admin page + Ping Test SSE + Sources API.
 
 Экспорт: admin_vue_router
 """
@@ -68,18 +68,18 @@ _SOURCE_PING_URLS = {
 }
 
 
-@admin_vue_router.get('/admin-vue')
+@admin_vue_router.get('/admin')
 async def admin_vue_page(request: Request, user: dict = Depends(require_admin)):
     s = load_settings()
-    return render_template(request, 'admin-vue.html', page='admin-vue', s=s,
+    return render_template(request, 'admin.html', page='admin', s=s,
                            self_id=await _current_user_id(request))
 
 
-@admin_vue_router.get('/admin-vue/{path:path}')
+@admin_vue_router.get('/admin/{path:path}')
 async def admin_vue_catch_all(request: Request, path: str, user: dict = Depends(require_admin)):
     """Catch-all для Vue Router HTML5 history mode."""
     s = load_settings()
-    return render_template(request, 'admin-vue.html', page='admin-vue', s=s,
+    return render_template(request, 'admin.html', page='admin', s=s,
                            self_id=await _current_user_id(request))
 
 

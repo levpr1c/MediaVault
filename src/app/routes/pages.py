@@ -157,10 +157,10 @@ async def _get_tag_categories():
 async def favicon(request: Request):
     return HTMLResponse(
         content=(
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
-            '<rect width="32" height="32" rx="6" fill="#6c5ce7"/>'
-            '<text x="16" y="22" text-anchor="middle" font-size="18" '
-            'font-weight="bold" fill="white">M</text></svg>'
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3730a3"/><stop offset="1" stop-color="#818cf8"/></linearGradient></defs>'
+            '<rect width="24" height="24" rx="5" fill="url(#g)"/>'
+            '<path fill="#ffffff" d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>'
         ),
         media_type='image/svg+xml',
     )

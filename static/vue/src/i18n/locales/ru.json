@@ -146,6 +146,19 @@
       "credStatus": "Активное хранилище",
       "reveal": "Показать ключ",
       "hide": "Скрыть ключ"
+    },
+    "plugins": {
+      "name": "Название",
+      "version": "Версия",
+      "author": "Автор",
+      "type": "Тип",
+      "status": "Статус",
+      "enabled": "Включён",
+      "empty": "Плагины не найдены",
+      "statusLoaded": "Загружен",
+      "statusDisabled": "Отключён",
+      "enablePlugin": "Включить плагин {name}",
+      "disablePlugin": "Отключить плагин {name}"
     }
   },
   "settings": {

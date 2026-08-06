@@ -14,6 +14,29 @@ interface UsersResponse {
   users: AdminUser[]
 }
 
+export interface MetricsHistoryPoint {
+  ts: number
+  name: string
+  value: number
+  labels: Record<string, string>
+}
+
+export interface RecentActivityItem {
+  id: number
+  filename: string
+  path: string
+  filetype: string
+  created_at: string
+}
+
+interface HistoryResponse {
+  points: MetricsHistoryPoint[]
+}
+
+interface DashboardResponse {
+  recent_activity: RecentActivityItem[]
+}
+
 // ─── Тонкая fetch-обёртка ────────────────────────────────────────────────────
 // Единственное место, где ходим в сеть: общие обработка !ok и парсинг JSON.
 // Ошибки пробрасываются в action, который складывает их в state.error.
@@ -45,6 +68,8 @@ export const useAdminStore = defineStore('admin', () => {
   const users = ref<AdminUser[]>([])
   const settings = ref<Record<string, unknown>>({})
   const metrics = ref<Record<string, unknown>>({})
+  const history = ref<MetricsHistoryPoint[]>([])
+  const recentActivity = ref<RecentActivityItem[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -80,6 +105,29 @@ export const useAdminStore = defineStore('admin', () => {
     error.value = null
     try {
       metrics.value = await fetchJson<Record<string, unknown>>('/api/admin/metrics')
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : String(err)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  // ── Dashboard (T8) ──
+  // /api/admin/dashboard зовём ТОЛЬКО ради recent_activity (см. план T8),
+  // снапшот + история — из метрик-эндпоинтов. Параллельно, один loading/error.
+
+  async function loadDashboard(): Promise<void> {
+    loading.value = true
+    error.value = null
+    try {
+      const [snap, hist, dash] = await Promise.all([
+        fetchJson<Record<string, unknown>>('/api/admin/metrics'),
+        fetchJson<HistoryResponse>('/api/admin/metrics/history?hours=24'),
+        fetchJson<DashboardResponse>('/api/admin/dashboard'),
+      ])
+      metrics.value = snap
+      history.value = hist.points ?? []
+      recentActivity.value = dash.recent_activity ?? []
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
     } finally {
@@ -127,11 +175,14 @@ export const useAdminStore = defineStore('admin', () => {
     users,
     settings,
     metrics,
+    history,
+    recentActivity,
     loading,
     error,
     loadUsers,
     loadSettings,
     loadMetrics,
+    loadDashboard,
     addUser,
     deleteUser,
     setRole,

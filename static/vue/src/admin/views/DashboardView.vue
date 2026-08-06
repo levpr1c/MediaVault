@@ -1,33 +1,636 @@
 <script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { PhArrowClockwise, PhWarning } from '@phosphor-icons/vue'
+import type { EChartsOption } from 'echarts'
+import { useAdminStore, type MetricsHistoryPoint } from '../stores/useAdminStore'
+import { useECharts } from '../composables/useECharts'
 
 const { t } = useI18n()
+const store = useAdminStore()
+
+const loading = computed(() => store.loading)
+const loadError = computed(() => store.error)
+const recentActivity = computed(() => store.recentActivity)
+const updatedAt = ref('')
+
+// ── Chart refs + composables ──
+const requestsEl = ref<HTMLElement | null>(null)
+const latencyEl = ref<HTMLElement | null>(null)
+const errorsEl = ref<HTMLElement | null>(null)
+const sourcesEl = ref<HTMLElement | null>(null)
+const devicesEl = ref<HTMLElement | null>(null)
+const downloadsEl = ref<HTMLElement | null>(null)
+
+const requests = useECharts(requestsEl)
+const latency = useECharts(latencyEl)
+const errors = useECharts(errorsEl)
+const sources = useECharts(sourcesEl)
+const devices = useECharts(devicesEl)
+const downloads = useECharts(downloadsEl)
+
+// ── Данные из снапшота ──
+function num(key: string): number {
+  const v = store.metrics[key]
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+function formatBytes(n: number): string {
+  if (n <= 0) return '0 MB'
+  const mb = n / 1024 / 1024
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
+
+const kpis = computed(() => [
+  { label: t('admin.dashboard.kpiFiles'), value: Math.round(num('files_total')).toLocaleString() },
+  { label: t('admin.dashboard.kpiComics'), value: Math.round(num('comics_total')).toLocaleString() },
+  { label: t('admin.dashboard.kpiDbSize'), value: formatBytes(num('db_size_bytes')) },
+  {
+    label: t('admin.dashboard.kpiTagged'),
+    value: Math.round(Math.max(0, num('files_total') - num('untagged_files_total'))).toLocaleString(),
+  },
+  { label: t('admin.dashboard.kpiUntagged'), value: Math.round(num('untagged_files_total')).toLocaleString() },
+  { label: t('admin.dashboard.kpiUsers'), value: Math.round(num('users_total')).toLocaleString() },
+])
+
+// ── Производные серии для графиков ──
+function historyByName(name: string): MetricsHistoryPoint[] {
+  return store.history.filter((p) => p.name === name).sort((a, b) => a.ts - b.ts)
+}
+
+const requestsData = computed(() => {
+  const rows = historyByName('http_requests_total')
+  const out: { ts: number; rate: number }[] = []
+  for (let i = 1; i < rows.length; i++) {
+    const dt = rows[i].ts - rows[i - 1].ts
+    if (dt <= 0) continue
+    const dv = Math.max(0, rows[i].value - rows[i - 1].value)
+    out.push({ ts: rows[i].ts, rate: (dv / dt) * 60 })
+  }
+  return out
+})
+
+const errorsData = computed(() => historyByName('http_errors_total'))
+
+const latencyData = computed(() => {
+  const buckets = store.metrics.latency_buckets
+  if (!Array.isArray(buckets)) return []
+  const rows = buckets as { le: string; count: number }[]
+  const out: { le: string; count: number }[] = []
+  let prev = 0
+  for (const b of rows) {
+    out.push({ le: b.le, count: Math.max(0, b.count - prev) })
+    prev = b.count
+  }
+  return out
+})
+
+const sourcesData = computed(() => {
+  const status = store.metrics.source_status
+  if (typeof status !== 'object' || status === null) return []
+  return Object.entries(status as Record<string, number>).map(([site, v]) => ({ site, up: v > 0 }))
+})
+
+const devicesData = computed(() => {
+  const d = store.metrics.logins_by_device
+  if (typeof d !== 'object' || d === null) return []
+  return Object.entries(d as Record<string, number>).map(([device, count]) => ({ device, count }))
+})
+
+const downloadsData = computed(() => {
+  const d = store.metrics.downloads_by_site
+  if (typeof d !== 'object' || d === null) return []
+  return Object.entries(d as Record<string, number>).map(([site, count]) => ({ site, count }))
+})
+
+// ── Тема: цвета из CSS-переменных base.css (data-theme на <html>) ──
+interface ThemeColors {
+  text: string
+  text2: string
+  border: string
+  accent: string
+  success: string
+  danger: string
+}
+
+function cssColor(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value || fallback
+}
+
+function theme(): ThemeColors {
+  return {
+    text: cssColor('--text', '#e0e0e0'),
+    text2: cssColor('--text2', '#999'),
+    border: cssColor('--border', '#333'),
+    accent: cssColor('--accent', '#64b5f6'),
+    success: cssColor('--success', '#66bb6a'),
+    danger: cssColor('--danger', '#ef5350'),
+  }
+}
+
+// ── Опции ECharts ──
+function timeLineOption(data: [number, number][], color: string): EChartsOption {
+  const th = theme()
+  return {
+    tooltip: { trigger: 'axis' },
+    grid: { left: 48, right: 16, top: 16, bottom: 32 },
+    xAxis: { type: 'time', axisLabel: { color: th.text2 }, axisLine: { lineStyle: { color: th.border } } },
+    yAxis: { type: 'value', axisLabel: { color: th.text2 }, splitLine: { lineStyle: { color: th.border } } },
+    series: [
+      {
+        type: 'line',
+        symbol: 'none',
+        smooth: true,
+        lineStyle: { color, width: 2 },
+        areaStyle: { opacity: 0.15, color },
+        data,
+      },
+    ],
+  }
+}
+
+function barOption(categories: string[], values: number[], color: string): EChartsOption {
+  const th = theme()
+  return {
+    tooltip: { trigger: 'axis' },
+    grid: { left: 48, right: 16, top: 16, bottom: 32 },
+    xAxis: {
+      type: 'category',
+      data: categories,
+      axisLabel: { color: th.text2, interval: 0, rotate: categories.length > 4 ? 20 : 0 },
+      axisLine: { lineStyle: { color: th.border } },
+    },
+    yAxis: { type: 'value', axisLabel: { color: th.text2 }, splitLine: { lineStyle: { color: th.border } } },
+    series: [{ type: 'bar', barWidth: '46%', data: values, itemStyle: { color } }],
+  }
+}
+
+function requestsOption(): EChartsOption {
+  return timeLineOption(
+    requestsData.value.map((p) => [p.ts * 1000, +p.rate.toFixed(2)]),
+    theme().accent,
+  )
+}
+
+function errorsOption(): EChartsOption {
+  return timeLineOption(errorsData.value.map((p) => [p.ts * 1000, p.value]), theme().danger)
+}
+
+function latencyOption(): EChartsOption {
+  return barOption(
+    latencyData.value.map((b) => b.le),
+    latencyData.value.map((b) => b.count),
+    theme().accent,
+  )
+}
+
+function sourcesOption(): EChartsOption {
+  const th = theme()
+  return {
+    tooltip: { trigger: 'axis' },
+    grid: { left: 48, right: 16, top: 16, bottom: 40 },
+    xAxis: {
+      type: 'category',
+      data: sourcesData.value.map((s) => s.site),
+      axisLabel: { color: th.text2, interval: 0, rotate: 20 },
+      axisLine: { lineStyle: { color: th.border } },
+    },
+    yAxis: { type: 'value', min: 0, max: 1, axisLabel: { color: th.text2 }, splitLine: { lineStyle: { color: th.border } } },
+    series: [
+      {
+        type: 'bar',
+        barWidth: '46%',
+        data: sourcesData.value.map((s) => ({
+          value: s.up ? 1 : 0,
+          itemStyle: { color: s.up ? th.success : th.danger },
+        })),
+      },
+    ],
+  }
+}
+
+function devicesOption(): EChartsOption {
+  return barOption(
+    devicesData.value.map((d) => d.device),
+    devicesData.value.map((d) => d.count),
+    theme().accent,
+  )
+}
+
+function downloadsOption(): EChartsOption {
+  const th = theme()
+  return {
+    tooltip: { trigger: 'item' },
+    series: [
+      {
+        type: 'pie',
+        radius: ['42%', '68%'],
+        label: { color: th.text2 },
+        data: downloadsData.value.map((d) => ({ name: d.site, value: d.count })),
+      },
+    ],
+  }
+}
+
+// ── Рендер ──
+function renderRequests(): void {
+  if (requestsData.value.length === 0) {
+    requests.dispose()
+    return
+  }
+  requests.init()
+  requests.setOption(requestsOption())
+}
+
+function renderLatency(): void {
+  if (latencyData.value.length === 0) {
+    latency.dispose()
+    return
+  }
+  latency.init()
+  latency.setOption(latencyOption())
+}
+
+function renderErrors(): void {
+  if (errorsData.value.length === 0) {
+    errors.dispose()
+    return
+  }
+  errors.init()
+  errors.setOption(errorsOption())
+}
+
+function renderSources(): void {
+  if (sourcesData.value.length === 0) {
+    sources.dispose()
+    return
+  }
+  sources.init()
+  sources.setOption(sourcesOption())
+}
+
+function renderDevices(): void {
+  if (devicesData.value.length === 0) {
+    devices.dispose()
+    return
+  }
+  devices.init()
+  devices.setOption(devicesOption())
+}
+
+function renderDownloads(): void {
+  if (downloadsData.value.length === 0) {
+    downloads.dispose()
+    return
+  }
+  downloads.init()
+  downloads.setOption(downloadsOption())
+}
+
+function renderCharts(): void {
+  renderRequests()
+  renderLatency()
+  renderErrors()
+  renderSources()
+  renderDevices()
+  renderDownloads()
+}
+
+async function refresh(): Promise<void> {
+  await store.loadDashboard()
+  updatedAt.value = new Date().toLocaleTimeString()
+  await nextTick()
+  renderCharts()
+}
+
+onMounted(() => {
+  void refresh()
+})
 </script>
 
 <template>
-  <section class="admin-view">
-    <h1 class="admin-view-title">{{ t('admin.title.dashboard') }}</h1>
-    <p class="admin-view-note">Placeholder — T8</p>
-  </section>
+  <div class="dash-page">
+    <div class="dash-header">
+      <h1 class="dash-title">{{ t('admin.title.dashboard') }}</h1>
+      <div class="dash-header-right">
+        <span v-if="updatedAt" class="dash-updated">{{ t('admin.dashboard.updated') }}: {{ updatedAt }}</span>
+        <button class="dash-btn" :disabled="loading" @click="refresh">
+          <PhArrowClockwise class="dash-btn-icon" :class="{ 'dash-spin': loading }" />
+          {{ t('admin.dashboard.refresh') }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="loadError" class="dash-banner dash-banner-error">
+      <PhWarning class="dash-banner-icon" />
+      <span>{{ loadError }}</span>
+    </div>
+
+    <div class="dash-kpis">
+      <div v-for="k in kpis" :key="k.label" class="dash-kpi">
+        <span class="dash-kpi-label">{{ k.label }}</span>
+        <span class="dash-kpi-value">{{ k.value }}</span>
+      </div>
+    </div>
+
+    <div class="dash-charts">
+      <div class="dash-chart-card">
+        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartRequests') }}</h3>
+        <div v-if="requestsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
+        <div v-else ref="requestsEl" class="dash-chart"></div>
+      </div>
+
+      <div class="dash-chart-card">
+        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartLatency') }}</h3>
+        <div v-if="latencyData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
+        <div v-else ref="latencyEl" class="dash-chart"></div>
+      </div>
+
+      <div class="dash-chart-card">
+        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartErrors') }}</h3>
+        <div v-if="errorsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
+        <div v-else ref="errorsEl" class="dash-chart"></div>
+      </div>
+
+      <div class="dash-chart-card">
+        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartSources') }}</h3>
+        <div v-if="sourcesData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
+        <div v-else ref="sourcesEl" class="dash-chart"></div>
+      </div>
+
+      <div class="dash-chart-card">
+        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartDevices') }}</h3>
+        <div v-if="devicesData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
+        <div v-else ref="devicesEl" class="dash-chart"></div>
+      </div>
+
+      <div class="dash-chart-card">
+        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartDownloads') }}</h3>
+        <div v-if="downloadsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
+        <div v-else ref="downloadsEl" class="dash-chart"></div>
+      </div>
+    </div>
+
+    <div class="dash-activity">
+      <h3 class="dash-activity-title">{{ t('admin.dashboard.recentActivity') }}</h3>
+      <div v-if="recentActivity.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.emptyActivity') }}</div>
+      <ul v-else class="dash-activity-list">
+        <li v-for="item in recentActivity" :key="item.id" class="dash-activity-item">
+          <span class="dash-activity-file">{{ item.filename }}</span>
+          <span class="dash-activity-meta">{{ item.filetype }} · {{ item.created_at }}</span>
+        </li>
+      </ul>
+    </div>
+  </div>
 </template>
 
 <style scoped>
-.admin-view {
+.dash-page {
+  --surface: var(--surface, #1e1e1e);
+  --surface2: var(--surface2, #2a2a2a);
+  --text: var(--text, #e0e0e0);
+  --text2: var(--text2, #999);
+  --accent: var(--accent, #64b5f6);
+  --accent-hover: var(--accent-hover, #42a5f5);
+  --border: var(--border, #333);
+  --danger: var(--danger, #ef5350);
+  --success: var(--success, #66bb6a);
+  --font: var(--font, 'IBM Plex Sans', sans-serif);
+  --radius: var(--radius, 8px);
+  --transition: var(--transition, 0.2s ease);
+
   padding: 28px 32px;
-  color: #e0e0e0;
-  font-family: 'IBM Plex Sans', sans-serif;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  height: 100%;
+  overflow-y: auto;
 }
 
-.admin-view-title {
-  margin: 0 0 8px;
+/* ─── Header ─── */
+.dash-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.dash-title {
   font-size: 22px;
   font-weight: 700;
+  margin: 0;
 }
 
-.admin-view-note {
-  margin: 0;
+.dash-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dash-updated {
+  font-size: 12px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
   font-size: 13px;
-  color: #999;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+  white-space: nowrap;
+}
+
+.dash-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.dash-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dash-btn-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.dash-spin {
+  animation: dash-rotate 0.8s linear infinite;
+}
+
+@keyframes dash-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ─── Banner ─── */
+.dash-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.dash-banner-error {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+}
+
+.dash-banner-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* ─── KPI ─── */
+.dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.dash-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.dash-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.dash-kpi-value {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Charts ─── */
+.dash-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.dash-chart-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 14px 16px;
+}
+
+.dash-chart-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.dash-chart {
+  height: 220px;
+  width: 100%;
+}
+
+.dash-chart-empty {
+  height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text2);
+  font-size: 13px;
   font-style: italic;
+}
+
+/* ─── Recent activity ─── */
+.dash-activity {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 16px;
+}
+
+.dash-activity-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.dash-activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dash-activity-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface2);
+}
+
+.dash-activity-file {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-activity-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Responsive ─── */
+@media (max-width: 768px) {
+  .dash-page {
+    padding: 16px;
+  }
+
+  .dash-title {
+    font-size: 18px;
+  }
+
+  .dash-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 </style>

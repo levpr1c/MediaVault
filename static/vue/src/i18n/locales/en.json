@@ -15,6 +15,25 @@
       "apiKeys": "API Keys",
       "plugins": "Plugins"
     },
+    "dashboard": {
+      "refresh": "Refresh",
+      "updated": "Updated",
+      "noData": "No data yet",
+      "kpiFiles": "Files",
+      "kpiComics": "Comics",
+      "kpiDbSize": "Database size",
+      "kpiTagged": "Tagged",
+      "kpiUntagged": "Untagged",
+      "kpiUsers": "Users",
+      "chartRequests": "Requests / min",
+      "chartLatency": "Latency histogram (s)",
+      "chartErrors": "Errors (4xx/5xx)",
+      "chartSources": "Source status",
+      "chartDevices": "Logins by device",
+      "chartDownloads": "Downloads by site",
+      "recentActivity": "Recent files",
+      "emptyActivity": "No recent files"
+    },
     "users": {
       "username": "Username",
       "role": "Role",

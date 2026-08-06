@@ -15,6 +15,25 @@
       "apiKeys": "API-ключи",
       "plugins": "Плагины"
     },
+    "dashboard": {
+      "refresh": "Обновить",
+      "updated": "Обновлено",
+      "noData": "Данных пока нет",
+      "kpiFiles": "Файлы",
+      "kpiComics": "Комиксы",
+      "kpiDbSize": "Размер БД",
+      "kpiTagged": "Тегировано",
+      "kpiUntagged": "Без тегов",
+      "kpiUsers": "Пользователи",
+      "chartRequests": "Запросы / мин",
+      "chartLatency": "Гистограмма латентности (с)",
+      "chartErrors": "Ошибки (4xx/5xx)",
+      "chartSources": "Статус источников",
+      "chartDevices": "Логины по устройствам",
+      "chartDownloads": "Загрузки по сайтам",
+      "recentActivity": "Недавние файлы",
+      "emptyActivity": "Нет недавних файлов"
+    },
     "users": {
       "username": "Имя пользователя",
       "role": "Роль",

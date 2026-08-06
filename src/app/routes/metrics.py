@@ -7,13 +7,18 @@ Authorization: Bearer <metrics_token> (токен из настроек; пус�
 в настройках = доступ только по cookie).
 """
 
+import json
 import re
 import time
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from prometheus_client import REGISTRY
+from sqlalchemy import text
 
+from ..auth import require_admin
 from ..config import load_settings
+from ..database import get_async_session
 from ..helpers import log_error
 from ..services import metrics
 
@@ -43,6 +48,41 @@ def _authorized(request: Request) -> bool:
     return False
 
 
+def _label_summary(name: str, label: str) -> dict[str, float]:
+    """Суммы сэмплов метрики name по значениям label (без *_created).
+
+    collect_snapshot() агрегирует label-метрики суммой — для дашборда
+    нужны разбивки (логины по устройствам, загрузки по сайтам).
+    """
+    out: dict[str, float] = {}
+    for metric in REGISTRY.collect():
+        for sample in metric.samples:
+            if sample.name == name:
+                key = sample.labels.get(label, 'unknown')
+                out[key] = out.get(key, 0.0) + sample.value
+    return out
+
+
+def _histogram_buckets(name: str) -> list[dict[str, float | str]]:
+    """Кумулятивные _bucket-сэмплы гистограммы name: [{le, count}].
+
+    collect_snapshot() исключает histogram/summary — бакеты латентности
+    собираем отдельно (сумма по всем комбинациям остальных лейблов,
+    +Inf отбрасывается).
+    """
+    buckets: dict[str, float] = {}
+    for metric in REGISTRY.collect():
+        for sample in metric.samples:
+            if sample.name == f'{name}_bucket':
+                le = sample.labels.get('le', '')
+                if le and le != '+Inf':
+                    buckets[le] = buckets.get(le, 0.0) + sample.value
+    return [
+        {'le': le, 'count': buckets[le]}
+        for le in sorted(buckets, key=float)
+    ]
+
+
 @metrics_router.get('/metrics')
 async def metrics_endpoint(request: Request):
     """Prometheus text exposition. Без auth → 403 (не редирект)."""
@@ -52,6 +92,50 @@ async def metrics_endpoint(request: Request):
         content=metrics.render_prometheus(),
         media_type='text/plain; version=0.0.4',
     )
+
+
+@metrics_router.get('/api/admin/metrics')
+async def admin_metrics_endpoint(_: dict = Depends(require_admin)):
+    """JSON-снапшот метрик для Vue-дашборда (admin-only).
+
+    collect_snapshot() + аддитивные разбивки, которых в снапшоте нет
+    (счётчики агрегируются суммой, histogram исключается): логины по
+    устройствам, загрузки по сайтам, бакеты латентности.
+    """
+    snap = metrics.collect_snapshot()
+    snap['logins_by_device'] = _label_summary('logins_total', 'device')
+    snap['downloads_by_site'] = _label_summary('downloads_total', 'site')
+    snap['latency_buckets'] = _histogram_buckets('http_request_duration_seconds')
+    return snap
+
+
+@metrics_router.get('/api/admin/metrics/history')
+async def admin_metrics_history_endpoint(
+    request: Request,
+    hours: int = 24,
+    _: dict = Depends(require_admin),
+):
+    """Точки metrics_history за последние hours часов (admin-only).
+
+    hours — сколько часов истории отдавать (минимум 1). Каждая точка:
+    {ts, name, value, labels}; labels парсятся в dict ('' → {}).
+    """
+    hours = max(1, hours)
+    cutoff = int(time.time()) - hours * 3600
+    points = []
+    async with get_async_session() as session:
+        result = await session.execute(
+            text('SELECT ts, name, value, labels FROM metrics_history WHERE ts >= :cutoff ORDER BY ts'),
+            {'cutoff': cutoff},
+        )
+        for ts, name, value, labels in result:
+            points.append({
+                'ts': ts,
+                'name': name,
+                'value': value,
+                'labels': json.loads(labels) if labels else {},
+            })
+    return {'points': points}
 
 
 def register_metrics_middleware(app: FastAPI) -> None:

@@ -6,6 +6,18 @@
     {% import 'shared/macros.html' as m %}
 #}
 
+{# ── Логотип раздела: material/library, цвет зависит от раздела (MV/CM/Admin) ── #}
+{% macro brand_icon(path) %}
+  {% if path.startswith('/content-mgmt/') or path == '/content-mgmt/search' %}
+    {% set _brand_color = '#f59e0b' %}
+  {% elif path.startswith('/admin') or path.startswith('/settings') %}
+    {% set _brand_color = '#34d399' %}
+  {% else %}
+    {% set _brand_color = '#6366f1' %}
+  {% endif %}
+  <svg class="mv-mh-logo" viewBox="0 0 24 24" fill="{{ _brand_color }}" aria-hidden="true"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+{% endmacro %}
+
 {# ── Поле пароля с кнопкой-глазом ── #}
 {% macro password_field(name, label, id=none, placeholder='', cls='pw-wrap', toggle_class='pw-toggle', onclick='togglePw(this)', input_class='') %}
   {% set field_id = id or name %}

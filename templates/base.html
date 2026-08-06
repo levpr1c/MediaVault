@@ -1,12 +1,18 @@
 <!DOCTYPE html>
 <html lang="{{ lang }}" data-theme="{{ s.theme }}" data-three-bg="{{ '1' if s.get('three_bg', True) else '0' }}"{% if not s.get('effects', True) %} data-no-effects{% endif %}>
 <head>
-{% from 'shared/macros.html' import theme_buttons with context %}
+{% from 'shared/macros.html' import theme_buttons, brand_icon with context %}
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}MEDIAVAULT{% endblock %}</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.ico">
-<link rel="stylesheet" href="/static/css/base.css?v=10">
+{% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-cm.svg">
+{% elif request.path.startswith('/admin') or request.path.startswith('/settings') %}
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-admin.svg">
+{% else %}
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-mv.svg">
+{% endif %}
+<link rel="stylesheet" href="/static/css/base.css?v=12">
 {% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}
 <link rel="stylesheet" href="/static/css/content.css?v=10">
 {% endif %}
@@ -41,7 +47,7 @@ var CONFIG = {
 {% if page and page != 'home' %}
 <div id="appHeader">
   <div class="hdr-desktop">
-    <h1 class="mv-mh-brand">{% block hdr_brand %}{% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}<span class="hdr-brand-long">CONTENT-MGMT</span><span class="hdr-brand-short">C-MGMT</span>{% else %}MEDIAVAULT{% endif %}{% endblock %}</h1>
+    <h1 class="mv-mh-brand">{{ brand_icon(request.path) }}{% block hdr_brand %}{% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}<span class="hdr-brand-long">CONTENT-MGMT</span><span class="hdr-brand-short">C-MGMT</span>{% elif request.path.startswith('/admin') or request.path.startswith('/settings') %}ADMIN{% else %}MEDIAVAULT{% endif %}{% endblock %}</h1>
     <nav class="hdr-tabs">{% block hdr_tabs %}
 {% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}
       <div class="cm-hdr-left">
@@ -169,7 +175,7 @@ var CONFIG = {
   </div>
   <div class="hdr-mobile">
     <div class="mv-mh-row1">
-      <span class="mv-mh-brand">{{ self.hdr_brand() }}</span>
+      <span class="mv-mh-brand">{{ brand_icon(request.path) }}{{ self.hdr_brand() }}</span>
       <nav class="hdr-nav">{% block hdr_nav %}
 {% if not request.path.startswith('/content-mgmt/') and request.path != '/content-mgmt/search' %}
         <a href="/mediavault/gallery" class="mv-mh-icon" title="Gallery">

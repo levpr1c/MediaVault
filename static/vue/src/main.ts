@@ -180,6 +180,14 @@ if (csMount) {
   })
 }
 
+/* ── Settings page (conditional mount, T9) ── */
+if (document.getElementById('mv-settings')) {
+  import('./settings/mount').then(({ mountSettingsApp }) => {
+    const el = document.getElementById('mv-settings')
+    if (el) mountSettingsApp(el)
+  })
+}
+
 /* ── popstate: close on back/forward ── */
 window.addEventListener('popstate', () => {
   if (state.isOpen) state.isOpen = false

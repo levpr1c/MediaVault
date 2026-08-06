@@ -37,6 +37,95 @@
       "lastAdminGuard": "Cannot delete the last admin"
     }
   },
+  "settings": {
+    "readonlyNote": "Read-only mode: only administrators can change settings.",
+    "save": "Save",
+    "saved": "Settings saved.",
+    "saveFailed": "Failed to save settings: {error}",
+    "noJs": "Settings page requires JavaScript.",
+    "tabs": {
+      "appearance": "Appearance",
+      "database": "Database",
+      "account": "Account"
+    },
+    "theme": {
+      "label": "Theme",
+      "dark": "Dark",
+      "light": "Light"
+    },
+    "effects": {
+      "label": "Visual effects",
+      "description": "Screen shake, pulse and other effects"
+    },
+    "threeBg": {
+      "label": "Three.js Background",
+      "description": "Animated particle background on home & login pages"
+    },
+    "browserCache": {
+      "label": "Browser cache",
+      "default": "Default",
+      "nocache": "No cache"
+    },
+    "paths": {
+      "title": "Library paths"
+    },
+    "mediaDir": {
+      "label": "Media directory"
+    },
+    "galleryDir": {
+      "label": "Gallery subfolder"
+    },
+    "comicsDir": {
+      "label": "Comics subfolder"
+    },
+    "downloadsDir": {
+      "label": "Downloads subfolder"
+    },
+    "backends": {
+      "title": "Content search backends",
+      "rule34": "Rule34",
+      "danbooru": "Danbooru",
+      "nhentai": "NHentai",
+      "ehentai": "E-Hentai",
+      "apiRaw": "API (raw)",
+      "gallerydl": "gallery-dl"
+    },
+    "mount": {
+      "title": "Storage mount",
+      "mounted": "Storage is mounted",
+      "notMounted": "Storage is not mounted",
+      "empty": "Storage is mounted, but search folders are empty",
+      "checkFailed": "Mount check failed",
+      "createFolders": "Create folders",
+      "creating": "Creating...",
+      "created": "Folders created."
+    },
+    "metrics": {
+      "title": "Metrics",
+      "description": "Snapshot interval, retention period and access token for the metrics API.",
+      "interval": "Snapshot interval (seconds)",
+      "retention": "Retention (days)",
+      "token": "Access token"
+    },
+    "account": {
+      "usernameLabel": "Username",
+      "passwordTitle": "Change password",
+      "currentPassword": "Current password",
+      "newPassword": "New password",
+      "confirmPassword": "Confirm new password",
+      "changePassword": "Change password",
+      "passwordChanged": "Password changed.",
+      "passwordMismatch": "Passwords do not match.",
+      "passwordShort": "Password must be at least 4 characters.",
+      "passwordError": "Failed to change password: {error}",
+      "usernameTitle": "Change username",
+      "newUsername": "New username",
+      "usernamePassword": "Current password",
+      "changeUsername": "Change username",
+      "usernameChanged": "Username changed.",
+      "usernameError": "Failed to change username: {error}"
+    }
+  },
   "common": {
     "save": "Save",
     "cancel": "Cancel",

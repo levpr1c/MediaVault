@@ -37,6 +37,95 @@
       "lastAdminGuard": "Нельзя удалить последнего админа"
     }
   },
+  "settings": {
+    "readonlyNote": "Режим только для чтения: менять настройки могут только администраторы.",
+    "save": "Сохранить",
+    "saved": "Настройки сохранены.",
+    "saveFailed": "Не удалось сохранить настройки: {error}",
+    "noJs": "Для страницы настроек требуется JavaScript.",
+    "tabs": {
+      "appearance": "Внешний вид",
+      "database": "База данных",
+      "account": "Аккаунт"
+    },
+    "theme": {
+      "label": "Тема",
+      "dark": "Тёмная",
+      "light": "Светлая"
+    },
+    "effects": {
+      "label": "Визуальные эффекты",
+      "description": "Тряска экрана, пульсация и другие эффекты"
+    },
+    "threeBg": {
+      "label": "Three.js фон",
+      "description": "Анимированный фон-частицы на главной и странице входа"
+    },
+    "browserCache": {
+      "label": "Кэш браузера",
+      "default": "По умолчанию",
+      "nocache": "Без кэша"
+    },
+    "paths": {
+      "title": "Пути библиотеки"
+    },
+    "mediaDir": {
+      "label": "Каталог медиа"
+    },
+    "galleryDir": {
+      "label": "Подпапка галереи"
+    },
+    "comicsDir": {
+      "label": "Подпапка комиксов"
+    },
+    "downloadsDir": {
+      "label": "Подпапка загрузок"
+    },
+    "backends": {
+      "title": "Бэкенды контент-поиска",
+      "rule34": "Rule34",
+      "danbooru": "Danbooru",
+      "nhentai": "NHentai",
+      "ehentai": "E-Hentai",
+      "apiRaw": "API (нативный)",
+      "gallerydl": "gallery-dl"
+    },
+    "mount": {
+      "title": "Монтирование хранилища",
+      "mounted": "Хранилище смонтировано",
+      "notMounted": "Хранилище не смонтировано",
+      "empty": "Хранилище смонтировано, но папки поиска пусты",
+      "checkFailed": "Не удалось проверить монтирование",
+      "createFolders": "Создать папки",
+      "creating": "Создание...",
+      "created": "Папки созданы."
+    },
+    "metrics": {
+      "title": "Метрики",
+      "description": "Интервал снимков, срок хранения и токен доступа для API метрик.",
+      "interval": "Интервал снимков (секунды)",
+      "retention": "Срок хранения (дни)",
+      "token": "Токен доступа"
+    },
+    "account": {
+      "usernameLabel": "Имя пользователя",
+      "passwordTitle": "Смена пароля",
+      "currentPassword": "Текущий пароль",
+      "newPassword": "Новый пароль",
+      "confirmPassword": "Подтвердите новый пароль",
+      "changePassword": "Сменить пароль",
+      "passwordChanged": "Пароль изменён.",
+      "passwordMismatch": "Пароли не совпадают.",
+      "passwordShort": "Пароль должен быть не короче 4 символов.",
+      "passwordError": "Не удалось сменить пароль: {error}",
+      "usernameTitle": "Смена имени пользователя",
+      "newUsername": "Новое имя пользователя",
+      "usernamePassword": "Текущий пароль",
+      "changeUsername": "Сменить имя",
+      "usernameChanged": "Имя пользователя изменено.",
+      "usernameError": "Не удалось сменить имя: {error}"
+    }
+  },
   "common": {
     "save": "Сохранить",
     "cancel": "Отмена",

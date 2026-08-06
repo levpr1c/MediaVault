@@ -60,6 +60,15 @@ test.describe('Admin SPA smoke', () => {
     /* KPI values are populated, not empty */
     const value = await page.locator('.dash-kpi-value').first().textContent()
     expect(value?.trim().length).toBeGreaterThan(0)
+
+    /* Regression guard (T14-fix): the admin SPA must define design tokens on
+       :root (static/vue/src/admin/style.css). Without them the scoped
+       var(--x, fallback) self-references cycle → guaranteed-invalid → cards
+       render with transparent backgrounds and zero borders. */
+    const kpiBg = await page.locator('.dash-kpi').first().evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(kpiBg).not.toBe('rgba(0, 0, 0, 0)')
+    const kpiBorderWidth = await page.locator('.dash-kpi').first().evaluate((el) => getComputedStyle(el).borderTopWidth)
+    expect(parseFloat(kpiBorderWidth)).toBeGreaterThan(0)
   })
 
   test('users tab: table renders and add-user modal opens', async ({ page }) => {

@@ -312,22 +312,6 @@ async function confirmPassword(): Promise<void> {
 
 <style scoped>
 .uv-page {
-  --bg: var(--bg, #121212);
-  --surface: var(--surface, #1e1e1e);
-  --surface2: var(--surface2, #2a2a2a);
-  --surface3: var(--surface3, #383838);
-  --text: var(--text, #e0e0e0);
-  --text2: var(--text2, #999);
-  --accent: var(--accent, #64b5f6);
-  --accent-hover: var(--accent-hover, #42a5f5);
-  --accent-glow: var(--accent-glow, rgba(100, 181, 246, 0.12));
-  --border: var(--border, #333);
-  --danger: var(--danger, #ef5350);
-  --success: var(--success, #66bb6a);
-  --font: var(--font, 'IBM Plex Sans', sans-serif);
-  --radius: var(--radius, 8px);
-  --transition: var(--transition, 0.2s ease);
-
   padding: 28px 32px;
   color: var(--text);
   font-family: var(--font);

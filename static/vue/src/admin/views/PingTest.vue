@@ -384,24 +384,6 @@ function getProgressWidth(id: string): string {
 <style scoped>
 /* ─── Design tokens (matches base.css / admin.css) ─── */
 .ping-test-page {
-  --bg: var(--bg, #121212);
-  --surface: var(--surface, #1e1e1e);
-  --surface2: var(--surface2, #2a2a2a);
-  --surface3: var(--surface3, #383838);
-  --text: var(--text, #e0e0e0);
-  --text2: var(--text2, #999);
-  --accent: var(--accent, #64b5f6);
-  --accent-hover: var(--accent-hover, #42a5f5);
-  --border: var(--border, #333);
-  --border-light: var(--border-light, #555);
-  --accent-glow: var(--accent-glow, rgba(100, 181, 246, 0.12));
-  --danger: var(--danger, #ef5350);
-  --success: var(--success, #66bb6a);
-  --warning: var(--warning, #ffc107);
-  --transition: var(--transition, 0.2s ease);
-  --radius: var(--radius, 8px);
-  --font: 'IBM Plex Sans', sans-serif;
-
   padding: 28px 32px;
   color: var(--text);
   font-family: var(--font);

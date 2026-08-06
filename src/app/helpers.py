@@ -22,9 +22,12 @@ _LOG_SH = logging.StreamHandler(sys.stdout)
 _LOG_SH.setFormatter(_LOG_FORMAT)
 LOG.addHandler(_LOG_SH)
 
+_LOG_DIR = os.path.expanduser('~/.local/share/MediaVault')
+os.makedirs(_LOG_DIR, exist_ok=True)  # fresh systems: dir may not exist yet
+
 try:
     _LOG_FH = logging.handlers.RotatingFileHandler(
-        os.path.join(os.path.expanduser('~/.local/share/MediaVault'), 'mediavault.log'),
+        os.path.join(_LOG_DIR, 'mediavault.log'),
         maxBytes=5 * 1024 * 1024, backupCount=3
     )
     _LOG_FH.setFormatter(_LOG_FORMAT)

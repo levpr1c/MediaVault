@@ -1,18 +1,26 @@
-<script setup lang="ts" generic="T">
-import { debounce } from '@yeger/debounce'
-import type { VNode } from 'vue'
-import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-
+<script lang="ts" generic="T">
 export type NonEmptyArray<T> = [T, ...T[]]
-
 export type Column = number[]
-
 export type KeyMapper<T> = (
   item: T,
   column: number,
   row: number,
   index: number,
 ) => string | number | symbol | undefined
+</script>
+
+<script setup lang="ts" generic="T">
+import type { VNode } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+
+// Simple debounce implementation
+function debounce<T extends (...args: any[]) => any>(func: T, wait: number = 200): (...args: Parameters<T>) => void {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  return (...args: Parameters<T>) => {
+    if (timeout) clearTimeout(timeout);
+    timeout = setTimeout(() => func(...args), wait);
+  };
+}
 
 const {
   columnWidth = 400,

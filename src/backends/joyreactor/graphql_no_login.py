@@ -267,7 +267,7 @@ class JoyReactorGraphQLNoLogin:
             logger.info("Post %d is NSFW — content requires auth", post_id)
             return None
 
-        return await self._parse_post_node_full(node, post_id)
+        return await self._parse_post_node_full(node, int(post_id))
 
     async def search(self, query: str = "", tag_names: list[str] | None = None,
                username: str = "", page: int = 1) -> SearchResult:

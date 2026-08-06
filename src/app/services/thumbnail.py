@@ -83,7 +83,7 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
             else:
                 max_size = _THUMB_LARGE
         quality = 95 if max_size == _THUMB_XL else 85
-        img.thumbnail((max_size, max_size), Image.LANCZOS)
+        img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
         if img.mode in ('RGBA', 'P'):
             img = img.convert('RGB')
         buf = io.BytesIO()
@@ -103,11 +103,13 @@ def _compute_dhash(filepath: str) -> str:
         Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
         with Image.open(filepath) as img:
             gray = img.convert('L')
-            small = gray.resize((9, 8), Image.LANCZOS)
+            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
+            data = small.tobytes()
             bits = []
             for y in range(8):
+                row = y * 9
                 for x in range(8):
-                    bits.append('1' if small.getpixel((x, y)) > small.getpixel((x + 1, y)) else '0')
+                    bits.append('1' if data[row + x] > data[row + x + 1] else '0')
             hex_str = hex(int(''.join(bits), 2))[2:]
             return hex_str.zfill(16)
     except Exception:

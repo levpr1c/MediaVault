@@ -1,0 +1,58 @@
+"""Автоматическое резервное копирование БД через VACUUM INTO.
+
+Экспорт: create_db_backup
+"""
+
+import contextlib
+import datetime
+import glob
+import os
+import sqlite3
+
+from ..config import _DB_PATH
+from ..helpers import log_error, log_info
+
+_BACKUP_DIR = os.path.join(os.path.dirname(_DB_PATH), 'db_backup')
+_BACKUP_RETENTION = 7
+
+
+def _prune_old_backups() -> None:
+    """Удаляет старые копии, оставляя последние 7."""
+    backups = sorted(glob.glob(os.path.join(_BACKUP_DIR, 'MediaVaultDataBase-*.db')))
+    for old in backups[:-_BACKUP_RETENTION]:
+        with contextlib.suppress(OSError):
+            os.remove(old)
+
+
+def create_db_backup() -> str | None:
+    """Создаёт консистентную резервную копию БД (одна в день).
+
+    Использует sqlite3 VACUUM INTO: снимок базы вместе с данными из WAL,
+    безопасен на живой БД. Одна копия за календарный день в
+    {DB_DIR}/db_backup/MediaVaultDataBase-YYYYMMDD.db, старые копии
+    (сверх последних 7) удаляются.
+
+    Returns:
+        Путь к созданной копии, или None если копия за сегодня уже есть
+        либо произошла ошибка (ошибка логируется через log_error).
+    """
+    try:
+        if not os.path.exists(_DB_PATH):
+            log_info('create_db_backup: skip — database not found at %s', _DB_PATH)
+            return None
+        os.makedirs(_BACKUP_DIR, exist_ok=True)
+        today = datetime.date.today().strftime('%Y%m%d')
+        backup_path = os.path.join(_BACKUP_DIR, f'MediaVaultDataBase-{today}.db')
+        if os.path.exists(backup_path):
+            return None
+        conn = sqlite3.connect(_DB_PATH, timeout=30)
+        try:
+            conn.execute(f"VACUUM INTO '{backup_path.replace(chr(39), chr(39) * 2)}'")
+        finally:
+            conn.close()
+        _prune_old_backups()
+        log_info('DB backup created: %s', backup_path)
+        return backup_path
+    except Exception as e:
+        log_error('create_db_backup error: %s', e)
+        return None

@@ -4,15 +4,18 @@
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import sqlite3
 import time
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
 from starlette.responses import FileResponse
+from typing import cast
 
 from .. import state as _state
 from ..auth import require_admin
@@ -25,6 +28,7 @@ from ..helpers import (
     log_error,
     log_info,
 )
+from ..services.backup import create_db_backup
 from ..services.thumbnail import _get_thumbnail, _regen_all_thumbnails
 from ..tasks.scan import quick_scan as _quick_scan
 
@@ -51,10 +55,11 @@ async def api_import_db(request: Request, user: dict = Depends(require_admin)):
     """Replace the DB with an uploaded file."""
     form = await request.form()
     file = form.get('file')
-    if file is None:
+    if not isinstance(file, UploadFile):
         return JSONResponse(status_code=400, content={'error': 'no file'})
     if not file.filename:
         return JSONResponse(status_code=400, content={'error': 'empty filename'})
+    tmp = None
     try:
         _ensure_db_dir()
         tmp = _DB_PATH + '.import_tmp'
@@ -64,10 +69,15 @@ async def api_import_db(request: Request, user: dict = Depends(require_admin)):
         conn = sqlite3.connect(tmp)
         conn.execute('SELECT COUNT(*) FROM files')
         conn.close()
+        create_db_backup()
         os.replace(tmp, _DB_PATH)
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
+    finally:
+        if tmp and os.path.exists(tmp):
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
 
 
 @db_mgmt_router.post('/api/clear_thumb_cache')
@@ -77,7 +87,7 @@ async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_a
         try:
             async with get_async_session() as session:
                 result = await session.execute(text('DELETE FROM thumbnail_cache'))
-                count = result.rowcount
+                count = cast(CursorResult, result).rowcount
                 await session.commit()
                 # TRUNCATE checkpoint must run outside an open transaction
                 await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))

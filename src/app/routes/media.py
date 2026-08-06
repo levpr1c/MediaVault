@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image
 from sqlalchemy import text
 from starlette.responses import FileResponse
+from starlette.types import Receive, Scope, Send
 
 from ..auth import require_admin, require_auth
 from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
@@ -388,23 +389,23 @@ async def api_gallery(request: Request):
                     continue
                 seen.add(r[0])
                 files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'fetched': _has_non_meta_tags(r[2] or '')})
-            total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).fetchone()[0]
+            total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             folder_counts = {}
             comics_dir = settings.get('comics_dir', 'Comics')
             downloads_dir = settings.get('downloads_dir', 'Downloads')
             for ft in ('gallery', 'comics', 'downloads'):
                 if ft == 'gallery':
-                    c = (await session.execute(text("SELECT COUNT(*) FROM files WHERE folder_type = 'gallery'"))).fetchone()[0]
+                    c = (await session.execute(text("SELECT COUNT(*) FROM files WHERE folder_type = 'gallery'"))).scalar_one()
                 elif ft == 'comics':
                     c = (await session.execute(
                         text('SELECT COUNT(*) FROM files WHERE path LIKE :comics_like1 OR path LIKE :comics_like2'),
                         {'comics_like1': comics_dir + '/%', 'comics_like2': downloads_dir + '/nhentai/%'},
-                    )).fetchone()[0]
+                    )).scalar_one()
                 else:
                     c = (await session.execute(
                         text("SELECT COUNT(*) FROM files WHERE folder_type = 'downloads' AND (path LIKE :dl_like1 OR path LIKE :dl_like2)"),
                         {'dl_like1': f'{downloads_dir}/Rule34/%', 'dl_like2': f'{downloads_dir}/Danbooru/%'},
-                    )).fetchone()[0]
+                    )).scalar_one()
                 if c > 0:
                     folder_counts[ft] = c
             log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',
@@ -506,12 +507,13 @@ async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
             else:
                 log_debug_red('api_media: all %d retries failed for %s: %s', max_retries, url, e)
                 raise
+    raise RuntimeError(f'all {max_retries} retries failed for {url}')
 
 
 class SafeFileResponse(FileResponse):
     """FileResponse that catches client disconnect errors."""
 
-    async def __call__(self, scope: object, receive: object, send: object) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         except Exception as e:
@@ -524,7 +526,7 @@ class SafeFileResponse(FileResponse):
 class SafeStreamingResponse(StreamingResponse):
     """StreamingResponse that catches client disconnect errors."""
 
-    async def __call__(self, scope: object, receive: object, send: object) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         except Exception as e:

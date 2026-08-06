@@ -16,6 +16,8 @@ import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
+from typing import cast
 
 from ..auth import require_admin, require_auth
 from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, load_settings
@@ -1118,7 +1120,7 @@ async def api_content_search_download_post(request: Request, user: dict = Depend
     return await _download_content(url, source, tags_str, tags_by_category)
 
 
-async def _download_content(url, source, tags_str, tags_by_category):
+async def _download_content(url: str, source: str, tags_str: str, tags_by_category: dict):
     """Shared logic for download endpoint."""
     log_debug_red('[ContentSearch] _download_content: source="%s" url="%s"', source, url[:80] if url else '')
     if not url or not source:
@@ -1480,7 +1482,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
                         {'title': comics_title, 'cover_path': cover, 'source': 'nhentai',
                          'source_id': str(gid), 'tags': tags_str or None},
                     )
-                    comics_id = c.lastrowid
+                    comics_id = cast(CursorResult, c).lastrowid
                     for i, p in enumerate(pages_rel):
                         await session.execute(
                             text('INSERT INTO comic_pages (comic_id, page_number, file_path) '

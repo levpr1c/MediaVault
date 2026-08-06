@@ -1,0 +1,162 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { PhCaretLeft, PhCaretRight } from '@phosphor-icons/vue'
+
+/* ───────── Props / Emits ─────────
+ * One pagination bar rendered twice (top + bottom) via the `position` prop —
+ * replaces the monolith's two near-identical .cs-pagination-bar blocks.
+ * Page-list computation (paginationPages) lives here; only navigation
+ * intent (goToPage) is re-emitted.
+ */
+const props = defineProps<{
+  position: 'top' | 'bottom'
+  show: boolean
+  currentPage: number
+  totalPages: number
+}>()
+
+const emit = defineEmits<{
+  page: [value: number]
+}>()
+
+const paginationPages = computed(() => {
+  const tp = props.totalPages
+  const cp = props.currentPage
+  const maxVisible = 7
+  const pages: Array<{ type: 'page' | 'ellipsis'; value: number }> = []
+
+  let start = 1
+  let end = tp
+  if (tp > maxVisible) {
+    const half = Math.floor(maxVisible / 2)
+    if (cp <= half + 1) { end = maxVisible }
+    else if (cp >= tp - half) { start = tp - maxVisible + 1 }
+    else { start = cp - half; end = cp + half }
+  }
+
+  if (start > 1) {
+    pages.push({ type: 'page', value: 1 })
+    if (start > 2) pages.push({ type: 'ellipsis', value: -1 })
+  }
+  for (let i = start; i <= end; i++) {
+    pages.push({ type: 'page', value: i })
+  }
+  if (end < tp) {
+    if (end < tp - 1) pages.push({ type: 'ellipsis', value: -1 })
+    pages.push({ type: 'page', value: tp })
+  }
+  return pages
+})
+</script>
+
+<template>
+  <div
+    v-if="show"
+    class="cs-pagination-bar"
+    :class="{ 'cs-pagination-bar-bottom': position === 'bottom' }"
+  >
+    <button
+      class="cs-page-prev-next"
+      :disabled="currentPage <= 1"
+      @click="emit('page', currentPage - 1)"
+    >
+      <PhCaretLeft :size="14" weight="bold" />
+      <span>Prev</span>
+    </button>
+    <span class="cs-page-numbers">
+      <template v-for="p in paginationPages" :key="p.type + p.value">
+        <span v-if="p.type === 'ellipsis'" class="cs-page-num-ellipsis">...</span>
+        <button
+          v-else
+          class="cs-page-num"
+          :class="{ active: p.value === currentPage }"
+          @click="emit('page', p.value)"
+        >
+          {{ p.value }}
+        </button>
+      </template>
+    </span>
+    <button
+      class="cs-page-prev-next"
+      :disabled="currentPage >= totalPages"
+      @click="emit('page', currentPage + 1)"
+    >
+      <span>Next</span>
+      <PhCaretRight :size="14" weight="bold" />
+    </button>
+  </div>
+</template>
+
+<style scoped>
+/* ── Pagination ── */
+.cs-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+
+.cs-pagination-bar-bottom {
+  margin-bottom: 0;
+  margin-top: 8px;
+}
+
+.cs-page-prev-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--border, #333);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-page-prev-next:hover:not(:disabled) {
+  background: var(--surface2, #2a2a2a);
+  color: var(--text, #e0e0e0);
+}
+
+.cs-page-prev-next:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cs-page-numbers {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cs-page-num {
+  min-width: 28px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-page-num:hover {
+  background: var(--surface2, #2a2a2a);
+}
+
+.cs-page-num.active {
+  background: var(--primary, #6366f1);
+  color: #fff;
+}
+
+.cs-page-num-ellipsis {
+  padding: 0 4px;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+}
+</style>

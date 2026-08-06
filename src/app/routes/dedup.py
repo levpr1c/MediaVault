@@ -141,7 +141,7 @@ def api_rehash_progress(request: Request, admin_user: dict = Depends(require_adm
 # ── Smart duplicate detection (phash + cross-folder + sample_XXX) ──
 
 @dedup_router.post('/api/find-duplicates')
-def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
+async def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     try:
         db = _db_conn()
         media_dir = _settings.get('media_dir', '')
@@ -157,7 +157,7 @@ def api_find_duplicates(request: Request, admin_user: dict = Depends(require_adm
             if os.path.exists(full):
                 valid_rows.append(row)
             else:
-                new_path = _relocate_or_clean(path)
+                new_path = await _relocate_or_clean(path)
                 if new_path:
                     relocated += 1
                     new_row = list(row)

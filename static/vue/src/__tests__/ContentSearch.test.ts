@@ -12,17 +12,21 @@ import ContentSearch from '../components/ContentSearch.vue'
  * резолвит getComputedStyle для layout-свойств (position/z-index/
  * min-height возвращают '' даже для inline-стилей на detached-нодах).
  * Поэтому:
- *   (a) CSS-контракт проверяется по ИСХОДНИКУ ContentSearch.vue —
- *       точные значения правил в <style scoped>;
+ *   (a) CSS-контракт проверяется по ИСХОДНИКУ ContentSearch.vue +
+ *       ContentSearchCard.vue (карточные правила вынесены в отдельный
+ *       компонент) — точные значения правил в <style scoped>;
  *   (b) поведение DOM проверяется реальным mount + attachTo: document.body:
  *       скелетон гаснет по .loaded, img остаётся static (без inline
  *       position/z-index), бейджи рендерятся.
  * ═══════════════════════════════════════════════════════════════ */
 
 // ── CSS source contract ─────────────────────────────────────────
+// Карточные селекторы (.cs-card-thumb, .cs-card-skeleton, бейджи) живут в
+// ContentSearchCard.vue; контейнер/поиск/сорс-бар — в ContentSearch.vue.
 
 const SFC_PATH = join(process.cwd(), 'src/components/ContentSearch.vue')
-const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8')
+const CARD_SFC_PATH = join(process.cwd(), 'src/components/ContentSearchCard.vue')
+const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8') + readFileSync(CARD_SFC_PATH, 'utf8')
 
 /** Extract a CSS rule block body by selector (e.g. ".cs-card-thumb") */
 function cssBlock(selector: string): string {

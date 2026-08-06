@@ -124,6 +124,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Директория БД должна существовать; сам файл + таблицы создаёт baseline
     _ensure_db_dir()
 
+    # Автоматический бэкап БД: одна копия в день, храним последние 7.
+    # Сбой бэкапа не должен ронять старт приложения.
+    from .services.backup import create_db_backup
+
+    try:
+        await asyncio.to_thread(create_db_backup)
+    except Exception as e:
+        log_error('create_db_backup failed at startup: %s', e)
+
     from alembic import command
     from alembic.config import Config
 
@@ -195,7 +204,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
         return await call_next(request)
 
     # ── Config shims (for plugins.py) ──
-    app.config = {
+    app.state.config = {
         'DB_DIR': _DB_DIR,
         'DB_PATH': _DB_PATH,
         'SETTINGS_DIR': SETTINGS_DIR,

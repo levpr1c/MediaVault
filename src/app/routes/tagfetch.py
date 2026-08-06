@@ -16,6 +16,8 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
+from typing import cast
 
 from ..auth import _admin_required
 from ..config import (
@@ -389,7 +391,7 @@ async def _comics_auto_create_bg(media_dir):
                         text('INSERT INTO comics (title, cover_path, source, source_id, tags) VALUES (:title, :cover, :source, :source_id, :tags)'),
                         {'title': meta_title, 'cover': cover, 'source': meta_source, 'source_id': meta_source_id, 'tags': tags_str}
                     )
-                    comic_id = c.lastrowid
+                    comic_id = cast(CursorResult, c).lastrowid
                     for i, rp in enumerate(rel_paths, 1):
                         await session.execute(text('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (:comic_id, :page_number, :file_path)'),
                                               {'comic_id': comic_id, 'page_number': i, 'file_path': rp})
@@ -1073,7 +1075,7 @@ async def api_categories_post(request: Request):
                         return {'ok': True, 'already_exists': True}
                 source = data.get('source', 'manual')
                 cur = await session.execute(text("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': tag_name, 'cat': cat_name, 'source': source, 'ts': int(time.time())})
-                if cur.rowcount > 0:
+                if cast(CursorResult, cur).rowcount > 0:
                     log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
             elif action == 'remove_tag':
                 await session.execute(text("DELETE FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})

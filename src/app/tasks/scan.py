@@ -288,11 +288,13 @@ def _compute_dhash_sync(filepath):
         Image.MAX_IMAGE_PIXELS = None
         with Image.open(filepath) as img:
             gray = img.convert('L')
-            small = gray.resize((9, 8), Image.LANCZOS)
+            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
+            data = small.tobytes()
             bits = []
             for y in range(8):
+                row = y * 9
                 for x in range(8):
-                    bits.append('1' if small.getpixel((x, y)) > small.getpixel((x + 1, y)) else '0')
+                    bits.append('1' if data[row + x] > data[row + x + 1] else '0')
             hex_str = hex(int(''.join(bits), 2))[2:]
             return hex_str.zfill(16)
     except Exception:

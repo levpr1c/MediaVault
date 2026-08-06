@@ -14,8 +14,6 @@
   },
   "dependencies": {
     "@phosphor-icons/vue": "^2.2.1",
-    "@primeicons/vue": "^8.0.0",
-    "@yeger/vue-masonry-wall": "^6.1.4",
     "vue": "^3.5.0",
     "vue-router": "^4.6.4"
   },

@@ -10,6 +10,8 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
+from typing import cast
 
 from ..auth import require_admin
 from ..config import (
@@ -111,7 +113,7 @@ async def api_comics_add(request: Request, admin_user: dict = Depends(require_ad
                      'VALUES (:title, :cover_path, :source, :source_id)'),
                 {'title': title, 'cover_path': cover, 'source': source, 'source_id': source_id},
             )
-            comic_id = c.lastrowid
+            comic_id = cast(CursorResult, c).lastrowid
             for i, p in enumerate(paths):
                 await session.execute(
                     text('INSERT INTO comic_pages (comic_id, page_number, file_path) '

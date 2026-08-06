@@ -24,7 +24,8 @@ def init_plugins(app) -> None:
     from plugins import PluginManager
 
     settings = getattr(app.state, 'settings', {}) if hasattr(app, 'state') else getattr(app, 'settings', {})
-    plugins_dir = os.path.join(app.config.get('DB_DIR', '') if hasattr(app, 'config') else '', 'plugins')
+    config = getattr(app.state, 'config', {}) if hasattr(app, 'state') else getattr(app, 'config', {})
+    plugins_dir = os.path.join(config.get('DB_DIR', '') if config else '', 'plugins')
 
     loaded = {}
     pm = None

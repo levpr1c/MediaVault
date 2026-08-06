@@ -18,6 +18,8 @@ from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
+from typing import cast
 
 from ..config import (
     _AUDIO_EXTS,
@@ -150,11 +152,13 @@ def _compute_dhash(filepath):
         Image.MAX_IMAGE_PIXELS = None
         with Image.open(filepath) as img:
             gray = img.convert('L')
-            small = gray.resize((9, 8), Image.LANCZOS)
+            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
+            data = small.tobytes()
             bits = []
             for y in range(8):
+                row = y * 9
                 for x in range(8):
-                    bits.append('1' if small.getpixel((x, y)) > small.getpixel((x + 1, y)) else '0')
+                    bits.append('1' if data[row + x] > data[row + x + 1] else '0')
             hex_str = hex(int(''.join(bits), 2))[2:]
             return hex_str.zfill(16)
     except Exception:
@@ -163,7 +167,7 @@ def _compute_dhash(filepath):
 
 # ── Background задачи ──
 
-async def bg_download_file(url, source, tags_str, tags_by_category):
+async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict):
     """Download helper that returns dict or raises on error."""
     s = load_settings()
     media_dir = s.get('media_dir', '')
@@ -439,7 +443,7 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                         {'title': comics_title, 'cover': cover, 'source': 'nhentai',
                          'source_id': str(gid), 'tags': tags_str or None}
                     )
-                    comics_id = c.lastrowid
+                    comics_id = cast(CursorResult, c).lastrowid
                     for i, p in enumerate(pages_rel):
                         await session.execute(
                             text('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (:comic_id, :page_number, :file_path)'),
@@ -845,7 +849,7 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
         if isinstance(result, Exception):
             log_error('[BgTask] plugin site=%s manga=%s: page %d FAILED: %s', site, manga_id_str, n, result)
             errors += 1
-        elif result:
+        elif result and isinstance(result, bytes):
             with open(target_path, 'wb') as fout:
                 fout.write(result)
             downloaded[n] = (target_path, filename, ext)
@@ -1024,7 +1028,7 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
                         {'title': resolved_comic_title, 'cover': cover, 'source': site,
                          'source_id': manga_id_str, 'tags': merged_tags_str or None}
                     )
-                    comics_id = c.lastrowid
+                    comics_id = cast(CursorResult, c).lastrowid
                     for i, p in enumerate(pages_rel):
                         await session.execute(
                             text('INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (:comic_id, :page_number, :file_path)'),
@@ -1039,7 +1043,7 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}
 
 
-async def dl_plugin_page(scraper, img_url, site='plugin'):
+async def dl_plugin_page(scraper, img_url, site='plugin') -> bytes | None:
     """Download one page image via plugin scraper. Returns bytes or None."""
     try:
         return await asyncio.to_thread(scraper.download_image, img_url)

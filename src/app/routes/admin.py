@@ -186,11 +186,11 @@ async def api_admin_scan_progress(request: Request, user: dict = Depends(require
 @admin_router.get('/api/admin/dashboard')
 async def api_admin_dashboard(request: Request, user: dict = Depends(require_admin)):
     async with get_async_session() as session:
-        total = (await session.execute(text('SELECT COUNT(*) FROM files'))).fetchone()[0]
+        total = (await session.execute(text('SELECT COUNT(*) FROM files'))).scalar_one()
 
         comics_total = (await session.execute(
             text('SELECT COUNT(*) FROM comics')
-        )).fetchone()[0]
+        )).scalar_one()
 
         db_size = os.path.getsize(_DB_PATH) if os.path.exists(_DB_PATH) else 0
         db_size_str = f'{db_size / 1024 / 1024:.1f} MB' if db_size > 0 else '0 MB'
@@ -220,9 +220,9 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
             else:
                 other_cnt += cnt
 
-        nhentai_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%nHentai%'"))).fetchone()[0]
-        danbooru_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%Danbooru%'"))).fetchone()[0]
-        rule34_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%Rule34%'"))).fetchone()[0]
+        nhentai_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%nHentai%'"))).scalar_one()
+        danbooru_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%Danbooru%'"))).scalar_one()
+        rule34_cnt = (await session.execute(text("SELECT COUNT(*) FROM files WHERE path LIKE '%Rule34%'"))).scalar_one()
         known = nhentai_cnt + danbooru_cnt + rule34_cnt
         local_cnt = total - known
 
@@ -270,9 +270,10 @@ async def api_admin_backends_status(request: Request, user: dict = Depends(requi
     from backends import BACKENDS
     result = {}
     for name, backend in BACKENDS.items():
-        if hasattr(backend, 'is_available'):
+        is_available = getattr(backend, 'is_available', None)
+        if is_available is not None:
             try:
-                result[name] = backend.is_available()
+                result[name] = is_available()
             except Exception:
                 result[name] = False
         else:

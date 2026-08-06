@@ -413,7 +413,7 @@ class GraphQLClient:
         """
         var_names = ["$query: String!", "$page: Int"]
         var_pairs = ["query: $query"]
-        var_values: dict[str, str | list[str] | None] = {"query": query or "", "page": page}
+        var_values: dict[str, str | int | list[str] | None] = {"query": query or "", "page": page}
 
         if tag_names:
             var_names.append("$tagNames: [String!]")

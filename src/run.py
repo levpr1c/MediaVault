@@ -26,12 +26,13 @@ if __name__ == '__main__':
 
     if args.debug:
         from app.helpers import _set_log_level
-        _set_log_level('info')
+        _set_log_level('debug')
 
     _ = args.workers  # ignored: single worker avoids shared-state sync overhead
     workers = 1
 
     from granian.constants import Interfaces
+    from granian.log import LogLevels
     from granian.server import Server
 
     server = Server(
@@ -41,7 +42,7 @@ if __name__ == '__main__':
         workers=workers,
         interface=Interfaces.ASGI,
         factory=True,
-        log_level='debug' if args.debug else 'info',
+        log_level=LogLevels.debug if args.debug else LogLevels.info,
         log_access=args.debug,
     )
     server.serve()

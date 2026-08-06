@@ -1,0 +1,27 @@
+{
+  "admin": {
+    "nav": {
+      "dashboard": "Dashboard",
+      "users": "Users",
+      "database": "Database",
+      "apiKeys": "API Keys",
+      "plugins": "Plugins",
+      "ping": "Ping Test"
+    },
+    "title": {
+      "dashboard": "Dashboard",
+      "users": "Users",
+      "database": "Database",
+      "apiKeys": "API Keys",
+      "plugins": "Plugins"
+    }
+  },
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "add": "Add",
+    "loading": "Loading...",
+    "error": "Error"
+  }
+}

@@ -1,10 +1,25 @@
 <script setup lang="ts">
 import { RouterView, RouterLink, useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhX } from '@phosphor-icons/vue'
+import type { Component } from 'vue'
 
 const route = useRoute()
+const { t } = useI18n()
 
-const navItems = [
-  { path: '/ping', label: 'Ping Test', icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z' },
+interface NavItem {
+  path: string
+  labelKey: string
+  icon: Component
+}
+
+const navItems: NavItem[] = [
+  { path: '/dashboard', labelKey: 'admin.nav.dashboard', icon: PhGauge },
+  { path: '/users', labelKey: 'admin.nav.users', icon: PhUsers },
+  { path: '/database', labelKey: 'admin.nav.database', icon: PhDatabase },
+  { path: '/api-keys', labelKey: 'admin.nav.apiKeys', icon: PhKey },
+  { path: '/plugins', labelKey: 'admin.nav.plugins', icon: PhPuzzlePiece },
+  { path: '/ping', labelKey: 'admin.nav.ping', icon: PhPulse },
 ]
 </script>
 
@@ -28,19 +43,15 @@ const navItems = [
           class="admin-nav-item"
           :class="{ 'admin-nav-item--active': route.path === item.path }"
         >
-          <svg class="admin-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path :d="item.icon" />
-          </svg>
-          <span class="admin-nav-label">{{ item.label }}</span>
+          <component :is="item.icon" class="admin-nav-icon" />
+          <span class="admin-nav-label">{{ t(item.labelKey) }}</span>
         </RouterLink>
       </nav>
 
       <div class="admin-sidebar-footer">
+        <!-- Legacy Admin: удалится в T15 вместе с ренеймом base -->
         <a href="/admin" class="admin-back-link">
-          <svg class="admin-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
+          <PhX class="admin-back-icon" />
           <span>Legacy Admin</span>
         </a>
       </div>

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { onMounted, computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { usePingTest } from '../composables/usePingTest'
 import type { PingResult, SourceTestResult } from '../composables/usePingTest'
+
+const { t } = useI18n()
 
 const {
   sources,
@@ -115,20 +118,6 @@ function getStatusIcon(r: PingResult | string | undefined): string {
   return '\u{1F534}'
 }
 
-function getStatusLabel(r: PingResult | string | undefined): string {
-  if (!r) return '—'
-  if (typeof r === 'string') {
-    if (r === 'testing') return 'Testing...'
-    if (r === 'ok') return 'OK'
-    if (r === 'skipped') return 'Skipped'
-    return 'Error'
-  }
-  if (r.status === 'testing') return 'Testing...'
-  if (r.status === 'ok') return 'OK'
-  if (r.status === 'skipped') return 'Skipped'
-  return r.error ?? 'Error'
-}
-
 function formatMs(val: number | undefined): string {
   if (val == null) return '—'
   return `${val.toLocaleString()} ms`
@@ -157,11 +146,24 @@ function getDotClass(id: string, test: string): string {
   return step.ok ? 'pt-dot-ok' : 'pt-dot-error'
 }
 
+// ── Test labels (i18n) ──
+const testLabelKeys: Record<string, string> = {
+  ping: 'admin.ping.tests.ping',
+  ping_mirror: 'admin.ping.tests.pingMirror',
+  search: 'admin.ping.tests.search',
+  preview: 'admin.ping.tests.preview',
+  details: 'admin.ping.tests.details',
+}
+
+function testLabelKey(test: string): string {
+  return testLabelKeys[test] ?? test
+}
+
 function getDotLabel(id: string, test: string): string {
-  if (!selectedTests.value.has(test)) return `${test}: skipped`
+  if (!selectedTests.value.has(test)) return `${t(testLabelKey(test))}: ${t('admin.ping.skipped').toLowerCase()}`
   const step = sourceTestResults[id]?.steps?.[test]
-  if (!step) return `${test}: pending`
-  return `${test}: ${step.ok ? 'OK' : (step.error || 'Error')}`
+  if (!step) return `${t(testLabelKey(test))}: ${t('admin.ping.pending')}`
+  return `${t(testLabelKey(test))}: ${step.ok ? t('admin.ping.dotOk') : (step.error || t('admin.ping.dotError'))}`
 }
 
 function getInlineSegStatus(id: string, test: string): string {
@@ -207,17 +209,17 @@ function getProgressWidth(id: string): string {
           <line x1="2" y1="12" x2="22" y2="12" />
           <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
         </svg>
-        Ping Test — Проверка источников
+        {{ t('admin.ping.title') }}
       </h1>
       <div class="pt-summary">
         <span class="pt-summary-item">
-          Всего: <strong>{{ sources.length }}</strong>
+          {{ t('admin.ping.total') }}: <strong>{{ sources.length }}</strong>
         </span>
         <span v-if="okCount > 0" class="pt-summary-item pt-summary-ok">
-          OK: <strong>{{ okCount }}</strong>
+          {{ t('admin.ping.ok') }}: <strong>{{ okCount }}</strong>
         </span>
         <span v-if="errorCount > 0" class="pt-summary-item pt-summary-error">
-          Errors: <strong>{{ errorCount }}</strong>
+          {{ t('admin.ping.errors') }}: <strong>{{ errorCount }}</strong>
         </span>
         <span v-if="completedSources > 0 && totalSources > 0" class="pt-summary-item pt-summary-dim">
           {{ completedSources }}/{{ totalSources }}
@@ -229,9 +231,9 @@ function getProgressWidth(id: string): string {
     <!-- Source selection -->
     <div class="pt-section">
       <div class="pt-section-header">
-        <h3>Sources</h3>
+        <h3>{{ t('admin.ping.sources') }}</h3>
         <button class="pt-btn pt-btn-sm" @click="toggleAllSources">
-          {{ selectedSources.size === sources.length ? 'Deselect All' : 'Select All' }}
+          {{ selectedSources.size === sources.length ? t('admin.ping.deselectAll') : t('admin.ping.selectAll') }}
         </button>
       </div>
       <div class="pt-source-grid">
@@ -246,9 +248,9 @@ function getProgressWidth(id: string): string {
     <!-- Test type selection -->
     <div class="pt-section">
       <div class="pt-section-header">
-        <h3>Test Types</h3>
+        <h3>{{ t('admin.ping.testTypes') }}</h3>
         <button class="pt-btn pt-btn-sm" @click="toggleAllTests">
-          Toggle All
+          {{ t('admin.ping.toggleAll') }}
         </button>
       </div>
       <div class="pt-test-grid">
@@ -256,8 +258,8 @@ function getProgressWidth(id: string): string {
                :class="['pt-checkbox-label', { 'pt-checkbox-disabled': testDisabled(test).value && selectedSources.size > 0 }]">
           <input type="checkbox" :checked="selectedTests.has(test)"
                  :disabled="testDisabled(test).value" @change="toggleTest(test)" />
-          <span>{{ test === 'ping_mirror' ? 'Ping Mirror' : test.charAt(0).toUpperCase() + test.slice(1) }}</span>
-          <span v-if="testDisabled(test).value && selectedSources.size > 0" class="pt-disabled-note">No sources support</span>
+          <span>{{ t(testLabelKey(test)) }}</span>
+          <span v-if="testDisabled(test).value && selectedSources.size > 0" class="pt-disabled-note">{{ t('admin.ping.noSourcesSupport') }}</span>
         </label>
       </div>
     </div>
@@ -271,15 +273,15 @@ function getProgressWidth(id: string): string {
         <svg v-else class="pt-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="5 3 19 12 5 21 5 3" />
         </svg>
-        {{ isRunning ? 'Testing...' : 'Run Test' }}
+        {{ isRunning ? t('admin.ping.testing') : t('admin.ping.runTest') }}
       </button>
       <button v-if="isRunning" class="pt-btn pt-btn-cancel" @click="handleCancel">
-        Cancel
+        {{ t('common.cancel') }}
       </button>
       <input
         v-model="customTag"
         class="pt-tag-input"
-        placeholder="Tag (default: cat)"
+        :placeholder="t('admin.ping.tagPlaceholder')"
         :disabled="isRunning"
         @keyup.enter="handleRun"
       />
@@ -292,8 +294,8 @@ function getProgressWidth(id: string): string {
         <line x1="15" y1="9" x2="9" y2="15" />
         <line x1="9" y1="9" x2="15" y2="15" />
       </svg>
-      <span class="pt-error-text">Failed to load sources: {{ loadError }}</span>
-      <button class="pt-btn pt-btn-sm" @click="handleRetry">Retry</button>
+      <span class="pt-error-text">{{ t('admin.ping.loadFailed', { error: loadError }) }}</span>
+      <button class="pt-btn pt-btn-sm" @click="handleRetry">{{ t('admin.ping.retry') }}</button>
     </div>
 
     <!-- Results table -->
@@ -301,11 +303,11 @@ function getProgressWidth(id: string): string {
       <table class="pt-table">
         <thead>
           <tr>
-            <th class="pt-th-source">Source</th>
-            <th class="pt-th-status">Tests</th>
-            <th>API Latency</th>
-            <th>Download Time</th>
-            <th>Speed</th>
+            <th class="pt-th-source">{{ t('admin.ping.colSource') }}</th>
+            <th class="pt-th-status">{{ t('admin.ping.colTests') }}</th>
+            <th>{{ t('admin.ping.colApiLatency') }}</th>
+            <th>{{ t('admin.ping.colDownloadTime') }}</th>
+            <th>{{ t('admin.ping.colSpeed') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -325,7 +327,11 @@ function getProgressWidth(id: string): string {
                   {{ getSourceType(id) }}
                 </span>
                 <span v-if="runningSources.has(id) && sourceTestResults[id]" class="pt-step-progress">
-                  Step {{ Object.keys(sourceTestResults[id].steps).length + 1 }}/{{ selectedTests.size }}: {{ sourceTestResults[id].currentStep || '...' }}
+                  {{ t('admin.ping.stepProgress', {
+                    n: Object.keys(sourceTestResults[id].steps).length + 1,
+                    total: selectedTests.size,
+                    name: sourceTestResults[id].currentStep || '...',
+                  }) }}
                 </span>
               </td>
               <td class="pt-cell-status">
@@ -356,18 +362,18 @@ function getProgressWidth(id: string): string {
                       <span v-if="step.status_code" class="pt-step-code">HTTP {{ step.status_code }}</span>
                       <span v-if="step.size_bytes != null" class="pt-step-size">{{ formatSize(step.size_bytes) }}</span>
                       <span v-if="step.speed_kbps != null" class="pt-step-speed">{{ step.speed_kbps.toFixed(1) }} KB/s</span>
-                      <span v-if="step.result_count != null" class="pt-step-count">{{ step.result_count }} results</span>
-                      <span v-if="step.tag_used" class="pt-step-tag">tag: {{ step.tag_used }}</span>
+                      <span v-if="step.result_count != null" class="pt-step-count">{{ t('admin.ping.results', { count: step.result_count }) }}</span>
+                      <span v-if="step.tag_used" class="pt-step-tag">{{ t('admin.ping.tagLabel', { tag: step.tag_used }) }}</span>
                       <span v-if="step.error" class="pt-step-error-text">{{ step.error }}</span>
                     </div>
                   </div>
-                  <div v-else class="pt-empty-steps">No test results yet</div>
+                  <div v-else class="pt-empty-steps">{{ t('admin.ping.noResults') }}</div>
                 </div>
               </td>
             </tr>
           </template>
           <tr v-if="sourceList.length === 0 && !loadError" class="pt-row-empty">
-            <td colspan="5" class="pt-empty">No sources loaded</td>
+            <td colspan="5" class="pt-empty">{{ t('admin.ping.noSources') }}</td>
           </tr>
         </tbody>
       </table>
@@ -378,22 +384,22 @@ function getProgressWidth(id: string): string {
 <style scoped>
 /* ─── Design tokens (matches base.css / admin.css) ─── */
 .ping-test-page {
-  --bg: #121212;
-  --surface: #1e1e1e;
-  --surface2: #2a2a2a;
-  --surface3: #383838;
-  --text: #e0e0e0;
-  --text2: #999;
-  --accent: #64b5f6;
-  --accent-hover: #42a5f5;
-  --border: #333;
-  --border-light: #555;
-  --accent-glow: rgba(100, 181, 246, 0.12);
-  --danger: #ef5350;
-  --success: #66bb6a;
-  --warning: #ffc107;
-  --transition: 0.2s ease;
-  --radius: 8px;
+  --bg: var(--bg, #121212);
+  --surface: var(--surface, #1e1e1e);
+  --surface2: var(--surface2, #2a2a2a);
+  --surface3: var(--surface3, #383838);
+  --text: var(--text, #e0e0e0);
+  --text2: var(--text2, #999);
+  --accent: var(--accent, #64b5f6);
+  --accent-hover: var(--accent-hover, #42a5f5);
+  --border: var(--border, #333);
+  --border-light: var(--border-light, #555);
+  --accent-glow: var(--accent-glow, rgba(100, 181, 246, 0.12));
+  --danger: var(--danger, #ef5350);
+  --success: var(--success, #66bb6a);
+  --warning: var(--warning, #ffc107);
+  --transition: var(--transition, 0.2s ease);
+  --radius: var(--radius, 8px);
   --font: 'IBM Plex Sans', sans-serif;
 
   padding: 28px 32px;

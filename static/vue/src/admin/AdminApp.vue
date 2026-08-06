@@ -52,7 +52,7 @@ const navItems: NavItem[] = [
         <!-- Legacy Admin: удалится в T15 вместе с ренеймом base -->
         <a href="/admin" class="admin-back-link">
           <PhX class="admin-back-icon" />
-          <span>Legacy Admin</span>
+          <span>{{ t('admin.legacyAdmin') }}</span>
         </a>
       </div>
     </aside>

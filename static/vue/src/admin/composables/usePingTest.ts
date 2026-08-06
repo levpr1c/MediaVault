@@ -1,6 +1,7 @@
 // Composable to run ping/source tests via SSE — supports legacy ping-test and new multi-step source-test
 
 import { ref, reactive, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 // ─── Legacy types (backward-compat) ──────────────────────────────────────────
 
@@ -119,6 +120,8 @@ interface SSEPingData {
 // ─── Composable ──────────────────────────────────────────────────────────────
 
 export function usePingTest() {
+  const { t } = useI18n()
+
   // ── Legacy state (backward-compat with old ping-test endpoint) ──
   const sources = ref<SourceInfo[]>([])
   const results = reactive<Record<string, PingResult>>({})
@@ -362,7 +365,7 @@ export function usePingTest() {
 
         case 'error':
           // SSE error event from server (missing params, etc.)
-          loadError.value = data.message ?? 'Server error'
+          loadError.value = data.message ?? t('admin.ping.serverError')
           es.close()
           isRunning.value = false
           break

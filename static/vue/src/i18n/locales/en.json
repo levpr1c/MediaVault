@@ -159,7 +159,47 @@
       "statusDisabled": "Disabled",
       "enablePlugin": "Enable plugin {name}",
       "disablePlugin": "Disable plugin {name}"
-    }
+    },
+    "ping": {
+      "title": "Ping Test",
+      "total": "Total",
+      "ok": "OK",
+      "errors": "Errors",
+      "sources": "Sources",
+      "selectAll": "Select All",
+      "deselectAll": "Deselect All",
+      "testTypes": "Test Types",
+      "toggleAll": "Toggle All",
+      "noSourcesSupport": "No sources support",
+      "testing": "Testing...",
+      "runTest": "Run Test",
+      "tagPlaceholder": "Tag (default: cat)",
+      "loadFailed": "Failed to load sources: {error}",
+      "retry": "Retry",
+      "colSource": "Source",
+      "colTests": "Tests",
+      "colApiLatency": "API Latency",
+      "colDownloadTime": "Download Time",
+      "colSpeed": "Speed",
+      "stepProgress": "Step {n}/{total}: {name}",
+      "results": "{count} results",
+      "tagLabel": "tag: {tag}",
+      "noResults": "No test results yet",
+      "noSources": "No sources loaded",
+      "serverError": "Server error",
+      "skipped": "Skipped",
+      "pending": "pending",
+      "dotOk": "OK",
+      "dotError": "Error",
+      "tests": {
+        "ping": "Ping",
+        "pingMirror": "Ping Mirror",
+        "search": "Search",
+        "preview": "Preview",
+        "details": "Details"
+      }
+    },
+    "legacyAdmin": "Legacy Admin"
   },
   "settings": {
     "readonlyNote": "Read-only mode: only administrators can change settings.",

@@ -159,7 +159,47 @@
       "statusDisabled": "Отключён",
       "enablePlugin": "Включить плагин {name}",
       "disablePlugin": "Отключить плагин {name}"
-    }
+    },
+    "ping": {
+      "title": "Проверка источников",
+      "total": "Всего",
+      "ok": "OK",
+      "errors": "Ошибки",
+      "sources": "Источники",
+      "selectAll": "Выбрать все",
+      "deselectAll": "Снять выделение",
+      "testTypes": "Типы тестов",
+      "toggleAll": "Переключить все",
+      "noSourcesSupport": "Ни один источник не поддерживает",
+      "testing": "Проверка...",
+      "runTest": "Запустить тест",
+      "tagPlaceholder": "Тег (по умолчанию: cat)",
+      "loadFailed": "Не удалось загрузить источники: {error}",
+      "retry": "Повторить",
+      "colSource": "Источник",
+      "colTests": "Тесты",
+      "colApiLatency": "Латентность API",
+      "colDownloadTime": "Время загрузки",
+      "colSpeed": "Скорость",
+      "stepProgress": "Шаг {n}/{total}: {name}",
+      "results": "{count} результатов",
+      "tagLabel": "тег: {tag}",
+      "noResults": "Результатов тестов пока нет",
+      "noSources": "Источники не загружены",
+      "serverError": "Ошибка сервера",
+      "skipped": "Пропущен",
+      "pending": "ожидание",
+      "dotOk": "OK",
+      "dotError": "Ошибка",
+      "tests": {
+        "ping": "Пинг",
+        "pingMirror": "Пинг зеркала",
+        "search": "Поиск",
+        "preview": "Превью",
+        "details": "Детали"
+      }
+    },
+    "legacyAdmin": "Легаси-админ"
   },
   "settings": {
     "readonlyNote": "Режим только для чтения: менять настройки могут только администраторы.",

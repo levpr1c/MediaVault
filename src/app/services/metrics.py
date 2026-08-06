@@ -194,6 +194,10 @@ def collect_snapshot() -> dict[str, Any]:
     Histogram/Summary в снапшот не входят.
     """
     _refresh_process_metrics()
+    from .. import state as _app_state  # lazy: избегаем cycle import
+
+    if _app_state.last_scan_duration is not None:
+        last_scan_duration_seconds.set(_app_state.last_scan_duration)
     out: dict[str, Any] = {}
     for metric in REGISTRY.collect():
         if metric.type in ('histogram', 'summary'):

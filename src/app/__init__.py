@@ -164,6 +164,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_error('Database migration failed: %s', e)
         log_error('%s', tb)
 
+    # Снапшот-таск метрик: пишет metrics_history по интервалу с retention.
+    # Lazy import + guard внутри цикла — сбой снапшота не влияет на старт.
+    from . import state as _app_state
+    from .tasks.metrics_snapshot import metrics_snapshot_loop
+
+    _app_state.spawn_task('metrics-snapshot', metrics_snapshot_loop())
+
     yield
 
 

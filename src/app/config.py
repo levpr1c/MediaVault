@@ -85,6 +85,8 @@ _DEFAULT_SETTINGS = {
     'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
     'downloads_dir': 'Downloads', 'log_level': 'info',
     'prefetch_jr_gallery': True,
+    'metrics_snapshot_interval_sec': 300, 'metrics_retention_days': 7,
+    'metrics_token': '',
 }
 
 
@@ -103,6 +105,9 @@ def load_settings() -> dict:
     s.setdefault('downloads_dir', 'Downloads')
     s.setdefault('log_level', 'info')
     s.setdefault('prefetch_jr_gallery', True)
+    s.setdefault('metrics_snapshot_interval_sec', 300)
+    s.setdefault('metrics_retention_days', 7)
+    s.setdefault('metrics_token', '')
     return s
 
 

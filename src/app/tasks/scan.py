@@ -13,6 +13,7 @@ import time
 from PIL import Image
 from sqlalchemy import text
 
+from .. import state as _state
 from ..config import (
     _AUDIO_EXTS,
     _AUTO_TAG_MAP,
@@ -324,6 +325,7 @@ async def quick_scan(force=False):
         return (0, 0)
     async with _scan_lock:
         _scan_in_progress = True
+        start = time.time()
 
         async with _scan_progress_lock:
             _scan_progress['status'] = 'scanning'
@@ -458,6 +460,7 @@ async def quick_scan(force=False):
                 _scan_progress['error'] = str(e)
         finally:
             _scan_in_progress = False
+            _state.last_scan_duration = time.time() - start
         return (count, errors)
 
 
@@ -468,6 +471,7 @@ async def full_scan():
         return (0, 0, 0, 0)
     async with _scan_lock:
         _scan_in_progress = True
+        start = time.time()
         async with _scan_progress_lock:
             _scan_progress['status'] = 'full_scan'
             _scan_progress['type'] = 'full'
@@ -653,4 +657,5 @@ async def full_scan():
                 _scan_progress['error'] = str(e)
         finally:
             _scan_in_progress = False
+            _state.last_scan_duration = time.time() - start
         return (added, updated, deleted, errors)

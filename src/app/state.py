@@ -52,6 +52,13 @@ rehash_progress: dict[str, Any] = {
 api_cache: dict[str, Any] = {}
 md5_cache: dict[str, Any] = {}
 
+# ── Статус источников (для source_status/source_latency_ms гейджей) ──
+# site → {'ok': bool, 'latency_ms': float | None, 'ts': float}
+source_status_cache: dict[str, dict[str, Any]] = {}
+
+# ── Длительность последнего завершённого скана (секунды) ──
+last_scan_duration: float | None = None
+
 # ── Фоновые задачи скачивания ──
 download_tasks: dict[str, Any] = {}
 download_tasks_lock = asyncio.Lock()

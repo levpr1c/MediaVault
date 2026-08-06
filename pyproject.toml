@@ -28,6 +28,7 @@ dependencies = [
     "alembic",
     "httpx",
     "pydantic",
+    "prometheus-client",
 ]
 
 [project.optional-dependencies]

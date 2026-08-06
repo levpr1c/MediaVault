@@ -14,7 +14,10 @@
   },
   "dependencies": {
     "@phosphor-icons/vue": "^2.2.1",
+    "echarts": "^6.1.0",
+    "pinia": "^4.0.2",
     "vue": "^3.5.0",
+    "vue-i18n": "^11.4.8",
     "vue-router": "^4.6.4"
   },
   "devDependencies": {

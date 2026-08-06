@@ -6,11 +6,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{% block title %}MEDIAVAULT{% endblock %}</title>
 {% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}
-<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-cm.svg">
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-cm.svg?v=2">
 {% elif request.path.startswith('/admin') or request.path.startswith('/settings') %}
-<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-admin.svg">
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-admin.svg?v=2">
+{% elif request.path == '/' %}
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-dark.svg?v=3">
 {% else %}
-<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-mv.svg">
+<link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-mv.svg?v=2">
 {% endif %}
 <link rel="stylesheet" href="/static/css/base.css?v=12">
 {% if request.path.startswith('/content-mgmt/') or request.path == '/content-mgmt/search' %}

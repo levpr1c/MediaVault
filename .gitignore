@@ -46,6 +46,7 @@ static/dist/
 # Test artifacts
 test.py
 uv.lock
+.coverage
 
 # AGENTS.md copies (root only)
 src/AGENTS.md

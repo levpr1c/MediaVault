@@ -1010,6 +1010,16 @@ function getProgressWidth(id: string): string {
   flex-shrink: 0;
 }
 
+/* ─── prefers-reduced-motion: бесконечные анимации отключены ─── */
+@media (prefers-reduced-motion: reduce) {
+  .pt-progress-bar--running,
+  .pt-progress-seg--running,
+  .pt-spinner,
+  .pt-status-testing {
+    animation: none !important;
+  }
+}
+
 /* ─── Responsive ─── */
 @media (max-width: 768px) {
   .ping-test-page {

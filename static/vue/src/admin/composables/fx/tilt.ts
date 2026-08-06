@@ -115,6 +115,9 @@ export function useTilt(elRef: Ref<HTMLElement | null>, options: TiltOptions = {
   }
 
   function bind(el: HTMLElement): void {
+    // prefers-reduced-motion: tilt/spotlight отключены — слушатели не вешаем,
+    // inline-переменные --mx/--my остаются на дефолте 50% (градиент по центру).
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     el.addEventListener('pointermove', onPointerMove, { passive: true })
     el.addEventListener('pointerleave', onPointerLeave, { passive: true })
   }

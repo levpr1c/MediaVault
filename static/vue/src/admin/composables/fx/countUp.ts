@@ -61,6 +61,16 @@ export function useCountUp(
 
   function animate(el: HTMLElement, to: number): void {
     cancelAnimation()
+    // prefers-reduced-motion: без rAF — мгновенно в значение (защита и для
+    // рестартов по watch(value) после загрузки данных).
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.textContent = createFormatter(to, locale).format(to)
+      displayed = to
+      started = true
+      observer?.disconnect()
+      observer = null
+      return
+    }
     const formatter = createFormatter(to, locale)
     const from = displayed
     const t0 = performance.now()
@@ -95,10 +105,14 @@ export function useCountUp(
   }
 
   function bind(el: HTMLElement): void {
-    if (typeof IntersectionObserver === 'undefined') {
-      // Без IO — мгновенно в значение.
-      el.textContent = createFormatter(toValue(value), locale).format(toValue(value))
-      displayed = toValue(value)
+    const final = toValue(value)
+    if (
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
+      // reduced-motion или без IO — мгновенно в значение.
+      el.textContent = createFormatter(final, locale).format(final)
+      displayed = final
       started = true
       return
     }

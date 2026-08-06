@@ -78,6 +78,27 @@ function mockDashboardFetch(overrides?: {
   return fetchMock
 }
 
+/** happy-dom defines IntersectionObserver, но колбэки никогда не вызывает —
+ *  стаб доставляет пересекающую запись сразу в конструкторе, а rAF выполняется
+ *  синхронно «на 2с вперёд» (> duration 1200): счётчик добегает за один кадр. */
+function stubVisibilityApis(): void {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb: (entries: Array<{ isIntersecting: boolean; target: null }>) => void) {
+        cb([{ isIntersecting: true, target: null }])
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  )
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    cb(performance.now() + 2000)
+    return 1
+  })
+}
+
 function mountView() {
   return mount(DashboardView, {
     global: {
@@ -89,6 +110,7 @@ function mountView() {
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   echartsMocks.init.mockClear()
+  stubVisibilityApis()
 })
 
 afterEach(() => {

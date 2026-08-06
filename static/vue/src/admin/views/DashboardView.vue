@@ -387,8 +387,7 @@ onUnmounted(() => {
       >
         <span class="dash-kpi-label">{{ k.label }}</span>
         <span class="dash-kpi-value">
-          <span :data-kpi-index="i" :ref="setKpiValueEl">0</span>
-          <span v-if="k.unit" class="dash-kpi-unit">{{ k.unit }}</span>
+          <span :data-kpi-index="i" :ref="setKpiValueEl">0</span> <span v-if="k.unit" class="dash-kpi-unit">{{ k.unit }}</span>
         </span>
       </div>
     </div>
@@ -675,6 +674,13 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--text2);
   font-variant-numeric: tabular-nums;
+}
+
+/* ─── prefers-reduced-motion: бесконечные анимации отключены ─── */
+@media (prefers-reduced-motion: reduce) {
+  .dash-spin {
+    animation: none !important;
+  }
 }
 
 /* ─── Responsive ─── */

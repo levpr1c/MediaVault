@@ -71,14 +71,25 @@ _SOURCE_PING_URLS = {
 @admin_vue_router.get('/admin-vue')
 async def admin_vue_page(request: Request, user: dict = Depends(require_admin)):
     s = load_settings()
-    return render_template(request, 'admin-vue.html', page='admin-vue', s=s)
+    return render_template(request, 'admin-vue.html', page='admin-vue', s=s,
+                           self_id=await _current_user_id(request))
 
 
 @admin_vue_router.get('/admin-vue/{path:path}')
 async def admin_vue_catch_all(request: Request, path: str, user: dict = Depends(require_admin)):
     """Catch-all для Vue Router HTML5 history mode."""
     s = load_settings()
-    return render_template(request, 'admin-vue.html', page='admin-vue', s=s)
+    return render_template(request, 'admin-vue.html', page='admin-vue', s=s,
+                           self_id=await _current_user_id(request))
+
+
+async def _current_user_id(request: Request) -> int:
+    """Id текущего админа для self-badge «(вы)» в UsersView (как в legacy admin.py)."""
+    async with get_async_session() as session:
+        row = (await session.execute(
+            text('SELECT id FROM users WHERE id = :uid'),
+            {'uid': request.session.get('user_id', 0)})).fetchone()
+    return row[0] if row else 0
 
 
 @admin_vue_router.get('/api/admin-vue/sources')

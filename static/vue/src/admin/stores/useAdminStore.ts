@@ -24,6 +24,20 @@ async function fetchJson<T>(url: string): Promise<T> {
   return (await resp.json()) as T
 }
 
+async function errorMessage(resp: Response): Promise<string> {
+  try {
+    const data = (await resp.json()) as { error?: string }
+    return data.error || `HTTP ${resp.status}`
+  } catch {
+    return `HTTP ${resp.status}`
+  }
+}
+
+async function mutateJson(url: string, init?: RequestInit): Promise<void> {
+  const resp = await fetch(url, init)
+  if (!resp.ok) throw new Error(await errorMessage(resp))
+}
+
 // ─── Store ───────────────────────────────────────────────────────────────────
 
 export const useAdminStore = defineStore('admin', () => {
@@ -73,6 +87,42 @@ export const useAdminStore = defineStore('admin', () => {
     }
   }
 
+  // ── Users CRUD (T7) ──
+  // Мутации бросают Error (сообщение из backend) — view показывает toast и не трогает список.
+  // После успеха всегда перечитываем список, чтобы таблица была свежей.
+
+  async function addUser(username: string, password: string, role: string): Promise<void> {
+    await mutateJson('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password, role }),
+    })
+    await loadUsers()
+  }
+
+  async function deleteUser(id: number): Promise<void> {
+    await mutateJson(`/api/admin/users/${id}`, { method: 'DELETE' })
+    await loadUsers()
+  }
+
+  async function setRole(id: number, role: string): Promise<void> {
+    await mutateJson(`/api/admin/users/${id}/role`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+    })
+    await loadUsers()
+  }
+
+  async function setPassword(id: number, password: string): Promise<void> {
+    await mutateJson(`/api/admin/users/${id}/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    })
+    await loadUsers()
+  }
+
   return {
     users,
     settings,
@@ -82,5 +132,9 @@ export const useAdminStore = defineStore('admin', () => {
     loadUsers,
     loadSettings,
     loadMetrics,
+    addUser,
+    deleteUser,
+    setRole,
+    setPassword,
   }
 })

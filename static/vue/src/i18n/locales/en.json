@@ -14,6 +14,27 @@
       "database": "Database",
       "apiKeys": "API Keys",
       "plugins": "Plugins"
+    },
+    "users": {
+      "username": "Username",
+      "role": "Role",
+      "created": "Created",
+      "actions": "Actions",
+      "add": "Add User",
+      "roleAdmin": "Admin",
+      "roleUser": "User",
+      "you": "(you)",
+      "empty": "No users yet",
+      "deleteTitle": "Delete user",
+      "deleteConfirm": "Delete user \"{name}\"?",
+      "password": "Password",
+      "newPassword": "New Password",
+      "setPassword": "Set Password",
+      "userAdded": "User added",
+      "userDeleted": "User deleted",
+      "roleChanged": "Role updated",
+      "passwordChanged": "Password updated",
+      "lastAdminGuard": "Cannot delete the last admin"
     }
   },
   "common": {

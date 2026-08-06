@@ -1,33 +1,716 @@
 <script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import {
+  PhCheck,
+  PhKey,
+  PhShieldCheck,
+  PhTrash,
+  PhUser,
+  PhUserPlus,
+  PhWarning,
+  PhX,
+} from '@phosphor-icons/vue'
+import { useAdminStore, type AdminUser } from '../stores/useAdminStore'
 
 const { t } = useI18n()
+const store = useAdminStore()
+
+const users = computed(() => store.users)
+const adminCount = computed(() => users.value.filter((u) => u.role === 'admin').length)
+const loading = computed(() => store.loading)
+const loadError = computed(() => store.error)
+
+function parseSelfId(): number {
+  const raw = document.getElementById('mv-admin-app')?.dataset.selfId
+  const n = raw ? Number(raw) : 0
+  return Number.isFinite(n) ? n : 0
+}
+const selfId = ref(parseSelfId())
+
+function isSelf(u: AdminUser): boolean {
+  return u.id === selfId.value
+}
+
+function isLastAdmin(u: AdminUser): boolean {
+  return u.role === 'admin' && adminCount.value <= 1
+}
+
+function canDelete(u: AdminUser): boolean {
+  return !isSelf(u) && !isLastAdmin(u)
+}
+
+function canToggleRole(u: AdminUser): boolean {
+  return !isSelf(u) && !isLastAdmin(u)
+}
+
+function formatCreated(value: string | null): string {
+  if (!value) return '—'
+  return value.slice(0, 10)
+}
+
+// ── Модалки ──
+const showAdd = ref(false)
+const addForm = reactive({ username: '', password: '', role: 'user' })
+
+const showPassword = ref(false)
+const passwordTarget = ref<AdminUser | null>(null)
+const passwordValue = ref('')
+
+const showDelete = ref(false)
+const deleteTarget = ref<AdminUser | null>(null)
+
+// ── Toast ──
+interface ToastState {
+  type: 'success' | 'error'
+  message: string
+}
+const toast = ref<ToastState | null>(null)
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+function showToast(type: ToastState['type'], message: string): void {
+  if (toastTimer !== null) clearTimeout(toastTimer)
+  toast.value = { type, message }
+  toastTimer = setTimeout(() => {
+    toast.value = null
+    toastTimer = null
+  }, 3500)
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+// ── Actions ──
+onMounted(() => {
+  void store.loadUsers()
+})
+
+function openAdd(): void {
+  addForm.username = ''
+  addForm.password = ''
+  addForm.role = 'user'
+  showAdd.value = true
+}
+
+async function submitAdd(): Promise<void> {
+  try {
+    await store.addUser(addForm.username.trim(), addForm.password, addForm.role)
+    showToast('success', t('admin.users.userAdded'))
+    showAdd.value = false
+  } catch (err) {
+    showToast('error', errorText(err))
+  }
+}
+
+function openDelete(u: AdminUser): void {
+  deleteTarget.value = u
+  showDelete.value = true
+}
+
+async function confirmDelete(): Promise<void> {
+  const target = deleteTarget.value
+  if (target === null) return
+  try {
+    await store.deleteUser(target.id)
+    showToast('success', t('admin.users.userDeleted'))
+    showDelete.value = false
+    deleteTarget.value = null
+  } catch (err) {
+    showToast('error', errorText(err))
+  }
+}
+
+async function toggleRole(u: AdminUser): Promise<void> {
+  if (!canToggleRole(u)) return
+  const newRole = u.role === 'admin' ? 'user' : 'admin'
+  try {
+    await store.setRole(u.id, newRole)
+    showToast('success', t('admin.users.roleChanged'))
+  } catch (err) {
+    showToast('error', errorText(err))
+  }
+}
+
+function openPassword(u: AdminUser): void {
+  passwordTarget.value = u
+  passwordValue.value = ''
+  showPassword.value = true
+}
+
+async function confirmPassword(): Promise<void> {
+  const target = passwordTarget.value
+  if (target === null) return
+  try {
+    await store.setPassword(target.id, passwordValue.value)
+    showToast('success', t('admin.users.passwordChanged'))
+    showPassword.value = false
+    passwordTarget.value = null
+  } catch (err) {
+    showToast('error', errorText(err))
+  }
+}
 </script>
 
 <template>
-  <section class="admin-view">
-    <h1 class="admin-view-title">{{ t('admin.title.users') }}</h1>
-    <p class="admin-view-note">Placeholder — T7</p>
-  </section>
+  <div class="uv-page">
+    <div class="uv-header">
+      <h1 class="uv-title">{{ t('admin.title.users') }}</h1>
+      <button class="uv-btn uv-btn-primary uv-add-btn" @click="openAdd">
+        <PhUserPlus class="uv-btn-icon" />
+        {{ t('admin.users.add') }}
+      </button>
+    </div>
+
+    <div v-if="loadError" class="uv-banner uv-banner-error">
+      <PhWarning class="uv-banner-icon" />
+      <span>{{ loadError }}</span>
+    </div>
+
+    <div class="uv-card">
+      <div v-if="loading && users.length === 0" class="uv-empty">{{ t('common.loading') }}</div>
+      <div v-else-if="users.length === 0" class="uv-empty">{{ t('admin.users.empty') }}</div>
+      <div v-else class="uv-table-wrap">
+        <table class="uv-table">
+          <thead>
+            <tr>
+              <th>{{ t('admin.users.username') }}</th>
+              <th>{{ t('admin.users.role') }}</th>
+              <th>{{ t('admin.users.created') }}</th>
+              <th class="uv-th-actions">{{ t('admin.users.actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in users" :key="u.id" class="uv-user-row">
+              <td>
+                <span class="uv-username">{{ u.username }}</span>
+                <span v-if="isSelf(u)" class="uv-self-badge">{{ t('admin.users.you') }}</span>
+              </td>
+              <td>
+                <span class="uv-role-badge" :class="u.role === 'admin' ? 'uv-role-admin' : 'uv-role-user'">
+                  <PhShieldCheck v-if="u.role === 'admin'" class="uv-role-icon" />
+                  <PhUser v-else class="uv-role-icon" />
+                  {{ u.role === 'admin' ? t('admin.users.roleAdmin') : t('admin.users.roleUser') }}
+                </span>
+              </td>
+              <td class="uv-created">{{ formatCreated(u.created_at) }}</td>
+              <td class="uv-actions">
+                <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.users.setPassword')" @click="openPassword(u)">
+                  <PhKey class="uv-btn-icon" />
+                  <span>{{ t('admin.users.setPassword') }}</span>
+                </button>
+                <button
+                  class="uv-btn uv-btn-sm uv-role-btn"
+                  :disabled="!canToggleRole(u)"
+                  :title="canToggleRole(u) ? '' : t('admin.users.lastAdminGuard')"
+                  @click="toggleRole(u)"
+                >
+                  <PhUser class="uv-btn-icon" />
+                  <span>{{ u.role === 'admin' ? t('admin.users.roleUser') : t('admin.users.roleAdmin') }}</span>
+                </button>
+                <button
+                  class="uv-btn uv-btn-sm uv-btn-danger uv-delete-btn"
+                  :disabled="!canDelete(u)"
+                  :title="canDelete(u) ? '' : t('admin.users.lastAdminGuard')"
+                  @click="openDelete(u)"
+                >
+                  <PhTrash class="uv-btn-icon" />
+                  <span>{{ t('common.delete') }}</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Add user modal -->
+    <div v-if="showAdd" class="uv-modal">
+      <div class="uv-modal-box uv-modal-add">
+        <div class="uv-modal-header">
+          <h3 class="uv-modal-title">{{ t('admin.users.add') }}</h3>
+          <button class="uv-modal-close" @click="showAdd = false"><PhX /></button>
+        </div>
+        <div class="uv-modal-body">
+          <label class="uv-field">
+            <span class="uv-field-label">{{ t('admin.users.username') }}</span>
+            <input id="uv-add-username" v-model="addForm.username" class="uv-input" type="text" />
+          </label>
+          <label class="uv-field">
+            <span class="uv-field-label">{{ t('admin.users.password') }}</span>
+            <input id="uv-add-password" v-model="addForm.password" class="uv-input" type="password" />
+          </label>
+          <label class="uv-field">
+            <span class="uv-field-label">{{ t('admin.users.role') }}</span>
+            <select id="uv-add-role" v-model="addForm.role" class="uv-input">
+              <option value="user">{{ t('admin.users.roleUser') }}</option>
+              <option value="admin">{{ t('admin.users.roleAdmin') }}</option>
+            </select>
+          </label>
+        </div>
+        <div class="uv-modal-actions">
+          <button class="uv-btn uv-modal-cancel" @click="showAdd = false">{{ t('common.cancel') }}</button>
+          <button class="uv-btn uv-btn-primary uv-add-submit" @click="submitAdd">
+            <PhCheck class="uv-btn-icon" />
+            {{ t('admin.users.add') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete confirm modal -->
+    <div v-if="showDelete && deleteTarget" class="uv-modal">
+      <div class="uv-modal-box uv-modal-delete">
+        <div class="uv-modal-header">
+          <h3 class="uv-modal-title">{{ t('admin.users.deleteTitle') }}</h3>
+          <button class="uv-modal-close" @click="showDelete = false"><PhX /></button>
+        </div>
+        <div class="uv-modal-body">
+          <p class="uv-modal-text">{{ t('admin.users.deleteConfirm', { name: deleteTarget.username }) }}</p>
+        </div>
+        <div class="uv-modal-actions">
+          <button class="uv-btn uv-modal-cancel" @click="showDelete = false">{{ t('common.cancel') }}</button>
+          <button class="uv-btn uv-btn-danger uv-delete-confirm" @click="confirmDelete">
+            <PhTrash class="uv-btn-icon" />
+            {{ t('common.delete') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Set password modal -->
+    <div v-if="showPassword && passwordTarget" class="uv-modal">
+      <div class="uv-modal-box uv-modal-password">
+        <div class="uv-modal-header">
+          <h3 class="uv-modal-title">{{ t('admin.users.setPassword') }}: {{ passwordTarget.username }}</h3>
+          <button class="uv-modal-close" @click="showPassword = false"><PhX /></button>
+        </div>
+        <div class="uv-modal-body">
+          <label class="uv-field">
+            <span class="uv-field-label">{{ t('admin.users.newPassword') }}</span>
+            <input id="uv-password" v-model="passwordValue" class="uv-input" type="password" />
+          </label>
+        </div>
+        <div class="uv-modal-actions">
+          <button class="uv-btn uv-modal-cancel" @click="showPassword = false">{{ t('common.cancel') }}</button>
+          <button class="uv-btn uv-btn-primary uv-password-submit" @click="confirmPassword">
+            <PhCheck class="uv-btn-icon" />
+            {{ t('common.save') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <transition name="uv-toast">
+      <div v-if="toast" class="uv-toast" :class="toast.type === 'error' ? 'uv-toast-error' : 'uv-toast-success'">
+        {{ toast.message }}
+      </div>
+    </transition>
+  </div>
 </template>
 
 <style scoped>
-.admin-view {
+.uv-page {
+  --bg: #121212;
+  --surface: #1e1e1e;
+  --surface2: #2a2a2a;
+  --surface3: #383838;
+  --text: #e0e0e0;
+  --text2: #999;
+  --accent: #64b5f6;
+  --accent-hover: #42a5f5;
+  --accent-glow: rgba(100, 181, 246, 0.12);
+  --border: #333;
+  --danger: #ef5350;
+  --success: #66bb6a;
+  --font: 'IBM Plex Sans', sans-serif;
+  --radius: 8px;
+  --transition: 0.2s ease;
+
   padding: 28px 32px;
-  color: #e0e0e0;
-  font-family: 'IBM Plex Sans', sans-serif;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  height: 100%;
+  overflow-y: auto;
 }
 
-.admin-view-title {
-  margin: 0 0 8px;
+/* ─── Header ─── */
+.uv-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.uv-title {
   font-size: 22px;
   font-weight: 700;
+  color: var(--text);
+  margin: 0;
 }
 
-.admin-view-note {
-  margin: 0;
+/* ─── Buttons ─── */
+.uv-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
   font-size: 13px;
-  color: #999;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+  white-space: nowrap;
+}
+
+.uv-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.uv-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.uv-btn-primary {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+}
+
+.uv-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--accent-hover);
+}
+
+.uv-btn-danger {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+.uv-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: var(--danger);
+}
+
+.uv-btn-sm {
+  padding: 6px 12px;
+  font-size: 12px;
+  gap: 6px;
+}
+
+.uv-btn-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* ─── Banner ─── */
+.uv-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.uv-banner-error {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+}
+
+.uv-banner-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* ─── Card / table ─── */
+.uv-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.uv-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text2);
   font-style: italic;
+}
+
+.uv-table-wrap {
+  overflow-x: auto;
+}
+
+.uv-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+
+.uv-table th {
+  text-align: left;
+  padding: 12px 16px;
+  font-weight: 600;
+  font-size: 11px;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.uv-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.uv-table tr:last-child td {
+  border-bottom: none;
+}
+
+.uv-table tbody tr:hover td {
+  background: var(--accent-glow);
+}
+
+.uv-th-actions {
+  text-align: right;
+}
+
+.uv-username {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.uv-self-badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text2) 15%, transparent);
+  color: var(--text2);
+}
+
+.uv-created {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.uv-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.uv-actions .uv-btn + .uv-btn {
+  margin-left: 8px;
+}
+
+/* ─── Role badge ─── */
+.uv-role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.uv-role-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.uv-role-admin {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.uv-role-user {
+  background: color-mix(in srgb, var(--text2) 14%, transparent);
+  color: var(--text2);
+}
+
+/* ─── Modal ─── */
+.uv-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 16px;
+}
+
+.uv-modal-box {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.uv-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.uv-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.uv-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text2);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.uv-modal-close:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.uv-modal-body {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.uv-modal-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.uv-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+}
+
+/* ─── Form fields ─── */
+.uv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.uv-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.uv-input {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  transition: border-color var(--transition);
+}
+
+.uv-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* ─── Toast ─── */
+.uv-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 200;
+  max-width: 360px;
+  padding: 12px 18px;
+  border-radius: var(--radius);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.uv-toast-success {
+  background: color-mix(in srgb, var(--success) 18%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+  color: var(--success);
+}
+
+.uv-toast-error {
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+.uv-toast-enter-active,
+.uv-toast-leave-active {
+  transition: all 0.25s ease;
+}
+
+.uv-toast-enter-from,
+.uv-toast-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* ─── Responsive ─── */
+@media (max-width: 768px) {
+  .uv-page {
+    padding: 16px;
+  }
+
+  .uv-title {
+    font-size: 18px;
+  }
+
+  .uv-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .uv-actions .uv-btn span {
+    display: none;
+  }
 }
 </style>

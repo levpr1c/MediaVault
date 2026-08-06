@@ -14,6 +14,27 @@
       "database": "База данных",
       "apiKeys": "API-ключи",
       "plugins": "Плагины"
+    },
+    "users": {
+      "username": "Имя пользователя",
+      "role": "Роль",
+      "created": "Создан",
+      "actions": "Действия",
+      "add": "Добавить",
+      "roleAdmin": "Админ",
+      "roleUser": "Пользователь",
+      "you": "(вы)",
+      "empty": "Нет пользователей",
+      "deleteTitle": "Удаление пользователя",
+      "deleteConfirm": "Удалить пользователя «{name}»?",
+      "password": "Пароль",
+      "newPassword": "Новый пароль",
+      "setPassword": "Сменить пароль",
+      "userAdded": "Пользователь добавлен",
+      "userDeleted": "Пользователь удалён",
+      "roleChanged": "Роль обновлена",
+      "passwordChanged": "Пароль обновлён",
+      "lastAdminGuard": "Нельзя удалить последнего админа"
     }
   },
   "common": {

@@ -104,6 +104,12 @@ async def api_settings_post(request: Request):
     if 'log_level' in data:
         s['log_level'] = data['log_level']
         _set_log_level(data['log_level'])
+    if 'metrics_snapshot_interval_sec' in data:
+        s['metrics_snapshot_interval_sec'] = max(30, int(data['metrics_snapshot_interval_sec']))
+    if 'metrics_retention_days' in data:
+        s['metrics_retention_days'] = max(1, int(data['metrics_retention_days']))
+    if 'metrics_token' in data:
+        s['metrics_token'] = str(data['metrics_token']).strip()
     save_settings(s)
     _state.settings = load_settings()
     _state.api_cache = {}

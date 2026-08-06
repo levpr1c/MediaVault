@@ -190,6 +190,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
         path = request.url.path
         if (path.startswith('/api/') or path.startswith('/static/')
             or path == '/login' or path == '/favicon.ico'
+            or path == '/metrics'
             or path.startswith('/thumbs/')):
             return await call_next(request)
 
@@ -202,6 +203,10 @@ def create_app(settings: dict | None = None) -> FastAPI:
             return RedirectResponse('/login', status_code=303)
 
         return await call_next(request)
+
+    # ── HTTP метрики (Prometheus): middleware считает requests/duration/errors ──
+    from .routes.metrics import register_metrics_middleware
+    register_metrics_middleware(app)
 
     # ── Config shims (for plugins.py) ──
     app.state.config = {
@@ -307,6 +312,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.db_mgmt import db_mgmt_router
     from .routes.dedup import dedup_router
     from .routes.media import media_router
+    from .routes.metrics import metrics_router
     from .routes.misc import misc_router
     from .routes.pages import pages_router
     from .routes.realtime import realtime_router
@@ -325,6 +331,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(dedup_router)
     app.include_router(comics_router)
     app.include_router(admin_vue_router)
+    app.include_router(metrics_router)
     app.include_router(realtime_router, prefix='/api')
 
     return app

@@ -322,6 +322,7 @@ a:hover {
   .fx-underline,
   .fx-spring,
   .fx-stagger,
+  .fx-stagger > *,
   .fx-ripple-ink,
   .pt-progress-seg--ok,
   .pt-progress-seg--error,
@@ -334,7 +335,9 @@ a:hover {
   .db-btn svg,
   .api-btn svg,
   .api-reveal-btn svg,
-  .dash-btn svg {
+  .dash-btn svg,
+  html,
+  body {
     animation: none !important;
     transition: none !important;
   }

@@ -24,7 +24,7 @@ const navItems: NavItem[] = [
   { path: '/ping', labelKey: 'admin.nav.ping', icon: PhPulse },
 ]
 
-/* Тема: голый toggle — вызывается из onThemeWavePeak (на пике волны, T5). */
+/* Тема: голый toggle — вызывается из onThemeWavePeak (колбэк startViewTransition). */
 const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light')
 const themeIcon = computed<Component>(() => (theme.value === 'dark' ? PhSunDim : PhMoonStars))
 
@@ -39,7 +39,8 @@ function toggleTheme() {
   })
 }
 
-/* Волна смены темы: смена data-theme + POST происходят на пике волны (~40%). */
+/* Волна смены темы: смена data-theme + POST внутри колбэка startViewTransition
+   (браузер захватывает старый снапшот до колбэка, новый — после). */
 const themeBtnHeaderRef = ref<HTMLElement | null>(null)
 const themeBtnFooterRef = ref<HTMLElement | null>(null)
 
@@ -71,9 +72,8 @@ function toggleLocale() {
     <!-- Header (режим <2:1) -->
     <header class="admin-header">
       <div class="admin-brand">
-        <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-          <polyline points="22 4 12 14.01 9 11.01" />
+        <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/>
         </svg>
         <span class="admin-brand-text">MediaVault</span>
       </div>
@@ -110,9 +110,8 @@ function toggleLocale() {
     <!-- Sidebar (режим >=2:1) -->
     <aside class="admin-sidebar">
       <div class="admin-brand">
-        <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-          <polyline points="22 4 12 14.01 9 11.01" />
+        <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/>
         </svg>
         <span class="admin-brand-text">MediaVault</span>
       </div>

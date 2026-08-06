@@ -223,18 +223,33 @@ a:hover {
   }
 }
 
-/* ── Волна смены темы (спан создаёт useThemeWave; --x/--y — точка клика) ── */
-.fx-theme-wave {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  pointer-events: none;
-  background: var(--bg);
-  clip-path: circle(0 at var(--x) var(--y));
-  animation: fx-theme-wave 0.6s ease-out forwards;
+/* ── Волна смены темы (View Transitions API; --x/--y — точка клика) ──
+   Браузер сам снимает снапшоты: ::view-transition-old(root) = старая тема,
+   ::view-transition-new(root) = новая. Старый снапшот стоит неподвижно
+   (animation:none) — фон-раскрытие; новый растёт кругом от точки клика.
+   Внутри круга — НОВАЯ тема, снаружи — старая (не заливка поверх UI).
+   mix-blend-mode:normal — без UA-дефолта plus-lighter стык не пересвечивает. */
+::view-transition-group(root) {
+  animation: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  animation: none;
+}
+
+::view-transition-new(root) {
+  animation: fx-theme-wave 0.6s ease-out both;
 }
 
 @keyframes fx-theme-wave {
+  from {
+    clip-path: circle(0 at var(--x) var(--y));
+  }
   to {
     clip-path: circle(150% at var(--x) var(--y));
   }
@@ -308,7 +323,6 @@ a:hover {
   .fx-spring,
   .fx-stagger,
   .fx-ripple-ink,
-  .fx-theme-wave,
   .pt-progress-seg--ok,
   .pt-progress-seg--error,
   .pt-btn::after,
@@ -323,5 +337,13 @@ a:hover {
   .dash-btn svg {
     animation: none !important;
     transition: none !important;
+  }
+
+  /* Волна темы: композабл уже пропускает startViewTransition, но если
+     псевдо-элементы всё же появятся — без анимации (страховка). */
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
   }
 }

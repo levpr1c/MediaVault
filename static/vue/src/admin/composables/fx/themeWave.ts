@@ -1,59 +1,57 @@
 import { onUnmounted, watch, type Ref } from 'vue'
 
 /**
- * useThemeWave — волна смены темы от точки клика.
+ * useThemeWave — волна смены темы от точки клика (View Transitions API).
  *
- * Клик по кнопке темы создаёт спан .fx-theme-wave: position:fixed, inset:0,
- * z-index выше всего, pointer-events:none (стили — в T5). Точка клика
- * передаётся CSS-переменными --x/--y (координаты вьюпорта), а сам эффект —
- * анимация clip-path: circle(0 at var(--x) var(--y)) → circle(150% at var(--x) var(--y))
- * (~600ms). Спан вешается на document.body, а не на кнопку: если у кнопки есть
- * transform (fx-spring), fixed-позиционирование сломалось бы.
+ * Клик по кнопке темы запускает document.startViewTransition: браузер снимает
+ * снапшот СТАРОГО корня, колбэк переключает data-theme (внутри — новый
+ * снапшот уже НОВОЙ темы), CSS анимирует clip-path: circle() на
+ * ::view-transition-new(root) (и держит ::view-transition-old(root) на месте).
+ * Внутри круга — НОВАЯ тема, снаружи — старая: это фон-раскрытие, а не заливка
+ * поверх UI (в отличие от старого span.fx-theme-wave). Точка клика уходит в
+ * CSS-переменные --x/--y на documentElement ДО вызова startViewTransition —
+ * координаты вьюпорта, box снапшота root = вьюпорт, поэтому circle(... at --x --y)
+ * ложится точно на точку клика.
  *
- * Колбэк onWavePeak (смена data-theme + POST /api/theme) вызывается на ~40%
- * анимации. Спан удаляется по animationend; фолбэк-таймер страхует случай
- * отключённых анимаций (prefers-reduced-motion) — спан не должен висеть.
+ * Колбэк onWavePeak (смена data-theme + POST /api/theme) выполняется внутри
+ * колбэка startViewTransition — момент захвата нового снапшота. Длительность
+ * и тайминги живут в CSS (style.css, ::view-transition-*), JS не дублирует
+ * таймеры: завершение перехода = promise transition.finished.
  *
- * При prefers-reduced-motion волну не рисуем вовсе — сразу вызываем колбэк
- * (функциональность темы не должна зависеть от анимации).
+ * При prefers-reduced-motion ИЛИ отсутствии API (старые браузеры) волну не
+ * рисуем вовсе — сразу вызываем onWavePeak() (функциональность темы не должна
+ * зависеть от анимации).
  */
 
-export interface ThemeWaveOptions {
-  /** Длительность волны, мс (синхронна с keyframes в T5 CSS). */
-  duration?: number
-}
-
-/** Момент смены темы — доля длительности анимации. */
-const PEAK_FRACTION = 0.4
-
-/** Длительность волны, мс (по умолчанию — как в T5 keyframes). */
-const DEFAULT_DURATION_MS = 600
-
-/** Страховка от отключённых анимаций: принудительный remove спана. */
-const REMOVE_FALLBACK_MS = DEFAULT_DURATION_MS + 200
-
-export function useThemeWave(
-  btnRef: Ref<HTMLElement | null>,
-  onWavePeak: () => void,
-  options: ThemeWaveOptions = {},
-) {
-  const duration = options.duration ?? DEFAULT_DURATION_MS
-
+/** Момент смены темы — весь переход темы целиком (снапшот нового состояния). */
+export function useThemeWave(btnRef: Ref<HTMLElement | null>, onWavePeak: () => void): void {
   function onClick(e: MouseEvent): void {
-    // Пользователь отказался от анимаций — только смена темы, без волны.
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // Пользователь отказался от анимаций или браузер без View Transitions —
+    // только смена темы, без волны.
+    if (
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      typeof document.startViewTransition !== 'function'
+    ) {
       onWavePeak()
       return
     }
-    const wave = document.createElement('span')
-    wave.className = 'fx-theme-wave'
-    wave.style.setProperty('--x', `${e.clientX}px`)
-    wave.style.setProperty('--y', `${e.clientY}px`)
-    wave.addEventListener('animationend', () => wave.remove())
-    window.setTimeout(() => wave.remove(), REMOVE_FALLBACK_MS)
-    document.body.appendChild(wave)
-    // Пик волны (~40%) — момент, когда полуэкран уже залит: тут и переключаем тему.
-    window.setTimeout(onWavePeak, Math.round(duration * PEAK_FRACTION))
+    // Точка клика — координаты вьюпорта, до захвата снапшотов.
+    const root = document.documentElement
+    root.style.setProperty('--x', `${e.clientX}px`)
+    root.style.setProperty('--y', `${e.clientY}px`)
+    // Колбэк = сам переход темы: старый снапшот = старая тема, новый — новая.
+    const transition = document.startViewTransition(() => {
+      onWavePeak()
+    })
+    // Уборка пропсов после завершения; при пропущенном переходе (повторный
+    // клик) пропсы перезапишутся следующим кликом — не чистим.
+    void transition.finished.then(
+      () => {
+        root.style.removeProperty('--x')
+        root.style.removeProperty('--y')
+      },
+      () => undefined,
+    )
   }
 
   function bind(el: HTMLElement): void {

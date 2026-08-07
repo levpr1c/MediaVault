@@ -10,11 +10,14 @@ afterEach(() => {
 })
 
 describe('admin router', () => {
+  // Щедрый таймаут: router.push('/') ждёт lazy-импорт DashboardView.vue,
+  // который тянет echarts (~1MB+). На холодном CI-кеше (Gitea, vitest v4)
+  // transform/import превышает дефолтные 5000ms — тест падает по таймауту.
   it('redirects / to /dashboard', async () => {
     const router = createAdminRouter(createMemoryHistory('/admin/'))
     await router.push('/')
     expect(router.currentRoute.value.path).toBe('/dashboard')
-  })
+  }, 30000)
 
   it('resolves /dashboard to the dashboard view component', async () => {
     const router = createAdminRouter(createMemoryHistory('/admin/'))

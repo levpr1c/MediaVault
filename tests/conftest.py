@@ -49,6 +49,15 @@ _app_config._DB_DIR = os.path.dirname(_test_db_path)
 _app_config.SETTINGS_DIR = _test_settings_dir
 _app_config.SETTINGS_FILE = os.path.join(_test_settings_dir, 'settings.json')
 
+# ── Test media_dir (temp + thumbs subdir) ──────────────────────────────
+#
+# Metis M7: real temp media_dir unblocks thumbs tests (T3). Created AFTER
+# the importlib path-patch block above (order is sacred) but BEFORE
+# create_app() so _TEST_SETTINGS is fully populated when the app boots.
+
+_test_media_dir = tempfile.mkdtemp(prefix='mv_media_')
+os.makedirs(os.path.join(_test_media_dir, 'thumbs'))
+
 # ── Now safe to import the rest of the app ─────────────────────────────
 
 import pytest
@@ -59,7 +68,7 @@ from app import create_app
 from app.auth import _invalidate_users_cache
 
 _TEST_SETTINGS = {
-    'media_dir': '',
+    'media_dir': _test_media_dir,
     'theme': 'dark',
     'effects': False,
     'three_bg': False,
@@ -94,7 +103,7 @@ command.upgrade(_ALEMBIC_CFG, 'head')
 # Admin-пользователь — raw sqlite3 (bootstrap не зависит от app.database).
 _conn = sqlite3.connect(_test_db_path)
 _conn.execute(
-    "INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+    'INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)',
     ['admin', generate_password_hash('admin123'), 'admin'],
 )
 _conn.commit()
@@ -113,6 +122,10 @@ def _cleanup() -> None:
         import shutil
 
         shutil.rmtree(_test_settings_dir, ignore_errors=True)
+    with contextlib.suppress(Exception):
+        import shutil
+
+        shutil.rmtree(_test_media_dir, ignore_errors=True)
 
 
 atexit.register(_cleanup)

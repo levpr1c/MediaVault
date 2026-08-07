@@ -79,12 +79,19 @@ def test_c_downloads_total_success_only(auth_client, tmp_path):
     labels = {'site': 'danbooru'}
     before = _value('downloads_total', labels)
     # media_dir не настроен → 400, счётчик не трогаем
-    resp = auth_client.post(
-        '/api/content-mgmt/search/download',
-        json={'url': 'http://example.com/pic.jpg', 'source': 'dan'},
-    )
-    assert resp.status_code == 400
-    assert _value('downloads_total', labels) == before
+    orig = app_state.settings.get('media_dir', '')
+    app_state.settings['media_dir'] = ''
+    save_settings(dict(app_state.settings))
+    try:
+        resp = auth_client.post(
+            '/api/content-mgmt/search/download',
+            json={'url': 'http://example.com/pic.jpg', 'source': 'dan'},
+        )
+        assert resp.status_code == 400
+        assert _value('downloads_total', labels) == before
+    finally:
+        app_state.settings['media_dir'] = orig
+        save_settings(dict(app_state.settings))
 
     media_dir = tmp_path / 'media'
     target = media_dir / 'Downloads' / 'Danbooru'
@@ -112,9 +119,17 @@ def test_d_scans_total_full(auth_client, tmp_path):
     """(d) rescan/full: media_dir пуст → 400 без инкремента; настроен → scans_total{kind=full}+1."""
     labels = {'kind': 'full'}
     before = _value('scans_total', labels)
-    resp = auth_client.post('/api/rescan/full')
-    assert resp.status_code == 400
-    assert _value('scans_total', labels) == before
+    # media_dir не настроен → 400, счётчик не трогаем
+    orig = app_state.settings.get('media_dir', '')
+    app_state.settings['media_dir'] = ''
+    save_settings(dict(app_state.settings))
+    try:
+        resp = auth_client.post('/api/rescan/full')
+        assert resp.status_code == 400
+        assert _value('scans_total', labels) == before
+    finally:
+        app_state.settings['media_dir'] = orig
+        save_settings(dict(app_state.settings))
 
     media_dir = tmp_path / 'media'
     media_dir.mkdir()

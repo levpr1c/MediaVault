@@ -58,6 +58,7 @@ def _install_fake_client(monkeypatch, *, fail_first: int = 0) -> list:
 
 
 async def test_joyreactor_cdn_uses_site_referer(monkeypatch):
+    monkeypatch.setattr(media_module, '_resolve_host', lambda host: ['93.184.216.34'])
     captured = _install_fake_client(monkeypatch)
     resp = await _proxy_with_retry(_JR_CDN_URL)
     assert resp.status_code == 200
@@ -65,18 +66,21 @@ async def test_joyreactor_cdn_uses_site_referer(monkeypatch):
 
 
 async def test_other_host_keeps_scheme_netloc_referer(monkeypatch):
+    monkeypatch.setattr(media_module, '_resolve_host', lambda host: ['93.184.216.34'])
     captured = _install_fake_client(monkeypatch)
     await _proxy_with_retry('https://rule34.xxx/index.php?page=post&s=view&id=1')
     assert captured[0]['headers']['Referer'] == 'https://rule34.xxx/'
 
 
 async def test_danbooru_keeps_site_referer(monkeypatch):
+    monkeypatch.setattr(media_module, '_resolve_host', lambda host: ['93.184.216.34'])
     captured = _install_fake_client(monkeypatch)
     await _proxy_with_retry('https://img.danbooru.donmai.us/sample.jpg')
     assert captured[0]['headers']['Referer'] == 'https://danbooru.donmai.us/'
 
 
 async def test_retry_timeouts_unchanged(monkeypatch):
+    monkeypatch.setattr(media_module, '_resolve_host', lambda host: ['93.184.216.34'])
     captured = _install_fake_client(monkeypatch, fail_first=1)
     resp = await _proxy_with_retry(_JR_CDN_URL, max_retries=2)
     assert resp.status_code == 200

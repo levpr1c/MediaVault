@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from ..auth import require_admin
-from ..config import _DB_PATH
+from ..config import _DB_PATH, _safe_media_path
 from ..database import get_async_session, _relocate_or_clean
 from ..helpers import (
     log_debug,
@@ -163,8 +163,8 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
             relocated = 0
             for row in rows:
                 path = row[0]
-                full = os.path.join(media_dir, path) if media_dir else path
-                if os.path.exists(full):
+                full = _safe_media_path(path, _settings, allow_restricted=True)
+                if full is not None:
                     valid_rows.append(row)
                 else:
                     new_path = await _relocate_or_clean(path)
@@ -185,8 +185,8 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
             compute_count = 0
             for i, (path, name, ftype, sz, phash, folder_type, tags) in enumerate(rows):
                 if not phash and ftype == 'image':
-                    full = os.path.join(media_dir, path) if media_dir else path
-                    if os.path.exists(full):
+                    full = _safe_media_path(path, _settings, allow_restricted=True)
+                    if full is not None:
                         ph = _compute_dhash(full)
                         if ph:
                             await session.execute(
@@ -233,13 +233,14 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
         return JSONResponse(status_code=400, content={'error': 'no paths'})
     try:
         async with get_async_session() as session:
-            media_dir = _settings.get('media_dir', '')
             deleted = 0
             for p in paths:
-                full = os.path.join(media_dir, p) if media_dir else p
+                full = _safe_media_path(p, _settings, allow_restricted=True)
+                if full is None:
+                    log_warning('remove-duplicates: skip path outside allowed roots: %s', p)
+                    continue
                 try:
-                    if os.path.exists(full):
-                        os.remove(full)
+                    os.remove(full)
                 except OSError as e:
                     log_warning('remove-duplicates: could not delete file %s: %s', p, e)
                 await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})

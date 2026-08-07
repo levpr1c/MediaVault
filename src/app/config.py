@@ -134,30 +134,64 @@ def _is_restricted_path(path: str) -> bool:
     return any(folder in parts for folder in _RESTRICTED_FOLDERS)
 
 
-def _safe_media_path(requested_path: str, settings: dict, allow_restricted: bool = False) -> str | None:
-    """Resolve a path (relative or absolute) to an existing file."""
+def _safe_media_path(requested_path: str, settings: dict | None = None, allow_restricted: bool = False, allowed_roots: list[str] | None = None) -> str | None:
+    """Resolve a path (relative or absolute) to an existing file within allowed roots.
+
+    Security: only paths contained within computed roots (media_dir, downloads_dir,
+    and optionally allowed_roots) are accepted. Empty media_dir + empty downloads_dir
+    means no roots → no path resolves (closes C2a arbitrary file READ and C2c fileinfo leak).
+    """
+    if settings is None:
+        settings = load_settings()
+
+    # Compute allowed roots
+    roots: list[str] = []
+    media_dir = settings.get('media_dir', '')
+    if media_dir:
+        roots.append(_norm_path(media_dir))
+    downloads_dir = settings.get('downloads_dir', '')
+    if downloads_dir:
+        if os.path.isabs(downloads_dir):
+            roots.append(_norm_path(downloads_dir))
+        elif media_dir:
+            roots.append(_norm_path(os.path.join(media_dir, downloads_dir)))
+    if allowed_roots:
+        for r in allowed_roots:
+            if r:
+                roots.append(_norm_path(r))
+    # Deduplicate preserving order
+    seen: set[str] = set()
+    unique_roots: list[str] = []
+    for r in roots:
+        if r not in seen:
+            seen.add(r)
+            unique_roots.append(r)
+    roots = unique_roots
+
+    def _is_contained(path: str) -> bool:
+        """Check if path is strictly inside at least one root."""
+        return any(path.startswith(root.rstrip('/') + '/') for root in roots)
+
     result = None
     if os.path.isabs(requested_path):
-        c = os.path.realpath(requested_path)
-        if os.path.exists(c):
+        c = _norm_path(requested_path)
+        if os.path.exists(c) and _is_contained(c):
             result = c
-    if not result:
-        md = settings.get('media_dir', '')
-        if md:
-            md_real = _norm_path(md)
+    else:
+        # Relative path: try resolving from each root
+        for root in roots:
             parts = requested_path.replace('\\', '/').split('/')
             for i in range(len(parts) + 1):
                 suffix = '/'.join(parts[i:])
                 if not suffix:
                     continue
-                candidate = _norm_path(os.path.join(md_real, suffix))
-                if os.path.exists(candidate) and candidate.startswith(md_real.rstrip('/') + '/'):
+                candidate = _norm_path(os.path.join(root, suffix))
+                if os.path.exists(candidate) and candidate.startswith(root.rstrip('/') + '/'):
                     result = candidate
                     break
-        else:
-            c = _norm_path(requested_path)
-            if os.path.exists(c):
-                result = c
+            if result:
+                break
+
     if result and not allow_restricted and _is_restricted_path(result):
         return None
     return result

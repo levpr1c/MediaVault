@@ -18,7 +18,7 @@ from sqlalchemy import text
 
 from .. import render_template
 from ..auth import require_admin
-from ..config import _VIDEO_EXTS, SETTINGS_FILE
+from ..config import _VIDEO_EXTS, SETTINGS_FILE, _safe_media_path
 from ..database import get_async_session
 from ..i18n import LOCALE, _t, get_lang
 
@@ -50,49 +50,6 @@ def _get_settings():
     s.setdefault('downloads_dir', 'Downloads')
     s.setdefault('log_level', 'info')
     return s
-
-
-def _norm_path(path):
-    """Resolve symlinks and normalize path components."""
-    return os.path.abspath(os.path.realpath(path))
-
-
-_RESTRICTED_FOLDERS = ['nhentai', 'comics']
-
-
-def _is_restricted_path(path):
-    parts = path.replace('\\', '/').lower().split('/')
-    return any(folder in parts for folder in _RESTRICTED_FOLDERS)
-
-
-def _safe_media_path(requested_path, allow_restricted=False):
-    """Resolve a path (relative or absolute) to an existing file."""
-    s = _get_settings()
-    result = None
-    if os.path.isabs(requested_path):
-        c = os.path.realpath(requested_path)
-        if os.path.exists(c):
-            result = c
-    if not result:
-        md = s.get('media_dir', '')
-        if md:
-            md_real = _norm_path(md)
-            parts = requested_path.replace('\\', '/').split('/')
-            for i in range(len(parts) + 1):
-                suffix = '/'.join(parts[i:])
-                if not suffix:
-                    continue
-                candidate = _norm_path(os.path.join(md_real, suffix))
-                if os.path.exists(candidate) and candidate.startswith(md_real.rstrip('/') + '/'):
-                    result = candidate
-                    break
-        else:
-            c = _norm_path(requested_path)
-            if os.path.exists(c):
-                result = c
-    if result and not allow_restricted and _is_restricted_path(result):
-        return None
-    return result
 
 
 async def _find_file_in_db(file_rel_path):

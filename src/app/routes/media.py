@@ -22,7 +22,8 @@ from starlette.types import Receive, Scope, Send
 
 from .. import state as _state
 from ..auth import require_admin, require_auth
-from ..config import UA, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, load_settings as _get_settings
+from ..config import _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS, API_DELAY, UA, _safe_media_path
+from ..config import load_settings as _get_settings
 from ..database import (
     _ensure_categories,
     _has_non_meta_tags,
@@ -30,7 +31,6 @@ from ..database import (
 )
 from ..helpers import (
     _RESTRICTED_FOLDERS,
-    is_restricted_path,
     log_debug,
     log_debug_green,
     log_debug_red,
@@ -80,35 +80,6 @@ def _cache_control_header(settings: dict) -> str:
     if mode == 'reduced':
         return 'public, max-age=3600'
     return 'public, max-age=86400, immutable'
-
-
-def _safe_media_path(requested_path: str, settings: dict, allow_restricted: bool = False) -> str | None:
-    """Resolve a path (relative or absolute) to an existing file."""
-    result = None
-    if os.path.isabs(requested_path):
-        c = os.path.realpath(requested_path)
-        if os.path.exists(c):
-            result = c
-    if not result:
-        md = settings.get('media_dir', '')
-        if md:
-            md_real = _norm_path(md)
-            parts = requested_path.replace('\\', '/').split('/')
-            for i in range(len(parts) + 1):
-                suffix = '/'.join(parts[i:])
-                if not suffix:
-                    continue
-                candidate = _norm_path(os.path.join(md_real, suffix))
-                if os.path.exists(candidate) and candidate.startswith(md_real.rstrip('/') + '/'):
-                    result = candidate
-                    break
-        else:
-            c = _norm_path(requested_path)
-            if os.path.exists(c):
-                result = c
-    if result and not allow_restricted and is_restricted_path(result):
-        return None
-    return result
 
 
 async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:

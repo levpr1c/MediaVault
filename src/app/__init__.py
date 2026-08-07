@@ -246,7 +246,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
         session_cookie='session',
         max_age=86400,
         same_site='lax',
-        https_only=False,
+        https_only=bool(s.get('session_https_only', False)),
     )
 
     # ── Plugin state (used instead of app.extensions) ──

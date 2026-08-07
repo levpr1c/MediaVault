@@ -87,6 +87,7 @@ _DEFAULT_SETTINGS = {
     'prefetch_jr_gallery': True,
     'metrics_snapshot_interval_sec': 300, 'metrics_retention_days': 7,
     'metrics_token': '',
+    'session_https_only': False,
 }
 
 
@@ -108,6 +109,7 @@ def load_settings() -> dict:
     s.setdefault('metrics_snapshot_interval_sec', 300)
     s.setdefault('metrics_retention_days', 7)
     s.setdefault('metrics_token', '')
+    s.setdefault('session_https_only', False)
     return s
 
 

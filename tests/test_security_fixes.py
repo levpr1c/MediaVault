@@ -871,3 +871,65 @@ def test_metrics_token_constant_time(monkeypatch):
     assert all(isinstance(a, bytes) and isinstance(b, bytes) for a, b in calls), (
         'compare_digest must receive encoded bytes (token.encode(), expected.encode())'
     )
+
+
+# ── R6 — SessionMiddleware https_only из настроек ───────────────────────
+
+
+def _session_https_only(app):
+    """Return the https_only option of the app's SessionMiddleware.
+
+    Version-robust: starlette 1.3.1 stores middleware kwargs on
+    `starlette.middleware.Middleware.kwargs`; older starlette exposed them as
+    `.options`. Returns None when the middleware is absent.
+    """
+    from starlette.middleware.sessions import SessionMiddleware
+
+    for entry in app.user_middleware:
+        if getattr(entry, 'cls', None) is SessionMiddleware:
+            kwargs = getattr(entry, 'kwargs', None) or {}
+            options = getattr(entry, 'options', None) or {}
+            return {**kwargs, **options}.get('https_only', False)
+    return None
+
+
+def test_session_https_only_default(app):
+    """R6: default settings → SessionMiddleware https_only stays False.
+
+    The conftest settings dict has no `session_https_only` key, so this
+    exercises the `bool(s.get('session_https_only', False))` default path.
+    """
+    assert _session_https_only(app) is False
+
+
+def test_session_https_only_enabled(app):
+    """R6: settings {'session_https_only': True} → middleware https_only True.
+
+    Starlette 1.3.1's SessionMiddleware does NOT refuse to set the cookie over
+    plain http — `https_only` appends the `Secure` attribute so a compliant
+    browser refuses to send the cookie over http. The behavioral check asserts
+    the login response's Set-Cookie carries `secure` over http.
+    """
+    from fastapi.testclient import TestClient
+
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        settings = dict(app.state.settings)
+        settings['session_https_only'] = True
+        secure_app = create_app(settings=settings)
+
+        # Wiring proof: the option must be read from settings (red before fix).
+        assert _session_https_only(secure_app) is True
+
+        # Behavioral proof: cookie must carry the Secure flag over plain http.
+        with TestClient(secure_app) as c:
+            resp = c.post('/api/login', json={'username': 'admin', 'password': 'admin123'})
+            assert resp.status_code == 200
+            set_cookie = resp.headers.get('set-cookie', '').lower()
+            assert 'session=' in set_cookie, 'login must persist a session cookie'
+            assert 'secure' in set_cookie, 'https_only=True must mark the session cookie Secure over plain http'
+    finally:
+        _state.settings = original_settings

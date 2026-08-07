@@ -6,11 +6,13 @@
 import asyncio
 import contextlib
 import hashlib
+import ipaddress
 import mimetypes
 import os
 import re
+import socket
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -63,6 +65,35 @@ PROXY_HEADERS = {
 REFERER_MAP = {
     '.joyreactor.cc': 'https://joyreactor.cc/',
 }
+
+# ── SSRF hardening (R1b) ──
+_MAX_REDIRECTS = 5
+
+
+class _BlockedAddressError(httpx.HTTPError):
+    """Raised when a proxy target resolves to a private/multicast/loopback address."""
+
+def _resolve_host(hostname: str) -> list[str]:
+    """Resolve hostname to list of IP strings via socket.getaddrinfo. Returns [] on failure."""
+    try:
+        results = socket.getaddrinfo(hostname, None)
+        return list({r[4][0] for r in results})
+    except (socket.gaierror, OSError):
+        return []
+
+def _is_private_ip(ip: str) -> bool:
+    """True if IP is private/loopback/link-local/unspecified/multicast. ValueError → True (fail closed)."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return bool(
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_unspecified
+        or addr.is_multicast
+    )
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -449,35 +480,63 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
+def _compute_referer(netloc: str, scheme: str) -> str:
+    if 'donmai.us' in netloc:
+        return 'https://danbooru.donmai.us/'
+    referer = f'{scheme}://{netloc}/'
+    for suffix, site_referer in REFERER_MAP.items():
+        if netloc.endswith(suffix):
+            return site_referer
+    return referer
+
+
+async def _fetch_once(url: str, referer: str, timeout: float) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=PROXY_HEADERS) as client:
+        return await client.get(url, headers={**PROXY_HEADERS, "Referer": referer})
+
+
 async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
     timeouts = [5, 10, 15, 20, 30]  # seconds — total budget ~80s
-    for attempt in range(max_retries):
-        timeout = timeouts[attempt]
-        try:
-            parsed = urlparse(url)
-            if 'donmai.us' in parsed.netloc:
-                referer = 'https://danbooru.donmai.us/'
-            else:
-                referer = f'{parsed.scheme}://{parsed.netloc}/'
-                for suffix, site_referer in REFERER_MAP.items():
-                    if parsed.netloc.endswith(suffix):
-                        referer = site_referer
+    current_url = url
+    for _redirect_idx in range(_MAX_REDIRECTS + 1):
+        parsed = urlparse(current_url)
+        if parsed.scheme not in ('http', 'https'):
+            raise _BlockedAddressError(f'unsupported scheme: {parsed.scheme}')
+        hostname = parsed.hostname
+        if not hostname:
+            raise _BlockedAddressError(f'no hostname in URL: {current_url}')
+        ips = await asyncio.to_thread(_resolve_host, hostname)
+        if not ips or any(_is_private_ip(ip) for ip in ips):
+            raise _BlockedAddressError(f'blocked private address: {hostname} -> {ips}')
+        referer = _compute_referer(parsed.netloc, parsed.scheme)
+        for attempt in range(max_retries):
+            timeout = timeouts[attempt]
+            try:
+                resp = await _fetch_once(current_url, referer, timeout)
+                if resp.status_code == 200:
+                    log_debug_green('api_media: proxy success for %s (attempt %d, %.1fs)', current_url, attempt + 1, timeout)
+                    return resp
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get('location')
+                    if location:
+                        current_url = urljoin(current_url, location)
                         break
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=PROXY_HEADERS) as client:
-                resp = await client.get(url, headers={**PROXY_HEADERS, "Referer": referer})
-            if resp.status_code == 200:
-                log_debug_green('api_media: proxy success for %s (attempt %d, %.1fs)', url, attempt + 1, timeout)
+                log_debug_yellow('api_media: upstream returned %d for %s', resp.status_code, current_url)
                 return resp
-            log_debug_yellow('api_media: upstream returned %d for %s', resp.status_code, url)
-            return resp
-        except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadTimeout) as e:
-            if attempt < max_retries - 1:
-                log_debug_yellow('api_media: retry %d/%d for %s (timeout=%.1fs, error=%s)',
-                                 attempt + 1, max_retries, url, timeout, e)
-            else:
-                log_debug_red('api_media: all %d retries failed for %s: %s', max_retries, url, e)
+            except _BlockedAddressError:
                 raise
-    raise RuntimeError(f'all {max_retries} retries failed for {url}')
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadTimeout) as e:
+                if attempt < max_retries - 1:
+                    log_debug_yellow('api_media: retry %d/%d for %s (timeout=%.1fs, error=%s)',
+                                     attempt + 1, max_retries, current_url, timeout, e)
+                else:
+                    log_debug_red('api_media: all %d retries failed for %s: %s', max_retries, current_url, e)
+                    raise
+            except httpx.HTTPError:
+                raise
+        else:
+            continue
+    raise _BlockedAddressError(f'too many redirects (>{_MAX_REDIRECTS}) for {url}')
 
 
 class SafeFileResponse(FileResponse):

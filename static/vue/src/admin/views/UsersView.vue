@@ -44,8 +44,13 @@ function canToggleRole(u: AdminUser): boolean {
   return !isSelf(u) && !isLastAdmin(u)
 }
 
-function formatCreated(value: string | null): string {
+function formatCreated(value: string | number | null): string {
   if (!value) return '—'
+  if (typeof value === 'number') {
+    const d = new Date(value * 1000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  }
   return value.slice(0, 10)
 }
 

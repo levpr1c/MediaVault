@@ -36,7 +36,12 @@ async def api_admin_users(request: Request, user: dict = Depends(require_admin))
         async with get_async_session() as session:
             rows = (await session.execute(
                 text('SELECT id, username, role, created_at FROM users ORDER BY id'))).fetchall()
-        users = [{'id': r[0], 'username': r[1], 'role': r[2], 'created_at': r[3]} for r in rows]
+        users = [{
+            'id': r[0],
+            'username': r[1],
+            'role': r[2],
+            'created_at': _dt.datetime.fromtimestamp(r[3]).strftime('%Y-%m-%d %H:%M') if r[3] and r[3] > 0 else '',
+        } for r in rows]
         return {'users': users}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})

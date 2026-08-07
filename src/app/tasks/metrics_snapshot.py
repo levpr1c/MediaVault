@@ -110,6 +110,41 @@ async def _wait_interval() -> int:
     return current_interval()
 
 
+async def _check_source_availability() -> None:
+    """Проверить доступность built-in источников → source_status gauge."""
+    import time as _time
+
+    import httpx
+
+    from backends import _DEFAULT_BACKEND
+
+    from ..routes.admin_vue import _SOURCE_BASE_URLS, _SOURCE_PING_URLS
+    from ..services import metrics
+
+    headers = {'User-Agent': 'MediaVault/1.0 (by levpr1c)'}
+
+    async def _probe(client: httpx.AsyncClient, site: str, url: str) -> None:
+        t0 = _time.monotonic()
+        try:
+            resp = await client.get(url)
+            ok = 200 <= resp.status_code < 400
+            metrics.record_source_status(site, ok, (_time.monotonic() - t0) * 1000)
+        except Exception as e:
+            log_debug('metrics_snapshot: source %s unavailable: %s', site, e)
+            metrics.record_source_status(site, False, None)
+
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
+        probes = []
+        for site in _DEFAULT_BACKEND:
+            url = _SOURCE_PING_URLS.get(site) or _SOURCE_BASE_URLS.get(site)
+            if url:
+                probes.append(_probe(client, site, url))
+            else:
+                metrics.record_source_status(site, False, None)
+        if probes:
+            await asyncio.gather(*probes)
+
+
 async def metrics_snapshot_loop() -> None:
     """Бесконечный цикл: интервал из настроек (clamp ≥30), снапшот + retention в итерации."""
     global _snapshot_running
@@ -118,9 +153,17 @@ async def metrics_snapshot_loop() -> None:
         return
     _snapshot_running = True
     try:
+        # Прогрев: первый снапшот сразу, чтобы дашборд не видел нули первые 300с
+        try:
+            await _write_snapshot()
+            await _check_source_availability()
+            log_debug('metrics_snapshot: warmup snapshot written')
+        except Exception as e:
+            log_error('metrics_snapshot: warmup failed: %s', e)
         while True:
             interval = await _wait_interval()
             try:
+                await _check_source_availability()
                 await _write_snapshot()
                 log_debug('metrics_snapshot: snapshot written (interval=%ds)', interval)
             except Exception as e:

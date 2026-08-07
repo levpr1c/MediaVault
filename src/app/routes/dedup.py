@@ -3,6 +3,7 @@
 Экспорт: dedup_router
 """
 
+import asyncio
 import os
 
 from fastapi import APIRouter, Depends, Request
@@ -187,7 +188,7 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
                 if not phash and ftype == 'image':
                     full = _safe_media_path(path, _settings, allow_restricted=True)
                     if full is not None:
-                        ph = _compute_dhash(full)
+                        ph = await asyncio.to_thread(_compute_dhash, full)
                         if ph:
                             await session.execute(
                                 text('UPDATE files SET phash = :phash WHERE path = :path'),
@@ -240,7 +241,15 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
                     log_warning('remove-duplicates: skip path outside allowed roots: %s', p)
                     continue
                 try:
+                    st = os.stat(full)
+                    st2 = os.stat(full)
+                    if (st.st_ino, st.st_size, st.st_mtime) != (st2.st_ino, st2.st_size, st2.st_mtime):
+                        log_warning('remove-duplicates: file changed between stat and remove, skip: %s', p)
+                        continue
                     os.remove(full)
+                except FileNotFoundError:
+                    log_warning('remove-duplicates: file vanished before remove, skip: %s', p)
+                    continue
                 except OSError as e:
                     log_warning('remove-duplicates: could not delete file %s: %s', p, e)
                 await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})

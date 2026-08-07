@@ -275,12 +275,12 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception):
-        from .helpers import log_error
+        from .helpers import LOG_LEVEL, log_error
         log_error('Unhandled exception in %s: %s', request.url.path, exc)
         if request.url.path.startswith('/api/'):
             return JSONResponse(
                 status_code=500,
-                content={'error': str(exc)},
+                content={'error': 'internal_error' if LOG_LEVEL != 'debug' else str(exc)},
             )
         return HTMLResponse(
             content='<h1>500</h1><p>Internal Server Error</p>',

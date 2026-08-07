@@ -7,6 +7,7 @@ Authorization: Bearer <metrics_token> (токен из настроек; пус�
 в настройках = доступ только по cookie).
 """
 
+import hmac
 import json
 import re
 import time
@@ -43,7 +44,7 @@ def _authorized(request: Request) -> bool:
     if header.startswith('Bearer '):
         token = header[len('Bearer '):].strip()
         expected = load_settings().get('metrics_token', '')
-        if token and expected and token == expected:
+        if token and expected and hmac.compare_digest(token.encode(), expected.encode()):
             return True
     return False
 

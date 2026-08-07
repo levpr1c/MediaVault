@@ -141,5 +141,5 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         log_debug('  Traceback:\n%s', traceback.format_exc())
     return JSONResponse(
         status_code=500,
-        content={'error': str(exc)},
+        content={'error': 'internal_error' if LOG_LEVEL != 'debug' else str(exc)},
     )

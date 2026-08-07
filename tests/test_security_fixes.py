@@ -611,3 +611,263 @@ def test_thumbs_zero_users_allowed(app, client, monkeypatch):
     encoded = _url_encode_traversal('../../../etc/hostname')
     resp = client.get(f'/thumbs/{encoded}')
     assert resp.status_code == 404
+
+
+# ── R4 — event-loop block in dedup.py (_compute_dhash off the loop) ─────
+
+
+async def test_find_duplicates_threaded(monkeypatch, tmp_path):
+    """R4: _compute_dhash must run in a worker thread, not the event-loop thread.
+
+    Direct call (not TestClient) so the route runs on the test's main-thread
+    event loop: an inline `_compute_dhash(full)` would execute on the main
+    thread and fail the assertion. `asyncio.to_thread` dispatches to the
+    default executor → a non-main worker thread.
+    """
+    import threading
+
+    from sqlalchemy import text
+
+    import app.state as _state
+    from app.database import get_async_session
+    from app.routes import dedup as dedup_module
+
+    media_dir = tmp_path / 'media'
+    media_dir.mkdir()
+    img = media_dir / 'img1.jpg'
+    img.write_bytes(b'fake image data')
+
+    original = _state.settings['media_dir']
+    _state.settings['media_dir'] = str(media_dir)
+    try:
+        async with get_async_session() as session:
+            await session.execute(
+                text(
+                    "INSERT OR IGNORE INTO files (path, name, type, size, phash) VALUES (:path, :name, 'image', 10, '')"
+                ),
+                {'path': 'img1.jpg', 'name': 'img1.jpg'},
+            )
+            await session.commit()
+
+        threads = []
+
+        def fake_dhash(full):
+            threads.append(threading.current_thread())
+            return 'deadbeef'
+
+        monkeypatch.setattr(dedup_module, '_compute_dhash', fake_dhash)
+
+        resp = await dedup_module.api_find_duplicates(None, None)
+
+        assert resp['ok'] is True
+        assert resp['computed'] >= 1, '_compute_dhash was never invoked'
+        assert threads, '_compute_dhash was never invoked'
+        assert all(t is not threading.main_thread() for t in threads), (
+            '_compute_dhash must run via asyncio.to_thread (worker thread), not inline'
+        )
+    finally:
+        _state.settings['media_dir'] = original
+
+
+# ── R5 — TOCTOU in api_remove_duplicates (stat / re-stat guard) ──────────
+
+
+def test_toctou_recheck(auth_client, tmp_path, monkeypatch):
+    """R5: file whose (ino,size,mtime) changes between stat and remove → NOT deleted.
+
+    The target file's 2nd Python-level os.stat call is the route's pre-remove
+    stat (1st is _safe_media_path's os.path.exists). Returning a mutated stat
+    (different size + mtime) on that call simulates a same-name swap between
+    the two stats → the route must skip deletion AND keep the DB row.
+    """
+    import sqlite3
+
+    import app.state as _state
+    from app.config import _DB_PATH
+    from app.routes import dedup as dedup_module
+
+    media_dir = tmp_path / 'media'
+    media_dir.mkdir()
+    target = media_dir / 'dup.jpg'
+    target.write_bytes(b'fake dup content')
+
+    original = _state.settings['media_dir']
+    _state.settings['media_dir'] = str(media_dir)
+    try:
+        with sqlite3.connect(_DB_PATH) as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO files (path, name, type, size, phash) VALUES (?, ?, 'image', 10, '')",
+                [str(target), 'dup.jpg'],
+            )
+
+        real_stat = os.stat
+        per_path = {}
+
+        def _mutated(st):
+            return os.stat_result(
+                (
+                    st.st_mode,
+                    st.st_ino,
+                    st.st_dev,
+                    st.st_nlink,
+                    st.st_uid,
+                    st.st_gid,
+                    st.st_size + 7,
+                    st.st_atime,
+                    st.st_mtime + 1234.0,
+                    st.st_ctime,
+                )
+            )
+
+        def fake_stat(path, *args, **kwargs):
+            # *args/**kwargs forwarded: os.stat is called with follow_symlinks
+            # by pathlib/pytest internals, not just by the route.
+            st = real_stat(path, *args, **kwargs)
+            key = os.path.abspath(str(path))
+            n = per_path.get(key, 0) + 1
+            per_path[key] = n
+            # 2nd stat on the target = the route's pre-remove stat.
+            return _mutated(st) if n == 2 else st
+
+        monkeypatch.setattr(dedup_module.os, 'stat', fake_stat)
+
+        resp = auth_client.post('/api/remove-duplicates', json={'paths': [str(target)]})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data['ok'] is True
+        assert data['removed'] == 0
+
+        assert target.exists(), 'File must NOT be deleted on stat mismatch'
+        with sqlite3.connect(_DB_PATH) as conn:
+            row = conn.execute('SELECT COUNT(*) FROM files WHERE path = ?', [str(target)]).fetchone()
+        assert row[0] == 1, 'DB row must NOT be deleted on stat mismatch'
+    finally:
+        _state.settings['media_dir'] = original
+
+
+# ── R8 — str(exc) leak from unhandled exception handlers ─────────────────
+
+
+def _make_request(path='/api/test'):
+    """Minimal Starlette Request with enough scope for the two handlers."""
+    from starlette.requests import Request
+
+    return Request(
+        {
+            'type': 'http',
+            'asgi': {'version': '3.0'},
+            'http_version': '1.1',
+            'method': 'GET',
+            'scheme': 'http',
+            'path': path,
+            'raw_path': path.encode(),
+            'query_string': b'',
+            'root_path': '',
+            'headers': [],
+            'server': ('testserver', 80),
+            'client': ('127.0.0.1', 12345),
+            'session': {},
+        }
+    )
+
+
+def _exception_handlers(app):
+    import app.auth as auth_module
+
+    return [app.exception_handlers[Exception], auth_module.api_error_handler]
+
+
+async def test_error_no_leak_info(app, monkeypatch):
+    """R8: both handlers hide str(exc) when LOG_LEVEL != 'debug'."""
+    import json
+
+    import app.auth as auth_module
+    import app.helpers as helpers
+
+    monkeypatch.setattr(helpers, 'LOG_LEVEL', 'info')
+    monkeypatch.setattr(auth_module, 'LOG_LEVEL', 'info')
+
+    request = _make_request('/api/leak')
+    for handler in _exception_handlers(app):
+        resp = await handler(request, ValueError('secret'))
+        assert resp.status_code == 500
+        body = json.loads(resp.body.decode())
+        assert body == {'error': 'internal_error'}
+        assert 'secret' not in resp.body.decode()
+
+
+async def test_error_detail_debug(app, monkeypatch):
+    """R8: LOG_LEVEL == 'debug' → str(exc) preserved (monkeypatch auto-restores)."""
+    import app.auth as auth_module
+    import app.helpers as helpers
+
+    monkeypatch.setattr(helpers, 'LOG_LEVEL', 'debug')
+    monkeypatch.setattr(auth_module, 'LOG_LEVEL', 'debug')
+
+    request = _make_request('/api/leak')
+    for handler in _exception_handlers(app):
+        resp = await handler(request, ValueError('secret'))
+        assert resp.status_code == 500
+        assert 'secret' in resp.body.decode()
+
+
+# ── R9 — non-constant-time token comparison in /metrics ──────────────────
+
+
+def test_metrics_token_constant_time(monkeypatch):
+    """R9: Bearer token comparison must go through hmac.compare_digest.
+
+    `_authorized` behavior is the same either way; the recorder proves the
+    comparison primitive is hmac.compare_digest (bytes args) and not a plain
+    `==`. Empty token short-circuits before any comparison (allowed).
+    """
+    import hmac as _hmac
+
+    from starlette.requests import Request
+
+    import app.routes.metrics as metrics_module
+
+    monkeypatch.setattr(metrics_module, 'load_settings', lambda: {'metrics_token': 'sekret'})
+
+    calls = []
+    real_digest = _hmac.compare_digest
+
+    def recording_digest(a, b):
+        calls.append((a, b))
+        return real_digest(a, b)
+
+    # Ensure metrics.py's `hmac` reference exists and its compare_digest is
+    # observable. Before the fix the attribute is absent (created here) and
+    # `_authorized` never calls it → `calls` stays empty → test fails.
+    monkeypatch.setattr(metrics_module, 'hmac', _hmac, raising=False)
+    monkeypatch.setattr(metrics_module.hmac, 'compare_digest', recording_digest)
+
+    def make_request(token):
+        return Request(
+            {
+                'type': 'http',
+                'asgi': {'version': '3.0'},
+                'http_version': '1.1',
+                'method': 'GET',
+                'scheme': 'http',
+                'path': '/metrics',
+                'raw_path': b'/metrics',
+                'query_string': b'',
+                'root_path': '',
+                'headers': [(b'authorization', f'Bearer {token}'.encode())] if token else [],
+                'server': ('testserver', 80),
+                'client': ('127.0.0.1', 12345),
+                'session': {},
+            }
+        )
+
+    assert metrics_module._authorized(make_request('sekret')) is True
+    assert metrics_module._authorized(make_request('wrong')) is False
+    assert metrics_module._authorized(make_request('')) is False
+    assert metrics_module._authorized(make_request('sekretX')) is False
+    assert metrics_module._authorized(make_request('Xsekret')) is False
+
+    assert calls, 'hmac.compare_digest must be the token comparison primitive'
+    assert all(isinstance(a, bytes) and isinstance(b, bytes) for a, b in calls), (
+        'compare_digest must receive encoded bytes (token.encode(), expected.encode())'
+    )

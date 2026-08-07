@@ -6,7 +6,7 @@
 
 ```bash
 uv sync                       # установить зависимости
-uv run python src/run.py      # запуск Granian на :5050
+uv run python src/run.py      # запуск Granian на 127.0.0.1:5050
 uv run python src/run.py --debug
 ```
 

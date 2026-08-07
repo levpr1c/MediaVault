@@ -18,7 +18,7 @@
 ```
 MediaVault/
 ├── src/
-│   ├── run.py                   # Granian ASGI → create_app() (bind :5050)
+│   ├── run.py                   # Granian ASGI → create_app() (bind 127.0.0.1:5050)
 │   ├── app/                     # FastAPI: create_app(), routes/, services/, tasks/
 │   ├── backends/                # API-клиенты: api_raw.py + joyreactor/
 │   ├── plugins/                 # BasePlugin + PluginManager

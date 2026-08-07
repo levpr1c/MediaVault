@@ -15,7 +15,7 @@ MV (`/mediavault/`, read-only), CM (`/content-mgmt/`, admin), Admin (`/admin/` +
 ```
 MediaVault/
 ├── src/
-│   ├── run.py                   # Granian ASGI → create_app() (bind :5050, 1 воркер)
+│   ├── run.py                   # Granian ASGI → create_app() (bind 127.0.0.1:5050, 1 воркер)
 │   ├── app/                     # FastAPI: create_app(), 13 роутеров, services, tasks
 │   │   ├── __init__.py          # create_app() — app factory (265 строк)
 │   │   ├── config/database/models/auth/helpers/i18n/plugins/state

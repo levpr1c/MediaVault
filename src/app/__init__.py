@@ -298,12 +298,20 @@ def create_app(settings: dict | None = None) -> FastAPI:
         thumbs_dir = os.path.join(media_dir, 'thumbs')
         if os.path.isdir(thumbs_dir):
             @app.get('/thumbs/{filename:path}')
-            async def serve_thumb(filename: str):
-                from starlette.responses import FileResponse
-                thumb_path = os.path.join(thumbs_dir, filename)
-                if os.path.exists(thumb_path):
-                    return FileResponse(thumb_path)
+            async def serve_thumb(filename: str, request: Request):
                 from starlette.exceptions import HTTPException as StarletteHTTPException
+                from starlette.responses import FileResponse
+                # Containment FIRST: traversal must be indistinguishable from 404
+                resolved = os.path.realpath(os.path.join(thumbs_dir, filename))
+                if not resolved.startswith(os.path.realpath(thumbs_dir) + os.sep):
+                    raise StarletteHTTPException(404)
+                # Auth SECOND: only after containment passes
+                from .auth import _has_users
+                if await _has_users() and not request.session.get('authenticated'):
+                    raise StarletteHTTPException(401)
+                # Both checks passed — serve or 404
+                if os.path.exists(resolved):
+                    return FileResponse(resolved)
                 raise StarletteHTTPException(404)
 
     # ── Инициализация плагинов ──

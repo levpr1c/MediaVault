@@ -200,6 +200,7 @@ def test_allowed_roots_adds_root(empty_settings):
 def test_settings_none_loads_settings(empty_settings, monkeypatch):
     """settings=None → load_settings() is called."""
     import app.config as _cfg
+
     monkeypatch.setattr(_cfg, 'load_settings', lambda: empty_settings)
     result = _safe_media_path('/etc/passwd')
     assert result is None
@@ -208,17 +209,20 @@ def test_settings_none_loads_settings(empty_settings, monkeypatch):
 # ── SSRF hardening (R1b) ────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize('ip,expected', [
-    ('127.0.0.1', True),
-    ('10.0.0.1', True),
-    ('192.168.1.1', True),
-    ('172.16.0.1', True),
-    ('169.254.1.1', True),
-    ('::1', True),
-    ('fe80::1', True),
-    ('8.8.8.8', False),
-    ('1.1.1.1', False),
-])
+@pytest.mark.parametrize(
+    'ip,expected',
+    [
+        ('127.0.0.1', True),
+        ('10.0.0.1', True),
+        ('192.168.1.1', True),
+        ('172.16.0.1', True),
+        ('169.254.1.1', True),
+        ('::1', True),
+        ('fe80::1', True),
+        ('8.8.8.8', False),
+        ('1.1.1.1', False),
+    ],
+)
 def test_is_private_ip(ip, expected):
     """_is_private_ip correctly classifies private/public IPs."""
     assert media_module._is_private_ip(ip) is expected
@@ -226,16 +230,17 @@ def test_is_private_ip(ip, expected):
 
 async def test_resolve_host_returns_ips(monkeypatch):
     """_resolve_host wraps socket.getaddrinfo and returns IP strings."""
-    monkeypatch.setattr(media_module.socket, 'getaddrinfo',
-                        lambda host, port: [(2, 1, 6, '', ('93.184.216.34', 0))])
+    monkeypatch.setattr(media_module.socket, 'getaddrinfo', lambda host, port: [(2, 1, 6, '', ('93.184.216.34', 0))])
     result = media_module._resolve_host('example.com')
     assert result == ['93.184.216.34']
 
 
 async def test_resolve_host_gaierror_returns_empty(monkeypatch):
     """_resolve_host returns [] on socket.gaierror."""
+
     def _raise_gaierror(host, port):
         raise media_module.socket.gaierror('NXDOMAIN')
+
     monkeypatch.setattr(media_module.socket, 'getaddrinfo', _raise_gaierror)
     result = media_module._resolve_host('nonexistent.invalid')
     assert result == []
@@ -475,6 +480,7 @@ def test_remove_duplicates_blocked_traversal(auth_client, tmp_path, monkeypatch)
     secret_file.write_text('top secret')
 
     import app.state as _state
+
     original = _state.settings.get('media_dir', '')
     _state.settings['media_dir'] = str(media_dir)
     try:
@@ -497,6 +503,7 @@ def test_remove_duplicates_ok_inside(auth_client, tmp_path):
     inside_file.write_text('should be deleted')
 
     import app.state as _state
+
     original = _state.settings.get('media_dir', '')
     _state.settings['media_dir'] = str(media_dir)
     try:
@@ -520,12 +527,11 @@ def test_remove_duplicates_mixed_paths(auth_client, tmp_path):
     outside_file.write_text('keep me')
 
     import app.state as _state
+
     original = _state.settings.get('media_dir', '')
     _state.settings['media_dir'] = str(media_dir)
     try:
-        resp = auth_client.post('/api/remove-duplicates', json={
-            'paths': [str(inside_file), str(outside_file)]
-        })
+        resp = auth_client.post('/api/remove-duplicates', json={'paths': [str(inside_file), str(outside_file)]})
         assert resp.status_code == 200
         data = resp.json()
         assert data['ok'] is True
@@ -534,3 +540,74 @@ def test_remove_duplicates_mixed_paths(auth_client, tmp_path):
         assert outside_file.exists(), 'Outside file must NOT be deleted'
     finally:
         _state.settings['media_dir'] = original
+
+
+# ── C2b: /thumbs/{filename:path} containment + auth ────────────────────
+
+
+def _url_encode_traversal(path: str) -> str:
+    """URL-encode a path to bypass httpx's path normalization.
+
+    httpx.Request normalizes '..' segments, so a literal '../../etc/hostname'
+    would never reach the ASGI app. Encoding each '.' and '/' preserves the
+    traversal through the TestClient so the route handler sees it.
+    """
+    return path.replace('%', '%25').replace('.', '%2e').replace('/', '%2f')
+
+
+def test_thumbs_traversal(client):
+    """C2b: path traversal → 404 (containment), indistinguishable from missing file."""
+    encoded = _url_encode_traversal('../../../etc/hostname')
+    resp = client.get(f'/thumbs/{encoded}')
+    assert resp.status_code == 404
+
+
+def test_thumbs_auth_ok(app, auth_client):
+    """Authenticated user gets 200 with file content for a real thumb."""
+    media_dir = app.state.settings['media_dir']
+    thumbs_dir = os.path.join(media_dir, 'thumbs')
+    thumb_path = os.path.join(thumbs_dir, 'real_thumb.jpg')
+    with open(thumb_path, 'wb') as f:
+        f.write(b'fake thumb content')
+
+    resp = auth_client.get('/thumbs/real_thumb.jpg')
+    assert resp.status_code == 200
+    assert resp.content == b'fake thumb content'
+
+
+def test_thumbs_unauth_denied(app, client):
+    """Unauthenticated user gets 401 on a REAL thumb file (exists in thumbs_dir)."""
+    media_dir = app.state.settings['media_dir']
+    thumbs_dir = os.path.join(media_dir, 'thumbs')
+    thumb_path = os.path.join(thumbs_dir, 'auth_required.jpg')
+    with open(thumb_path, 'wb') as f:
+        f.write(b'secret thumb')
+
+    resp = client.get('/thumbs/auth_required.jpg')
+    assert resp.status_code == 401
+
+
+def test_thumbs_zero_users_allowed(app, client, monkeypatch):
+    """Zero-user mode: auto-auth preserved → real thumb 200, traversal 404."""
+    import app.auth as auth_module
+
+    async def _fake_has_users():
+        return False
+
+    monkeypatch.setattr(auth_module, '_has_users', _fake_has_users)
+
+    media_dir = app.state.settings['media_dir']
+    thumbs_dir = os.path.join(media_dir, 'thumbs')
+    thumb_path = os.path.join(thumbs_dir, 'zero_user_thumb.jpg')
+    with open(thumb_path, 'wb') as f:
+        f.write(b'zero user thumb')
+
+    # Real thumb → 200 (auto-auth when no users)
+    resp = client.get('/thumbs/zero_user_thumb.jpg')
+    assert resp.status_code == 200
+    assert resp.content == b'zero user thumb'
+
+    # Traversal → 404 (containment still active even in zero-user mode)
+    encoded = _url_encode_traversal('../../../etc/hostname')
+    resp = client.get(f'/thumbs/{encoded}')
+    assert resp.status_code == 404

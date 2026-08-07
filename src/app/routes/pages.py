@@ -8,9 +8,11 @@
        comics_tags, content_search_page.
 """
 
+import html
 import json
 import os
 import urllib.parse
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -107,6 +109,41 @@ async def _get_tag_categories():
         return {}, {}
 
 
+def _build_tags_html(tags_str, cat_map):
+    """Build escaped HTML for tag chips grouped by category.
+
+    All interpolated values are HTML-escaped to prevent stored XSS
+    (tag names/colors come from external tagfetch sources).
+    """
+    db_tags = [t.strip() for t in tags_str.split(',') if t.strip()]
+    if not db_tags:
+        return '<div class="empty-tags">' + _t('svNoTags') + '</div>'
+    groups = {}
+    for tag in db_tags:
+        if tag in cat_map:
+            cat_name, color = cat_map[tag]
+            groups.setdefault((cat_name, color), []).append(tag)
+        else:
+            groups.setdefault(('General', '#888888'), []).append(tag)
+    parts = []
+    for (cat_name, color), tags in sorted(groups.items()):
+        esc_cat = html.escape(cat_name, quote=True)
+        esc_color = html.escape(color, quote=True)
+        dot = f'<span class="cat-dot" style="background:{esc_color}"></span>'
+        header = f'<div class="cat-hdr">{dot}{esc_cat}</div>'
+        chips = ''.join(
+            f'<a class="tag" href="/mediavault?q=%23{quote(tag, safe="")}" '
+            f'target="_blank" style="background:{esc_color}22;color:{esc_color}">'
+            f'#{html.escape(tag, quote=True)}</a>'
+            for tag in sorted(tags)
+        )
+        parts.append(
+            f'<div class="cat-group">{header}'
+            f'<div class="tags-wrap">{chips}</div></div>'
+        )
+    return ''.join(parts) if parts else '<div class="empty-tags">' + _t('svNoTags') + '</div>'
+
+
 # ── Routes ─────────────────────────────────────────────────
 
 
@@ -178,7 +215,6 @@ async def mediavault_view_route(request: Request):
         nav_paths = order_str.split('|')
     else:
         nav_paths = [raw_path]
-    from urllib.parse import quote
     nav_paths_q = [quote(p, safe='') for p in nav_paths]
     current_raw = raw_path
     current_idx = -1
@@ -197,40 +233,11 @@ async def mediavault_view_route(request: Request):
     row = await _find_file_in_db(rel_for_db)
     tags_html = ''
     if row and row['tags']:
-        db_tags = [t.strip() for t in row['tags'].split(',') if t.strip()]
-        if db_tags:
-            try:
-                _, cat_map = await _get_tag_categories()
-            except Exception:
-                cat_map = {}
-            groups = {}
-            for tag in db_tags:
-                if tag in cat_map:
-                    cat_name, color = cat_map[tag]
-                    groups.setdefault((cat_name, color), []).append(tag)
-                else:
-                    groups.setdefault(('General', '#888888'), []).append(tag)
-            parts = []
-            for (cat_name, color), tags in sorted(groups.items()):
-                dot = f'<span class="cat-dot" style="background:{color}"></span>'
-                header = f'<div class="cat-hdr">{dot}{cat_name}</div>'
-                chips = ''.join(
-                    f'<a class="tag" href="/mediavault?q=%23{tag}" '
-                    f'target="_blank" style="background:{color}22;color:{color}">'
-                    f'#{tag}</a>'
-                    for tag in sorted(tags)
-                )
-                parts.append(
-                    f'<div class="cat-group">{header}'
-                    f'<div class="tags-wrap">{chips}</div></div>'
-                )
-            tags_html = (
-                ''.join(parts)
-                if parts
-                else '<div class="empty-tags">' + _t('svNoTags') + '</div>'
-            )
-        else:
-            tags_html = '<div class="empty-tags">' + _t('svNoTags') + '</div>'
+        try:
+            _, cat_map = await _get_tag_categories()
+        except Exception:
+            cat_map = {}
+        tags_html = _build_tags_html(row['tags'], cat_map)
     else:
         tags_html = '<div class="empty-tags">' + _t('svNoTags') + '</div>'
     return render_template(

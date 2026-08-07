@@ -2,7 +2,7 @@
 """MediaVault — точка входа через FastAPI create_app() + Granian.
 
 Usage:
-    python run.py                          # host=0.0.0.0 port=5050 workers=auto(cpu_count)
+    python run.py                          # host=127.0.0.1 port=5050 workers=auto(cpu_count)
     python run.py --port 8080
     python run.py --workers 4
     python run.py --debug
@@ -17,7 +17,10 @@ if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='MediaVault')
     parser.add_argument('--port', type=int, default=5050)
-    parser.add_argument('--bind', default='0.0.0.0')
+    parser.add_argument('--bind', default='127.0.0.1',
+                        help='Адрес для биндинга (по умолчанию 127.0.0.1; '
+                             '0.0.0.0 открывает доступ из локальной сети — '
+                             'опасно при нуле пользователей: админ без пароля)')
     parser.add_argument('--workers', type=int, default=0,
                         help='Количество воркеров (0=auto, os.cpu_count())')
     parser.add_argument('--debug', action='store_true',

@@ -124,12 +124,15 @@ async def api_admin_vue_sources(request: Request, user: dict = Depends(require_a
                 if 'search' in methods:
                     seen.add(name)
                     mirror = (info.get('metadata', {}) or {}).get('mirror', '') or ''
+                    caps = ['ping', 'search', 'preview', 'details']
+                    if mirror:
+                        caps.append('ping_mirror')
                     sources.append(
                         {
                             'id': name,
                             'name': info.get('display_name', name),
                             'type': 'plugin',
-                            'capabilities': ['ping', 'search', 'preview', 'details'],
+                            'capabilities': caps,
                             'mirror_url': mirror,
                         }
                     )

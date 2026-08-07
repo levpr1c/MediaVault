@@ -24,6 +24,10 @@ export interface TiltOptions {
   lerp?: number
   /** Перспектива transform, px. */
   perspective?: number
+  /** Позиция spotlight в покое, % (0..100). По умолчанию центр — 50/50. */
+  restX?: number
+  /** Позиция spotlight в покое, % (0..100). По умолчанию центр — 50/50. */
+  restY?: number
 }
 
 /** Элемент, участвующий в общем rAF-цикле. */
@@ -80,6 +84,8 @@ export function useTilt(elRef: Ref<HTMLElement | null>, options: TiltOptions = {
   const maxDeg = options.maxDeg ?? 5
   const lerp = options.lerp ?? 0.15
   const perspective = options.perspective ?? 600
+  const restX = options.restX ?? 50
+  const restY = options.restY ?? 50
   let item: TiltItem | null = null
 
   function onPointerMove(e: PointerEvent): void {
@@ -104,9 +110,9 @@ export function useTilt(elRef: Ref<HTMLElement | null>, options: TiltOptions = {
   function onPointerLeave(): void {
     const el = elRef.value
     if (!el) return
-    // Пятно возвращается в центр, углы плавно уходят в ноль.
-    el.style.setProperty('--mx', '50%')
-    el.style.setProperty('--my', '50%')
+    // Пятно возвращается в точку покоя, углы плавно уходят в ноль.
+    el.style.setProperty('--mx', `${restX}%`)
+    el.style.setProperty('--my', `${restY}%`)
     if (item) {
       item.targetX = 0
       item.targetY = 0
@@ -116,7 +122,7 @@ export function useTilt(elRef: Ref<HTMLElement | null>, options: TiltOptions = {
 
   function bind(el: HTMLElement): void {
     // prefers-reduced-motion: tilt/spotlight отключены — слушатели не вешаем,
-    // inline-переменные --mx/--my остаются на дефолте 50% (градиент по центру).
+    // inline-переменные --mx/--my остаются на дефолте (CSS-fallback = точка покоя).
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     el.addEventListener('pointermove', onPointerMove, { passive: true })
     el.addEventListener('pointerleave', onPointerLeave, { passive: true })

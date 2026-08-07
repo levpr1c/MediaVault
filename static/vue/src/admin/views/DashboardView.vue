@@ -1,7 +1,27 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhArrowClockwise, PhWarning } from '@phosphor-icons/vue'
+import {
+  PhArrowClockwise,
+  PhWarning,
+  PhFiles,
+  PhBookBookmark,
+  PhDatabase,
+  PhTag,
+  PhTagSimple,
+  PhUsers,
+  PhChartLine,
+  PhGauge,
+  PhWarningCircle,
+  PhPulse,
+  PhDevices,
+  PhDownloadSimple,
+  PhClockCounterClockwise,
+  PhImage,
+  PhVideo,
+  PhMusicNote,
+  PhFile,
+} from '@phosphor-icons/vue'
 import type { EChartsOption } from 'echarts'
 import { useAdminStore, type MetricsHistoryPoint } from '../stores/useAdminStore'
 import { useECharts } from '../composables/useECharts'
@@ -16,6 +36,16 @@ const loadError = computed(() => store.error)
 const recentActivity = computed(() => store.recentActivity)
 const updatedAt = ref('')
 
+/* Иконка типа файла для списка Recent activity: по расширению mime-типа
+   выбирается визуальный префикс — изображение/видео/аудио/файл. */
+function fileIcon(filetype: string): Component {
+  const t = filetype.toLowerCase()
+  if (t.startsWith('image')) return PhImage
+  if (t.startsWith('video')) return PhVideo
+  if (t.startsWith('audio')) return PhMusicNote
+  return PhFile
+}
+
 // ── Chart refs + composables ──
 const requestsEl = ref<HTMLElement | null>(null)
 const latencyEl = ref<HTMLElement | null>(null)
@@ -23,6 +53,21 @@ const errorsEl = ref<HTMLElement | null>(null)
 const sourcesEl = ref<HTMLElement | null>(null)
 const devicesEl = ref<HTMLElement | null>(null)
 const downloadsEl = ref<HTMLElement | null>(null)
+
+/* Chart-карточки: очень лёгкий tilt (магнитинг к курсору, ≤1°) — иначе
+   дашборд выглядит мёртвым. Точка покоя стандартная (центр), свечения нет. */
+const chartCardEls = ref<(HTMLElement | null)[]>([])
+
+function setChartCardEl(el: unknown): void {
+  const node = el as HTMLElement | null
+  if (!node) return
+  const index = Number(node.dataset.chartIndex)
+  if (Number.isInteger(index) && index >= 0) chartCardEls.value[index] = node
+}
+
+for (let i = 0; i < 6; i++) {
+  useTilt(computed(() => chartCardEls.value[i] ?? null), { maxDeg: 1 })
+}
 
 const requests = useECharts(requestsEl)
 const latency = useECharts(latencyEl)
@@ -41,6 +86,7 @@ interface Kpi {
   label: string
   raw: number
   unit?: string
+  icon: Component
 }
 
 function formatBytes(n: number): { value: number; unit: string } {
@@ -53,15 +99,16 @@ function formatBytes(n: number): { value: number; unit: string } {
 const kpis = computed<Kpi[]>(() => {
   const db = formatBytes(num('db_size_bytes'))
   return [
-    { label: t('admin.dashboard.kpiFiles'), raw: Math.round(num('files_total')) },
-    { label: t('admin.dashboard.kpiComics'), raw: Math.round(num('comics_total')) },
-    { label: t('admin.dashboard.kpiDbSize'), raw: db.value, unit: db.unit },
+    { label: t('admin.dashboard.kpiFiles'), raw: Math.round(num('files_total')), icon: PhFiles },
+    { label: t('admin.dashboard.kpiComics'), raw: Math.round(num('comics_total')), icon: PhBookBookmark },
+    { label: t('admin.dashboard.kpiDbSize'), raw: db.value, unit: db.unit, icon: PhDatabase },
     {
       label: t('admin.dashboard.kpiTagged'),
       raw: Math.round(Math.max(0, num('files_total') - num('untagged_files_total'))),
+      icon: PhTag,
     },
-    { label: t('admin.dashboard.kpiUntagged'), raw: Math.round(num('untagged_files_total')) },
-    { label: t('admin.dashboard.kpiUsers'), raw: Math.round(num('users_total')) },
+    { label: t('admin.dashboard.kpiUntagged'), raw: Math.round(num('untagged_files_total')), icon: PhTagSimple },
+    { label: t('admin.dashboard.kpiUsers'), raw: Math.round(num('users_total')), icon: PhUsers },
   ]
 })
 
@@ -86,7 +133,7 @@ function setKpiValueEl(el: unknown): void {
 }
 
 for (let i = 0; i < kpis.value.length; i++) {
-  useTilt(computed(() => kpiCardEls.value[i] ?? null), { maxDeg: 5 })
+  useTilt(computed(() => kpiCardEls.value[i] ?? null), { maxDeg: 5, restX: 25, restY: 45 })
   useCountUp(computed(() => kpiValueEls.value[i] ?? null), computed(() => kpis.value[i]?.raw ?? 0), {
     locale: locale.value,
   })
@@ -172,7 +219,7 @@ function theme(): ThemeColors {
 function timeLineOption(data: [number, number][], color: string): EChartsOption {
   const th = theme()
   return {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', appendToBody: true },
     grid: { left: 48, right: 16, top: 16, bottom: 32 },
     xAxis: { type: 'time', axisLabel: { color: th.text2 }, axisLine: { lineStyle: { color: th.border } } },
     yAxis: { type: 'value', axisLabel: { color: th.text2 }, splitLine: { lineStyle: { color: th.border } } },
@@ -192,7 +239,7 @@ function timeLineOption(data: [number, number][], color: string): EChartsOption 
 function barOption(categories: string[], values: number[], color: string): EChartsOption {
   const th = theme()
   return {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', appendToBody: true },
     grid: { left: 48, right: 16, top: 16, bottom: 32 },
     xAxis: {
       type: 'category',
@@ -227,7 +274,7 @@ function latencyOption(): EChartsOption {
 function sourcesOption(): EChartsOption {
   const th = theme()
   return {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', appendToBody: true },
     grid: { left: 48, right: 16, top: 16, bottom: 40 },
     xAxis: {
       type: 'category',
@@ -260,7 +307,7 @@ function devicesOption(): EChartsOption {
 function downloadsOption(): EChartsOption {
   const th = theme()
   return {
-    tooltip: { trigger: 'item' },
+    tooltip: { trigger: 'item', appendToBody: true },
     series: [
       {
         type: 'pie',
@@ -385,7 +432,10 @@ onUnmounted(() => {
         :ref="setKpiCardEl"
         data-ripple
       >
-        <span class="dash-kpi-label">{{ k.label }}</span>
+        <span class="dash-kpi-label">
+          <component :is="k.icon" class="dash-kpi-label-icon" />
+          {{ k.label }}
+        </span>
         <span class="dash-kpi-value">
           <span :data-kpi-index="i" :ref="setKpiValueEl">0</span> <span v-if="k.unit" class="dash-kpi-unit">{{ k.unit }}</span>
         </span>
@@ -393,48 +443,49 @@ onUnmounted(() => {
     </div>
 
     <div class="dash-charts fx-stagger">
-      <div class="dash-chart-card">
-        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartRequests') }}</h3>
+      <div class="dash-chart-card" data-chart-index="0" :ref="setChartCardEl" data-ripple>
+        <h3 class="dash-chart-title"><PhChartLine class="dash-chart-title-icon" />{{ t('admin.dashboard.chartRequests') }}</h3>
         <div v-if="requestsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
         <div v-else ref="requestsEl" class="dash-chart"></div>
       </div>
 
-      <div class="dash-chart-card">
-        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartLatency') }}</h3>
+      <div class="dash-chart-card" data-chart-index="1" :ref="setChartCardEl" data-ripple>
+        <h3 class="dash-chart-title"><PhGauge class="dash-chart-title-icon" />{{ t('admin.dashboard.chartLatency') }}</h3>
         <div v-if="latencyData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
         <div v-else ref="latencyEl" class="dash-chart"></div>
       </div>
 
-      <div class="dash-chart-card">
-        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartErrors') }}</h3>
+      <div class="dash-chart-card" data-chart-index="2" :ref="setChartCardEl" data-ripple>
+        <h3 class="dash-chart-title"><PhWarningCircle class="dash-chart-title-icon" />{{ t('admin.dashboard.chartErrors') }}</h3>
         <div v-if="errorsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
         <div v-else ref="errorsEl" class="dash-chart"></div>
       </div>
 
-      <div class="dash-chart-card">
-        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartSources') }}</h3>
+      <div class="dash-chart-card" data-chart-index="3" :ref="setChartCardEl" data-ripple>
+        <h3 class="dash-chart-title"><PhPulse class="dash-chart-title-icon" />{{ t('admin.dashboard.chartSources') }}</h3>
         <div v-if="sourcesData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
         <div v-else ref="sourcesEl" class="dash-chart"></div>
       </div>
 
-      <div class="dash-chart-card">
-        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartDevices') }}</h3>
+      <div class="dash-chart-card" data-chart-index="4" :ref="setChartCardEl" data-ripple>
+        <h3 class="dash-chart-title"><PhDevices class="dash-chart-title-icon" />{{ t('admin.dashboard.chartDevices') }}</h3>
         <div v-if="devicesData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
         <div v-else ref="devicesEl" class="dash-chart"></div>
       </div>
 
-      <div class="dash-chart-card">
-        <h3 class="dash-chart-title">{{ t('admin.dashboard.chartDownloads') }}</h3>
+      <div class="dash-chart-card" data-chart-index="5" :ref="setChartCardEl" data-ripple>
+        <h3 class="dash-chart-title"><PhDownloadSimple class="dash-chart-title-icon" />{{ t('admin.dashboard.chartDownloads') }}</h3>
         <div v-if="downloadsData.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.noData') }}</div>
         <div v-else ref="downloadsEl" class="dash-chart"></div>
       </div>
     </div>
 
     <div class="dash-activity">
-      <h3 class="dash-activity-title">{{ t('admin.dashboard.recentActivity') }}</h3>
+      <h3 class="dash-activity-title"><PhClockCounterClockwise class="dash-activity-title-icon" />{{ t('admin.dashboard.recentActivity') }}</h3>
       <div v-if="recentActivity.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.emptyActivity') }}</div>
       <ul v-else class="dash-activity-list">
         <li v-for="item in recentActivity" :key="item.id" class="dash-activity-item">
+          <component :is="fileIcon(item.filetype)" class="dash-activity-file-icon" />
           <span class="dash-activity-file">{{ item.filename }}</span>
           <span class="dash-activity-meta">{{ item.filetype }} · {{ item.created_at }}</span>
         </li>
@@ -554,7 +605,10 @@ onUnmounted(() => {
   margin-bottom: 20px;
 }
 
-/* tilt (transform через useTilt) + spotlight-пятно за курсором (--mx/--my) */
+/* tilt (transform через useTilt) + spotlight-пятно за курсором (--mx/--my).
+   Пятно прямо на фоне карточки (без бокса/рамок). Точка покоя (restX/restY,
+   задаётся в useTilt) смещена влево — под label+value; при наведении пятно
+   следует за курсором, на pointerleave возвращается под текст. */
 .dash-kpi {
   display: flex;
   flex-direction: column;
@@ -566,16 +620,27 @@ onUnmounted(() => {
   overflow: hidden;
   will-change: transform;
   background:
-    radial-gradient(600px circle at var(--mx, 50%) var(--my, 50%), var(--accent-glow), transparent 65%),
+    radial-gradient(600px circle at var(--mx, 25%) var(--my, 50%), var(--accent-glow), transparent 65%),
     var(--surface);
 }
 
 .dash-kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text2);
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+.dash-kpi-label-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--accent);
+  opacity: 0.85;
 }
 
 .dash-kpi-value {
@@ -599,18 +664,34 @@ onUnmounted(() => {
   margin-bottom: 20px;
 }
 
+/* position/overflow — контейнер для ripple-инка (волна по клику, как на KPI).
+   Тултипы ECharts вынесены в body через appendToBody в опциях — иначе их
+   обрезал бы overflow:hidden. */
 .dash-chart-card {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
   padding: 14px 16px;
+  position: relative;
+  overflow: hidden;
 }
 
 .dash-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text2);
+}
+
+.dash-chart-title-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--accent);
+  opacity: 0.85;
 }
 
 .dash-chart {
@@ -637,10 +718,21 @@ onUnmounted(() => {
 }
 
 .dash-activity-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text2);
+}
+
+.dash-activity-title-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--accent);
+  opacity: 0.85;
 }
 
 .dash-activity-list {
@@ -654,12 +746,19 @@ onUnmounted(() => {
 
 .dash-activity-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--surface2);
+}
+
+.dash-activity-file-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--text2);
 }
 
 .dash-activity-file {

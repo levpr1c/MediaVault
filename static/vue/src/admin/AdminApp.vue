@@ -2,7 +2,7 @@
 import { computed, ref, type Component } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars } from '@phosphor-icons/vue'
+import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
 import { useRipple } from './composables/fx/ripple'
 import { useThemeWave } from './composables/fx/themeWave'
 
@@ -104,6 +104,15 @@ function toggleLocale() {
           <component :is="themeIcon" />
         </button>
         <button class="admin-lang-btn" type="button" data-ripple @click="toggleLocale">{{ locale.toUpperCase() }}</button>
+        <a
+          href="/"
+          class="admin-theme-btn"
+          :title="t('admin.nav.home')"
+          :aria-label="t('admin.nav.home')"
+          data-ripple
+        >
+          <PhHouse />
+        </a>
       </div>
     </header>
 
@@ -142,6 +151,15 @@ function toggleLocale() {
           <component :is="themeIcon" />
         </button>
         <button class="admin-lang-btn" type="button" data-ripple @click="toggleLocale">{{ locale.toUpperCase() }}</button>
+        <a
+          href="/"
+          class="admin-theme-btn"
+          :title="t('admin.nav.home')"
+          :aria-label="t('admin.nav.home')"
+          data-ripple
+        >
+          <PhHouse />
+        </a>
       </div>
     </aside>
 

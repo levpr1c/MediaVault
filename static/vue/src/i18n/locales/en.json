@@ -1,6 +1,7 @@
 {
   "admin": {
     "nav": {
+      "home": "Home",
       "dashboard": "Dashboard",
       "users": "Users",
       "database": "Database",

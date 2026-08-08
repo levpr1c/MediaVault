@@ -53,8 +53,8 @@ const history = {
 }
 
 const activity = [
-  { id: 1, filename: 'pic1.jpg', path: '/media/pic1.jpg', filetype: 'jpg', created_at: '2026-01-01 10:00' },
-  { id: 2, filename: 'vid2.mp4', path: '/media/vid2.mp4', filetype: 'mp4', created_at: '2026-01-01 11:00' },
+  { id: 1, filename: 'pic1.jpg', path: '/media/pic1.jpg', filetype: 'jpg', file_mtime: '2026-01-01 10:00' },
+  { id: 2, filename: 'vid2.mp4', path: '/media/vid2.mp4', filetype: 'mp4', file_mtime: '2026-01-01 11:00' },
 ]
 
 function mockDashboardFetch(overrides?: {

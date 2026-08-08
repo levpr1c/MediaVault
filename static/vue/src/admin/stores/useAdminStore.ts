@@ -26,7 +26,7 @@ export interface RecentActivityItem {
   filename: string
   path: string
   filetype: string
-  created_at: string
+  file_mtime: string
 }
 
 interface HistoryResponse {

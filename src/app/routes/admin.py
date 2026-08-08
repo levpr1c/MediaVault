@@ -220,15 +220,17 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
         )).fetchall()
         by_date_list = [{'date': r[0], 'count': r[1]} for r in by_date]
 
+        # Recent Activity: реальная дата файла — files.mtime (ФС, заполняется при
+        # сканировании), а НЕ created_at (момент индексации в БД = int(time.time())).
         recent = (await session.execute(
-            text('SELECT path, name, type, created_at FROM files WHERE name IS NOT NULL ORDER BY created_at DESC LIMIT 10')
+            text('SELECT path, name, type, mtime FROM files WHERE name IS NOT NULL AND mtime > 0 ORDER BY mtime DESC LIMIT 10')
         )).fetchall()
         recent_list = [{
             'id': i + 1,
             'filename': r[1] or '',
             'path': r[0] or '',
             'filetype': (r[2] or '').lstrip('.'),
-            'created_at': _dt.datetime.fromtimestamp(r[3]).strftime('%Y-%m-%d %H:%M') if r[3] and r[3] > 0 else '',
+            'file_mtime': _dt.datetime.fromtimestamp(r[3]).strftime('%Y-%m-%d %H:%M') if r[3] and r[3] > 0 else '',
         } for i, r in enumerate(recent)]
 
         return {

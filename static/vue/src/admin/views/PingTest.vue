@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, onUnmounted, computed, ref } from 'vue'
+import type { ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePingTest } from '../composables/usePingTest'
 import type { PingResult, SourceTestResult, SourceInfo } from '../composables/usePingTest'
@@ -197,6 +198,115 @@ function getProgressWidth(id: string): string {
   const completed = Object.keys(result.steps).length
   return Math.min(100, Math.round((completed / tests.length) * 100)) + '%'
 }
+
+// ── SVG katana-slash progress bar geometry ──
+// 84° cut from horizontal → horizontal offset D = BAR_H / tan(84°) = 2.10px
+const BAR_H = 20
+const SEAM_DEG = 84
+
+interface BarPolygon {
+  key: string
+  points: string
+  status: string
+  label: string
+}
+
+interface BarSeam {
+  key: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+interface BarGeometry {
+  width: number
+  polys: BarPolygon[]
+  seams: BarSeam[]
+}
+
+interface BarSegment {
+  key: string
+  status: string
+  label: string
+}
+
+const r2 = (v: number): number => Math.round(v * 100) / 100
+
+/** Pure geometry: segment list + full-track width → polygons + internal seam lines.
+ *
+ *  Сегменты «открываются» слева направо по мере завершения тестов (completed).
+ *  Катана-скос на границе сегментов виден только когда ОБА соседних сегмента
+ *  уже открыты — поэтому правый край заполнения всегда остаётся прямым,
+ *  а скосы/швы появляются ровно между открытыми сегментами. */
+function buildBarGeometry(segments: BarSegment[], widthPx: number, completed = 0): BarGeometry {
+  const n = segments.length
+  if (widthPx <= 0 || n === 0) return { width: widthPx, polys: [], seams: [] }
+  const D = r2(BAR_H / Math.tan((SEAM_DEG * Math.PI) / 180))
+  const polys: BarPolygon[] = []
+  const seams: BarSeam[] = []
+  for (let i = 0; i < n; i++) {
+    const x0 = r2((i * widthPx) / n)
+    const x1 = r2(((i + 1) * widthPx) / n)
+    // Скос на границе i-1/i: виден, когда сегмент i-1 И i открыты (completed >= i+1).
+    const leftSlash = i > 0 && completed >= i + 1
+    // Скос на границе i/i+1: виден, когда сегмент i И i+1 открыты (completed >= i+2).
+    const rightSlash = i < n - 1 && completed >= i + 2
+    const points =
+      `${leftSlash ? r2(x0 + D) : x0},0 ` +
+      `${rightSlash ? r2(x1 + D) : x1},0 ` +
+      `${rightSlash ? r2(x1 - D) : x1},${BAR_H} ` +
+      `${leftSlash ? r2(x0 - D) : x0},${BAR_H}`
+    polys.push({ key: segments[i].key, points, status: segments[i].status, label: segments[i].label })
+    if (rightSlash) {
+      // Internal slash between segment i and i+1 — shared diagonal, flush with both polygons
+      seams.push({ key: `seam-${i}`, x1: r2(x1 + D), y1: 0, x2: r2(x1 - D), y2: BAR_H })
+    }
+  }
+  return { width: widthPx, polys, seams }
+}
+
+// Per-row measured pixel width of the FULL TRACK (1:1 px mapping into the SVG viewBox).
+// Меряем wrap, а не растущий бар: деления остаются зафиксированы по полной ширине,
+// а заполнение (клип по ширине) просто «открывает» сегменты слева направо.
+const trackWidths = ref<Record<string, number>>({})
+const trackObservers = new Map<string, ResizeObserver>()
+
+function registerTrack(el: Element | ComponentPublicInstance | null, id: string): void {
+  trackObservers.get(id)?.disconnect()
+  trackObservers.delete(id)
+  if (!el || !(el instanceof Element)) return
+  const target = el as HTMLElement
+  const observer = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const w = entry.contentRect.width
+      if (w !== trackWidths.value[id]) {
+        trackWidths.value = { ...trackWidths.value, [id]: w }
+      }
+    }
+  })
+  observer.observe(target)
+  trackObservers.set(id, observer)
+}
+
+onUnmounted(() => {
+  for (const observer of trackObservers.values()) observer.disconnect()
+  trackObservers.clear()
+})
+
+const barGeometries = computed<Record<string, BarGeometry>>(() => {
+  const out: Record<string, BarGeometry> = {}
+  for (const id of sourceList.value) {
+    const segments: BarSegment[] = getActiveTests(id).map((test) => ({
+      key: test,
+      status: getInlineSegStatus(id, test),
+      label: getDotLabel(id, test),
+    }))
+    const revealed = Object.keys(sourceTestResults[id]?.steps ?? {}).length
+    out[id] = buildBarGeometry(segments, trackWidths.value[id] ?? 0, revealed)
+  }
+  return out
+})
 </script>
 
 <template>
@@ -335,15 +445,26 @@ function getProgressWidth(id: string): string {
                 </span>
               </td>
               <td class="pt-cell-status">
-                <div class="pt-progress-bar-wrap">
+                <div class="pt-progress-bar-wrap" :ref="(el) => registerTrack(el, id)">
                   <div class="pt-progress-bar"
                        :class="{ 'pt-progress-bar--running': runningSources.has(id), 'pt-progress-bar--done': !runningSources.has(id) && sourceTestResults[id]?.status !== 'testing' }"
                        :style="{ width: getProgressWidth(id) }">
-                    <div v-for="(test, ti) in getActiveTests(id)" :key="test"
-                         class="pt-progress-seg"
-                         :class="['pt-progress-seg--' + getInlineSegStatus(id, test), { 'pt-progress-seg--cut': ti < getActiveTests(id).length - 1 }]"
-                         :title="getDotLabel(id, test)">
-                    </div>
+                    <svg v-if="barGeometries[id] && barGeometries[id].width > 0 && barGeometries[id].polys.length > 0"
+                         class="pt-progress-svg"
+                         :viewBox="`0 0 ${barGeometries[id].width} ${BAR_H}`"
+                         :style="{ width: barGeometries[id].width + 'px' }"
+                         shape-rendering="geometricPrecision">
+                      <g v-for="poly in barGeometries[id].polys"
+                         :key="poly.key"
+                         :class="'pt-progress-seg--' + poly.status">
+                        <title>{{ poly.label }}</title>
+                        <polygon :points="poly.points" shape-rendering="geometricPrecision" />
+                      </g>
+                      <line v-for="seam in barGeometries[id].seams"
+                            :key="seam.key"
+                            class="pt-progress-seam"
+                            :x1="seam.x1" :y1="seam.y1" :x2="seam.x2" :y2="seam.y2" />
+                    </svg>
                   </div>
                 </div>
               </td>
@@ -448,9 +569,10 @@ function getProgressWidth(id: string): string {
 
 .pt-progress-bar {
   height: 100%;
-  display: flex;
   transition: width 0.3s ease;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
+  /* Клип по ширине заполнения: SVG отрисован на всю ширину трека (деления
+     зафиксированы), а растущий бар просто «открывает» сегменты слева направо. */
+  overflow: hidden;
 }
 
 .pt-progress-bar--running {
@@ -463,35 +585,36 @@ function getProgressWidth(id: string): string {
   background: transparent;
 }
 
-.pt-progress-seg {
-  flex: 1;
-  min-width: 0;
-  transition: background-color 0.3s ease;
+.pt-progress-svg {
+  display: block;
+  height: 100%;
+  shape-rendering: geometricPrecision;
+}
+
+.pt-progress-svg polygon {
+  shape-rendering: geometricPrecision;
 }
 
 .pt-progress-seg--ok {
-  background: var(--pt-ok);
-  transform-origin: left center;
-  animation: pt-slash 0.2s ease-out;
+  fill: var(--pt-ok);
 }
 
 .pt-progress-seg--error {
-  background: var(--pt-err);
-  transform-origin: left center;
-  animation: pt-slash 0.2s ease-out;
+  fill: var(--pt-err);
 }
 
 .pt-progress-seg--running {
-  background: var(--pt-run);
+  fill: var(--pt-run);
   animation: seg-pulse 1.2s ease-in-out infinite;
 }
 
 .pt-progress-seg--idle {
-  background: var(--pt-idle);
+  fill: var(--pt-idle);
 }
 
-.pt-progress-seg--cut {
-  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 100%, 0 100%);
+.pt-progress-seam {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 1;
 }
 
 @keyframes lbShimmer {
@@ -502,21 +625,6 @@ function getProgressWidth(id: string): string {
 @keyframes seg-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
-}
-
-@keyframes pt-slash {
-  0% {
-    transform: skewX(-15deg) scaleX(1);
-    filter: brightness(1.2);
-  }
-  60% {
-    transform: skewX(0deg) scaleX(1.06);
-    filter: brightness(1.2);
-  }
-  100% {
-    transform: skewX(0deg) scaleX(1);
-    filter: brightness(1);
-  }
 }
 
 /* ─── Actions ─── */

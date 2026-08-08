@@ -128,8 +128,10 @@ a:hover {
 }
 
 .fx-shine:hover::after {
-  /* 220% (не 120%): полоса 50% ширины должна ПОЛНОСТЬЮ пересечь кнопку */
-  transform: translateX(220%);
+  /* 280% (не 220%): полоса 50% ширины должна ПОЛНОСТЬЮ покинуть кнопку.
+     translateX отсчитывается от собственной ширины (50% кнопки) → 280%×50% = 140%,
+     левый край = -25% + 140% = 115% — за правым краем (100%), хвост не застревает. */
+  transform: translateX(280%);
 }
 
 /* ── Подчёркивание снизу (nav-ссылки) ── */
@@ -259,6 +261,7 @@ a:hover {
    Подчёркивание на кнопках не вешаем (DoD: блик + пружина; underline — nav). */
 .pt-btn,
 .db-btn,
+.db-tool,
 .api-btn,
 .api-reveal-btn,
 .dash-btn {
@@ -268,6 +271,7 @@ a:hover {
 
 .pt-btn::after,
 .db-btn::after,
+.db-tool::after,
 .api-btn::after,
 .api-reveal-btn::after,
 .dash-btn::after {
@@ -286,14 +290,16 @@ a:hover {
 
 .pt-btn:hover::after,
 .db-btn:hover::after,
+.db-tool:hover::after,
 .api-btn:hover::after,
 .api-reveal-btn:hover::after,
 .dash-btn:hover::after {
-  transform: translateX(220%);
+  transform: translateX(280%);
 }
 
 .pt-btn svg,
 .db-btn svg,
+.db-tool svg,
 .api-btn svg,
 .api-reveal-btn svg,
 .dash-btn svg {
@@ -302,6 +308,7 @@ a:hover {
 
 .pt-btn:hover svg,
 .db-btn:hover svg,
+.db-tool:hover svg,
 .api-btn:hover svg,
 .api-reveal-btn:hover svg,
 .dash-btn:hover svg {
@@ -310,6 +317,7 @@ a:hover {
 
 .pt-btn:active svg,
 .db-btn:active svg,
+.db-tool:active svg,
 .api-btn:active svg,
 .api-reveal-btn:active svg,
 .dash-btn:active svg {
@@ -330,11 +338,13 @@ a:hover {
   .pt-progress-seg--error,
   .pt-btn::after,
   .db-btn::after,
+  .db-tool::after,
   .api-btn::after,
   .api-reveal-btn::after,
   .dash-btn::after,
   .pt-btn svg,
   .db-btn svg,
+  .db-tool svg,
   .api-btn svg,
   .api-reveal-btn svg,
   .dash-btn svg,

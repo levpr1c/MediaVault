@@ -46,6 +46,28 @@ function fileIcon(filetype: string): Component {
   return PhFile
 }
 
+/* Глобальный API-клиент (тип в globals.d.ts): URL превью и открытия файла.
+   В тестовой среде (happy-dom) глобал отсутствует — фолбэк на прямой URL. */
+function thumbnailUrl(path: string): string {
+  return window.MediaVaultAPI ? window.MediaVaultAPI.thumbnailUrl(path) : `/api/thumbnail?path=${encodeURIComponent(path)}`
+}
+
+function mediaUrl(path: string): string {
+  return window.MediaVaultAPI ? window.MediaVaultAPI.mediaUrl(path) : `/api/media?path=${encodeURIComponent(path)}`
+}
+
+/* ids элементов, чьё превью не загрузилось (битая миниатюра) — фолбэк на иконку. */
+const thumbFailed = ref<Set<number>>(new Set())
+
+function onThumbError(id: number): void {
+  thumbFailed.value.add(id)
+}
+
+function openActivityFile(path: string): void {
+  if (!path) return
+  window.open(mediaUrl(path), '_blank')
+}
+
 // ── Chart refs + composables ──
 const requestsEl = ref<HTMLElement | null>(null)
 const latencyEl = ref<HTMLElement | null>(null)
@@ -297,11 +319,18 @@ function sourcesOption(): EChartsOption {
 }
 
 function devicesOption(): EChartsOption {
-  return barOption(
-    devicesData.value.map((d) => d.device),
-    devicesData.value.map((d) => d.count),
-    theme().accent,
-  )
+  const th = theme()
+  return {
+    tooltip: { trigger: 'item', appendToBody: true },
+    series: [
+      {
+        type: 'pie',
+        radius: ['42%', '68%'],
+        label: { color: th.text2 },
+        data: devicesData.value.map((d) => ({ name: d.device, value: d.count })),
+      },
+    ],
+  }
 }
 
 function downloadsOption(): EChartsOption {
@@ -484,10 +513,24 @@ onUnmounted(() => {
       <h3 class="dash-activity-title"><PhClockCounterClockwise class="dash-activity-title-icon" />{{ t('admin.dashboard.recentActivity') }}</h3>
       <div v-if="recentActivity.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.emptyActivity') }}</div>
       <ul v-else class="dash-activity-list">
-        <li v-for="item in recentActivity" :key="item.id" class="dash-activity-item">
-          <component :is="fileIcon(item.filetype)" class="dash-activity-file-icon" />
+        <li
+          v-for="item in recentActivity"
+          :key="item.id"
+          class="dash-activity-item"
+          :class="{ 'dash-activity-item--link': item.path }"
+          @click="openActivityFile(item.path)"
+        >
+          <img
+            v-if="item.path && !thumbFailed.has(item.id)"
+            :src="thumbnailUrl(item.path)"
+            class="dash-activity-thumb"
+            :alt="item.filename"
+            loading="lazy"
+            @error="onThumbError(item.id)"
+          />
+          <component :is="fileIcon(item.filetype)" v-else class="dash-activity-file-icon" />
           <span class="dash-activity-file">{{ item.filename }}</span>
-          <span class="dash-activity-meta">{{ item.filetype }} · {{ item.created_at }}</span>
+          <span class="dash-activity-meta">{{ item.filetype }} · {{ item.file_mtime }}</span>
         </li>
       </ul>
     </div>
@@ -636,8 +679,8 @@ onUnmounted(() => {
 }
 
 .dash-kpi-label-icon {
-  width: 13px;
-  height: 13px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   color: var(--accent);
   opacity: 0.85;
@@ -752,6 +795,24 @@ onUnmounted(() => {
   padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--surface2);
+  transition: background var(--transition);
+}
+
+.dash-activity-item--link {
+  cursor: pointer;
+}
+
+.dash-activity-item--link:hover {
+  background: color-mix(in srgb, var(--accent-glow) 60%, var(--surface2));
+}
+
+.dash-activity-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface3);
 }
 
 .dash-activity-file-icon {
@@ -762,6 +823,8 @@ onUnmounted(() => {
 }
 
 .dash-activity-file {
+  flex: 1 1 auto;
+  min-width: 0;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;

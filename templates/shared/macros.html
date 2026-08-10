@@ -8,7 +8,7 @@
 
 {# ── Логотип раздела: material/library, цвет зависит от раздела (MV/CM/Admin) ── #}
 {% macro brand_icon(path) %}
-  {% if path.startswith('/content-mgmt/') or path == '/content-mgmt/search' %}
+  {% if path.startswith('/content-mgmt/') %}
     {% set _brand_color = '#f59e0b' %}
   {% elif path.startswith('/admin') or path.startswith('/settings') %}
     {% set _brand_color = '#34d399' %}

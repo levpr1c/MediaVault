@@ -12,6 +12,13 @@
 import { test, expect, type Page } from '@playwright/test'
 
 const BASE = process.env.BASE_URL || 'http://localhost:5050'
+const ADMIN = { username: 'admin', password: 'admin' }
+
+/** Login via the API — the session cookie lands in the page's context. */
+async function login(page: Page): Promise<void> {
+  const res = await page.request.post(`${BASE}/api/login`, { data: ADMIN })
+  expect(res.ok(), 'admin login should succeed').toBeTruthy()
+}
 
 /* ── Helpers ────────────────────────────────────────────────── */
 
@@ -45,6 +52,7 @@ test.describe('Lightbox E2E', () => {
   test.beforeEach(async ({ page }) => {
     const ok = await ensureServerAvailable(page)
     test.skip(!ok, 'Flask app not running — skipping E2E')
+    await login(page)
   })
 
   /* ── 1. Page load ─────────────────────────────────────── */

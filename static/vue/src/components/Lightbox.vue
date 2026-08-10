@@ -757,7 +757,7 @@ function openSource(file?: LightboxFile): string | null {
   if (props.tagPanel && f.path) {
     const paths = _getVisualOrderFn()
     const orderParam = paths.length > 1 ? '&order=' + encodeURIComponent(paths.join('|')).slice(0, 8000) : ''
-    const url = '/mediavault/view?path=' + encodeURIComponent(f.path) + orderParam
+    const url = '/api/media?path=' + encodeURIComponent(f.path) + orderParam
     window.open(url, '_blank')
     return url
   }

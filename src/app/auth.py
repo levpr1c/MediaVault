@@ -99,7 +99,7 @@ async def require_admin(request: Request) -> dict[str, str | bool]:
     if not user.get('authenticated'):
         raise HTTPException(status_code=401, detail={'error': 'auth_required'})
 
-    if user.get('role') != 'admin':
+    if user.get('role') not in ('admin', 'god'):
         log_debug_red('[Auth] require_admin: FORBIDDEN user=%s role=%s', user.get('username'), user.get('role'))
         raise HTTPException(status_code=403, detail={'error': 'forbidden', 'message': 'Admin role required'})
 
@@ -125,7 +125,7 @@ def _admin_required(request: Request) -> None | JSONResponse:
     if err:
         return err
     session = request.session
-    if session.get('role') != 'admin':
+    if session.get('role') not in ('admin', 'god'):
         return JSONResponse(status_code=403, content={'error': 'forbidden', 'message': 'Admin role required'})
     return None
 

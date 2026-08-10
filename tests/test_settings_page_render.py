@@ -1,4 +1,4 @@
-"""T9 verification (throwaway): /settings renders Vue mount shell, no inline SettingsApp JS."""
+"""T9 verification (throwaway): /settings renders standalone Vue shell, no inline SettingsApp JS."""
 
 def test_settings_page_renders_vue_shell(auth_client):
     resp = auth_client.get('/settings')
@@ -9,4 +9,6 @@ def test_settings_page_renders_vue_shell(auth_client):
     assert 'data-settings=' in html
     assert 'var SettingsApp' not in html
     assert 'SettingsApp.switchTab' not in html
-    assert 'settings.css' not in html
+    assert '/static/dist/settings/assets/settings.css' in html
+    assert '/static/dist/settings/assets/settings.js' in html
+    assert 'lightbox.js' not in html

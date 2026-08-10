@@ -3,17 +3,14 @@
 Covers:
 (a) admin POST {metrics_token, metrics_snapshot_interval_sec} → GET returns them;
 (b) interval clamp: POST 10 → stored 30;
-(c) non-admin POST → 403 (contract preserved);
+(c) non-admin POST admin-only field → 200, field dropped (D6: косметика разрешена, admin-only отбрасывается);
 (d) existing fields still round-trip (regression: theme=light).
 """
 
 import contextlib
 import os
-import sqlite3
 
-from werkzeug.security import generate_password_hash
-
-from app.config import _DB_PATH, SETTINGS_FILE
+from app.config import SETTINGS_FILE
 
 
 def _unlink_settings() -> None:
@@ -48,24 +45,20 @@ def test_interval_clamped_to_minimum(auth_client):
     assert s['metrics_snapshot_interval_sec'] == 30
 
 
-def test_non_admin_post_forbidden(client):
-    """(c) POST /api/settings под залогиненным не-админом → 403 (контракт не ослаблен)."""
-    conn = sqlite3.connect(_DB_PATH)
-    try:
-        conn.execute(
-            "INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-            ['regular', generate_password_hash('pass123'), 'user'],
-        )
-        conn.commit()
-    finally:
-        conn.close()
+def test_non_admin_post_forbidden(user_client):
+    """(c) POST /api/settings под залогиненным не-админом → 200, admin-only поле (metrics_token) отброшено.
 
-    resp = client.post('/api/login', json={'username': 'regular', 'password': 'pass123'})
+    D6: не-админ может менять косметику (_USER_EDITABLE_SETTINGS_KEYS),
+    admin-only поля молча отбрасываются (раньше был 403).
+    """
+    _unlink_settings()
+    resp = user_client.post('/api/settings', json={'metrics_token': 'tok'})
     assert resp.status_code == 200
+    assert resp.json()['ok'] is True
 
-    post_resp = client.post('/api/settings', json={'metrics_token': 'tok'})
-    assert post_resp.status_code == 403
-    assert post_resp.json()['error'] == 'forbidden'
+    # admin-only поле не применилось
+    s = user_client.get('/api/settings').json()
+    assert s.get('metrics_token') != 'tok'
 
 
 def test_existing_fields_still_roundtrip(auth_client):

@@ -71,6 +71,16 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     try:
         async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT password_hash FROM users WHERE id = :id'),
+                    {'id': request.session['user_id']},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if not check_password_hash(row[0], data.get('current_password', '')):
+                return JSONResponse(status_code=403, content={'error': 'wrong_password'})
             await session.execute(
                 text('UPDATE users SET password_hash = :password_hash WHERE id = :id'),
                 {

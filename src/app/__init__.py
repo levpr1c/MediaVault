@@ -196,13 +196,22 @@ def create_app(settings: dict | None = None) -> FastAPI:
     async def auth_redirect_middleware(request: Request, call_next):
         path = request.url.path
         if (path.startswith('/api/') or path.startswith('/static/')
-            or path == '/login' or path == '/favicon.ico'
+            or path == '/favicon.ico'
             or path == '/metrics'
             or path.startswith('/thumbs/')):
             return await call_next(request)
 
         from .auth import _has_users
         if not await _has_users():
+            # Первый запуск (D5): пользователей нет → доступен ТОЛЬКО /setup.
+            # /login тоже уводим на setup — логиниться нечем (api/login вернёт no_users).
+            # /setup должен проходить насквозь, иначе зациклится сам на себя.
+            if path == '/setup' or path.startswith('/setup/'):
+                return await call_next(request)
+            from fastapi.responses import RedirectResponse
+            return RedirectResponse('/setup', status_code=303)
+
+        if path == '/login':
             return await call_next(request)
 
         if not request.session.get('authenticated'):
@@ -332,6 +341,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.pages import pages_router
     from .routes.realtime import realtime_router
     from .routes.tagfetch import tagfetch_router
+    from .routes.tag_aliases import tag_aliases_router
     from .routes.tags import tags_router
 
     app.include_router(auth_router)
@@ -348,5 +358,6 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(admin_vue_router)
     app.include_router(metrics_router)
     app.include_router(realtime_router, prefix='/api')
+    app.include_router(tag_aliases_router)
 
     return app

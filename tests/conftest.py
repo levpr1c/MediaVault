@@ -155,3 +155,29 @@ def auth_client(client):
     data = resp.json()
     assert data.get('ok') is True, f'unexpected login response: {data}'
     return client
+
+
+@pytest.fixture
+def user_client(client):
+    """Return a TestClient authenticated as a user-role account ('regular').
+
+    По образцу admin (auth_client): INSERT OR IGNORE user-роли в общую БД +
+    POST /api/login. Идемпотентен — тот же 'regular' уже вставляют
+    test_settings_metrics/test_settings_user_access/test_account. Пароль
+    'regular' не меняется ни одним тестом (mutation-тесты account используют
+    выделенных пользователей), поэтому фикстура безопасна на протяжении suite.
+    """
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        conn.execute(
+            'INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)',
+            ['regular', generate_password_hash('pass123'), 'user'],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate_users_cache()
+    resp = client.post('/api/login', json={'username': 'regular', 'password': 'pass123'})
+    assert resp.status_code == 200, f'user login failed: {resp.text}'
+    assert resp.json().get('ok') is True, f'unexpected login response: {resp.text}'
+    return client

@@ -1,167 +1,134 @@
-# MediaVault — База знаний
+# PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-08-03 | **Ветка:** v1.4.7.2-vue-ts | **Commit:** 6f69111
-**Стек:** FastAPI + SQLAlchemy 2.x async + Granian · Vue 3 + TS + Vite + Tailwind v4 · legacy vanilla JS
+**Generated:** 2026-08-09
+**Commit:** 310338b
+**Branch:** v1.4.7.2-vue-ts
 
-## ОБЗОР
+## OVERVIEW
+Local web tool (FastAPI + SQLAlchemy 2.x async + Granian; Vue 3 + TS + Vite + Tailwind v4; legacy vanilla JS) for collecting, tagging and viewing media with Rule34/Danbooru tag support, comics reader, gallery lightbox, plugin system. Three subapps: **MediaVault** (read-only gallery/comics), **Content Management** (tagging/tagfetch/content-search), **Admin Panel** (users, DB, API keys, plugins, metrics).
 
-Локальный веб-инструмент для сбора, тегирования и просмотра медиа. Три саб-приложения:
-MV (`/mediavault/`, read-only), CM (`/content-mgmt/`, admin), Admin (`/admin/` + Vue admin panel).
-
-Монолит `legacy/web_app.py` **полностью мигрирован** в `src/app/` и удалён (ветка v1.4.7).
-
-## СТРУКТУРА
-
+## STRUCTURE
 ```
 MediaVault/
-├── src/
-│   ├── run.py                   # Granian ASGI → create_app() (bind 127.0.0.1:5050, 1 воркер)
-│   ├── app/                     # FastAPI: create_app(), 13 роутеров, services, tasks
-│   │   ├── __init__.py          # create_app() — app factory (265 строк)
-│   │   ├── config/database/models/auth/helpers/i18n/plugins/state
-│   │   ├── routes/              # 13 APIRouter → src/app/routes/AGENTS.md
-│   │   ├── services/            # Бизнес-логика: booru_client, thumbnail, tag_resolver...
-│   │   └── tasks/               # Фоновые: scan.py (623), content_search.py (990)
-│   ├── backends/                # API клиенты: api_raw.py + joyreactor/ (GraphQL, parsers)
-│   ├── plugins/                 # BasePlugin (interface.py) + PluginManager (__init__.py)
-│   ├── credential_store.py      # API ключи: keyring / plain text
-│   └── alembic/                 # Миграции: versions/cfe59c303402_initial_schema.py
+├── src/                 # ⚠ NOT a package: no src/__init__.py, [tool.uv] package=false
+│   ├── run.py           # Granian entry: Server('app:create_app', factory=True); workers forced=1
+│   ├── credential_store.py  # Keyring ↔ plain-text API-key storage
+│   ├── alembic.ini + alembic/  # migrations INSIDE src/ → run from src/ cwd
+│   ├── app/             # FastAPI package: create_app() + 14 routers + services/ + tasks/
+│   ├── backends/        # external API clients: ApiRawBackend + JoyReactor GraphQL (2 clients)
+│   └── plugins/         # BasePlugin ABC + PluginManager (mechanism only)
 ├── static/
-│   ├── vue/                     # Vue 3: Lightbox (split), ContentSearch, admin/ → static/vue/AGENTS.md
-│   ├── legacy/                  # Vanilla JS (gallery, comics, tagfetch) → static/legacy/AGENTS.md
-│   ├── css/ fonts/ lib/ dist/   # CSS (7), шрифты, Three.js/Chart.js, Vite build → lightbox.js
-├── templates/                   # 17 Jinja2 шаблонов (admin/, content-mgmt/, shared/, tagfetch/)
-├── tests/                       # Pytest: 9 файлов + conftest (FastAPI TestClient) → tests/AGENTS.md
-├── packaging/aur/               # AUR PKGBUILD (mediavault-bin)
-├── pyproject.toml               # uv, ruff, pytest, basedpyright, alembic
-└── mediavault.spec              # PyInstaller spec
+│   ├── vue/             # Vue 3 source: 5 independent Vite builds (lightbox/admin/mediavault/content-mgmt/settings)
+│   ├── legacy/          # vanilla JS UI, no bundler
+│   ├── css/ fonts/ favicon/ lib/   # 6 CSS, woff2 fonts, vendored three.module.js
+│   └── dist/            # ⚠ BUILD OUTPUT, gitignored — built on demand
+├── templates/           # 16 Jinja2 files (base.html defines legacy script-load order)
+├── tests/               # 21 pytest files + conftest.py, flat (no subdirs)
+├── docs/                # MkDocs Material site (RU), mkdocstrings API ref
+├── packaging/aur/       # PKGBUILD + .SRCINFO (mediavault-bin)
+└── .gitea/workflows/    # ⚠ CI = Gitea Actions (NOT GitHub Actions)
 ```
 
-## ГДЕ ИСКАТЬ
+## WHERE TO LOOK
+| Task | Location | Notes |
+|------|----------|-------|
+| App bootstrap | `src/app/__init__.py` | `create_app()` (352 lines), routers imported inside fn |
+| HTTP endpoints | `src/app/routes/` | 14 routers, see `src/app/routes/AGENTS.md` |
+| ORM models | `src/app/models.py` | 11 models (12 `class` incl. `Base`); schema = Alembic only |
+| DB access | `src/app/database.py` | sync `get_db()` + async engine/session |
+| Auth | `src/app/auth.py` | `require_auth`/`require_admin` Depends + sync helpers |
+| External API clients | `src/backends/` | `backends.fetch_tags` dispatcher; JoyReactor = hand-wired |
+| Plugin system | `src/plugins/` + `src/app/plugins.py` | mechanism vs wiring (enabled_map) |
+| Background tasks | `src/app/tasks/` | scan, content-search downloads, metrics snapshot |
+| Business logic | `src/app/services/` | booru_client, thumbnail, tag_resolver, metrics |
+| App state | `src/app/state.py` | settings, scan_progress, api_cache, credential_store |
+| Config paths/settings | `src/app/config.py` | `_DB_PATH`, `SETTINGS_FILE`, `_DEFAULT_SETTINGS` |
+| i18n (backend) | `src/app/i18n.py` | LOCALE dict (~640 keys EN/RU) |
+| i18n (frontend) | `static/vue/src/i18n/` | vue-i18n, locales/{en,ru}.json |
+| Lightbox/ContentSearch | `static/vue/src/components/` | Vue singletons, see `static/vue/AGENTS.md` |
+| Vue admin panel | `static/vue/src/admin/` | own build/router/store, see its AGENTS.md |
+| Settings page | `static/vue/src/settings/` | standalone build (`vite.settings.config.ts`), own entry `settings.ts` + `style.css`; template does NOT extend base.html |
+| Legacy UI | `static/legacy/` | vanilla JS, no bundler — load order in base.html |
+| Page templates | `templates/` | Jinja2; admin.html does NOT extend base.html |
+| Tests (Python) | `tests/` | conftest patches paths BEFORE importing app |
+| Tests (Vue) | `static/vue/src/__tests__/` + `tests/e2e/` | vitest unit + playwright e2e |
+| Docs | `docs/` | RU; must update in same commit as feature |
+| Packaging | `packaging/aur/mediavault-bin/` | PKGBUILD, .SRCINFO |
 
-| Задача | Файл(ы) |
-|--------|---------|
-| App factory | `src/app/__init__.py` (create_app) |
-| Роуты (13) | `src/app/routes/` — pages, auth, admin, admin_vue, media, tags, tagfetch, content_search, comics, db_mgmt, dedup, misc, realtime |
-| ORM модели | `src/app/models.py` — File, Comic, User, TagCategory, TagAlias + 7 |
-| БД sync + async | `src/app/database.py` — get_db(), find_file_in_db(), async_engine |
-| Auth Depends | `src/app/auth.py` — require_auth(), require_admin() |
-| Состояние, кеши | `src/app/state.py` — settings, scan_progress, api_cache, md5_cache |
-| Config, пути, md5 | `src/app/config.py` — _DB_PATH, _safe_media_path(), compute_md5() |
-| i18n | `src/app/i18n.py` — LOCALE dict EN/RU |
-| Логирование | `src/app/helpers.py` — log_debug/info/error + ANSI |
-| Плагины | `src/plugins/` — interface.py (BasePlugin), __init__.py (PluginManager) |
-| API ключи | `src/credential_store.py` — CredentialStore |
-| External APIs | `src/backends/` — api_raw.py; joyreactor/ (GraphQL no-login) |
-| Миниатюры | `src/app/services/thumbnail.py` — AVIF (Pillow/FFmpeg), dhash |
-| Vue lightbox | `static/vue/src/components/Lightbox*.vue` — Shell/Panel/Toolbar/Gallery/Manga |
-| Vue content-search | `static/vue/src/components/ContentSearch.vue` |
-| Vue admin | `static/vue/src/admin/` + `src/app/routes/admin_vue.py` |
-| Vue entry | `static/vue/src/main.ts` — Lightbox singleton + conditional mounts |
-| Legacy JS | `static/legacy/` — shared/, content/, mediavault/, tagfetch/ |
-| Тесты | `tests/conftest.py` (FastAPI TestClient) + 9 тест-файлов |
+## CODE MAP
+> Entry chains (LSP/codegraph unavailable at generation; ground truth from source).
 
-## КАРТА API (JSON)
+```
+src/run.py (Granian)
+  └─ app:create_app → auth_redirect_middleware → metrics middleware → SessionMiddleware
+       → /static + /thumbs mounts → init_plugins → 14 include_router()
+       → lifespan: db backup → alembic upgrade head → metrics-snapshot loop
 
-13 router-модулей, ~120 эндпоинтов. Детали: `src/app/routes/AGENTS.md`.
+templates/base.html (master layout)
+  ├─ legacy <script> stack (logger → utils → api → grid → gallery → ... → init.js last)
+  └─ /static/dist/lightbox.js  (main.ts: Lightbox singleton + #mv-content-search + #mv-settings)
 
-| Router | База маршрутов |
-|--------|----------------|
-| `auth` | `/api/login`, `/api/logout`, `/api/auth_status`, `/api/set_password` |
-| `admin` | `/api/admin/users`, `/api/admin/dashboard`, `/api/admin/plugins`, `/api/scan_*` |
-| `admin_vue` | `/api/admin-vue/*` (Vue admin panel) |
-| `media` | `/api/gallery`, `/api/browse`, `/api/thumbnail`, `/api/fileinfo`, `/api/similar` |
-| `tags` | `/api/tags`, `/api/tags/bulk`, `/api/tags/autocomplete`, `/api/tags/resolve` |
-| `tagfetch` | `/api/auto_status`, `/api/categories`, `/api/auto_scan` |
-| `content_search` | `/api/content-mgmt/search`, `/api/content-mgmt/search/download*` |
-| `comics` | `/api/comics/list`, `/api/comics/add`, `/api/comics/delete`, `/api/comics/update` |
-| `db_mgmt` | `/api/export_db`, `/api/import_db`, `/api/clear_*`, `/api/regenerate_thumbnails*` |
-| `dedup` | `/api/deduplicate`, `/api/rehash`, `/api/find-duplicates`, `/api/remove-duplicates` |
-| `misc` | `/api/settings`, `/api/nhentai/search`, `/api/theme` |
-| `realtime` | `/api/scan-progress` (SSE + WebSocket) |
-| `pages` | Страницы (GET): `/`, `/login`, `/mediavault/*`, `/content-mgmt/*`, `/admin` |
+Admin chain: routes/admin_vue.py:71 GET /admin
+  └─ templates/admin.html (no base.html, no legacy JS)
+       └─ /static/dist/admin/assets/admin.js (src/admin/admin.ts: AdminApp + Pinia + router)
+```
 
-## КОНВЕНЦИИ
+| Symbol | Type | Location | Refs | Role |
+|--------|------|----------|------|------|
+| `create_app` | factory | `src/app/__init__.py` | run.py, conftest | whole app bootstrap |
+| `fetch_tags/search_tags` | dispatch | `src/backends/__init__.py` | routes | backend registry entry |
+| `PluginManager` | class | `src/plugins/__init__.py` | app/plugins.py | plugin discover/load |
+| `BasePlugin` | ABC | `src/plugins/interface.py` | plugins | plugin contract |
+| `window.Lb` | global | `static/vue/src/main.ts` | legacy + templates | lightbox open/close API |
+| `Shared.*` | namespace | `static/legacy/shared/utils.js` | legacy | shared utilities |
 
-### Бэкенд (FastAPI)
-- **App factory:** `create_app()` — единственный способ создания приложения
-- **Router:** APIRouter в `src/app/routes/` → регистрация в `create_app()` (импорты внутри функции — против circular imports)
-- **Auth:** `Depends(require_auth)` / `Depends(require_admin)` — async Depends
-- **БД sync:** `get_db()` → `sqlite3.Connection` (WAL + busy_timeout=30000)
-- **БД async:** `async_engine` + `get_async_session()` → AsyncSession (aiosqlite)
-- **Логирование:** `log_debug/info/error()` — не `print()`/`logging`
-- **Ошибки:** `@api_error_handler` для API роутов
-- **Пароли:** Werkzeug `generate_password_hash`/`check_password_hash`
+## CONVENTIONS
+- **Import model:** `sys.path.insert(0, src/)` (run.py) + pytest `pythonpath=["src"]` → imports are `from app import ...` / `from backends...` — NEVER `src.`-prefixed.
+- **Alembic:** run from `src/` cwd (`cd src && alembic upgrade head`); URL built in `env.py` from `app.config._DB_PATH` (ini URL is a stub); `render_as_batch=True`.
+- **Ruff:** line-length 120 but `E501` ignored; `quote-style = "single"`; `known-first-party = ["app","backends","plugins"]`; ignores `B008` (FastAPI Depends), `SIM108`, `E402` only in conftest.
+- **pytest:** `asyncio_mode = "auto"` (no decorators); `addopts` injects `--cov=src` — coverage always on, pytest-cov required; `pythonpath=["src"]`.
+- **basedpyright:** `typeCheckingMode = "basic"`; tests env has several reports downgraded to warning on purpose.
+- **Logging:** `log_debug()`/`log_info()`/`log_error()` — NOT `print()`/`logging`.
+- **API errors:** global `http_exception_handler`/`general_exception_handler` registered in `create_app` — JSON error responses. ⚠ `@api_error_handler` (auth.py:136) is dead code: declared/exported but never registered or called.
+- **DB:** never `DROP TABLE` — `DELETE FROM` + `VACUUM` only.
+- **Auth:** async routers use `Depends(require_auth)` / `Depends(require_admin)` in handler signature; sync handlers (misc, tagfetch) call `_admin_required(request)` in body — no decorators.
+- **Frontend:** TS `strict` + `verbatimModuleSyntax` (`import type` mandatory); two Vite builds — lightbox = IIFE `inlineDynamicImports`, admin = ESM split; Tailwind v4 CSS-first (`@import "tailwindcss"`), **admin build has NO Tailwind plugin**; vitest = happy-dom + globals; e2e needs live server on `:5050`.
+- **Docs:** mkdocstrings Google-style docstrings; `docs/` updated in the same commit as the feature.
+- **CI:** Gitea Actions, branch-pinned; ruff checks **`tests/` only** (not `src/`); no basedpyright, no playwright in CI.
 
-### Фронтенд
-- **Vue 3 (новое):** `static/vue/src/` — lightbox, content-search, admin
-- **Legacy JS:** `static/legacy/` — vanilla JS, без bundler
-- **CSS:** 7 файлов, порядок: base → content/admin/tagfetch → mediavault
-- **i18n:** `_i18nData` (legacy) / `LOCALE` dict (backend)
-- **Иконки:** `SiteIcons.getIcon()` в `static/legacy/shared/icons.js`
-- **Mobile:** нет `window.innerWidth` в JS — `.desktop-only` через CSS media query
+## ANTI-PATTERNS (THIS PROJECT)
+- **Routers hosting business logic + background coroutines** — `routes/tagfetch.py` has ~700 lines of `_*_bg` coroutines; belongs in `src/app/tasks/`. New async work → tasks/.
+- **Per-source if/elif chains** — `admin_vue.py` `_step_details_{nhentai,ehentai,joyreactor}`; content_search has 4 near-identical gallery fetchers. Source should be a strategy interface.
+- **Two parallel JoyReactor clients** — `client.py` (auth, 943 LOC) + `graphql_no_login.py` (589 LOC) share surface; changes usually need both.
+- **Duplicated media helpers** — dhash/dimensions/aspect-ratio/ffprobe-audio duplicated across `tasks/scan.py`, `tasks/content_search.py`, `routes/media.py`.
+- **Vue admin views 40-60% scoped CSS** — a >1000-line SFC there is not necessarily complex logic.
+- **Vue tests assert raw CSS source strings** (`cssBlock()`) — renaming a selector breaks tests without breaking UI.
+- **`window.Lb` / `window.Shared` globals** — no type-safe integration.
+- **Stale packaging:** `mediavault.spec` → deleted `src/web_app.py` (PyInstaller build broken); PKGBUILD pkgver 1.4.5 vs project 1.4.7.2; license MIT (pyproject) vs GPL-3.0 (PKGBUILD).
+- **`requirements.txt`** — legacy duplicate of pyproject deps, desynced (missing werkzeug/jinja2/etc).
+- **Stray root files** — `a.out`, `manga-viewer-root-causes.excalidraw`, `source-test-snapshot.md`.
+- **`/api/admin/backends/status` no-op for api_raw** — `ApiRawBackend` has no `is_available` attr → always reports True.
 
-## АНТИПАТТЕРНЫ (ЭТОТ ПРОЕКТ)
-
-- **Lightbox без try-catch** — всегда оборачивай `window.Lb.open()`/`.close()`
-- **Пустые `catch(e) {}`** — запрещены
-- **CSS `!important`** — только в `mediavault.css` (есть нарушения вне файла)
-- **`MobileSearch.register()`** — бросает "is not a function", обёрнуто в try-catch
-- **gallery-dl** — только CLI субпроцесс (Kemono/Coomer), не Python API
-- **`DROP TABLE`** — запрещено: `DELETE FROM` + `VACUUM`
-
-## КОМАНДЫ
-
+## COMMANDS
 ```bash
-# Запуск
-uv run python src/run.py                          # FastAPI + Granian, :5050
-uv run python src/run.py --debug                  # debug-логи, 1 воркер
-
-# Тесты
-uv run pytest tests/ -v                           # Pytest (FastAPI TestClient)
-cd static/vue && npx vitest run                   # Vue unit tests
-cd static/vue && npx playwright test              # Vue e2e tests
-
-# Линтинг
-uv run ruff check tests/                          # Ruff — только tests/, src/ исключён
-uv run ruff format tests/
-
-# Сборка Vue
-cd static/vue && npm run build                    # → static/dist/lightbox.js
-
-# Бинарник
-uv run pyinstaller mediavault.spec --clean --noconfirm
-
-# Миграции БД
-cd src && uv run alembic upgrade head
+uv run python src/run.py          # dev server → http://127.0.0.1:5050 (workers always 1)
+uv run python src/run.py --debug  # ANSI logs + ~/.local/share/MediaVault/mediavault.log
+uv run pytest tests/ -v           # coverage always on (addopts)
+cd static/vue && npm run build    # vue-tsc --noEmit && vite (lightbox) && vite admin
+cd static/vue && npm run test     # vitest run
+cd static/vue && npm run test:e2e # requires live server on :5050 (terminal 1)
+cd src && uv run alembic upgrade head   # migrations (cwd MUST be src/)
+uv run ruff check tests/          # CI lint scope = tests/ only
+uv run basedpyright               # basic mode, src/ + tests/
+uv run mkdocs serve -f docs/mkdocs.yml
 ```
 
-## ЗАВИСИМОСТИ
-
-- **Python (uv):** FastAPI, SQLAlchemy 2.x (async), aiosqlite, Alembic, httpx, Pydantic, Granian, Jinja2; legacy: Werkzeug, requests, Pillow, keyring, beautifulsoup4, lxml
-- **Frontend (npm):** vue, vue-router, @phosphor-icons/vue, @primeicons/vue, @yeger/vue-masonry-wall, Tailwind CSS v4; dev: Vite, Vitest, Playwright, vue-tsc, TS 5.7
-- **Системные:** FFmpeg (миниатюры видео), python3-keyring (опционально)
-
-## ДАННЫЕ
-
-| Данные | Путь |
-|--------|------|
-| SQLite БД | `~/.local/share/MediaVault/MediaVaultDataBase.db` |
-| Настройки | `~/.config/MediaVault/settings.json` |
-| Плагины | `{DB_DIR}/plugins/` |
-| Debug log | `~/.local/share/MediaVault/mediavault.log` |
-
-## ПРАВИЛА
-
-- **Коммиты на русском**
-- **Документация:** после обновления/нового функционала — писать документацию по нему в `docs/` (см. `docs/AGENTS.md`)
-- **Универсальность плагинов** — код не упоминает конкретные плагины
-- **Новые роуты → `src/app/routes/`**
-- **Ruff enforcing** — только в `tests/`, `src/` исключён (legacy)
-
-## ТЕХДОЛГ
-
-1. **Vue lightbox:** split на Shell/Panel/Toolbar/Gallery/Manga — идёт
-2. **Legacy JS без сборки** — vanilla JS + TS без bundler (кроме Vue)
-3. **Большие router-модули:** `content_search.py` (1677), `tagfetch.py` (1662) — нужен split
-4. **`src/app/tasks/content_search.py`** — 990 строк
+## NOTES
+- **AGENTS.md policy:** `.gitignore` blocks `src/AGENTS.md` and `templates/AGENTS.md` — do NOT create there; root-only copies.
+- **`static/dist/` is gitignored build output** — absent on fresh clone; build on demand.
+- **Open access rule:** no users in DB → app is accessible without login (`_has_users()` gate).
+- **e2e creds differ from pytest:** e2e uses live-DB `admin`/`admin`; pytest uses temp-DB `admin`/`admin123`.
+- **JoyReactor video URLs:** GraphQL does not expose them — HTML scrape of `joyreactor.cc/post/{id}` is authoritative (`data-src` regex).
+- **Security boundary:** `routes/media.py` (SSRF guards, SafeFileResponse) ↔ `tests/test_security_fixes.py` (35-test regression suite) — any change there must be paired.
+- **Two i18n systems:** backend LOCALE dict vs frontend vue-i18n — keep in sync manually.
+- **2 Alembic revisions** — `61d7cb7f61ee_baseline_schema.py`, `9129b98e22d4_add_metrics_history.py`.

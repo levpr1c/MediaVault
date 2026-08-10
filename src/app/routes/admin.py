@@ -4,20 +4,122 @@
 """
 
 import datetime as _dt
+import json
 import os
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 
-from ..auth import _invalidate_users_cache, require_admin
+from ..auth import _invalidate_users_cache, require_admin, require_auth
 from ..config import _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
+from ..helpers import log_debug_red
 
 admin_router = APIRouter()
 
 
 from ..state import settings as _settings, spawn_task
+
+# ── Права пользователей (D4) ───────────────────────────────────────────
+# users.permissions — JSON-строка {perm: bool}; пресеты ролей ниже.
+# has_permission() — backend-зеркало фронтовой hasPerm (D1: гейт download).
+
+KNOWN_PERMS: tuple[str, ...] = ('view', 'search', 'download', 'tag', 'comics', 'admin')
+
+ROLE_PRESETS: dict[str, list[str]] = {
+    'god': ['view', 'search', 'download', 'tag', 'comics', 'admin'],
+    'admin': ['view', 'search', 'download', 'tag', 'comics', 'admin'],
+    'moderator': ['view', 'search', 'download', 'tag'],
+    'user': ['view'],
+}
+
+ASSIGNABLE_ROLES: tuple[str, ...] = ('admin', 'moderator', 'user')
+
+
+def normalize_permissions(raw) -> str | None:
+    """Нормализует permissions (dict | list | JSON-строка) → JSON-строка {perm: bool}.
+
+    Сохраняет только известные права (KNOWN_PERMS), не меняя порядок ключей —
+    JSON-строка из API проходит round-trip без потерь. None → некорректный ввод.
+    """
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+    elif isinstance(raw, list):
+        data = {p: True for p in raw}
+    else:
+        data = raw
+    out: dict[str, bool] = {}
+    if isinstance(data, dict):
+        for key, val in data.items():
+            if key in KNOWN_PERMS:
+                out[key] = bool(val)
+    elif isinstance(data, list):
+        for p in data:
+            if p in KNOWN_PERMS:
+                out[p] = True
+    else:
+        return None
+    return json.dumps(out)
+
+
+def preset_permissions(role: str) -> str:
+    """JSON-строка пресета прав для роли (неизвестные роли → пресет user)."""
+    perms = ROLE_PRESETS.get(role, ROLE_PRESETS['user'])
+    return json.dumps({p: True for p in perms})
+
+
+def has_permission(role: str | None, permissions: str | None, perm: str) -> bool:
+    """Backend-зеркало hasPerm: god → все права; явные permissions приоритетнее пресета."""
+    if role == 'god':
+        return True
+    if permissions:
+        parsed = normalize_permissions(permissions)
+        if parsed is not None:
+            data = json.loads(parsed)
+            if perm in data:
+                return bool(data[perm])
+    return perm in ROLE_PRESETS.get(role or 'user', ROLE_PRESETS['user'])
+
+
+def require_permission(perm: str):
+    """Depends-фабрика: require_auth + проверка права perm (D1).
+
+    Использование: Depends(require_permission('download')) — гейт скачивания
+    для search-эндпоинтов. Читает permissions из БД (users.permissions),
+    прогоняет через has_permission; god → всегда разрешено.
+    """
+    async def _check(request: Request) -> dict[str, str | bool]:
+        user = await require_auth(request)
+        if not user.get('authenticated'):
+            raise HTTPException(status_code=401, detail={'error': 'auth_required'})
+        if user.get('role') == 'god':
+            return user
+        permissions = None
+        uid = request.session.get('user_id')
+        if uid is not None:
+            try:
+                async with get_async_session() as session:
+                    row = (
+                        await session.execute(
+                            text('SELECT permissions FROM users WHERE id = :id'),
+                            {'id': uid},
+                        )
+                    ).fetchone()
+                    permissions = row[0] if row else None
+            except Exception:
+                permissions = None
+        if not has_permission(user.get('role'), permissions, perm):
+            log_debug_red('[Auth] require_permission(%s): FORBIDDEN user=%s role=%s',
+                          perm, user.get('username'), user.get('role'))
+            raise HTTPException(status_code=403, detail={
+                'error': 'forbidden', 'message': f'{perm} permission required',
+            })
+        return user
+    return _check
 
 
 # ── Routes ────────────────────────────────────────────────────────────────
@@ -35,12 +137,13 @@ async def api_admin_users(request: Request, user: dict = Depends(require_admin))
     try:
         async with get_async_session() as session:
             rows = (await session.execute(
-                text('SELECT id, username, role, created_at FROM users ORDER BY id'))).fetchall()
+                text('SELECT id, username, role, permissions, created_at FROM users ORDER BY id'))).fetchall()
         users = [{
             'id': r[0],
             'username': r[1],
             'role': r[2],
-            'created_at': _dt.datetime.fromtimestamp(r[3]).strftime('%Y-%m-%d %H:%M') if r[3] and r[3] > 0 else '',
+            'permissions': r[3],
+            'created_at': _dt.datetime.fromtimestamp(r[4]).strftime('%Y-%m-%d %H:%M') if r[4] and r[4] > 0 else '',
         } for r in rows]
         return {'users': users}
     except Exception as e:
@@ -55,14 +158,27 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
     username = data.get('username', '').strip()
     password = data.get('password', '')
     role = data.get('role', 'user')
+    if role == 'god':
+        # GOD выдается только миграцией (первый акк) — через API не присваивается
+        return JSONResponse(status_code=400, content={'error': 'god_role_not_assignable'})
+    if role not in ASSIGNABLE_ROLES:
+        return JSONResponse(status_code=400, content={'error': 'invalid_role'})
     if not username or len(password) < 4:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
+    if 'permissions' in data:
+        permissions = normalize_permissions(data['permissions'])
+        if permissions is None:
+            return JSONResponse(status_code=400, content={'error': 'invalid_permissions'})
+    else:
+        permissions = preset_permissions(role)
     try:
         from werkzeug.security import generate_password_hash
         async with get_async_session() as session:
             await session.execute(
-                text('INSERT INTO users (username, password_hash, role) VALUES (:username, :password_hash, :role)'),
-                {'username': username, 'password_hash': generate_password_hash(password), 'role': role})
+                text('INSERT INTO users (username, password_hash, role, permissions) '
+                     'VALUES (:username, :password_hash, :role, :permissions)'),
+                {'username': username, 'password_hash': generate_password_hash(password),
+                 'role': role, 'permissions': permissions})
             await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
@@ -74,8 +190,14 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
 async def api_admin_delete_user(user_id: int, request: Request, user: dict = Depends(require_admin)):
     try:
         async with get_async_session() as session:
-            await session.execute(text('DELETE FROM users WHERE id = :uid AND role != \'admin\''),
-                                  {'uid': user_id})
+            row = (await session.execute(
+                text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
+            if row is None:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if row[0] in ('god', 'admin'):
+                # god — владелец (D7); admin нельзя удалять (легаси-поведение)
+                return JSONResponse(status_code=400, content={'error': 'cannot_delete_protected_role'})
+            await session.execute(text('DELETE FROM users WHERE id = :uid'), {'uid': user_id})
             await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
@@ -89,12 +211,29 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
     role = data.get('role', 'user')
-    if role not in ('admin', 'user'):
+    if role == 'god':
+        return JSONResponse(status_code=400, content={'error': 'god_role_not_assignable'})
+    if role not in ASSIGNABLE_ROLES:
         return JSONResponse(status_code=400, content={'error': 'invalid_role'})
     try:
         async with get_async_session() as session:
-            await session.execute(text('UPDATE users SET role = :role WHERE id = :uid'),
-                                  {'role': role, 'uid': user_id})
+            current = (await session.execute(
+                text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
+            if current is None:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if current[0] == 'god':
+                # Роль god нельзя снять (D7)
+                return JSONResponse(status_code=400, content={'error': 'cannot_change_god_role'})
+            if 'permissions' in data:
+                permissions = normalize_permissions(data['permissions'])
+                if permissions is None:
+                    return JSONResponse(status_code=400, content={'error': 'invalid_permissions'})
+            else:
+                # permissions не передан → пресет по роли (D4)
+                permissions = preset_permissions(role)
+            await session.execute(
+                text('UPDATE users SET role = :role, permissions = :permissions WHERE id = :uid'),
+                {'role': role, 'permissions': permissions, 'uid': user_id})
             await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
@@ -222,8 +361,11 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
 
         # Recent Activity: реальная дата файла — files.mtime (ФС, заполняется при
         # сканировании), а НЕ created_at (момент индексации в БД = int(time.time())).
+        # width/height идут в ответ для пропорциональных превью в гриде (aspect-ratio),
+        # added_at = created_at (момент индексации) — подпись «Добавлено».
         recent = (await session.execute(
-            text('SELECT path, name, type, mtime FROM files WHERE name IS NOT NULL AND mtime > 0 ORDER BY mtime DESC LIMIT 10')
+            text('SELECT path, name, type, mtime, width, height, created_at FROM files '
+                 'WHERE name IS NOT NULL AND mtime > 0 ORDER BY mtime DESC LIMIT 36')
         )).fetchall()
         recent_list = [{
             'id': i + 1,
@@ -231,6 +373,9 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
             'path': r[0] or '',
             'filetype': (r[2] or '').lstrip('.'),
             'file_mtime': _dt.datetime.fromtimestamp(r[3]).strftime('%Y-%m-%d %H:%M') if r[3] and r[3] > 0 else '',
+            'width': r[4] or 0,
+            'height': r[5] or 0,
+            'added_at': _dt.datetime.fromtimestamp(r[6]).strftime('%Y-%m-%d %H:%M') if r[6] and r[6] > 0 else '',
         } for i, r in enumerate(recent)]
 
         return {

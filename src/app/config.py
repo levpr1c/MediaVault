@@ -88,6 +88,8 @@ _DEFAULT_SETTINGS = {
     'metrics_snapshot_interval_sec': 300, 'metrics_retention_days': 7,
     'metrics_token': '',
     'session_https_only': False,
+    # Режим развёртывания (выбирается на /setup): 'personal' | 'public' (binding run.py не меняет)
+    'deployment': 'personal',
 }
 
 
@@ -110,6 +112,7 @@ def load_settings() -> dict:
     s.setdefault('metrics_retention_days', 7)
     s.setdefault('metrics_token', '')
     s.setdefault('session_https_only', False)
+    s.setdefault('deployment', 'personal')
     return s
 
 

@@ -20,8 +20,8 @@ function okJson(data: unknown): MockResponse {
 }
 
 const users: AdminUser[] = [
-  { id: 1, username: 'root', role: 'admin', created_at: '2026-01-01 10:00:00' },
-  { id: 2, username: 'bob', role: 'user', created_at: '2026-01-02 10:00:00' },
+  { id: 1, username: 'root', role: 'admin', permissions: null, created_at: '2026-01-01 10:00:00' },
+  { id: 2, username: 'bob', role: 'user', permissions: null, created_at: '2026-01-02 10:00:00' },
 ]
 
 function mountView() {

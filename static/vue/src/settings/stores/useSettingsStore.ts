@@ -1,21 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-// ─── Типы данных API ─────────────────────────────────────────────────────────
-
-export interface FetchBackend {
-  rule34: string
-  danbooru: string
-  nhentai: string
-  ehentai: string
-}
-
-export interface MountState {
-  mounted: boolean | null
-  empty: boolean | null
-  message?: string
-}
-
 // ─── Тонкая fetch-обёртка ────────────────────────────────────────────────────
 // Тот же паттерн, что в useAdminStore: !ok → Error с сообщением из backend.
 
@@ -34,6 +19,10 @@ async function mutateJson(url: string, init?: RequestInit): Promise<void> {
 }
 
 // ─── Store ───────────────────────────────────────────────────────────────────
+// D6: settings-страница доступна всем ролям. Database-настройки (paths, backend,
+// metrics, mount) уехали в админку — здесь остаются только косметические ключи,
+// которые backend разрешает менять не-админу (см. _USER_EDITABLE_SETTINGS_KEYS
+// в src/app/routes/misc.py).
 
 export const useSettingsStore = defineStore('settings', () => {
   // State. settings — Record, чтобы принимать любые ключи из backend.
@@ -42,13 +31,10 @@ export const useSettingsStore = defineStore('settings', () => {
   const error = ref<string | null>(null)
   const isAdmin = ref(true)
   const username = ref('')
-  const mountState = ref<MountState>({ mounted: null, empty: null })
-  const mountLoading = ref(false)
-  const creatingFolders = ref(false)
 
   // ── Seed из серверного shell (#mv-settings, templates/settings.html) ──
-  // Не-админ: backend всё равно вернёт 403 на POST, поэтому UI сразу
-  // переходит в read-only — GET /api/settings тоже 403, держим seed.
+  // Shell отдаёт начальные значения + username + роль; GET /api/settings затем
+  // докидывает актуальные данные (не-админ тоже получает 200 — D6).
   const mountEl = typeof document !== 'undefined' ? document.getElementById('mv-settings') : null
   if (mountEl?.dataset.settings) {
     try {
@@ -61,20 +47,10 @@ export const useSettingsStore = defineStore('settings', () => {
   isAdmin.value = mountEl?.dataset.isAdmin !== 'false'
   username.value = mountEl?.dataset.username ?? ''
 
-  // ── Типизированные геттеры ──
-  const mediaDir = computed(() => (settings.value.media_dir as string) ?? '')
-  const galleryDir = computed(() => (settings.value.gallery_dir as string) ?? '')
-  const comicsDir = computed(() => (settings.value.comics_dir as string) ?? '')
-  const downloadsDir = computed(() => (settings.value.downloads_dir as string) ?? '')
+  // ── Типизированные геттеры (косметические ключи) ──
   const browserCache = computed(() => (settings.value.browser_cache as string) ?? 'default')
   const effects = computed(() => (settings.value.effects as boolean) ?? true)
   const threeBg = computed(() => (settings.value.three_bg as boolean) ?? true)
-  const fetchBackend = computed<FetchBackend>(
-    () => (settings.value.fetch_backend as FetchBackend) ?? { rule34: 'api_raw', danbooru: 'api_raw', nhentai: 'api_raw', ehentai: 'api_raw' },
-  )
-  const metricsInterval = computed(() => Number(settings.value.metrics_snapshot_interval_sec ?? 300))
-  const metricsRetention = computed(() => Number(settings.value.metrics_retention_days ?? 7))
-  const metricsToken = computed(() => (settings.value.metrics_token as string) ?? '')
 
   // ── Actions ──
 
@@ -84,7 +60,6 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       const resp = await fetch('/api/settings')
       if (!resp.ok) {
-        // 403 для не-админа — не фатально, seed уже в state
         error.value = await errorMessage(resp)
         return
       }
@@ -124,30 +99,6 @@ export const useSettingsStore = defineStore('settings', () => {
     })
   }
 
-  async function mountCheck(): Promise<void> {
-    mountLoading.value = true
-    try {
-      const resp = await fetch('/api/mount-check')
-      if (!resp.ok) throw new Error(await errorMessage(resp))
-      const data = (await resp.json()) as { mounted?: boolean; empty?: boolean; message?: string }
-      mountState.value = { mounted: data.mounted ?? null, empty: data.empty ?? null, message: data.message }
-    } catch (err) {
-      mountState.value = { mounted: null, empty: null, message: err instanceof Error ? err.message : String(err) }
-    } finally {
-      mountLoading.value = false
-    }
-  }
-
-  async function createFolders(): Promise<void> {
-    creatingFolders.value = true
-    try {
-      await mutateJson('/api/content-mgmt/search/create-folders', { method: 'POST' })
-      await mountCheck()
-    } finally {
-      creatingFolders.value = false
-    }
-  }
-
   async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
     await mutateJson('/api/set_password', {
       method: 'POST',
@@ -170,26 +121,13 @@ export const useSettingsStore = defineStore('settings', () => {
     error,
     isAdmin,
     username,
-    mountState,
-    mountLoading,
-    creatingFolders,
-    mediaDir,
-    galleryDir,
-    comicsDir,
-    downloadsDir,
     browserCache,
     effects,
     threeBg,
-    fetchBackend,
-    metricsInterval,
-    metricsRetention,
-    metricsToken,
     loadSettings,
     save,
     toggleEffects,
     setTheme,
-    mountCheck,
-    createFolders,
     changePassword,
     changeUsername,
   }

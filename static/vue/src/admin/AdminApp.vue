@@ -4,7 +4,7 @@ import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
 import { useRipple } from './composables/fx/ripple'
-import { useThemeWave } from './composables/fx/themeWave'
+import { useThemeWave } from '../shared/fx/themeWave'
 
 const route = useRoute()
 const { t, locale } = useI18n()

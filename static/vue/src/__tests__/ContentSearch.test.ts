@@ -3,7 +3,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import ContentSearch from '../components/ContentSearch.vue'
+import ContentSearch from '../mediavault/components/ContentSearch.vue'
 
 /* ═══════════════════════════════════════════════════════════════
  * Grid card fix (T4): min-height превью + z-order текст→glow→фото→бейджи
@@ -24,8 +24,8 @@ import ContentSearch from '../components/ContentSearch.vue'
 // Карточные селекторы (.cs-card-thumb, .cs-card-skeleton, бейджи) живут в
 // ContentSearchCard.vue; контейнер/поиск/сорс-бар — в ContentSearch.vue.
 
-const SFC_PATH = join(process.cwd(), 'src/components/ContentSearch.vue')
-const CARD_SFC_PATH = join(process.cwd(), 'src/components/ContentSearchCard.vue')
+const SFC_PATH = join(process.cwd(), 'src/mediavault/components/ContentSearch.vue')
+const CARD_SFC_PATH = join(process.cwd(), 'src/mediavault/components/ContentSearchCard.vue')
 const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8') + readFileSync(CARD_SFC_PATH, 'utf8')
 
 /** Extract a CSS rule block body by selector (e.g. ".cs-card-thumb") */
@@ -867,6 +867,99 @@ describe('ContentSearch.vue Wave F: JR download mode files/set', () => {
     } finally {
       vi.useRealTimers()
     }
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── C3: guard window.Lb?.open (в SPA content-mgmt lightbox.js не грузится) ──
+
+describe('ContentSearch.vue lightbox guard (C3)', () => {
+  it('клик по карточке без window.Lb → лайтбокс не открывается, нет исключения', async () => {
+    stubFetch()
+    ;(window as unknown as { Lb?: unknown }).Lb = undefined
+    ;(window as unknown as { __lbState?: unknown }).__lbState = undefined
+    const wrapper = mountCs()
+    await flushPromises()
+
+    await wrapper.find('.cs-input').setValue('test')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    // без guard здесь был бы TypeError: Cannot read properties of undefined (reading 'open')
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.cs-card').length).toBeGreaterThan(0)
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── D1: фронт-гейт download — data-атрибуты #app → onDownload в lbOpts ──
+
+describe('ContentSearch.vue D1: фронт-гейт download (data-role #app)', () => {
+  function setShellAuth(role: string, permissions?: string): void {
+    const el = document.createElement('div')
+    el.id = 'app'
+    el.setAttribute('data-role', role)
+    if (permissions) el.setAttribute('data-permissions', permissions)
+    document.body.appendChild(el)
+  }
+
+  async function openLb(wrapper: VueWrapper): Promise<void> {
+    await wrapper.find('.cs-input').setValue('r34')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+  }
+
+  function lbOpts(): Record<string, unknown> {
+    const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+    return lbOpen.mock.calls[0][2] as Record<string, unknown>
+  }
+
+  it('user (data-role=user) → onDownload отсутствует — кнопки «Скачать» нет', async () => {
+    setShellAuth('user')
+    stubFetch()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    const opts = lbOpts()
+    expect(opts.onDownload).toBeUndefined()
+    expect(opts.downloadLabelFn).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('moderator с явным download:false → onDownload отсутствует (явные права приоритетнее пресета)', async () => {
+    setShellAuth('moderator', '{"view":true,"search":true,"tag":true,"download":false}')
+    stubFetch()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    expect(lbOpts().onDownload).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('admin → onDownload присутствует', async () => {
+    setShellAuth('admin')
+    stubFetch()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    const opts = lbOpts()
+    expect(opts.onDownload).toBeTypeOf('function')
+    expect(opts.downloadLabelFn).toBeTypeOf('function')
+    wrapper.unmount()
+  })
+
+  it('нет #app (тест-сборка) → onDownload присутствует (бэкенд — настоящий гейт)', async () => {
+    stubFetch()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    expect(lbOpts().onDownload).toBeTypeOf('function')
     wrapper.unmount()
   })
 })

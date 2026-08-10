@@ -1,77 +1,49 @@
-# docs/ — Правила ведения документации
+# AGENTS.md: документация сайта (docs/)
 
-**Место:** `docs/` в корне репозитория | **Движок:** MkDocs + Material | **Деплой:** Gitea Pages (ветка `.gitea/pages`, сборка через Gitea Actions)
+## OVERVIEW
+MkDocs + Material, `language: ru`, конфиг `docs/mkdocs.yml` (`docs_dir: .`, `site_dir: ../site`).
+Плагины: search, awesome-pages, section-index, macros (`config/commands.yml`), mkdocstrings
+(`paths: [../src]`, `docstring_style: google` → в `src/` только Google-style docstrings).
+`exclude_docs: AGENTS.md` (этот файл на сайт не попадает).
+Макросы `{{ commands.X }}` пока не работают: `config/commands.yml` пустой (`commands: {}`).
+Разделы: index (лендинг), quickstart, user-guide/ (10 страниц: account, admin, comics,
+content-search, lightbox, manga, mediavault, plugins, tagfetch, tags + index),
+developer-guide/ (8 страниц: architecture, api-map, models, conventions, frontend,
+plugins-dev, testing, build + index), api-reference/ (mkdocstrings, ~60% покрытия).
 
-## ОБЯЗАТЕЛЬНОЕ ПРАВИЛО
+## HARD RULE
+Любое изменение фичи или кода → docs обновляются в ТОМ ЖЕ коммите (или сразу после).
+Без обновления docs коммит не завершён.
+user-guide/ и developer-guide/ частично черновики: маркеры `*TODO: сверить с кодом*`
+(есть в user-guide/mediavault.md, user-guide/tags.md, ссылка из api-reference/index.md).
+При касании страницы сверяй факты с кодом (gallery.js, routes, models), TODO убирай.
 
-**После любого обновления / добавления нового функционала — обновить документацию в `docs/` в том же коммите (или сразу следом).** См. корневой `AGENTS.md`, раздел ПРАВИЛА.
-
-## КАК РАБОТАТЬ С DOCS
-
-### Запуск локально (dev)
-
+## HOW TO RUN
 ```bash
-uv run mkdocs serve -f docs/mkdocs.yml   # → http://127.0.0.1:8000
+uv run mkdocs build -f docs/mkdocs.yml   # сборка в ../site (gitignored)
+uv run mkdocs serve -f docs/mkdocs.yml   # локальный просмотр
 ```
+CI: `.gitea/workflows/docs.yml` (Gitea Actions, триггер по `docs/**`, `uv sync --only-group dev`,
+затем force-push статики в orphan-ветку `pages`). ⚠ В Gitea НЕТ встроенных Pages: нужен
+внешний сервер, отдающий ветку `pages`.
 
-### Сборка
+## WHERE THINGS LIVE
+| Что | Где | Примечание |
+|-----|-----|------------|
+| Конфиг сайта | docs/mkdocs.yml | nav пишется руками |
+| Команды-макросы | docs/config/commands.yml | `{{ commands.X }}`, сейчас пусто |
+| Лендинг и старт | docs/index.md, docs/quickstart.md | |
+| Пользователю | docs/user-guide/ | 10 страниц + index |
+| Разработчику | docs/developer-guide/ | 8 страниц + index |
+| API Reference | docs/api-reference/index.md | mkdocstrings `:::`-директивы |
+| Картинки | docs/assets/ | ссылки относительные |
+| Деплой | .gitea/workflows/docs.yml | Gitea Actions → ветка pages |
 
-```bash
-uv run mkdocs build -f docs/mkdocs.yml   # → docs/site/
-```
-
-### Где что лежит
-
-| Раздел | Каталог | Содержимое |
-|--------|---------|------------|
-| Лендинг | `docs/index.md` | Что такое MediaVault, ссылки на разделы |
-| Быстрый старт | `docs/quickstart.md` | Установка, запуск (AUR / uv / вручную) |
-| User guide | `docs/user-guide/` | Для пользователей: просмотр, теги, комиксы, tagfetch, поиск контента, манга, админка, плагины, аккаунты |
-| Developer guide | `docs/developer-guide/` | Для разработчиков: архитектура, API, БД, фронтенд, тесты, конвенции, плагины, сборка |
-| API Reference | `docs/api-reference/` | Автогенерация из docstring'ов (mkdocstrings) |
-
-## КОНВЕНЦИИ НАПИСАНИЯ
-
-- **Язык:** RU — основной. EN — запланирован (i18n-структура заложена, контент писать по-русски)
-- **Тон:** практический, от первого лица разработчика, без воды. Пример → команда → результат
-- **Команды** — в fenced blocks с указанием языка (`bash`)
-- **Ссылки на код** — относительные пути от корня репо: `src/app/routes/pages.py`
-- **Картинки** — в `docs/assets/` (создать при необходимости)
-- **Страница = один функционал.** НЕ раздувать одну страницу, лучше добавить файл в раздел
-- **macros:** повторяющиеся команды выносить в `docs/config/commands.yml` и подставлять `{{ commands.X }}` — чтобы не дублировать
-
-## ЧТО НУЖНО ДОПИСАТЬ (TODO — работа над проектом не завершена)  <!-- Gitea config: Gitea НЕ имеет встроенных Pages; используйте Gitea Actions → ветка pages → внешний pages-сервер -->
-
-<!-- 
-NOTE (2026-08-04): Gitea не имеет встроенного `[pages]`/`ENABLE_PAGES` в app.ini 
-(проверено app.example.ini v1.26). Pages = Gitea Actions + внешний pages-сервер 
-(git-pages / pages-server) на ветке `pages`.
--->
-
-> При обновлении функционала — отмечай здесь что изменилось, и наоборот: когда дописал — убирай из списка.
->
-> **Состояние (2026-08-04):** все страницы user-guide и developer-guide **созданы как черновики**. Часть деталей внутри отмечена `*TODO: сверить с кодом*` — их надо подтвердить по коду и убрать метки.
-
-### User guide (страницы созданы, проверить детали)
-- [ ] `user-guide/mediavault.md` — сверять синтаксис поисковых операторов с `static/legacy/content/gallery.js` (метка в файле)
-- [ ] `user-guide/comics.md` — drag-and-drop тегов на карточки комиксов (не описано)
-- [ ] `user-guide/tags.md` — авто-теги (photo/video/animated/sound), теги соотношения сторон, синтаксис операторов
-- [ ] `user-guide/content-search.md` — AI-фильтр (R34), точный список источников и эндпоинтов
-- [ ] `user-guide/admin.md` — API-ключи, дедупликация, индикатор монтирования хранилища (не описано)
-- [ ] `user-guide/account.md` — подтвердить механизм сессий (Starlette session vs иное)
-
-### Developer guide (страницы созданы, проверить детали)
-- [ ] `developer-guide/api-map.md` — сверить таблицу эндпоинтов с `src/app/routes/AGENTS.md`
-- [ ] `developer-guide/models.md` — подтвердить состав моделей (File, Comic, User, TagCategory, TagAlias + 7)
-- [ ] `developer-guide/plugins-dev.md` — сверить точный список хуков BasePlugin с `src/plugins/interface.py`
-
-### API Reference
-- [ ] `api-reference/index.md` — автоген из docstring'ов; покрытие сейчас ~60% — дописывать docstring'и по ходу работы
-- [ ] Раскомментировать/добавить `:::`-директивы для роутов по мере добавления docstring'ов
-
-### Инфраструктура docs
-- [ ] Gitea Actions workflow `.gitea/workflows/docs.yml` — сборка + push в `.gitea/pages`
-- [ ] Gitea Pages: включить Actions + настроить внешний pages-сервер на ветке `pages` (Gitea НЕ имеет встроенного `ENABLE_PAGES` в app.ini; см. NOTE выше)
-- [ ] i18n EN (плагин `mkdocs-static-i18n`) — когда RU-контент будет полным
-- [ ] `docs/config/commands.yml` — сейчас пустой (`commands: {}`); вынести повторяющиеся команды в macros
-- [ ] `site/` (вывод сборки) — настроить деплой-скрипт или CI, который пушит его в `.gitea/pages`
+## WRITING CONVENTIONS
+- Язык: RU основной, термины EN можно в скобках. Стиль практичный: пример → команда → результат.
+- Команды: fenced bash-блоки (```` ```bash ````), без префиксов `$`.
+- Ссылки на код: repo-relative пути, `src/app/routes/pages.py` (не `docs/...`, не полные URL).
+- Одна страница = одна фича. Длинную фичу разбивай на `##`/`###`.
+- Python API-документация: только через mkdocstrings `:::`-блоки, docstrings Google-style.
+- Таблицы: только если строк 3+, иначе список.
+- Перед коммитом: `uv run mkdocs build -f docs/mkdocs.yml` без ошибок и предупреждений.

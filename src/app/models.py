@@ -258,6 +258,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, default='user')
+    # JSON-строка прав (наполняется с D4-пресетов); 'god' — владелец, роль не снимается
+    permissions: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[int | None] = mapped_column(
         Integer, server_default='(strftime(\'%s\', \'now\'))'
     )

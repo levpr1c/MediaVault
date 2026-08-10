@@ -1,18 +1,14 @@
 """Pages routes: HTML pages extracted from web_app.py.
 
 Экспорт: pages_router
-Роуты: favicon, index, mediavault_gallery, mediavault_comics, mediavault_view,
-       mediavault_comics_view, popular_tags, comics, comics_view,
-       content_mgmt_tags_auto, content_mgmt_tags_manual, content_mgmt_tags_manage,
-       content_mgmt_tags_group, content_mgmt_comics_edit, nhentai_search,
-       comics_tags, content_search_page.
+Роуты: favicon, index, mediavault_gallery, mediavault_comics,
+       mediavault_comics_view, mediavault_comics_catchall, popular_tags, comics,
+       comics_list, comics_view, content_mgmt_tags_auto, content_mgmt_tags_manual,
+       content_mgmt_tags_manage, content_mgmt_tags_group, content_mgmt_comics_edit,
+       content_mgmt_index, content_mgmt_catchall.
 """
 
-import html
 import json
-import os
-import urllib.parse
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -20,11 +16,17 @@ from sqlalchemy import text
 
 from .. import render_template
 from ..auth import require_admin
-from ..config import _VIDEO_EXTS, SETTINGS_FILE, _safe_media_path
+from ..config import SETTINGS_FILE
 from ..database import get_async_session
-from ..i18n import LOCALE, _t, get_lang
 
 pages_router = APIRouter()
+
+# Живые SPA-роуты CM (включая alias'ы router.ts: tags-manage/tags-group/comics-edit).
+# /search + /search-legacy намеренно отсутствуют — удалены в C6.
+_LIVE_CM_SPA_PATHS = frozenset({
+    '', 'tags', 'tags-manage', 'tag-categories', 'tags-group',
+    'tag-aliases', 'comics', 'comics-edit', 'tagfetch',
+})
 
 
 # ── Helpers ────────────────────────────────────────────────
@@ -54,94 +56,46 @@ def _get_settings():
     return s
 
 
-async def _find_file_in_db(file_rel_path):
-    """Ищет файл в БД по относительному пути."""
-    s = _get_settings()
-    try:
-        attempts = [
-            file_rel_path,
-            '/' + file_rel_path,
-            file_rel_path.lstrip('/'),
-        ]
-        if s.get('media_dir'):
-            md = s['media_dir'].rstrip('/')
-            child = os.path.basename(md)
-            if child:
-                attempts.append(child + '/' + file_rel_path.lstrip('/'))
-        attempts.append(os.path.basename(file_rel_path))
-        row = None
-        async with get_async_session() as session:
-            for a in attempts:
-                result = await session.execute(
-                    text('SELECT path, name, tags, type FROM files WHERE path = :path'),
-                    {'path': a},
-                )
-                row = result.fetchone()
-                if row:
-                    break
-        if row:
-            return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
-    except Exception:
-        pass
-    return None
+def _comics_view_redirect_url(request: Request) -> str:
+    """Build the SPA comics URL from legacy reader query params.
 
-
-async def _get_tag_categories():
-    """Returns ({tag: color}, {tag: (category, color)}) dicts."""
-    try:
-        async with get_async_session() as session:
-            rows = (
-                await session.execute(
-                    text(
-                        'SELECT m.tag_name, m.category, c.color '
-                        'FROM tag_category_members m '
-                        'JOIN tag_categories c ON m.category = c.name'
-                    )
-                )
-            ).fetchall()
-        tag_colors = {}
-        cat_map = {}
-        for tag_name, cat_name, color in rows:
-            tag_colors[tag_name] = color
-            cat_map[tag_name] = (cat_name, color)
-        return tag_colors, cat_map
-    except Exception:
-        return {}, {}
-
-
-def _build_tags_html(tags_str, cat_map):
-    """Build escaped HTML for tag chips grouped by category.
-
-    All interpolated values are HTML-escaped to prevent stored XSS
-    (tag names/colors come from external tagfetch sources).
+    Old bookmark: /comics/view?id=<comic_id>&p=<page> →
+    /mediavault/comics/<comic_id>?page=<page> (page omitted if absent).
+    Without a valid numeric id → SPA base /mediavault/comics/.
     """
-    db_tags = [t.strip() for t in tags_str.split(',') if t.strip()]
-    if not db_tags:
-        return '<div class="empty-tags">' + _t('svNoTags') + '</div>'
-    groups = {}
-    for tag in db_tags:
-        if tag in cat_map:
-            cat_name, color = cat_map[tag]
-            groups.setdefault((cat_name, color), []).append(tag)
-        else:
-            groups.setdefault(('General', '#888888'), []).append(tag)
-    parts = []
-    for (cat_name, color), tags in sorted(groups.items()):
-        esc_cat = html.escape(cat_name, quote=True)
-        esc_color = html.escape(color, quote=True)
-        dot = f'<span class="cat-dot" style="background:{esc_color}"></span>'
-        header = f'<div class="cat-hdr">{dot}{esc_cat}</div>'
-        chips = ''.join(
-            f'<a class="tag" href="/mediavault?q=%23{quote(tag, safe="")}" '
-            f'target="_blank" style="background:{esc_color}22;color:{esc_color}">'
-            f'#{html.escape(tag, quote=True)}</a>'
-            for tag in sorted(tags)
-        )
-        parts.append(
-            f'<div class="cat-group">{header}'
-            f'<div class="tags-wrap">{chips}</div></div>'
-        )
-    return ''.join(parts) if parts else '<div class="empty-tags">' + _t('svNoTags') + '</div>'
+    comic_id_str = request.query_params.get('id')
+    if comic_id_str and comic_id_str.isdigit():
+        url = f'/mediavault/comics/{comic_id_str}'
+        page = request.query_params.get('p')
+        if page and page.isdigit():
+            url += f'?page={page}'
+        return url
+    return '/mediavault/comics/'
+
+
+async def _mv_shell_auth(request: Request) -> tuple[str, str]:
+    """(role, permissions) для MV SPA-шелла — данные D1 фронт-гейта download.
+
+    role из сессии (записывается при login), permissions из users.permissions
+    (JSON-строка {perm: bool}; None/'' → гейт полагается на пресет роли).
+    Открытый доступ без пользователей сюда не доходит: auth_redirect_middleware
+    уводит неаутентифицированные запросы на /login, а при отсутствии
+    пользователей — на /setup.
+    """
+    role = request.session.get('role', 'user')
+    user_id = request.session.get('user_id')
+    permissions = ''
+    if user_id is not None:
+        try:
+            async with get_async_session() as session:
+                row = (await session.execute(
+                    text('SELECT permissions FROM users WHERE id = :id'), {'id': user_id},
+                )).fetchone()
+            if row and row[0]:
+                permissions = row[0]
+        except Exception:
+            permissions = ''
+    return role, permissions
 
 
 # ── Routes ─────────────────────────────────────────────────
@@ -187,82 +141,54 @@ async def mediavault_gallery_route(request: Request):
     return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
 
 
+@pages_router.get('/mediavault')
+async def mediavault_route(request: Request):
+    """MV SPA base. Redirect to trailing-slash URL (createWebHistory)."""
+    return RedirectResponse('/mediavault/', status_code=303)
+
+
+@pages_router.get('/mediavault/')
+async def mediavault_spa_base(request: Request):
+    """MV SPA base shell (catalog)."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='comics', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
+
+
+@pages_router.get('/mediavault/search')
+async def mediavault_search_route(request: Request):
+    """MV Search SPA shell (D1: ContentSearch перенесён из CM)."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='search', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
+
+
 @pages_router.get('/mediavault/comics')
 async def mediavault_comics_route(request: Request):
-    s = _get_settings()
-    return render_template(
-        request, 'shared/comics-list.html', page='mediavault', subview='comics',
-        mode='view', s=s,
-        LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
-    )
-
-
-@pages_router.get('/mediavault/view')
-async def mediavault_view_route(request: Request):
-    raw_path = request.query_params.get('path', '')
-    order_str = request.query_params.get('order', '')
-    s = _get_settings()
-    media_dir = s.get('media_dir', '')
-    if not raw_path or not media_dir:
-        raise HTTPException(404)
-    safe_path = _safe_media_path(raw_path, allow_restricted=True)
-    if not safe_path or not os.path.exists(safe_path):
-        raise HTTPException(404)
-    filename = os.path.basename(safe_path)
-    ext = os.path.splitext(filename)[1].lower()
-    is_video = ext in _VIDEO_EXTS
-    if order_str:
-        nav_paths = order_str.split('|')
-    else:
-        nav_paths = [raw_path]
-    nav_paths_q = [quote(p, safe='') for p in nav_paths]
-    current_raw = raw_path
-    current_idx = -1
-    for i, p in enumerate(nav_paths):
-        if p == current_raw:
-            current_idx = i
-            break
-    has_prev = current_idx > 0
-    has_next = current_idx >= 0 and current_idx < len(nav_paths) - 1
-    prev_path_q = nav_paths_q[current_idx - 1] if has_prev else ''
-    next_path_q = nav_paths_q[current_idx + 1] if has_next else ''
-    order_qs = '&order=' + quote(order_str, safe='') if order_str else ''
-    rel_for_db = raw_path
-    if raw_path.startswith(media_dir):
-        rel_for_db = os.path.relpath(raw_path, media_dir)
-    row = await _find_file_in_db(rel_for_db)
-    tags_html = ''
-    if row and row['tags']:
-        try:
-            _, cat_map = await _get_tag_categories()
-        except Exception:
-            cat_map = {}
-        tags_html = _build_tags_html(row['tags'], cat_map)
-    else:
-        tags_html = '<div class="empty-tags">' + _t('svNoTags') + '</div>'
-    return render_template(
-        request, 'shared/view.html', mode='standalone',
-        theme=s.get('theme', 'dark'),
-        s=s,
-        page='mediavault',
-        filename=filename,
-        path_q=quote(raw_path, safe=''),
-        is_video=is_video,
-        has_prev=has_prev,
-        has_next=has_next,
-        prev_path_q=prev_path_q,
-        next_path_q=next_path_q,
-        order_qs=order_qs,
-        tags_html=tags_html,
-    )
+    """Comics SPA base. Redirect to trailing-slash URL (createWebHistory)."""
+    return RedirectResponse('/mediavault/comics/', status_code=303)
 
 
 @pages_router.get('/mediavault/comics/view')
 async def mediavault_comics_view_route(request: Request):
-    query = str(request.url.query) if request.url.query else ''
-    return RedirectResponse(
-        '/comics/view' + ('?' + query if query else ''),
-        status_code=303,
+    """MV alias for the legacy reader → SPA comic (bookmark preservation)."""
+    return RedirectResponse(_comics_view_redirect_url(request), status_code=303)
+
+
+@pages_router.get('/mediavault/comics/{path:path}')
+async def mediavault_comics_catchall(request: Request, path: str):
+    """SPA shell for /mediavault/comics/* deep links (200, not redirect)."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='comics', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
     )
 
 
@@ -282,66 +208,19 @@ async def comics_route(request: Request):
     return RedirectResponse('/mediavault/comics', status_code=303)
 
 
+@pages_router.get('/comics/list')
+async def comics_list_route(request: Request):
+    """Legacy comics list → SPA base (bookmark preservation)."""
+    return RedirectResponse('/mediavault/comics/', status_code=303)
+
+
 @pages_router.get('/comics/view')
 async def comics_view_route(request: Request):
-    comic_id_str = request.query_params.get('id')
-    comic_id = int(comic_id_str) if comic_id_str else None
-    preview = request.query_params.get('preview')
-    s = _get_settings()
-    lang = get_lang()
-    if comic_id:
-        try:
-            async with get_async_session() as session:
-                comic = (
-                    await session.execute(
-                        text('SELECT id, title, cover_path, created_at FROM comics WHERE id = :id'),
-                        {'id': comic_id},
-                    )
-                ).fetchone()
-                if not comic:
-                    return RedirectResponse('/comics', status_code=303)
-                pages = (
-                    await session.execute(
-                        text(
-                            'SELECT id, page_number, file_path FROM comic_pages '
-                            'WHERE comic_id = :comic_id ORDER BY page_number'
-                        ),
-                        {'comic_id': comic_id},
-                    )
-                ).fetchall()
-        except Exception:
-            return RedirectResponse('/comics', status_code=303)
-        pages_data = [
-            {'id': p[0], 'num': p[1], 'path': urllib.parse.quote(p[2])}
-            for p in pages
-        ]
-        comic_data = {'id': comic[0], 'title': comic[1], 'cover': comic[2]}
-        return render_template(
-            request, 'shared/view.html', mode='comics', comic=comic_data,
-            pages=pages_data, theme=s.get('theme', 'dark'), s=s,
-            page='mediavault', preview=False,
-        )
-    elif preview:
-        paths_raw = request.query_params.get('paths', '')
-        if not paths_raw:
-            return RedirectResponse('/comics', status_code=303)
-        paths = [
-            urllib.parse.unquote(p) for p in paths_raw.split('|') if p
-        ]
-        pages_data = [
-            {'id': 0, 'num': i + 1, 'path': urllib.parse.quote(paths[i])}
-            for i in range(len(paths))
-        ]
-        comic_data = {
-            'title': LOCALE.get(lang, {}).get('quickPreview', 'Quick Preview'),
-            'cover': paths[0] if paths else '',
-        }
-        return render_template(
-            request, 'shared/view.html', mode='comics', comic=comic_data,
-            pages=pages_data, theme=s.get('theme', 'dark'), s=s,
-            page='mediavault', preview=True,
-        )
-    return RedirectResponse('/comics', status_code=303)
+    """Legacy reader → SPA comic reader (bookmark preservation).
+
+    Old URL: /comics/view?id=<comic_id>&p=<page>.
+    """
+    return RedirectResponse(_comics_view_redirect_url(request), status_code=303)
 
 
 # ───────────────────────────────────────────────────────
@@ -372,65 +251,42 @@ async def content_mgmt_tags_manual(request: Request):
 
 
 @pages_router.get('/content-mgmt/tags-manage')
-async def content_mgmt_tags_manage(request: Request):
-    """Управление тегами: вкладки Files (галерея) и Groups (категории)."""
-    if request.session.get('role') != 'admin':
-        return RedirectResponse('/', status_code=303)
+async def content_mgmt_tags_manage(request: Request, user: dict = Depends(require_admin)):
+    """Tags management → Content Management SPA shell (tabs Files/Groups)."""
     s = _get_settings()
-    tab = request.query_params.get('tab', 'gallery')
-    theme = s.get('theme', 'dark')
-    return render_template(
-        request, 'content-mgmt/tags.html', page='content-mgmt', theme=theme,
-        s=s, tab=tab, cm_tab=tab,
-        LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
-    )
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
 @pages_router.get('/content-mgmt/tags-group')
-async def content_mgmt_tags_group(request: Request):
-    """Управление группами/категориями тегов."""
-    if request.session.get('role') != 'admin':
-        return RedirectResponse('/', status_code=303)
+async def content_mgmt_tags_group(request: Request, user: dict = Depends(require_admin)):
+    """Tag groups/categories → Content Management SPA shell."""
     s = _get_settings()
-    theme = s.get('theme', 'dark')
-    return render_template(
-        request, 'content-mgmt/tags.html', page='content-mgmt', theme=theme,
-        s=s, tab='groups', cm_tab='groups',
-        LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
-    )
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
 @pages_router.get('/content-mgmt/comics-edit')
 async def content_mgmt_comics_edit(request: Request, user: dict = Depends(require_admin)):
-    """Редактор комиксов: создание/удаление/сортировка страниц."""
+    """Comics editor → Content Management SPA shell."""
     s = _get_settings()
-    return render_template(
-        request, 'shared/comics-list.html', page='content-mgmt', mode='edit', s=s,
-        LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
-    )
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
-@pages_router.get('/nhentai-search')
-async def nhentai_search_page(request: Request, user: dict = Depends(require_admin)):
-    """Redirect to new content search with NHentai tab."""
-    return RedirectResponse('/content-mgmt/search?site=nhentai', status_code=303)
-
-
-@pages_router.get('/content-mgmt/comics-tags')
-async def comics_tags_page(request: Request, user: dict = Depends(require_admin)):
-    """Comics grid + tag panel drag-to-tag."""
+@pages_router.get('/content-mgmt/')
+async def content_mgmt_index(request: Request, user: dict = Depends(require_admin)):
+    """Content Management SPA base (trailing slash for createWebHistory)."""
     s = _get_settings()
-    return render_template(request, 'content-mgmt/tags.html', page='content-mgmt/comics-tags', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
-@pages_router.get('/content-mgmt/search')
-async def content_search_page(request: Request, user: dict = Depends(require_admin)):
-    """New unified search page (R34, Danbooru, NHentai)."""
+@pages_router.get('/content-mgmt/{path:path}')
+async def content_mgmt_catchall(request: Request, path: str, user: dict = Depends(require_admin)):
+    """Content Management SPA deep links (200, not redirect — bookmarks stay).
+
+    Only whitelisted live SPA routes get the shell; anything else is a 404
+    (C6: dead URLs like /content-mgmt/search, /search-legacy, /comics-tags
+    must NOT fall through to the SPA).
+    """
+    if path not in _LIVE_CM_SPA_PATHS:
+        raise HTTPException(status_code=404, detail='Not Found')
     s = _get_settings()
-    return render_template(request, 'content-search.html', page='content-search', s=s)
-
-
-@pages_router.get('/content-mgmt/search-legacy')
-async def content_search_legacy(request: Request, user: dict = Depends(require_admin)):
-    s = _get_settings()
-    return render_template(request, 'content-search.html', page='content-search', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)

@@ -10,7 +10,7 @@ import time
 
 import httpx
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 
 from backends import fetch_tags
@@ -24,7 +24,7 @@ from ..tasks.scan import quick_scan as _quick_scan
 import credential_store
 
 from .. import render_template
-from ..auth import _admin_required, require_admin, require_auth
+from ..auth import _admin_required, _auth_required, require_admin, require_auth
 from ..config import UA
 from ..database import _has_non_meta_tags, get_async_session
 from ..helpers import (
@@ -39,6 +39,96 @@ from ..helpers import (
 )
 
 misc_router = APIRouter()
+
+
+# ─── Setup (first run, D5) ──────────────────────────
+#
+# Первый запуск: пользователей в БД нет, middleware уводит все страницы на
+# /setup. Здесь создаётся ЕДИНСТВЕННЫЙ god-аккаунт (D7: god не назначается
+# через admin API) + выбирается deployment mode + media_dir + API keys.
+# После успешного setup gate _has_users() закрывается — вход обязателен.
+
+_SETUP_PER_SITE_KEYS = {
+    'rule34': ['uid', 'key'],
+    'danbooru': ['login', 'key'],
+    'nhentai': ['key'],
+    'ehentai': ['key'],
+    'joyreactor': ['username', 'password'],
+}
+
+_SETUP_DEPLOYMENT_MODES = frozenset({'personal', 'public'})
+
+
+@misc_router.get('/setup')
+async def setup_page(request: Request):
+    """Первый запуск: страница создания god-аккаунта и базовых настроек."""
+    from ..auth import _has_users
+    if await _has_users():
+        return RedirectResponse('/login', status_code=303)
+    s = load_settings()
+    return render_template(request, 'setup.html', page='setup', s=s, theme=s.get('theme', 'dark'))
+
+
+@misc_router.post('/setup')
+async def setup_submit(request: Request):
+    """Создание god-аккаунта + deployment/media_dir/API keys (только при пустой БД).
+
+    Единственное легальное место создания god-роли: пишем напрямую в users
+    (тот же ORM/session-путь, что и admin-эндпоинты, но без god-guard'а).
+    """
+    from ..auth import _has_users, _invalidate_users_cache
+    if await _has_users():
+        return JSONResponse(status_code=404, content={'error': 'already_setup'})
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+
+    username = str(data.get('username', '')).strip().lower()
+    password = str(data.get('password', ''))
+    if not username or len(password) < 4:
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
+    deployment = data.get('deployment', 'personal')
+    if deployment not in _SETUP_DEPLOYMENT_MODES:
+        deployment = 'personal'
+
+    from werkzeug.security import generate_password_hash
+    from .admin import preset_permissions
+
+    async with get_async_session() as session:
+        taken = (await session.execute(
+            text('SELECT 1 FROM users WHERE username = :u'), {'u': username})).fetchone()
+        if taken:
+            return JSONResponse(status_code=400, content={'error': 'username_taken'})
+        await session.execute(
+            text('INSERT INTO users (username, password_hash, role, permissions) '
+                 'VALUES (:u, :p, :role, :perms)'),
+            {'u': username, 'p': generate_password_hash(password),
+             'role': 'god', 'perms': preset_permissions('god')},
+        )
+        await session.commit()
+
+    s = load_settings()
+    s['deployment'] = deployment
+    media_dir = str(data.get('media_dir') or '').strip()
+    if media_dir:
+        s['media_dir'] = os.path.expanduser(media_dir)
+    creds = data.get('credentials')
+    if isinstance(creds, dict):
+        s.setdefault('credentials', {})
+        for site, fields in _SETUP_PER_SITE_KEYS.items():
+            site_data = creds.get(site)
+            if not isinstance(site_data, dict):
+                continue
+            for f in fields:
+                val = str(site_data.get(f) or '').strip()
+                if val:
+                    s['credentials'].setdefault(site, {})[f] = val
+    save_settings(s)
+    _state.settings = load_settings()
+
+    _invalidate_users_cache()
+    log_info_green('Setup complete: GOD account "%s" created (deployment=%s)', username, deployment)
+    return {'ok': True, 'redirect': '/login'}
 
 
 # ── Similar ───────────────────────────────────
@@ -67,11 +157,14 @@ async def settings_page(request: Request):
 
 # ─── API: Settings ───────────────────────────
 
+# Пути/бэкенды/метрики/креды меняет только admin; это косметика (D6).
+_USER_EDITABLE_SETTINGS_KEYS = frozenset({'theme', 'effects', 'three_bg', 'browser_cache'})
+
 
 @misc_router.get('/api/settings')
 async def api_settings_get(request: Request):
-    """GET — вернуть все настройки."""
-    auth = _admin_required(request)
+    """GET — вернуть настройки (любому авторизованному; admin-гейт снят в D6)."""
+    auth = _auth_required(request)
     if auth:
         return auth
     return load_settings()
@@ -79,13 +172,20 @@ async def api_settings_get(request: Request):
 
 @misc_router.post('/api/settings')
 async def api_settings_post(request: Request):
-    """POST — обновить указанные поля настроек."""
-    auth = _admin_required(request)
+    """POST — обновить указанные поля настроек.
+
+    Доступно всем авторизованным. Не-админ может менять только косметические
+    поля (_USER_EDITABLE_SETTINGS_KEYS); admin-only поля из его payload
+    отбрасываются, а не применяются.
+    """
+    auth = _auth_required(request)
     if auth:
         return auth
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
+    if request.session.get('role') not in ('admin', 'god'):
+        data = {k: v for k, v in data.items() if k in _USER_EDITABLE_SETTINGS_KEYS}
     s = load_settings()
     old_media_dir = s.get('media_dir', '')
     if 'credentials' in data:
@@ -98,7 +198,7 @@ async def api_settings_post(request: Request):
                                  ('nh_key', 'nhentai', 'key'), ('eh_key', 'ehentai', 'key')]:
         if old_k in data:
             s.setdefault('credentials', {}).setdefault(site, {})[cred_k] = data[old_k]
-    for k in ('media_dir', 'theme', 'three_bg', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir'):
+    for k in ('media_dir', 'theme', 'effects', 'three_bg', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir'):
         if k in data:
             s[k] = os.path.expanduser(data[k]) if k == 'media_dir' else data[k]
     if 'log_level' in data:

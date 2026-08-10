@@ -37,8 +37,12 @@ def _normalize_path(path: str) -> str:
 
 
 def _authorized(request: Request) -> bool:
-    """Dual-auth: admin-сессия ИЛИ валидный Bearer metrics_token."""
-    if request.session.get('role') == 'admin':
+    """Dual-auth: admin-сессия ИЛИ валидный Bearer metrics_token.
+
+    Роли admin и god обе обладают admin-правами (D5: первый аккаунт = god;
+    require_admin в auth.py принимает ('admin', 'god')).
+    """
+    if request.session.get('role') in ('admin', 'god'):
         return True
     header = request.headers.get('authorization', '')
     if header.startswith('Bearer '):

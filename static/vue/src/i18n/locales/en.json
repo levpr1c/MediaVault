@@ -33,7 +33,8 @@
       "chartDevices": "Logins by device",
       "chartDownloads": "Downloads by site",
       "recentActivity": "Recent files",
-      "emptyActivity": "No recent files"
+      "emptyActivity": "No recent files",
+      "addedAt": "Added"
     },
     "users": {
       "username": "Username",
@@ -42,6 +43,8 @@
       "actions": "Actions",
       "add": "Add User",
       "roleAdmin": "Admin",
+      "roleModerator": "Moderator",
+      "roleGod": "Owner",
       "roleUser": "User",
       "you": "(you)",
       "empty": "No users yet",
@@ -54,7 +57,19 @@
       "userDeleted": "User deleted",
       "roleChanged": "Role updated",
       "passwordChanged": "Password updated",
-      "lastAdminGuard": "Cannot delete the last admin"
+      "lastAdminGuard": "Cannot delete the last admin",
+      "permissions": "Permissions",
+      "perm": {
+        "view": "View",
+        "search": "Search",
+        "download": "Download",
+        "tag": "Tag",
+        "comics": "Comics",
+        "admin": "Admin"
+      },
+      "save": "Save",
+      "saveSuccess": "Permissions saved",
+      "saveError": "Failed to save permissions"
     },
     "database": {
       "file": "File",
@@ -212,6 +227,11 @@
       "database": "Database",
       "account": "Account"
     },
+    "language": {
+      "label": "Language",
+      "en": "English",
+      "ru": "Russian"
+    },
     "theme": {
       "label": "Theme",
       "dark": "Dark",
@@ -297,5 +317,154 @@
     "add": "Add",
     "loading": "Loading...",
     "error": "Error"
+  },
+  "cm": {
+    "title": "Content Management",
+    "loading": "Loading…",
+    "nav": {
+      "local": "Local",
+      "tags": "Tags",
+      "manageTags": "Tags management",
+      "tagCategories": "Categories",
+      "tagAliases": "Aliases",
+      "comics": "Comics",
+      "comicsEditor": "Comics editor",
+      "internet": "Internet",
+      "tagfetch": "Tag Fetch",
+      "search": "Search"
+    },
+    "header": {
+      "comicsTags": "Comics Tags",
+      "tagsAuto": "TagFetch Auto",
+      "tagsManual": "TagFetch Manual"
+    },
+    "common": {
+      "add": "Add",
+      "all": "All",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "deleted": "Deleted",
+      "loading": "Loading…",
+      "save": "Save",
+      "saving": "Saving…"
+    },
+    "comics": {
+      "autoFetch": "Auto-fetch",
+      "coverHint": "Click a file to set cover, arrows to reorder",
+      "created": "Comic created",
+      "create": "Create comic",
+      "edit": "Edit comic",
+      "enrich": "Enrich metadata",
+      "exportMeta": "Export metadata",
+      "importMeta": "Import metadata",
+      "metadataExported": "Metadata exported",
+      "metadataImported": "Metadata imported",
+      "noFiles": "No files",
+      "searchFiles": "Search files…",
+      "selected": "Selected",
+      "selectFiles": "Select at least one file",
+      "title": "Comics",
+      "titlePlaceholder": "Comic title…",
+      "titleRequired": "Enter a title",
+      "updated": "Comic updated"
+    },
+    "tagAliases": {
+      "alias": "Alias",
+      "aliasPlaceholder": "Alias (e.g. hypno)",
+      "empty": "No aliases found",
+      "fetch": "Import from Danbooru",
+      "fetchOk": "Imported aliases: {n} (pages: {p})",
+      "searchPlaceholder": "Search by alias or tag…",
+      "source": "Source",
+      "tag": "Tag",
+      "tagPlaceholder": "Tag (e.g. hypnotized)",
+      "title": "Tag aliases"
+    },
+    "tagCategories": {
+      "empty": "No tags",
+      "loadError": "Load error:",
+      "noCategories": "No categories found",
+      "searchPlaceholder": "Search tag…",
+      "title": "Tag categories"
+    },
+    "tagfetch": {
+      "auto": "Auto",
+      "autoDesc": "Batch tag lookup with progress",
+      "hint": "Look up tags by MD5 hash on Rule34 and Danbooru. Choose a mode:",
+      "manual": "Manual",
+      "manualDesc": "Pick a single file — get tags from sources",
+      "title": "Tag Fetch"
+    },
+    "tags": {
+      "addTag": "Add tag…",
+      "all": "All",
+      "close": "Close",
+      "comics": "Comics",
+      "comicsEmpty": "No comics found",
+      "files": "Files",
+      "filesWithoutTags": "Untagged",
+      "findOriginals": "Originals",
+      "findOriginalsUnavailable": "Find Originals is unavailable in SPA",
+      "mediaDirEmpty": "No files found",
+      "nextPage": "→",
+      "noPageTags": "No tags",
+      "noTags": "No tags found",
+      "page": "p.",
+      "pageTags": "Page tags",
+      "prevPage": "←",
+      "removeTag": "Remove tag",
+      "searchComics": "Search comics…",
+      "searchFiles": "Search files…",
+      "searchTags": "Search tags…",
+      "sort": "Sort",
+      "sortByName": "By name",
+      "sortByNewest": "Newest first",
+      "sortByOldest": "Oldest first",
+      "uncategorized": "Uncategorized"
+    }
+  },
+  "mv": {
+    "title": "MediaVault",
+    "nav": {
+      "admin": "Admin",
+      "contentMgmt": "Content Management",
+      "gallery": "Gallery",
+      "search": "Search"
+    },
+    "catalog": {
+      "count": "{n} comics",
+      "empty": "No comics yet",
+      "emptyHint": "Comics added in Content Management will appear here.",
+      "loadError": "Failed to load comics",
+      "pages": "{n} p.",
+      "refresh": "Refresh",
+      "retry": "Retry",
+      "title": "Comics",
+      "untitled": "Untitled"
+    },
+    "reader": {
+      "back": "Back to catalog",
+      "loadError": "Failed to load comic",
+      "loading": "Loading…",
+      "notFound": "Comic not found",
+      "notFoundHint": "This comic does not exist or was removed."
+    },
+    "viewer": {
+      "closeZoom": "Close zoom",
+      "lightbox": "Page mode",
+      "next": "Next page",
+      "noPages": "This comic has no pages",
+      "pageAlt": "Page {n}",
+      "prev": "Previous page",
+      "scroll": "Scroll mode",
+      "spread": "Spread mode",
+      "zoomHint": "Drag to pan · scroll to zoom · Esc to close",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out"
+    },
+    "modal": {
+      "close": "Close",
+      "openPage": "Open as page"
+    }
   }
 }

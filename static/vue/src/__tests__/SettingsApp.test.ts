@@ -5,13 +5,12 @@ import i18n from '../i18n'
 import SettingsApp from '../settings/SettingsApp.vue'
 import { useSettingsStore } from '../settings/stores/useSettingsStore'
 
-/* ═══════════════════════════════════════════════════════════════
- * T9: SettingsApp — страница настроек в основном бандле.
- * (a) рендер 3 табов; (b) save → POST /api/settings с merged patch
- *     включая metrics_*; (c) 403 → error toast, состояние не меняется;
- * (d) смена пароля → /api/set_password; (e) mount-логика main.ts
- *     (через settings/mount.ts — #mv-settings + dynamic import).
- * ═══════════════════════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════════════════
+ * T9 + D6: SettingsApp — 2 таба (appearance + account), database
+ * переехал в админку. (a) рендер 2 табов; (b) three_bg →
+ * POST /api/settings; (c) 403 → error toast, состояние не меняется;
+ * (d) смена пароля → /api/set_password; (e) mount-логика main.ts.
+ * ═══════════════════════════════════════════════════════════ */
 
 interface MockResponse {
   ok: boolean
@@ -53,56 +52,49 @@ beforeEach(() => {
     `<div id="mv-settings" data-settings='${JSON.stringify(settings)}' ` +
     `data-username="root" data-is-admin="true"></div>`
   i18n.global.locale.value = 'en'
+  document.documentElement.lang = 'en'
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
+  document.documentElement.lang = 'en'
 })
 
 describe('SettingsApp', () => {
-  it('(a) renders 3 tabs (appearance / database / account)', async () => {
+  it('(a) renders 2 tabs (appearance / account), no database tab', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
     const wrapper = mountApp()
     await flushPromises()
 
     const tabs = wrapper.findAll('.st-tab')
-    expect(tabs).toHaveLength(3)
+    expect(tabs).toHaveLength(2)
     expect(tabs[0]!.text()).toContain('Appearance')
-    expect(tabs[1]!.text()).toContain('Database')
-    expect(tabs[2]!.text()).toContain('Account')
+    expect(tabs[1]!.text()).toContain('Account')
+    expect(wrapper.text()).not.toContain('Database')
   })
 
-  it('(b) save posts merged patch incl. metrics_* to /api/settings', async () => {
+  it('(b) three_bg toggle posts {three_bg: false} to /api/settings', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                                    // GET /api/settings
-      .mockResolvedValueOnce(okJson({ mounted: true, empty: false }))             // GET /api/mount-check
       .mockResolvedValueOnce(okJson({ ok: true, scan_needed: false }))            // POST /api/settings
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
     await flushPromises()
 
-    await wrapper.findAll('.st-tab')[1]!.trigger('click') // database tab
-    await wrapper.find('#st-fetch-backend-rule34').setValue('gallerydl')
-    await wrapper.find('#st-metrics-interval').setValue('600')
-    await wrapper.find('#st-metrics-token').setValue('tok123')
-    await wrapper.find('.st-db-save').trigger('click')
+    // Два switch: effects (0) и three_bg (1)
+    await wrapper.findAll('.st-switch input')[1]!.trigger('change')
     await flushPromises()
 
-    const postCall = fetchMock.mock.calls[2]!
+    const postCall = fetchMock.mock.calls[1]!
     expect(postCall[0]).toBe('/api/settings')
     expect(postCall[1]).toMatchObject({ method: 'POST' })
-    const body = JSON.parse(postCall[1]!.body as string) as Record<string, unknown>
-    expect(body.fetch_backend).toEqual({ rule34: 'gallerydl', danbooru: 'api_raw', nhentai: 'api_raw', ehentai: 'api_raw' })
-    expect(body.metrics_snapshot_interval_sec).toBe(600)
-    expect(body.metrics_retention_days).toBe(7)
-    expect(body.metrics_token).toBe('tok123')
+    expect(JSON.parse(postCall[1]!.body as string)).toEqual({ three_bg: false })
   })
 
   it('(c) 403 on save shows error toast and keeps store state + UI value', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                                    // GET /api/settings
-      .mockResolvedValueOnce(okJson({ mounted: true, empty: false }))             // GET /api/mount-check
       .mockResolvedValueOnce(failJson(403, 'forbidden'))                          // POST /api/settings → 403
     vi.stubGlobal('fetch', fetchMock)
     const pinia = createPinia()
@@ -126,20 +118,19 @@ describe('SettingsApp', () => {
   it('(d) account tab password flow posts to /api/set_password', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                                    // GET /api/settings
-      .mockResolvedValueOnce(okJson({ mounted: true, empty: false }))             // GET /api/mount-check
       .mockResolvedValueOnce(okJson({ ok: true }))                                // POST /api/set_password
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
     await flushPromises()
 
-    await wrapper.findAll('.st-tab')[2]!.trigger('click') // account tab
+    await wrapper.findAll('.st-tab')[1]!.trigger('click') // account tab
     await wrapper.find('#st-pw-current').setValue('oldpass')
     await wrapper.find('#st-pw-new').setValue('newpass123')
     await wrapper.find('#st-pw-confirm').setValue('newpass123')
     await wrapper.find('.st-pw-submit').trigger('click')
     await flushPromises()
 
-    const postCall = fetchMock.mock.calls[2]!
+    const postCall = fetchMock.mock.calls[1]!
     expect(postCall[0]).toBe('/api/set_password')
     expect(postCall[1]).toMatchObject({ method: 'POST' })
     expect(JSON.parse(postCall[1]!.body as string)).toEqual({ current_password: 'oldpass', password: 'newpass123' })
@@ -157,16 +148,20 @@ describe('SettingsApp', () => {
     expect(el.textContent).toContain('Appearance')
   })
 
-  it('shows read-only note for non-admin and keeps seeded data', async () => {
+  it('non-admin sees no readonly note, controls are enabled, seed username shown', async () => {
     document.body.innerHTML =
       `<div id="mv-settings" data-settings='${JSON.stringify(settings)}' ` +
       `data-username="bob" data-is-admin="false"></div>`
-    // не-админ: GET /api/settings → 403, но seed из шаблона уже есть
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(failJson(403, 'forbidden')))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
     const wrapper = mountApp()
     await flushPromises()
 
-    expect(wrapper.find('.st-readonly-note').exists()).toBe(true)
-    expect((wrapper.find('#st-media-dir').element as HTMLInputElement).value).toBe('/mnt/media')
+    expect(wrapper.find('.st-readonly-note').exists()).toBe(false)
+    // первый theme-кнопка (после двух language-кнопок) не отключена
+    const darkBtn = wrapper.findAll('.st-btn-outline')[2]!
+    expect((darkBtn.element as HTMLButtonElement).disabled).toBe(false)
+    // username из seed показан в account-табе
+    await wrapper.findAll('.st-tab')[1]!.trigger('click')
+    expect(wrapper.find('.st-username').text()).toBe('bob')
   })
 })

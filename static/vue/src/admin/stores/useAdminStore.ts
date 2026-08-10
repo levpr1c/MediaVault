@@ -7,6 +7,7 @@ export interface AdminUser {
   id: number
   username: string
   role: string
+  permissions: string | null
   created_at: string | null
 }
 
@@ -27,6 +28,9 @@ export interface RecentActivityItem {
   path: string
   filetype: string
   file_mtime: string
+  width: number
+  height: number
+  added_at: string
 }
 
 interface HistoryResponse {
@@ -153,11 +157,15 @@ export const useAdminStore = defineStore('admin', () => {
     await loadUsers()
   }
 
-  async function setRole(id: number, role: string): Promise<void> {
+  // Роль + необязательные permissions (JSON-строка {perm: bool}, D4).
+  // permissions не передан → backend подставит пресет по роли.
+  async function updateUserRole(id: number, role: string, permissions?: string): Promise<void> {
+    const body: Record<string, unknown> = { role }
+    if (permissions !== undefined) body.permissions = permissions
     await mutateJson(`/api/admin/users/${id}/role`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role }),
+      body: JSON.stringify(body),
     })
     await loadUsers()
   }
@@ -185,7 +193,7 @@ export const useAdminStore = defineStore('admin', () => {
     loadDashboard,
     addUser,
     deleteUser,
-    setRole,
+    updateUserRole,
     setPassword,
   }
 })

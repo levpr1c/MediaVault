@@ -2,9 +2,14 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  PhCaretDown,
+  PhCaretRight,
   PhCheck,
+  PhCrown,
+  PhFloppyDisk,
   PhKey,
   PhShieldCheck,
+  PhShieldStar,
   PhTrash,
   PhUser,
   PhUserPlus,
@@ -12,6 +17,14 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import { useAdminStore, type AdminUser } from '../stores/useAdminStore'
+import {
+  ASSIGNABLE_ROLES,
+  KNOWN_PERMS,
+  ROLE_PRESETS,
+  parsePermissions,
+  type Perm,
+  type UserRole,
+} from '../utils/hasPerm'
 
 const { t } = useI18n()
 const store = useAdminStore()
@@ -40,8 +53,24 @@ function canDelete(u: AdminUser): boolean {
   return !isSelf(u) && !isLastAdmin(u)
 }
 
-function canToggleRole(u: AdminUser): boolean {
-  return !isSelf(u) && !isLastAdmin(u)
+function roleLabel(role: string): string {
+  if (role === 'god') return t('admin.users.roleGod')
+  if (role === 'moderator') return t('admin.users.roleModerator')
+  if (role === 'admin') return t('admin.users.roleAdmin')
+  return t('admin.users.roleUser')
+}
+
+function roleBadgeClass(role: string): string {
+  if (role === 'god') return 'uv-role-god'
+  if (role === 'moderator') return 'uv-role-moderator'
+  if (role === 'admin') return 'uv-role-admin'
+  return 'uv-role-user'
+}
+
+function roleOptionLabel(role: string): string {
+  if (role === 'admin') return t('admin.users.roleAdmin')
+  if (role === 'moderator') return t('admin.users.roleModerator')
+  return t('admin.users.roleUser')
 }
 
 function formatCreated(value: string | number | null): string {
@@ -126,14 +155,80 @@ async function confirmDelete(): Promise<void> {
   }
 }
 
-async function toggleRole(u: AdminUser): Promise<void> {
-  if (!canToggleRole(u)) return
-  const newRole = u.role === 'admin' ? 'user' : 'admin'
+// ── Раскрывашка прав (D4) ──
+const expandedId = ref<number | null>(null)
+const savingId = ref<number | null>(null)
+const draft = reactive<Record<number, { role: string; perms: Record<Perm, boolean> }>>({})
+
+function isExpanded(u: AdminUser): boolean {
+  return expandedId.value === u.id
+}
+
+function isGodUser(u: AdminUser): boolean {
+  return u.role === 'god'
+}
+
+function canEditRole(u: AdminUser): boolean {
+  return !isSelf(u) && !isGodUser(u) && !isLastAdmin(u)
+}
+
+function canEditPerms(u: AdminUser): boolean {
+  return !isSelf(u) && !isGodUser(u)
+}
+
+function canSave(u: AdminUser): boolean {
+  return !isGodUser(u)
+}
+
+// Пресет роли + overlay явных permissions (для отсутствующих ключей — пресет,
+// как в backend has_permission).
+function initPerms(role: string, raw: string | null): Record<Perm, boolean> {
+  const preset = ROLE_PRESETS[role as UserRole] ?? ROLE_PRESETS.user
+  const out = {} as Record<Perm, boolean>
+  for (const p of KNOWN_PERMS) out[p] = preset.includes(p)
+  const parsed = parsePermissions(raw)
+  if (parsed !== null) {
+    for (const p of KNOWN_PERMS) {
+      if (p in parsed) out[p] = Boolean(parsed[p])
+    }
+  }
+  return out
+}
+
+function ensureDraft(u: AdminUser): void {
+  if (draft[u.id]) return
+  draft[u.id] = { role: u.role, perms: initPerms(u.role, u.permissions) }
+}
+
+function toggleExpand(u: AdminUser): void {
+  if (expandedId.value === u.id) {
+    expandedId.value = null
+    return
+  }
+  ensureDraft(u)
+  expandedId.value = u.id
+}
+
+// Смена роли → чекбоксы из пресета новой роли (ручные правки теряются).
+function onRoleChange(u: AdminUser): void {
+  const d = draft[u.id]
+  if (!d) return
+  d.perms = initPerms(d.role, null)
+}
+
+async function savePermissions(u: AdminUser): Promise<void> {
+  const d = draft[u.id]
+  if (!d) return
+  savingId.value = u.id
   try {
-    await store.setRole(u.id, newRole)
-    showToast('success', t('admin.users.roleChanged'))
+    await store.updateUserRole(u.id, d.role, JSON.stringify(d.perms))
+    showToast('success', t('admin.users.saveSuccess'))
+    delete draft[u.id]
+    expandedId.value = null
   } catch (err) {
-    showToast('error', errorText(err))
+    showToast('error', `${t('admin.users.saveError')}: ${errorText(err)}`)
+  } finally {
+    savingId.value = null
   }
 }
 
@@ -186,44 +281,87 @@ async function confirmPassword(): Promise<void> {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="u in users" :key="u.id" class="uv-user-row">
-              <td>
-                <span class="uv-username">{{ u.username }}</span>
-                <span v-if="isSelf(u)" class="uv-self-badge">{{ t('admin.users.you') }}</span>
-              </td>
-              <td>
-                <span class="uv-role-badge" :class="u.role === 'admin' ? 'uv-role-admin' : 'uv-role-user'">
-                  <PhShieldCheck v-if="u.role === 'admin'" class="uv-role-icon" />
-                  <PhUser v-else class="uv-role-icon" />
-                  {{ u.role === 'admin' ? t('admin.users.roleAdmin') : t('admin.users.roleUser') }}
-                </span>
-              </td>
-              <td class="uv-created">{{ formatCreated(u.created_at) }}</td>
-              <td class="uv-actions">
-                <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.users.setPassword')" @click="openPassword(u)">
-                  <PhKey class="uv-btn-icon" />
-                  <span>{{ t('admin.users.setPassword') }}</span>
-                </button>
-                <button
-                  class="uv-btn uv-btn-sm uv-role-btn"
-                  :disabled="!canToggleRole(u)"
-                  :title="canToggleRole(u) ? '' : t('admin.users.lastAdminGuard')"
-                  @click="toggleRole(u)"
-                >
-                  <PhUser class="uv-btn-icon" />
-                  <span>{{ u.role === 'admin' ? t('admin.users.roleUser') : t('admin.users.roleAdmin') }}</span>
-                </button>
-                <button
-                  class="uv-btn uv-btn-sm uv-btn-danger uv-delete-btn"
-                  :disabled="!canDelete(u)"
-                  :title="canDelete(u) ? '' : t('admin.users.lastAdminGuard')"
-                  @click="openDelete(u)"
-                >
-                  <PhTrash class="uv-btn-icon" />
-                  <span>{{ t('common.delete') }}</span>
-                </button>
-              </td>
-            </tr>
+            <template v-for="u in users" :key="u.id">
+              <tr class="uv-user-row">
+                <td>
+                  <span class="uv-username">{{ u.username }}</span>
+                  <span v-if="isSelf(u)" class="uv-self-badge">{{ t('admin.users.you') }}</span>
+                </td>
+                <td>
+                  <span class="uv-role-badge" :class="roleBadgeClass(u.role)">
+                    <PhCrown v-if="u.role === 'god'" class="uv-role-icon" />
+                    <PhShieldStar v-else-if="u.role === 'moderator'" class="uv-role-icon" />
+                    <PhShieldCheck v-else-if="u.role === 'admin'" class="uv-role-icon" />
+                    <PhUser v-else class="uv-role-icon" />
+                    {{ roleLabel(u.role) }}
+                  </span>
+                </td>
+                <td class="uv-created">{{ formatCreated(u.created_at) }}</td>
+                <td class="uv-actions">
+                  <button
+                    class="uv-btn uv-btn-sm uv-expand-btn"
+                    :class="{ 'uv-expand-open': isExpanded(u) }"
+                    :aria-expanded="isExpanded(u)"
+                    @click="toggleExpand(u)"
+                  >
+                    <PhCaretDown v-if="isExpanded(u)" class="uv-btn-icon" />
+                    <PhCaretRight v-else class="uv-btn-icon" />
+                    <span>{{ t('admin.users.permissions') }}</span>
+                  </button>
+                  <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.users.setPassword')" @click="openPassword(u)">
+                    <PhKey class="uv-btn-icon" />
+                    <span>{{ t('admin.users.setPassword') }}</span>
+                  </button>
+                  <button
+                    class="uv-btn uv-btn-sm uv-btn-danger uv-delete-btn"
+                    :disabled="!canDelete(u)"
+                    :title="canDelete(u) ? '' : t('admin.users.lastAdminGuard')"
+                    @click="openDelete(u)"
+                  >
+                    <PhTrash class="uv-btn-icon" />
+                    <span>{{ t('common.delete') }}</span>
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="isExpanded(u)" class="uv-perm-row">
+                <td colspan="4">
+                  <div class="uv-perm-panel">
+                    <div class="uv-perm-field">
+                      <span class="uv-field-label">{{ t('admin.users.role') }}</span>
+                      <select
+                        class="uv-input uv-perm-select"
+                        v-model="draft[u.id].role"
+                        :disabled="!canEditRole(u)"
+                        :title="isLastAdmin(u) ? t('admin.users.lastAdminGuard') : ''"
+                        @change="onRoleChange(u)"
+                      >
+                        <template v-if="u.role === 'god'">
+                          <option value="god">{{ t('admin.users.roleGod') }}</option>
+                        </template>
+                        <template v-else>
+                          <option v-for="r in ASSIGNABLE_ROLES" :key="r" :value="r">{{ roleOptionLabel(r) }}</option>
+                        </template>
+                      </select>
+                    </div>
+                    <div class="uv-perm-checks">
+                      <span class="uv-field-label uv-perm-checks-label">{{ t('admin.users.permissions') }}</span>
+                      <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
+                        <input type="checkbox" v-model="draft[u.id].perms[p]" :disabled="!canEditPerms(u)" />
+                        <span>{{ t('admin.users.perm.' + p) }}</span>
+                      </label>
+                    </div>
+                    <button
+                      class="uv-btn uv-btn-sm uv-btn-primary uv-perm-save"
+                      :disabled="!canSave(u) || savingId === u.id"
+                      @click="savePermissions(u)"
+                    >
+                      <PhFloppyDisk class="uv-btn-icon" />
+                      {{ t('admin.users.save') }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -534,9 +672,89 @@ async function confirmPassword(): Promise<void> {
   color: var(--accent);
 }
 
+.uv-role-moderator {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success);
+}
+
+.uv-role-god {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #f59e0b;
+}
+
 .uv-role-user {
   background: color-mix(in srgb, var(--text2) 14%, transparent);
   color: var(--text2);
+}
+
+/* ─── Permissions expander (D4) ─── */
+.uv-expand-btn.uv-expand-open {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.uv-perm-panel {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px 28px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+
+.uv-perm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.uv-perm-select {
+  cursor: pointer;
+}
+
+.uv-perm-select:disabled {
+  cursor: not-allowed;
+}
+
+.uv-perm-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+
+.uv-perm-checks-label {
+  margin-right: 2px;
+}
+
+.uv-perm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.uv-perm-check input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+.uv-perm-check input[type='checkbox']:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.uv-perm-check:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.uv-perm-save {
+  margin-left: auto;
 }
 
 /* ─── Modal ─── */

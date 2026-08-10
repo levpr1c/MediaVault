@@ -33,7 +33,8 @@
       "chartDevices": "Логины по устройствам",
       "chartDownloads": "Загрузки по сайтам",
       "recentActivity": "Недавние файлы",
-      "emptyActivity": "Нет недавних файлов"
+      "emptyActivity": "Нет недавних файлов",
+      "addedAt": "Добавлено"
     },
     "users": {
       "username": "Имя пользователя",
@@ -42,6 +43,8 @@
       "actions": "Действия",
       "add": "Добавить",
       "roleAdmin": "Админ",
+      "roleModerator": "Модератор",
+      "roleGod": "Владелец",
       "roleUser": "Пользователь",
       "you": "(вы)",
       "empty": "Нет пользователей",
@@ -54,7 +57,19 @@
       "userDeleted": "Пользователь удалён",
       "roleChanged": "Роль обновлена",
       "passwordChanged": "Пароль обновлён",
-      "lastAdminGuard": "Нельзя удалить последнего админа"
+      "lastAdminGuard": "Нельзя удалить последнего админа",
+      "permissions": "Права",
+      "perm": {
+        "view": "Просмотр",
+        "search": "Поиск",
+        "download": "Скачивание",
+        "tag": "Теги",
+        "comics": "Комиксы",
+        "admin": "Админка"
+      },
+      "save": "Сохранить",
+      "saveSuccess": "Права сохранены",
+      "saveError": "Не удалось сохранить права"
     },
     "database": {
       "file": "Файл",
@@ -212,6 +227,11 @@
       "database": "База данных",
       "account": "Аккаунт"
     },
+    "language": {
+      "label": "Язык",
+      "en": "English",
+      "ru": "Русский"
+    },
     "theme": {
       "label": "Тема",
       "dark": "Тёмная",
@@ -297,5 +317,154 @@
     "add": "Добавить",
     "loading": "Загрузка...",
     "error": "Ошибка"
+  },
+  "cm": {
+    "title": "Content Management",
+    "loading": "Загрузка…",
+    "nav": {
+      "local": "Локально",
+      "tags": "Теги",
+      "manageTags": "Управление тегами",
+      "tagCategories": "Категории",
+      "tagAliases": "Алиасы",
+      "comics": "Комиксы",
+      "comicsEditor": "Редактор комиксов",
+      "internet": "Интернет",
+      "tagfetch": "Поиск тегов",
+      "search": "Поиск"
+    },
+    "header": {
+      "comicsTags": "Комиксы · теги",
+      "tagsAuto": "Теги · авто",
+      "tagsManual": "Теги · вручную"
+    },
+    "common": {
+      "add": "Добавить",
+      "all": "Все",
+      "cancel": "Отмена",
+      "delete": "Удалить",
+      "deleted": "Удалено",
+      "loading": "Загрузка…",
+      "save": "Сохранить",
+      "saving": "Сохранение…"
+    },
+    "comics": {
+      "autoFetch": "Авто-фетч",
+      "coverHint": "Клик по файлу — обложка, стрелки — порядок",
+      "created": "Комикс создан",
+      "create": "Создать комикс",
+      "edit": "Редактировать комикс",
+      "enrich": "Обогатить метаданные",
+      "exportMeta": "Экспорт метаданных",
+      "importMeta": "Импорт метаданных",
+      "metadataExported": "Метаданные экспортированы",
+      "metadataImported": "Метаданные импортированы",
+      "noFiles": "Нет файлов",
+      "searchFiles": "Поиск файлов…",
+      "selected": "Выбрано",
+      "selectFiles": "Выберите хотя бы один файл",
+      "title": "Комиксы",
+      "titlePlaceholder": "Название комикса…",
+      "titleRequired": "Введите название",
+      "updated": "Комикс обновлён"
+    },
+    "tagAliases": {
+      "alias": "Алиас",
+      "aliasPlaceholder": "Алиас (например: hypno)",
+      "empty": "Алиасы не найдены",
+      "fetch": "Импорт с Danbooru",
+      "fetchOk": "Импортировано алиасов: {n} (страниц: {p})",
+      "searchPlaceholder": "Поиск по алиасу или тегу…",
+      "source": "Источник",
+      "tag": "Тег",
+      "tagPlaceholder": "Тег (например: hypnotized)",
+      "title": "Алиасы тегов"
+    },
+    "tagCategories": {
+      "empty": "Нет тегов",
+      "loadError": "Ошибка загрузки:",
+      "noCategories": "Категории не найдены",
+      "searchPlaceholder": "Поиск тега…",
+      "title": "Категории тегов"
+    },
+    "tagfetch": {
+      "auto": "Авто",
+      "autoDesc": "Пакетный поиск тегов с прогрессом",
+      "hint": "Поиск тегов по MD5-хешу на Rule34 и Danbooru. Выберите режим:",
+      "manual": "Ручной",
+      "manualDesc": "Выберите один файл — получите теги с источников",
+      "title": "Tag Fetch"
+    },
+    "tags": {
+      "addTag": "Добавить тег…",
+      "all": "Все",
+      "close": "Закрыть",
+      "comics": "Комиксы",
+      "comicsEmpty": "Комиксы не найдены",
+      "files": "Файлы",
+      "filesWithoutTags": "Без тегов",
+      "findOriginals": "Оригиналы",
+      "findOriginalsUnavailable": "Find Originals недоступен в SPA",
+      "mediaDirEmpty": "Файлы не найдены",
+      "nextPage": "→",
+      "noPageTags": "Нет тегов",
+      "noTags": "Теги не найдены",
+      "page": "стр",
+      "pageTags": "Теги страницы",
+      "prevPage": "←",
+      "removeTag": "Удалить тег",
+      "searchComics": "Поиск комиксов…",
+      "searchFiles": "Поиск файлов…",
+      "searchTags": "Поиск тегов…",
+      "sort": "Сортировка",
+      "sortByName": "По имени",
+      "sortByNewest": "Сначала новые",
+      "sortByOldest": "Сначала старые",
+      "uncategorized": "Без категории"
+    }
+  },
+  "mv": {
+    "title": "MediaVault",
+    "nav": {
+      "admin": "Админ",
+      "contentMgmt": "Контент-менеджмент",
+      "gallery": "Галерея",
+      "search": "Поиск"
+    },
+    "catalog": {
+      "count": "{n} комиксов",
+      "empty": "Комиксов пока нет",
+      "emptyHint": "Комиксы, добавленные в Content Management, появятся здесь.",
+      "loadError": "Не удалось загрузить комиксы",
+      "pages": "{n} стр.",
+      "refresh": "Обновить",
+      "retry": "Повторить",
+      "title": "Комиксы",
+      "untitled": "Без названия"
+    },
+    "reader": {
+      "back": "Назад к каталогу",
+      "loadError": "Не удалось загрузить комикс",
+      "loading": "Загрузка…",
+      "notFound": "Комикс не найден",
+      "notFoundHint": "Такого комикса нет или он был удалён."
+    },
+    "viewer": {
+      "closeZoom": "Закрыть зум",
+      "lightbox": "Постраничный режим",
+      "next": "Следующая страница",
+      "noPages": "В комиксе нет страниц",
+      "pageAlt": "Страница {n}",
+      "prev": "Предыдущая страница",
+      "scroll": "Режим ленты",
+      "spread": "Режим разворотов",
+      "zoomHint": "Перетаскивание — панорама · колесо — зум · Esc — закрыть",
+      "zoomIn": "Приблизить",
+      "zoomOut": "Отдалить"
+    },
+    "modal": {
+      "close": "Закрыть",
+      "openPage": "Открыть на странице"
+    }
   }
 }

@@ -98,4 +98,6 @@ def test_record_source_status_sets_gauges():
     metrics.record_source_status('rule34', True, 120)
     assert REGISTRY.get_sample_value('source_status', {'site': 'rule34'}) == 1.0
     assert REGISTRY.get_sample_value('source_latency_ms', {'site': 'rule34'}) == 120.0
-    assert metrics.collect_snapshot()['source_status'] == {'rule34': 1.0}
+    # Другие тесты (auth_client → lifespan → metrics_snapshot_loop warmup) могут
+    # заранее записать source_status по остальным сайтам — проверяем по ключу.
+    assert metrics.collect_snapshot()['source_status'].get('rule34') == 1.0

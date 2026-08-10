@@ -1,0 +1,380 @@
+/* ─── Admin SPA Global Styles ─── */
+
+/* Шрифт IBM Plex Sans: зеркало строк 17-28 static/css/base.css. Админка
+   грузит ТОЛЬКО свой собранный admin.css (не base.css) — без этого блока
+   браузер рендерит системный fallback. Файлы уже на месте в /static/fonts/. */
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* ─── Design tokens (dark + light; mirrors static/css/base.css blocks) ───
+   Admin SPA loads ONLY its own built CSS, never base.css. Views use
+   `var(--x, fallback)` self-references — without :root definitions each one
+   cycles → guaranteed-invalid → var() resolves to initial (transparent bg,
+   0px border). These anchors fix that. Do not remove. */
+:root {
+  --bg:#121212;
+  --surface:#1e1e1e;
+  --surface2:#2a2a2a;
+  --surface3:#383838;
+  --text:#e0e0e0;
+  --text2:#999;
+  --accent:#64b5f6;
+  --accent-hover:#42a5f5;
+  --border:#333;
+  --border-light:#555;
+  --accent-glow:rgba(100,181,246,0.12);
+  --brand:#34d399;
+  --transition:0.2s ease;
+  --theme-transition:.35s ease;
+  --danger:#ef5350;
+  --success:#66bb6a;
+  --warning:#ffc107;
+  --pt-ok:#22c55e;
+  --pt-err:#ef4444;
+  --pt-run:#3b82f6;
+  --pt-idle:#4b5563;
+  --pt-track:#374151;
+  --radius:8px;
+  --font:'IBM Plex Sans',sans-serif;
+}
+
+/* ─── Светлая тема (зеркало base.css light) ───
+   [data-theme="light"] объявлен ПОСЛЕ :root — специфичность одинаковая (0,1,0),
+   каскад решает в пользу светлых токенов. danger/success/warning/radius/font
+   и статус-токены остаются из :root. */
+[data-theme="light"] {
+  --bg:#f5f5f5;
+  --surface:#ffffff;
+  --surface2:#e8e8e8;
+  --text:#1a1a1a;
+  --text2:#666;
+  --accent:#4a90d9;
+  --accent-hover:#357abd;
+  --border:#ddd;
+  --surface3:#d4d4d4;
+  --border-light:#eee;
+  --accent-glow:rgba(74,144,217,0.12);
+  --brand:#34d399;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  transition: background var(--theme-transition), color var(--theme-transition);
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#mv-admin-app {
+  height: 100%;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--surface3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-light);
+}
+
+/* ═══ FX-эффекты (T5) ═══
+   Классы эффектов: блик-проход, подчёркивание, пружина иконок, каскад
+   появления (stagger), ripple-инк и волна смены темы. Все эффекты
+   отключаются при prefers-reduced-motion (блок в конце). */
+
+/* ── Блик-проход ── */
+.fx-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.fx-shine::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -25%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: translateX(-120%);
+  pointer-events: none;
+  z-index: 1;
+  transition: transform 0.5s ease;
+}
+
+.fx-shine:hover::after {
+  /* 280% (не 220%): полоса 50% ширины должна ПОЛНОСТЬЮ покинуть кнопку.
+     translateX отсчитывается от собственной ширины (50% кнопки) → 280%×50% = 140%,
+     левый край = -25% + 140% = 115% — за правым краем (100%), хвост не застревает. */
+  transform: translateX(280%);
+}
+
+/* ── Подчёркивание снизу (nav-ссылки) ── */
+.fx-underline {
+  position: relative;
+}
+
+.fx-underline::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.3s ease;
+  pointer-events: none;
+}
+
+.fx-underline:hover::after,
+.fx-underline--active::after {
+  transform: scaleX(1);
+}
+
+/* ── Пружина иконок (svg) ── */
+.fx-spring {
+  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.fx-spring:hover {
+  transform: scale(1.15);
+}
+
+.fx-spring:active {
+  transform: scale(0.9);
+}
+
+/* ── Каскад появления контента вью ──
+   fill-mode: backwards (не both): после интро элемент возвращается к
+   обычным стилям — инлайн-transform (tilt на KPI-карточках) не перекрывается
+   форвард-филлом. Визуально identical: `to`-кадр == естественное состояние. */
+.fx-stagger > * {
+  animation: fx-fade-up 0.35s backwards;
+}
+
+.fx-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.fx-stagger > *:nth-child(2) { animation-delay: 60ms; }
+.fx-stagger > *:nth-child(3) { animation-delay: 120ms; }
+.fx-stagger > *:nth-child(4) { animation-delay: 180ms; }
+.fx-stagger > *:nth-child(5) { animation-delay: 240ms; }
+.fx-stagger > *:nth-child(6) { animation-delay: 300ms; }
+.fx-stagger > *:nth-child(7) { animation-delay: 360ms; }
+.fx-stagger > *:nth-child(8) { animation-delay: 420ms; }
+.fx-stagger > *:nth-child(9) { animation-delay: 480ms; }
+.fx-stagger > *:nth-child(10) { animation-delay: 540ms; }
+
+@keyframes fx-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── Ripple-инк (спан создаёт useRipple; --x/--y — точка клика) ── */
+.fx-ripple-ink {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.18;
+  pointer-events: none;
+  z-index: 1;
+  transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50%)) scale(0);
+  animation: fx-ripple 0.6s ease-out forwards;
+}
+
+@keyframes fx-ripple {
+  to {
+    transform: translate(calc(var(--x) - 50%), calc(var(--y) - 50%)) scale(1);
+    opacity: 0;
+  }
+}
+
+/* ── Волна смены темы (View Transitions API; --x/--y — точка клика) ──
+   Браузер сам снимает снапшоты: ::view-transition-old(root) = старая тема,
+   ::view-transition-new(root) = новая. Старый снапшот стоит неподвижно
+   (animation:none) — фон-раскрытие; новый растёт кругом от точки клика.
+   Внутри круга — НОВАЯ тема, снаружи — старая (не заливка поверх UI).
+   mix-blend-mode:normal — без UA-дефолта plus-lighter стык не пересвечивает. */
+::view-transition-group(root) {
+  animation: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  animation: none;
+}
+
+::view-transition-new(root) {
+  animation: fx-theme-wave 0.6s ease-out both;
+}
+
+@keyframes fx-theme-wave {
+  from {
+    clip-path: circle(0 at var(--x) var(--y));
+  }
+  to {
+    clip-path: circle(150% at var(--x) var(--y));
+  }
+}
+
+/* ── Кнопки админки: позиционирование для ripple-инка + блик + пружина иконки ──
+   Подчёркивание на кнопках не вешаем (DoD: блик + пружина; underline — nav). */
+.pt-btn,
+.db-btn,
+.db-tool,
+.api-btn,
+.api-reveal-btn,
+.dash-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.pt-btn::after,
+.db-btn::after,
+.db-tool::after,
+.api-btn::after,
+.api-reveal-btn::after,
+.dash-btn::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -25%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: translateX(-120%);
+  pointer-events: none;
+  z-index: 1;
+  transition: transform 0.5s ease;
+}
+
+.pt-btn:hover::after,
+.db-btn:hover::after,
+.db-tool:hover::after,
+.api-btn:hover::after,
+.api-reveal-btn:hover::after,
+.dash-btn:hover::after {
+  transform: translateX(280%);
+}
+
+.pt-btn svg,
+.db-btn svg,
+.db-tool svg,
+.api-btn svg,
+.api-reveal-btn svg,
+.dash-btn svg {
+  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pt-btn:hover svg,
+.db-btn:hover svg,
+.db-tool:hover svg,
+.api-btn:hover svg,
+.api-reveal-btn:hover svg,
+.dash-btn:hover svg {
+  transform: scale(1.15);
+}
+
+.pt-btn:active svg,
+.db-btn:active svg,
+.db-tool:active svg,
+.api-btn:active svg,
+.api-reveal-btn:active svg,
+.dash-btn:active svg {
+  transform: scale(0.9);
+}
+
+/* ── prefers-reduced-motion: все эффекты отключены ── */
+@media (prefers-reduced-motion: reduce) {
+  .fx-shine,
+  .fx-shine::after,
+  .fx-underline,
+  .fx-underline::after,
+  .fx-spring,
+  .fx-stagger,
+  .fx-stagger > *,
+  .fx-ripple-ink,
+  .pt-progress-seg--ok,
+  .pt-progress-seg--error,
+  .pt-btn::after,
+  .db-btn::after,
+  .db-tool::after,
+  .api-btn::after,
+  .api-reveal-btn::after,
+  .dash-btn::after,
+  .pt-btn svg,
+  .db-btn svg,
+  .db-tool svg,
+  .api-btn svg,
+  .api-reveal-btn svg,
+  .dash-btn svg,
+  html,
+  body {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Волна темы: композабл уже пропускает startViewTransition, но если
+     псевдо-элементы всё же появятся — без анимации (страховка). */
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}

@@ -68,6 +68,37 @@ function openActivityFile(path: string): void {
   window.open(mediaUrl(path), '_blank')
 }
 
+// ── Recent files grid ──
+// 3 ряда × N колонок: число колонок = сколько карточек влезает в контейнер
+// грида (auto-fill с minmax(160px,1fr) и gap 12px). GridCols определяется
+// ResizeObserver'ом на контейнере, visibleItems — первые cols*3 записей.
+// Формула колонок повторяет расчёт CSS auto-fill: (W + gap) / (min + gap).
+const GRID_MIN = 160
+const GRID_GAP = 12
+
+const recentGridEl = ref<HTMLElement | null>(null)
+const gridCols = ref(4)
+let recentGridRo: ResizeObserver | null = null
+
+function updateGridCols(): void {
+  const el = recentGridEl.value
+  if (!el) return
+  gridCols.value = Math.max(1, Math.floor((el.clientWidth + GRID_GAP) / (GRID_MIN + GRID_GAP)))
+}
+
+function setRecentGridEl(el: unknown): void {
+  const node = el as HTMLElement | null
+  if (!node || node === recentGridEl.value) return
+  recentGridEl.value = node
+  if (!recentGridRo && typeof ResizeObserver !== 'undefined') {
+    recentGridRo = new ResizeObserver(updateGridCols)
+    recentGridRo.observe(node)
+  }
+  updateGridCols()
+}
+
+const visibleItems = computed(() => recentActivity.value.slice(0, gridCols.value * 3))
+
 // ── Chart refs + composables ──
 const requestsEl = ref<HTMLElement | null>(null)
 const latencyEl = ref<HTMLElement | null>(null)
@@ -431,6 +462,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('admin-theme-changed', onThemeChanged)
+  recentGridRo?.disconnect()
+  recentGridRo = null
 })
 </script>
 
@@ -512,27 +545,31 @@ onUnmounted(() => {
     <div class="dash-activity">
       <h3 class="dash-activity-title"><PhClockCounterClockwise class="dash-activity-title-icon" />{{ t('admin.dashboard.recentActivity') }}</h3>
       <div v-if="recentActivity.length === 0" class="dash-chart-empty">{{ t('admin.dashboard.emptyActivity') }}</div>
-      <ul v-else class="dash-activity-list">
-        <li
-          v-for="item in recentActivity"
+      <div v-else class="dash-recent-grid" :ref="setRecentGridEl">
+        <div
+          v-for="item in visibleItems"
           :key="item.id"
-          class="dash-activity-item"
-          :class="{ 'dash-activity-item--link': item.path }"
+          class="dash-recent-item"
+          :class="{ 'dash-recent-item--link': item.path }"
           @click="openActivityFile(item.path)"
         >
-          <img
-            v-if="item.path && !thumbFailed.has(item.id)"
-            :src="thumbnailUrl(item.path)"
-            class="dash-activity-thumb"
-            :alt="item.filename"
-            loading="lazy"
-            @error="onThumbError(item.id)"
-          />
-          <component :is="fileIcon(item.filetype)" v-else class="dash-activity-file-icon" />
-          <span class="dash-activity-file">{{ item.filename }}</span>
-          <span class="dash-activity-meta">{{ item.filetype }} · {{ item.file_mtime }}</span>
-        </li>
-      </ul>
+          <div
+            class="dash-recent-thumb"
+            :style="{ aspectRatio: item.width && item.height ? `${item.width}/${item.height}` : '4/3' }"
+          >
+            <img
+              v-if="item.path && !thumbFailed.has(item.id)"
+              :src="thumbnailUrl(item.path)"
+              :alt="item.filename"
+              loading="lazy"
+              @error="onThumbError(item.id)"
+            />
+            <component :is="fileIcon(item.filetype)" v-else class="dash-recent-file-icon" />
+          </div>
+          <span class="dash-recent-filename" :title="item.filename">{{ item.filename }}</span>
+          <span class="dash-recent-meta">{{ t('admin.dashboard.addedAt') }}: {{ item.added_at }}</span>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -671,7 +708,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text2);
   text-transform: uppercase;
@@ -724,9 +761,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 7px;
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--text2);
+  color: var(--text);
 }
 
 .dash-chart-title-icon {
@@ -765,9 +802,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 7px;
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--text2);
+  color: var(--text);
 }
 
 .dash-activity-title-icon {
@@ -778,63 +815,70 @@ onUnmounted(() => {
   opacity: 0.85;
 }
 
-.dash-activity-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.dash-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
 }
 
-.dash-activity-item {
+.dash-recent-item {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
   border-radius: var(--radius);
   background: var(--surface2);
   transition: background var(--transition);
+  min-width: 0;
+  overflow: hidden;
 }
 
-.dash-activity-item--link {
+.dash-recent-item--link {
   cursor: pointer;
 }
 
-.dash-activity-item--link:hover {
+.dash-recent-item--link:hover {
   background: color-mix(in srgb, var(--accent-glow) 60%, var(--surface2));
 }
 
-.dash-activity-thumb {
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  object-fit: cover;
-  flex-shrink: 0;
+/* Превью: aspect-ratio задаётся инлайн-стилем из item.width/height (пропорции
+   файла, не квадрат); img вписывается целиком (object-fit: contain — НЕ cover). */
+.dash-recent-thumb {
+  width: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--surface3);
 }
 
-.dash-activity-file-icon {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: var(--text2);
+.dash-recent-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
-.dash-activity-file {
-  flex: 1 1 auto;
-  min-width: 0;
+.dash-recent-file-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--text2);
+  margin: 8px 0;
+}
+
+.dash-recent-filename {
+  font-size: 13px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.dash-activity-meta {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--text2);
+.dash-recent-meta {
+  font-size: 13px;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 

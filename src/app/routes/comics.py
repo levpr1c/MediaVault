@@ -249,18 +249,20 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
         async with get_async_session() as session:
             row = (
                 await session.execute(
-                    text('SELECT id, tags FROM files WHERE path = :rel'),
+                    text('SELECT tags FROM files WHERE path = :rel'),
                     {'rel': rel},
                 )
             ).fetchone()
             if row:
-                fid, existing_tags = row
+                existing_tags = row[0]
                 tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
                 tag_set.add(tag)
-                await session.execute(
-                    text('UPDATE files SET tags = :tags WHERE id = :fid'),
-                    {'tags': ','.join(sorted(tag_set)), 'fid': fid},
+                result = await session.execute(
+                    text('UPDATE files SET tags = :tags WHERE path = :rel'),
+                    {'tags': ','.join(sorted(tag_set)), 'rel': rel},
                 )
+                if cast(CursorResult, result).rowcount == 0:
+                    return JSONResponse(status_code=404, content={'error': 'file not found'})
             else:
                 filepath = _safe_media_path(rel, allow_restricted=True)
                 if not filepath or not os.path.exists(filepath):
@@ -305,6 +307,117 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
 
             await session.commit()
         return {'ok': True, 'tag': tag}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+# ── Удаление тега у страницы комикса (пишет в files.tags). ──
+
+@comics_router.post('/api/comics/pages/untag')
+async def api_comics_pages_untag(request: Request, admin_user: dict = Depends(require_admin)):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    path = data.get('path', '')
+    tag = data.get('tag', '').strip()
+    if not path or not tag:
+        return JSONResponse(status_code=400, content={'error': 'bad params'})
+
+    media_dir = _settings().get('media_dir', '/')
+    if os.path.isabs(path):
+        rel = os.path.relpath(path, media_dir)
+    else:
+        rel = path
+    if rel.startswith('..'):
+        return JSONResponse(status_code=400, content={'error': 'invalid_path'})
+
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT tags FROM files WHERE path = :rel'),
+                    {'rel': rel},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'file not found'})
+            existing_tags = row[0]
+            tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
+            tag_set.discard(tag)
+            result = await session.execute(
+                text('UPDATE files SET tags = :tags WHERE path = :rel'),
+                {'tags': ','.join(sorted(tag_set)), 'rel': rel},
+            )
+            if cast(CursorResult, result).rowcount == 0:
+                return JSONResponse(status_code=404, content={'error': 'file not found'})
+            await session.commit()
+        return {'ok': True, 'tag': tag}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+# ── Установка тегов комикса (comics.tags). ──
+
+@comics_router.post('/api/comics/{comic_id}/tags')
+async def api_comics_set_tags(comic_id: int, request: Request, admin_user: dict = Depends(require_admin)):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    tags = data.get('tags', '')
+    if not isinstance(tags, str):
+        return JSONResponse(status_code=400, content={'error': 'tags must be a string'})
+    try:
+        async with get_async_session() as session:
+            result = await session.execute(
+                text('UPDATE comics SET tags = :tags WHERE id = :comic_id'),
+                {'tags': tags, 'comic_id': comic_id},
+            )
+            if cast(CursorResult, result).rowcount == 0:
+                return JSONResponse(status_code=404, content={'error': 'not_found'})
+            await session.commit()
+        return {'ok': True, 'tags': tags}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+# ── Перестановка страниц комикса (page_number = index). ──
+
+@comics_router.post('/api/comics/{comic_id}/pages/reorder')
+async def api_comics_pages_reorder(comic_id: int, request: Request, admin_user: dict = Depends(require_admin)):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    page_ids = data.get('page_ids')
+    if not isinstance(page_ids, list) or not all(isinstance(i, int) for i in page_ids):
+        return JSONResponse(status_code=400, content={'error': 'page_ids must be a list of ints'})
+    if len(page_ids) != len(set(page_ids)):
+        return JSONResponse(status_code=400, content={'error': 'page_ids must be unique'})
+    try:
+        async with get_async_session() as session:
+            comic = (
+                await session.execute(
+                    text('SELECT id FROM comics WHERE id = :comic_id'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchone()
+            if not comic:
+                return JSONResponse(status_code=404, content={'error': 'not_found'})
+            rows = (
+                await session.execute(
+                    text('SELECT id FROM comic_pages WHERE comic_id = :comic_id'),
+                    {'comic_id': comic_id},
+                )
+            ).fetchall()
+            db_ids = {r[0] for r in rows}
+            if set(page_ids) != db_ids:
+                return JSONResponse(status_code=400, content={'error': 'page_ids must match the comic page set'})
+            for idx, pid in enumerate(page_ids, start=1):
+                await session.execute(
+                    text('UPDATE comic_pages SET page_number = :page_number WHERE id = :pid'),
+                    {'page_number': idx, 'pid': pid},
+                )
+            await session.commit()
+        return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
 

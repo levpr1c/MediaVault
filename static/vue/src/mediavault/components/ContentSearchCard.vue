@@ -1,0 +1,348 @@
+<script setup lang="ts">
+import type { CsResultWithSource } from '../hooks/useSearch'
+import { FALLBACK_CAT_COLORS } from '../views/search/ContentSearchShared'
+
+/* ───────── Props / Emits ─────────
+ * Pure presentational card: renders one search result inside the masonry grid.
+ * Display state (cat colors / source labels / gallery-type map / img-loaded)
+ * flows down from the orchestrator; user intent flows up via emits.
+ * `loaded` mirrors the monolith's loadedImages.has(String(item.id)) check;
+ * the img load event is re-emitted so the orchestrator can track the Set.
+ */
+const props = defineProps<{
+  item: CsResultWithSource
+  catColors: Record<string, string>
+  sourceLabels: Record<string, string>
+  pluginSourceTypes: Record<string, string>
+  loaded: boolean
+}>()
+
+const emit = defineEmits<{
+  select: []
+  'img-load': [id: string | number]
+}>()
+
+// ── Card Helpers ────────────────────────────────────────────────
+
+function getPreviewUrl(r: CsResultWithSource): string {
+  if (r._source === 'nhentai') {
+    return r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
+  }
+  if (r._source === 'eh') {
+    return r.thumbnail || r.preview_url || ''
+  }
+  if ((props.pluginSourceTypes[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
+    return r.file_previews[0].preview_url || r.file_previews[0].url || ''
+  }
+  // For video posts, use preview_url/thumbnail (not the video file_url)
+  if (isVideoUrl(r.file_url || '')) {
+    return r.preview_url || r.thumbnail || r.sample_url || ''
+  }
+  // For image posts: preview_url → sample_url → thumbnail → file_url
+  return r.preview_url || r.sample_url || r.thumbnail || r.file_url || ''
+}
+
+function getTruncatedTags(r: CsResultWithSource): string {
+  const tagsStr = Array.isArray(r.tags) ? r.tags.join(', ') : (r.tags || '')
+  return tagsStr.length > 80 ? tagsStr.slice(0, 80) + '...' : tagsStr || 'no tags'
+}
+
+/* ── Colored tag chips ────────────────────────────────────────── */
+
+/** hex (#rrggbb / #rgb) → rgba string, рецепт LightboxPanel.vue:50-55 + поддержка 3-значного hex */
+function _hexToRgba(hex: string, a: number): string {
+  let h = hex.replace('#', '')
+  if (h.length === 3) h = h.split('').map(c => c + c).join('')
+  const r = parseInt(h.slice(0, 2), 16)
+  const g = parseInt(h.slice(2, 4), 16)
+  const b = parseInt(h.slice(4, 6), 16)
+  return `rgba(${r},${g},${b},${a})`
+}
+
+/**
+ * Inline-стиль цветного чипа категории (Б7а): background rgba(color, 0.08) +
+ * WebkitTextStroke 0.5px color + color — как в LightboxPanel.vue (без border).
+ * Uncategorized — нейтральный (без инлайн-стиля).
+ */
+function chipStyle(cat: string): Record<string, string> | undefined {
+  if (cat === 'uncategorized') return undefined
+  const color = props.catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888'
+  return {
+    color,
+    background: _hexToRgba(color, 0.08),
+    WebkitTextStroke: '0.5px ' + color,
+  }
+}
+
+function getSourceLabel(r: CsResultWithSource): string {
+  return props.sourceLabels[r._source] || r._source
+}
+
+function isGallerySource(r: CsResultWithSource): boolean {
+  return props.pluginSourceTypes[r._source] === 'gallery'
+}
+
+function isVideoUrl(url: string): boolean {
+  if (!url) return false
+  return /\.(mp4|webm|mov|avi|mkv)(\?|$)/i.test(url)
+}
+
+function hasVideo(r: CsResultWithSource): boolean {
+  if (r.file_previews && r.file_previews.some(fp => fp.type === 'video')) return true
+  return isVideoUrl(r.file_url || '')
+}
+
+function getAiDegree(r: CsResultWithSource): 'generated' | 'assisted' | 'both' | null {
+  const cats = r.tags_by_category || {}
+  const allTags: string[] = []
+  for (const cat of Object.values(cats)) {
+    if (Array.isArray(cat)) allTags.push(...cat.map((t: string) => t.toLowerCase().replace(/[- ]/g, '_')))
+  }
+  const hasGenerated = allTags.some(t => ['ai_generated', 'deepfake'].includes(t))
+  const hasAssisted = allTags.some(t => ['ai_assisted', 'ai_art'].includes(t))
+  if (hasGenerated && hasAssisted) return 'both'
+  if (hasGenerated) return 'generated'
+  if (hasAssisted) return 'assisted'
+  return null
+}
+
+function getFileCount(r: CsResultWithSource): number {
+  return r.file_count || (r.file_previews ? r.file_previews.length : 1)
+}
+
+function getMoreCount(r: CsResultWithSource): number {
+  if (!r.file_previews || !isGallerySource(r)) return 0
+  return r.file_previews.length - 1
+}
+</script>
+
+<template>
+  <div
+    class="cs-card"
+    :data-gid="isGallerySource(item) ? item.id : undefined"
+    @click="emit('select')"
+  >
+    <div class="cs-card-thumb">
+      <div
+        v-if="getPreviewUrl(item)"
+        :class="['cs-card-skeleton', { loaded }]"
+      ></div>
+      <img
+        v-if="getPreviewUrl(item)"
+        :src="getPreviewUrl(item)"
+        alt=""
+        loading="lazy"
+        @load="emit('img-load', item.id)"
+        @error="(e: Event) => { (e.target as HTMLImageElement).style.display = 'none' }"
+      />
+      <span v-if="!isGallerySource(item) && getFileCount(item) > 1" class="cs-fc-badge">
+        {{ getFileCount(item) }} files
+      </span>
+      <span v-if="getAiDegree(item)" :class="['cs-ai-badge', 'cs-ai-badge--' + getAiDegree(item)]">
+        AI
+      </span>
+      <span v-if="hasVideo(item)" class="cs-vid-badge">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="5,3 19,12 5,21" />
+        </svg>
+      </span>
+    </div>
+    <div class="cs-card-body">
+      <div class="cs-card-content">
+        <div class="cs-card-name">
+          #{{ item.id }} · {{ getSourceLabel(item) }}
+        </div>
+        <div v-if="item.tags_by_category && Object.keys(item.tags_by_category).length" class="cs-card-tags">
+          <div v-for="(tags, cat) in item.tags_by_category" :key="cat" class="cs-tag-group">
+            <span class="cs-tag-group-label" :style="{ color: catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888' }">
+              {{ cat }}
+            </span>
+            <span v-for="tag in tags.slice(0, 3)" :key="tag" class="cs-tag-chip" :style="chipStyle(cat)">{{ tag }}</span>
+            <span v-if="tags.length > 3" class="cs-tag-more">+{{ tags.length - 3 }}</span>
+          </div>
+        </div>
+        <div v-else class="cs-card-tags">
+          <span class="cs-tag-chip">{{ getTruncatedTags(item) }}</span>
+        </div>
+      </div>
+      <div v-if="getMoreCount(item) > 0" class="cs-more-files">
+        +{{ getMoreCount(item) }} more files
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* ── Card ── */
+.cs-card {
+  break-inside: avoid;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface, #1a1a1a);
+  border: 1px solid var(--border, #333);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.cs-card:hover {
+  border-color: var(--primary, #6366f1);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.15);
+}
+
+.cs-card-thumb {
+  position: relative;
+  width: 100%;
+  min-height: 120px;
+  background: var(--surface2, #222);
+}
+
+.cs-card-thumb img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.cs-card-skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 107, 107, 0.4),
+    rgba(255, 217, 61, 0.4),
+    rgba(107, 203, 119, 0.4),
+    rgba(77, 150, 255, 0.4),
+    rgba(155, 89, 182, 0.4),
+    rgba(255, 107, 107, 0.4)
+  );
+  background-size: 200% 100%;
+  animation: cs-rainbow-shimmer 2s linear infinite;
+  border-radius: 4px;
+  z-index: 1;
+}
+
+.cs-card-skeleton.loaded {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+@keyframes cs-rainbow-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.cs-fc-badge {
+  position: absolute;
+  z-index: 2;
+  bottom: 6px;
+  right: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cs-vid-badge {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+
+.cs-ai-badge {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.3px;
+}
+.cs-ai-badge--generated { background: rgba(239, 68, 68, 0.75); }
+.cs-ai-badge--assisted { background: rgba(59, 130, 246, 0.75); }
+.cs-ai-badge--both { background: rgba(168, 85, 247, 0.75); }
+
+.cs-card-body {
+  padding: 8px 10px;
+}
+
+.cs-card-content {
+  min-height: 40px;
+}
+
+.cs-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #e0e0e0);
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.cs-tag-chip {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface2, #2a2a2a);
+  color: var(--text2, #aaa);
+  /* transparent border — цветные чипы больше не получают инлайн-border (как в
+     лайтбоксе: rgba фон 0.08 + WebkitTextStroke 0.5px); border сохранён для
+     стабильной высоты чипов между цветными и нейтральными */
+  border: 1px solid transparent;
+}
+
+.cs-tag-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  width: 100%;
+}
+
+.cs-tag-group-label {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
+.cs-tag-more {
+  font-size: 9px;
+  color: var(--text2, #888);
+  padding: 0 2px;
+}
+
+.cs-more-files {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--text2, #888);
+}
+</style>

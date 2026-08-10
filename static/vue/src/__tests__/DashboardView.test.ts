@@ -53,8 +53,26 @@ const history = {
 }
 
 const activity = [
-  { id: 1, filename: 'pic1.jpg', path: '/media/pic1.jpg', filetype: 'jpg', file_mtime: '2026-01-01 10:00' },
-  { id: 2, filename: 'vid2.mp4', path: '/media/vid2.mp4', filetype: 'mp4', file_mtime: '2026-01-01 11:00' },
+  {
+    id: 1,
+    filename: 'pic1.jpg',
+    path: '/media/pic1.jpg',
+    filetype: 'jpg',
+    file_mtime: '2026-01-01 10:00',
+    width: 800,
+    height: 600,
+    added_at: '2026-01-01 12:00',
+  },
+  {
+    id: 2,
+    filename: 'vid2.mp4',
+    path: '/media/vid2.mp4',
+    filetype: 'mp4',
+    file_mtime: '2026-01-01 11:00',
+    width: 1920,
+    height: 1080,
+    added_at: '2026-01-01 12:30',
+  },
 ]
 
 function mockDashboardFetch(overrides?: {
@@ -132,6 +150,10 @@ describe('DashboardView', () => {
     // recent_activity из /api/admin/dashboard
     expect(wrapper.text()).toContain('pic1.jpg')
     expect(wrapper.text()).toContain('vid2.mp4')
+    // грид recent files: карточки + пропорциональные превью + дата добавления
+    expect(wrapper.findAll('.dash-recent-item')).toHaveLength(2)
+    expect(wrapper.find('.dash-recent-thumb').attributes('style')).toContain('800 / 600')
+    expect(wrapper.text()).toContain('2026-01-01 12:00')
   })
 
   it('(b) empty history renders empty states without crash', async () => {

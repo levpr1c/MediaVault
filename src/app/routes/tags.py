@@ -59,20 +59,20 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     async with get_async_session() as session:
         row = (
             await session.execute(
-                text('SELECT id, tags FROM files WHERE path = :path'), {'path': rel}
+                text('SELECT tags FROM files WHERE path = :path'), {'path': rel}
             )
         ).fetchone()
         if not row:
             return JSONResponse(status_code=404, content={'error': 'file_not_found'})
-        fid, existing_tags = row
+        existing_tags = row[0]
         tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
         if action == 'add':
             tag_set.update(tags)
         else:
             tag_set.difference_update(tags)
         await session.execute(
-            text('UPDATE files SET tags = :tags WHERE id = :id'),
-            {'tags': ','.join(sorted(tag_set)), 'id': fid},
+            text('UPDATE files SET tags = :tags WHERE path = :path'),
+            {'tags': ','.join(sorted(tag_set)), 'path': rel},
         )
         await session.commit()
     return {'ok': True, 'tags': ','.join(sorted(tag_set))}
@@ -89,16 +89,16 @@ async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_adm
     if not tag:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     async with get_async_session() as session:
-        rows = (await session.execute(text('SELECT id, tags FROM files'))).fetchall()
-        for fid, existing_tags in rows:
+        rows = (await session.execute(text('SELECT path, tags FROM files'))).fetchall()
+        for file_path, existing_tags in rows:
             tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
             if action == 'add':
                 tag_set.add(tag)
             else:
                 tag_set.discard(tag)
             await session.execute(
-                text('UPDATE files SET tags = :tags WHERE id = :id'),
-                {'tags': ','.join(sorted(tag_set)), 'id': fid},
+                text('UPDATE files SET tags = :tags WHERE path = :path'),
+                {'tags': ','.join(sorted(tag_set)), 'path': file_path},
             )
         await session.commit()
     return {'ok': True}

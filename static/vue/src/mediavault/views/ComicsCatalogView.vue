@@ -19,10 +19,11 @@
  * `/{id}` остаётся только для deep-link'ов. Пустое состояние — когда комиксов
  * нет; состояние ошибки с кнопкой повторной загрузки.
  */
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhArrowClockwise, PhBookBookmark, PhBooks, PhImageSquare, PhWarning } from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhBookBookmark, PhBooks, PhImageSquare, PhMagnifyingGlass, PhWarning } from '@phosphor-icons/vue'
 import { useMediaVaultStore } from '../stores/useMediaVaultStore'
+import { readShellAuth } from '../utils/shellAuth'
 import ComicViewerModal from '../components/ComicViewerModal.vue'
 import type { Comic } from '../stores/useMediaVaultStore'
 
@@ -31,6 +32,112 @@ const store = useMediaVaultStore()
 const retrying = ref(false)
 /** Комикс, открытый в модальном ридере (null = модалка закрыта). */
 const activeComic = ref<Comic | null>(null)
+
+// ── Scan (admin-only): POST /api/comics/auto-fetch + polling /api/admin/scan-progress ──
+// Роль читается из data-role на #app (templates/mediavault.html:11-12, pages.py `_mv_shell_auth`).
+// Контракт auto-fetch: {ok, async:true} | {ok, async:true, skipped:'scan_in_progress'}.
+// Контракт scan-progress: {status,type,total_folders,folders_done,current_folder,error},
+//   status ∈ 'idle' | 'scanning' | 'full_scan' | 'done' | 'error' (src/app/tasks/scan.py:50).
+const isAdmin = readShellAuth().role === 'admin'
+const scanBusy = ref(false)
+/** current_folder во время скана (прогресс-строка). */
+const scanInfo = ref('')
+const scanDone = ref(false)
+const scanError = ref<string | null>(null)
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let doneTimer: ReturnType<typeof setTimeout> | null = null
+
+interface ScanProgress {
+  status: string
+  current_folder?: string
+  error?: string
+}
+
+async function readFetchError(resp: Response): Promise<string> {
+  try {
+    const data = (await resp.json()) as { error?: string }
+    return data.error || `HTTP ${resp.status}`
+  } catch {
+    return `HTTP ${resp.status}`
+  }
+}
+
+async function startScan(): Promise<void> {
+  if (scanBusy.value) return
+  scanBusy.value = true
+  scanInfo.value = ''
+  scanDone.value = false
+  scanError.value = null
+  try {
+    const resp = await fetch('/api/comics/auto-fetch', { method: 'POST' })
+    if (!resp.ok) throw new Error(await readFetchError(resp))
+    const data = (await resp.json()) as { ok?: boolean; skipped?: string }
+    if (data.skipped === 'scan_in_progress') {
+      // Скан уже идёт (например, из Content Management) — сразу показываем его прогресс.
+      startPoll()
+      return
+    }
+    if (!data.ok) throw new Error(t('mv.catalog.scanFailed', 'Scan failed'))
+    startPoll()
+  } catch (err) {
+    scanBusy.value = false
+    scanError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+function startPoll(): void {
+  stopPoll()
+  pollTimer = setInterval(async () => {
+    try {
+      const resp = await fetch('/api/admin/scan-progress')
+      if (!resp.ok) return
+      const data = (await resp.json()) as ScanProgress
+      scanInfo.value = data.current_folder ?? ''
+      if (data.status === 'done' || data.status === 'idle') {
+        stopPoll()
+        scanBusy.value = false
+        scanInfo.value = ''
+        scanDone.value = true
+        scheduleDoneClear()
+        // Auto-fetch создаёт комиксы — обновляем каталог.
+        void load()
+      } else if (data.status === 'error') {
+        stopPoll()
+        scanBusy.value = false
+        scanInfo.value = ''
+        scanError.value = data.error || t('mv.catalog.scanFailed', 'Scan failed')
+      }
+    } catch {
+      stopPoll()
+      scanBusy.value = false
+      scanInfo.value = ''
+      scanError.value = t('mv.catalog.scanFailed', 'Scan failed')
+    }
+  }, 2000)
+}
+
+function stopPoll(): void {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function scheduleDoneClear(): void {
+  if (doneTimer) clearTimeout(doneTimer)
+  doneTimer = setTimeout(() => {
+    scanDone.value = false
+    doneTimer = null
+  }, 4000)
+}
+
+onUnmounted(() => {
+  stopPoll()
+  if (doneTimer) {
+    clearTimeout(doneTimer)
+    doneTimer = null
+  }
+})
 
 function openComic(comic: Comic): void {
   activeComic.value = comic
@@ -70,16 +177,42 @@ onMounted(() => {
           {{ t('mv.catalog.count', '{n} comics', { named: { n: store.comics.length } }) }}
         </span>
       </div>
-      <button
-        class="cc-refresh"
-        type="button"
-        :disabled="store.loading || retrying"
-        :title="t('mv.catalog.refresh', 'Refresh')"
-        @click="load"
-      >
-        <PhArrowClockwise :size="16" :class="{ 'cc-spin': store.loading || retrying }" />
-      </button>
+      <div class="cc-head-actions">
+        <button
+          v-if="isAdmin"
+          class="cc-scan"
+          type="button"
+          :disabled="scanBusy || store.loading || retrying"
+          :title="t('mv.catalog.scan', 'Scan')"
+          :aria-label="t('mv.catalog.scan', 'Scan')"
+          @click="startScan"
+        >
+          <PhMagnifyingGlass :size="16" :class="{ 'cc-spin': scanBusy }" />
+        </button>
+        <button
+          class="cc-refresh"
+          type="button"
+          :disabled="store.loading || retrying"
+          :title="t('mv.catalog.refresh', 'Refresh')"
+          @click="load"
+        >
+          <PhArrowClockwise :size="16" :class="{ 'cc-spin': store.loading || retrying }" />
+        </button>
+      </div>
     </div>
+
+    <!-- ── Scan: прогресс / результат ── -->
+    <div v-if="scanBusy" class="cc-scan-status" role="status" aria-live="polite">
+      <PhMagnifyingGlass :size="14" class="cc-scan-status-icon cc-spin" />
+      <span>{{ t('mv.catalog.scanning', 'Scanning…') }}</span>
+      <span v-if="scanInfo" class="cc-scan-folder">{{ scanInfo }}</span>
+    </div>
+    <p v-else-if="scanDone" class="cc-scan-status cc-scan-status--done" role="status" aria-live="polite">
+      {{ t('mv.catalog.scanDone', 'Scan complete') }}
+    </p>
+    <p v-else-if="scanError" class="cc-scan-status cc-scan-status--error" role="status" aria-live="polite">
+      {{ scanError }}
+    </p>
 
     <!-- ── Загрузка ── -->
     <div v-if="store.loading && store.comics.length === 0" class="cc-state">
@@ -195,6 +328,13 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.cc-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cc-scan,
 .cc-refresh {
   display: inline-flex;
   align-items: center;
@@ -209,14 +349,49 @@ onMounted(() => {
   transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 
+.cc-scan:hover,
 .cc-refresh:hover {
   background: var(--surface3);
   color: var(--text);
 }
 
+.cc-scan:hover {
+  border-color: var(--accent);
+}
+
+.cc-scan:disabled,
 .cc-refresh:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* ─── Scan: статус ─── */
+.cc-scan-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -12px 0 20px;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.cc-scan-status--done {
+  color: var(--success);
+}
+
+.cc-scan-status--error {
+  color: var(--danger);
+}
+
+.cc-scan-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+.cc-scan-status-icon {
+  flex-shrink: 0;
 }
 
 .cc-spin {

@@ -139,13 +139,9 @@ body {
 .l2 {
   background:
     radial-gradient(34% 40% at 30% 70%, var(--g4), transparent 70%),
-    radial-gradient(40% 36% at 82% 62%, var(--g5), transparent 70%);
+    radial-gradient(40% 36% at 82% 62%, var(--g5), transparent 70%),
+    radial-gradient(50% 46% at 50% 50%, var(--g6), transparent 70%);
   animation: meshB 46s ease-in-out infinite alternate;
-}
-
-.l3 {
-  background: radial-gradient(50% 46% at 50% 50%, var(--g6), transparent 70%);
-  animation: meshC 58s ease-in-out infinite alternate;
 }
 
 .conic {
@@ -155,7 +151,6 @@ body {
   top: -30%;
   left: -30%;
   background: var(--conic);
-  animation: spin 80s linear infinite;
   will-change: transform;
 }
 
@@ -180,8 +175,6 @@ html[data-no-effects] .grain {
 
 @keyframes meshA { from { transform: translate3d(-4%, -3%, 0) rotate(-4deg) scale(1); } to { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.12); } }
 @keyframes meshB { from { transform: translate3d(3%, -2%, 0) rotate(3deg) scale(1.08); } to { transform: translate3d(-3%, 2%, 0) rotate(-3deg) scale(1); } }
-@keyframes meshC { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(-2%, 2%, 0) scale(1.1); } }
-@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 /* ─── Shell: центрируем карточку поверх mesh ─── */
 .portal-shell {

@@ -11,7 +11,6 @@
   <div class="portal-bg" aria-hidden="true">
     <div class="layer l1"></div>
     <div class="layer l2"></div>
-    <div class="layer l3"></div>
     <div class="conic"></div>
   </div>
   <div class="grain" aria-hidden="true"></div>

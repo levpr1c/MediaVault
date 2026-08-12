@@ -426,8 +426,7 @@
   "mv": {
     "title": "MediaVault",
     "nav": {
-      "admin": "Admin",
-      "contentMgmt": "Content Management",
+      "comics": "Comics",
       "gallery": "Gallery",
       "search": "Search"
     },
@@ -439,6 +438,10 @@
       "pages": "{n} p.",
       "refresh": "Refresh",
       "retry": "Retry",
+      "scan": "Scan",
+      "scanDone": "Scan complete",
+      "scanFailed": "Scan failed",
+      "scanning": "Scanning…",
       "title": "Comics",
       "untitled": "Untitled"
     },
@@ -465,6 +468,69 @@
     "modal": {
       "close": "Close",
       "openPage": "Open as page"
+    }
+  },
+  "portal": {
+    "themeBtn": "Theme",
+    "langBtn": "EN",
+    "setup": {
+      "desc": "Create the owner account and configure MediaVault",
+      "step1": "1. Owner account",
+      "step2": "2. Deployment mode",
+      "step3": "3. Media folder & API keys",
+      "username": "Username",
+      "password": "Password",
+      "confirmPassword": "Confirm password",
+      "passwordHint": "At least 4 characters",
+      "passwordTooShort": "Password must be at least 4 characters",
+      "passwordMismatch": "Passwords do not match",
+      "usernameRequired": "Username is required",
+      "skip": "Skip",
+      "next": "Next",
+      "back": "Back",
+      "deploymentPersonal": "Personal",
+      "deploymentPersonalDesc": "Single user on this machine (localhost bind).",
+      "deploymentPublic": "Public / multi-user",
+      "deploymentPublicDesc": "Reachable over the network: only admins create accounts.",
+      "mediaDir": "Media directory",
+      "mediaDirPlaceholder": "/path/to/media (optional)",
+      "mediaDirHint": "Optional — leave empty to use the default library folder.",
+      "apiKeysShow": "Set up API keys",
+      "apiKeysHide": "Hide API keys",
+      "apiKeysHint": "Optional — can be set later in Settings → API Keys.",
+      "credUid": "User ID",
+      "credKey": "API key",
+      "credLogin": "Login",
+      "credApiKey": "API key",
+      "credUsername": "Username",
+      "credPassword": "Password",
+      "finish": "Finish setup",
+      "usernameTaken": "Username is already taken",
+      "invalidInput": "Invalid input — check the fields and try again",
+      "alreadySetup": "MediaVault is already set up",
+      "serverError": "Server error, try again",
+      "success": "Account created — redirecting to sign in…",
+      "skipHint": "Media folder and API keys can be filled later in Settings.",
+      "infoTitle": "What you get",
+      "infoAccountOwner": "Owner account with full administrator rights",
+      "infoAccountLocal": "Media library stored locally on this machine",
+      "infoAccountPrivacy": "Gallery and settings accessible only to you",
+      "infoSignInAs": "You'll sign in as",
+      "infoDeploymentPersonalDetail": "Binds to localhost — reachable only from this machine. Best for a single-user setup.",
+      "infoDeploymentPublicDetail": "Reachable over the network. Only the admin can create additional accounts.",
+      "infoNotSet": "not set — default library folder",
+      "infoKeysTitle": "API keys",
+      "infoNoKeys": "No keys filled in yet — optional, can be added later in Settings."
+    },
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "login": {
+      "desc": "Sign in to your account",
+      "username": "Username",
+      "password": "Password",
+      "signIn": "Sign In",
+      "invalidCredentials": "Invalid username or password",
+      "serverError": "Server error, try again"
     }
   }
 }

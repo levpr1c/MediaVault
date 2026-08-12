@@ -91,8 +91,12 @@ def _setup(client, **overrides):
 def test_setup_page_renders_when_no_users(client):
     resp = client.get('/setup')
     assert resp.status_code == 200
-    assert 'data-i18n="setupTitle"' in resp.text
-    assert 'id="setupForm"' in resp.text
+    # Standalone portal bundle (E1): контейнер #mv-setup + собранный portal.js.
+    assert 'id="mv-setup"' in resp.text
+    assert '/static/dist/portal/assets/portal.js' in resp.text
+    # Легаси больше не подключается: ни base.css, ни data-i18n.
+    assert '/static/css/base.css' not in resp.text
+    assert 'data-i18n=' not in resp.text
 
 
 def test_no_users_redirects_everywhere_to_setup(client):

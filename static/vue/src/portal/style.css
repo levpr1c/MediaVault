@@ -1,0 +1,742 @@
+/* ─── Portal Standalone Global Styles (login + setup) ─── */
+
+/* Шрифт IBM Plex Sans: зеркало строк 17-28 static/css/base.css. Страница
+   portal грузит ТОЛЬКО свой собранный portal.css (не base.css) — без этого
+   блока браузер рендерит системный fallback. Файлы уже на месте в /static/fonts/. */
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* ─── Design tokens ───
+   Portal standalone page loads ONLY its own built portal.css, never base.css —
+   so every token the components reference is anchored here. Palette and mesh
+   mirror the approved prototype (v4-css-gradient-mesh), font/tokens mirror
+   settings/style.css. Do not remove. */
+:root {
+  --font: 'IBM Plex Sans', sans-serif;
+  --accent: #6366f1;
+  --accent-hover: #8b5cf6;
+  --fg: #e7e7f5;
+  --fg-dim: #9d9db8;
+  --glass-bg: rgba(24, 24, 44, 0.42);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --input-bg: rgba(255, 255, 255, 0.06);
+  --input-border: rgba(255, 255, 255, 0.14);
+  --shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  --bg: linear-gradient(160deg, #0b0b18 0%, #101029 100%);
+  --g1: rgba(99, 102, 241, 0.34);
+  --g2: rgba(34, 211, 238, 0.22);
+  --g3: rgba(168, 85, 247, 0.26);
+  --g4: rgba(168, 85, 247, 0.20);
+  --g5: rgba(99, 102, 241, 0.24);
+  --g6: rgba(34, 211, 238, 0.12);
+  --conic: conic-gradient(from 0deg at 50% 50%,
+    rgba(99, 102, 241, 0.10), rgba(34, 211, 238, 0.08), rgba(168, 85, 247, 0.10),
+    rgba(99, 102, 241, 0.04), transparent 55%, rgba(99, 102, 241, 0.10));
+  --grain-op: 0.07;
+  --danger: #ff6b6b;
+  --danger-border: rgba(255, 107, 107, 0.35);
+  --success: #66bb6a;
+  --radius: 20px;
+  --radius-sm: 12px;
+  --transition: 0.2s ease;
+  --theme-transition: 0.3s ease;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--bg);
+  font-family: var(--font);
+  transition: background var(--theme-transition);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --accent: #4f46e5;
+  --accent-hover: #7c3aed;
+  --fg: #1c1c33;
+  --fg-dim: #62627f;
+  --glass-bg: rgba(255, 255, 255, 0.55);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --input-bg: rgba(30, 30, 60, 0.05);
+  --input-border: rgba(30, 30, 60, 0.12);
+  --shadow: 0 24px 70px rgba(90, 100, 180, 0.28);
+  --bg: linear-gradient(160deg, #eef1fb 0%, #dde2f4 100%);
+  --g1: rgba(99, 102, 241, 0.18);
+  --g2: rgba(34, 211, 238, 0.14);
+  --g3: rgba(168, 85, 247, 0.16);
+  --g4: rgba(168, 85, 247, 0.13);
+  --g5: rgba(99, 102, 241, 0.14);
+  --g6: rgba(34, 211, 238, 0.10);
+  --conic: conic-gradient(from 0deg at 50% 50%,
+    rgba(79, 70, 229, 0.10), rgba(6, 182, 212, 0.08), rgba(147, 51, 234, 0.10),
+    rgba(79, 70, 229, 0.04), transparent 55%, rgba(79, 70, 229, 0.10));
+  --grain-op: 0.05;
+  --danger: #d64545;
+  --danger-border: rgba(214, 69, 69, 0.35);
+}
+
+html, body {
+  min-height: 100%;
+}
+
+body {
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color var(--theme-transition);
+}
+
+/* ─── Фоновый mesh (prototype v4): только при data-three-bg="1" ───
+   Компонент PortalBackground рендерится лишь когда на <html> стоит
+   data-three-bg="1" (трехмерный фон включён в настройках). data-no-effects
+   гасит анимацию слоёв и зерно — статичный mesh без нагрузки на CPU. */
+.portal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.layer {
+  position: absolute;
+  width: 130%;
+  height: 130%;
+  top: -15%;
+  left: -15%;
+  will-change: transform;
+}
+
+.l1 {
+  background:
+    radial-gradient(38% 42% at 22% 30%, var(--g1), transparent 70%),
+    radial-gradient(30% 34% at 78% 22%, var(--g2), transparent 70%),
+    radial-gradient(44% 40% at 68% 78%, var(--g3), transparent 70%);
+  animation: meshA 34s ease-in-out infinite alternate;
+}
+
+.l2 {
+  background:
+    radial-gradient(34% 40% at 30% 70%, var(--g4), transparent 70%),
+    radial-gradient(40% 36% at 82% 62%, var(--g5), transparent 70%);
+  animation: meshB 46s ease-in-out infinite alternate;
+}
+
+.l3 {
+  background: radial-gradient(50% 46% at 50% 50%, var(--g6), transparent 70%);
+  animation: meshC 58s ease-in-out infinite alternate;
+}
+
+.conic {
+  position: absolute;
+  width: 160%;
+  height: 160%;
+  top: -30%;
+  left: -30%;
+  background: var(--conic);
+  animation: spin 80s linear infinite;
+  will-change: transform;
+}
+
+.grain {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: var(--grain-op);
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+html[data-no-effects] .layer,
+html[data-no-effects] .conic {
+  animation: none;
+}
+
+html[data-no-effects] .grain {
+  display: none;
+}
+
+@keyframes meshA { from { transform: translate3d(-4%, -3%, 0) rotate(-4deg) scale(1); } to { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.12); } }
+@keyframes meshB { from { transform: translate3d(3%, -2%, 0) rotate(3deg) scale(1.08); } to { transform: translate3d(-3%, 2%, 0) rotate(-3deg) scale(1); } }
+@keyframes meshC { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(-2%, 2%, 0) scale(1.1); } }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* ─── Shell: центрируем карточку поверх mesh ─── */
+.portal-shell {
+  position: relative;
+  z-index: 2;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+}
+
+.portal-card {
+  width: min(420px, 100%);
+  padding: 34px 30px 26px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.portal-card h1 {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--fg);
+}
+
+.portal-card .sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+/* ─── Широкий лейаут setup (E1): слева формы, справа пояснение ─── */
+.portal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 460px) minmax(0, 340px);
+  gap: 24px;
+  align-items: start;
+  width: 100%;
+  max-width: 900px;
+}
+
+.portal-card--setup {
+  width: 100%;
+}
+
+.portal-card--login {
+  width: min(340px, 100%);
+}
+
+/* ─── Контекстная карточка «Что вы получите» ─── */
+.portal-info {
+  padding: 24px 22px;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.portal-info h2 {
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.portal-info-list {
+  list-style: none;
+}
+
+.portal-info-list li {
+  position: relative;
+  padding: 6px 0 6px 22px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--fg);
+}
+
+.portal-info-list li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 13px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+}
+
+.portal-info-user {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px dashed var(--input-border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.portal-info-user strong {
+  color: var(--accent);
+}
+
+/* Опции deployment: выбранная разворачивается, невыбранная гаснет */
+.portal-info-option {
+  padding: 12px 14px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  transition: border-color 0.2s, background 0.2s, opacity 0.2s;
+}
+
+.portal-info-option + .portal-info-option {
+  margin-top: 10px;
+}
+
+.portal-info-option.muted {
+  opacity: 0.45;
+}
+
+.portal-info-option.expanded {
+  border-color: var(--accent);
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.portal-info-option-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.portal-info-option-detail {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+}
+
+/* Превью шага 3: media_dir + ключи */
+.portal-info-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--input-border);
+}
+
+.portal-info-row:last-of-type {
+  border-bottom: 0;
+}
+
+.portal-info-label {
+  font-size: 12px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.portal-info-value {
+  font-size: 12.5px;
+  color: var(--fg);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.portal-info-keys-title {
+  margin: 16px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.portal-info-empty {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+/* ─── Успех: зелёный статус перед авто-редиректом ─── */
+.portal-success {
+  margin-top: 22px;
+  padding: 26px 20px;
+  text-align: center;
+  border: 1px solid var(--success);
+  border-radius: var(--radius-sm);
+  background: rgba(102, 187, 106, 0.12);
+}
+
+.portal-success-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 24px rgba(102, 187, 106, 0.45);
+}
+
+.portal-success p {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--success);
+}
+
+/* ─── Шаги мастера setup ─── */
+.portal-steps {
+  display: flex;
+  gap: 6px;
+  margin: 22px 0 4px;
+}
+
+.portal-steps .step {
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--input-border);
+  transition: background var(--transition);
+}
+
+.portal-steps .step.active {
+  background: var(--accent);
+}
+
+.portal-steps .step.done {
+  background: var(--success);
+}
+
+.portal-step-label {
+  margin: 8px 0 18px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+/* ─── Формы ─── */
+.portal-field {
+  margin-bottom: 14px;
+}
+
+.portal-field label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.portal-field input[type="text"],
+.portal-field input[type="password"],
+.portal-field input[type="url"] {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.portal-field input::placeholder {
+  color: var(--fg-dim);
+  opacity: 0.7;
+}
+
+.portal-field input:focus {
+  border-color: var(--accent);
+}
+
+/* ─── Поле пароля с переключателем show/hide ─── */
+.portal-input-wrap {
+  position: relative;
+}
+
+.portal-input-wrap input {
+  padding-right: 44px;
+}
+
+.portal-eye {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+
+.portal-eye:hover {
+  color: var(--fg);
+  background: var(--input-bg);
+}
+
+.portal-hint {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  line-height: 1.45;
+}
+
+.portal-skip-hint {
+  margin-top: 12px;
+  text-align: right;
+}
+
+.portal-error {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger-border);
+  background: rgba(255, 107, 107, 0.1);
+  color: var(--danger);
+  font-size: 13px;
+}
+
+/* ─── Кнопки ─── */
+.portal-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.btn {
+  flex: 1;
+  padding: 12px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 600;
+  transition: transform 0.15s, box-shadow 0.2s, filter 0.2s, background 0.2s;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+}
+
+.btn-primary:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.40);
+  filter: brightness(1.06);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--fg-dim);
+  border: 1px solid var(--input-border);
+  font-weight: 500;
+}
+
+.btn-ghost:not(:disabled):hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+/* ─── Радио-карточки deployment ─── */
+.portal-radio {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.portal-radio label {
+  flex: 1;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.portal-radio label.selected {
+  border-color: var(--accent);
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.portal-radio input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.portal-radio .radio-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.portal-radio .radio-desc {
+  display: block;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+}
+
+/* ─── Аккордеон API-ключей ─── */
+.portal-collapse {
+  margin-top: 6px;
+}
+
+.portal-collapse-toggle {
+  width: 100%;
+  padding: 10px 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--accent);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.portal-collapse-body {
+  margin-top: 4px;
+  padding: 14px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+}
+
+.portal-collapse-body .portal-field {
+  margin-bottom: 10px;
+}
+
+.portal-collapse-body .portal-field:last-child {
+  margin-bottom: 0;
+}
+
+/* ─── Тулбар: тема + язык ─── */
+.portal-toolbar {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  gap: 8px;
+}
+
+.portal-toolbar button {
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  background: var(--glass-bg);
+  color: var(--fg);
+  border: 1px solid var(--glass-border);
+  font-family: var(--font);
+  font-size: 13px;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transition: transform 0.15s, background 0.2s, border-color 0.2s;
+}
+
+.portal-toolbar button:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+}
+
+.portal-footer {
+  position: fixed;
+  left: 14px;
+  bottom: 10px;
+  z-index: 6;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  color: var(--fg-dim);
+  opacity: 0.85;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* ─── Loading-спиннер ─── */
+.portal-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  vertical-align: -2px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: portalSpin 0.7s linear infinite;
+}
+
+@keyframes portalSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Сжатые экраны: карточка не должна вылезать за вьюпорт */
+@media (max-height: 560px) {
+  .portal-shell {
+    align-items: flex-start;
+    padding-top: 64px;
+  }
+}
+
+/* Мобильные (<768px): одна колонка, пояснение уходит под формы */
+@media (max-width: 767px) {
+  .portal-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .portal-shell {
+    padding: 40px 16px;
+  }
+}
+
+/* Скроллбар */
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--input-border);
+  border-radius: 4px;
+}

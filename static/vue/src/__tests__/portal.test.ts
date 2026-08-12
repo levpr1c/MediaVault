@@ -1,0 +1,369 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { MotionPlugin } from 'motion-v'
+import i18n from '../i18n'
+import LoginApp from '../portal/LoginApp.vue'
+import SetupApp from '../portal/SetupApp.vue'
+
+/* ═══════════════════════════════════════════════════════════
+ * E1: portal bundle (login + setup). (a) LoginApp → POST
+ * /api/login, 401 → ошибка, ok → redirect '/'; show/hide
+ * пароля. (b) SetupApp — мастер 3 шага: валидация аккаунта,
+ * deployment, POST /setup с полным телом (credentials очищаются
+ * от пустых полей), широкий лейаут с карточкой-пояснением,
+ * «Пропустить» на шаге 3 шлёт /setup с пустыми media, успех →
+ * зелёный статус → авто-редирект /login через 600ms. Контракты:
+ * misc.py POST /setup, auth.py POST /api/login.
+ * ═══════════════════════════════════════════════════════════ */
+
+interface MockResponse {
+  ok: boolean
+  status?: number
+  json: () => Promise<unknown>
+}
+
+function okJson(data: unknown): MockResponse {
+  return { ok: true, status: 200, json: async () => data }
+}
+
+function failJson(status: number, data: unknown): MockResponse {
+  return { ok: false, status, json: async () => data }
+}
+
+function stubLocation(): { calls: string[] } {
+  const calls: string[] = []
+  const location = {
+    get href(): string {
+      return calls[calls.length - 1] ?? ''
+    },
+    set href(value: string) {
+      calls.push(value)
+    },
+  }
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: location,
+    writable: true,
+  })
+  return { calls }
+}
+
+const originalLocation = window.location
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  i18n.global.locale.value = 'en'
+  document.documentElement.lang = 'en'
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  document.body.innerHTML = ''
+  document.documentElement.lang = 'en'
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: originalLocation,
+    writable: true,
+  })
+})
+
+describe('LoginApp (portal)', () => {
+  function mountLogin(): VueWrapper {
+    return mount(LoginApp, { global: { plugins: [i18n, MotionPlugin] } })
+  }
+
+  it('renders username/password fields and sign-in button', () => {
+    const wrapper = mountLogin()
+    expect(wrapper.find('#mv-login-username').exists()).toBe(true)
+    expect(wrapper.find('#mv-login-password').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Sign In')
+    expect(wrapper.text()).toContain('Sign in to your account')
+  })
+
+  it('toggles password visibility on eye click', async () => {
+    const wrapper = mountLogin()
+    const input = wrapper.find('#mv-login-password')
+    expect(input.attributes('type')).toBe('password')
+    await wrapper.find('.portal-eye').trigger('click')
+    expect(wrapper.find('#mv-login-password').attributes('type')).toBe('text')
+    await wrapper.find('.portal-eye').trigger('click')
+    expect(wrapper.find('#mv-login-password').attributes('type')).toBe('password')
+  })
+
+  it('posts credentials to /api/login and redirects to / on success', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const spy = stubLocation()
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'admin123' }),
+    })
+    expect(spy.calls).toContain('/')
+  })
+
+  it('shows error message on 401 wrong_credentials', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(failJson(401, { error: 'wrong_credentials' })))
+    const spy = stubLocation()
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('wrong')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('.portal-error').text()).toContain('Invalid username or password')
+    expect(spy.calls).toHaveLength(0)
+  })
+
+  it('shows server error on network failure', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network')))
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('.portal-error').text()).toContain('Server error')
+  })
+
+  it('toolbar language toggle writes mediavault_lang cookie and dispatches languageChanged', async () => {
+    const dispatched = vi.fn()
+    document.addEventListener('languageChanged', dispatched as EventListener)
+    const wrapper = mountLogin()
+    const langBtn = wrapper.findAll('.portal-toolbar button')[1]!
+    await langBtn.trigger('click')
+
+    expect(i18n.global.locale.value).toBe('ru')
+    expect(document.cookie).toContain('mediavault_lang=ru')
+    expect(dispatched).toHaveBeenCalledTimes(1)
+    expect(dispatched).toHaveBeenCalledWith(expect.objectContaining({ detail: { lang: 'ru' } }))
+    document.removeEventListener('languageChanged', dispatched as EventListener)
+  })
+})
+
+describe('SetupApp (portal)', () => {
+  function mountSetup(): VueWrapper {
+    return mount(SetupApp, { global: { plugins: [i18n, MotionPlugin] } })
+  }
+
+  async function fillAccount(
+    wrapper: VueWrapper,
+    opts: { username?: string; password?: string; confirm?: string } = {},
+  ): Promise<void> {
+    await wrapper.find('#mv-setup-username').setValue(opts.username ?? 'god')
+    await wrapper.find('#mv-setup-password').setValue(opts.password ?? 'godpass')
+    await wrapper.find('#mv-setup-confirm').setValue(opts.confirm ?? opts.password ?? 'godpass')
+  }
+
+  async function submitStep(wrapper: VueWrapper): Promise<void> {
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+  }
+
+  it('renders 3-step wizard with wide layout and context info card', () => {
+    const wrapper = mountSetup()
+    expect(wrapper.findAll('.portal-steps .step')).toHaveLength(3)
+    expect(wrapper.find('#mv-setup-username').exists()).toBe(true)
+    expect(wrapper.text()).toContain('1. Owner account')
+    expect(wrapper.find('.portal-grid').exists()).toBe(true)
+    expect(wrapper.find('.portal-info').exists()).toBe(true)
+    expect(wrapper.text()).toContain('What you get')
+  })
+
+  it('validates: empty username blocks next', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper, { username: '', password: 'godpass', confirm: 'godpass' })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.portal-error').text()).toContain('Username is required')
+    expect(wrapper.find('#mv-setup-username').exists()).toBe(true)
+  })
+
+  it('validates: short password blocks next', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper, { password: 'abc', confirm: 'abc' })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.portal-error').text()).toContain('at least 4 characters')
+  })
+
+  it('validates: password mismatch blocks next', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper, { password: 'godpass', confirm: 'otherpass' })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.portal-error').text()).toContain('do not match')
+  })
+
+  it('walks through all 3 steps', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    expect(wrapper.text()).toContain('2. Deployment mode')
+
+    await submitStep(wrapper)
+    expect(wrapper.text()).toContain('3. Media folder & API keys')
+
+    await wrapper.find('.btn-ghost').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('2. Deployment mode')
+  })
+
+  it('has no skip button on step 1', () => {
+    const wrapper = mountSetup()
+    expect(wrapper.find('.btn-ghost').exists()).toBe(false)
+  })
+
+  it('shows live preview of deployment selection on step 2', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+
+    expect(wrapper.find('.portal-info-option.muted').exists()).toBe(true)
+    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-detail').exists()).toBe(true)
+    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-detail').text()).toContain('localhost')
+
+    await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-title').text()).toContain('Public')
+    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-detail').text()).toContain('network')
+  })
+
+  it('shows live preview of media dir and filled keys on step 3', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+
+    await wrapper.find('.portal-collapse-toggle').trigger('click')
+    await flushPromises()
+    await wrapper.find('#mv-setup-rule34-uid').setValue('u1')
+    await wrapper.find('#mv-setup-mediadir').setValue('~/media')
+    await flushPromises()
+
+    const info = wrapper.find('.portal-info')
+    expect(info.text()).toContain('~/media')
+    expect(info.text()).toContain('rule34')
+    expect(info.text()).toContain('uid: u1')
+  })
+
+  it('posts full body to /setup, shows success status, redirects after ~600ms', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const spy = stubLocation()
+
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
+    await submitStep(wrapper)
+    await wrapper.find('#mv-setup-mediadir').setValue('~/media')
+    await submitStep(wrapper)
+
+    expect(fetchMock).toHaveBeenCalledWith('/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: 'god',
+        password: 'godpass',
+        deployment: 'public',
+        media_dir: '~/media',
+        credentials: {},
+      }),
+    })
+
+    expect(wrapper.find('.portal-success').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Account created')
+    expect(spy.calls).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(600)
+    expect(spy.calls).toContain('/login')
+  })
+
+  it('skip on step 3 posts /setup with empty media_dir and credentials', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+    await wrapper.find('#mv-setup-mediadir').setValue('~/media')
+    await wrapper.find('.portal-collapse-toggle').trigger('click')
+    await flushPromises()
+    await wrapper.find('#mv-setup-rule34-uid').setValue('u1')
+
+    const ghostButtons = wrapper.findAll('.btn-ghost')
+    expect(ghostButtons).toHaveLength(2)
+    await ghostButtons[1]!.trigger('click')
+    await flushPromises()
+
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string) as {
+      media_dir: string
+      credentials: Record<string, Record<string, string>>
+    }
+    expect(body.media_dir).toBe('')
+    expect(body.credentials).toEqual({})
+  })
+
+  it('omits empty credential fields and keeps filled ones', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+
+    await wrapper.find('.portal-collapse-toggle').trigger('click')
+    await flushPromises()
+    await wrapper.find('#mv-setup-rule34-uid').setValue('u1')
+    await wrapper.find('#mv-setup-rule34-key').setValue('')
+    await wrapper.find('#mv-setup-danbooru-login').setValue('')
+    await wrapper.find('#mv-setup-danbooru-key').setValue('dk')
+    await submitStep(wrapper)
+
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string) as {
+      credentials: Record<string, Record<string, string>>
+    }
+    expect(body.credentials.rule34).toEqual({ uid: 'u1' })
+    expect(body.credentials.danbooru).toEqual({ key: 'dk' })
+    expect('nhentai' in body.credentials).toBe(false)
+  })
+
+  it('shows username_taken error on 400', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(failJson(400, { error: 'username_taken' })))
+    const spy = stubLocation()
+
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+
+    expect(wrapper.find('.portal-error').text()).toContain('already taken')
+    expect(spy.calls).toHaveLength(0)
+  })
+
+  it('shows already_setup error on 404', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(failJson(404, { error: 'already_setup' })))
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+
+    expect(wrapper.find('.portal-error').text()).toContain('already set up')
+  })
+})

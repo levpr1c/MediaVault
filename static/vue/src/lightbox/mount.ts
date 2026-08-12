@@ -1,4 +1,5 @@
 import { createApp, h, reactive } from 'vue'
+import { MotionPlugin } from 'motion-v'
 import type { LightboxFile, CatItem } from '../components/Lightbox.vue'
 import LightboxComponent from '../components/Lightbox.vue'
 
@@ -190,6 +191,7 @@ export function mountLightbox(): void {
     },
   })
 
+  app.use(MotionPlugin)
   app.mount(container)
 
   /* ── popstate: close on back/forward ── */

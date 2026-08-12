@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
+import { MotionPlugin } from 'motion-v'
 import MediaVaultApp from './MediaVaultApp.vue'
 import router from './router'
 import i18n from '../i18n'
@@ -13,4 +14,5 @@ const app = createApp(MediaVaultApp)
 app.use(createPinia())
 app.use(i18n)
 app.use(router)
+app.use(MotionPlugin)
 app.mount('#app')

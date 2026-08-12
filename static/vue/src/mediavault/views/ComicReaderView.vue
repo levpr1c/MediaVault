@@ -2,11 +2,13 @@
 /**
  * ComicReaderView — постраничный ридер (MediaVault, read-only).
  *
- * Оборачивает components/ComicViewer.vue и грузит сам комикс:
+ * Оборачивает shared/viewer/ComicViewer.vue (перенесён из components в F1)
+ * и грузит сам комикс:
  * POST /api/comics/get {id} → {id, title, cover, pages: [{page_number, path}]}.
  * (GET /api/comics/page НЕ существует — см. learnings F3, факт 2.)
- * Маппит ответ API в тип store ComicPage {id, file_path, page_number}
- * (id в ответе отсутствует — ставим 0, ридеру он не нужен).
+ * Маппит ответ API в тип ComicPage {id, file_path, page_number} (канонический
+ * тип — shared/viewer/types, переэкспорт из stores/useMediaVaultStore;
+ * id в ответе отсутствует — ставим 0, ридеру он не нужен).
  *
  * Deep-link: B4 делает 303 /comics/view?id={id}&p={p} → /mediavault/comics/{id}?page={p}.
  * Начальная страница читается из ?page= и синкается в URL при листании.
@@ -16,7 +18,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { PhArrowLeft, PhBookOpen, PhCircleNotch, PhWarning } from '@phosphor-icons/vue'
-import ComicViewer from '../components/ComicViewer.vue'
+import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import type { ComicPage } from '../stores/useMediaVaultStore'
 
 const route = useRoute()

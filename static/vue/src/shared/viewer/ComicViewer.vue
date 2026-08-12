@@ -1,14 +1,23 @@
 <script setup lang="ts">
 /**
- * ComicViewer — read-only комикс-ридер (MediaVault).
+ * ComicViewer — read-only комикс-ридер (shared/viewer, перенесён из
+ * mediavault/components в F1).
+ *
+ * Живёт в shared/viewer, потому что его будут использовать MediaVault,
+ * Admin (F2) и Content Management (F3) — поэтому НЕ импортирует из
+ * mediavault/ (изоляция бандлов): все данные приходят через props.
  *
  * Основан на LightboxManga.vue (компоненты Lightbox) и обрезан до read-only:
- * без тегов, без download, без video-разворотов. Три режима:
+ * без тегов, без download. Три режима:
  *   • lightbox — одна страница на экран, prev/next, зум-оверлей (drag + wheel);
  *   • spread   — развороты: обложка отдельно, дальше пары (1,2)(3,4)…
- *     (раскладка — buildSpreadLayout, см. utils/spreadLayout.ts);
+ *     (раскладка — buildSpreadLayout, см. shared/viewer/spreadLayout.ts);
  *   • scroll   — webtoon-колонка, страницы подгружаются лениво, счётчик
  *     отслеживает видимую страницу по скроллу.
+ * Видео-страницы определяются ПО РАСШИРЕНИЮ path (.mp4/.webm/.mov/.avi/.mkv —
+ * список из src/app/config.py _VIDEO_EXTS; в ответе /api/comics/get полей
+ * type/mime нет) и рендерятся как <video controls preload="metadata"> вместо
+ * <img>; в spread-режиме видео ВСЕГДА одиночная страница (не в паре).
  * Навигация: ←/→/PageUp/PageDown (lightbox + spread), Space → следующая, Esc
  * закрывает зум, +/- зум. Соседние страницы preload'ятся фоном (паттерн Б1
  * LightboxManga), чтобы листание было мгновенным без шиммера.
@@ -30,8 +39,8 @@ import {
   PhMagnifyingGlassPlus,
   PhX,
 } from '@phosphor-icons/vue'
-import { buildSpreadLayout } from '../utils/spreadLayout'
-import type { ComicPage } from '../stores/useMediaVaultStore'
+import { buildSpreadLayout } from './spreadLayout'
+import type { ComicPage } from './types'
 
 const props = defineProps<{
   /** Страницы комикса (уже смапленные из ответа /api/comics/get). */
@@ -50,6 +59,20 @@ const { t } = useI18n()
 
 type ReaderMode = 'lightbox' | 'spread' | 'scroll'
 
+// ─── Видео-страницы (F1) ───
+// В ответе /api/comics/get НЕТ type/mime — только [{page_number, path}],
+// поэтому видео определяется по расширению path (config.py _VIDEO_EXTS).
+const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.avi', '.mkv'])
+
+function isVideoPath(path: string): boolean {
+  const dot = path.lastIndexOf('.')
+  return dot !== -1 && VIDEO_EXTS.has(path.slice(dot).toLowerCase())
+}
+
+function isVideoPage(page: ComicPage | null | undefined): boolean {
+  return page != null && isVideoPath(page.file_path)
+}
+
 // ─── Состояние ───
 const mode = ref<ReaderMode>('lightbox')
 const currentPage = ref(1)
@@ -59,7 +82,10 @@ const totalPages = computed(() => props.pages.length)
 const currentPageData = computed(() => props.pages[currentPage.value - 1] ?? null)
 
 // ─── Spread: раскладка разворотов + текущая группа ───
-const spreadGroups = computed(() => buildSpreadLayout(totalPages.value))
+// Видео-страницы передаются предикатом isSingle → никогда не в паре (F1).
+const spreadGroups = computed(() =>
+  buildSpreadLayout(totalPages.value, (i) => isVideoPage(props.pages[i])),
+)
 
 /** Индекс группы, в которой лежит текущая страница (0-based). */
 const spreadIndex = computed(() => {
@@ -92,7 +118,14 @@ function pageUrl(page: ComicPage): string {
 // ─── Preload соседей (паттерн Б1 LightboxManga) ───
 // settledUrls: url'ы, чей onload/onerror уже отработал. Навигация к готовой
 // странице мгновенная; шиммер показывается только для ещё не готовой.
+// Видео-страницы считаются settled сразу (F1): их загрузку ведёт нативный
+// <video preload="metadata">, а предзагрузка соседних видео через new Image()
+// тянула бы целые файлы.
 const settledUrls = new Set<string>()
+
+function isSettled(page: ComicPage | null | undefined): boolean {
+  return page == null || isVideoPage(page) || settledUrls.has(pageUrl(page))
+}
 
 function preloadUrl(url: string): void {
   if (settledUrls.has(url)) return
@@ -111,14 +144,14 @@ function preloadNeighbours(): void {
     for (let g = from; g <= to; g++) {
       for (const pageIdx of spreadGroups.value[g]) {
         const page = props.pages[pageIdx]
-        if (page) preloadUrl(pageUrl(page))
+        if (page && !isVideoPage(page)) preloadUrl(pageUrl(page))
       }
     }
     return
   }
   for (let n = currentPage.value - 1; n <= currentPage.value + 2; n++) {
     const page = props.pages[n - 1]
-    if (page) preloadUrl(pageUrl(page))
+    if (page && !isVideoPage(page)) preloadUrl(pageUrl(page))
   }
 }
 
@@ -127,7 +160,7 @@ watch(
   (pages) => {
     currentPage.value = clampPage(props.initialPage ?? 1)
     const page = pages[currentPage.value - 1]
-    pageLoading.value = page ? !settledUrls.has(pageUrl(page)) : false
+    pageLoading.value = page ? !isSettled(page) : false
     emit('page-change', currentPage.value)
     preloadNeighbours()
   },
@@ -143,7 +176,7 @@ function goToPage(n: number): void {
   currentPage.value = target
   emit('page-change', target)
   const page = props.pages[target - 1]
-  pageLoading.value = page ? !settledUrls.has(pageUrl(page)) : false
+  pageLoading.value = page ? !isSettled(page) : false
 }
 
 function nextPage(): void {
@@ -160,7 +193,7 @@ function prevPage(): void {
 function syncSpreadLoading(): void {
   pageLoading.value = currentSpread.value.some((i) => {
     const page = props.pages[i]
-    return page ? !settledUrls.has(pageUrl(page)) : false
+    return page ? !isSettled(page) : false
   })
 }
 
@@ -238,7 +271,7 @@ function setMode(m: ReaderMode): void {
   } else {
     // lightbox: одна страница на экран
     const page = props.pages[currentPage.value - 1]
-    pageLoading.value = page ? !settledUrls.has(pageUrl(page)) : false
+    pageLoading.value = page ? !isSettled(page) : false
   }
 }
 
@@ -260,6 +293,8 @@ const zoomStyle = computed(() => ({
 }))
 
 function openZoom(): void {
+  // Видео зум не открывает (F1): у него нативные controls, оверлей бесполезен.
+  if (isVideoPage(currentPageData.value)) return
   zoomTarget.value = null
   zoomScale.value = 1
   zoomX.value = 0
@@ -269,6 +304,7 @@ function openZoom(): void {
 
 /** Зум конкретной страницы (клик по картинке в развороте). */
 function openZoomFor(page: ComicPage): void {
+  if (isVideoPage(page)) return
   zoomTarget.value = page
   zoomScale.value = 1
   zoomX.value = 0
@@ -437,8 +473,18 @@ onUnmounted(() => {
       <!-- ── Lightbox: одна страница на экран ── -->
       <template v-if="mode === 'lightbox'">
         <div class="cv-lightbox">
+          <video
+            v-if="isVideoPage(currentPageData)"
+            :key="`v-${currentPage}`"
+            :src="pageUrl(currentPageData)"
+            class="cv-page-video"
+            controls
+            preload="metadata"
+            @loadedmetadata="onPageImgLoad"
+            @error="onPageImgLoad"
+          />
           <img
-            v-if="currentPageData"
+            v-else-if="currentPageData"
             :key="currentPage"
             :src="pageUrl(currentPageData)"
             :alt="t('mv.viewer.pageAlt', 'Page {n}', { named: { n: currentPage } })"
@@ -458,10 +504,20 @@ onUnmounted(() => {
         </div>
       </template>
 
-      <!-- ── Spread: развороты (обложка отдельно, дальше пары) ── -->
+      <!-- ── Spread: развороты (обложка отдельно, дальше пары; видео — одиночное) ── -->
       <div v-else-if="mode === 'spread'" class="cv-spread">
         <template v-for="pageIdx in currentSpread" :key="pageIdx">
+          <video
+            v-if="isVideoPage(props.pages[pageIdx])"
+            :src="pageUrl(props.pages[pageIdx])"
+            class="cv-spread-video"
+            controls
+            preload="metadata"
+            @loadedmetadata="onSpreadPageLoad(props.pages[pageIdx])"
+            @error="onSpreadPageLoad(props.pages[pageIdx])"
+          />
           <img
+            v-else
             :src="pageUrl(props.pages[pageIdx])"
             :alt="t('mv.viewer.pageAlt', 'Page {n}', { named: { n: pageIdx + 1 } })"
             :class="{ 'cv-spread-img': true, 'cv-spread-img--single': currentSpread.length === 1 }"
@@ -484,7 +540,17 @@ onUnmounted(() => {
           class="cv-scroll-item"
           :class="{ 'cv-scroll-item--loaded': loadedScroll.has(page.file_path) }"
         >
+          <video
+            v-if="isVideoPage(page)"
+            :src="pageUrl(page)"
+            class="cv-scroll-video"
+            controls
+            preload="metadata"
+            @loadedmetadata="onScrollImgLoad(page.file_path)"
+            @error="onScrollImgLoad(page.file_path)"
+          />
           <img
+            v-else
             :src="pageUrl(page)"
             :alt="t('mv.viewer.pageAlt', 'Page {n}', { named: { n: i + 1 } })"
             loading="lazy"
@@ -636,6 +702,18 @@ onUnmounted(() => {
   animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Видео-страница (F1): та же рамка, что у картинки, но без cursor: zoom-in */
+.cv-page-video {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
+  background: #000;
+  animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes cvPageIn {
   from {
     opacity: 0;
@@ -711,6 +789,17 @@ onUnmounted(() => {
   max-width: 100%;
 }
 
+/* Видео в развороте (F1): всегда одиночная страница — полная ширина */
+.cv-spread-video {
+  max-height: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
+  background: #000;
+  animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* ─── Навигационные круги ─── */
 .cv-nav {
   position: absolute;
@@ -776,6 +865,17 @@ onUnmounted(() => {
   margin: 0 auto;
   border-radius: 4px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+}
+
+/* Видео в webtoon-колонке (F1): та же ширина, что у картинок */
+.cv-scroll-video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 4px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  background: #000;
 }
 
 /* ─── Плавающий тулбар ─── */
@@ -928,7 +1028,9 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .cv-page-img,
+  .cv-page-video,
   .cv-spread-img,
+  .cv-spread-video,
   .cv-scroll-item,
   .cv-toolbar,
   .cv-zoom-overlay,

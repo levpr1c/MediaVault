@@ -1,15 +1,29 @@
 <script setup lang="ts">
-// Полноэкранный просмотр страницы комикса (F5).
+// Полноэкранный просмотр страницы комикса (F3: обёртка над shared-вьюером).
 // Используется ComicsEditorView (превью страницы) и TagManagerView (таб
 // «Комиксы»). Read-only: управление тегами остаётся за вызывающим вью.
+//
+// Обёртка над shared/viewer/ComicViewer.vue (F1): из pageUrl (URL вида
+// /api/media?path=… или /api/thumbnail?path=…) извлекается file_path, и
+// страница передаётся вьюеру как pages=[{id:0, file_path, page_number:1}].
+// Shared-вьюер сам строит src=/api/media?path=… (полное разрешение вместо
+// миниатюры) и рендерит видео-страницы (по расширению path) как
+// <video controls>; зум/навигация — тоже его. Копипасты нет: только импорт.
 //
 // Props:
 //   pageUrl — URL страницы (через /api/thumbnail?path= или /api/media?path=)
 //   title   — название комикса (опционально)
 // Emits:
 //   close   — запрос закрытия просмотра
-import { ref, onMounted, onUnmounted, watch } from 'vue'
-import { PhX, PhPlus, PhMinus } from '@phosphor-icons/vue'
+//
+// ⚠ Esc-гвард: у ComicViewer СВОЙ window keydown (Esc закрывает зум-оверлей).
+// Обработчик обёртки зарегистрирован раньше (document до window), поэтому при
+// открытом .cv-zoom-overlay Esc закрывает ТОЛЬКО зум, а не просмотр
+// (паттерн mediavault/components/ComicViewerModal.vue).
+import { computed, onMounted, onUnmounted } from 'vue'
+import { PhX } from '@phosphor-icons/vue'
+import ComicViewer from '../../shared/viewer/ComicViewer.vue'
+import type { ComicPage } from '../../shared/viewer/types'
 
 const props = defineProps<{
   pageUrl: string | undefined
@@ -20,65 +34,34 @@ const emit = defineEmits<{
   close: []
 }>()
 
-// ── Масштаб ─────────────────────────────────────────────────────
-
-const zoom = ref(1)
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 5
-const ZOOM_STEP = 0.2
-
-function zoomIn(): void {
-  zoom.value = Math.min(MAX_ZOOM, Math.round((zoom.value + ZOOM_STEP) * 10) / 10)
-}
-
-function zoomOut(): void {
-  zoom.value = Math.max(MIN_ZOOM, Math.round((zoom.value - ZOOM_STEP) * 10) / 10)
-}
-
-function resetZoom(): void {
-  zoom.value = 1
-}
-
-function onWheel(e: WheelEvent): void {
-  const next = zoom.value + (e.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP)
-  zoom.value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(next * 10) / 10))
-}
-
-// ── Клавиатура ──────────────────────────────────────────────────
-
-function isEditableTarget(t: EventTarget | null): boolean {
-  if (!(t instanceof HTMLElement)) return false
-  const tag = t.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable
-}
-
-function onKeydown(e: KeyboardEvent): void {
-  if (isEditableTarget(e.target)) return
-  switch (e.key) {
-    case 'Escape':
-      e.preventDefault()
-      emit('close')
-      break
-    case '+':
-    case '=':
-      e.preventDefault()
-      zoomIn()
-      break
-    case '-':
-    case '_':
-      e.preventDefault()
-      zoomOut()
-      break
-    case '0':
-      e.preventDefault()
-      resetZoom()
-      break
+/** file_path из pageUrl: достаёт `path` из query (/api/media?path=…,
+ *  /api/thumbnail?path=…); если это голый путь или URL без query —
+ *  использует pageUrl как есть. */
+function filePathFromUrl(url: string | undefined): string {
+  if (!url) return ''
+  try {
+    return new URL(url, window.location.origin).searchParams.get('path') ?? url
+  } catch {
+    return url
   }
 }
 
-// ── Сброс зума при смене страницы ───────────────────────────────
+const pages = computed<ComicPage[]>(() => {
+  const filePath = filePathFromUrl(props.pageUrl)
+  return filePath ? [{ id: 0, file_path: filePath, page_number: 1 }] : []
+})
 
-watch(() => props.pageUrl, () => resetZoom())
+function close(): void {
+  emit('close')
+}
+
+// ── Клавиатура: Esc закрывает (кроме открытого зум-оверлея ComicViewer) ──
+
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Escape') return
+  if (document.querySelector('.cv-zoom-overlay')) return // зум закрывает Esc первым
+  close()
+}
 
 // ── Жизненный цикл ──────────────────────────────────────────────
 
@@ -96,49 +79,18 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
-    <div class="cpv-overlay" @click.self="emit('close')">
+    <div class="cpv-overlay" @click.self="close">
       <div class="cpv-topbar">
-        <span class="cpv-title">{{ title || '' }}</span>
-        <div class="cpv-zoom-controls">
-          <button
-            class="cpv-btn"
-            type="button"
-            :title="'Уменьшить ( - )'"
-            :disabled="zoom <= MIN_ZOOM"
-            @click="zoomOut"
-          >
-            <PhMinus :size="16" />
-          </button>
-          <button class="cpv-zoom-value" type="button" title="Сброс ( 0 )" @click="resetZoom">
-            {{ Math.round(zoom * 100) }}%
-          </button>
-          <button
-            class="cpv-btn"
-            type="button"
-            :title="'Увеличить ( + )'"
-            :disabled="zoom >= MAX_ZOOM"
-            @click="zoomIn"
-          >
-            <PhPlus :size="16" />
-          </button>
-        </div>
-        <button class="cpv-btn cpv-close" type="button" title="Закрыть ( Esc )" @click="emit('close')">
+        <span class="cpv-title" :title="title">{{ title || '' }}</span>
+        <button class="cpv-btn cpv-close" type="button" title="Закрыть ( Esc )" @click="close">
           <PhX :size="18" />
         </button>
       </div>
 
-      <div class="cpv-scroll" @wheel.prevent="onWheel">
-        <div class="cpv-stage" :style="{ transform: `scale(${zoom})` }">
-          <img
-            v-if="pageUrl"
-            :src="pageUrl"
-            class="cpv-image"
-            alt=""
-            draggable="false"
-          />
-          <div v-else class="cpv-empty">
-            <span>Нет изображения</span>
-          </div>
+      <div class="cpv-body">
+        <ComicViewer v-if="pages.length" :pages="pages" :title="title" />
+        <div v-else class="cpv-empty">
+          <span>Нет изображения</span>
         </div>
       </div>
     </div>
@@ -181,12 +133,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.cpv-zoom-controls {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
 .cpv-btn {
   display: inline-flex;
   align-items: center;
@@ -206,55 +152,22 @@ onUnmounted(() => {
   color: var(--text);
 }
 
-.cpv-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
 .cpv-close:hover:not(:disabled) {
   border-color: var(--danger);
   color: var(--danger);
 }
 
-.cpv-zoom-value {
-  min-width: 52px;
-  padding: 0 8px;
-  height: 28px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text2);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.cpv-zoom-value:hover {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.cpv-scroll {
+.cpv-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
+  flex-direction: column;
 }
 
-.cpv-stage {
-  transition: transform 0.15s ease;
-  line-height: 0;
-}
-
-.cpv-image {
-  max-width: 90vw;
-  max-height: 85vh;
-  object-fit: contain;
-  user-select: none;
-  -webkit-user-drag: none;
+/* Вьюер занимает всю область под шапкой (паттерн .cmv-body ComicViewerModal) */
+.cpv-body :deep(.cv-root) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .cpv-empty {

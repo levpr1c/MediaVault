@@ -18,15 +18,14 @@ export interface Comic {
   page_count: number
 }
 
-// Страница комикса: зеркало модели ComicPage (comic_pages: id, page_number,
-// file_path). ⚠ Реальный эндпоинт страниц — POST /api/comics/get (не GET
+// Страница комикса: канонический тип вынесен в shared/viewer/types (F1) —
+// shared-вьюер не должен импортировать из mediavault/ (изоляция бандлов).
+// Переэкспорт сохраняет импорты mediavault-компонентов (ComicReaderView,
+// ComicViewerModal) без правок их типа.
+// ⚠ Реальный эндпоинт страниц — POST /api/comics/get (не GET
 // /api/comics/page), и он возвращает pages как [{page_number, path}] — без
-// id/file_path. F3: маппить под этот тип при построении ридера.
-export interface ComicPage {
-  id: number
-  file_path: string
-  page_number: number
-}
+// id/file_path. Загрузчики маппят ответ под этот тип при построении ридера.
+export type { ComicPage } from '../../shared/viewer/types'
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 

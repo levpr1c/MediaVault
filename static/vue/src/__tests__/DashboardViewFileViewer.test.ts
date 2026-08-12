@@ -1,0 +1,241 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import i18n from '../i18n'
+import DashboardView from '../admin/views/DashboardView.vue'
+
+/* ═══════════════════════════════════════════════════════════════
+ * F2: клик по recent-item открывает вьюер-модалку (FileViewerModal →
+ * shared/viewer/ComicViewer), а НЕ window.open. Реальный Teleport (не стаб):
+ * контент модалки уезжает в document.body — ищем там, как в
+ * ComicViewerModal.test.ts / Lightbox.test.ts.
+ * ═══════════════════════════════════════════════════════════════ */
+
+const echartsMocks = vi.hoisted(() => ({
+  init: vi.fn(),
+}))
+
+vi.mock('echarts', () => ({
+  init: (dom: unknown) => {
+    echartsMocks.init(dom)
+    return { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }
+  },
+}))
+
+interface MockResponse {
+  ok: boolean
+  json: () => Promise<unknown>
+}
+
+function okJson(data: unknown): MockResponse {
+  return { ok: true, json: async () => data }
+}
+
+const now = Math.floor(Date.now() / 1000)
+
+const snapshot = {
+  files_total: 10,
+  comics_total: 1,
+  db_size_bytes: 1024 * 1024,
+  untagged_files_total: 2,
+  users_total: 1,
+  source_status: {},
+  logins_by_device: {},
+  downloads_by_site: {},
+  latency_buckets: [],
+}
+
+const history = { points: [] }
+
+const activity = [
+  {
+    id: 1,
+    filename: 'pic1.jpg',
+    path: '/media/pic1.jpg',
+    filetype: 'image/jpeg',
+    file_mtime: '2026-01-01 10:00',
+    width: 800,
+    height: 600,
+    added_at: '2026-01-01 12:00',
+  },
+  {
+    id: 2,
+    filename: 'vid2.mp4',
+    path: '/media/vid2.mp4',
+    filetype: 'video/mp4',
+    file_mtime: '2026-01-01 11:00',
+    width: 1920,
+    height: 1080,
+    added_at: '2026-01-01 12:30',
+  },
+]
+
+function mockDashboardFetch(activityOverride?: unknown[]): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith('/api/admin/metrics/history')) return Promise.resolve(okJson(history))
+    if (url === '/api/admin/metrics') return Promise.resolve(okJson(snapshot))
+    if (url === '/api/admin/dashboard') return Promise.resolve(okJson({ recent_activity: activityOverride ?? activity }))
+    return Promise.resolve(okJson({}))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+/** rAF + IntersectionObserver: счётчики KPI добегают за один кадр (паттерн DashboardView.test.ts). */
+function stubVisibilityApis(): void {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb: (entries: Array<{ isIntersecting: boolean; target: null }>) => void) {
+        cb([{ isIntersecting: true, target: null }])
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  )
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    cb(performance.now() + 2000)
+    return 1
+  })
+}
+
+let openMock: ReturnType<typeof vi.fn>
+
+function mountView() {
+  return mount(DashboardView, {
+    global: {
+      plugins: [createPinia(), i18n],
+    },
+  })
+}
+
+/* ─── DOM-хелперы: модалка телепортится в body ─── */
+function $panel(): HTMLElement | null {
+  return document.body.querySelector('.fvm-panel')
+}
+
+function $img(): HTMLImageElement | null {
+  return document.body.querySelector('.cv-page-img')
+}
+
+function $video(): HTMLVideoElement | null {
+  return document.body.querySelector('.cv-page-video')
+}
+
+beforeEach(() => {
+  i18n.global.locale.value = 'en'
+  echartsMocks.init.mockClear()
+  openMock = vi.fn()
+  vi.stubGlobal('open', openMock)
+  stubVisibilityApis()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  document.body.innerHTML = ''
+  document.body.style.overflow = ''
+})
+
+describe('DashboardView file viewer (F2)', () => {
+  it('(a) клик по recent-item открывает модалку с ридером и НЕ вызывает window.open', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('.dash-recent-item')).toHaveLength(2)
+    expect($panel()).toBeNull()
+
+    // картинка: клик → модалка с единственной страницей ридера
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+
+    expect(openMock).not.toHaveBeenCalled()
+    expect($panel()).not.toBeNull()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+    // ComicViewer смонтирован: <img> через /api/media?path= (lightbox-стиль)
+    expect($img()?.getAttribute('src')).toBe('/api/media?path=%2Fmedia%2Fpic1.jpg')
+    // scroll-lock на время просмотра
+    expect(document.body.style.overflow).toBe('hidden')
+
+    wrapper.unmount()
+  })
+
+  it('(b) видео-файл рендерится как <video controls preload="metadata">', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[1]!.trigger('click')
+    await flushPromises()
+
+    expect(openMock).not.toHaveBeenCalled()
+    expect($img()).toBeNull()
+    expect($video()).not.toBeNull()
+    expect($video()?.getAttribute('controls')).toBeDefined()
+    expect($video()?.getAttribute('preload')).toBe('metadata')
+    expect($video()?.getAttribute('src')).toBe('/api/media?path=%2Fmedia%2Fvid2.mp4')
+
+    wrapper.unmount()
+  })
+
+  it('(c) кнопка закрытия в шапке закрывает модалку (окно не открывалось)', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect($panel()).not.toBeNull()
+
+    const closeBtn = document.body.querySelector('.fvm-close') as HTMLButtonElement | null
+    expect(closeBtn).not.toBeNull()
+    closeBtn?.click()
+    await flushPromises()
+
+    expect($panel()).toBeNull()
+    expect(document.body.style.overflow).toBe('')
+    expect(openMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('(d) Esc закрывает модалку (зум-оверлей не открыт — гвард не срабатывает)', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect($panel()).not.toBeNull()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    expect($panel()).toBeNull()
+    expect(document.body.style.overflow).toBe('')
+
+    wrapper.unmount()
+  })
+
+  it('(e) клик по подложке (backdrop @click.self) закрывает модалку', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect($panel()).not.toBeNull()
+
+    const backdrop = document.body.querySelector('.fvm-backdrop') as HTMLElement | null
+    expect(backdrop).not.toBeNull()
+    backdrop?.click() // target === backdrop → @click.self срабатывает
+    await flushPromises()
+
+    expect($panel()).toBeNull()
+    expect(openMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+})

@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import ComicViewer from '../mediavault/components/ComicViewer.vue'
-import { buildSpreadLayout } from '../mediavault/utils/spreadLayout'
+import ComicViewer from '../shared/viewer/ComicViewer.vue'
+import { buildSpreadLayout } from '../shared/viewer/spreadLayout'
 import i18n from '../i18n'
-import type { ComicPage } from '../mediavault/stores/useMediaVaultStore'
+import type { ComicPage } from '../shared/viewer/types'
 
 /* ═══════════════════════════════════════════════════════════════
  * ComicViewer — режим spread (D2).
@@ -65,6 +65,25 @@ describe('buildSpreadLayout (D2, чистая функция)', () => {
   })
 
   it('N=6 → [0, (1,2), (3,4), 5] (последняя без пары)', () => {
+    expect(buildSpreadLayout(6)).toEqual([[0], [1, 2], [3, 4], [5]])
+  })
+})
+
+describe('buildSpreadLayout — видео-страницы (F1, isSingle)', () => {
+  it('видео в середине (индекс 2) никогда не попадает в пару', () => {
+    expect(buildSpreadLayout(5, (i) => i === 2)).toEqual([[0], [1], [2], [3, 4]])
+  })
+
+  it('видео на месте второго в паре (индекс 1) — оба одиночные, дальше пары', () => {
+    expect(buildSpreadLayout(5, (i) => i === 1)).toEqual([[0], [1], [2, 3], [4]])
+  })
+
+  it('видео подряд (индексы 1 и 2) — каждый одиночный', () => {
+    expect(buildSpreadLayout(4, (i) => i === 1 || i === 2)).toEqual([[0], [1], [2], [3]])
+  })
+
+  it('без предиката раскладка прежняя (регрессия картинок)', () => {
+    expect(buildSpreadLayout(5)).toEqual([[0], [1, 2], [3, 4]])
     expect(buildSpreadLayout(6)).toEqual([[0], [1, 2], [3, 4], [5]])
   })
 })
@@ -169,6 +188,55 @@ describe('ComicViewer.vue — режим spread', () => {
     expect(wrapper.findAll('.cv-spread-img')).toHaveLength(2)
     expect(wrapper.findAll('.cv-spread-img')[0]!.attributes('src')).toBe('/api/media?path=%2Ftest%2F04.png')
     expect(wrapper.find('.cv-counter').text()).toBe('4 / 5')
+    wrapper.unmount()
+  })
+
+  it('spread: видео-страница рендерится ОДИНОЧНОЙ, никогда не в паре (F1)', async () => {
+    const pagesVideo: ComicPage[] = [
+      { id: 1, file_path: '/test/01.png', page_number: 1 },
+      { id: 2, file_path: '/test/02.mp4', page_number: 2 },
+    ]
+    const wrapper = mountViewer(pagesVideo)
+    await nextTick()
+
+    await wrapper.find('.cv-tool-btn[aria-label="Spread mode"]').trigger('click')
+    await nextTick()
+
+    // разворот 1: обложка-картинка одна, видео нет
+    expect(wrapper.findAll('.cv-spread-img')).toHaveLength(1)
+    expect(wrapper.findAll('.cv-spread-video')).toHaveLength(0)
+
+    // → разворот 2: ТОЛЬКО одиночное видео (страница 2 не встаёт в пару)
+    await wrapper.find('.cv-nav-next').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.cv-spread-video')).toHaveLength(1)
+    expect(wrapper.findAll('.cv-spread-img')).toHaveLength(0)
+    const video = wrapper.find('.cv-spread-video')
+    expect(video.attributes('controls')).toBeDefined()
+    expect(video.attributes('preload')).toBe('metadata')
+    expect(video.attributes('src')).toBe('/api/media?path=%2Ftest%2F02.mp4')
+    expect(wrapper.find('.cv-counter').text()).toBe('2 / 2')
+    wrapper.unmount()
+  })
+
+  it('scroll (webtoon): видео рендерится как одиночный блок <video>', async () => {
+    const pagesVideo: ComicPage[] = [
+      { id: 1, file_path: '/test/01.png', page_number: 1 },
+      { id: 2, file_path: '/test/02.webm', page_number: 2 },
+    ]
+    const wrapper = mountViewer(pagesVideo)
+    await nextTick()
+
+    await wrapper.find('.cv-tool-btn[aria-label="Scroll mode"]').trigger('click')
+    await nextTick()
+
+    const videos = wrapper.findAll('.cv-scroll-video')
+    expect(videos).toHaveLength(1)
+    expect(videos[0]!.attributes('controls')).toBeDefined()
+    expect(videos[0]!.attributes('preload')).toBe('metadata')
+    expect(videos[0]!.attributes('src')).toBe('/api/media?path=%2Ftest%2F02.webm')
+    // картинка рядом — по-прежнему <img>
+    expect(wrapper.findAll('.cv-scroll-img')).toHaveLength(1)
     wrapper.unmount()
   })
 })

@@ -3,12 +3,12 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import ComicViewer from '../mediavault/components/ComicViewer.vue'
+import ComicViewer from '../shared/viewer/ComicViewer.vue'
 import i18n from '../i18n'
-import type { ComicPage } from '../mediavault/stores/useMediaVaultStore'
+import type { ComicPage } from '../shared/viewer/types'
 
 /* ───── CSS source contract (happy-dom не инжектит <style> из SFC) ───── */
-const SFC_PATH = join(process.cwd(), 'src/mediavault/components/ComicViewer.vue')
+const SFC_PATH = join(process.cwd(), 'src/shared/viewer/ComicViewer.vue')
 const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8')
 
 function cvCssBlock(selector: string): string {
@@ -162,6 +162,59 @@ describe('ComicViewer.vue', () => {
       const m = hint.match(/bottom:\s*(\d+)px/)
       expect(m, '.cv-zoom-hint должен иметь bottom в px').toBeTruthy()
       expect(Number(m![1])).toBeGreaterThan(64)
+    })
+  })
+
+  /* ─── F1: видео-страницы (по расширению path — type/mime в API нет) ─── */
+  describe('video pages (F1)', () => {
+    it('lightbox: .mp4-страница рендерит <video controls preload="metadata"> с правильным src', async () => {
+      const videoPages: ComicPage[] = [{ id: 1, file_path: '/test/01.mp4', page_number: 1 }]
+      const wrapper = mount(ComicViewer, {
+        props: { pages: videoPages },
+        global: { plugins: [i18n] },
+      })
+      await nextTick()
+
+      // <img> не рендерится — вместо него <video>
+      expect(wrapper.find('.cv-page-img').exists()).toBe(false)
+      const video = wrapper.find('.cv-page-video')
+      expect(video.exists()).toBe(true)
+      expect(video.attributes('controls')).toBeDefined()
+      expect(video.attributes('preload')).toBe('metadata')
+      expect(video.attributes('src')).toBe('/api/media?path=%2Ftest%2F01.mp4')
+
+      // клик по видео не открывает зум-оверлей (у видео нативные controls)
+      await video.trigger('click')
+      await nextTick()
+      expect(wrapper.find('.cv-zoom-overlay').exists()).toBe(false)
+
+      // счётчик и навигация работают как для картинок
+      expect(wrapper.find('.cv-counter').text()).toBe('1 / 1')
+      wrapper.unmount()
+    })
+
+    it('lightbox: обычная картинка по-прежнему <img>, видео не появляется', async () => {
+      const wrapper = mountViewer() // pages = 2 PNG
+      await nextTick()
+
+      expect(wrapper.find('.cv-page-img').exists()).toBe(true)
+      expect(wrapper.find('.cv-page-video').exists()).toBe(false)
+      expect(wrapper.find('.cv-page-img').attributes('src')).toBe('/api/media?path=%2Ftest%2F01.png')
+      wrapper.unmount()
+    })
+
+    it('расширение определяется нижним регистром: .MP4 тоже видео (без type/mime в API)', async () => {
+      const upper: ComicPage[] = [{ id: 1, file_path: '/test/CLIP.MP4', page_number: 1 }]
+      const wrapper = mount(ComicViewer, {
+        props: { pages: upper },
+        global: { plugins: [i18n] },
+      })
+      await nextTick()
+
+      const video = wrapper.find('.cv-page-video')
+      expect(video.exists()).toBe(true)
+      expect(video.attributes('src')).toBe('/api/media?path=%2Ftest%2FCLIP.MP4')
+      wrapper.unmount()
     })
   })
 })

@@ -2,11 +2,13 @@
 /**
  * ComicViewerModal — модальный ридер комикса (MediaVault, read-only).
  *
- * Обёртка над components/ComicViewer.vue: открывается по клику на карточку
- * в каталоге (модалка — основной UX), а полностраничный /:id остаётся только
- * для deep-link'ов (B4). Грузит комикс так же, как ComicReaderView:
+ * Обёртка над shared/viewer/ComicViewer.vue (перенесён из components в F1):
+ * открывается по клику на карточку в каталоге (модалка — основной UX),
+ * а полностраничный /:id остаётся только для deep-link'ов (B4). Грузит
+ * комикс так же, как ComicReaderView:
  * POST /api/comics/get {id} → {id, title, cover, pages: [{page_number, path}]},
- * маппит в тип store ComicPage {id, file_path, page_number} (id в ответе
+ * маппит в тип ComicPage {id, file_path, page_number} (канонический тип —
+ * shared/viewer/types, переэкспорт из stores/useMediaVaultStore; id в ответе
  * отсутствует — ставим 0, ридеру он не нужен).
  *
  * Состояния: loading / not-found (404) / error (!ok) / ready (ComicViewer).
@@ -22,7 +24,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { PhArrowUpRight, PhCircleNotch, PhWarning, PhX } from '@phosphor-icons/vue'
-import ComicViewer from './ComicViewer.vue'
+import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import type { Comic, ComicPage } from '../stores/useMediaVaultStore'
 
 const props = defineProps<{

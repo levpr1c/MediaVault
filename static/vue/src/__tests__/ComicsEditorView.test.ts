@@ -5,11 +5,13 @@ import i18n from '../i18n'
 import ComicsEditorView from '../content-mgmt/views/ComicsEditorView.vue'
 
 /* ═══════════════════════════════════════════════════════════════
- * ComicsEditorView — превью комиксов (C1: восстановление URL).
- * comicThumb() (обложки карточек) и openPageViewer() (просмотр
- * страницы) должны строить /api/thumbnail?path= вместо /thumbs/.
- * comicThumb проверяем через DOM (img в карточке), openPageViewer —
- * через defineExpose + рендер ComicPageViewer (Teleport → body).
+ * ComicsEditorView — превью комиксов (C1: восстановление URL; F3: shared-вьюер).
+ * comicThumb() (обложки карточек) строит /api/thumbnail?path= вместо /thumbs/
+ * (проверяем через DOM img в карточке). openPageViewer() кладёт в
+ * viewerPageUrl /api/thumbnail?path= — ComicPageViewer (обёртка F3) извлекает
+ * path и передаёт в shared ComicViewer, который строит src=/api/media?path=…
+ * (полное разрешение; видео-страницы рендерит как <video>). Проверяем через
+ * defineExpose + рендер ComicPageViewer (Teleport → body).
  * ═══════════════════════════════════════════════════════════════ */
 
 const comics = [
@@ -87,7 +89,7 @@ describe('ComicsEditorView', () => {
     wrapper.unmount()
   })
 
-  it('openPageViewer() builds /api/thumbnail?path= and renders the viewer', async () => {
+  it('openPageViewer() passes the thumbnail URL; viewer renders /api/media?path=', async () => {
     const wrapper = mountEditor(vi.fn().mockResolvedValue(okJson(comics)))
     await flushPromises()
 
@@ -96,10 +98,12 @@ describe('ComicsEditorView', () => {
     await nextTick()
     await flushPromises()
 
-    const img = document.body.querySelector('.cpv-image')
+    // Обёртка F3 извлекла path из /api/thumbnail?path= и передала в shared
+    // ComicViewer, который рендерит полноразмерную страницу через /api/media.
+    const img = document.body.querySelector('.cv-page-img')
     expect(img).not.toBeNull()
     const src = img?.getAttribute('src') ?? ''
-    expect(src).toMatch(/^\/api\/thumbnail\?path=/)
+    expect(src).toMatch(/^\/api\/media\?path=/)
     expect(new URLSearchParams(src.split('?')[1]).get('path')).toBe('Comics/Comic One/002.png')
 
     wrapper.unmount()

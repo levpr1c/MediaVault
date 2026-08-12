@@ -23,10 +23,11 @@ import {
   PhFile,
 } from '@phosphor-icons/vue'
 import type { EChartsOption } from 'echarts'
-import { useAdminStore, type MetricsHistoryPoint } from '../stores/useAdminStore'
+import { useAdminStore, type MetricsHistoryPoint, type RecentActivityItem } from '../stores/useAdminStore'
 import { useECharts } from '../composables/useECharts'
 import { useTilt } from '../composables/fx/tilt'
 import { useCountUp } from '../composables/fx/countUp'
+import FileViewerModal, { type ViewerFile } from '../components/FileViewerModal.vue'
 
 const { t, locale } = useI18n()
 const store = useAdminStore()
@@ -46,14 +47,10 @@ function fileIcon(filetype: string): Component {
   return PhFile
 }
 
-/* Глобальный API-клиент (тип в globals.d.ts): URL превью и открытия файла.
+/* Глобальный API-клиент (тип в globals.d.ts): URL превью.
    В тестовой среде (happy-dom) глобал отсутствует — фолбэк на прямой URL. */
 function thumbnailUrl(path: string): string {
   return window.MediaVaultAPI ? window.MediaVaultAPI.thumbnailUrl(path) : `/api/thumbnail?path=${encodeURIComponent(path)}`
-}
-
-function mediaUrl(path: string): string {
-  return window.MediaVaultAPI ? window.MediaVaultAPI.mediaUrl(path) : `/api/media?path=${encodeURIComponent(path)}`
 }
 
 /* ids элементов, чьё превью не загрузилось (битая миниатюра) — фолбэк на иконку. */
@@ -63,9 +60,13 @@ function onThumbError(id: number): void {
   thumbFailed.value.add(id)
 }
 
-function openActivityFile(path: string): void {
-  if (!path) return
-  window.open(mediaUrl(path), '_blank')
+/* Файл для вьюера (F2): клик по recent-item открывает модалку с ComicViewer
+   (видео → <video controls>, картинки → lightbox-стиль), НЕ window.open. */
+const viewerFile = ref<ViewerFile | null>(null)
+
+function openActivityFile(item: RecentActivityItem): void {
+  if (!item.path) return
+  viewerFile.value = { path: item.path, filename: item.filename }
 }
 
 // ── Recent files grid ──
@@ -551,7 +552,7 @@ onUnmounted(() => {
           :key="item.id"
           class="dash-recent-item"
           :class="{ 'dash-recent-item--link': item.path }"
-          @click="openActivityFile(item.path)"
+          @click="openActivityFile(item)"
         >
           <div
             class="dash-recent-thumb"
@@ -571,6 +572,8 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+
+    <FileViewerModal :file="viewerFile" @close="viewerFile = null" />
   </div>
 </template>
 

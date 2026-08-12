@@ -4,6 +4,7 @@
 // происходит в TagManagerView (таб «Файлы»).
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { motion } from 'motion-v'
 import { PhFunnel, PhCircleNotch } from '@phosphor-icons/vue'
 import type { TagCategory } from '../stores/useContentMgmtStore'
 import { hexToRgba } from '../utils'
@@ -54,7 +55,13 @@ function filteredTags(catName: string): string[] {
 </script>
 
 <template>
-  <div class="cm-main">
+  <motion.div
+    class="cm-main"
+    :initial="{ opacity: 0, y: 8 }"
+    :animate="{ opacity: 1, y: 0 }"
+    :transition="{ duration: 0.25 }"
+    :reduced-motion="'user'"
+  >
     <div class="cm-page-header">
       <h1 class="cm-page-title">{{ t('cm.tagCategories.title', 'Категории тегов') }}</h1>
 
@@ -121,7 +128,7 @@ function filteredTags(catName: string): string[] {
     <div v-else-if="!loading" class="cm-cats-empty">
       {{ t('cm.tagCategories.noCategories', 'Категории не найдены') }}
     </div>
-  </div>
+  </motion.div>
 </template>
 
 <style scoped>
@@ -138,6 +145,12 @@ function filteredTags(catName: string): string[] {
   border-radius: 8px;
   background: var(--surface);
   color: var(--text2);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.cm-cats-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .cm-cats-search-input {
@@ -202,12 +215,13 @@ function filteredTags(catName: string): string[] {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
 }
 
 .cm-tags-card:hover {
   border-color: var(--accent);
   box-shadow: 0 4px 16px var(--shadow);
+  transform: translateY(-2px);
 }
 
 .cm-tags-card-head {

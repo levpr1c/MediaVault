@@ -9,6 +9,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { motion } from 'motion-v'
 import {
   PhMagnifyingGlass,
   PhSortAscending,
@@ -573,7 +574,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="cm-tagmanager">
+  <motion.div
+    class="cm-tagmanager"
+    :initial="{ opacity: 0, y: 8 }"
+    :animate="{ opacity: 1, y: 0 }"
+    :transition="{ duration: 0.25 }"
+    :reduced-motion="'user'"
+  >
     <!-- ── Табы ── -->
     <div class="cm-tabs" role="tablist">
       <button
@@ -991,7 +998,7 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </Teleport>
-  </div>
+  </motion.div>
 </template>
 
 <style scoped>
@@ -1323,11 +1330,13 @@ onBeforeUnmount(() => {
   background: var(--surface);
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.15s, transform 0.1s;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
 
 .file-card:hover {
   border-color: var(--accent);
+  box-shadow: 0 4px 12px var(--shadow);
+  transform: translateY(-2px);
 }
 
 .file-card.tag-dragover {
@@ -1409,11 +1418,13 @@ onBeforeUnmount(() => {
   background: var(--surface);
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.15s, transform 0.1s;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
 
 .cm-comic-card:hover {
   border-color: var(--accent);
+  box-shadow: 0 4px 12px var(--shadow);
+  transform: translateY(-2px);
 }
 
 .cm-comic-card.tag-dragover {

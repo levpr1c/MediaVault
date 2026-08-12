@@ -7,6 +7,7 @@
 //   POST   /api/tag-aliases/fetch          → {inserted, pages}  (502 fetch_failed)
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { motion } from 'motion-v'
 import {
   PhPlus,
   PhTrash,
@@ -128,7 +129,13 @@ async function fetchFromDanbooru(): Promise<void> {
 </script>
 
 <template>
-  <div class="cm-main">
+  <motion.div
+    class="cm-main"
+    :initial="{ opacity: 0, y: 8 }"
+    :animate="{ opacity: 1, y: 0 }"
+    :transition="{ duration: 0.25 }"
+    :reduced-motion="'user'"
+  >
     <div class="cm-page-header">
       <h1 class="cm-page-title">{{ t('cm.tagAliases.title', 'Алиасы тегов') }}</h1>
 
@@ -234,7 +241,7 @@ async function fetchFromDanbooru(): Promise<void> {
         {{ t('cm.tagAliases.empty', 'Алиасы не найдены') }}
       </div>
     </div>
-  </div>
+  </motion.div>
 </template>
 
 <style scoped>
@@ -277,12 +284,13 @@ async function fetchFromDanbooru(): Promise<void> {
   background: var(--surface);
   color: var(--text);
   font-size: 13px;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .cm-alias-input:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .cm-alias-arrow {
@@ -300,6 +308,12 @@ async function fetchFromDanbooru(): Promise<void> {
   background: var(--surface);
   margin-bottom: 12px;
   max-width: 340px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.cm-alias-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .cm-alias-search-icon {

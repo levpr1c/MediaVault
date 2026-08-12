@@ -15,6 +15,7 @@
 //   GET  /api/admin/scan-progress                  → {status,type,total_folders,folders_done,current_folder,error}
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { motion } from 'motion-v'
 import {
   PhPlus,
   PhDownloadSimple,
@@ -397,7 +398,13 @@ defineExpose({ openPageViewer, comicThumb })
 </script>
 
 <template>
-  <div class="cm-main cm-comics-editor">
+  <motion.div
+    class="cm-main cm-comics-editor"
+    :initial="{ opacity: 0, y: 8 }"
+    :animate="{ opacity: 1, y: 0 }"
+    :transition="{ duration: 0.25 }"
+    :reduced-motion="'user'"
+  >
     <div class="cm-page-header">
       <h1 class="cm-page-title">{{ t('cm.comics.title', 'Комиксы') }}</h1>
 
@@ -606,7 +613,7 @@ defineExpose({ openPageViewer, comicThumb })
       :title="viewerTitle"
       @close="closeViewer"
     />
-  </div>
+  </motion.div>
 </template>
 
 <style scoped>
@@ -666,6 +673,7 @@ defineExpose({ openPageViewer, comicThumb })
 .cm-comic-card:hover {
   border-color: var(--accent);
   box-shadow: 0 4px 16px var(--shadow);
+  transform: translateY(-2px);
 }
 
 .cm-comic-cover {
@@ -811,6 +819,12 @@ defineExpose({ openPageViewer, comicThumb })
   align-items: center;
   justify-content: center;
   backdrop-filter: blur(4px);
+  animation: cm-overlay-in 0.2s ease;
+}
+
+@keyframes cm-overlay-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 
 .cm-modal {
@@ -822,6 +836,19 @@ defineExpose({ openPageViewer, comicThumb })
   border: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
+  animation: cm-modal-in 0.2s ease;
+}
+
+@keyframes cm-modal-in {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-modal-overlay,
+  .cm-modal {
+    animation: none !important;
+  }
 }
 
 .cm-modal-head {

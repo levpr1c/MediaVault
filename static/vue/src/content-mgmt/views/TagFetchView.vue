@@ -4,13 +4,20 @@
 // страницы /content-mgmt/tags-auto и /content-mgmt/tags-manual
 // (backend-рендер, pages.py:327/338, см. AGENTS.md «WHERE TO LOOK»).
 import { useI18n } from 'vue-i18n'
+import { motion } from 'motion-v'
 import { PhLightning, PhHand } from '@phosphor-icons/vue'
 
 const { t } = useI18n()
 </script>
 
 <template>
-  <div class="cm-main cm-tagfetch">
+  <motion.div
+    class="cm-main cm-tagfetch"
+    :initial="{ opacity: 0, y: 8 }"
+    :animate="{ opacity: 1, y: 0 }"
+    :transition="{ duration: 0.25 }"
+    :reduced-motion="'user'"
+  >
     <div class="cm-page-header">
       <h1 class="cm-page-title">{{ t('cm.tagfetch.title', 'Tag Fetch') }}</h1>
     </div>
@@ -38,7 +45,7 @@ const { t } = useI18n()
         </div>
       </a>
     </div>
-  </div>
+  </motion.div>
 </template>
 
 <style scoped>
@@ -70,17 +77,23 @@ const { t } = useI18n()
   background: var(--surface);
   text-decoration: none;
   color: var(--text);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
 }
 
 .cm-tagfetch-card:hover {
   border-color: var(--accent);
   box-shadow: 0 4px 16px var(--shadow);
+  transform: translateY(-2px);
 }
 
 .cm-tagfetch-icon {
   color: var(--accent);
   display: flex;
+  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.cm-tagfetch-card:hover .cm-tagfetch-icon {
+  transform: scale(1.1);
 }
 
 .cm-tagfetch-title {

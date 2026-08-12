@@ -148,6 +148,40 @@ describe('SettingsApp', () => {
     expect(el.textContent).toContain('Appearance')
   })
 
+  it('(f) header: shared AppHeader (mv brand) + 3 standard buttons, tabs still work', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
+    // AppHeader.toggleLocale пишет localStorage без try/catch — ин-мемори заглушка
+    // как в AppHeader.test.ts.
+    vi.stubGlobal(
+      'localStorage',
+      {
+        getItem: vi.fn(() => null),
+        setItem: vi.fn(),
+        removeItem: vi.fn(),
+        clear: vi.fn(),
+        key: vi.fn(() => null),
+        length: 0,
+      } as unknown as Storage,
+    )
+    const wrapper = mountApp()
+    await flushPromises()
+
+    const header = wrapper.get('.app-header')
+    expect(header.attributes('style')).toContain('--brand: #6366f1')
+    expect(header.find('.app-brand').exists()).toBe(true)
+    expect(header.find('.app-brand-text').text()).toBe('MediaVault')
+
+    const actions = header.get('.app-actions')
+    expect(actions.findAll('button').length).toBe(2)
+    expect(actions.find('a[href="/"]').exists()).toBe(true)
+
+    await actions.findAll('button')[1]!.trigger('click')
+    expect(i18n.global.locale.value).toBe('ru')
+    expect(document.documentElement.lang).toBe('ru')
+
+    expect(wrapper.findAll('.st-tab')).toHaveLength(2)
+  })
+
   it('non-admin sees no readonly note, controls are enabled, seed username shown', async () => {
     document.body.innerHTML =
       `<div id="mv-settings" data-settings='${JSON.stringify(settings)}' ` +

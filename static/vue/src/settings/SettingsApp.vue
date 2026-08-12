@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AppHeader from '../shared/AppHeader.vue'
 import { useSettingsStore } from './stores/useSettingsStore'
 
 const { t, locale } = useI18n()
@@ -131,8 +132,14 @@ function onChangeUsername(): void {
 </script>
 
 <template>
-  <div class="st-settings">
-    <nav class="st-tabs" role="tablist">
+  <div class="st-shell">
+    <!-- Общий хедер (D2): единый AppHeader как в Admin/MV/CM — brand mv
+         #6366f1 (тот же цвет, что у админки), справа стандартные 3 кнопки
+         (язык/тема/home). Навигация разделов — табы st-tabs ниже. -->
+    <AppHeader app="mv" brand="#6366f1" />
+
+    <div class="st-settings">
+      <nav class="st-tabs" role="tablist">
       <button type="button" class="st-tab" :class="{ active: activeTab === 'appearance' }" @click="activeTab = 'appearance'">
         {{ t('settings.tabs.appearance') }}
       </button>
@@ -262,9 +269,19 @@ function onChangeUsername(): void {
       </div>
     </div>
   </div>
+</div>
 </template>
 
 <style scoped>
+/* Оболочка под общий AppHeader (D2): колонка на весь вьюпорт, как
+   .mv-shell/.cm-shell у MV/CM. Токены (--bg, --surface…) — из style.css. */
+.st-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--bg, #121212);
+}
+
 .st-settings {
   --st-bg: var(--bg, #121212);
   --st-surface: var(--surface, #1e1e1e);

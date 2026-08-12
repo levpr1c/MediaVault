@@ -6,7 +6,7 @@ import SetupApp from './SetupApp.vue'
 
 /**
  * Монтаж portal-страниц (login + setup, TODO E1).
- * Вызывается из portal.ts только когда на странице есть #mv-portal.
+ * Вызывается из portal.ts только когда на странице есть #mv-setup или #mv-login.
  * Синхронные import'ы — portal это отдельный standalone-бандл (свой Vite-конфиг),
  * ленивость, как в settings/mount.ts, здесь не нужна.
  */

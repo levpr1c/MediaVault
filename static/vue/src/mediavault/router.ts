@@ -7,8 +7,9 @@ import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
  * поиск переехал из CM на /mediavault/search).
  *
  * Роуты: '/' → каталог, 'search' → поиск (SearchView), 'comics/:id' → ридер.
- * 'comics/' → редирект на '/' (старый base /mediavault/comics/ сохраняет
- * закладки вида /mediavault/comics/).
+ * 'comics/' → каталог (глубокий deep-link /mediavault/comics/ стабилен:
+ * URL не переписывается на '/'). Имя роуту НЕ даём — 'catalog' занято '/' (vue-router 4
+ * запрещает дубликаты name).
  */
 export function createMediaVaultRouter(history: RouterHistory = createWebHistory('/mediavault/')) {
   return createRouter({
@@ -22,7 +23,7 @@ export function createMediaVaultRouter(history: RouterHistory = createWebHistory
       },
       {
         path: '/comics/',
-        redirect: '/',
+        component: () => import('./views/ComicsCatalogView.vue'),
       },
       {
         path: '/comics/:id',

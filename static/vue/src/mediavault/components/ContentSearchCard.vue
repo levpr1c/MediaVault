@@ -187,7 +187,7 @@ function getMoreCount(r: CsResultWithSource): number {
 
 .cs-card:hover {
   border-color: var(--primary, #6366f1);
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.15);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.08);
 }
 
 .cs-card-thumb {

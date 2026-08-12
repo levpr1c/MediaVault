@@ -10,7 +10,7 @@ import os
 import sqlite3
 import time
 
-from fastapi import APIRouter, Depends, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
@@ -51,12 +51,8 @@ async def api_export_db(request: Request, user: dict = Depends(require_admin)):
 
 
 @db_mgmt_router.post('/api/import_db')
-async def api_import_db(request: Request, user: dict = Depends(require_admin)):
+async def api_import_db(file: UploadFile = File(...), user: dict = Depends(require_admin)):
     """Replace the DB with an uploaded file."""
-    form = await request.form()
-    file = form.get('file')
-    if not isinstance(file, UploadFile):
-        return JSONResponse(status_code=400, content={'error': 'no file'})
     if not file.filename:
         return JSONResponse(status_code=400, content={'error': 'empty filename'})
     tmp = None

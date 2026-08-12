@@ -147,7 +147,7 @@ function onAiChange(e: Event): void {
 .cs-source-pill:hover {
   border-color: var(--primary, #6366f1);
   color: var(--text, #e0e0e0);
-  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.2));
+  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.1));
 }
 
 .cs-source-pill.active {
@@ -242,7 +242,7 @@ function onAiChange(e: Event): void {
 .cs-page-size-btn:hover {
   border-color: var(--primary, #6366f1);
   color: var(--text, #e0e0e0);
-  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.2));
+  box-shadow: 0 0 8px var(--primary-alpha, rgba(99, 102, 241, 0.1));
 }
 
 .cs-page-size-btn.active {

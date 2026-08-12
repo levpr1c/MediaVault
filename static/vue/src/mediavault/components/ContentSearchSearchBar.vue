@@ -184,7 +184,7 @@ onUnmounted(() => {
 
 .cs-input:focus {
   border-color: var(--primary, #6366f1);
-  box-shadow: 0 0 0 2px var(--primary-alpha, rgba(99, 102, 241, 0.15));
+  box-shadow: 0 0 0 2px var(--primary-alpha, rgba(99, 102, 241, 0.08));
 }
 
 .cs-search-btn {

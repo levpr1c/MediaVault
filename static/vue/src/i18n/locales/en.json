@@ -7,14 +7,16 @@
       "database": "Database",
       "apiKeys": "API Keys",
       "plugins": "Plugins",
-      "ping": "Ping Test"
+      "ping": "Ping Test",
+      "settings": "Settings"
     },
     "title": {
       "dashboard": "Dashboard",
       "users": "Users",
       "database": "Database",
       "apiKeys": "API Keys",
-      "plugins": "Plugins"
+      "plugins": "Plugins",
+      "settings": "Settings"
     },
     "dashboard": {
       "refresh": "Refresh",
@@ -214,6 +216,16 @@
         "preview": "Preview",
         "details": "Details"
       }
+    },
+    "settings": {
+      "deploymentTitle": "Deployment mode",
+      "personal": "Personal",
+      "personalDesc": "Single user on this machine (localhost bind).",
+      "public": "Public / multi-user",
+      "publicDesc": "Reachable over the network: only admins create accounts.",
+      "restartHint": "Takes effect after server restart",
+      "saved": "Settings saved",
+      "saveFailed": "Failed to save settings"
     }
   },
   "settings": {

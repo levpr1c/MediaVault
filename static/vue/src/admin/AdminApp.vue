@@ -2,7 +2,7 @@
 import { computed, ref, type Component } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
+import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhGear, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
 import { useRipple } from './composables/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 
@@ -22,6 +22,7 @@ const navItems: NavItem[] = [
   { path: '/api-keys', labelKey: 'admin.nav.apiKeys', icon: PhKey },
   { path: '/plugins', labelKey: 'admin.nav.plugins', icon: PhPuzzlePiece },
   { path: '/ping', labelKey: 'admin.nav.ping', icon: PhPulse },
+  { path: '/settings', labelKey: 'admin.nav.settings', icon: PhGear },
 ]
 
 /* Тема: голый toggle — вызывается из onThemeWavePeak (колбэк startViewTransition). */

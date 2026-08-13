@@ -48,6 +48,11 @@ export function createAdminRouter(history: RouterHistory = createWebHistory('/ad
         name: 'ping-test',
         component: () => import('./views/PingTest.vue'),
       },
+      {
+        path: '/settings',
+        name: 'settings',
+        component: () => import('./views/SettingsView.vue'),
+      },
     ],
   })
 }

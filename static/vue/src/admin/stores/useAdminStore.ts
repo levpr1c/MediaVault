@@ -179,6 +179,19 @@ export const useAdminStore = defineStore('admin', () => {
     await loadUsers()
   }
 
+  // ── Settings (P4) ──
+  // Частичный patch через POST /api/settings (misc.py); settings обновляем
+  // локально без повторного GET — это единственное место мутации настроек.
+
+  async function saveSettings(patch: Record<string, unknown>): Promise<void> {
+    await mutateJson('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+    settings.value = { ...settings.value, ...patch }
+  }
+
   return {
     users,
     settings,
@@ -195,5 +208,6 @@ export const useAdminStore = defineStore('admin', () => {
     deleteUser,
     updateUserRole,
     setPassword,
+    saveSettings,
   }
 })

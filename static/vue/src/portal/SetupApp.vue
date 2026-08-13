@@ -10,7 +10,6 @@ import {
   PhEyeSlash,
 } from '@phosphor-icons/vue'
 import PortalBackground from './PortalBackground.vue'
-import PortalToolbar from './PortalToolbar.vue'
 
 /**
  * SetupApp — мастер первого запуска (portal bundle, 3 шага).
@@ -26,8 +25,8 @@ import PortalToolbar from './PortalToolbar.vue'
  * получите» удалена, вместо неё в шапке инфо-зона «зачем и почему»
  * (.setup-info-zone): пустая по умолчанию, наполняется при hover/focus на
  * целевых элементах (data-help). Шаг 2 — три секции: режим развёртывания
- * (радио-карточки), оформление (тема | язык, live-применение как в
- * PortalToolbar), производительность (сегменты уровня 3|2|1|0). Шаг 3 —
+ * (радио-карточки), оформление (тема | язык, live-применение),
+ * производительность (сегменты уровня 3|2|1|0). Шаг 3 —
  * mediaDir слева | rule34+danbooru всегда видимы справа, «Другие источники»
  * (nhentai/ehentai/joyreactor) раскрываются аккордеоном (.portal-collapse.open,
  * тело всегда в DOM — CSS grid-rows 0fr→1fr). Переходы между шагами
@@ -191,7 +190,7 @@ const forwardDisabled = computed(() =>
   loading.value || (step.value === 'account' && !accountValid.value),
 )
 
-// ─── Live-применение оформления (логика PortalToolbar) ───────────────────────
+// ─── Live-применение оформления (тема/язык/уровень эффектов) ─────────────────
 const THEME_KEY = 'mv-theme'
 
 /** Тема: атрибут <html> + localStorage + POST /api/theme (fire-and-forget). */
@@ -233,6 +232,9 @@ function applyLevel(level: number): void {
   document.documentElement.dataset.threeBg = level >= 3 ? '1' : '0'
   if (level <= 1) document.documentElement.dataset.noEffects = ''
   else delete document.documentElement.dataset.noEffects
+  // Персист на уровне cookie — templates читают его при следующей загрузке
+  // (inline-скрипт в <head>, регекс mv-effects-level=([0-3])).
+  document.cookie = `mv-effects-level=${level};path=/;max-age=31536000`
 }
 
 function cleanCredentials(): CredentialsMap {
@@ -357,7 +359,6 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
 
 <template>
   <PortalBackground v-if="threeBg" />
-  <PortalToolbar />
   <div class="portal-shell">
     <div class="portal-card portal-card--setup" @focusin="onFocusIn" @focusout="onFocusOut">
       <header class="setup-header">

@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { MotionPlugin } from 'motion-v'
 import i18n from '../i18n'
 import LoginApp from '../portal/LoginApp.vue'
 import SetupApp from '../portal/SetupApp.vue'
+import PortalToolbar from '../portal/PortalToolbar.vue'
 
 /* ═══════════════════════════════════════════════════════════
  * E1: portal bundle (login + setup). (a) LoginApp → POST
@@ -51,6 +54,18 @@ function stubLocation(): { calls: string[] } {
 
 const originalLocation = window.location
 
+/* ───── CSS source contract (happy-dom не инжектит <style> из SFC; portal
+ * style.css — отдельный файл, читаем его напрямую — конвенция cssBlock,
+ * как в c5-restored-classes.test.ts) ───── */
+const PORTAL_CSS_PATH = join(process.cwd(), 'src/portal/style.css')
+const PORTAL_CSS_SOURCE = readFileSync(PORTAL_CSS_PATH, 'utf8')
+
+function cssBlock(selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = PORTAL_CSS_SOURCE.match(new RegExp(esc + '\\s*\\{([^}]*)\\}'))
+  return m ? m[1]! : ''
+}
+
 beforeEach(() => {
   document.body.innerHTML = ''
   i18n.global.locale.value = 'en'
@@ -62,6 +77,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   document.documentElement.lang = 'en'
+  // Изоляция: cookie уровня эффектов + html-атрибуты не должны перетекать
+  // между тестами (initialEffectsLevel/threeBg читают их при монтировании).
+  delete document.documentElement.dataset.effectsLevel
+  delete document.documentElement.dataset.threeBg
+  delete document.documentElement.dataset.noEffects
+  document.cookie = 'mv-effects-level=;path=/;max-age=0'
   Object.defineProperty(window, 'location', {
     configurable: true,
     value: originalLocation,
@@ -182,6 +203,19 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.text()).toContain('Create the owner account')
   })
 
+  it('does not render the PortalToolbar on setup (toolbar stays on login only)', () => {
+    const wrapper = mountSetup()
+    expect(wrapper.findComponent(PortalToolbar).exists()).toBe(false)
+  })
+
+  it('setup header title row keeps title and sub on one line with space-between (cssBlock)', () => {
+    const block = cssBlock('.setup-header-title-row')
+    expect(block).toContain('display: flex')
+    expect(block).toContain('justify-content: space-between')
+    expect(block).toContain('align-items: baseline')
+    expect(block).toContain('flex-wrap: wrap')
+  })
+
   it('validates: empty username blocks next', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper, { username: '', password: 'godpass', confirm: 'godpass' })
@@ -238,6 +272,18 @@ describe('SetupApp (portal)', () => {
     await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
     await flushPromises()
     expect(wrapper.find('.setup-info-zone').text()).toBe('')
+  })
+
+  it('wraps the three step-2 sections in the setup-step2-grid (3-column layout)', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+
+    const grid = wrapper.find('.setup-step2-grid')
+    expect(grid.exists()).toBe(true)
+    expect(grid.findAll('.setup-section')).toHaveLength(3)
+    // CSS-контракт: grid-обёртка строит 3 равные колонки (конвенция cssBlock)
+    expect(cssBlock('.setup-step2-grid')).toContain('grid-template-columns: repeat(3, 1fr)')
   })
 
   it('shows media dir and API keys on step 3; other sources open on toggle', async () => {
@@ -342,6 +388,22 @@ describe('SetupApp (portal)', () => {
     await level3.trigger('mouseleave')
     await flushPromises()
     expect(wrapper.find('.setup-info-zone').text()).toBe('')
+  })
+
+  it('clicking a level segment writes the mv-effects-level cookie and html data attribute', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+
+    const level2 = wrapper.find('[data-help="Level2"]')
+    expect(level2.exists()).toBe(true)
+    await level2.trigger('click')
+    await flushPromises()
+
+    // applyLevel: cookie (per-device персист, как mediavault_lang) + атрибуты <html>
+    expect(document.cookie).toContain('mv-effects-level=2')
+    expect(document.documentElement.dataset.effectsLevel).toBe('2')
+    expect(document.documentElement.dataset.threeBg).toBe('0')
   })
 
   it('skip on step 3 posts /setup with empty media_dir and credentials', async () => {

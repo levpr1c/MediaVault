@@ -202,7 +202,7 @@
     border-top: 1px solid var(--input-border);
     display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
   }
-  .steps { display: flex; gap: 6px; width: min(200px, 100%); justify-self: center; }
+  .steps { display: flex; gap: 6px; width: 200px; justify-self: center; }
   .dot {
     flex: 1; height: 3px; border: 0; border-radius: 999px; padding: 0;
     background: var(--input-border); cursor: pointer; transition: background 0.2s;
@@ -224,6 +224,7 @@
   .btn.ghost { background: transparent; color: var(--fg-dim); border: 1px solid var(--input-border); font-weight: 500; }
   .btn.ghost:hover { color: var(--fg); border-color: var(--accent); }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important; }
+  .btn[hidden] { display: none; }
   .spacer { width: 108px; visibility: hidden; }
   .foot-note { margin-top: 12px; text-align: right; font-size: 11.5px; color: var(--fg-dim); }
 
@@ -344,7 +345,7 @@
 <script>
   'use strict'
   /* STEPS are fixed: ['account','deployment','media'] — do not rename. */
-  var STEPS = ['account', 'deploy', 'media']
+  var STEPS = ['account', 'deployment', 'media']
   var index = 0
 
   var panel = document.getElementById('panel')
@@ -392,7 +393,7 @@
       var r34u = document.getElementById('k-r34-uid').value.trim()
       var r34k = document.getElementById('k-r34-key').value.trim()
       var dbk = document.getElementById('k-db-key').value.trim()
-      if (r34u) keys.push(['rule34', 'uid: ' + r34u])
+      if (r34u) keys.push(['rule34', 'uid: ' + esc(r34u)])
       if (r34k) keys.push(['rule34', 'key: ••••••'])
       if (dbk) keys.push(['danbooru', 'key: ••••••'])
       html = rows.join('') + '<div class="info-empty">API keys</div>' +

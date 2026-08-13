@@ -444,7 +444,7 @@ html[data-no-effects] .grain {
 }
 
 .setup-footer .portal-steps {
-  width: min(200px, 100%);
+  width: 200px;
   justify-self: center;
 }
 
@@ -549,11 +549,6 @@ html[data-no-effects] .grain {
   font-size: 11.5px;
   color: var(--fg-dim);
   line-height: 1.45;
-}
-
-.portal-skip-hint {
-  margin-top: 12px;
-  text-align: right;
 }
 
 .portal-error {

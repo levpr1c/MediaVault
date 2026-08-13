@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<!--
+  MediaVault · Setup wizard — standalone design example (C3).
+  Self-contained: inline CSS + JS, CSS-only animations, opens via file://
+  without any build. Mirrors the redesigned SetupApp.vue (decision D4):
+  ONE long glass card — grid inside (left: inputs, right: info panel
+  «Что вы получите»), bottom-center stepper, side navigation
+  (back left / forward right; finish on the last step).
+  Step transitions are DIRECTIONAL: forward slides in from the right and
+  exits to the left, backward is the mirror — via CSS classes only.
+  EN text mirrors static/vue/src/i18n/locales/en.json (portal.setup.*).
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MediaVault · Setup wizard (design example)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* ─── Tokens (mirror static/vue/src/portal/style.css) ─── */
+  :root {
+    --font: 'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --accent: #6366f1;
+    --accent-hover: #8b5cf6;
+    --fg: #e7e7f5;
+    --fg-dim: #9d9db8;
+    --glass-bg: rgba(24, 24, 44, 0.55);
+    --glass-border: rgba(255, 255, 255, 0.12);
+    --input-bg: rgba(255, 255, 255, 0.06);
+    --input-border: rgba(255, 255, 255, 0.14);
+    --success: #66bb6a;
+    --danger: #ff6b6b;
+    --shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    --radius: 20px;
+    --radius-sm: 12px;
+  }
+
+  html, body { min-height: 100%; }
+  body {
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.5;
+    background: linear-gradient(160deg, #0b0b18 0%, #101029 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ─── Background mesh + static conic (mirrors PortalBackground.vue) ─── */
+  .bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .mesh { position: absolute; width: 130%; height: 130%; top: -15%; left: -15%; will-change: transform; }
+  .m1 {
+    background:
+      radial-gradient(38% 42% at 22% 30%, rgba(99, 102, 241, 0.34), transparent 70%),
+      radial-gradient(30% 34% at 78% 22%, rgba(34, 211, 238, 0.22), transparent 70%),
+      radial-gradient(44% 40% at 68% 78%, rgba(168, 85, 247, 0.26), transparent 70%);
+    animation: meshA 34s ease-in-out infinite alternate;
+  }
+  .m2 {
+    background:
+      radial-gradient(34% 40% at 30% 70%, rgba(168, 85, 247, 0.20), transparent 70%),
+      radial-gradient(40% 36% at 82% 62%, rgba(99, 102, 241, 0.24), transparent 70%),
+      radial-gradient(50% 46% at 50% 50%, rgba(34, 211, 238, 0.12), transparent 70%);
+    animation: meshB 46s ease-in-out infinite alternate;
+  }
+  .conic {
+    position: absolute; width: 160%; height: 160%; top: -30%; left: -30%;
+    background: conic-gradient(from 0deg at 50% 50%,
+      rgba(99, 102, 241, 0.10), rgba(34, 211, 238, 0.08), rgba(168, 85, 247, 0.10),
+      rgba(99, 102, 241, 0.04), transparent 55%, rgba(99, 102, 241, 0.10));
+    will-change: transform;
+  }
+  @keyframes meshA { from { transform: translate3d(-4%, -3%, 0) rotate(-4deg) scale(1); } to { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.12); } }
+  @keyframes meshB { from { transform: translate3d(3%, -2%, 0) rotate(3deg) scale(1.08); } to { transform: translate3d(-3%, 2%, 0) rotate(-3deg) scale(1); } }
+
+  /* ─── Shell: center the long card ─── */
+  .shell {
+    position: relative; z-index: 2;
+    min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    padding: 48px 24px;
+  }
+
+  /* ─── The single long card ─── */
+  .card {
+    width: min(880px, 100%);
+    padding: 30px 32px 24px;
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    backdrop-filter: blur(18px) saturate(150%);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+  .card-head { margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--input-border); }
+  .card-head h1 { font-size: 26px; font-weight: 700; letter-spacing: 0.3px; }
+  .card-head .sub { margin-top: 6px; font-size: 13px; color: var(--fg-dim); }
+
+  /* ─── Grid INSIDE the card: inputs | info panel ─── */
+  .stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+    gap: 28px;
+    align-items: start;
+  }
+
+  .step-label {
+    margin: 0 0 16px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.4px;
+    text-transform: uppercase; color: var(--fg-dim);
+  }
+
+  /* ─── Directional step transitions (CSS-only) ───
+       Old panel: .leaving-* exit animation (kept in DOM 170ms).
+       New panel: .active + stage.forward/backward enter animation. */
+  .step-panel { display: none; }
+  .step-panel.active { display: block; }
+  .stage.forward .step-panel.active { animation: enter-right 0.28s cubic-bezier(.22, .9, .26, 1) both; }
+  .stage.backward .step-panel.active { animation: enter-left 0.28s cubic-bezier(.22, .9, .26, 1) both; }
+  .leaving-left { animation: leave-left 0.17s ease-in both; }
+  .leaving-right { animation: leave-right 0.17s ease-in both; }
+
+  @keyframes enter-right { from { opacity: 0; transform: translateX(56px); } }
+  @keyframes enter-left { from { opacity: 0; transform: translateX(-56px); } }
+  @keyframes leave-left { to { opacity: 0; transform: translateX(-56px); } }
+  @keyframes leave-right { to { opacity: 0; transform: translateX(56px); } }
+
+  /* ─── Fields / radios / keys (mirror portal classes) ─── */
+  .field { display: block; margin-bottom: 14px; }
+  .field > span { display: block; margin: 0 0 6px; font-size: 12px; color: var(--fg-dim); }
+  .field input {
+    width: 100%; padding: 11px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--input-border);
+    background: var(--input-bg);
+    color: var(--fg); font-family: var(--font); font-size: 14px;
+    outline: none; transition: border-color 0.2s;
+  }
+  .field input:focus { border-color: var(--accent); }
+  .hint { margin-top: 5px; font-size: 11.5px; color: var(--fg-dim); line-height: 1.45; }
+
+  .radio {
+    display: block; padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--input-border);
+    background: var(--input-bg);
+    cursor: pointer; transition: border-color 0.2s, background 0.2s;
+  }
+  .radio + .radio { margin-top: 10px; }
+  .radio.selected { border-color: var(--accent); background: rgba(99, 102, 241, 0.12); }
+  .radio input { position: absolute; opacity: 0; pointer-events: none; }
+  .radio-title { display: block; font-size: 14px; font-weight: 600; }
+  .radio-desc { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.45; color: var(--fg-dim); }
+
+  .keys { margin-top: 6px; }
+  .keys summary { padding: 10px 0; cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; }
+  .keys-body { margin-top: 4px; padding: 14px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); }
+  .keys-body .field { margin-bottom: 10px; }
+  .keys-body .field:last-child { margin-bottom: 0; }
+
+  /* ─── Info panel «What you get» — inset inside the card ─── */
+  .info {
+    padding: 20px 18px;
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-top: 2px solid var(--accent);
+    border-radius: var(--radius-sm);
+  }
+  .info h2 {
+    margin-bottom: 14px;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.4px;
+    text-transform: uppercase; color: var(--fg-dim);
+  }
+  .info-list { list-style: none; }
+  .info-list li { position: relative; padding: 6px 0 6px 22px; font-size: 13.5px; }
+  .info-list li::before {
+    content: ''; position: absolute; left: 2px; top: 13px;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 10px var(--accent);
+  }
+  .info-user {
+    margin-top: 16px; padding: 10px 14px;
+    border: 1px dashed var(--input-border); border-radius: var(--radius-sm);
+    font-size: 13px; color: var(--fg-dim);
+  }
+  .info-user strong { color: var(--accent); }
+  .info-opt { padding: 12px 14px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); transition: border-color 0.2s, background 0.2s, opacity 0.2s; }
+  .info-opt + .info-opt { margin-top: 10px; }
+  .info-opt.muted { opacity: 0.45; }
+  .info-opt.expanded { border-color: var(--accent); background: rgba(99, 102, 241, 0.12); }
+  .info-opt-title { font-size: 14px; font-weight: 600; }
+  .info-opt-detail { margin-top: 6px; font-size: 12.5px; line-height: 1.55; color: var(--fg-dim); }
+  .info-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--input-border); }
+  .info-row:last-of-type { border-bottom: 0; }
+  .info-row span:first-child { font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
+  .info-row span:last-child { font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
+  .info-empty { margin-top: 10px; font-size: 12.5px; color: var(--fg-dim); }
+
+  /* ─── Footer: stepper center, nav sides ─── */
+  .foot {
+    margin-top: 24px; padding-top: 18px;
+    border-top: 1px solid var(--input-border);
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+  }
+  .steps { display: flex; gap: 6px; width: min(200px, 100%); justify-self: center; }
+  .dot {
+    flex: 1; height: 3px; border: 0; border-radius: 999px; padding: 0;
+    background: var(--input-border); cursor: pointer; transition: background 0.2s;
+  }
+  .dot.active { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+  .dot.done { background: var(--success); }
+  .nav { display: flex; gap: 10px; }
+  .nav-right { justify-content: flex-end; }
+  .btn {
+    flex: 0 0 auto;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 11px 18px; min-width: 108px;
+    border: 0; border-radius: var(--radius-sm);
+    cursor: pointer; font-family: var(--font); font-size: 15px; font-weight: 600;
+    transition: transform 0.15s, box-shadow 0.2s, filter 0.2s, border-color 0.2s;
+  }
+  .btn.primary { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; }
+  .btn.primary:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(99, 102, 241, 0.40); filter: brightness(1.06); }
+  .btn.ghost { background: transparent; color: var(--fg-dim); border: 1px solid var(--input-border); font-weight: 500; }
+  .btn.ghost:hover { color: var(--fg); border-color: var(--accent); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important; }
+  .spacer { width: 108px; visibility: hidden; }
+  .foot-note { margin-top: 12px; text-align: right; font-size: 11.5px; color: var(--fg-dim); }
+
+  /* ─── Responsive: one column, footer reflows ─── */
+  @media (max-width: 767px) {
+    .stage { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .shell { padding: 40px 16px; }
+    .foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 16px; }
+    .steps { order: -1; width: min(220px, 100%); }
+    .nav { flex: 0 0 auto; }
+  }
+  @media (max-height: 560px) {
+    .shell { align-items: flex-start; padding-top: 64px; }
+  }
+
+  /* ─── Reduced motion: no slides, no mesh drift ─── */
+  @media (prefers-reduced-motion: reduce) {
+    .mesh, .stage.forward .step-panel.active, .stage.backward .step-panel.active,
+    .leaving-left, .leaving-right { animation: none; }
+    .stage.forward .step-panel.active, .stage.backward .step-panel.active { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+  <div class="bg" aria-hidden="true">
+    <div class="mesh m1"></div>
+    <div class="mesh m2"></div>
+    <div class="conic"></div>
+  </div>
+
+  <main class="shell">
+    <section class="card">
+      <header class="card-head">
+        <h1>MediaVault</h1>
+        <p class="sub">Create the owner account and configure MediaVault</p>
+      </header>
+
+      <div class="stage" id="stage">
+        <!-- Left: inputs / selection -->
+        <div>
+          <p class="step-label" id="step-label">1. Owner account</p>
+          <div id="panel">
+            <form id="step-account" class="step-panel" onsubmit="return false;">
+              <label class="field">
+                <span>Username</span>
+                <input type="text" id="f-user" placeholder="Username" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Password</span>
+                <input type="password" id="f-pass" placeholder="••••••••" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>Confirm password</span>
+                <input type="password" id="f-pass2" placeholder="••••••••" autocomplete="off">
+              </label>
+              <p class="hint">At least 4 characters</p>
+            </form>
+
+            <form id="step-deploy" class="step-panel" onsubmit="return false;">
+              <label class="radio selected" data-deploy="personal">
+                <input type="radio" name="deployment" value="personal" checked>
+                <span class="radio-title">Personal</span>
+                <span class="radio-desc">Single user on this machine (localhost bind).</span>
+              </label>
+              <label class="radio" data-deploy="public">
+                <input type="radio" name="deployment" value="public">
+                <span class="radio-title">Public / multi-user</span>
+                <span class="radio-desc">Reachable over the network: only admins create accounts.</span>
+              </label>
+            </form>
+
+            <form id="step-media" class="step-panel" onsubmit="return false;">
+              <label class="field">
+                <span>Media directory</span>
+                <input type="text" id="f-media" placeholder="/path/to/media (optional)" autocomplete="off">
+              </label>
+              <p class="hint" style="margin-top: -8px">Optional — leave empty to use the default library folder.</p>
+              <details class="keys">
+                <summary>Set up API keys</summary>
+                <div class="keys-body">
+                  <p class="hint" style="margin: 0 0 12px">Optional — can be set later in Settings → API Keys.</p>
+                  <label class="field"><span>Rule34 · User ID</span><input type="text" id="k-r34-uid" autocomplete="off"></label>
+                  <label class="field"><span>Rule34 · API key</span><input type="text" id="k-r34-key" autocomplete="off"></label>
+                  <label class="field"><span>Danbooru · API key</span><input type="text" id="k-db-key" autocomplete="off"></label>
+                </div>
+              </details>
+            </form>
+          </div>
+        </div>
+
+        <!-- Right: «What you get» live preview -->
+        <aside class="info">
+          <h2>What you get</h2>
+          <div id="info-body"></div>
+        </aside>
+      </div>
+
+      <!-- Footer: stepper center, nav sides -->
+      <footer class="foot">
+        <div class="nav nav-left">
+          <button class="btn ghost" id="btn-back" type="button" hidden>← Back</button>
+          <span class="spacer" aria-hidden="true"></span>
+        </div>
+        <div class="steps" role="tablist" aria-label="setup steps">
+          <button class="dot" data-i="0" title="Step 1"></button>
+          <button class="dot" data-i="1" title="Step 2"></button>
+          <button class="dot" data-i="2" title="Step 3"></button>
+        </div>
+        <div class="nav nav-right">
+          <button class="btn ghost" id="btn-skip" type="button" hidden>Skip</button>
+          <button class="btn primary" id="btn-fwd" type="button">Next →</button>
+        </div>
+      </footer>
+      <p class="foot-note">Media folder and API keys can be filled later in Settings.</p>
+    </section>
+  </main>
+
+<script>
+  'use strict'
+  /* STEPS are fixed: ['account','deployment','media'] — do not rename. */
+  var STEPS = ['account', 'deploy', 'media']
+  var index = 0
+
+  var panel = document.getElementById('panel')
+  var stage = document.getElementById('stage')
+  var label = document.getElementById('step-label')
+  var infoBody = document.getElementById('info-body')
+  var btnBack = document.getElementById('btn-back')
+  var btnSkip = document.getElementById('btn-skip')
+  var btnFwd = document.getElementById('btn-fwd')
+  var dots = Array.prototype.slice.call(document.querySelectorAll('.dot'))
+  var panels = [document.getElementById('step-account'), document.getElementById('step-deploy'), document.getElementById('step-media')]
+
+  var TITLES = ['1. Owner account', '2. Deployment mode', '3. Media folder & API keys']
+
+  function esc(v) { return v.replace(/[<>&"]/g, function (c) { return { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c] }) }
+
+  function deployment() { return (document.querySelector('input[name="deployment"]:checked') || {}).value || 'personal' }
+
+  function renderInfo() {
+    var html = ''
+    if (index === 0) {
+      html = '<ul class="info-list">' +
+        '<li>Owner account with full administrator rights</li>' +
+        '<li>Media library stored locally on this machine</li>' +
+        '<li>Gallery and settings accessible only to you</li>' +
+        '</ul>' +
+        (document.getElementById('f-user').value.trim()
+          ? '<p class="info-user">You\'ll sign in as <strong>' + esc(document.getElementById('f-user').value.trim()) + '</strong></p>'
+          : '')
+    } else if (index === 1) {
+      var personal = deployment() === 'personal'
+      html = '<div class="info-opt' + (personal ? ' expanded' : ' muted') + '">' +
+        '<div class="info-opt-title">Personal</div>' +
+        (personal ? '<p class="info-opt-detail">Binds to localhost — reachable only from this machine. Best for a single-user setup.</p>' : '') +
+        '</div>' +
+        '<div class="info-opt' + (personal ? ' muted' : ' expanded') + '">' +
+        '<div class="info-opt-title">Public / multi-user</div>' +
+        (!personal ? '<p class="info-opt-detail">Reachable over the network. Only the admin can create additional accounts.</p>' : '') +
+        '</div>'
+    } else {
+      var rows = []
+      rows.push('<div class="info-row"><span>Media directory</span><span>' +
+        esc(document.getElementById('f-media').value.trim() || 'not set — default library folder') + '</span></div>')
+      var keys = []
+      var r34u = document.getElementById('k-r34-uid').value.trim()
+      var r34k = document.getElementById('k-r34-key').value.trim()
+      var dbk = document.getElementById('k-db-key').value.trim()
+      if (r34u) keys.push(['rule34', 'uid: ' + r34u])
+      if (r34k) keys.push(['rule34', 'key: ••••••'])
+      if (dbk) keys.push(['danbooru', 'key: ••••••'])
+      html = rows.join('') + '<div class="info-empty">API keys</div>' +
+        (keys.length
+          ? keys.map(function (k) { return '<div class="info-row"><span>' + k[0] + '</span><span>' + k[1] + '</span></div>' }).join('')
+          : '<p class="info-empty" style="margin-top:10px">No keys filled in yet — optional, can be added later in Settings.</p>')
+    }
+    infoBody.innerHTML = html
+  }
+
+  function render() {
+    label.textContent = TITLES[index]
+    panels.forEach(function (p, i) { p.classList.toggle('active', i === index) })
+    dots.forEach(function (d, i) {
+      d.classList.toggle('active', i === index)
+      d.classList.toggle('done', i < index)
+    })
+    btnBack.hidden = index === 0
+    btnSkip.hidden = index !== STEPS.length - 1
+    btnFwd.innerHTML = index === STEPS.length - 1 ? 'Finish setup →' : 'Next →'
+    renderInfo()
+  }
+
+  /* Directional slide: old panel exits to the travel direction, then the
+     new panel enters from the opposite side (CSS classes drive the motion). */
+  function go(next, dir) {
+    if (next === index || next < 0 || next >= STEPS.length) return
+    var fromRight = dir === 'forward'
+    var old = panels[index]
+    old.classList.add(fromRight ? 'leaving-left' : 'leaving-right')
+    stage.classList.remove('forward', 'backward')
+    stage.classList.add(dir)
+    setTimeout(function () {
+      old.classList.remove('active', 'leaving-left', 'leaving-right')
+      index = next
+      render()
+    }, 170)
+  }
+
+  function next() { go(index + 1, 'forward') }
+  function back() { go(index - 1, 'backward') }
+  function skip() { index = STEPS.length - 1; render() }
+
+  document.getElementById('btn-fwd').addEventListener('click', function () {
+    if (index === STEPS.length - 1) { skip(); return }
+    next()
+  })
+  btnBack.addEventListener('click', back)
+  btnSkip.addEventListener('click', skip)
+  dots.forEach(function (d) {
+    d.addEventListener('click', function () {
+      var i = Number(d.dataset.i)
+      go(i, i > index ? 'forward' : 'backward')
+    })
+  })
+  panels.forEach(function (p) {
+    p.addEventListener('change', renderInfo)
+    p.addEventListener('input', renderInfo)
+  })
+  render()
+</script>
+</body>
+</html>

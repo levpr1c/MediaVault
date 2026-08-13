@@ -366,4 +366,92 @@ describe('SetupApp (portal)', () => {
 
     expect(wrapper.find('.portal-error').text()).toContain('already set up')
   })
+
+  it('stepper marks completed steps as done and current step as active', async () => {
+    const wrapper = mountSetup()
+
+    let steps = wrapper.findAll('.portal-steps .step')
+    expect(steps).toHaveLength(3)
+    expect(steps[0]!.classes()).toContain('active')
+    expect(steps.some((s) => s.classes().includes('done'))).toBe(false)
+
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await flushPromises()
+    steps = wrapper.findAll('.portal-steps .step')
+    expect(steps[0]!.classes()).toContain('done')
+    expect(steps[1]!.classes()).toContain('active')
+    expect(steps[2]!.classes()).not.toContain('done')
+  })
+
+  it('side back button is hidden on step 1 and navigates backward from step 2', async () => {
+    const wrapper = mountSetup()
+    expect(wrapper.find('.setup-nav--left .btn-ghost').exists()).toBe(false)
+
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await flushPromises()
+
+    const back = wrapper.find('.setup-nav--left .btn-ghost')
+    expect(back.exists()).toBe(true)
+    expect(back.text()).toContain('Back')
+
+    await back.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('1. Owner account')
+    expect(wrapper.find('.setup-nav--left .btn-ghost').exists()).toBe(false)
+  })
+
+  it('forward button is disabled while account is invalid and enabled when valid', async () => {
+    const wrapper = mountSetup()
+    expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeDefined()
+
+    await wrapper.find('#mv-setup-username').setValue('god')
+    await wrapper.find('#mv-setup-password').setValue('godpass')
+    await wrapper.find('#mv-setup-confirm').setValue('godpass')
+    await flushPromises()
+    expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeUndefined()
+  })
+
+  it('side forward button advances steps and labels the last step Finish', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await flushPromises()
+
+    const fwd = wrapper.find('.setup-nav-btn--forward')
+    expect(fwd.text()).toContain('Next')
+    await fwd.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('2. Deployment mode')
+
+    await wrapper.find('.setup-nav-btn--forward').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('3. Media folder & API keys')
+    expect(wrapper.find('.setup-nav-btn--forward').text()).toContain('Finish setup')
+  })
+
+  it('skip button appears only on the last step and submits /setup', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSetup()
+    expect(wrapper.find('.setup-nav--right .btn-ghost').exists()).toBe(false)
+
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await flushPromises()
+    expect(wrapper.find('.setup-nav--right .btn-ghost').exists()).toBe(false)
+
+    await submitStep(wrapper)
+    await flushPromises()
+    const skip = wrapper.find('.setup-nav--right .btn-ghost')
+    expect(skip.exists()).toBe(true)
+    expect(skip.text()).toContain('Skip')
+
+    await skip.trigger('click')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledWith('/setup', expect.anything())
+    expect(wrapper.find('.portal-success').exists()).toBe(true)
+  })
 })

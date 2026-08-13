@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
-import { PhEye, PhEyeSlash } from '@phosphor-icons/vue'
+import { AnimatePresence, motion } from 'motion-v'
+import { PhArrowLeft, PhArrowRight, PhEye, PhEyeSlash } from '@phosphor-icons/vue'
 import PortalBackground from './PortalBackground.vue'
 import PortalToolbar from './PortalToolbar.vue'
 
@@ -14,6 +14,15 @@ import PortalToolbar from './PortalToolbar.vue'
  * непустой (strip().lower()), password ≥ 4, deployment default 'personal'.
  * Схема credentials (misc.py): rule34 [uid,key] · danbooru [login,key] ·
  * nhentai [key] · ehentai [key] · joyreactor [username,password].
+ *
+ * Макет (решение D4): ОДНА длинная карточка — внутри grid (слева ввод/выбор,
+ * справа панель «Что вы получите»), внизу по центру степпер, навигация по
+ * бокам (назад слева / вперёд справа; на последнем шаге — «Завершить»).
+ * Переходы между шагами направленные: вперёд — слайд справа налево, назад —
+ * слева направо. Реализация: <AnimatePresence mode="wait"> + motion.div
+ * с :key="step" и :initial/:animate/:exit, :reduced-motion="'user'".
+ * exit старого шага и initial нового читают уже обновлённый direction
+ * в одном тике → слайд непрерывен в обе стороны.
  */
 
 const { t } = useI18n()
@@ -25,12 +34,25 @@ type CredentialsMap = Record<
 
 const STEPS = ['account', 'deployment', 'media'] as const
 type Step = (typeof STEPS)[number]
+type StepDirection = 'forward' | 'backward'
 
 /** Задержка перед авто-редиректом после успешного POST /setup (спека E1). */
 const SUCCESS_REDIRECT_MS = 600
 
 const stepIndex = ref(0)
 const step = computed<Step>(() => STEPS[stepIndex.value] ?? 'account')
+
+/** Направление последнего перехода — им же анимируется exit старого шага. */
+const direction = ref<StepDirection>('forward')
+
+const stepMotion = computed(() => {
+  const fromRight = direction.value === 'forward'
+  return {
+    initial: fromRight ? { opacity: 0, x: 56 } : { opacity: 0, x: -56 },
+    animate: { opacity: 1, x: 0 },
+    exit: fromRight ? { opacity: 0, x: -56 } : { opacity: 0, x: 56 },
+  }
+})
 
 const form = reactive({
   username: '',
@@ -92,13 +114,25 @@ function validateAccount(): boolean {
 function nextStep(): void {
   if (step.value === 'account' && !validateAccount()) return
   error.value = ''
+  direction.value = 'forward'
   stepIndex.value = Math.min(stepIndex.value + 1, STEPS.length - 1)
 }
 
 function prevStep(): void {
   error.value = ''
+  direction.value = 'backward'
   stepIndex.value = Math.max(stepIndex.value - 1, 0)
 }
+
+/** Кнопка «Вперёд» в нижней навигации: на последнем шаге — завершение. */
+function onForward(): void {
+  if (step.value === 'media') void finish()
+  else nextStep()
+}
+
+const forwardDisabled = computed(() =>
+  loading.value || (step.value === 'account' && !accountValid.value),
+)
 
 function cleanCredentials(): CredentialsMap {
   const cleaned: CredentialsMap = {}
@@ -130,6 +164,7 @@ function skipMedia(): void {
 async function finish(): Promise<void> {
   if (loading.value || success.value) return
   if (!validateAccount()) {
+    direction.value = 'backward'
     stepIndex.value = 0
     return
   }
@@ -200,17 +235,250 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
   <PortalBackground v-if="threeBg" />
   <PortalToolbar />
   <div class="portal-shell">
-    <div class="portal-grid">
-      <div class="portal-card portal-card--setup">
-        <h1>MediaVault</h1>
-        <p class="sub">{{ t('portal.setup.desc') }}</p>
+    <div class="portal-card portal-card--setup">
+      <header class="setup-header">
+        <div>
+          <h1>MediaVault</h1>
+          <p class="sub">{{ t('portal.setup.desc') }}</p>
+        </div>
+      </header>
 
-        <div v-if="success" class="portal-success" role="status">
-          <div class="portal-success-icon" aria-hidden="true">✓</div>
-          <p>{{ t('portal.setup.success') }}</p>
+      <div v-if="success" class="portal-success" role="status">
+        <div class="portal-success-icon" aria-hidden="true">✓</div>
+        <p>{{ t('portal.setup.success') }}</p>
+      </div>
+
+      <template v-else>
+        <div class="portal-grid">
+          <!-- Левая колонка: ввод/выбор текущего шага -->
+          <div class="setup-form">
+            <p class="portal-step-label">
+              {{ t(`portal.setup.step${stepIndex + 1}`) }}
+            </p>
+
+            <!-- Направленный слайд+фейд между шагами (AnimatePresence mode=wait
+                 ждёт exit старого шага, затем монтирует новый с initial) -->
+            <AnimatePresence mode="wait">
+              <motion.div
+                :key="step"
+                :initial="stepMotion.initial"
+                :animate="stepMotion.animate"
+                :exit="stepMotion.exit"
+                :transition="{ duration: 0.24, ease: 'easeOut' }"
+                :reduced-motion="'user'"
+              >
+                <!-- Шаг 1: аккаунт -->
+                <form v-if="step === 'account'" @submit.prevent="nextStep">
+                  <div class="portal-field">
+                    <label for="mv-setup-username">{{ t('portal.setup.username') }}</label>
+                    <input
+                      id="mv-setup-username"
+                      v-model="form.username"
+                      type="text"
+                      name="username"
+                      autocomplete="username"
+                      :placeholder="t('portal.setup.username')"
+                      autofocus
+                    />
+                  </div>
+
+                  <div class="portal-field">
+                    <label for="mv-setup-password">{{ t('portal.setup.password') }}</label>
+                    <div class="portal-input-wrap">
+                      <input
+                        id="mv-setup-password"
+                        v-model="form.password"
+                        :type="showPassword ? 'text' : 'password'"
+                        name="password"
+                        autocomplete="new-password"
+                        :placeholder="'••••••••'"
+                      />
+                      <button
+                        type="button"
+                        class="portal-eye"
+                        :aria-label="showPassword ? t('portal.hidePassword') : t('portal.showPassword')"
+                        @click="showPassword = !showPassword"
+                      >
+                        <PhEye v-if="!showPassword" :size="17" weight="bold" />
+                        <PhEyeSlash v-else :size="17" weight="bold" />
+                      </button>
+                    </div>
+                    <p class="portal-hint">{{ t('portal.setup.passwordHint') }}</p>
+                  </div>
+
+                  <div class="portal-field">
+                    <label for="mv-setup-confirm">{{ t('portal.setup.confirmPassword') }}</label>
+                    <input
+                      id="mv-setup-confirm"
+                      v-model="form.confirmPassword"
+                      type="password"
+                      name="confirm_password"
+                      autocomplete="new-password"
+                      :placeholder="'••••••••'"
+                    />
+                  </div>
+
+                  <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
+
+                  <!-- Невидимая submit-кнопка: кнопки навигации вне формы, но Enter
+                       в полях должен по-прежнему двигать мастера вперёд -->
+                  <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button>
+                </form>
+
+                <!-- Шаг 2: развёртывание -->
+                <form v-else-if="step === 'deployment'" @submit.prevent="nextStep">
+                  <div class="portal-radio">
+                    <label :class="{ selected: form.deployment === 'personal' }">
+                      <input
+                        v-model="form.deployment"
+                        type="radio"
+                        name="deployment"
+                        value="personal"
+                      />
+                      <span class="radio-title">{{ t('portal.setup.deploymentPersonal') }}</span>
+                      <span class="radio-desc">{{ t('portal.setup.deploymentPersonalDesc') }}</span>
+                    </label>
+                    <label :class="{ selected: form.deployment === 'public' }">
+                      <input
+                        v-model="form.deployment"
+                        type="radio"
+                        name="deployment"
+                        value="public"
+                      />
+                      <span class="radio-title">{{ t('portal.setup.deploymentPublic') }}</span>
+                      <span class="radio-desc">{{ t('portal.setup.deploymentPublicDesc') }}</span>
+                    </label>
+                  </div>
+                  <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button>
+                </form>
+
+                <!-- Шаг 3: медиа + API-ключи -->
+                <form v-else @submit.prevent="finish">
+                  <div class="portal-field">
+                    <label for="mv-setup-mediadir">{{ t('portal.setup.mediaDir') }}</label>
+                    <input
+                      id="mv-setup-mediadir"
+                      v-model="form.mediaDir"
+                      type="text"
+                      name="media_dir"
+                      :placeholder="t('portal.setup.mediaDirPlaceholder')"
+                    />
+                    <p class="portal-hint">{{ t('portal.setup.mediaDirHint') }}</p>
+                  </div>
+
+                  <div class="portal-collapse">
+                    <button
+                      class="portal-collapse-toggle"
+                      type="button"
+                      @click="apiKeysOpen = !apiKeysOpen"
+                    >
+                      {{ apiKeysOpen ? t('portal.setup.apiKeysHide') : t('portal.setup.apiKeysShow') }}
+                    </button>
+                    <div v-if="apiKeysOpen" class="portal-collapse-body">
+                      <p class="portal-hint" style="margin: 0 0 12px">{{ t('portal.setup.apiKeysHint') }}</p>
+
+                      <template v-for="source in Object.keys(credentials)" :key="source">
+                        <p class="portal-step-label" style="margin: 6px 0 4px">{{ source }}</p>
+                        <div
+                          v-for="field in fieldsFor[source as keyof typeof fieldsFor]()"
+                          :key="field.key"
+                          class="portal-field"
+                        >
+                          <label :for="`mv-setup-${source}-${field.key}`">{{ field.label }}</label>
+                          <input
+                            :id="`mv-setup-${source}-${field.key}`"
+                            v-model="credentials[source][field.key]"
+                            type="text"
+                            :name="`${source}_${field.key}`"
+                            :autocomplete="field.key === 'password' ? 'new-password' : 'off'"
+                          />
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+
+                  <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
+                  <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button>
+                </form>
+              </motion.div>
+            </AnimatePresence>
+          </div>
+
+          <!-- Правая колонка: «Что вы получите» (живое превью текущего шага) -->
+          <aside class="portal-info">
+            <h2>{{ t('portal.setup.infoTitle') }}</h2>
+
+            <!-- Шаг 1: что получит пользователь -->
+            <div v-if="step === 'account'" class="portal-info-body">
+              <ul class="portal-info-list">
+                <li>{{ t('portal.setup.infoAccountOwner') }}</li>
+                <li>{{ t('portal.setup.infoAccountLocal') }}</li>
+                <li>{{ t('portal.setup.infoAccountPrivacy') }}</li>
+              </ul>
+              <p v-if="form.username.trim()" class="portal-info-user">
+                {{ t('portal.setup.infoSignInAs') }} <strong>{{ form.username.trim() }}</strong>
+              </p>
+            </div>
+
+            <!-- Шаг 2: выбранная опция разворачивается -->
+            <div v-else-if="step === 'deployment'" class="portal-info-body">
+              <div
+                class="portal-info-option"
+                :class="{ expanded: form.deployment === 'personal', muted: form.deployment !== 'personal' }"
+              >
+                <div class="portal-info-option-title">{{ t('portal.setup.deploymentPersonal') }}</div>
+                <p v-if="form.deployment === 'personal'" class="portal-info-option-detail">
+                  {{ t('portal.setup.infoDeploymentPersonalDetail') }}
+                </p>
+              </div>
+              <div
+                class="portal-info-option"
+                :class="{ expanded: form.deployment === 'public', muted: form.deployment !== 'public' }"
+              >
+                <div class="portal-info-option-title">{{ t('portal.setup.deploymentPublic') }}</div>
+                <p v-if="form.deployment === 'public'" class="portal-info-option-detail">
+                  {{ t('portal.setup.infoDeploymentPublicDetail') }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Шаг 3: живое превью media_dir + заполненные ключи -->
+            <div v-else class="portal-info-body">
+              <div class="portal-info-row">
+                <span class="portal-info-label">{{ t('portal.setup.mediaDir') }}</span>
+                <span class="portal-info-value">
+                  {{ form.mediaDir.trim() || t('portal.setup.infoNotSet') }}
+                </span>
+              </div>
+              <div class="portal-info-keys-title">{{ t('portal.setup.infoKeysTitle') }}</div>
+              <template v-for="entry in filledCredentials" :key="entry.source">
+                <div class="portal-info-row">
+                  <span class="portal-info-label">{{ entry.source }}</span>
+                  <span class="portal-info-value">{{ entry.summary }}</span>
+                </div>
+              </template>
+              <p v-if="filledCredentials.length === 0" class="portal-info-empty">
+                {{ t('portal.setup.infoNoKeys') }}
+              </p>
+            </div>
+          </aside>
         </div>
 
-        <template v-else>
+        <!-- Нижняя навигация: степпер по центру, кнопки по бокам карточки -->
+        <div class="setup-footer">
+          <div class="setup-nav setup-nav--left">
+            <button
+              v-if="stepIndex > 0"
+              class="btn btn-ghost setup-nav-btn"
+              type="button"
+              @click="prevStep"
+            >
+              <PhArrowLeft :size="15" weight="bold" />
+              {{ t('portal.setup.back') }}
+            </button>
+            <span v-else class="setup-nav-btn setup-nav-spacer" aria-hidden="true"></span>
+          </div>
+
           <div class="portal-steps" role="tablist" aria-label="setup steps">
             <div
               v-for="(s, i) in STEPS"
@@ -219,236 +487,31 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
               :class="{ active: i === stepIndex, done: i < stepIndex }"
             ></div>
           </div>
-          <p class="portal-step-label">
-            {{ t(`portal.setup.step${stepIndex + 1}`) }}
-          </p>
 
-          <!-- motion-переход между шагами: :key пере-монтирует блок при смене step -->
-          <motion.div
-            :key="step"
-            :initial="{ opacity: 0, y: 12 }"
-            :animate="{ opacity: 1, y: 0 }"
-            :transition="{ duration: 0.25 }"
-            :reduced-motion="'user'"
-          >
-            <!-- Шаг 1: аккаунт -->
-            <form v-if="step === 'account'" @submit.prevent="nextStep">
-              <div class="portal-field">
-                <label for="mv-setup-username">{{ t('portal.setup.username') }}</label>
-                <input
-                  id="mv-setup-username"
-                  v-model="form.username"
-                  type="text"
-                  name="username"
-                  autocomplete="username"
-                  :placeholder="t('portal.setup.username')"
-                  autofocus
-                />
-              </div>
-
-              <div class="portal-field">
-                <label for="mv-setup-password">{{ t('portal.setup.password') }}</label>
-                <div class="portal-input-wrap">
-                  <input
-                    id="mv-setup-password"
-                    v-model="form.password"
-                    :type="showPassword ? 'text' : 'password'"
-                    name="password"
-                    autocomplete="new-password"
-                    :placeholder="'••••••••'"
-                  />
-                  <button
-                    type="button"
-                    class="portal-eye"
-                    :aria-label="showPassword ? t('portal.hidePassword') : t('portal.showPassword')"
-                    @click="showPassword = !showPassword"
-                  >
-                    <PhEye v-if="!showPassword" :size="17" weight="bold" />
-                    <PhEyeSlash v-else :size="17" weight="bold" />
-                  </button>
-                </div>
-                <p class="portal-hint">{{ t('portal.setup.passwordHint') }}</p>
-              </div>
-
-              <div class="portal-field">
-                <label for="mv-setup-confirm">{{ t('portal.setup.confirmPassword') }}</label>
-                <input
-                  id="mv-setup-confirm"
-                  v-model="form.confirmPassword"
-                  type="password"
-                  name="confirm_password"
-                  autocomplete="new-password"
-                  :placeholder="'••••••••'"
-                />
-              </div>
-
-              <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
-
-              <div class="portal-actions">
-                <button class="btn btn-primary" type="submit" :disabled="!accountValid">
-                  {{ t('portal.setup.next') }}
-                </button>
-              </div>
-            </form>
-
-            <!-- Шаг 2: развёртывание -->
-            <form v-else-if="step === 'deployment'" @submit.prevent="nextStep">
-              <div class="portal-radio">
-                <label :class="{ selected: form.deployment === 'personal' }">
-                  <input
-                    v-model="form.deployment"
-                    type="radio"
-                    name="deployment"
-                    value="personal"
-                  />
-                  <span class="radio-title">{{ t('portal.setup.deploymentPersonal') }}</span>
-                  <span class="radio-desc">{{ t('portal.setup.deploymentPersonalDesc') }}</span>
-                </label>
-                <label :class="{ selected: form.deployment === 'public' }">
-                  <input
-                    v-model="form.deployment"
-                    type="radio"
-                    name="deployment"
-                    value="public"
-                  />
-                  <span class="radio-title">{{ t('portal.setup.deploymentPublic') }}</span>
-                  <span class="radio-desc">{{ t('portal.setup.deploymentPublicDesc') }}</span>
-                </label>
-              </div>
-
-              <div class="portal-actions">
-                <button class="btn btn-ghost" type="button" @click="prevStep">
-                  {{ t('portal.setup.back') }}
-                </button>
-                <button class="btn btn-primary" type="submit">
-                  {{ t('portal.setup.next') }}
-                </button>
-              </div>
-            </form>
-
-            <!-- Шаг 3: медиа + API-ключи -->
-            <form v-else @submit.prevent="finish">
-              <div class="portal-field">
-                <label for="mv-setup-mediadir">{{ t('portal.setup.mediaDir') }}</label>
-                <input
-                  id="mv-setup-mediadir"
-                  v-model="form.mediaDir"
-                  type="text"
-                  name="media_dir"
-                  :placeholder="t('portal.setup.mediaDirPlaceholder')"
-                />
-                <p class="portal-hint">{{ t('portal.setup.mediaDirHint') }}</p>
-              </div>
-
-              <div class="portal-collapse">
-                <button
-                  class="portal-collapse-toggle"
-                  type="button"
-                  @click="apiKeysOpen = !apiKeysOpen"
-                >
-                  {{ apiKeysOpen ? t('portal.setup.apiKeysHide') : t('portal.setup.apiKeysShow') }}
-                </button>
-                <div v-if="apiKeysOpen" class="portal-collapse-body">
-                  <p class="portal-hint" style="margin: 0 0 12px">{{ t('portal.setup.apiKeysHint') }}</p>
-
-                  <template v-for="source in Object.keys(credentials)" :key="source">
-                    <p class="portal-step-label" style="margin: 6px 0 4px">{{ source }}</p>
-                    <div
-                      v-for="field in fieldsFor[source as keyof typeof fieldsFor]()"
-                      :key="field.key"
-                      class="portal-field"
-                    >
-                      <label :for="`mv-setup-${source}-${field.key}`">{{ field.label }}</label>
-                      <input
-                        :id="`mv-setup-${source}-${field.key}`"
-                        v-model="credentials[source][field.key]"
-                        type="text"
-                        :name="`${source}_${field.key}`"
-                        :autocomplete="field.key === 'password' ? 'new-password' : 'off'"
-                      />
-                    </div>
-                  </template>
-                </div>
-              </div>
-
-              <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
-
-              <div class="portal-actions">
-                <button class="btn btn-ghost" type="button" @click="prevStep">
-                  {{ t('portal.setup.back') }}
-                </button>
-                <button class="btn btn-ghost" type="button" @click="skipMedia">
-                  {{ t('portal.setup.skip') }}
-                </button>
-                <button class="btn btn-primary" type="submit" :disabled="loading">
-                  <span v-if="loading" class="portal-spinner" aria-hidden="true"></span>
-                  {{ t('portal.setup.finish') }}
-                </button>
-              </div>
-              <p class="portal-hint portal-skip-hint">{{ t('portal.setup.skipHint') }}</p>
-            </form>
-          </motion.div>
-        </template>
-      </div>
-
-      <!-- Контекстная карточка-пояснение: живое превью текущего шага -->
-      <aside class="portal-info">
-        <h2>{{ t('portal.setup.infoTitle') }}</h2>
-
-        <!-- Шаг 1: что получит пользователь -->
-        <div v-if="step === 'account'" class="portal-info-body">
-          <ul class="portal-info-list">
-            <li>{{ t('portal.setup.infoAccountOwner') }}</li>
-            <li>{{ t('portal.setup.infoAccountLocal') }}</li>
-            <li>{{ t('portal.setup.infoAccountPrivacy') }}</li>
-          </ul>
-          <p v-if="form.username.trim()" class="portal-info-user">
-            {{ t('portal.setup.infoSignInAs') }} <strong>{{ form.username.trim() }}</strong>
-          </p>
-        </div>
-
-        <!-- Шаг 2: выбранная опция разворачивается -->
-        <div v-else-if="step === 'deployment'" class="portal-info-body">
-          <div
-            class="portal-info-option"
-            :class="{ expanded: form.deployment === 'personal', muted: form.deployment !== 'personal' }"
-          >
-            <div class="portal-info-option-title">{{ t('portal.setup.deploymentPersonal') }}</div>
-            <p v-if="form.deployment === 'personal'" class="portal-info-option-detail">
-              {{ t('portal.setup.infoDeploymentPersonalDetail') }}
-            </p>
-          </div>
-          <div
-            class="portal-info-option"
-            :class="{ expanded: form.deployment === 'public', muted: form.deployment !== 'public' }"
-          >
-            <div class="portal-info-option-title">{{ t('portal.setup.deploymentPublic') }}</div>
-            <p v-if="form.deployment === 'public'" class="portal-info-option-detail">
-              {{ t('portal.setup.infoDeploymentPublicDetail') }}
-            </p>
+          <div class="setup-nav setup-nav--right">
+            <button
+              v-if="step === 'media'"
+              class="btn btn-ghost setup-nav-btn"
+              type="button"
+              @click="skipMedia"
+            >
+              {{ t('portal.setup.skip') }}
+            </button>
+            <button
+              class="btn btn-primary setup-nav-btn setup-nav-btn--forward"
+              type="button"
+              :disabled="forwardDisabled"
+              @click="onForward"
+            >
+              <span v-if="loading" class="portal-spinner" aria-hidden="true"></span>
+              <template v-else>
+                <span>{{ step === 'media' ? t('portal.setup.finish') : t('portal.setup.next') }}</span>
+                <PhArrowRight :size="15" weight="bold" />
+              </template>
+            </button>
           </div>
         </div>
-
-        <!-- Шаг 3: живое превью media_dir + заполненные ключи -->
-        <div v-else class="portal-info-body">
-          <div class="portal-info-row">
-            <span class="portal-info-label">{{ t('portal.setup.mediaDir') }}</span>
-            <span class="portal-info-value">
-              {{ form.mediaDir.trim() || t('portal.setup.infoNotSet') }}
-            </span>
-          </div>
-          <div class="portal-info-keys-title">{{ t('portal.setup.infoKeysTitle') }}</div>
-          <template v-for="entry in filledCredentials" :key="entry.source">
-            <div class="portal-info-row">
-              <span class="portal-info-label">{{ entry.source }}</span>
-              <span class="portal-info-value">{{ entry.summary }}</span>
-            </div>
-          </template>
-          <p v-if="filledCredentials.length === 0" class="portal-info-empty">
-            {{ t('portal.setup.infoNoKeys') }}
-          </p>
-        </div>
-      </aside>
+      </template>
     </div>
   </div>
 </template>

@@ -187,3 +187,33 @@ def test_setup_persists_credentials_and_expands_media_dir(client):
     assert saved['credentials']['joyreactor'] == {'username': 'jr'}
     assert saved['credentials']['danbooru'] == {'key': 'dk'}
     assert 'junk' not in saved['credentials']['rule34']
+
+
+def test_setup_accepts_theme_effects_level_and_sets_lang_cookie(client):
+    """B1: POST /setup аддитивно принимает theme/effects_level/lang.
+
+    Уровень зажимается в 0..3; lang ('ru') → Set-Cookie mediavault_lang
+    на JSONResponse-ответе; theme/effects_level попадают в settings.json.
+    """
+    resp = _setup(client, theme='light', effects_level=7, lang='ru')
+    assert resp.status_code == 200
+    assert resp.json() == {'ok': True, 'redirect': '/login'}
+    set_cookie = resp.headers.get('set-cookie', '')
+    assert 'mediavault_lang=ru' in set_cookie
+    assert 'Max-Age=31536000' in set_cookie
+
+    with open(SETTINGS_FILE) as f:
+        saved = json.load(f)
+    assert saved['theme'] == 'light'
+    assert saved['effects_level'] == 3  # 7 зажат в 3
+
+
+def test_setup_clamps_effects_level_and_rejects_bad_lang(client):
+    """B1: effects_level=0 сохраняется; невалидный lang не ставит cookie."""
+    resp = _setup(client, effects_level=0, lang='de')
+    assert resp.status_code == 200
+    set_cookie = resp.headers.get('set-cookie', '')
+    assert 'mediavault_lang' not in set_cookie
+    with open(SETTINGS_FILE) as f:
+        saved = json.load(f)
+    assert saved['effects_level'] == 0

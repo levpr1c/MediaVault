@@ -80,6 +80,7 @@ _THUMB_RATIO_LIMIT = 21 / 9   # images beyond this ratio get cropped to 21:9 and
 
 _DEFAULT_SETTINGS = {
     'media_dir': '', 'theme': 'dark', 'effects': True, 'three_bg': True,
+    'effects_level': 3,
     'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '',
     'fetch_backend': {}, 'browser_cache': 'default',
     'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
@@ -113,6 +114,13 @@ def load_settings() -> dict:
     s.setdefault('metrics_token', '')
     s.setdefault('session_https_only', False)
     s.setdefault('deployment', 'personal')
+    # Уровень эффектов 0..3 — источник истины; старые bool effects/three_bg
+    # остаются в файле как производные (совместимость с легаси-читателями).
+    # Миграция: effects=False → 1; elif three_bg=False → 2; иначе 3.
+    s.setdefault('effects_level',
+                 1 if s.get('effects') is False
+                 else 2 if s.get('three_bg') is False
+                 else 3)
     return s
 
 

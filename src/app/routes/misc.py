@@ -112,6 +112,17 @@ async def setup_submit(request: Request):
     media_dir = str(data.get('media_dir') or '').strip()
     if media_dir:
         s['media_dir'] = os.path.expanduser(media_dir)
+    theme = data.get('theme')
+    if theme in ('dark', 'light'):
+        s['theme'] = theme
+    raw_level = data.get('effects_level')
+    if raw_level is not None:
+        try:
+            level = int(raw_level)
+        except (TypeError, ValueError):
+            level = 3
+        s['effects_level'] = max(0, min(3, level))
+    lang = data.get('lang')
     creds = data.get('credentials')
     if isinstance(creds, dict):
         s.setdefault('credentials', {})
@@ -128,7 +139,10 @@ async def setup_submit(request: Request):
 
     _invalidate_users_cache()
     log_info_green('Setup complete: GOD account "%s" created (deployment=%s)', username, deployment)
-    return {'ok': True, 'redirect': '/login'}
+    resp = JSONResponse({'ok': True, 'redirect': '/login'})
+    if lang in ('en', 'ru'):
+        resp.set_cookie('mediavault_lang', lang, max_age=31536000, path='/')
+    return resp
 
 
 # ── Similar ───────────────────────────────────
@@ -158,7 +172,7 @@ async def settings_page(request: Request):
 # ─── API: Settings ───────────────────────────
 
 # Пути/бэкенды/метрики/креды меняет только admin; это косметика (D6).
-_USER_EDITABLE_SETTINGS_KEYS = frozenset({'theme', 'effects', 'three_bg', 'browser_cache'})
+_USER_EDITABLE_SETTINGS_KEYS = frozenset({'theme', 'effects_level', 'effects', 'three_bg', 'browser_cache'})
 
 
 @misc_router.get('/api/settings')
@@ -198,9 +212,30 @@ async def api_settings_post(request: Request):
                                  ('nh_key', 'nhentai', 'key'), ('eh_key', 'ehentai', 'key')]:
         if old_k in data:
             s.setdefault('credentials', {}).setdefault(site, {})[cred_k] = data[old_k]
-    for k in ('media_dir', 'theme', 'effects', 'three_bg', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir'):
+    for k in ('media_dir', 'theme', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir'):
         if k in data:
             s[k] = os.path.expanduser(data[k]) if k == 'media_dir' else data[k]
+    if 'effects_level' in data or 'effects' in data or 'three_bg' in data:
+        # effects_level — источник истины; legacy effects/three_bg переводятся
+        # в уровень, после чего bool-производные пересчитываются всегда.
+        if 'effects_level' in data:
+            try:
+                level = int(data['effects_level'])
+            except (TypeError, ValueError):
+                level = 3
+            level = max(0, min(3, level))
+        else:
+            effects = data.get('effects', s.get('effects', True))
+            three_bg = data.get('three_bg', s.get('three_bg', True))
+            if not effects:
+                level = 1
+            elif not three_bg:
+                level = 2
+            else:
+                level = 3
+        s['effects_level'] = level
+        s['effects'] = level >= 2
+        s['three_bg'] = level >= 3
     if 'log_level' in data:
         s['log_level'] = data['log_level']
         _set_log_level(data['log_level'])
@@ -323,11 +358,21 @@ async def api_theme(request: Request):
 
 @misc_router.post('/api/effects')
 async def api_effects(request: Request):
-    """Вкл/выкл визуальных эффектов."""
+    """Уровень визуальных эффектов 0..3; legacy {effects: bool} переводится в уровень."""
     data = await request.json()
-    if data and 'effects' in data:
+    if data and ('effects_level' in data or 'effects' in data):
         s = load_settings()
-        s['effects'] = bool(data['effects'])
+        if 'effects_level' in data:
+            try:
+                level = int(data['effects_level'])
+            except (TypeError, ValueError):
+                level = 3
+            level = max(0, min(3, level))
+        else:
+            level = 3 if bool(data['effects']) else 1
+        s['effects_level'] = level
+        s['effects'] = level >= 2
+        s['three_bg'] = level >= 3
         save_settings(s)
         _state.settings = s
     return {'ok': True}

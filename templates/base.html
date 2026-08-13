@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}" data-theme="{{ s.theme }}" data-three-bg="{{ '1' if s.get('three_bg', True) else '0' }}"{% if not s.get('effects', True) %} data-no-effects{% endif %}>
+<html lang="{{ lang }}" data-theme="{{ s.theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-three-bg="{{ '1' if s.get('effects_level', 3) >= 3 else '0' }}"{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
 <head>
 {% from 'shared/macros.html' import theme_buttons, brand_icon with context %}
 <meta charset="UTF-8">

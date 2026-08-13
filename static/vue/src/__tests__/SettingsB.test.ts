@@ -29,6 +29,7 @@ const settings = {
   downloads_dir: 'Downloads',
   effects: true,
   three_bg: true,
+  effects_level: 3,
   browser_cache: 'default',
   fetch_backend: { rule34: 'api_raw', danbooru: 'api_raw', nhentai: 'api_raw', ehentai: 'api_raw' },
   metrics_snapshot_interval_sec: 300,

@@ -7,9 +7,11 @@ import { useSettingsStore } from '../settings/stores/useSettingsStore'
 
 /* ═══════════════════════════════════════════════════════════
  * T9 + D6: SettingsApp — 2 таба (appearance + account), database
- * переехал в админку. (a) рендер 2 табов; (b) three_bg →
- * POST /api/settings; (c) 403 → error toast, состояние не меняется;
- * (d) смена пароля → /api/set_password; (e) mount-логика main.ts.
+ * переехал в админку. (a) рендер 2 табов; (b) сегмент уровня →
+ * per-device cookie mv-effects-level + html-атрибуты (БЕЗ POST /api/settings);
+ * (b2) cookie wins над стором; (b3) без cookie активность едет за стором;
+ * (c) 403 → error toast, состояние не меняется; (d) смена пароля →
+ * /api/set_password; (e) mount-логика main.ts.
  * ═══════════════════════════════════════════════════════════ */
 
 interface MockResponse {
@@ -33,6 +35,7 @@ const settings = {
   downloads_dir: 'Downloads',
   effects: true,
   three_bg: true,
+  effects_level: 3,
   browser_cache: 'default',
   fetch_backend: { rule34: 'api_raw', danbooru: 'api_raw', nhentai: 'api_raw', ehentai: 'api_raw' },
   metrics_snapshot_interval_sec: 300,
@@ -53,12 +56,18 @@ beforeEach(() => {
     `data-username="root" data-is-admin="true"></div>`
   i18n.global.locale.value = 'en'
   document.documentElement.lang = 'en'
+  // Изоляция: cookie уровня эффектов + html-атрибуты не должны перетекать между тестами
+  document.cookie = 'mv-effects-level=;path=/;max-age=0'
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   document.documentElement.lang = 'en'
+  delete document.documentElement.dataset.effectsLevel
+  delete document.documentElement.dataset.threeBg
+  delete document.documentElement.dataset.noEffects
+  document.cookie = 'mv-effects-level=;path=/;max-age=0'
 })
 
 describe('SettingsApp', () => {
@@ -74,22 +83,59 @@ describe('SettingsApp', () => {
     expect(wrapper.text()).not.toContain('Database')
   })
 
-  it('(b) three_bg toggle posts {three_bg: false} to /api/settings', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(okJson(settings))                                    // GET /api/settings
-      .mockResolvedValueOnce(okJson({ ok: true, scan_needed: false }))            // POST /api/settings
+  it('(b) effects level segment writes cookie + html attrs, no POST /api/settings', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson(settings))                // GET /api/settings
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
     await flushPromises()
 
-    // Два switch: effects (0) и three_bg (1)
-    await wrapper.findAll('.st-switch input')[1]!.trigger('change')
+    // Сегментный селектор уровня: 4 кнопки 3|2|1|0, активна текущая (store 3, cookie нет)
+    const segments = wrapper.findAll('.st-seg-btn')
+    expect(segments).toHaveLength(4)
+    expect(wrapper.findAll('.st-seg-active')).toHaveLength(1)
+    expect(wrapper.findAll('.st-seg-active')[0]!.text()).toContain('3')
+
+    // клик по сегменту уровня 0 → cookie mv-effects-level=0 + html-атрибуты, БЕЗ POST
+    await wrapper.find('.st-seg-btn[data-effects-level="0"]').trigger('click')
     await flushPromises()
 
-    const postCall = fetchMock.mock.calls[1]!
-    expect(postCall[0]).toBe('/api/settings')
-    expect(postCall[1]).toMatchObject({ method: 'POST' })
-    expect(JSON.parse(postCall[1]!.body as string)).toEqual({ three_bg: false })
+    expect(document.cookie).toContain('mv-effects-level=0')
+    expect(document.documentElement.dataset.effectsLevel).toBe('0')
+    expect(document.documentElement.dataset.threeBg).toBe('0')
+    expect(document.documentElement.dataset.noEffects).toBe('')
+
+    // effects_level больше не едет на сервер: ни одного POST /api/settings
+    const posts = (fetchMock.mock.calls as Array<[string, RequestInit?]>).filter(
+      (c) => c[0] === '/api/settings' && c[1]?.method === 'POST',
+    )
+    expect(posts).toHaveLength(0)
+
+    // cookie wins: активным становится именно сегмент 0, а не остаётся 3
+    expect(wrapper.findAll('.st-seg-active')).toHaveLength(1)
+    expect(wrapper.findAll('.st-seg-active')[0]!.text()).toContain('0')
+  })
+
+  it('(b2) active state: cookie wins over store when present', async () => {
+    // cookie=1 при сторе 3 → активен сегмент 1 (per-device выбор приоритетнее)
+    document.cookie = 'mv-effects-level=1;path=/;max-age=31536000'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))          // GET /api/settings
+    const wrapper = mountApp()
+    await flushPromises()
+
+    expect(wrapper.findAll('.st-seg-active')).toHaveLength(1)
+    expect(wrapper.findAll('.st-seg-active')[0]!.text()).toContain('1')
+  })
+
+  it('(b3) no cookie → active follows store.effectsLevel after loadSettings', async () => {
+    // seed = 3, но GET /api/settings возвращает effects_level: 1, cookie отсутствует
+    const serverSettings = { ...settings, effects_level: 1 }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(serverSettings)))    // GET /api/settings
+    const wrapper = mountApp()
+    await flushPromises()
+
+    // активный сегмент не «застрял» на seed-значении 3 — переехал за сторожем на 1
+    expect(wrapper.findAll('.st-seg-active')).toHaveLength(1)
+    expect(wrapper.findAll('.st-seg-active')[0]!.text()).toContain('1')
   })
 
   it('(c) 403 on save shows error toast and keeps store state + UI value', async () => {

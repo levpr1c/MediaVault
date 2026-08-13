@@ -16,6 +16,15 @@ const browserCache = ref('default')
 const themeChoice = ref('dark')
 const languageChoice = ref<string>(locale.value)
 
+// ─── Уровень эффектов: per-device cookie (T0-скрипт в шаблонах читает
+// mv-effects-level при каждой загрузке). Cookie приоритетнее стора. ─────────
+function readCookieLevel(): number | null {
+  const m = document.cookie.match(/(?:^|; )mv-effects-level=([0-3])/)
+  return m ? Number(m[1]) : null
+}
+
+const effectsLevelChoice = ref<number>(readCookieLevel() ?? store.effectsLevel)
+
 // ─── Смена пароля / имени ───────────────────────────────────────────────────
 const pwCurrent = ref('')
 const pwNew = ref('')
@@ -43,6 +52,11 @@ function pushToast(kind: Toast['kind'], text: string): void {
 // ─── Синхронизация формы со стором ──────────────────────────────────────────
 function syncFromStore(): void {
   browserCache.value = store.browserCache
+  // Cookie отсутствует → активная кнопка едет за стором (иначе после async
+  // loadSettings она «застряла» бы на seed-значении). Cookie есть → cookie wins.
+  if (readCookieLevel() === null) {
+    effectsLevelChoice.value = store.effectsLevel
+  }
 }
 
 watch(
@@ -72,12 +86,16 @@ function onThemeChange(theme: string): void {
   void run(() => store.setTheme(theme), t('settings.saved'))
 }
 
-function onEffectsChange(): void {
-  void run(() => store.toggleEffects(), t('settings.saved'))
-}
-
-function onThreeBgChange(): void {
-  void run(() => store.save({ three_bg: !store.threeBg }), t('settings.saved'))
+function onLevelChange(level: number): void {
+  // Per-device выбор: пишем cookie (его потребляет T0-скрипт в шаблонах) и сразу
+  // применяем атрибуты <html> — те же семантики, что у applyLevel в SetupApp.vue.
+  // effects_level НЕ едет на сервер (backend-ключ остаётся дефолтным).
+  effectsLevelChoice.value = level
+  document.cookie = `mv-effects-level=${level};path=/;max-age=31536000`
+  document.documentElement.dataset.effectsLevel = String(level)
+  document.documentElement.dataset.threeBg = level >= 3 ? '1' : '0'
+  if (level <= 1) document.documentElement.dataset.noEffects = ''
+  else delete document.documentElement.dataset.noEffects
 }
 
 function onBrowserCacheChange(): void {
@@ -179,25 +197,19 @@ function onChangeUsername(): void {
       </div>
 
       <div class="st-card">
-        <div class="st-row st-row-between">
-          <div>
-            <div class="st-label">{{ t('settings.effects.label') }}</div>
-            <div class="st-hint">{{ t('settings.effects.description') }}</div>
-          </div>
-          <label class="st-switch">
-            <input type="checkbox" :checked="store.effects" @change="onEffectsChange">
-            <span class="st-switch-slider"></span>
-          </label>
-        </div>
-        <div class="st-row st-row-between">
-          <div>
-            <div class="st-label">{{ t('settings.threeBg.label') }}</div>
-            <div class="st-hint">{{ t('settings.threeBg.description') }}</div>
-          </div>
-          <label class="st-switch">
-            <input type="checkbox" :checked="store.threeBg" @change="onThreeBgChange">
-            <span class="st-switch-slider"></span>
-          </label>
+        <div class="st-label">{{ t('settings.effects.label') }}</div>
+        <div class="st-hint">{{ t('settings.effects.description') }}</div>
+        <div class="st-seg" role="group" aria-label="Effects level">
+          <button
+            v-for="n in [3, 2, 1, 0]" :key="n" type="button"
+            class="st-seg-btn"
+            :class="{ 'st-seg-active': effectsLevelChoice === n }"
+            :data-effects-level="n"
+            @click="onLevelChange(n)"
+          >
+            <span class="st-seg-num">{{ n }}</span>
+            <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
+          </button>
         </div>
       </div>
 
@@ -408,30 +420,38 @@ function onChangeUsername(): void {
   background: var(--accent-glow, rgba(100, 181, 246, 0.12));
 }
 
-.st-switch { position: relative; display: inline-flex; cursor: pointer; }
-.st-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-.st-switch-slider {
-  width: 40px;
-  height: 22px;
-  border-radius: 11px;
+.st-seg {
+  display: inline-flex;
+  gap: 2px;
+  margin-top: 10px;
+  padding: 3px;
   background: var(--st-surface2);
   border: 1px solid var(--st-border);
-  position: relative;
-  transition: background var(--transition, 0.2s);
+  border-radius: var(--radius, 8px);
 }
-.st-switch-slider::before {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--st-text2);
-  transition: transform var(--transition, 0.2s), background var(--transition, 0.2s);
+.st-seg-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius, 8px) - 3px);
+  background: transparent;
+  color: var(--st-text2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition, 0.2s), color var(--transition, 0.2s), border-color var(--transition, 0.2s);
 }
-.st-switch input:checked + .st-switch-slider { background: var(--st-accent); border-color: var(--st-accent); }
-.st-switch input:checked + .st-switch-slider::before { transform: translateX(18px); background: #0a0a0a; }
+.st-seg-btn:hover:not(.st-seg-active) { color: var(--st-text); }
+.st-seg-btn.st-seg-active {
+  background: var(--accent-glow, rgba(100, 181, 246, 0.12));
+  border-color: var(--st-accent);
+  color: var(--st-accent);
+}
+.st-seg-num { min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .st-username { font-size: 14px; font-weight: 600; }
 

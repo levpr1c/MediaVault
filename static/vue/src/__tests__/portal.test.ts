@@ -10,10 +10,11 @@ import SetupApp from '../portal/SetupApp.vue'
  * /api/login, 401 → ошибка, ok → redirect '/'; show/hide
  * пароля. (b) SetupApp — мастер 3 шага: валидация аккаунта,
  * deployment, POST /setup с полным телом (credentials очищаются
- * от пустых полей), широкий лейаут с карточкой-пояснением,
- * «Пропустить» на шаге 3 шлёт /setup с пустыми media, успех →
- * зелёный статус → авто-редирект /login через 600ms. Контракты:
- * misc.py POST /setup, auth.py POST /api/login.
+ * от пустых полей), инфо-зона «зачем и почему» (hover/focus),
+ * шаг 3: rule34/danbooru видны сразу, «Другие источники» —
+ * аккордеон; «Пропустить» на шаге 3 шлёт /setup с пустыми media,
+ * успех → зелёный статус → авто-редирект /login через 600ms.
+ * Контракты: misc.py POST /setup, auth.py POST /api/login.
  * ═══════════════════════════════════════════════════════════ */
 
 interface MockResponse {
@@ -174,9 +175,11 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.findAll('.portal-steps .step')).toHaveLength(3)
     expect(wrapper.find('#mv-setup-username').exists()).toBe(true)
     expect(wrapper.text()).toContain('1. Owner account')
-    expect(wrapper.find('.portal-grid').exists()).toBe(true)
-    expect(wrapper.find('.portal-info').exists()).toBe(true)
-    expect(wrapper.text()).toContain('What you get')
+    expect(wrapper.find('.portal-grid').exists()).toBe(false)
+    expect(wrapper.find('.portal-info').exists()).toBe(false)
+    expect(wrapper.find('.setup-info-zone').exists()).toBe(true)
+    expect(wrapper.findAll('.setup-section')).toHaveLength(0)
+    expect(wrapper.text()).toContain('Create the owner account')
   })
 
   it('validates: empty username blocks next', async () => {
@@ -223,37 +226,42 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.find('.btn-ghost').exists()).toBe(false)
   })
 
-  it('shows live preview of deployment selection on step 2', async () => {
+  it('shows deployment, appearance and performance sections on step 2 with empty info zone', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper)
     await submitStep(wrapper)
 
-    expect(wrapper.find('.portal-info-option.muted').exists()).toBe(true)
-    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-detail').exists()).toBe(true)
-    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-detail').text()).toContain('localhost')
+    expect(wrapper.findAll('.setup-section')).toHaveLength(3)
+    expect(wrapper.text()).toContain('Deployment mode')
+    expect(wrapper.find('.setup-info-zone').text()).toBe('')
 
     await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
     await flushPromises()
-    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-title').text()).toContain('Public')
-    expect(wrapper.find('.portal-info-option.expanded .portal-info-option-detail').text()).toContain('network')
+    expect(wrapper.find('.setup-info-zone').text()).toBe('')
   })
 
-  it('shows live preview of media dir and filled keys on step 3', async () => {
+  it('shows media dir and API keys on step 3; other sources open on toggle', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper)
     await submitStep(wrapper)
     await submitStep(wrapper)
 
+    // rule34 + danbooru visible immediately, without any click
+    expect(wrapper.findAll('.keys-group').length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.find('#mv-setup-rule34-uid').exists()).toBe(true)
+    expect(wrapper.find('#mv-setup-danbooru-login').exists()).toBe(true)
+    expect(wrapper.find('#mv-setup-mediadir').exists()).toBe(true)
+
+    // «Other sources» body is always in the DOM — visibility is the .open class
+    const collapse = wrapper.find('.portal-collapse')
+    expect(wrapper.find('.portal-collapse-body').exists()).toBe(true)
+    expect(collapse.classes()).not.toContain('open')
+    expect(wrapper.find('#mv-setup-nhentai-key').exists()).toBe(true)
+
     await wrapper.find('.portal-collapse-toggle').trigger('click')
     await flushPromises()
-    await wrapper.find('#mv-setup-rule34-uid').setValue('u1')
-    await wrapper.find('#mv-setup-mediadir').setValue('~/media')
-    await flushPromises()
-
-    const info = wrapper.find('.portal-info')
-    expect(info.text()).toContain('~/media')
-    expect(info.text()).toContain('rule34')
-    expect(info.text()).toContain('uid: u1')
+    expect(wrapper.find('.portal-collapse').classes()).toContain('open')
+    expect(wrapper.find('#mv-setup-nhentai-key').exists()).toBe(true)
   })
 
   it('posts full body to /setup, shows success status, redirects after ~600ms', async () => {
@@ -270,17 +278,21 @@ describe('SetupApp (portal)', () => {
     await wrapper.find('#mv-setup-mediadir').setValue('~/media')
     await submitStep(wrapper)
 
-    expect(fetchMock).toHaveBeenCalledWith('/setup', {
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/setup')
+    expect(init).toMatchObject({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'god',
-        password: 'godpass',
-        deployment: 'public',
-        media_dir: '~/media',
-        credentials: {},
-      }),
     })
+    const body = JSON.parse((init as RequestInit).body as string) as Record<string, unknown>
+    expect(body.username).toBe('god')
+    expect(body.password).toBe('godpass')
+    expect(body.deployment).toBe('public')
+    expect(body.media_dir).toBe('~/media')
+    expect(['dark', 'light']).toContain(body.theme)
+    expect([0, 1, 2, 3]).toContain(body.effects_level)
+    expect(['en', 'ru']).toContain(body.lang)
+    expect(body.credentials).toEqual({})
 
     expect(wrapper.find('.portal-success').exists()).toBe(true)
     expect(wrapper.text()).toContain('Account created')
@@ -288,6 +300,48 @@ describe('SetupApp (portal)', () => {
 
     await vi.advanceTimersByTimeAsync(600)
     expect(spy.calls).toContain('/login')
+  })
+
+  it('info zone fills on hover and focus and empties on leave', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    await submitStep(wrapper)
+
+    const zone = wrapper.find('.setup-info-zone')
+    expect(zone.text()).toBe('')
+
+    await wrapper.find('[data-help="MediaDir"]').trigger('mouseenter')
+    await flushPromises()
+    expect(zone.text()).toContain('media library')
+    await wrapper.find('[data-help="MediaDir"]').trigger('mouseleave')
+    await flushPromises()
+    expect(zone.text()).toBe('')
+
+    await wrapper.find('#mv-setup-mediadir').trigger('focusin')
+    await flushPromises()
+    expect(zone.text()).toContain('media library')
+    await wrapper.find('#mv-setup-mediadir').trigger('focusout')
+    await flushPromises()
+    expect(zone.text()).toBe('')
+  })
+
+  it('level segments carry data-help and fill the info zone on hover', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+
+    const level3 = wrapper.find('[data-help="Level3"]')
+    expect(level3.exists()).toBe(true)
+    expect(level3.text()).toContain('All effects')
+
+    await level3.trigger('mouseenter')
+    await flushPromises()
+    expect(wrapper.find('.setup-info-zone').text()).toContain('Maximum effects')
+
+    await level3.trigger('mouseleave')
+    await flushPromises()
+    expect(wrapper.find('.setup-info-zone').text()).toBe('')
   })
 
   it('skip on step 3 posts /setup with empty media_dir and credentials', async () => {

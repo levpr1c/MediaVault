@@ -1,411 +1,935 @@
 <!DOCTYPE html>
 <!--
-  MediaVault · Setup wizard — standalone design example (C3).
+  MediaVault · Setup wizard — standalone design example (E1).
   Self-contained: inline CSS + JS, CSS-only animations, opens via file://
-  without any build. Mirrors the redesigned SetupApp.vue (decision D4):
-  ONE long glass card — grid inside (left: inputs, right: info panel
-  «Что вы получите»), bottom-center stepper, side navigation
-  (back left / forward right; finish on the last step).
-  Step transitions are DIRECTIONAL: forward slides in from the right and
-  exits to the left, backward is the mirror — via CSS classes only.
+  without any build. Mirrors the redesigned SetupApp.vue (decision D5):
+  ONE full-width glass card (max-width 880px) — the right «What you get»
+  panel is GONE, replaced by an info-zone in the card header (.setup-info-zone):
+  empty by default takes NO height (no fixed reserve — :empty → opacity 0
+  + margin-top 0), filled with a "why" text on hover/focus of any
+  [data-help] target.
+  Step 2 = three sections (Deployment mode, Appearance, Effects) in a
+  3-column grid (.setup-step2-grid, wraps to 1 column below 720px);
+  Effects segments 3|2|1|0 applied live to <html data-effects-level>.
+  Step 3 = media dir | API keys grid (rule34 + danbooru ALWAYS visible),
+  "Other sources" (nhentai/ehentai/joyreactor) behind a chevron accordion
+  (grid-template-rows 0fr→1fr, cascade fields by --i, internal scroll,
+  prefers-reduced-motion → instant).
+  Step transitions are DIRECTIONAL (CSS classes), same as the C3 example.
   EN text mirrors static/vue/src/i18n/locales/en.json (portal.setup.*).
 -->
-<html lang="en">
+<html lang="en" data-theme="dark" data-effects-level="3" data-three-bg="1">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MediaVault · Setup wizard (design example)</title>
 <style>
+  /* ─── Reset ─── */
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
 
-  /* ─── Tokens (mirror static/vue/src/portal/style.css) ─── */
+  /* ─── Design tokens (mirror static/vue/src/portal/style.css :root) ─── */
   :root {
     --font: 'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
     --accent: #6366f1;
     --accent-hover: #8b5cf6;
     --fg: #e7e7f5;
     --fg-dim: #9d9db8;
-    --glass-bg: rgba(24, 24, 44, 0.55);
+    --glass-bg: rgba(24, 24, 44, 0.42);
     --glass-border: rgba(255, 255, 255, 0.12);
     --input-bg: rgba(255, 255, 255, 0.06);
     --input-border: rgba(255, 255, 255, 0.14);
-    --success: #66bb6a;
-    --danger: #ff6b6b;
     --shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+    --bg: linear-gradient(160deg, #0b0b18 0%, #101029 100%);
+    --g1: rgba(99, 102, 241, 0.34);
+    --g2: rgba(34, 211, 238, 0.22);
+    --g3: rgba(168, 85, 247, 0.26);
+    --g4: rgba(168, 85, 247, 0.20);
+    --g5: rgba(99, 102, 241, 0.24);
+    --g6: rgba(34, 211, 238, 0.12);
+    --conic: conic-gradient(from 0deg at 50% 50%,
+      rgba(99, 102, 241, 0.10), rgba(34, 211, 238, 0.08), rgba(168, 85, 247, 0.10),
+      rgba(99, 102, 241, 0.04), transparent 55%, rgba(99, 102, 241, 0.10));
+    --grain-op: 0.07;
+    --danger: #ff6b6b;
+    --danger-border: rgba(255, 107, 107, 0.35);
+    --success: #66bb6a;
     --radius: 20px;
     --radius-sm: 12px;
+    --transition: 0.2s ease;
+    --theme-transition: 0.3s ease;
   }
 
-  html, body { min-height: 100%; }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --accent: #4f46e5;
+    --accent-hover: #7c3aed;
+    --fg: #1c1c33;
+    --fg-dim: #62627f;
+    --glass-bg: rgba(255, 255, 255, 0.55);
+    --glass-border: rgba(255, 255, 255, 0.75);
+    --input-bg: rgba(30, 30, 60, 0.05);
+    --input-border: rgba(30, 30, 60, 0.12);
+    --shadow: 0 24px 70px rgba(90, 100, 180, 0.28);
+    --bg: linear-gradient(160deg, #eef1fb 0%, #dde2f4 100%);
+    --g1: rgba(99, 102, 241, 0.18);
+    --g2: rgba(34, 211, 238, 0.14);
+    --g3: rgba(168, 85, 247, 0.16);
+    --g4: rgba(168, 85, 247, 0.13);
+    --g5: rgba(99, 102, 241, 0.14);
+    --g6: rgba(34, 211, 238, 0.10);
+    --conic: conic-gradient(from 0deg at 50% 50%,
+      rgba(79, 70, 229, 0.10), rgba(6, 182, 212, 0.08), rgba(147, 51, 234, 0.10),
+      rgba(79, 70, 229, 0.04), transparent 55%, rgba(79, 70, 229, 0.10));
+    --grain-op: 0.05;
+    --danger: #d64545;
+    --danger-border: rgba(214, 69, 69, 0.35);
+  }
+
+  html { color-scheme: dark; background: var(--bg); font-family: var(--font); transition: background var(--theme-transition); }
   body {
     color: var(--fg);
     font-family: var(--font);
     font-size: 15px;
     line-height: 1.5;
-    background: linear-gradient(160deg, #0b0b18 0%, #101029 100%);
     -webkit-font-smoothing: antialiased;
+    transition: color var(--theme-transition);
   }
 
-  /* ─── Background mesh + static conic (mirrors PortalBackground.vue) ─── */
-  .bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-  .mesh { position: absolute; width: 130%; height: 130%; top: -15%; left: -15%; will-change: transform; }
-  .m1 {
+  /* ─── Background mesh (mirrors PortalBackground.vue) ─── */
+  .portal-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .layer { position: absolute; width: 130%; height: 130%; top: -15%; left: -15%; will-change: transform; }
+  .l1 {
     background:
-      radial-gradient(38% 42% at 22% 30%, rgba(99, 102, 241, 0.34), transparent 70%),
-      radial-gradient(30% 34% at 78% 22%, rgba(34, 211, 238, 0.22), transparent 70%),
-      radial-gradient(44% 40% at 68% 78%, rgba(168, 85, 247, 0.26), transparent 70%);
+      radial-gradient(38% 42% at 22% 30%, var(--g1), transparent 70%),
+      radial-gradient(30% 34% at 78% 22%, var(--g2), transparent 70%),
+      radial-gradient(44% 40% at 68% 78%, var(--g3), transparent 70%);
     animation: meshA 34s ease-in-out infinite alternate;
   }
-  .m2 {
+  .l2 {
     background:
-      radial-gradient(34% 40% at 30% 70%, rgba(168, 85, 247, 0.20), transparent 70%),
-      radial-gradient(40% 36% at 82% 62%, rgba(99, 102, 241, 0.24), transparent 70%),
-      radial-gradient(50% 46% at 50% 50%, rgba(34, 211, 238, 0.12), transparent 70%);
+      radial-gradient(34% 40% at 30% 70%, var(--g4), transparent 70%),
+      radial-gradient(40% 36% at 82% 62%, var(--g5), transparent 70%),
+      radial-gradient(50% 46% at 50% 50%, var(--g6), transparent 70%);
     animation: meshB 46s ease-in-out infinite alternate;
   }
   .conic {
     position: absolute; width: 160%; height: 160%; top: -30%; left: -30%;
-    background: conic-gradient(from 0deg at 50% 50%,
-      rgba(99, 102, 241, 0.10), rgba(34, 211, 238, 0.08), rgba(168, 85, 247, 0.10),
-      rgba(99, 102, 241, 0.04), transparent 55%, rgba(99, 102, 241, 0.10));
+    background: var(--conic);
     will-change: transform;
   }
+  .grain {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    /* Обычная прозрачность без mix-blend-mode: overlay (overlay дороже
+       в отрисовке и провоцирует лаги) — зерно видно за счёт --grain-op. */
+    opacity: var(--grain-op);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  html[data-no-effects] .layer { animation: none; }
+  html[data-no-effects] .grain { display: none; }
+
+  /* ─── Level-CSS (L2 static / L1 = data-no-effects / L0 flat) ─── */
+  html[data-effects-level="2"] .layer,
+  html[data-effects-level="2"] .conic { animation: none; }
+  html[data-effects-level="0"] .portal-bg { display: none; }
+  html[data-effects-level="0"] .portal-card {
+    background: #101029;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--input-border);
+    box-shadow: none;
+  }
+  html[data-effects-level="0"][data-theme="light"] .portal-card { background: #eef1fb; }
+
   @keyframes meshA { from { transform: translate3d(-4%, -3%, 0) rotate(-4deg) scale(1); } to { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.12); } }
   @keyframes meshB { from { transform: translate3d(3%, -2%, 0) rotate(3deg) scale(1.08); } to { transform: translate3d(-3%, 2%, 0) rotate(-3deg) scale(1); } }
 
-  /* ─── Shell: center the long card ─── */
-  .shell {
+  /* ─── Shell + card (mirrors .portal-shell / .portal-card--setup) ─── */
+  .portal-shell {
     position: relative; z-index: 2;
     min-height: 100vh;
     display: flex; align-items: center; justify-content: center;
     padding: 48px 24px;
   }
-
-  /* ─── The single long card ─── */
-  .card {
-    width: min(880px, 100%);
-    padding: 30px 32px 24px;
+  .portal-card {
+    width: min(420px, 100%);
+    padding: 34px 30px 26px;
     background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
-    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(11px) saturate(150%);
+    backdrop-filter: blur(11px) saturate(150%);
     border: 1px solid var(--glass-border);
     border-radius: var(--radius);
     box-shadow: var(--shadow);
   }
-  .card-head { margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--input-border); }
-  .card-head h1 { font-size: 26px; font-weight: 700; letter-spacing: 0.3px; }
-  .card-head .sub { margin-top: 6px; font-size: 13px; color: var(--fg-dim); }
+  .portal-card--setup { width: 100%; max-width: 880px; }
+  .portal-card h1 { font-size: 26px; font-weight: 700; letter-spacing: 0.3px; color: var(--fg); }
+  .portal-card .sub { margin-top: 6px; font-size: 13px; color: var(--fg-dim); }
 
-  /* ─── Grid INSIDE the card: inputs | info panel ─── */
-  .stage {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
-    gap: 28px;
-    align-items: start;
+  /* ─── Setup header + info-zone «why» ─── */
+  .setup-header { margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--input-border); }
+  /* Title row: h1 слева, подзаголовок прижат вправо (space-between);
+     на узких экранах подзаголовок переносится (flex-wrap). */
+  .setup-header-title-row { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+  .setup-header .sub { margin-top: 0; }
+  /* Инфо-зона БЕЗ постоянного резерва: пустая занимает 0 высоты и 0 отступа
+     (:empty → opacity 0 + margin-top 0), появляется при hover/focus. */
+  .setup-info-zone {
+    min-height: 0;
+    margin-top: 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--fg-dim);
+    opacity: 1;
+    transition: opacity 0.15s ease;
   }
+  .setup-info-zone:empty { opacity: 0; margin-top: 0; }
 
-  .step-label {
-    margin: 0 0 16px;
-    font-size: 12px; font-weight: 600; letter-spacing: 0.4px;
-    text-transform: uppercase; color: var(--fg-dim);
-  }
-
-  /* ─── Directional step transitions (CSS-only) ───
-       Old panel: .leaving-* exit animation (kept in DOM 170ms).
-       New panel: .active + stage.forward/backward enter animation. */
+  /* ─── Directional step transitions (CSS-only, kept from C3) ─── */
   .step-panel { display: none; }
   .step-panel.active { display: block; }
-  .stage.forward .step-panel.active { animation: enter-right 0.28s cubic-bezier(.22, .9, .26, 1) both; }
-  .stage.backward .step-panel.active { animation: enter-left 0.28s cubic-bezier(.22, .9, .26, 1) both; }
+  #panel.forward .step-panel.active { animation: enter-right 0.28s cubic-bezier(.22, .9, .26, 1) both; }
+  #panel.backward .step-panel.active { animation: enter-left 0.28s cubic-bezier(.22, .9, .26, 1) both; }
   .leaving-left { animation: leave-left 0.17s ease-in both; }
   .leaving-right { animation: leave-right 0.17s ease-in both; }
-
   @keyframes enter-right { from { opacity: 0; transform: translateX(56px); } }
   @keyframes enter-left { from { opacity: 0; transform: translateX(-56px); } }
   @keyframes leave-left { to { opacity: 0; transform: translateX(-56px); } }
   @keyframes leave-right { to { opacity: 0; transform: translateX(56px); } }
 
-  /* ─── Fields / radios / keys (mirror portal classes) ─── */
-  .field { display: block; margin-bottom: 14px; }
-  .field > span { display: block; margin: 0 0 6px; font-size: 12px; color: var(--fg-dim); }
-  .field input {
+  /* ─── Step 2 sections ─── */
+  .setup-section { margin-bottom: 18px; }
+  .setup-section-title {
+    margin: 0 0 8px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.4px;
+    text-transform: uppercase; color: var(--fg-dim);
+  }
+
+  /* ─── Шаг 2 в три колонки: Режим | Оформление | Эффекты ───
+     На узких экранах (<720px) — одна колонка. Сегмент уровней (4 кнопки)
+     внутри 1/3 колонки переносится на 2×2. */
+  .setup-step2-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .setup-step2-grid .setup-section { margin-bottom: 0; }
+  .setup-step2-grid .segmented:not(.segmented--sm) { flex-wrap: wrap; }
+  .setup-step2-grid .segmented:not(.segmented--sm) .segmented-btn {
+    flex: 1 1 calc(50% - 4px);
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+  @media (max-width: 720px) {
+    .setup-step2-grid { grid-template-columns: 1fr; }
+  }
+
+  /* ─── Segmented control (levels 3|2|1|0) ─── */
+  .segmented {
+    display: flex; gap: 4px; padding: 4px;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-sm);
+    background: var(--input-bg);
+  }
+  .segmented-btn {
+    flex: 1; padding: 8px 10px;
+    border: 0; border-radius: 8px;
+    background: transparent;
+    color: var(--fg-dim);
+    font-family: var(--font); font-size: 12.5px; font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s;
+  }
+  .segmented-btn:hover { color: var(--fg); }
+  .segmented-btn.active { background: var(--accent); color: #fff; }
+  .segmented-btn .seg-num { display: block; font-size: 14px; font-weight: 700; line-height: 1.2; }
+  .segmented--sm { padding: 3px; }
+  .segmented--sm .segmented-btn { padding: 6px 8px; font-size: 11.5px; }
+  .segmented--sm .segmented-btn .seg-num { font-size: 12.5px; }
+
+  /* ─── Step 3: mediaDir | API keys ───
+     Построчное выравнивание: label «Media directory» (прямой потомок строки)
+     получает метрики .keys-group-title и стоит на строке заголовка
+     «API keys»; input mediaDir — на строке заголовков rule34/danbooru. */
+  .setup-media-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .setup-media-row > .portal-field { margin-bottom: 0; }
+  .setup-media-row > .portal-field label {
+    margin: 0 0 4px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.3px;
+    text-transform: uppercase;
+  }
+  .keys-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  .keys-group { display: grid; gap: 10px; align-content: start; }
+  .keys-group-title {
+    margin: 0 0 4px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.3px;
+    text-transform: uppercase; color: var(--fg-dim);
+  }
+
+  /* ─── «Other sources» accordion (grid-rows 0fr→1fr) ─── */
+  .portal-collapse {
+    margin-top: 6px;
+    display: grid;
+    grid-template-rows: auto 0fr;
+    transition: grid-template-rows 0.35s cubic-bezier(0.34, 1.2, 0.4, 1);
+  }
+  .portal-collapse.open { grid-template-rows: auto 1fr; }
+  .portal-collapse-toggle {
+    width: 100%;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 0;
+    background: none; border: 0; cursor: pointer;
+    color: var(--accent);
+    font-family: var(--font); font-size: 13px; font-weight: 600;
+    text-align: left;
+  }
+  .portal-collapse-toggle .chevron {
+    flex-shrink: 0;
+    transition: transform 0.35s cubic-bezier(0.34, 1.2, 0.4, 1);
+  }
+  .portal-collapse.open .portal-collapse-toggle .chevron { transform: rotate(180deg); }
+  .portal-collapse-body { overflow: hidden; min-height: 0; }
+  .portal-collapse.open .portal-collapse-body { max-height: min(52vh, 340px); overflow-y: auto; }
+  .portal-collapse-body .portal-field {
+    margin-bottom: 10px;
+    opacity: 0; transform: translateY(8px);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    transition-delay: calc(var(--i, 0) * 40ms);
+  }
+  .portal-collapse.open .portal-collapse-body .portal-field { opacity: 1; transform: translateY(0); }
+  .portal-collapse-body .portal-field:last-child { margin-bottom: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    .portal-collapse,
+    .portal-collapse-toggle .chevron,
+    .portal-collapse-body .portal-field { transition: none; }
+  }
+  html[data-no-effects] .portal-collapse,
+  html[data-no-effects] .portal-collapse-toggle .chevron,
+  html[data-no-effects] .portal-collapse-body .portal-field { transition: none; }
+
+  /* ─── Forms ─── */
+  .portal-step-label {
+    margin: 0 0 16px;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.4px;
+    text-transform: uppercase; color: var(--fg-dim);
+  }
+  .portal-field { margin-bottom: 14px; }
+  .portal-field label { display: block; margin: 0 0 6px; font-size: 12px; color: var(--fg-dim); }
+  .portal-field input[type="text"],
+  .portal-field input[type="password"],
+  .portal-field input[type="url"] {
     width: 100%; padding: 11px 14px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--input-border);
     background: var(--input-bg);
-    color: var(--fg); font-family: var(--font); font-size: 14px;
-    outline: none; transition: border-color 0.2s;
+    color: var(--fg);
+    font-family: var(--font); font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s;
   }
-  .field input:focus { border-color: var(--accent); }
-  .hint { margin-top: 5px; font-size: 11.5px; color: var(--fg-dim); line-height: 1.45; }
+  .portal-field input::placeholder { color: var(--fg-dim); opacity: 0.7; }
+  .portal-field input:focus { border-color: var(--accent); }
+  .portal-input-wrap { position: relative; }
+  .portal-input-wrap input { padding-right: 44px; }
+  .portal-eye {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    display: flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px;
+    border: 0; border-radius: 10px;
+    background: transparent; color: var(--fg-dim);
+    cursor: pointer;
+    transition: color 0.2s, background 0.2s;
+  }
+  .portal-eye:hover { color: var(--fg); background: var(--input-bg); }
+  .portal-error {
+    margin: 14px 0 0;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--danger-border);
+    background: rgba(255, 107, 107, 0.1);
+    color: var(--danger);
+    font-size: 13px;
+  }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
 
-  .radio {
-    display: block; padding: 12px 14px;
+  /* ─── Deployment radio cards (no descriptions) ─── */
+  .portal-radio { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .portal-radio label {
+    flex: 1; padding: 12px 14px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--input-border);
     background: var(--input-bg);
-    cursor: pointer; transition: border-color 0.2s, background 0.2s;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
   }
-  .radio + .radio { margin-top: 10px; }
-  .radio.selected { border-color: var(--accent); background: rgba(99, 102, 241, 0.12); }
-  .radio input { position: absolute; opacity: 0; pointer-events: none; }
-  .radio-title { display: block; font-size: 14px; font-weight: 600; }
-  .radio-desc { display: block; margin-top: 3px; font-size: 11.5px; line-height: 1.45; color: var(--fg-dim); }
+  .portal-radio label.selected { border-color: var(--accent); background: rgba(99, 102, 241, 0.12); }
+  .portal-radio input { position: absolute; opacity: 0; pointer-events: none; }
+  .portal-radio .radio-title { display: block; font-size: 14px; font-weight: 600; color: var(--fg); }
 
-  .keys { margin-top: 6px; }
-  .keys summary { padding: 10px 0; cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; }
-  .keys-body { margin-top: 4px; padding: 14px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); }
-  .keys-body .field { margin-bottom: 10px; }
-  .keys-body .field:last-child { margin-bottom: 0; }
-
-  /* ─── Info panel «What you get» — inset inside the card ─── */
-  .info {
-    padding: 20px 18px;
-    background: var(--input-bg);
-    border: 1px solid var(--input-border);
-    border-top: 2px solid var(--accent);
+  /* ─── Success state ─── */
+  .portal-success {
+    margin-top: 22px; padding: 26px 20px;
+    text-align: center;
+    border: 1px solid var(--success);
     border-radius: var(--radius-sm);
+    background: rgba(102, 187, 106, 0.12);
   }
-  .info h2 {
-    margin-bottom: 14px;
-    font-size: 13px; font-weight: 700; letter-spacing: 0.4px;
-    text-transform: uppercase; color: var(--fg-dim);
+  .portal-success-icon {
+    width: 44px; height: 44px; margin: 0 auto 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 700; color: #fff;
+    border-radius: 50%;
+    background: var(--success);
+    box-shadow: 0 0 24px rgba(102, 187, 106, 0.45);
   }
-  .info-list { list-style: none; }
-  .info-list li { position: relative; padding: 6px 0 6px 22px; font-size: 13.5px; }
-  .info-list li::before {
-    content: ''; position: absolute; left: 2px; top: 13px;
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--accent); box-shadow: 0 0 10px var(--accent);
-  }
-  .info-user {
-    margin-top: 16px; padding: 10px 14px;
-    border: 1px dashed var(--input-border); border-radius: var(--radius-sm);
-    font-size: 13px; color: var(--fg-dim);
-  }
-  .info-user strong { color: var(--accent); }
-  .info-opt { padding: 12px 14px; border: 1px solid var(--input-border); border-radius: var(--radius-sm); background: var(--input-bg); transition: border-color 0.2s, background 0.2s, opacity 0.2s; }
-  .info-opt + .info-opt { margin-top: 10px; }
-  .info-opt.muted { opacity: 0.45; }
-  .info-opt.expanded { border-color: var(--accent); background: rgba(99, 102, 241, 0.12); }
-  .info-opt-title { font-size: 14px; font-weight: 600; }
-  .info-opt-detail { margin-top: 6px; font-size: 12.5px; line-height: 1.55; color: var(--fg-dim); }
-  .info-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--input-border); }
-  .info-row:last-of-type { border-bottom: 0; }
-  .info-row span:first-child { font-size: 12px; color: var(--fg-dim); white-space: nowrap; }
-  .info-row span:last-child { font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
-  .info-empty { margin-top: 10px; font-size: 12.5px; color: var(--fg-dim); }
+  .portal-success p { font-size: 14px; font-weight: 600; color: var(--success); }
 
-  /* ─── Footer: stepper center, nav sides ─── */
-  .foot {
+  /* ─── Stepper ─── */
+  .portal-steps { display: flex; gap: 6px; }
+  .portal-steps .step {
+    flex: 1; height: 3px; border-radius: 999px;
+    background: var(--input-border);
+    cursor: pointer;
+    transition: background var(--transition);
+  }
+  .portal-steps .step.active { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+  .portal-steps .step.done { background: var(--success); }
+
+  /* ─── Bottom nav: stepper center, buttons sides ─── */
+  .setup-footer {
     margin-top: 24px; padding-top: 18px;
     border-top: 1px solid var(--input-border);
-    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center; gap: 12px;
   }
-  .steps { display: flex; gap: 6px; width: 200px; justify-self: center; }
-  .dot {
-    flex: 1; height: 3px; border: 0; border-radius: 999px; padding: 0;
-    background: var(--input-border); cursor: pointer; transition: background 0.2s;
-  }
-  .dot.active { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
-  .dot.done { background: var(--success); }
-  .nav { display: flex; gap: 10px; }
-  .nav-right { justify-content: flex-end; }
-  .btn {
+  .setup-footer .portal-steps { width: 200px; justify-self: center; }
+  .setup-nav { display: flex; gap: 10px; }
+  .setup-nav--right { justify-content: flex-end; }
+  .setup-nav .btn {
     flex: 0 0 auto;
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     padding: 11px 18px; min-width: 108px;
-    border: 0; border-radius: var(--radius-sm);
-    cursor: pointer; font-family: var(--font); font-size: 15px; font-weight: 600;
-    transition: transform 0.15s, box-shadow 0.2s, filter 0.2s, border-color 0.2s;
   }
-  .btn.primary { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; }
-  .btn.primary:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(99, 102, 241, 0.40); filter: brightness(1.06); }
-  .btn.ghost { background: transparent; color: var(--fg-dim); border: 1px solid var(--input-border); font-weight: 500; }
-  .btn.ghost:hover { color: var(--fg); border-color: var(--accent); }
-  .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important; }
-  .btn[hidden] { display: none; }
-  .spacer { width: 108px; visibility: hidden; }
-  .foot-note { margin-top: 12px; text-align: right; font-size: 11.5px; color: var(--fg-dim); }
+  .setup-nav-btn--forward { min-width: 132px; }
+  .setup-nav-spacer { width: 108px; visibility: hidden; }
+  .btn {
+    flex: 1; padding: 12px 0;
+    border: 0; border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-family: var(--font); font-size: 15px; font-weight: 600;
+    transition: transform 0.15s, box-shadow 0.2s, filter 0.2s, background 0.2s;
+  }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
+  .btn-primary { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; }
+  .btn-primary:not(:disabled):hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 24px rgba(99, 102, 241, 0.40);
+    filter: brightness(1.06);
+  }
+  .btn-ghost { background: transparent; color: var(--fg-dim); border: 1px solid var(--input-border); font-weight: 500; }
+  .btn-ghost:not(:disabled):hover { color: var(--fg); border-color: var(--accent); }
 
-  /* ─── Responsive: one column, footer reflows ─── */
+  /* ─── Scrollbar ─── */
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--input-border); border-radius: 999px; }
+
+  /* ─── Responsive ─── */
   @media (max-width: 767px) {
-    .stage { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-    .shell { padding: 40px 16px; }
-    .foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 16px; }
-    .steps { order: -1; width: min(220px, 100%); }
-    .nav { flex: 0 0 auto; }
+    .setup-media-row { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+    .portal-shell { padding: 40px 16px; }
+    .setup-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 16px; }
+    .setup-footer .portal-steps { order: -1; width: min(220px, 100%); }
+    .setup-nav { flex: 0 0 auto; }
   }
   @media (max-height: 560px) {
-    .shell { align-items: flex-start; padding-top: 64px; }
+    .portal-shell { align-items: flex-start; padding-top: 64px; }
   }
-
-  /* ─── Reduced motion: no slides, no mesh drift ─── */
   @media (prefers-reduced-motion: reduce) {
-    .mesh, .stage.forward .step-panel.active, .stage.backward .step-panel.active,
+    .layer, #panel.forward .step-panel.active, #panel.backward .step-panel.active,
     .leaving-left, .leaving-right { animation: none; }
-    .stage.forward .step-panel.active, .stage.backward .step-panel.active { opacity: 1; }
+    #panel.forward .step-panel.active, #panel.backward .step-panel.active { opacity: 1; }
   }
 </style>
 </head>
 <body>
-  <div class="bg" aria-hidden="true">
-    <div class="mesh m1"></div>
-    <div class="mesh m2"></div>
+  <div class="portal-bg" aria-hidden="true">
+    <div class="layer l1"></div>
+    <div class="layer l2"></div>
     <div class="conic"></div>
+    <div class="grain"></div>
   </div>
 
-  <main class="shell">
-    <section class="card">
-      <header class="card-head">
-        <h1>MediaVault</h1>
-        <p class="sub">Create the owner account and configure MediaVault</p>
+  <main class="portal-shell">
+    <div class="portal-card portal-card--setup" id="card">
+      <header class="setup-header">
+        <div class="setup-header-title-row">
+          <h1>MediaVault</h1>
+          <p class="sub" id="subtitle">Create the owner account</p>
+        </div>
+        <!-- Инфо-зона «зачем и почему»: пустая по умолчанию (CSS :empty → opacity 0,
+             margin-top 0 — без постоянного резерва). Заполняется при hover/focus на [data-help]. -->
+        <div class="setup-info-zone" id="info-zone" role="status"></div>
       </header>
 
-      <div class="stage" id="stage">
-        <!-- Left: inputs / selection -->
-        <div>
-          <p class="step-label" id="step-label">1. Owner account</p>
-          <div id="panel">
-            <form id="step-account" class="step-panel" onsubmit="return false;">
-              <label class="field">
-                <span>Username</span>
-                <input type="text" id="f-user" placeholder="Username" autocomplete="off">
-              </label>
-              <label class="field">
-                <span>Password</span>
-                <input type="password" id="f-pass" placeholder="••••••••" autocomplete="off">
-              </label>
-              <label class="field">
-                <span>Confirm password</span>
-                <input type="password" id="f-pass2" placeholder="••••••••" autocomplete="off">
-              </label>
-              <p class="hint">At least 4 characters</p>
-            </form>
-
-            <form id="step-deploy" class="step-panel" onsubmit="return false;">
-              <label class="radio selected" data-deploy="personal">
-                <input type="radio" name="deployment" value="personal" checked>
-                <span class="radio-title">Personal</span>
-                <span class="radio-desc">Single user on this machine (localhost bind).</span>
-              </label>
-              <label class="radio" data-deploy="public">
-                <input type="radio" name="deployment" value="public">
-                <span class="radio-title">Public / multi-user</span>
-                <span class="radio-desc">Reachable over the network: only admins create accounts.</span>
-              </label>
-            </form>
-
-            <form id="step-media" class="step-panel" onsubmit="return false;">
-              <label class="field">
-                <span>Media directory</span>
-                <input type="text" id="f-media" placeholder="/path/to/media (optional)" autocomplete="off">
-              </label>
-              <p class="hint" style="margin-top: -8px">Optional — leave empty to use the default library folder.</p>
-              <details class="keys">
-                <summary>Set up API keys</summary>
-                <div class="keys-body">
-                  <p class="hint" style="margin: 0 0 12px">Optional — can be set later in Settings → API Keys.</p>
-                  <label class="field"><span>Rule34 · User ID</span><input type="text" id="k-r34-uid" autocomplete="off"></label>
-                  <label class="field"><span>Rule34 · API key</span><input type="text" id="k-r34-key" autocomplete="off"></label>
-                  <label class="field"><span>Danbooru · API key</span><input type="text" id="k-db-key" autocomplete="off"></label>
-                </div>
-              </details>
-            </form>
-          </div>
-        </div>
-
-        <!-- Right: «What you get» live preview -->
-        <aside class="info">
-          <h2>What you get</h2>
-          <div id="info-body"></div>
-        </aside>
+      <div id="success" class="portal-success" role="status" hidden>
+        <div class="portal-success-icon" aria-hidden="true">✓</div>
+        <p>Setup complete — sign in with the owner account.</p>
       </div>
 
-      <!-- Footer: stepper center, nav sides -->
-      <footer class="foot">
-        <div class="nav nav-left">
-          <button class="btn ghost" id="btn-back" type="button" hidden>← Back</button>
-          <span class="spacer" aria-hidden="true"></span>
+      <p class="portal-step-label" id="step-label">1. Owner account</p>
+
+      <div id="panel">
+        <!-- Шаг 1: аккаунт (лейблы + ошибки, без инлайн-хинтов) -->
+        <form id="step-account" class="step-panel active">
+          <div class="portal-field" data-help="Username">
+            <label for="f-user">Username</label>
+            <input id="f-user" type="text" name="username" placeholder="Username" autocomplete="username">
+          </div>
+          <div class="portal-field" data-help="Password">
+            <label for="f-pass">Password</label>
+            <div class="portal-input-wrap">
+              <input id="f-pass" type="password" name="password" placeholder="••••••••" autocomplete="new-password">
+              <button type="button" class="portal-eye" id="eye" aria-label="Show password">
+                <svg id="eye-open" width="17" height="17" viewBox="0 0 256 256" aria-hidden="true">
+                  <path d="M247.3 124.8c-.3-.8-8.8-19.9-27.6-38.6C194.6 61.3 162.9 48 128 48S61.4 61.3 36.3 86.2c-18.8 18.7-27.3 37.8-27.6 38.6a8 8 0 0 0 0 6.4c.3.8 8.8 19.9 27.6 38.6C61.4 194.7 93.1 208 128 208s66.6-13.3 91.7-38.2c18.8-18.7 27.3-37.8 27.6-38.6a8 8 0 0 0 0-6.4ZM128 192c-30.8 0-57.6-11.5-79.8-32C33.5 144.7 25.7 132.2 22.6 128c3.1-4.2 10.9-16.7 25.6-32C70.4 75.5 97.2 64 128 64s57.6 11.5 79.8 32c14.7 15.3 22.5 27.8 25.6 32-3.1 4.2-10.9 16.7-25.6 32-22.2 20.5-49 32-79.8 32Z" fill="currentColor"/>
+                  <circle cx="128" cy="128" r="32" fill="currentColor"/>
+                </svg>
+                <svg id="eye-closed" width="17" height="17" viewBox="0 0 256 256" aria-hidden="true" hidden>
+                  <path d="M53.9 34.6a8 8 0 0 0-11.8 10.8l19.2 21C24.9 81.6 11.4 119.7 8.7 126.5a8 8 0 0 0 0 6.3c.3.8 8.8 19.9 27.6 38.6C61.4 194.7 93.1 208 128 208a125.3 125.3 0 0 0 34.1-4.9l20.4 22.3a8 8 0 0 0 11.8-10.8ZM128 192c-30.8 0-57.6-11.5-79.8-32-12.5-13-20.8-26.4-25.5-32 4.7-5.6 13-19 25.5-32 8.9-9.3 19.5-17.4 31.4-23.1l24.4 26.7A32 32 0 0 0 161 192.3l7.8 8.5A108.8 108.8 0 0 1 128 192Zm119.3-59.2c-.3-.8-8.8-19.9-27.6-38.6C194.6 61.3 162.9 48 128 48a125.3 125.3 0 0 0-34.1 4.9l11.6 12.7A122 122 0 0 1 128 64c30.8 0 57.6 11.5 79.8 32 12.5 13 20.8 26.4 25.5 32-4.7 5.6-13 19-25.5 32-12.7 13.3-28 23.1-45.3 28.6l11.3 12.3c20.6-5.8 37.7-16.8 50.8-30.6 18.8-18.7 27.3-37.8 27.6-38.6a8 8 0 0 0 0-6.4Z" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="portal-field">
+            <label for="f-pass2">Confirm password</label>
+            <input id="f-pass2" type="password" name="confirm_password" placeholder="••••••••" autocomplete="new-password">
+          </div>
+
+          <p id="err-account" class="portal-error" role="alert" hidden></p>
+
+          <!-- Невидимая submit: Enter в полях двигает мастера вперёд -->
+          <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button>
+        </form>
+
+        <!-- Шаг 2: режим развёртывания | оформление | эффекты (3 колонки) -->
+        <form id="step-deploy" class="step-panel">
+          <div class="setup-step2-grid">
+          <div class="setup-section">
+            <h2 class="setup-section-title">Deployment mode</h2>
+            <div class="portal-radio">
+              <label class="selected" data-help="Personal">
+                <input type="radio" name="deployment" value="personal" checked>
+                <span class="radio-title">Personal</span>
+              </label>
+              <label data-help="Public">
+                <input type="radio" name="deployment" value="public">
+                <span class="radio-title">Public / multi-user</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="setup-section">
+            <h2 class="setup-section-title">Appearance</h2>
+            <div class="segmented segmented--sm">
+              <button type="button" class="segmented-btn active" data-theme="dark">Dark</button>
+              <button type="button" class="segmented-btn" data-theme="light">Light</button>
+            </div>
+            <div class="segmented segmented--sm">
+              <button type="button" class="segmented-btn active" data-lang="en">English</button>
+              <button type="button" class="segmented-btn" data-lang="ru">Russian</button>
+            </div>
+          </div>
+
+          <div class="setup-section">
+            <h2 class="setup-section-title">Effects</h2>
+            <div class="segmented">
+              <button type="button" class="segmented-btn active" data-level="3" data-help="Level3">
+                <span class="seg-num">3</span>All effects
+              </button>
+              <button type="button" class="segmented-btn" data-level="2" data-help="Level2">
+                <span class="seg-num">2</span>Static background
+              </button>
+              <button type="button" class="segmented-btn" data-level="1" data-help="Level1">
+                <span class="seg-num">1</span>Minimalism
+              </button>
+              <button type="button" class="segmented-btn" data-level="0" data-help="Level0">
+                <span class="seg-num">0</span>Flat
+              </button>
+            </div>
+          </div>
+          </div>
+
+          <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button>
+        </form>
+
+        <!-- Шаг 3: mediaDir | API-ключи (rule34/danbooru всегда видимы) -->
+        <form id="step-media" class="step-panel">
+          <div class="setup-media-row">
+            <div class="portal-field" data-help="MediaDir">
+              <label for="f-media">Media directory</label>
+              <input id="f-media" type="text" name="media_dir" placeholder="/path/to/media (optional)" autocomplete="off">
+            </div>
+            <div>
+              <h3 class="keys-group-title">API keys</h3>
+              <div class="keys-grid">
+                <div class="keys-group" data-help="Rule34">
+                  <h4 class="keys-group-title">rule34</h4>
+                  <div class="portal-field">
+                    <label for="k-r34-uid">User ID</label>
+                    <input id="k-r34-uid" type="text" name="rule34_uid" autocomplete="off">
+                  </div>
+                  <div class="portal-field">
+                    <label for="k-r34-key">API key</label>
+                    <input id="k-r34-key" type="text" name="rule34_key" autocomplete="off">
+                  </div>
+                </div>
+                <div class="keys-group" data-help="Danbooru">
+                  <h4 class="keys-group-title">danbooru</h4>
+                  <div class="portal-field">
+                    <label for="k-db-login">Login</label>
+                    <input id="k-db-login" type="text" name="danbooru_login" autocomplete="off">
+                  </div>
+                  <div class="portal-field">
+                    <label for="k-db-key">API key</label>
+                    <input id="k-db-key" type="text" name="danbooru_key" autocomplete="off">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- «Другие источники»: тело всегда в DOM, раскрытие по классу .open
+               (grid-rows 0fr→1fr + каскад полей по --i) -->
+          <div class="portal-collapse" id="collapse">
+            <button type="button" class="portal-collapse-toggle" id="collapse-toggle" data-help="OtherSources"
+                    aria-expanded="false" aria-controls="collapse-body">
+              <span id="collapse-label">Other sources</span>
+              <svg class="chevron" width="15" height="15" viewBox="0 0 256 256" aria-hidden="true">
+                <path d="M213.7 101.7l-80 80a8.3 8.3 0 0 1-11.4 0l-80-80a8.1 8.1 0 0 1 11.4-11.4L128 164.7l74.3-74.4a8.1 8.1 0 0 1 11.4 11.4z" fill="currentColor"/>
+              </svg>
+            </button>
+            <div class="portal-collapse-body" id="collapse-body">
+              <div class="portal-field" style="--i: 0">
+                <label for="k-nh-key">API key</label>
+                <input id="k-nh-key" type="text" name="nhentai_key" autocomplete="off">
+              </div>
+              <div class="portal-field" style="--i: 1">
+                <label for="k-eh-key">API key</label>
+                <input id="k-eh-key" type="text" name="ehentai_key" autocomplete="off">
+              </div>
+              <div class="portal-field" style="--i: 2">
+                <label for="k-jr-user">Username</label>
+                <input id="k-jr-user" type="text" name="joyreactor_username" autocomplete="off">
+              </div>
+              <div class="portal-field" style="--i: 3">
+                <label for="k-jr-pass">Password</label>
+                <input id="k-jr-pass" type="password" name="joyreactor_password" autocomplete="new-password">
+              </div>
+            </div>
+          </div>
+
+          <p id="err-media" class="portal-error" role="alert" hidden></p>
+          <button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button>
+        </form>
+      </div>
+
+      <!-- Нижняя навигация: степпер по центру, кнопки по бокам -->
+      <div class="setup-footer" id="footer">
+        <div class="setup-nav setup-nav--left">
+          <button id="btn-back" class="btn btn-ghost setup-nav-btn" type="button" hidden>← Back</button>
+          <span class="setup-nav-btn setup-nav-spacer" aria-hidden="true"></span>
         </div>
-        <div class="steps" role="tablist" aria-label="setup steps">
-          <button class="dot" data-i="0" title="Step 1"></button>
-          <button class="dot" data-i="1" title="Step 2"></button>
-          <button class="dot" data-i="2" title="Step 3"></button>
+        <div class="portal-steps" role="tablist" aria-label="setup steps">
+          <div class="step active" data-i="0" title="Step 1"></div>
+          <div class="step" data-i="1" title="Step 2"></div>
+          <div class="step" data-i="2" title="Step 3"></div>
         </div>
-        <div class="nav nav-right">
-          <button class="btn ghost" id="btn-skip" type="button" hidden>Skip</button>
-          <button class="btn primary" id="btn-fwd" type="button">Next →</button>
+        <div class="setup-nav setup-nav--right">
+          <button id="btn-skip" class="btn btn-ghost setup-nav-btn" type="button" hidden>Skip</button>
+          <button id="btn-fwd" class="btn btn-primary setup-nav-btn setup-nav-btn--forward" type="button">Next →</button>
         </div>
-      </footer>
-      <p class="foot-note">Media folder and API keys can be filled later in Settings.</p>
-    </section>
+      </div>
+    </div>
   </main>
 
 <script>
   'use strict'
-  /* STEPS are fixed: ['account','deployment','media'] — do not rename. */
+  /* STEPS fixed: ['account','deployment','media'] — same as SetupApp.vue. */
   var STEPS = ['account', 'deployment', 'media']
+  var LEVELS = [3, 2, 1, 0]
   var index = 0
 
+  var TITLES = ['1. Owner account', '2. Deployment mode', '3. Media folder & API keys']
+  var SUBS = ['Create the owner account', 'Choose mode, look and effects', 'Set media folder and API keys']
+
+  /* Инфо-зона «зачем и почему»: data-help → текст (mirrors en.json help*). */
+  var HELP = {
+    Username: 'The owner account is the only administrator: full access to the library, tags and settings.',
+    Password: 'The password protects your media library. At least 4 characters.',
+    Personal: 'Binds to localhost — reachable only from this machine. Best for a single-user setup.',
+    Public: 'Reachable over the network — others can sign in. Only the admin can create accounts.',
+    Level3: 'Maximum effects: animated background, glass, smooth transitions. For powerful devices.',
+    Level2: 'Heavy effects disabled: static background, no animation; blur and transitions still work.',
+    Level1: 'Minimalism: no animations, blur or dimming — less CPU load.',
+    Level0: 'Maximum performance: flat interface without background, glass and shadows.',
+    MediaDir: 'The folder with your media library. Empty — default library folder. Can be set later in Settings.',
+    Rule34: 'Tag search by MD5 and Content Search without anonymous limits.',
+    Danbooru: 'Tag search by MD5 and Content Search without anonymous limits.',
+    OtherSources: 'nhentai, E-Hentai and JoyReactor — Content Search and manga download backends.'
+  }
+
+  var card = document.getElementById('card')
   var panel = document.getElementById('panel')
-  var stage = document.getElementById('stage')
+  var zone = document.getElementById('info-zone')
   var label = document.getElementById('step-label')
-  var infoBody = document.getElementById('info-body')
+  var subtitle = document.getElementById('subtitle')
   var btnBack = document.getElementById('btn-back')
   var btnSkip = document.getElementById('btn-skip')
   var btnFwd = document.getElementById('btn-fwd')
-  var dots = Array.prototype.slice.call(document.querySelectorAll('.dot'))
-  var panels = [document.getElementById('step-account'), document.getElementById('step-deploy'), document.getElementById('step-media')]
+  var dots = Array.prototype.slice.call(document.querySelectorAll('.portal-steps .step'))
+  var panels = Array.prototype.slice.call(document.querySelectorAll('.step-panel'))
+  var levelBtns = Array.prototype.slice.call(document.querySelectorAll('.segmented-btn[data-level]'))
 
-  var TITLES = ['1. Owner account', '2. Deployment mode', '3. Media folder & API keys']
-
-  function esc(v) { return v.replace(/[<>&"]/g, function (c) { return { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c] }) }
-
-  function deployment() { return (document.querySelector('input[name="deployment"]:checked') || {}).value || 'personal' }
-
-  function renderInfo() {
-    var html = ''
-    if (index === 0) {
-      html = '<ul class="info-list">' +
-        '<li>Owner account with full administrator rights</li>' +
-        '<li>Media library stored locally on this machine</li>' +
-        '<li>Gallery and settings accessible only to you</li>' +
-        '</ul>' +
-        (document.getElementById('f-user').value.trim()
-          ? '<p class="info-user">You\'ll sign in as <strong>' + esc(document.getElementById('f-user').value.trim()) + '</strong></p>'
-          : '')
-    } else if (index === 1) {
-      var personal = deployment() === 'personal'
-      html = '<div class="info-opt' + (personal ? ' expanded' : ' muted') + '">' +
-        '<div class="info-opt-title">Personal</div>' +
-        (personal ? '<p class="info-opt-detail">Binds to localhost — reachable only from this machine. Best for a single-user setup.</p>' : '') +
-        '</div>' +
-        '<div class="info-opt' + (personal ? ' muted' : ' expanded') + '">' +
-        '<div class="info-opt-title">Public / multi-user</div>' +
-        (!personal ? '<p class="info-opt-detail">Reachable over the network. Only the admin can create additional accounts.</p>' : '') +
-        '</div>'
-    } else {
-      var rows = []
-      rows.push('<div class="info-row"><span>Media directory</span><span>' +
-        esc(document.getElementById('f-media').value.trim() || 'not set — default library folder') + '</span></div>')
-      var keys = []
-      var r34u = document.getElementById('k-r34-uid').value.trim()
-      var r34k = document.getElementById('k-r34-key').value.trim()
-      var dbk = document.getElementById('k-db-key').value.trim()
-      if (r34u) keys.push(['rule34', 'uid: ' + esc(r34u)])
-      if (r34k) keys.push(['rule34', 'key: ••••••'])
-      if (dbk) keys.push(['danbooru', 'key: ••••••'])
-      html = rows.join('') + '<div class="info-empty">API keys</div>' +
-        (keys.length
-          ? keys.map(function (k) { return '<div class="info-row"><span>' + k[0] + '</span><span>' + k[1] + '</span></div>' }).join('')
-          : '<p class="info-empty" style="margin-top:10px">No keys filled in yet — optional, can be added later in Settings.</p>')
-    }
-    infoBody.innerHTML = html
+  function initialEffectsLevel() {
+    var raw = document.documentElement.getAttribute('data-effects-level')
+    var n = raw === null ? NaN : Number(raw)
+    return n >= 0 && n <= 3 && Math.floor(n) === n ? n : 3
   }
 
+  /* Состояние формы — зеркало SetupApp.vue (form + credentials). */
+  var form = {
+    username: '', password: '', confirmPassword: '',
+    deployment: 'personal',
+    mediaDir: '',
+    theme: document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
+    effectsLevel: initialEffectsLevel(),
+    lang: document.documentElement.lang === 'ru' ? 'ru' : 'en'
+  }
+  var credentials = {
+    rule34: { uid: '', key: '' },
+    danbooru: { login: '', key: '' },
+    nhentai: { key: '' },
+    ehentai: { key: '' },
+    joyreactor: { username: '', password: '' }
+  }
+
+  /* ─── Инфо-зона: мышь per-element, фокус — делегированный на карточку ─── */
+  var activeHelpKey = null
+
+  function setHelp(key) {
+    activeHelpKey = key
+    /* textContent='' даёт настоящую пустоту — срабатывает CSS :empty (opacity 0) */
+    zone.textContent = key && HELP[key] ? HELP[key] : ''
+  }
+
+  function onMouseLeave(e) {
+    var next = e.relatedTarget
+    if (next && next.closest && next.closest('[data-help]')) return
+    setHelp(null)
+  }
+
+  function onFocusIn(e) {
+    var t = e.target.closest ? e.target.closest('[data-help]') : null
+    if (t) setHelp(t.getAttribute('data-help'))
+  }
+
+  function onFocusOut(e) {
+    var current = e.target
+    var next = e.relatedTarget
+    if (next && current.contains(next)) return
+    var currentKey = current.closest && current.closest('[data-help]')
+      ? current.closest('[data-help]').getAttribute('data-help') : null
+    var nextKey = null
+    if (next && next.closest) {
+      var nt = next.closest('[data-help]')
+      nextKey = nt ? nt.getAttribute('data-help') : null
+    }
+    if (currentKey && nextKey !== currentKey) setHelp(nextKey)
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('[data-help]'), function (el) {
+    el.addEventListener('mouseenter', function () { setHelp(el.getAttribute('data-help')) })
+    el.addEventListener('mouseleave', onMouseLeave)
+  })
+  card.addEventListener('focusin', onFocusIn)
+  card.addEventListener('focusout', onFocusOut)
+
+  /* ─── Live-применение оформления (логика PortalToolbar) ─── */
+  function applyTheme(theme) {
+    form.theme = theme
+    document.documentElement.setAttribute('data-theme', theme)
+    try { localStorage.setItem('mv-theme', theme) } catch (err) { /* приватный режим */ }
+    /* Реальный мастер шлёт POST /api/theme fire-and-forget — в file:// примере нет сети */
+  }
+
+  function applyLang(lang) {
+    form.lang = lang
+    document.documentElement.lang = lang
+    try { localStorage.setItem('mediavault_lang', lang) } catch (err) { /* приватный режим */ }
+    try { document.cookie = 'mediavault_lang=' + lang + ';path=/;max-age=31536000' } catch (err) { /* file:// */ }
+    document.dispatchEvent(new CustomEvent('languageChanged', { detail: { lang: lang } }))
+  }
+
+  /* Уровень эффектов: правит <html> для level-CSS (L2 статика / L1 no-effects / L0 плоский) */
+  function applyLevel(level) {
+    form.effectsLevel = level
+    document.documentElement.setAttribute('data-effects-level', String(level))
+    document.documentElement.setAttribute('data-three-bg', level >= 3 ? '1' : '0')
+    if (level <= 1) document.documentElement.setAttribute('data-no-effects', '')
+    else document.documentElement.removeAttribute('data-no-effects')
+    levelBtns.forEach(function (b) {
+      b.classList.toggle('active', Number(b.getAttribute('data-level')) === level)
+    })
+  }
+
+  function syncActive(attr, value) {
+    Array.prototype.forEach.call(document.querySelectorAll('.segmented-btn[' + attr + ']'), function (b) {
+      b.classList.toggle('active', b.getAttribute(attr) === value)
+    })
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.segmented-btn[data-theme]'), function (b) {
+    b.addEventListener('click', function () { applyTheme(b.getAttribute('data-theme')); syncActive('data-theme', form.theme) })
+  })
+  Array.prototype.forEach.call(document.querySelectorAll('.segmented-btn[data-lang]'), function (b) {
+    b.addEventListener('click', function () { applyLang(b.getAttribute('data-lang')); syncActive('data-lang', form.lang) })
+  })
+  levelBtns.forEach(function (b) {
+    b.addEventListener('click', function () { applyLevel(Number(b.getAttribute('data-level'))) })
+  })
+
+  /* ─── Валидация шага 1 ─── */
+  function usernameValid() { return form.username.trim().length > 0 }
+  function passwordValid() { return form.password.length >= 4 }
+  function passwordMatches() { return form.confirmPassword === form.password }
+  function accountValid() { return usernameValid() && passwordValid() && passwordMatches() }
+
+  function validateAccount() {
+    var err = document.getElementById('err-account')
+    var msg = ''
+    if (!usernameValid()) msg = 'Username is required'
+    else if (!passwordValid()) msg = 'Password must be at least 4 characters'
+    else if (!passwordMatches()) msg = 'Passwords do not match'
+    if (msg) { err.textContent = msg; err.hidden = false; return false }
+    err.hidden = true
+    return true
+  }
+
+  function updateForward() {
+    btnFwd.disabled = index === 0 && !accountValid()
+  }
+
+  /* ─── Сбор данных полей ─── */
+  document.getElementById('f-user').addEventListener('input', function () { form.username = this.value; updateForward() })
+  document.getElementById('f-pass').addEventListener('input', function () { form.password = this.value; updateForward() })
+  document.getElementById('f-pass2').addEventListener('input', function () { form.confirmPassword = this.value; updateForward() })
+  document.getElementById('f-media').addEventListener('input', function () { form.mediaDir = this.value })
+
+  function wireCred(id, source, key) {
+    document.getElementById(id).addEventListener('input', function () { credentials[source][key] = this.value })
+  }
+  wireCred('k-r34-uid', 'rule34', 'uid')
+  wireCred('k-r34-key', 'rule34', 'key')
+  wireCred('k-db-login', 'danbooru', 'login')
+  wireCred('k-db-key', 'danbooru', 'key')
+  wireCred('k-nh-key', 'nhentai', 'key')
+  wireCred('k-eh-key', 'ehentai', 'key')
+  wireCred('k-jr-user', 'joyreactor', 'username')
+  wireCred('k-jr-pass', 'joyreactor', 'password')
+
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="deployment"]'), function (r) {
+    r.addEventListener('change', function () {
+      form.deployment = this.value
+      Array.prototype.forEach.call(document.querySelectorAll('.portal-radio label'), function (l) {
+        l.classList.toggle('selected', l.querySelector('input').checked)
+      })
+    })
+  })
+
+  /* ─── Глазик show/hide пароля ─── */
+  var eyeBtn = document.getElementById('eye')
+  var passInput = document.getElementById('f-pass')
+  eyeBtn.addEventListener('click', function () {
+    var show = passInput.type === 'password'
+    passInput.type = show ? 'text' : 'password'
+    document.getElementById('eye-open').hidden = show
+    document.getElementById('eye-closed').hidden = !show
+    eyeBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
+  })
+
+  /* ─── Аккордеон «Другие источники» ─── */
+  var collapse = document.getElementById('collapse')
+  document.getElementById('collapse-toggle').addEventListener('click', function () {
+    var open = collapse.classList.toggle('open')
+    this.setAttribute('aria-expanded', open ? 'true' : 'false')
+    document.getElementById('collapse-label').textContent = open ? 'Hide other sources' : 'Other sources'
+  })
+
+  /* ─── Пропустить: очистить media/ключи и отправить ─── */
+  function clearMedia() {
+    form.mediaDir = ''
+    document.getElementById('f-media').value = ''
+    for (var source in credentials) {
+      if (!Object.prototype.hasOwnProperty.call(credentials, source)) continue
+      for (var key in credentials[source]) {
+        if (Object.prototype.hasOwnProperty.call(credentials[source], key)) credentials[source][key] = ''
+      }
+    }
+    var keyIds = ['k-r34-uid', 'k-r34-key', 'k-db-login', 'k-db-key', 'k-nh-key', 'k-eh-key', 'k-jr-user', 'k-jr-pass']
+    keyIds.forEach(function (id) { document.getElementById(id).value = '' })
+  }
+
+  function cleanCredentials() {
+    var cleaned = {}
+    for (var source in credentials) {
+      if (!Object.prototype.hasOwnProperty.call(credentials, source)) continue
+      var nonEmpty = {}
+      for (var key in credentials[source]) {
+        if (!Object.prototype.hasOwnProperty.call(credentials[source], key)) continue
+        if (credentials[source][key].trim()) nonEmpty[key] = credentials[source][key].trim()
+      }
+      if (Object.keys(nonEmpty).length > 0) cleaned[source] = nonEmpty
+    }
+    return cleaned
+  }
+
+  /* ─── Finish: реалистичное тело POST /setup (статичный пример — без сети) ─── */
+  function finish() {
+    if (index !== STEPS.length - 1) return
+    if (!validateAccount()) { go(0, 'backward'); return }
+    var body = {
+      username: form.username.trim(),
+      password: form.password,
+      deployment: form.deployment,
+      media_dir: form.mediaDir.trim(),
+      theme: form.theme,
+      effects_level: form.effectsLevel,
+      lang: form.lang,
+      credentials: cleanCredentials()
+    }
+    /* Реальный мастер: fetch('/setup', {method:'POST', body: JSON.stringify(body)}) → /login.
+       Здесь — логируем точный payload и показываем состояние успеха. */
+    console.log('[setup-wizard-example] POST /setup', JSON.stringify(body, null, 2))
+    document.getElementById('step-label').hidden = true
+    panel.hidden = true
+    document.getElementById('footer').hidden = true
+    document.getElementById('success').hidden = false
+  }
+
+  /* ─── Step machine (directional slide, kept from C3) ─── */
   function render() {
     label.textContent = TITLES[index]
+    subtitle.textContent = SUBS[index]
     panels.forEach(function (p, i) { p.classList.toggle('active', i === index) })
     dots.forEach(function (d, i) {
       d.classList.toggle('active', i === index)
@@ -414,18 +938,19 @@
     btnBack.hidden = index === 0
     btnSkip.hidden = index !== STEPS.length - 1
     btnFwd.innerHTML = index === STEPS.length - 1 ? 'Finish setup →' : 'Next →'
-    renderInfo()
+    document.getElementById('err-account').hidden = true
+    document.getElementById('err-media').hidden = true
+    setHelp(null)
+    updateForward()
   }
 
-  /* Directional slide: old panel exits to the travel direction, then the
-     new panel enters from the opposite side (CSS classes drive the motion). */
   function go(next, dir) {
     if (next === index || next < 0 || next >= STEPS.length) return
     var fromRight = dir === 'forward'
     var old = panels[index]
     old.classList.add(fromRight ? 'leaving-left' : 'leaving-right')
-    stage.classList.remove('forward', 'backward')
-    stage.classList.add(dir)
+    panel.classList.remove('forward', 'backward')
+    panel.classList.add(dir)
     setTimeout(function () {
       old.classList.remove('active', 'leaving-left', 'leaving-right')
       index = next
@@ -433,26 +958,31 @@
     }, 170)
   }
 
-  function next() { go(index + 1, 'forward') }
+  function next() {
+    if (index === 0 && !validateAccount()) { updateForward(); return }
+    go(index + 1, 'forward')
+  }
   function back() { go(index - 1, 'backward') }
-  function skip() { index = STEPS.length - 1; render() }
 
+  /* ─── Wiring навигации ─── */
   document.getElementById('btn-fwd').addEventListener('click', function () {
-    if (index === STEPS.length - 1) { skip(); return }
+    if (index === STEPS.length - 1) { finish(); return }
     next()
   })
   btnBack.addEventListener('click', back)
-  btnSkip.addEventListener('click', skip)
+  btnSkip.addEventListener('click', function () { clearMedia(); finish() })
   dots.forEach(function (d) {
     d.addEventListener('click', function () {
-      var i = Number(d.dataset.i)
+      var i = Number(d.getAttribute('data-i'))
       go(i, i > index ? 'forward' : 'backward')
     })
   })
-  panels.forEach(function (p) {
-    p.addEventListener('change', renderInfo)
-    p.addEventListener('input', renderInfo)
-  })
+
+  /* Enter в полях = submit формы → двигает мастера вперёд (как @submit.prevent) */
+  document.getElementById('step-account').addEventListener('submit', function (e) { e.preventDefault(); next() })
+  document.getElementById('step-deploy').addEventListener('submit', function (e) { e.preventDefault(); next() })
+  document.getElementById('step-media').addEventListener('submit', function (e) { e.preventDefault(); finish() })
+
   render()
 </script>
 </body>

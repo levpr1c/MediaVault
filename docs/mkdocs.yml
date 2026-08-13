@@ -86,6 +86,7 @@ nav:
       - Поиск контента: user-guide/content-search.md
       - Манга (nhentai): user-guide/manga.md
       - Админка: user-guide/admin.md
+      - Настройки: user-guide/settings.md
       - Плагины: user-guide/plugins.md
       - Аккаунты: user-guide/account.md
   - Разработчику:

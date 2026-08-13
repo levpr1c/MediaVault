@@ -36,6 +36,22 @@ uv run python src/run.py
 uv run python src/run.py --debug
 ```
 
+Параметры запуска:
+
+| Параметр | По умолчанию | Описание |
+|----------|--------------|----------|
+| `--port` | `5050` | Порт HTTP |
+| `--bind` | из settings.json | Адрес привязки: `0.0.0.0` при `deployment: public`, иначе `127.0.0.1`. Явный `--bind` переопределяет settings.json |
+| `--debug` | выкл | Подробные логи |
+
+Пример — доступ из локальной сети на порту 8080:
+
+```bash
+uv run python src/run.py --port 8080 --bind 0.0.0.0
+```
+
+Режим развёртывания (`personal` / `public`) задаётся на `/setup` и в админке `/admin/settings`, см. [Админка](user-guide/admin.md).
+
 ## Способ 3: вручную (любой дистрибутив)
 
 ```bash

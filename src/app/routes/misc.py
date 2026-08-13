@@ -215,6 +215,8 @@ async def api_settings_post(request: Request):
     for k in ('media_dir', 'theme', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir'):
         if k in data:
             s[k] = os.path.expanduser(data[k]) if k == 'media_dir' else data[k]
+    if 'deployment' in data:
+        s['deployment'] = data['deployment'] if data['deployment'] in _SETUP_DEPLOYMENT_MODES else 'personal'
     if 'effects_level' in data or 'effects' in data or 'three_bg' in data:
         # effects_level — источник истины; legacy effects/three_bg переводятся
         # в уровень, после чего bool-производные пересчитываются всегда.

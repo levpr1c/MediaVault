@@ -361,16 +361,15 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
   <div class="portal-shell">
     <div class="portal-card portal-card--setup" @focusin="onFocusIn" @focusout="onFocusOut">
       <header class="setup-header">
-        <div>
+        <div class="setup-header-title-row">
           <h1>MediaVault</h1>
           <p class="sub">{{ subByStep }}</p>
-          <!-- Инфо-зона «зачем и почему»: пустая по умолчанию, наполняется при
-               hover/focus на целях. Высота зарезервирована CSS (min-height 44px),
-               текст появляется микро-фейдом (opacity при :empty → 0). -->
-          <div class="setup-info-zone" role="status">
-            <template v-if="helpText">{{ helpText }}</template>
-          </div>
         </div>
+        <!-- Инфо-зона «зачем и почему»: пустая по умолчанию, наполняется при
+             hover/focus на целях. Постоянного резерва нет — v-text оставляет
+             элемент без дочерних узлов при пустом тексте, и CSS :empty гасит
+             зону (opacity 0 + margin-top 0), текст появляется микро-фейдом. -->
+        <div class="setup-info-zone" role="status" v-text="helpText"></div>
       </header>
 
       <div v-if="success" class="portal-success" role="status">
@@ -463,97 +462,99 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
 
             <!-- Шаг 2: режим развёртывания | оформление | производительность -->
             <form v-else-if="step === 'deployment'" @submit.prevent="nextStep">
-              <div class="setup-section">
-                <h2 class="setup-section-title">{{ t('portal.setup.deploymentSection') }}</h2>
-                <div class="portal-radio">
-                  <label
-                    :class="{ selected: form.deployment === 'personal' }"
-                    data-help="Personal"
-                    @mouseenter="showHelp('Personal')"
-                    @mouseleave="onMouseLeave"
-                  >
-                    <input
-                      v-model="form.deployment"
-                      type="radio"
-                      name="deployment"
-                      value="personal"
-                    />
-                    <span class="radio-title">{{ t('portal.setup.deploymentPersonal') }}</span>
-                  </label>
-                  <label
-                    :class="{ selected: form.deployment === 'public' }"
-                    data-help="Public"
-                    @mouseenter="showHelp('Public')"
-                    @mouseleave="onMouseLeave"
-                  >
-                    <input
-                      v-model="form.deployment"
-                      type="radio"
-                      name="deployment"
-                      value="public"
-                    />
-                    <span class="radio-title">{{ t('portal.setup.deploymentPublic') }}</span>
-                  </label>
+              <div class="setup-step2-grid">
+                <div class="setup-section">
+                  <h2 class="setup-section-title">{{ t('portal.setup.deploymentSection') }}</h2>
+                  <div class="portal-radio">
+                    <label
+                      :class="{ selected: form.deployment === 'personal' }"
+                      data-help="Personal"
+                      @mouseenter="showHelp('Personal')"
+                      @mouseleave="onMouseLeave"
+                    >
+                      <input
+                        v-model="form.deployment"
+                        type="radio"
+                        name="deployment"
+                        value="personal"
+                      />
+                      <span class="radio-title">{{ t('portal.setup.deploymentPersonal') }}</span>
+                    </label>
+                    <label
+                      :class="{ selected: form.deployment === 'public' }"
+                      data-help="Public"
+                      @mouseenter="showHelp('Public')"
+                      @mouseleave="onMouseLeave"
+                    >
+                      <input
+                        v-model="form.deployment"
+                        type="radio"
+                        name="deployment"
+                        value="public"
+                      />
+                      <span class="radio-title">{{ t('portal.setup.deploymentPublic') }}</span>
+                    </label>
+                  </div>
                 </div>
-              </div>
 
-              <div class="setup-section">
-                <h2 class="setup-section-title">{{ t('portal.setup.appearanceSection') }}</h2>
-                <div class="segmented segmented--sm">
-                  <button
-                    type="button"
-                    class="segmented-btn"
-                    :class="{ active: form.theme === 'dark' }"
-                    @click="applyTheme('dark')"
-                  >
-                    {{ t('portal.setup.themeDark') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="segmented-btn"
-                    :class="{ active: form.theme === 'light' }"
-                    @click="applyTheme('light')"
-                  >
-                    {{ t('portal.setup.themeLight') }}
-                  </button>
+                <div class="setup-section">
+                  <h2 class="setup-section-title">{{ t('portal.setup.appearanceSection') }}</h2>
+                  <div class="segmented segmented--sm">
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: form.theme === 'dark' }"
+                      @click="applyTheme('dark')"
+                    >
+                      {{ t('portal.setup.themeDark') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: form.theme === 'light' }"
+                      @click="applyTheme('light')"
+                    >
+                      {{ t('portal.setup.themeLight') }}
+                    </button>
+                  </div>
+                  <div class="segmented segmented--sm">
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: form.lang === 'en' }"
+                      @click="applyLang('en')"
+                    >
+                      {{ t('portal.setup.langEn') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: form.lang === 'ru' }"
+                      @click="applyLang('ru')"
+                    >
+                      {{ t('portal.setup.langRu') }}
+                    </button>
+                  </div>
                 </div>
-                <div class="segmented segmented--sm">
-                  <button
-                    type="button"
-                    class="segmented-btn"
-                    :class="{ active: form.lang === 'en' }"
-                    @click="applyLang('en')"
-                  >
-                    {{ t('portal.setup.langEn') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="segmented-btn"
-                    :class="{ active: form.lang === 'ru' }"
-                    @click="applyLang('ru')"
-                  >
-                    {{ t('portal.setup.langRu') }}
-                  </button>
-                </div>
-              </div>
 
-              <div class="setup-section">
-                <h2 class="setup-section-title">{{ t('portal.setup.performanceSection') }}</h2>
-                <div class="segmented">
-                  <button
-                    v-for="lvl in LEVELS"
-                    :key="lvl"
-                    type="button"
-                    class="segmented-btn"
-                    :class="{ active: form.effectsLevel === lvl }"
-                    :data-help="`Level${lvl}`"
-                    @mouseenter="showHelp(`Level${lvl}`)"
-                    @mouseleave="onMouseLeave"
-                    @click="applyLevel(lvl)"
-                  >
-                    <span class="seg-num">{{ lvl }}</span>
-                    {{ t(`portal.setup.level${lvl}Label`) }}
-                  </button>
+                <div class="setup-section">
+                  <h2 class="setup-section-title">{{ t('portal.setup.performanceSection') }}</h2>
+                  <div class="segmented">
+                    <button
+                      v-for="lvl in LEVELS"
+                      :key="lvl"
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: form.effectsLevel === lvl }"
+                      :data-help="`Level${lvl}`"
+                      @mouseenter="showHelp(`Level${lvl}`)"
+                      @mouseleave="onMouseLeave"
+                      @click="applyLevel(lvl)"
+                    >
+                      <span class="seg-num">{{ lvl }}</span>
+                      {{ t(`portal.setup.level${lvl}Label`) }}
+                    </button>
+                  </div>
                 </div>
               </div>
 

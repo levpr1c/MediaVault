@@ -159,8 +159,10 @@ body {
   inset: 0;
   z-index: 1;
   pointer-events: none;
+  /* Обычная прозрачность вместо mix-blend-mode: overlay — overlay дороже
+     в отрисовке и провоцирует лаги на /setup. Зерно остаётся видимым за счёт
+     --grain-op (0.07 тёмная тема / 0.05 светлая). */
   opacity: var(--grain-op);
-  mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
@@ -170,6 +172,43 @@ html[data-no-effects] .layer {
 
 html[data-no-effects] .grain {
   display: none;
+}
+
+/* L1 (data-no-effects): на страницах портала (setup/login) base.css не
+   подключается — дублируем общий blanket-режим: без анимаций, переходов
+   и backdrop-blur. base.css:254 держит тот же блок для base.html-страниц. */
+html[data-no-effects] *,
+html[data-no-effects] *::before,
+html[data-no-effects] *::after {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ─── Уровни эффектов (data-effects-level на <html> ставит backend) ───
+   L2: three.js и mesh-анимация выключены — слои статичны.
+   L1: уже покрыт data-no-effects выше.
+   L0: плоский режим — mesh скрыт, карточка непрозрачная без стекла/теней. */
+html[data-effects-level="2"] .layer,
+html[data-effects-level="2"] .conic {
+  animation: none;
+}
+
+html[data-effects-level="0"] .portal-bg {
+  display: none;
+}
+
+html[data-effects-level="0"] .portal-card {
+  background: #101029;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--input-border);
+  box-shadow: none;
+}
+
+html[data-effects-level="0"][data-theme="light"] .portal-card {
+  background: #eef1fb;
 }
 
 @keyframes meshA { from { transform: translate3d(-4%, -3%, 0) rotate(-4deg) scale(1); } to { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.12); } }
@@ -190,8 +229,8 @@ html[data-no-effects] .grain {
   width: min(420px, 100%);
   padding: 34px 30px 26px;
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(11px) saturate(150%);
+  backdrop-filter: blur(11px) saturate(150%);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -210,9 +249,11 @@ html[data-no-effects] .grain {
   color: var(--fg-dim);
 }
 
-/* ─── Лейаут setup (D4): ОДНА длинная карточка, grid ВНУТРИ неё ───
-   Слева колонка ввода/выбора, справа панель «Что вы получите». Степпер —
-   внизу по центру, кнопки навигации по бокам (см. .setup-footer). */
+/* ─── Лейаут setup (D5): ОДНА длинная карточка, форма на всю ширину ───
+   Правая панель «Что вы получите» удалена — вместо неё в шапке карточки
+   живёт инфо-зона «зачем и почему» (.setup-info-zone), наполняемая при
+   hover/focus на параметре. Степпер — внизу по центру, кнопки навигации
+   по бокам (см. .setup-footer). */
 .portal-card--setup {
   width: 100%;
   max-width: 880px;
@@ -228,133 +269,50 @@ html[data-no-effects] .grain {
   border-bottom: 1px solid var(--input-border);
 }
 
-.portal-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
-  gap: 28px;
-  align-items: start;
-  width: 100%;
-}
-
-/* ─── Панель «Что вы получите» — инсет-подложка внутри карточки ─── */
-.portal-info {
-  padding: 20px 18px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-top: 2px solid var(--accent);
-  border-radius: var(--radius-sm);
-}
-
-.portal-info h2 {
-  margin-bottom: 14px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-}
-
-.portal-info-list {
-  list-style: none;
-}
-
-.portal-info-list li {
-  position: relative;
-  padding: 6px 0 6px 22px;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--fg);
-}
-
-.portal-info-list li::before {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 13px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 10px var(--accent);
-}
-
-.portal-info-user {
-  margin-top: 16px;
-  padding: 10px 14px;
-  border: 1px dashed var(--input-border);
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  color: var(--fg-dim);
-}
-
-.portal-info-user strong {
-  color: var(--accent);
-}
-
-/* Опции deployment: выбранная разворачивается, невыбранная гаснет */
-.portal-info-option {
-  padding: 12px 14px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  transition: border-color 0.2s, background 0.2s, opacity 0.2s;
-}
-
-.portal-info-option + .portal-info-option {
-  margin-top: 10px;
-}
-
-.portal-info-option.muted {
-  opacity: 0.45;
-}
-
-.portal-info-option.expanded {
-  border-color: var(--accent);
-  background: rgba(99, 102, 241, 0.12);
-}
-
-.portal-info-option-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--fg);
-}
-
-.portal-info-option-detail {
-  margin-top: 6px;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--fg-dim);
-}
-
-/* Превью шага 3: media_dir + ключи */
-.portal-info-row {
+/* ─── Ряд заголовка: h1 + подзаголовок справа на одной строке ───
+   .setup-header .sub перекрывает общий .portal-card .sub { margin-top: 6px }
+   (этот общий класс использует и login-карточка). При нехватке места
+   (мобильная ширина ~375px) подзаголовок переносится на следующую строку
+   через flex-wrap: wrap; инфо-зона остаётся блочной ниже на всю ширину. */
+.setup-header-title-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--input-border);
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
-.portal-info-row:last-of-type {
-  border-bottom: 0;
+.setup-header .sub {
+  margin-top: 0;
 }
 
-.portal-info-label {
-  font-size: 12px;
+/* ─── Инфо-зона «зачем и почему» ───
+   Постоянного резерва НЕТ: пустая зона занимает 0 высоты и 0 отступа
+   (:empty → opacity 0 + margin-top 0), непустая появляется при hover/focus
+   с микро-фейдом (opacity 0.15s) и margin-top 12px. Лёгкий прыжок лейаута
+   при появлении текста ожидаем по решению пользователя. */
+.setup-info-zone {
+  min-height: 0;
+  margin-top: 12px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--fg-dim);
-  white-space: nowrap;
+  opacity: 1;
+  transition: opacity 0.15s ease;
 }
 
-.portal-info-value {
-  font-size: 12.5px;
-  color: var(--fg);
-  text-align: right;
-  overflow-wrap: anywhere;
+.setup-info-zone:empty {
+  opacity: 0;
+  margin-top: 0;
 }
 
-.portal-info-keys-title {
-  margin: 16px 0 4px;
+/* ─── Секции шага 2: заголовок-лейбл + контент ─── */
+.setup-section {
+  margin-bottom: 18px;
+}
+
+.setup-section-title {
+  margin: 0 0 8px;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.4px;
@@ -362,10 +320,137 @@ html[data-no-effects] .grain {
   color: var(--fg-dim);
 }
 
-.portal-info-empty {
-  margin-top: 10px;
+/* ─── Шаг 2 в три колонки: Режим | Оформление | Эффекты ───
+   На узких экранах (<720px) — одна колонка. Внутри колонки 1/3 ширины
+   сегмент уровней (4 кнопки) переносится на 2×2, радио-карточки
+   deployment допускают wrap вместо сжатия до нечитаемости. */
+.setup-step2-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.setup-step2-grid .setup-section {
+  margin-bottom: 0;
+}
+
+.setup-step2-grid .segmented:not(.segmented--sm) {
+  flex-wrap: wrap;
+}
+
+.setup-step2-grid .segmented:not(.segmented--sm) .segmented-btn {
+  flex: 1 1 calc(50% - 4px);
+  padding: 8px 6px;
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .setup-step2-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ─── Сегментный контрол (уровни эффектов 3|2|1|0) ───
+   Горизонтальный сегмент-контрол: фон-подложка контейнера, активная
+   кнопка — акцент. Внутри кнопки: номер (b/.seg-num) + короткая подпись. */
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+}
+
+.segmented-btn {
+  flex: 1;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-dim);
+  font-family: var(--font);
   font-size: 12.5px;
-  line-height: 1.5;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.segmented-btn:hover {
+  color: var(--fg);
+}
+
+.segmented-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.segmented-btn .seg-num {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.segmented--sm {
+  padding: 3px;
+}
+
+.segmented--sm .segmented-btn {
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+
+.segmented--sm .segmented-btn .seg-num {
+  font-size: 12.5px;
+}
+
+/* ─── Шаг 3: mediaDir | API-ключи (2 колонки) ───
+   Построчное выравнивание: label «Медиа-каталог» и заголовок «API-ключи»
+   стоят на одной строке (одинаковые метрики .keys-group-title ниже),
+   input mediaDir попадает на строку заголовков rule34/danbooru. */
+.setup-media-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.setup-media-row > .portal-field {
+  margin-bottom: 0;
+}
+
+/* Label «Медиа-каталог» в метриках .keys-group-title, чтобы выровнять
+   его по строке заголовка «API-ключи». Только прямой потомок строки
+   (первая колонка) — лейблы полей keys-grid не затрагиваются. */
+.setup-media-row > .portal-field label {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+/* ─── Сетка пар API-ключей: rule34 | danbooru (2 колонки) ─── */
+.keys-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.keys-group {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.keys-group-title {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
   color: var(--fg-dim);
 }
 
@@ -544,13 +629,6 @@ html[data-no-effects] .grain {
   background: var(--input-bg);
 }
 
-.portal-hint {
-  margin-top: 5px;
-  font-size: 11.5px;
-  color: var(--fg-dim);
-  line-height: 1.45;
-}
-
 .portal-error {
   margin: 14px 0 0;
   padding: 10px 14px;
@@ -627,6 +705,7 @@ html[data-no-effects] .grain {
 /* ─── Радио-карточки deployment ─── */
 .portal-radio {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 14px;
 }
@@ -659,21 +738,27 @@ html[data-no-effects] .grain {
   color: var(--fg);
 }
 
-.portal-radio .radio-desc {
-  display: block;
-  margin-top: 3px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--fg-dim);
-}
-
-/* ─── Аккордеон API-ключей ─── */
+/* ─── Аккордеон «Другие источники» ───
+   Раскрытие ростом карточки: grid-rows 0fr→1fr с лёгким overshoot,
+   внутренний скролл при нехватке места (max-height min(52vh, 340px)),
+   поля въезжают каскадом (transition-delay по --i), шеврон вращается. */
 .portal-collapse {
   margin-top: 6px;
+  display: grid;
+  grid-template-rows: auto 0fr;
+  transition: grid-template-rows 0.35s cubic-bezier(0.34, 1.2, 0.4, 1);
+}
+
+.portal-collapse.open {
+  grid-template-rows: auto 1fr;
 }
 
 .portal-collapse-toggle {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 10px 0;
   background: none;
   border: 0;
@@ -685,20 +770,54 @@ html[data-no-effects] .grain {
   text-align: left;
 }
 
+.portal-collapse-toggle .chevron {
+  flex-shrink: 0;
+  transition: transform 0.35s cubic-bezier(0.34, 1.2, 0.4, 1);
+}
+
+.portal-collapse.open .portal-collapse-toggle .chevron {
+  transform: rotate(180deg);
+}
+
 .portal-collapse-body {
-  margin-top: 4px;
-  padding: 14px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
+  overflow: hidden;
+  min-height: 0;
+}
+
+.portal-collapse.open .portal-collapse-body {
+  max-height: min(52vh, 340px);
+  overflow-y: auto;
 }
 
 .portal-collapse-body .portal-field {
   margin-bottom: 10px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  transition-delay: calc(var(--i, 0) * 40ms);
+}
+
+.portal-collapse.open .portal-collapse-body .portal-field {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .portal-collapse-body .portal-field:last-child {
   margin-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-collapse,
+  .portal-collapse-toggle .chevron,
+  .portal-collapse-body .portal-field {
+    transition: none;
+  }
+}
+
+html[data-no-effects] .portal-collapse,
+html[data-no-effects] .portal-collapse-toggle .chevron,
+html[data-no-effects] .portal-collapse-body .portal-field {
+  transition: none;
 }
 
 /* ─── Тулбар: тема + язык ─── */
@@ -770,7 +889,7 @@ html[data-no-effects] .grain {
 /* Мобильные (<768px): одна колонка, пояснение уходит под формы,
    нижняя навигация перестраивается: степпер сверху, кнопки по центру */
 @media (max-width: 767px) {
-  .portal-grid {
+  .setup-media-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 18px;
   }

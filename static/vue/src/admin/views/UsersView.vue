@@ -347,40 +347,42 @@ async function confirmPassword(): Promise<void> {
               </tr>
               <tr v-if="isExpanded(u)" class="uv-perm-row">
                 <td colspan="4">
-                  <div class="uv-perm-panel">
-                    <div class="uv-perm-field">
-                      <span class="uv-field-label">{{ t('admin.users.role') }}</span>
-                      <select
-                        class="uv-input uv-perm-select"
-                        v-model="draft[u.id].role"
-                        :disabled="!canEditRole(u)"
-                        :title="isLastAdmin(u) ? t('admin.users.lastAdminGuard') : ''"
-                        @change="onRoleChange(u)"
+                  <transition name="uv-perm">
+                    <div class="uv-perm-panel">
+                      <div class="uv-perm-field">
+                        <span class="uv-field-label">{{ t('admin.users.role') }}</span>
+                        <select
+                          class="uv-input uv-perm-select"
+                          v-model="draft[u.id].role"
+                          :disabled="!canEditRole(u)"
+                          :title="isLastAdmin(u) ? t('admin.users.lastAdminGuard') : ''"
+                          @change="onRoleChange(u)"
+                        >
+                          <template v-if="u.role === 'god'">
+                            <option value="god">{{ t('admin.users.roleGod') }}</option>
+                          </template>
+                          <template v-else>
+                            <option v-for="r in ASSIGNABLE_ROLES" :key="r" :value="r">{{ roleOptionLabel(r) }}</option>
+                          </template>
+                        </select>
+                      </div>
+                      <div class="uv-perm-checks">
+                        <span class="uv-field-label uv-perm-checks-label">{{ t('admin.users.permissions') }}</span>
+                        <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
+                          <input type="checkbox" v-model="draft[u.id].perms[p]" :disabled="!canEditPerms(u)" />
+                          <span>{{ t('admin.users.perm.' + p) }}</span>
+                        </label>
+                      </div>
+                      <button
+                        class="uv-btn uv-btn-sm uv-btn-primary uv-perm-save"
+                        :disabled="!canSave(u) || savingId === u.id"
+                        @click="savePermissions(u)"
                       >
-                        <template v-if="u.role === 'god'">
-                          <option value="god">{{ t('admin.users.roleGod') }}</option>
-                        </template>
-                        <template v-else>
-                          <option v-for="r in ASSIGNABLE_ROLES" :key="r" :value="r">{{ roleOptionLabel(r) }}</option>
-                        </template>
-                      </select>
+                        <PhFloppyDisk class="uv-btn-icon" />
+                        {{ t('admin.users.save') }}
+                      </button>
                     </div>
-                    <div class="uv-perm-checks">
-                      <span class="uv-field-label uv-perm-checks-label">{{ t('admin.users.permissions') }}</span>
-                      <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
-                        <input type="checkbox" v-model="draft[u.id].perms[p]" :disabled="!canEditPerms(u)" />
-                        <span>{{ t('admin.users.perm.' + p) }}</span>
-                      </label>
-                    </div>
-                    <button
-                      class="uv-btn uv-btn-sm uv-btn-primary uv-perm-save"
-                      :disabled="!canSave(u) || savingId === u.id"
-                      @click="savePermissions(u)"
-                    >
-                      <PhFloppyDisk class="uv-btn-icon" />
-                      {{ t('admin.users.save') }}
-                    </button>
-                  </div>
+                  </transition>
                 </td>
               </tr>
             </template>
@@ -565,6 +567,8 @@ async function confirmPassword(): Promise<void> {
 .uv-btn-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
   color: var(--accent-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px var(--accent-glow);
 }
 
 .uv-btn-danger {
@@ -809,7 +813,6 @@ async function confirmPassword(): Promise<void> {
 /* ─── Deployment card (Права доступа) ─── */
 .uv-deploy-card {
   margin-top: 20px;
-  max-width: 560px;
   padding: 24px;
 }
 
@@ -1020,6 +1023,18 @@ async function confirmPassword(): Promise<void> {
 
 .uv-toast-enter-from,
 .uv-toast-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* ─── Permissions expander transition ─── */
+.uv-perm-enter-active,
+.uv-perm-leave-active {
+  transition: all 0.25s ease;
+}
+
+.uv-perm-enter-from,
+.uv-perm-leave-to {
   opacity: 0;
   transform: translateY(8px);
 }

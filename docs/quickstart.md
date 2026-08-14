@@ -50,7 +50,7 @@ uv run python src/run.py --debug
 uv run python src/run.py --port 8080 --bind 0.0.0.0
 ```
 
-Режим развёртывания (`personal` / `public`) задаётся на `/setup` и в админке: **Пользователи → Права доступа** (`/admin/users`), см. [Админка](user-guide/admin.md).
+Режим развёртывания (`personal` / `public`) задаётся на `/setup` и в админке: **Пользователи → Доступность** (`/admin/users`), см. [Админка](user-guide/admin.md).
 
 ## Способ 3: вручную (любой дистрибутив)
 

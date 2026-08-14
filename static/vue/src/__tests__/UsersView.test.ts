@@ -272,7 +272,7 @@ describe('UsersView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Access rights')
+    expect(wrapper.text()).toContain('Accessibility')
     const radios = wrapper.findAll('.uv-deploy-card input[type="radio"]')
     expect(radios).toHaveLength(2)
     expect((radios[0].element as HTMLInputElement).checked).toBe(true)

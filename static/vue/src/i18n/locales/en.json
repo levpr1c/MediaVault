@@ -70,7 +70,7 @@
       "save": "Save",
       "saveSuccess": "Permissions saved",
       "saveError": "Failed to save permissions",
-      "deploymentTitle": "Access rights",
+      "deploymentTitle": "Accessibility",
       "deploymentPersonal": "Personal",
       "deploymentPersonalDesc": "Single user on this machine (localhost bind).",
       "deploymentPublic": "Public / multi-user",

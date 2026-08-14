@@ -70,7 +70,7 @@
       "save": "Сохранить",
       "saveSuccess": "Права сохранены",
       "saveError": "Не удалось сохранить права",
-      "deploymentTitle": "Права доступа",
+      "deploymentTitle": "Доступность",
       "deploymentPersonal": "Личный",
       "deploymentPersonalDesc": "Один пользователь на этой машине (привязка к localhost).",
       "deploymentPublic": "Публичный / многопользовательский",

@@ -7,16 +7,14 @@
       "database": "Database",
       "apiKeys": "API Keys",
       "plugins": "Plugins",
-      "ping": "Ping Test",
-      "settings": "Settings"
+      "ping": "Ping Test"
     },
     "title": {
       "dashboard": "Dashboard",
       "users": "Users",
       "database": "Database",
       "apiKeys": "API Keys",
-      "plugins": "Plugins",
-      "settings": "Settings"
+      "plugins": "Plugins"
     },
     "dashboard": {
       "refresh": "Refresh",
@@ -71,7 +69,15 @@
       },
       "save": "Save",
       "saveSuccess": "Permissions saved",
-      "saveError": "Failed to save permissions"
+      "saveError": "Failed to save permissions",
+      "deploymentTitle": "Access rights",
+      "deploymentPersonal": "Personal",
+      "deploymentPersonalDesc": "Single user on this machine (localhost bind).",
+      "deploymentPublic": "Public / multi-user",
+      "deploymentPublicDesc": "Reachable over the network: only admins create accounts.",
+      "deploymentRestartHint": "Takes effect after server restart",
+      "deploymentSaved": "Deployment saved",
+      "deploymentSaveFailed": "Failed to save deployment mode"
     },
     "database": {
       "file": "File",
@@ -216,16 +222,6 @@
         "preview": "Preview",
         "details": "Details"
       }
-    },
-    "settings": {
-      "deploymentTitle": "Deployment mode",
-      "personal": "Personal",
-      "personalDesc": "Single user on this machine (localhost bind).",
-      "public": "Public / multi-user",
-      "publicDesc": "Reachable over the network: only admins create accounts.",
-      "restartHint": "Takes effect after server restart",
-      "saved": "Settings saved",
-      "saveFailed": "Failed to save settings"
     }
   },
   "settings": {

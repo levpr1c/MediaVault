@@ -25,12 +25,6 @@ describe('admin router', () => {
     expect(router.currentRoute.value.name).toBe('dashboard')
   })
 
-  it('resolves /settings to the settings view component', async () => {
-    const router = createAdminRouter(createMemoryHistory('/admin/'))
-    await router.push('/settings')
-    expect(router.currentRoute.value.name).toBe('settings')
-  })
-
   it('defaults to web history with base /admin', () => {
     const router = createAdminRouter()
     // vue-router нормализует createWebHistory('/admin/') → base '/admin'

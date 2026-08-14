@@ -62,6 +62,7 @@ describe('UsersView', () => {
 
   it('(b) add flow POSTs correct body and refreshes the list', async () => {
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
       .mockResolvedValueOnce(okJson({ ok: true }))
       .mockResolvedValueOnce(okJson({
@@ -79,18 +80,20 @@ describe('UsersView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls).toHaveLength(3)
-    expect(calls[0][0]).toBe('/api/admin/users')
+    expect(calls).toHaveLength(4)
+    expect(calls[0][0]).toBe('/api/settings')
     expect(calls[1][0]).toBe('/api/admin/users')
-    expect(calls[1][1]).toMatchObject({ method: 'POST' })
-    expect(JSON.parse(calls[1][1].body)).toEqual({ username: 'carol', password: 'secret123', role: 'admin' })
-    // refresh после успешного добавления
     expect(calls[2][0]).toBe('/api/admin/users')
+    expect(calls[2][1]).toMatchObject({ method: 'POST' })
+    expect(JSON.parse(calls[2][1].body)).toEqual({ username: 'carol', password: 'secret123', role: 'admin' })
+    // refresh после успешного добавления
+    expect(calls[3][0]).toBe('/api/admin/users')
     expect(wrapper.text()).toContain('carol')
   })
 
   it('(c) delete calls DELETE and removes the row', async () => {
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
       .mockResolvedValueOnce(okJson({ ok: true }))
       .mockResolvedValueOnce(okJson({ users: [users[0]] }))
@@ -105,8 +108,8 @@ describe('UsersView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls[1][0]).toBe('/api/admin/users/2')
-    expect(calls[1][1]).toMatchObject({ method: 'DELETE' })
+    expect(calls[2][0]).toBe('/api/admin/users/2')
+    expect(calls[2][1]).toMatchObject({ method: 'DELETE' })
     expect(wrapper.text()).not.toContain('bob')
     expect(wrapper.text()).toContain('root')
   })
@@ -167,6 +170,7 @@ describe('UsersView', () => {
 
   it('(f) manual checkbox edit then save POSTs {role, permissions}', async () => {
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
       .mockResolvedValueOnce(okJson({ ok: true }))
       .mockResolvedValueOnce(okJson({ users }))
@@ -184,9 +188,9 @@ describe('UsersView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls[1][0]).toBe('/api/admin/users/2/role')
-    expect(calls[1][1]).toMatchObject({ method: 'POST' })
-    const body = JSON.parse(calls[1][1].body)
+    expect(calls[2][0]).toBe('/api/admin/users/2/role')
+    expect(calls[2][1]).toMatchObject({ method: 'POST' })
+    const body = JSON.parse(calls[2][1].body)
     expect(body.role).toBe('user')
     expect(JSON.parse(body.permissions)).toEqual({
       view: true,
@@ -244,6 +248,7 @@ describe('UsersView', () => {
 
   it('(i) shows backend error toast and keeps list unchanged on 400', async () => {
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
       .mockResolvedValueOnce(failJson(400, 'UNIQUE constraint failed'))
     vi.stubGlobal('fetch', fetchMock)
@@ -256,10 +261,61 @@ describe('UsersView', () => {
     await wrapper.find('.uv-add-submit').trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(wrapper.find('.uv-toast-error').exists()).toBe(true)
     expect(wrapper.find('.uv-toast-error').text()).toContain('UNIQUE constraint failed')
     expect(wrapper.findAll('.uv-user-row')).toHaveLength(2)
+  })
+
+  it('(j) deployment card renders personal and public radios', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ deployment: 'personal' })))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Access rights')
+    const radios = wrapper.findAll('.uv-deploy-card input[type="radio"]')
+    expect(radios).toHaveLength(2)
+    expect((radios[0].element as HTMLInputElement).checked).toBe(true)
+    expect((radios[1].element as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('(k) deployment save POSTs {deployment} and shows success toast', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
+      .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.uv-deploy-card input[value="public"]').setValue(true)
+    await wrapper.find('.uv-deploy-save').trigger('click')
+    await flushPromises()
+
+    const calls = fetchMock.mock.calls
+    expect(calls).toHaveLength(3)
+    expect(calls[2][0]).toBe('/api/settings')
+    expect(calls[2][1]).toMatchObject({ method: 'POST' })
+    expect(JSON.parse(calls[2][1].body)).toEqual({ deployment: 'public' })
+    expect(wrapper.find('.uv-toast-success').text()).toContain('Deployment saved')
+  })
+
+  it('(l) deployment save shows error toast when save fails', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
+      .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(failJson(500, 'boom'))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.uv-deploy-card input[value="public"]').setValue(true)
+    await wrapper.find('.uv-deploy-save').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('.uv-toast-error').exists()).toBe(true)
+    expect(wrapper.find('.uv-toast-error').text()).toContain('boom')
   })
 })
 

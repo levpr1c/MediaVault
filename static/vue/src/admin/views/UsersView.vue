@@ -7,6 +7,7 @@ import {
   PhCheck,
   PhCrown,
   PhFloppyDisk,
+  PhInfo,
   PhKey,
   PhShieldCheck,
   PhShieldStar,
@@ -116,9 +117,30 @@ function errorText(err: unknown): string {
 }
 
 // ── Actions ──
-onMounted(() => {
+onMounted(async () => {
+  // Режим развёртывания читается из /api/settings ДО загрузки списка —
+  // так fetch-порядок в тестах детерминирован (settings GET первым).
+  await store.loadSettings()
+  const loaded = store.settings.deployment
+  if (typeof loaded === 'string') deployment.value = loaded
   void store.loadUsers()
 })
+
+// ── Режим развёртывания (Права доступа) ──
+const deployment = ref<string>(typeof store.settings.deployment === 'string' ? store.settings.deployment : 'personal')
+const deploymentSaving = ref(false)
+
+async function saveDeployment(): Promise<void> {
+  deploymentSaving.value = true
+  try {
+    await store.saveSettings({ deployment: deployment.value })
+    showToast('success', t('admin.users.deploymentSaved'))
+  } catch (err) {
+    showToast('error', `${t('admin.users.deploymentSaveFailed')}: ${errorText(err)}`)
+  } finally {
+    deploymentSaving.value = false
+  }
+}
 
 function openAdd(): void {
   addForm.username = ''
@@ -365,6 +387,33 @@ async function confirmPassword(): Promise<void> {
           </tbody>
         </table>
       </div>
+    </div>
+
+    <!-- Права доступа: режим развёртывания -->
+    <div class="uv-card uv-deploy-card">
+      <h2 class="uv-deploy-title">{{ t('admin.users.deploymentTitle') }}</h2>
+
+      <label class="uv-radio" :class="{ 'uv-radio--selected': deployment === 'personal' }">
+        <input v-model="deployment" type="radio" name="deployment" value="personal" class="uv-radio-input" />
+        <span class="uv-radio-title">{{ t('admin.users.deploymentPersonal') }}</span>
+        <span class="uv-radio-desc">{{ t('admin.users.deploymentPersonalDesc') }}</span>
+      </label>
+
+      <label class="uv-radio" :class="{ 'uv-radio--selected': deployment === 'public' }">
+        <input v-model="deployment" type="radio" name="deployment" value="public" class="uv-radio-input" />
+        <span class="uv-radio-title">{{ t('admin.users.deploymentPublic') }}</span>
+        <span class="uv-radio-desc">{{ t('admin.users.deploymentPublicDesc') }}</span>
+      </label>
+
+      <p class="uv-hint">
+        <PhInfo class="uv-hint-icon" />
+        {{ t('admin.users.deploymentRestartHint') }}
+      </p>
+
+      <button class="uv-btn uv-btn-primary uv-deploy-save" :disabled="deploymentSaving" @click="saveDeployment">
+        <PhFloppyDisk class="uv-btn-icon" />
+        {{ t('common.save') }}
+      </button>
     </div>
 
     <!-- Add user modal -->
@@ -755,6 +804,80 @@ async function confirmPassword(): Promise<void> {
 
 .uv-perm-save {
   margin-left: auto;
+}
+
+/* ─── Deployment card (Права доступа) ─── */
+.uv-deploy-card {
+  margin-top: 20px;
+  max-width: 560px;
+  padding: 24px;
+}
+
+.uv-deploy-title {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.uv-radio {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.uv-radio:last-of-type {
+  margin-bottom: 0;
+}
+
+.uv-radio--selected {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.uv-radio-input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.uv-radio-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.uv-radio-desc {
+  font-size: 12px;
+  color: var(--text2);
+  line-height: 1.45;
+}
+
+.uv-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.uv-hint-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.uv-deploy-save {
+  margin-top: 20px;
 }
 
 /* ─── Modal ─── */

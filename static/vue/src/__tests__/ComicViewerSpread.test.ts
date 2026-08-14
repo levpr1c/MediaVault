@@ -48,8 +48,8 @@ describe('buildSpreadLayout (D2, чистая функция)', () => {
     expect(buildSpreadLayout(1)).toEqual([[0]])
   })
 
-  it('N=2 → [0, 1] (вторая без пары)', () => {
-    expect(buildSpreadLayout(2)).toEqual([[0], [1]])
+  it('N=2 → [0, 1] (2 файла — один разворот, обложка вместе со второй)', () => {
+    expect(buildSpreadLayout(2)).toEqual([[0, 1]])
   })
 
   it('N=3 → [0, (1,2)]', () => {
@@ -82,7 +82,16 @@ describe('buildSpreadLayout — видео-страницы (F1, isSingle)', () 
     expect(buildSpreadLayout(4, (i) => i === 1 || i === 2)).toEqual([[0], [1], [2], [3]])
   })
 
+  it('2 страницы, вторая — видео: N=2 перекрывает F1 — оба на развороте', () => {
+    expect(buildSpreadLayout(2, (i) => i === 1)).toEqual([[0, 1]])
+  })
+
+  it('2 страницы, первая — видео: N=2 перекрывает F1 — оба на развороте', () => {
+    expect(buildSpreadLayout(2, (i) => i === 0)).toEqual([[0, 1]])
+  })
+
   it('без предиката раскладка прежняя (регрессия картинок)', () => {
+    expect(buildSpreadLayout(2)).toEqual([[0, 1]])
     expect(buildSpreadLayout(5)).toEqual([[0], [1, 2], [3, 4]])
     expect(buildSpreadLayout(6)).toEqual([[0], [1, 2], [3, 4], [5]])
   })
@@ -117,6 +126,32 @@ describe('ComicViewer.vue — режим spread', () => {
     expect(cover.classes()).toContain('cv-spread-img--single')
     expect(wrapper.findAll('.cv-spread-img')).toHaveLength(1)
     expect(wrapper.find('.cv-counter').text()).toBe('1 / 5')
+    wrapper.unmount()
+  })
+
+  it('spread: комикс из 2 страниц — обе на одном развороте, навигации нет', async () => {
+    const pages2: ComicPage[] = [
+      { id: 1, file_path: '/test/01.png', page_number: 1 },
+      { id: 2, file_path: '/test/02.png', page_number: 2 },
+    ]
+    const wrapper = mountViewer(pages2)
+    await nextTick()
+
+    await wrapper.find('.cv-tool-btn[aria-label="Spread mode"]').trigger('click')
+    await nextTick()
+
+    // обе страницы рядом: обложка НЕ отдельно (спец-случай N=2)
+    const imgs = wrapper.findAll('.cv-spread-img')
+    expect(imgs).toHaveLength(2)
+    expect(imgs[0]!.attributes('src')).toBe('/api/media?path=%2Ftest%2F01.png')
+    expect(imgs[1]!.attributes('src')).toBe('/api/media?path=%2Ftest%2F02.png')
+    // парный разворот → класс одиночной страницы не ставится
+    expect(imgs[0]!.classes()).not.toContain('cv-spread-img--single')
+    expect(imgs[1]!.classes()).not.toContain('cv-spread-img--single')
+    // единственный разворот → навигация отсутствует, счётчик «1 / 2»
+    expect(wrapper.find('.cv-nav-next').exists()).toBe(false)
+    expect(wrapper.find('.cv-nav-prev').exists()).toBe(false)
+    expect(wrapper.find('.cv-counter').text()).toBe('1 / 2')
     wrapper.unmount()
   })
 
@@ -191,10 +226,11 @@ describe('ComicViewer.vue — режим spread', () => {
     wrapper.unmount()
   })
 
-  it('spread: видео-страница рендерится ОДИНОЧНОЙ, никогда не в паре (F1)', async () => {
+  it('spread: видео-страница рендерится ОДИНОЧНОЙ, никогда не в паре (F1, N>2)', async () => {
     const pagesVideo: ComicPage[] = [
       { id: 1, file_path: '/test/01.png', page_number: 1 },
       { id: 2, file_path: '/test/02.mp4', page_number: 2 },
+      { id: 3, file_path: '/test/03.png', page_number: 3 },
     ]
     const wrapper = mountViewer(pagesVideo)
     await nextTick()
@@ -206,7 +242,7 @@ describe('ComicViewer.vue — режим spread', () => {
     expect(wrapper.findAll('.cv-spread-img')).toHaveLength(1)
     expect(wrapper.findAll('.cv-spread-video')).toHaveLength(0)
 
-    // → разворот 2: ТОЛЬКО одиночное видео (страница 2 не встаёт в пару)
+    // → разворот 2: ТОЛЬКО одиночное видео (не встаёт в пару)
     await wrapper.find('.cv-nav-next').trigger('click')
     await nextTick()
     expect(wrapper.findAll('.cv-spread-video')).toHaveLength(1)
@@ -215,7 +251,64 @@ describe('ComicViewer.vue — режим spread', () => {
     expect(video.attributes('controls')).toBeDefined()
     expect(video.attributes('preload')).toBe('metadata')
     expect(video.attributes('src')).toBe('/api/media?path=%2Ftest%2F02.mp4')
-    expect(wrapper.find('.cv-counter').text()).toBe('2 / 2')
+    // одиночное видео — полная ширина (--single)
+    expect(video.classes()).toContain('cv-spread-video--single')
+    expect(wrapper.find('.cv-counter').text()).toBe('2 / 3')
+
+    // → разворот 3: третья картинка отдельно, навигация кончилась
+    await wrapper.find('.cv-nav-next').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.cv-spread-img')).toHaveLength(1)
+    expect(wrapper.findAll('.cv-spread-video')).toHaveLength(0)
+    expect(wrapper.find('.cv-counter').text()).toBe('3 / 3')
+    expect(wrapper.find('.cv-nav-next').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('spread: 2 страницы (картинка + видео) — оба на одном развороте (N=2 перекрывает F1)', async () => {
+    const pagesMix: ComicPage[] = [
+      { id: 1, file_path: '/test/01.png', page_number: 1 },
+      { id: 2, file_path: '/test/02.mp4', page_number: 2 },
+    ]
+    const wrapper = mountViewer(pagesMix)
+    await nextTick()
+
+    await wrapper.find('.cv-tool-btn[aria-label="Spread mode"]').trigger('click')
+    await nextTick()
+
+    // обе страницы рядом: картинка (половина) + видео (половина)
+    expect(wrapper.findAll('.cv-spread-img')).toHaveLength(1)
+    expect(wrapper.findAll('.cv-spread-video')).toHaveLength(1)
+    const video = wrapper.find('.cv-spread-video')
+    expect(video.attributes('src')).toBe('/api/media?path=%2Ftest%2F02.mp4')
+    expect(video.attributes('controls')).toBeDefined()
+    expect(video.classes()).not.toContain('cv-spread-video--single')
+    expect(wrapper.find('.cv-spread-img').classes()).not.toContain('cv-spread-img--single')
+    // единственный разворот → навигации нет, счётчик «1 / 2»
+    expect(wrapper.find('.cv-nav-next').exists()).toBe(false)
+    expect(wrapper.find('.cv-counter').text()).toBe('1 / 2')
+    wrapper.unmount()
+  })
+
+  it('spread: комикс из 2 видео — оба на одном развороте', async () => {
+    const pages2v: ComicPage[] = [
+      { id: 1, file_path: '/test/01.mp4', page_number: 1 },
+      { id: 2, file_path: '/test/02.webm', page_number: 2 },
+    ]
+    const wrapper = mountViewer(pages2v)
+    await nextTick()
+
+    await wrapper.find('.cv-tool-btn[aria-label="Spread mode"]').trigger('click')
+    await nextTick()
+
+    const videos = wrapper.findAll('.cv-spread-video')
+    expect(videos).toHaveLength(2)
+    expect(videos[0]!.attributes('src')).toBe('/api/media?path=%2Ftest%2F01.mp4')
+    expect(videos[1]!.attributes('src')).toBe('/api/media?path=%2Ftest%2F02.webm')
+    expect(videos[0]!.classes()).not.toContain('cv-spread-video--single')
+    expect(videos[1]!.classes()).not.toContain('cv-spread-video--single')
+    expect(wrapper.find('.cv-nav-next').exists()).toBe(false)
+    expect(wrapper.find('.cv-counter').text()).toBe('1 / 2')
     wrapper.unmount()
   })
 

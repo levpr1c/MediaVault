@@ -10,14 +10,16 @@
  * Основан на LightboxManga.vue (компоненты Lightbox) и обрезан до read-only:
  * без тегов, без download. Три режима:
  *   • lightbox — одна страница на экран, prev/next, зум-оверлей (drag + wheel);
- *   • spread   — развороты: обложка отдельно, дальше пары (1,2)(3,4)…
+ *   • spread   — развороты: обложка отдельно, дальше пары (1,2)(3,4)…;
+ *     комикс из 2 страниц — один разворот (0,1)
  *     (раскладка — buildSpreadLayout, см. shared/viewer/spreadLayout.ts);
  *   • scroll   — webtoon-колонка, страницы подгружаются лениво, счётчик
  *     отслеживает видимую страницу по скроллу.
  * Видео-страницы определяются ПО РАСШИРЕНИЮ path (.mp4/.webm/.mov/.avi/.mkv —
  * список из src/app/config.py _VIDEO_EXTS; в ответе /api/comics/get полей
  * type/mime нет) и рендерятся как <video controls preload="metadata"> вместо
- * <img>; в spread-режиме видео ВСЕГДА одиночная страница (не в паре).
+ * <img>; в spread-режиме видео одиночное (не в паре), КРОМЕ спец-случая
+ * N=2 — комикс из двух страниц всегда один разворот, даже из двух видео.
  * Навигация: ←/→/PageUp/PageDown (lightbox + spread), Space → следующая, Esc
  * закрывает зум, +/- зум. Соседние страницы preload'ятся фоном (паттерн Б1
  * LightboxManga), чтобы листание было мгновенным без шиммера.
@@ -510,7 +512,7 @@ onUnmounted(() => {
           <video
             v-if="isVideoPage(props.pages[pageIdx])"
             :src="pageUrl(props.pages[pageIdx])"
-            class="cv-spread-video"
+            :class="{ 'cv-spread-video': true, 'cv-spread-video--single': currentSpread.length === 1 }"
             controls
             preload="metadata"
             @loadedmetadata="onSpreadPageLoad(props.pages[pageIdx])"
@@ -786,15 +788,19 @@ onUnmounted(() => {
   max-width: 100%;
 }
 
-/* Видео в развороте (F1): всегда одиночная страница — полная ширина */
+/* Видео в развороте: в паре (N=2) — половина ширины, одиночное — полная */
 .cv-spread-video {
   max-height: 100%;
-  max-width: 100%;
+  max-width: calc(50% - 5px);
   height: auto;
   border-radius: 4px;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
   background: #000;
   animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cv-spread-video--single {
+  max-width: 100%;
 }
 
 /* ─── Навигационные круги ─── */

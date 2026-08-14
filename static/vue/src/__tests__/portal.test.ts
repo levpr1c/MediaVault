@@ -208,12 +208,15 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.findComponent(PortalToolbar).exists()).toBe(false)
   })
 
-  it('setup header title row keeps title and sub on one line with space-between (cssBlock)', () => {
-    const block = cssBlock('.setup-header-title-row')
-    expect(block).toContain('display: flex')
-    expect(block).toContain('justify-content: space-between')
-    expect(block).toContain('align-items: baseline')
-    expect(block).toContain('flex-wrap: wrap')
+  it('setup header stacks title above step text and places info zone on the right (cssBlock)', () => {
+    const header = cssBlock('.setup-header')
+    expect(header).toContain('display: flex')
+    expect(header).toContain('justify-content: space-between')
+    expect(header).toContain('align-items: flex-start')
+    const row = cssBlock('.setup-header-title-row')
+    expect(row).toContain('flex-direction: column')
+    const zone = cssBlock('.setup-info-zone')
+    expect(zone).toContain('max-width: 55%')
   })
 
   it('validates: empty username blocks next', async () => {
@@ -284,6 +287,8 @@ describe('SetupApp (portal)', () => {
     expect(grid.findAll('.setup-section')).toHaveLength(3)
     // CSS-контракт: grid-обёртка строит 3 равные колонки (конвенция cssBlock)
     expect(cssBlock('.setup-step2-grid')).toContain('grid-template-columns: repeat(3, 1fr)')
+    // Все сегменты шага 2 унифицированы — компактного варианта --sm больше нет
+    expect(PORTAL_CSS_SOURCE).not.toContain('segmented--sm')
   })
 
   it('shows media dir and API keys on step 3; other sources open on toggle', async () => {
@@ -297,6 +302,9 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.find('#mv-setup-rule34-uid').exists()).toBe(true)
     expect(wrapper.find('#mv-setup-danbooru-login').exists()).toBe(true)
     expect(wrapper.find('#mv-setup-mediadir').exists()).toBe(true)
+    // CSS-контракт: спейсер ставит input mediaDir на строку полей ввода
+    expect(cssBlock('.setup-media-title-gap')).toContain('visibility: hidden')
+    expect(cssBlock('.setup-media-title-gap')).toContain('height: 50.5px')
 
     // «Other sources» body is always in the DOM — visibility is the .open class
     const collapse = wrapper.find('.portal-collapse')

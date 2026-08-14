@@ -576,7 +576,7 @@ LOCALE = {
         'setupMediaDir': 'Медиа-каталог',
         'setupMediaDirPlaceholder': '/путь/к/медиа (необязательно)',
         'setupApiKeysHint': 'Необязательно — можно задать позже в Настройки → API-ключи.',
-        'setupFinish': 'Завершить настройку',
+        'setupFinish': 'Завершить',
         'setupError': 'Ошибка настройки',
         'setupSuccessRedirect': 'Настройка завершена — переход на страницу входа…',
         # ── Account page ──

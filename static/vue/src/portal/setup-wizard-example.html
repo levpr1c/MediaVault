@@ -166,16 +166,21 @@
   .portal-card .sub { margin-top: 6px; font-size: 13px; color: var(--fg-dim); }
 
   /* ─── Setup header + info-zone «why» ─── */
-  .setup-header { margin-bottom: 22px; padding-bottom: 18px; border-bottom: 1px solid var(--input-border); }
-  /* Title row: h1 слева, подзаголовок прижат вправо (space-between);
-     на узких экранах подзаголовок переносится (flex-wrap). */
-  .setup-header-title-row { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+  .setup-header {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    margin-bottom: 22px; padding-bottom: 18px;
+    border-bottom: 1px solid var(--input-border);
+  }
+  /* Title row: колонка — h1 сверху, текст этапа ПОД ним; инфо-зона —
+     справа в шапке (max-width 55%) и переносит строки при длинном тексте. */
+  .setup-header-title-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
   .setup-header .sub { margin-top: 0; }
-  /* Инфо-зона БЕЗ постоянного резерва: пустая занимает 0 высоты и 0 отступа
+  /* Инфо-зона БЕЗ постоянного резерва: пустая занимает 0 ширины и 0 отступа
      (:empty → opacity 0 + margin-top 0), появляется при hover/focus. */
   .setup-info-zone {
     min-height: 0;
-    margin-top: 12px;
+    flex: 0 1 auto; min-width: 0; max-width: 55%;
+    margin-top: 6px;
     font-size: 13px;
     line-height: 1.45;
     color: var(--fg-dim);
@@ -214,8 +219,8 @@
     align-items: start;
   }
   .setup-step2-grid .setup-section { margin-bottom: 0; }
-  .setup-step2-grid .segmented:not(.segmented--sm) { flex-wrap: wrap; }
-  .setup-step2-grid .segmented:not(.segmented--sm) .segmented-btn {
+  .setup-step2-grid .segmented { flex-wrap: wrap; }
+  .setup-step2-grid .segmented .segmented-btn {
     flex: 1 1 calc(50% - 4px);
     padding: 8px 6px;
     font-size: 12px;
@@ -243,14 +248,13 @@
   .segmented-btn:hover { color: var(--fg); }
   .segmented-btn.active { background: var(--accent); color: #fff; }
   .segmented-btn .seg-num { display: block; font-size: 14px; font-weight: 700; line-height: 1.2; }
-  .segmented--sm { padding: 3px; }
-  .segmented--sm .segmented-btn { padding: 6px 8px; font-size: 11.5px; }
-  .segmented--sm .segmented-btn .seg-num { font-size: 12.5px; }
 
   /* ─── Step 3: mediaDir | API keys ───
      Построчное выравнивание: label «Media directory» (прямой потомок строки)
      получает метрики .keys-group-title и стоит на строке заголовка
-     «API keys»; input mediaDir — на строке заголовков rule34/danbooru. */
+     «API keys». Скрытый спейсер .setup-media-title-gap (та же высота, что
+     у заголовков rule34/danbooru) ставит input mediaDir на строку полей —
+     текст с текстом, поля с полями. */
   .setup-media-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -263,6 +267,7 @@
     font-size: 11px; font-weight: 600; letter-spacing: 0.3px;
     text-transform: uppercase;
   }
+  .setup-media-title-gap { visibility: hidden; height: 50.5px; }
   .keys-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
   .keys-group { display: grid; gap: 10px; align-content: start; }
   .keys-group-title {
@@ -363,7 +368,7 @@
   /* ─── Deployment radio cards (no descriptions) ─── */
   .portal-radio { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
   .portal-radio label {
-    flex: 1; padding: 12px 14px;
+    flex: 1; padding: 10px 14px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--input-border);
     background: var(--input-bg);
@@ -372,7 +377,7 @@
   }
   .portal-radio label.selected { border-color: var(--accent); background: rgba(99, 102, 241, 0.12); }
   .portal-radio input { position: absolute; opacity: 0; pointer-events: none; }
-  .portal-radio .radio-title { display: block; font-size: 14px; font-weight: 600; color: var(--fg); }
+  .portal-radio .radio-title { display: block; font-size: 13px; font-weight: 600; color: var(--fg); }
 
   /* ─── Success state ─── */
   .portal-success {
@@ -408,11 +413,11 @@
     margin-top: 24px; padding-top: 18px;
     border-top: 1px solid var(--input-border);
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center; gap: 12px;
   }
   .setup-footer .portal-steps { width: 200px; justify-self: center; }
-  .setup-nav { display: flex; gap: 10px; }
+  .setup-nav { display: flex; gap: 10px; min-width: 0; flex-wrap: wrap; }
   .setup-nav--right { justify-content: flex-end; }
   .setup-nav .btn {
     flex: 0 0 auto;
@@ -445,6 +450,8 @@
 
   /* ─── Responsive ─── */
   @media (max-width: 767px) {
+    .setup-header { flex-direction: column; gap: 8px; }
+    .setup-info-zone { max-width: 100%; }
     .setup-media-row { grid-template-columns: minmax(0, 1fr); gap: 18px; }
     .portal-shell { padding: 40px 16px; }
     .setup-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 16px; }
@@ -540,11 +547,11 @@
 
           <div class="setup-section">
             <h2 class="setup-section-title">Appearance</h2>
-            <div class="segmented segmented--sm">
+            <div class="segmented">
               <button type="button" class="segmented-btn active" data-theme="dark">Dark</button>
               <button type="button" class="segmented-btn" data-theme="light">Light</button>
             </div>
-            <div class="segmented segmented--sm">
+            <div class="segmented">
               <button type="button" class="segmented-btn active" data-lang="en">English</button>
               <button type="button" class="segmented-btn" data-lang="ru">Russian</button>
             </div>
@@ -577,6 +584,7 @@
           <div class="setup-media-row">
             <div class="portal-field" data-help="MediaDir">
               <label for="f-media">Media directory</label>
+              <div class="keys-group-title setup-media-title-gap" aria-hidden="true">&nbsp;</div>
               <input id="f-media" type="text" name="media_dir" placeholder="/path/to/media (optional)" autocomplete="off">
             </div>
             <div>

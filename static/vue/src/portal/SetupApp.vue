@@ -500,7 +500,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
 
                 <div class="setup-section">
                   <h2 class="setup-section-title">{{ t('portal.setup.appearanceSection') }}</h2>
-                  <div class="segmented segmented--sm">
+                  <div class="segmented">
                     <button
                       type="button"
                       class="segmented-btn"
@@ -518,7 +518,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
                       {{ t('portal.setup.themeLight') }}
                     </button>
                   </div>
-                  <div class="segmented segmented--sm">
+                  <div class="segmented">
                     <button
                       type="button"
                       class="segmented-btn"
@@ -572,6 +572,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
                   @mouseleave="onMouseLeave"
                 >
                   <label for="mv-setup-mediadir">{{ t('portal.setup.mediaDir') }}</label>
+                  <div class="keys-group-title setup-media-title-gap" aria-hidden="true">&nbsp;</div>
                   <input
                     id="mv-setup-mediadir"
                     v-model="form.mediaDir"

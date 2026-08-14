@@ -541,7 +541,7 @@
       "helpRule34": "Поиск тегов по MD5 и Content Search без анонимных лимитов.",
       "helpDanbooru": "Поиск тегов по MD5 и Content Search без анонимных лимитов.",
       "helpOtherSources": "nhentai, E-Hentai и JoyReactor — бэкенды Content Search и загрузки манги.",
-      "finish": "Завершить настройку",
+      "finish": "Завершить",
       "usernameTaken": "Имя пользователя уже занято",
       "invalidInput": "Некорректный ввод — проверьте поля и повторите",
       "alreadySetup": "MediaVault уже настроен",

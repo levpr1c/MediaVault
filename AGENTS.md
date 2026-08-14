@@ -114,7 +114,7 @@ Admin chain: routes/admin_vue.py:71 GET /admin
 uv run python src/run.py          # dev server → http://127.0.0.1:5050 (workers always 1)
 uv run python src/run.py --debug  # ANSI logs + ~/.local/share/MediaVault/mediavault.log
 uv run pytest tests/ -v           # coverage always on (addopts)
-cd static/vue && npm run build    # vue-tsc --noEmit && vite (lightbox) && vite admin
+cd static/vue && npm run build    # vue-tsc && vite (lightbox) && 5 сборок параллельно
 cd static/vue && npm run test     # vitest run
 cd static/vue && npm run test:e2e # requires live server on :5050 (terminal 1)
 cd src && uv run alembic upgrade head   # migrations (cwd MUST be src/)

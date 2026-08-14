@@ -41,7 +41,7 @@ static/vue/
 - **`vite.mediavault.config.ts`**: base `/static/dist/mediavault/`, формат **es** (code-split), вход `mediavault.html` → `assets/mediavault.js`; Tailwind-плагина НЕТ.
 - **`vite.content-mgmt.config.ts`**: base `/static/dist/content-mgmt/`, формат **es** (code-split), вход `content-mgmt.html` → `assets/content-mgmt.js`; Tailwind-плагина НЕТ.
 - **`vite.settings.config.ts`**: base `/static/dist/settings/`, формат **es** (code-split), вход `settings.html` → `assets/settings.js`; Tailwind-плагина НЕТ — зеркало admin-сборки; `src/settings/style.css` дублирует :root-токены base.css намеренно (комментарий "Do not remove").
-- `npm run build` = `vue-tsc --noEmit && vite build && vite build --config vite.admin.config.ts && vite build --config vite.mediavault.config.ts && vite build --config vite.content-mgmt.config.ts && vite build --config vite.settings.config.ts`.
+- `npm run build` = `vue-tsc --noEmit && vite build` (корневая сборка, чистит `dist/`), затем **5 сборок параллельно** (`concurrently --kill-others-on-fail`): admin, mediavault, content-mgmt, settings, portal (у каждой свой подкаталог `../dist/<sub>/`, `emptyOutDir` бьёт только по нему). ⚠ Не использовать `npm-run-all` — падает на не-semver версии пакета `1.4.7.2` («Invalid version»).
 
 ## TS / TESTS
 - **tsconfig**: `strict`, `verbatimModuleSyntax` (`import type` обязателен), `isolatedModules`, `allowImportingTsExtensions`, `noEmit` (проверяет vue-tsc), target ES2020, `moduleResolution: bundler`, alias `@/* → ./src/*`. `tests/e2e/` НЕ в `include` (в typecheck не попадает).
@@ -62,7 +62,7 @@ static/vue/
 
 ## COMMANDS
 ```bash
-cd static/vue && npm run build        # vue-tsc && vite build && vite build --config vite.admin.config.ts && vite build --config vite.mediavault.config.ts && vite build --config vite.content-mgmt.config.ts && vite build --config vite.settings.config.ts
+cd static/vue && npm run build        # vue-tsc && vite (root) && 5 сборок параллельно (concurrently)
 cd static/vue && npm run dev          # vite dev-сервер
 cd static/vue && npm run test         # vitest run (unit, src/__tests__)
 cd static/vue && npm run test:e2e     # playwright, НУЖЕН живой сервер на :5050

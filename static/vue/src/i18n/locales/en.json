@@ -3,7 +3,7 @@
     "nav": {
       "home": "Home",
       "dashboard": "Dashboard",
-      "users": "Users",
+      "users": "Access rights",
       "database": "Database",
       "apiKeys": "API Keys",
       "plugins": "Plugins",
@@ -11,7 +11,7 @@
     },
     "title": {
       "dashboard": "Dashboard",
-      "users": "Users",
+      "users": "Access rights",
       "database": "Database",
       "apiKeys": "API Keys",
       "plugins": "Plugins"
@@ -37,6 +37,7 @@
       "addedAt": "Added"
     },
     "users": {
+      "intro": "Access management: user roles and permissions. Delegate admin roles and configure view, search, download, and tagging permissions.",
       "username": "Username",
       "role": "Role",
       "created": "Created",

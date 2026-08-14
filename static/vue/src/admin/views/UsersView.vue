@@ -284,6 +284,8 @@ async function confirmPassword(): Promise<void> {
       </button>
     </div>
 
+    <p class="uv-intro">{{ t('admin.users.intro') }}</p>
+
     <div v-if="loadError" class="uv-banner uv-banner-error">
       <PhWarning class="uv-banner-icon" />
       <span>{{ loadError }}</span>
@@ -530,6 +532,13 @@ async function confirmPassword(): Promise<void> {
   margin: 0;
 }
 
+.uv-intro {
+  margin: -6px 0 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text2);
+}
+
 /* ─── Buttons ─── */
 .uv-btn {
   display: inline-flex;
@@ -744,6 +753,42 @@ async function confirmPassword(): Promise<void> {
 .uv-expand-btn.uv-expand-open {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+/* ─── Expander button: shine-sweep + spring иконки (паттерн .db-tool) ─── */
+.uv-expand-btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.uv-expand-btn::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -25%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: translateX(-120%);
+  pointer-events: none;
+  z-index: 1;
+  transition: transform 0.5s ease;
+}
+
+.uv-expand-btn:hover::after {
+  transform: translateX(280%);
+}
+
+.uv-expand-btn svg {
+  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.uv-expand-btn:hover svg {
+  transform: scale(1.15);
+}
+
+.uv-expand-btn:active svg {
+  transform: scale(0.9);
 }
 
 .uv-perm-panel {
@@ -1056,6 +1101,16 @@ async function confirmPassword(): Promise<void> {
 
   .uv-actions .uv-btn span {
     display: none;
+  }
+}
+
+/* ─── prefers-reduced-motion: эффекты экспандера отключены ─── */
+@media (prefers-reduced-motion: reduce) {
+  .uv-expand-btn,
+  .uv-expand-btn::after,
+  .uv-expand-btn svg {
+    animation: none !important;
+    transition: none !important;
   }
 }
 </style>

@@ -2,10 +2,23 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import i18n from '../i18n'
 import UsersView from '../admin/views/UsersView.vue'
 import { hasPerm } from '../admin/utils/hasPerm'
 import type { AdminUser } from '../admin/stores/useAdminStore'
+
+/* ───── CSS source contract (happy-dom не инжектит <style> из SFC) ───── */
+const SFC_PATH = join(process.cwd(), 'src/admin/views/UsersView.vue')
+const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8')
+
+function uvCssBlock(selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = SFC_SOURCE.match(new RegExp(esc + '\\s*\\{([^}]*)\\}'))
+  return m ? m[1]! : ''
+}
+
 
 interface MockResponse {
   ok: boolean
@@ -337,5 +350,36 @@ describe('hasPerm', () => {
     expect(hasPerm('moderator', null, 'comics')).toBe(false)
     expect(hasPerm('user', null, 'view')).toBe(true)
     expect(hasPerm('user', null, 'search')).toBe(false)
+  })
+})
+
+/* ─── CSS-контракт анимаций экспандера (паттерн .db-tool: shine + spring) ─── */
+describe('uv-expand-btn animation contract', () => {
+  it('.uv-expand-btn::after имеет shine-трансформацию translateX(-120%)', () => {
+    const block = uvCssBlock('.uv-expand-btn::after')
+    expect(block).toContain('transform: translateX(-120%)')
+    expect(block).toContain('linear-gradient(105deg')
+    expect(block).toContain('transition: transform 0.5s ease')
+  })
+
+  it('.uv-expand-btn:hover::after смещает блик в translateX(280%)', () => {
+    const block = uvCssBlock('.uv-expand-btn:hover::after')
+    expect(block).toContain('transform: translateX(280%)')
+  })
+
+  it('.uv-expand-btn svg имеет spring-переход + hover/active scale', () => {
+    const block = uvCssBlock('.uv-expand-btn svg')
+    expect(block).toContain('transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)')
+    expect(uvCssBlock('.uv-expand-btn:hover svg')).toContain('transform: scale(1.15)')
+    expect(uvCssBlock('.uv-expand-btn:active svg')).toContain('transform: scale(0.9)')
+  })
+
+  it('scoped reduced-motion guard отключает переходы экспандера', () => {
+    const m = SFC_SOURCE.match(/@media \(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/)
+    expect(m, 'UsersView.vue должен иметь свой prefers-reduced-motion guard').toBeTruthy()
+    const block = m![1]!
+    expect(block).toContain('.uv-expand-btn::after')
+    expect(block).toContain('.uv-expand-btn svg')
+    expect(block).toContain('transition: none !important')
   })
 })

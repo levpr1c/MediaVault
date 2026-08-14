@@ -323,4 +323,45 @@ describe('DashboardView file viewer (F2)', () => {
 
     wrapper.unmount()
   })
+
+  it('(j) рефреш дашборда (новый identity списка, initialIndex не менялся) НЕ сбрасывает позицию вьюера', async () => {
+    // второй dashboard-запрос возвращает СВЕЖИЙ массив (другая ссылка, тот же контент)
+    let dashboardCalls = 0
+    const fetchMock = vi.fn((url: string) => {
+      if (url.startsWith('/api/admin/metrics/history')) return Promise.resolve(okJson(history))
+      if (url === '/api/admin/metrics') return Promise.resolve(okJson(snapshot))
+      if (url === '/api/admin/dashboard') {
+        dashboardCalls += 1
+        return Promise.resolve(okJson({ recent_activity: [...activity] }))
+      }
+      return Promise.resolve(okJson({}))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    // открыли pic1.jpg (index 0) и долистали до vid2.mp4 (index 1)
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('vid2.mp4')
+
+    // рефреш дашборда: files получает НОВЫЙ массив, initialIndex не меняется
+    const refreshBtn = wrapper.findAll('.dash-btn')[0]
+    expect(refreshBtn).toBeDefined()
+    await refreshBtn.trigger('click')
+    await flushPromises()
+    expect(dashboardCalls).toBe(2)
+
+    // позиция сохраняется: остаёмся на vid2.mp4, модалка открыта
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('vid2.mp4')
+    expect($panel()).not.toBeNull()
+    expect(document.body.style.overflow).toBe('hidden')
+
+    wrapper.unmount()
+  })
 })

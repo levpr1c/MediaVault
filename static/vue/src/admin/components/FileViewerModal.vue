@@ -82,15 +82,24 @@ onUnmounted(() => {
   document.body.style.overflow = ''
 })
 
-/* ─── Открытие/закрытие: сброс индекса на открытии + scroll-lock body ─── */
+/* ─── Открытие: сброс позиции ТОЛЬКО при смене initialIndex ───
+   Родитель меняет initialIndex, когда открывает ДРУГОЙ файл. Рефреш
+   дашборда заменяет массив files (новый identity) при НЕИЗМЕННОМ
+   initialIndex — позиция листания стрелками не должна сбрасываться
+   (watch(files) перепрыгивал вьюер обратно на кликнутый файл, F3-баг). */
+watch(
+  () => props.initialIndex,
+  (idx) => {
+    currentIndex.value = Math.min(Math.max(0, idx), Math.max(0, props.files.length - 1))
+  },
+  { immediate: true },
+)
+
+/* ─── Scroll-lock body, пока модалка открыта (files не пуст) ─── */
 watch(
   () => props.files,
   (files) => {
-    const open = files.length > 0
-    if (open) {
-      currentIndex.value = Math.min(Math.max(0, props.initialIndex), files.length - 1)
-    }
-    document.body.style.overflow = open ? 'hidden' : ''
+    document.body.style.overflow = files.length > 0 ? 'hidden' : ''
   },
   { immediate: true },
 )

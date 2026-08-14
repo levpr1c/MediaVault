@@ -156,13 +156,6 @@ describe('ComicViewer.vue', () => {
       const overlay = zIndex('.cv-zoom-overlay')
       expect(toolbar).toBeGreaterThan(overlay)
     })
-
-    it('.cv-zoom-hint сдвинут вверх, чтобы не перекрываться тулбаром', () => {
-      const hint = cvCssBlock('.cv-zoom-hint')
-      const m = hint.match(/bottom:\s*(\d+)px/)
-      expect(m, '.cv-zoom-hint должен иметь bottom в px').toBeTruthy()
-      expect(Number(m![1])).toBeGreaterThan(64)
-    })
   })
 
   /* ─── F1: видео-страницы (по расширению path — type/mime в API нет) ─── */

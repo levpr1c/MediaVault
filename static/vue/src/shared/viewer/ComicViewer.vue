@@ -582,9 +582,6 @@ onUnmounted(() => {
         draggable="false"
         alt=""
       />
-      <div class="cv-zoom-hint">
-        {{ t('mv.viewer.zoomHint', 'Drag to pan · scroll to zoom · Esc to close') }}
-      </div>
       <button
         class="cv-zoom-close"
         type="button"
@@ -988,21 +985,6 @@ onUnmounted(() => {
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
   user-select: none;
   -webkit-user-drag: none;
-}
-
-.cv-zoom-hint {
-  position: absolute;
-  /* ниже — плавающий тулбар (z-index 9999 > 9998, виден поверх зум-оверлея) */
-  bottom: 76px;
-  left: 50%;
-  transform: translateX(-50%);
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 12px;
-  background: rgba(0, 0, 0, 0.4);
-  padding: 5px 12px;
-  border-radius: 999px;
-  pointer-events: none;
-  white-space: nowrap;
 }
 
 .cv-zoom-close {

@@ -60,13 +60,21 @@ function onThumbError(id: number): void {
   thumbFailed.value.add(id)
 }
 
-/* Файл для вьюера (F2): клик по recent-item открывает модалку с ComicViewer
-   (видео → <video controls>, картинки → lightbox-стиль), НЕ window.open. */
-const viewerFile = ref<ViewerFile | null>(null)
+/* Вьюер (F2): клик по recent-item открывает модалку с ComicViewer
+   (видео → <video controls>, картинки → lightbox-стиль), НЕ window.open.
+   Хранится ИНДЕКС открытого файла против ПОЛНОГО recentActivity (не
+   visibleItems — там slice(0, gridCols*3), что давало бы off-by-N для
+   стрелок); null = модалка закрыта. */
+const viewerIndex = ref<number | null>(null)
+
+/* Файлы для модалки: полный recent-список, пока модалка открыта. */
+const viewerFiles = computed<ViewerFile[]>(() => (viewerIndex.value === null ? [] : recentActivity.value))
 
 function openActivityFile(item: RecentActivityItem): void {
   if (!item.path) return
-  viewerFile.value = { path: item.path, filename: item.filename }
+  const idx = recentActivity.value.indexOf(item)
+  if (idx === -1) return
+  viewerIndex.value = idx
 }
 
 // ── Recent files grid ──
@@ -573,7 +581,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <FileViewerModal :file="viewerFile" @close="viewerFile = null" />
+    <FileViewerModal :files="viewerFiles" :initial-index="viewerIndex ?? 0" @close="viewerIndex = null" />
   </div>
 </template>
 

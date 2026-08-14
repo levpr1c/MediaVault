@@ -9,26 +9,30 @@
  * <video controls preload="metadata">; картинки — как в лайтбоксе.
  *
  * Закрытие: Esc, клик по подложке (@click.self), кнопка X в шапке.
- * ⚠ Esc-гвард: у ComicViewer'а СВОЙ window keydown (←/→/Space/зум, Esc —
- * закрыть зум). Оба обработчика срабатывают на Escape; обработчик модалки
- * зарегистрирован раньше, поэтому при открытом зум-оверлее (дочерний элемент
- * .cv-zoom-overlay) Esc закрывает ТОЛЬКО зум, а не модалку (тот же паттерн,
- * что в mediavault/ComicViewerModal).
+ * Навигация: ←/→ листают файлы переданного списка (clamp, НЕ wrap).
+ * ⚠ Зум-гвард: у ComicViewer'а СВОЙ window keydown (←/→/Space/зум, Esc —
+ * закрыть зум). Оба обработчика срабатывают на одно и то же событие;
+ * обработчик модалки зарегистрирован раньше, поэтому при открытом
+ * зум-оверлее (дочерний элемент .cv-zoom-overlay) Esc закрывает ТОЛЬКО зум,
+ * а стрелки НЕ листают файлы (тот же паттерн, что в mediavault/ComicViewerModal).
  */
-import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import type { ComicPage } from '../../shared/viewer/types'
 
-/** Файл для просмотра (проп модалки); null = закрыта. */
+/** Файл из recent-активности: путь + имя (для шапки и alt-текста). */
 export interface ViewerFile {
   path: string
   filename: string
 }
 
 const props = defineProps<{
-  file: ViewerFile | null
+  /** Полный список файлов recent-активности; пустой = модалка закрыта. */
+  files: ViewerFile[]
+  /** Индекс открытого файла в `files` (задаётся родителем при открытии). */
+  initialIndex: number
 }>()
 
 const emit = defineEmits<{
@@ -37,22 +41,39 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+/* Текущий индекс: стрелки ←/→ меняют его (clamp к [0, files.length-1]). */
+const currentIndex = ref(props.initialIndex)
+
+/* Текущий файл; null = модалка закрыта (пустой список / индекс вне границ). */
+const currentFile = computed<ViewerFile | null>(() => props.files[currentIndex.value] ?? null)
+
 /* Один файл — одна страница ридера. id=0: API его не отдаёт, ридеру не нужен
    (см. shared/viewer/types.ts — загрузчики маппят ответ так же). */
-const pages = computed<ComicPage[]>(() =>
-  props.file ? [{ id: 0, file_path: props.file.path, page_number: 1 }] : [],
-)
+const pages = computed<ComicPage[]>(() => {
+  const file = currentFile.value
+  return file ? [{ id: 0, file_path: file.path, page_number: 1 }] : []
+})
 
 function close(): void {
   emit('close')
 }
 
-/* ─── Esc: гвард против зум-оверлея ComicViewer ─── */
+/* ─── Клавиатура: Esc закрывает, ←/→ листают файлы ─── */
 function onKeydown(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') return
-  if (props.file === null) return
-  if (document.querySelector('.cv-zoom-overlay')) return // зум закрывает Esc первым
-  close()
+  if (e.key === 'Escape') {
+    if (!currentFile.value) return
+    if (document.querySelector('.cv-zoom-overlay')) return // зум закрывает Esc первым
+    close()
+    return
+  }
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+  if (!currentFile.value) return
+  if (document.querySelector('.cv-zoom-overlay')) return // зум владеет стрелками (тот же гвард)
+  e.preventDefault()
+  currentIndex.value =
+    e.key === 'ArrowRight'
+      ? Math.min(currentIndex.value + 1, props.files.length - 1)
+      : Math.max(currentIndex.value - 1, 0)
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -61,11 +82,15 @@ onUnmounted(() => {
   document.body.style.overflow = ''
 })
 
-/* ─── Scroll-lock body при открытии ─── */
+/* ─── Открытие/закрытие: сброс индекса на открытии + scroll-lock body ─── */
 watch(
-  () => props.file,
-  (file) => {
-    document.body.style.overflow = file ? 'hidden' : ''
+  () => props.files,
+  (files) => {
+    const open = files.length > 0
+    if (open) {
+      currentIndex.value = Math.min(Math.max(0, props.initialIndex), files.length - 1)
+    }
+    document.body.style.overflow = open ? 'hidden' : ''
   },
   { immediate: true },
 )
@@ -74,11 +99,11 @@ watch(
 <template>
   <Teleport to="body">
     <Transition name="fvm-modal">
-      <div v-if="file" class="fvm-backdrop" @click.self="close">
-        <div class="fvm-panel" role="dialog" aria-modal="true" :aria-label="file.filename">
+      <div v-if="currentFile" class="fvm-backdrop" @click.self="close">
+        <div class="fvm-panel" role="dialog" aria-modal="true" :aria-label="currentFile.filename">
           <!-- ── Шапка: имя файла + закрыть ── -->
           <header class="fvm-header">
-            <span class="fvm-title" :title="file.filename">{{ file.filename }}</span>
+            <span class="fvm-title" :title="currentFile.filename">{{ currentFile.filename }}</span>
             <button
               class="fvm-btn fvm-btn--icon fvm-close"
               type="button"
@@ -92,7 +117,7 @@ watch(
 
           <!-- ── Ридер ── -->
           <div class="fvm-body">
-            <ComicViewer :pages="pages" :title="file.filename" />
+            <ComicViewer :pages="pages" :title="currentFile.filename" />
           </div>
         </div>
       </div>

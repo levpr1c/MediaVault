@@ -238,4 +238,89 @@ describe('DashboardView file viewer (F2)', () => {
 
     wrapper.unmount()
   })
+
+  it('(f) ArrowRight открывает следующий файл (заголовок меняется)', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushPromises()
+
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('vid2.mp4')
+    expect($video()).not.toBeNull() // рендер переключился с img на video
+    expect(openMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('(g) ArrowLeft открывает предыдущий файл', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[1]!.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('vid2.mp4')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await flushPromises()
+
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+    expect($img()?.getAttribute('src')).toBe('/api/media?path=%2Fmedia%2Fpic1.jpg')
+    expect(openMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('(h) стрелки клампятся на границах (НЕ wrap-around)', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    // первый файл: ArrowLeft → остаёмся на pic1.jpg (нижняя граница)
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+
+    // последний файл: дважды ArrowRight → клампимся на vid2.mp4 (НЕ wrap на pic1)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushPromises()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('vid2.mp4')
+
+    wrapper.unmount()
+  })
+
+  it('(i) при открытом .cv-zoom-overlay стрелки НЕ переключают файл', async () => {
+    mockDashboardFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.dash-recent-item')[0]!.trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+
+    // эмулируем открытый зум ComicViewer (стрелки идут мимо него к модалке)
+    const overlay = document.createElement('div')
+    overlay.className = 'cv-zoom-overlay'
+    document.body.appendChild(overlay)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushPromises()
+
+    expect(document.body.querySelector('.fvm-title')?.textContent).toBe('pic1.jpg')
+    overlay.remove()
+
+    wrapper.unmount()
+  })
 })

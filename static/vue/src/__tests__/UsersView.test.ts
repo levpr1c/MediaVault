@@ -135,7 +135,8 @@ describe('UsersView', () => {
     await wrapper.findAll('.uv-user-row')[1].find('.uv-expand-btn').trigger('click')
     await nextTick()
 
-    const permRow = wrapper.find('.uv-perm-row')
+    // панель прав всегда в DOM; строка берётся по индексу — ряды чередуются
+    const permRow = wrapper.findAll('.uv-perm-row')[1]
     expect(permRow.exists()).toBe(true)
     const options = permRow.findAll('.uv-perm-select option')
     // god недоступен для назначения — только admin/moderator/user
@@ -160,8 +161,11 @@ describe('UsersView', () => {
 
     await wrapper.findAll('.uv-user-row')[1].find('.uv-expand-btn').trigger('click')
     await nextTick()
-    const select = wrapper.find('.uv-perm-select')
-    const boxes = () => wrapper.findAll('.uv-perm-check input[type="checkbox"]')
+    // строка прав bob — вторая (ряды чередуются)
+    const permRow = wrapper.findAll('.uv-perm-row')[1]
+    const select = permRow.find('.uv-perm-select')
+    // чекбоксы скоупим по строке bob — оба ряда прав теперь всегда в DOM
+    const boxes = () => permRow.findAll('.uv-perm-check input[type="checkbox"]')
 
     // moderator-пресет: view/search/download/tag
     expect((select.element as HTMLSelectElement).value).toBe('moderator')
@@ -193,7 +197,7 @@ describe('UsersView', () => {
 
     await wrapper.findAll('.uv-user-row')[1].find('.uv-expand-btn').trigger('click')
     await nextTick()
-    const permRow = wrapper.find('.uv-perm-row')
+    const permRow = wrapper.findAll('.uv-perm-row')[1]
     const boxes = permRow.findAll('.uv-perm-check input[type="checkbox"]')
     // search (индекс 1) включён вручную поверх user-пресета
     await boxes[1].setValue(true)
@@ -228,7 +232,7 @@ describe('UsersView', () => {
     await wrapper.findAll('.uv-user-row')[0].find('.uv-expand-btn').trigger('click')
     await nextTick()
 
-    const permRow = wrapper.find('.uv-perm-row')
+    const permRow = wrapper.findAll('.uv-perm-row')[0]
     const select = permRow.find('.uv-perm-select')
     expect((select.element as HTMLSelectElement).disabled).toBe(true)
     expect((select.element as HTMLSelectElement).value).toBe('god')
@@ -240,6 +244,27 @@ describe('UsersView', () => {
       expect((box.element as HTMLInputElement).disabled).toBe(true)
     }
     expect(permRow.find('.uv-perm-save').attributes('disabled')).toBeDefined()
+  })
+
+  it('(m) perm rows always in DOM; only expanded row gets .uv-perm-open', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ users })))
+    const wrapper = mountView()
+    await flushPromises()
+
+    // панели прав существуют без клика — иначе grid-rows-анимация не запустится
+    expect(wrapper.findAll('.uv-perm-row')).toHaveLength(2)
+    expect(wrapper.findAll('.uv-perm-open')).toHaveLength(0)
+
+    // раскрываем bob (id 2) — класс открытия только у его строки
+    await wrapper.findAll('.uv-user-row')[1].find('.uv-expand-btn').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.uv-perm-row')[1].classes()).toContain('uv-perm-open')
+    expect(wrapper.findAll('.uv-perm-row')[0].classes()).not.toContain('uv-perm-open')
+
+    // повторный клик закрывает панель
+    await wrapper.findAll('.uv-user-row')[1].find('.uv-expand-btn').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('.uv-perm-open')).toHaveLength(0)
   })
 
   it('(h) last-admin guard disables delete and role select for the only admin', async () => {
@@ -353,33 +378,40 @@ describe('hasPerm', () => {
   })
 })
 
-/* ─── CSS-контракт анимаций экспандера (паттерн .db-tool: shine + spring) ─── */
-describe('uv-expand-btn animation contract', () => {
-  it('.uv-expand-btn::after имеет shine-трансформацию translateX(-120%)', () => {
-    const block = uvCssBlock('.uv-expand-btn::after')
+/* ─── CSS-контракт эффектов (паттерн .db-tool: shine + spring) на ВСЕХ кнопках ─── */
+describe('uv-btn animation contract', () => {
+  it('.uv-btn::after имеет shine-трансформацию translateX(-120%)', () => {
+    const block = uvCssBlock('.uv-btn::after')
     expect(block).toContain('transform: translateX(-120%)')
     expect(block).toContain('linear-gradient(105deg')
     expect(block).toContain('transition: transform 0.5s ease')
   })
 
-  it('.uv-expand-btn:hover::after смещает блик в translateX(280%)', () => {
-    const block = uvCssBlock('.uv-expand-btn:hover::after')
+  it('.uv-btn:hover:not(:disabled)::after смещает блик в translateX(280%)', () => {
+    const block = uvCssBlock('.uv-btn:hover:not(:disabled)::after')
     expect(block).toContain('transform: translateX(280%)')
   })
 
-  it('.uv-expand-btn svg имеет spring-переход + hover/active scale', () => {
-    const block = uvCssBlock('.uv-expand-btn svg')
+  it('.uv-btn svg имеет spring-переход + hover/active scale', () => {
+    const block = uvCssBlock('.uv-btn svg')
     expect(block).toContain('transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)')
-    expect(uvCssBlock('.uv-expand-btn:hover svg')).toContain('transform: scale(1.15)')
-    expect(uvCssBlock('.uv-expand-btn:active svg')).toContain('transform: scale(0.9)')
+    expect(uvCssBlock('.uv-btn:hover:not(:disabled) svg')).toContain('transform: scale(1.15)')
+    expect(uvCssBlock('.uv-btn:active:not(:disabled) svg')).toContain('transform: scale(0.9)')
   })
 
-  it('scoped reduced-motion guard отключает переходы экспандера', () => {
+  it('.uv-perm-collapse анимирует grid-template-rows 0fr↔1fr (выезжающее меню)', () => {
+    const block = uvCssBlock('.uv-perm-collapse')
+    expect(block).toContain('display: grid')
+    expect(block).toContain('grid-template-rows: 0fr')
+    expect(uvCssBlock('.uv-perm-open .uv-perm-collapse')).toContain('grid-template-rows: 1fr')
+  })
+
+  it('scoped reduced-motion guard отключает переходы кнопок и экспандера', () => {
     const m = SFC_SOURCE.match(/@media \(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/)
     expect(m, 'UsersView.vue должен иметь свой prefers-reduced-motion guard').toBeTruthy()
     const block = m![1]!
-    expect(block).toContain('.uv-expand-btn::after')
-    expect(block).toContain('.uv-expand-btn svg')
+    expect(block).toContain('.uv-btn::after')
+    expect(block).toContain('.uv-btn svg')
     expect(block).toContain('transition: none !important')
   })
 })

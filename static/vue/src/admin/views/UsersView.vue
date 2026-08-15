@@ -217,9 +217,10 @@ function initPerms(role: string, raw: string | null): Record<Perm, boolean> {
   return out
 }
 
-function ensureDraft(u: AdminUser): void {
-  if (draft[u.id]) return
-  draft[u.id] = { role: u.role, perms: initPerms(u.role, u.permissions) }
+// Панель прав всегда в DOM (анимация grid-rows), поэтому черновик создаётся
+// лениво при любом обращении — v-model не может попасть на undefined.
+function draftFor(u: AdminUser): { role: string; perms: Record<Perm, boolean> } {
+  return (draft[u.id] ??= { role: u.role, perms: initPerms(u.role, u.permissions) })
 }
 
 function toggleExpand(u: AdminUser): void {
@@ -227,20 +228,18 @@ function toggleExpand(u: AdminUser): void {
     expandedId.value = null
     return
   }
-  ensureDraft(u)
+  draftFor(u)
   expandedId.value = u.id
 }
 
 // Смена роли → чекбоксы из пресета новой роли (ручные правки теряются).
 function onRoleChange(u: AdminUser): void {
-  const d = draft[u.id]
-  if (!d) return
+  const d = draftFor(u)
   d.perms = initPerms(d.role, null)
 }
 
 async function savePermissions(u: AdminUser): Promise<void> {
-  const d = draft[u.id]
-  if (!d) return
+  const d = draftFor(u)
   savingId.value = u.id
   try {
     await store.updateUserRole(u.id, d.role, JSON.stringify(d.perms))
@@ -347,44 +346,48 @@ async function confirmPassword(): Promise<void> {
                   </button>
                 </td>
               </tr>
-              <tr v-if="isExpanded(u)" class="uv-perm-row">
-                <td colspan="4">
-                  <transition name="uv-perm">
-                    <div class="uv-perm-panel">
-                      <div class="uv-perm-field">
-                        <span class="uv-field-label">{{ t('admin.users.role') }}</span>
-                        <select
-                          class="uv-input uv-perm-select"
-                          v-model="draft[u.id].role"
-                          :disabled="!canEditRole(u)"
-                          :title="isLastAdmin(u) ? t('admin.users.lastAdminGuard') : ''"
-                          @change="onRoleChange(u)"
+              <!-- Строка прав всегда в DOM: выезжающее меню анимируется через
+                   grid-template-rows 0fr↔1fr (transition не срабатывал под v-if) -->
+              <tr class="uv-perm-row" :class="{ 'uv-perm-open': isExpanded(u) }">
+                <td colspan="4" class="uv-perm-cell">
+                  <div class="uv-perm-collapse">
+                    <div class="uv-perm-clip">
+                      <div class="uv-perm-panel">
+                        <div class="uv-perm-field">
+                          <span class="uv-field-label">{{ t('admin.users.role') }}</span>
+                          <select
+                            class="uv-input uv-perm-select"
+                            v-model="draftFor(u).role"
+                            :disabled="!canEditRole(u)"
+                            :title="isLastAdmin(u) ? t('admin.users.lastAdminGuard') : ''"
+                            @change="onRoleChange(u)"
+                          >
+                            <template v-if="u.role === 'god'">
+                              <option value="god">{{ t('admin.users.roleGod') }}</option>
+                            </template>
+                            <template v-else>
+                              <option v-for="r in ASSIGNABLE_ROLES" :key="r" :value="r">{{ roleOptionLabel(r) }}</option>
+                            </template>
+                          </select>
+                        </div>
+                        <div class="uv-perm-checks">
+                          <span class="uv-field-label uv-perm-checks-label">{{ t('admin.users.permissions') }}</span>
+                          <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
+                            <input type="checkbox" v-model="draftFor(u).perms[p]" :disabled="!canEditPerms(u)" />
+                            <span>{{ t('admin.users.perm.' + p) }}</span>
+                          </label>
+                        </div>
+                        <button
+                          class="uv-btn uv-btn-sm uv-btn-primary uv-perm-save"
+                          :disabled="!canSave(u) || savingId === u.id"
+                          @click="savePermissions(u)"
                         >
-                          <template v-if="u.role === 'god'">
-                            <option value="god">{{ t('admin.users.roleGod') }}</option>
-                          </template>
-                          <template v-else>
-                            <option v-for="r in ASSIGNABLE_ROLES" :key="r" :value="r">{{ roleOptionLabel(r) }}</option>
-                          </template>
-                        </select>
+                          <PhFloppyDisk class="uv-btn-icon" />
+                          {{ t('admin.users.save') }}
+                        </button>
                       </div>
-                      <div class="uv-perm-checks">
-                        <span class="uv-field-label uv-perm-checks-label">{{ t('admin.users.permissions') }}</span>
-                        <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
-                          <input type="checkbox" v-model="draft[u.id].perms[p]" :disabled="!canEditPerms(u)" />
-                          <span>{{ t('admin.users.perm.' + p) }}</span>
-                        </label>
-                      </div>
-                      <button
-                        class="uv-btn uv-btn-sm uv-btn-primary uv-perm-save"
-                        :disabled="!canSave(u) || savingId === u.id"
-                        @click="savePermissions(u)"
-                      >
-                        <PhFloppyDisk class="uv-btn-icon" />
-                        {{ t('admin.users.save') }}
-                      </button>
                     </div>
-                  </transition>
+                  </div>
                 </td>
               </tr>
             </template>
@@ -555,6 +558,8 @@ async function confirmPassword(): Promise<void> {
   cursor: pointer;
   transition: all var(--transition);
   white-space: nowrap;
+  position: relative;
+  overflow: hidden;
 }
 
 .uv-btn:hover:not(:disabled) {
@@ -749,19 +754,14 @@ async function confirmPassword(): Promise<void> {
   color: var(--text2);
 }
 
-/* ─── Permissions expander (D4) ─── */
+/* ─── Permissions expander (D4): открытое состояние ─── */
 .uv-expand-btn.uv-expand-open {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-/* ─── Expander button: shine-sweep + spring иконки (паттерн .db-tool) ─── */
-.uv-expand-btn {
-  position: relative;
-  overflow: hidden;
-}
-
-.uv-expand-btn::after {
+/* ─── Все кнопки: shine-sweep + spring иконки (паттерн .db-tool) ─── */
+.uv-btn::after {
   content: '';
   position: absolute;
   top: 0;
@@ -775,28 +775,20 @@ async function confirmPassword(): Promise<void> {
   transition: transform 0.5s ease;
 }
 
-.uv-expand-btn:hover::after {
+.uv-btn:hover:not(:disabled)::after {
   transform: translateX(280%);
 }
 
-.uv-expand-btn svg {
+.uv-btn svg {
   transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.uv-expand-btn:hover svg {
+.uv-btn:hover:not(:disabled) svg {
   transform: scale(1.15);
 }
 
-.uv-expand-btn:active svg {
+.uv-btn:active:not(:disabled) svg {
   transform: scale(0.9);
-}
-
-.uv-perm-panel {
-  display: flex;
-  align-items: flex-end;
-  gap: 20px 28px;
-  flex-wrap: wrap;
-  padding: 4px 0;
 }
 
 .uv-perm-field {
@@ -1072,16 +1064,49 @@ async function confirmPassword(): Promise<void> {
   transform: translateY(8px);
 }
 
-/* ─── Permissions expander transition ─── */
-.uv-perm-enter-active,
-.uv-perm-leave-active {
-  transition: all 0.25s ease;
+/* ─── Permissions expander: «выезжающее меню» (grid-rows 0fr↔1fr) ─── */
+/* Прокладка .uv-perm-clip обязательна: паддинг на анимируемом элементе
+   не схлопывается с треком и давал бы «призрачную» строку в свёрнутом виде. */
+/* Специфичность выше .uv-table td: scoped `.uv-perm-cell[data-v]` (0,2,0)
+   проигрывает `.uv-table td[data-v]` (0,2,1) и давал «призрачную» строку 25px. */
+.uv-table td.uv-perm-cell {
+  padding: 0;
+  border-bottom: none;
 }
 
-.uv-perm-enter-from,
-.uv-perm-leave-to {
+.uv-perm-open .uv-perm-cell {
+  border-bottom: 1px solid var(--border);
+}
+
+.uv-perm-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.uv-perm-open .uv-perm-collapse {
+  grid-template-rows: 1fr;
+}
+
+.uv-perm-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.uv-perm-panel {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px 28px;
+  flex-wrap: wrap;
+  padding: 4px 16px 12px;
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateY(-6px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.uv-perm-open .uv-perm-panel {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 /* ─── Responsive ─── */
@@ -1104,11 +1129,13 @@ async function confirmPassword(): Promise<void> {
   }
 }
 
-/* ─── prefers-reduced-motion: эффекты экспандера отключены ─── */
+/* ─── prefers-reduced-motion: эффекты кнопок и экспандера отключены ─── */
 @media (prefers-reduced-motion: reduce) {
-  .uv-expand-btn,
-  .uv-expand-btn::after,
-  .uv-expand-btn svg {
+  .uv-btn,
+  .uv-btn::after,
+  .uv-btn svg,
+  .uv-perm-collapse,
+  .uv-perm-panel {
     animation: none !important;
     transition: none !important;
   }

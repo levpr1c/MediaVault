@@ -9,6 +9,7 @@ import {
   PhFloppyDisk,
   PhInfo,
   PhKey,
+  PhListChecks,
   PhShieldCheck,
   PhShieldStar,
   PhTrash,
@@ -124,6 +125,7 @@ onMounted(async () => {
   const loaded = store.settings.deployment
   if (typeof loaded === 'string') deployment.value = loaded
   void store.loadUsers()
+  void loadPresets()
 })
 
 // ── Режим развёртывания (Права доступа) ──
@@ -271,6 +273,65 @@ async function confirmPassword(): Promise<void> {
     showToast('error', errorText(err))
   }
 }
+
+// ── Role presets ──
+const PRESET_ROLES = ['user', 'moderator', 'admin'] as const
+type PresetRole = (typeof PRESET_ROLES)[number]
+
+const presetsExpanded = ref(false)
+const presetsLoading = ref(false)
+const presetsSaving = ref(false)
+const presetsDraft = reactive<Record<PresetRole, Record<Perm, boolean>>>({
+  user: {} as Record<Perm, boolean>,
+  moderator: {} as Record<Perm, boolean>,
+  admin: {} as Record<Perm, boolean>,
+})
+
+function initPresetDraft(data: Record<string, string[]>): void {
+  for (const role of PRESET_ROLES) {
+    const perms = data[role] ?? []
+    const map = {} as Record<Perm, boolean>
+    for (const p of KNOWN_PERMS) map[p] = perms.includes(p)
+    presetsDraft[role] = map
+  }
+  presetsDraft.admin.admin = true
+}
+
+async function loadPresets(): Promise<void> {
+  presetsLoading.value = true
+  try {
+    const data = await store.fetchRolePresets()
+    initPresetDraft(data)
+  } catch (err) {
+    showToast('error', errorText(err))
+  } finally {
+    presetsLoading.value = false
+  }
+}
+
+function togglePresets(): void {
+  presetsExpanded.value = !presetsExpanded.value
+}
+
+function isAdminPermForcedChecked(role: PresetRole, perm: Perm): boolean {
+  return role === 'admin' && perm === 'admin'
+}
+
+async function savePresets(): Promise<void> {
+  presetsSaving.value = true
+  try {
+    const out: Record<string, string[]> = {}
+    for (const role of PRESET_ROLES) {
+      out[role] = KNOWN_PERMS.filter((p) => presetsDraft[role][p])
+    }
+    await store.saveRolePresets(out)
+    showToast('success', t('admin.access.presetsSaved'))
+  } catch (err) {
+    showToast('error', `${t('admin.access.presetsSaveFailed')}: ${errorText(err)}`)
+  } finally {
+    presetsSaving.value = false
+  }
+}
 </script>
 
 <template>
@@ -393,6 +454,49 @@ async function confirmPassword(): Promise<void> {
             </template>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- Role presets -->
+    <div class="uv-card uv-presets-card" :class="{ 'uv-presets-open': presetsExpanded }">
+      <button class="uv-presets-header" @click="togglePresets">
+        <PhListChecks class="uv-presets-icon" />
+        <span class="uv-presets-title">{{ t('admin.access.presets') }}</span>
+        <PhCaretDown v-if="presetsExpanded" class="uv-presets-caret" />
+        <PhCaretRight v-else class="uv-presets-caret" />
+      </button>
+      <p class="uv-presets-desc">{{ t('admin.access.presetsDesc') }}</p>
+
+      <div class="uv-presets-collapse">
+        <div class="uv-presets-clip">
+          <div v-if="presetsLoading" class="uv-presets-loading">{{ t('common.loading') }}</div>
+          <div v-else class="uv-presets-grid">
+            <div v-for="role in PRESET_ROLES" :key="role" class="uv-presets-col">
+              <h3 class="uv-presets-col-title">
+                <PhShieldStar v-if="role === 'moderator'" class="uv-presets-col-icon" />
+                <PhShieldCheck v-else-if="role === 'admin'" class="uv-presets-col-icon" />
+                <PhUser v-else class="uv-presets-col-icon" />
+                {{ roleOptionLabel(role) }}
+              </h3>
+              <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
+                <input
+                  type="checkbox"
+                  v-model="presetsDraft[role][p]"
+                  :disabled="isAdminPermForcedChecked(role, p)"
+                />
+                <span>{{ t('admin.access.perm.' + p) }}</span>
+              </label>
+            </div>
+          </div>
+          <button
+            class="uv-btn uv-btn-primary uv-presets-save"
+            :disabled="presetsLoading || presetsSaving"
+            @click="savePresets"
+          >
+            <PhFloppyDisk class="uv-btn-icon" />
+            {{ t('common.save') }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -920,6 +1024,123 @@ async function confirmPassword(): Promise<void> {
   margin-top: 20px;
 }
 
+/* ─── Role presets card ─── */
+.uv-presets-card {
+  margin-top: 20px;
+  padding: 24px;
+}
+
+.uv-presets-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  font-family: var(--font);
+  color: var(--text);
+}
+
+.uv-presets-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.uv-presets-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.uv-presets-caret {
+  width: 14px;
+  height: 14px;
+  color: var(--text2);
+  margin-left: 4px;
+  transition: transform 0.2s ease;
+}
+
+.uv-presets-desc {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text2);
+  line-height: 1.5;
+}
+
+/* ─── Presets expander: same grid-rows pattern as per-user ─── */
+.uv-presets-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.uv-presets-card.uv-presets-open .uv-presets-collapse {
+  grid-template-rows: 1fr;
+}
+
+.uv-presets-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.uv-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  padding: 16px 0 8px;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.uv-presets-card.uv-presets-open .uv-presets-grid {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.uv-presets-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.uv-presets-col-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.uv-presets-col-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.uv-presets-loading {
+  padding: 16px 0;
+  text-align: center;
+  color: var(--text2);
+  font-style: italic;
+}
+
+.uv-presets-save {
+  margin-top: 12px;
+}
+
+@media (max-width: 768px) {
+  .uv-presets-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
 /* ─── Modal ─── */
 .uv-modal {
   position: fixed;
@@ -1135,7 +1356,9 @@ async function confirmPassword(): Promise<void> {
   .uv-btn::after,
   .uv-btn svg,
   .uv-perm-collapse,
-  .uv-perm-panel {
+  .uv-perm-panel,
+  .uv-presets-collapse,
+  .uv-presets-grid {
     animation: none !important;
     transition: none !important;
   }

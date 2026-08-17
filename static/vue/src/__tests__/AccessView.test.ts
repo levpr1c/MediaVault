@@ -77,6 +77,7 @@ describe('AccessView', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
       .mockResolvedValueOnce(okJson({ ok: true }))
       .mockResolvedValueOnce(okJson({
         users: [...users, { id: 3, username: 'carol', role: 'admin', permissions: null, created_at: '2026-01-03 10:00:00' }],
@@ -93,14 +94,14 @@ describe('AccessView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls).toHaveLength(4)
+    expect(calls).toHaveLength(5)
     expect(calls[0][0]).toBe('/api/settings')
     expect(calls[1][0]).toBe('/api/admin/access')
-    expect(calls[2][0]).toBe('/api/admin/access')
-    expect(calls[2][1]).toMatchObject({ method: 'POST' })
-    expect(JSON.parse(calls[2][1].body)).toEqual({ username: 'carol', password: 'secret123', role: 'admin' })
-    // refresh после успешного добавления
+    expect(calls[2][0]).toBe('/api/admin/role-presets')
     expect(calls[3][0]).toBe('/api/admin/access')
+    expect(calls[3][1]).toMatchObject({ method: 'POST' })
+    expect(JSON.parse(calls[3][1].body)).toEqual({ username: 'carol', password: 'secret123', role: 'admin' })
+    expect(calls[4][0]).toBe('/api/admin/access')
     expect(wrapper.text()).toContain('carol')
   })
 
@@ -108,6 +109,7 @@ describe('AccessView', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
       .mockResolvedValueOnce(okJson({ ok: true }))
       .mockResolvedValueOnce(okJson({ users: [users[0]] }))
     vi.stubGlobal('fetch', fetchMock)
@@ -121,8 +123,8 @@ describe('AccessView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls[2][0]).toBe('/api/admin/access/2')
-    expect(calls[2][1]).toMatchObject({ method: 'DELETE' })
+    expect(calls[3][0]).toBe('/api/admin/access/2')
+    expect(calls[3][1]).toMatchObject({ method: 'DELETE' })
     expect(wrapper.text()).not.toContain('bob')
     expect(wrapper.text()).toContain('root')
   })
@@ -189,6 +191,7 @@ describe('AccessView', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
       .mockResolvedValueOnce(okJson({ ok: true }))
       .mockResolvedValueOnce(okJson({ users }))
     vi.stubGlobal('fetch', fetchMock)
@@ -205,9 +208,9 @@ describe('AccessView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls[2][0]).toBe('/api/admin/access/2/role')
-    expect(calls[2][1]).toMatchObject({ method: 'POST' })
-    const body = JSON.parse(calls[2][1].body)
+    expect(calls[3][0]).toBe('/api/admin/access/2/role')
+    expect(calls[3][1]).toMatchObject({ method: 'POST' })
+    const body = JSON.parse(calls[3][1].body)
     expect(body.role).toBe('user')
     expect(JSON.parse(body.permissions)).toEqual({
       view: true,
@@ -290,6 +293,7 @@ describe('AccessView', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
       .mockResolvedValueOnce(failJson(400, 'UNIQUE constraint failed'))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountView()
@@ -301,7 +305,7 @@ describe('AccessView', () => {
     await wrapper.find('.uv-add-submit').trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(wrapper.find('.uv-toast-error').exists()).toBe(true)
     expect(wrapper.find('.uv-toast-error').text()).toContain('UNIQUE constraint failed')
     expect(wrapper.findAll('.uv-user-row')).toHaveLength(2)
@@ -323,6 +327,7 @@ describe('AccessView', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
       .mockResolvedValueOnce(okJson({ ok: true }))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountView()
@@ -333,10 +338,10 @@ describe('AccessView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls).toHaveLength(3)
-    expect(calls[2][0]).toBe('/api/settings')
-    expect(calls[2][1]).toMatchObject({ method: 'POST' })
-    expect(JSON.parse(calls[2][1].body)).toEqual({ deployment: 'public' })
+    expect(calls).toHaveLength(4)
+    expect(calls[3][0]).toBe('/api/settings')
+    expect(calls[3][1]).toMatchObject({ method: 'POST' })
+    expect(JSON.parse(calls[3][1].body)).toEqual({ deployment: 'public' })
     expect(wrapper.find('.uv-toast-success').text()).toContain('Deployment saved')
   })
 
@@ -344,6 +349,7 @@ describe('AccessView', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
       .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
       .mockResolvedValueOnce(failJson(500, 'boom'))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountView()
@@ -353,9 +359,119 @@ describe('AccessView', () => {
     await wrapper.find('.uv-deploy-save').trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(wrapper.find('.uv-toast-error').exists()).toBe(true)
     expect(wrapper.find('.uv-toast-error').text()).toContain('boom')
+  })
+})
+
+const defaultPresets: Record<string, string[]> = {
+  user: ['view', 'comics', 'search', 'settings'],
+  moderator: ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download'],
+  admin: ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'],
+}
+
+function mountWithPresets(presets: Record<string, string[]> = defaultPresets) {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
+    .mockResolvedValueOnce(okJson({ users }))
+    .mockResolvedValueOnce(okJson({ presets }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mountView()
+  return { wrapper, fetchMock }
+}
+
+describe('Role presets editor', () => {
+  it('(p1) renders 3 columns with correct role labels', async () => {
+    const { wrapper } = mountWithPresets()
+    await flushPromises()
+
+    await wrapper.find('.uv-presets-header').trigger('click')
+    await nextTick()
+
+    const cols = wrapper.findAll('.uv-presets-col')
+    expect(cols).toHaveLength(3)
+    const titles = cols.map((c) => c.find('.uv-presets-col-title').text())
+    expect(titles).toEqual(['User', 'Moderator', 'Admin'])
+  })
+
+  it('(p2) renders 8 checkboxes per column', async () => {
+    const { wrapper } = mountWithPresets()
+    await flushPromises()
+
+    await wrapper.find('.uv-presets-header').trigger('click')
+    await nextTick()
+
+    const cols = wrapper.findAll('.uv-presets-col')
+    for (const col of cols) {
+      const checks = col.findAll('.uv-perm-check input[type="checkbox"]')
+      expect(checks).toHaveLength(8)
+    }
+  })
+
+  it('(p3) admin column: admin perm checkbox forced checked + disabled', async () => {
+    const { wrapper } = mountWithPresets()
+    await flushPromises()
+
+    await wrapper.find('.uv-presets-header').trigger('click')
+    await nextTick()
+
+    const adminCol = wrapper.findAll('.uv-presets-col')[2]
+    const checks = adminCol.findAll('.uv-perm-check input[type="checkbox"]')
+    const adminCheck = checks[7]
+    expect((adminCheck.element as HTMLInputElement).checked).toBe(true)
+    expect((adminCheck.element as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('(p4) save triggers POST /api/admin/role-presets with correct body', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
+      .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.uv-presets-header').trigger('click')
+    await nextTick()
+
+    await wrapper.find('.uv-presets-save').trigger('click')
+    await flushPromises()
+
+    const postCall = fetchMock.mock.calls.find(
+      (c: unknown[]) => c[0] === '/api/admin/role-presets' && (c[1] as Record<string, unknown>)?.method === 'POST',
+    )
+    expect(postCall).toBeDefined()
+    const body = JSON.parse((postCall![1] as RequestInit).body as string)
+    expect(body.presets.user).toEqual(['view', 'comics', 'search', 'settings'])
+    expect(body.presets.moderator).toEqual(['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download'])
+    expect(body.presets.admin).toEqual(['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'])
+    expect(wrapper.find('.uv-toast-success').text()).toContain('Role presets saved')
+  })
+
+  it('(p5) presets are fetched on mount (GET /api/admin/role-presets)', async () => {
+    const { fetchMock } = mountWithPresets()
+    await flushPromises()
+
+    const getCalls = fetchMock.mock.calls.filter((c: unknown[]) => c[0] === '/api/admin/role-presets')
+    expect(getCalls).toHaveLength(1)
+    expect(getCalls[0][1]).toBeUndefined()
+  })
+
+  it('(p6) toggle collapses and re-expands the presets grid', async () => {
+    const { wrapper } = mountWithPresets()
+    await flushPromises()
+
+    expect(wrapper.find('.uv-presets-open').exists()).toBe(false)
+
+    await wrapper.find('.uv-presets-header').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.uv-presets-open').exists()).toBe(true)
+
+    await wrapper.find('.uv-presets-header').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.uv-presets-open').exists()).toBe(false)
   })
 })
 

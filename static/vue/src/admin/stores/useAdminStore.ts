@@ -179,6 +179,21 @@ export const useAdminStore = defineStore('admin', () => {
     await loadUsers()
   }
 
+  // ── Role presets (C4) ──
+
+  async function fetchRolePresets(): Promise<Record<string, string[]>> {
+    const data = await fetchJson<{ presets: Record<string, string[]> }>('/api/admin/role-presets')
+    return data.presets ?? {}
+  }
+
+  async function saveRolePresets(presets: Record<string, string[]>): Promise<void> {
+    await mutateJson('/api/admin/role-presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ presets }),
+    })
+  }
+
   // ── Settings (P4) ──
   // Частичный patch через POST /api/settings (misc.py); settings обновляем
   // локально без повторного GET — это единственное место мутации настроек.
@@ -208,6 +223,8 @@ export const useAdminStore = defineStore('admin', () => {
     deleteUser,
     updateUserRole,
     setPassword,
+    fetchRolePresets,
+    saveRolePresets,
     saveSettings,
   }
 })

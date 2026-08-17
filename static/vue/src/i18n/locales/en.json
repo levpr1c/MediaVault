@@ -501,6 +501,8 @@
       "settings": "Application preferences"
     },
     "quickAccess": "Quick access",
+    "allApps": "All apps",
+    "count": { "available": "{n} available" },
     "items": {
       "gallery": "Gallery",
       "search": "Search",

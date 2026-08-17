@@ -1,0 +1,293 @@
+<script setup lang="ts">
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { motion, AnimatePresence } from 'motion-v'
+import { PhArrowRight, PhLock } from '@phosphor-icons/vue'
+import PortalToolbar from './PortalToolbar.vue'
+import { SECTIONS, visibleRoutes, sectionVisible, type Section } from './routes'
+import { initPortalStore, store } from './store'
+
+const { t } = useI18n()
+
+/* ---------- init ---------- */
+onMounted(async () => {
+  await initPortalStore()
+  document.addEventListener('mousemove', onMove)
+  document.addEventListener('mouseleave', onDocLeave)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousemove', onMove)
+  document.removeEventListener('mouseleave', onDocLeave)
+  if (rafId) cancelAnimationFrame(rafId)
+})
+
+/* ---------- selection ---------- */
+const selected = ref<string | null>(null)
+
+function toggle(id: string): void {
+  selected.value = selected.value === id ? null : id
+}
+
+const selectedSection = computed(() => SECTIONS.find((s) => s.id === selected.value) ?? null)
+
+const activeRoutes = computed(() =>
+  selectedSection.value ? visibleRoutes(selectedSection.value) : [],
+)
+
+const visibleGroups = computed(() => SECTIONS.filter(sectionVisible))
+
+/* ---------- grid parallax ---------- */
+const gridEl = ref<HTMLElement | null>(null)
+const px = ref(0)
+const py = ref(0)
+let rafId = 0
+
+function onMove(e: MouseEvent): void {
+  if (rafId) return
+  rafId = requestAnimationFrame(() => {
+    const el = gridEl.value
+    if (el) {
+      const r = el.getBoundingClientRect()
+      px.value = ((e.clientX - r.left - r.width / 2) / r.width) * 10
+      py.value = ((e.clientY - r.top - r.height / 2) / r.height) * 10
+    }
+    rafId = 0
+  })
+}
+
+function onDocLeave(): void {
+  if (rafId) cancelAnimationFrame(rafId)
+  rafId = 0
+  px.value = 0
+  py.value = 0
+}
+
+/* ---------- M3 color tokens per section ---------- */
+function accentToken(s: Section): string {
+  const map: Record<string, string> = {
+    mediavault: 'var(--v2c-primary)',
+    content: 'var(--v2c-secondary)',
+    admin: 'var(--v2c-tertiary)',
+    settings: 'var(--v2c-quaternary)',
+  }
+  return map[s.id] ?? 'var(--v2c-primary)'
+}
+
+function containerToken(s: Section): string {
+  const map: Record<string, string> = {
+    mediavault: 'var(--v2c-primary-container)',
+    content: 'var(--v2c-secondary-container)',
+    admin: 'var(--v2c-tertiary-container)',
+    settings: 'var(--v2c-quaternary-container)',
+  }
+  return map[s.id] ?? 'var(--v2c-primary-container)'
+}
+</script>
+
+<template>
+  <div class="v2c">
+    <!-- Background: floating blobs + grain -->
+    <div class="v2c-bg" aria-hidden="true">
+      <div class="blob blob--a" />
+      <div class="blob blob--b" />
+    </div>
+    <div class="grain" aria-hidden="true" />
+
+    <!-- Brand bar -->
+    <motion.header
+      class="v2c-brand"
+      :initial="{ opacity: 0, y: -14 }"
+      :animate="{ opacity: 1, y: 0 }"
+      :transition="{ type: 'spring', stiffness: 220, damping: 22 }"
+    >
+      <span class="v2c-wordmark">Media<b>Vault</b></span>
+      <span class="v2c-portal-badge">{{ t('portal.title') }}</span>
+    </motion.header>
+
+    <!-- Toolbar (theme + lang) -->
+    <motion.div
+      class="v2c-toolbar"
+      :initial="{ opacity: 0, y: -14 }"
+      :animate="{ opacity: 1, y: 0 }"
+      :transition="{ type: 'spring', stiffness: 220, damping: 22 }"
+    >
+      <PortalToolbar />
+    </motion.div>
+
+    <!-- Warning banner for empty media dir -->
+    <AnimatePresence>
+      <motion.div
+        v-if="store.mediaDirEmpty"
+        key="media-warn"
+        class="v2c-banner"
+        role="alert"
+        :initial="{ y: -48, opacity: 0 }"
+        :animate="{ y: 0, opacity: 1 }"
+        :exit="{ y: -48, opacity: 0 }"
+        :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
+      >
+        <span class="v2c-banner-dot" aria-hidden="true" />
+        <span class="v2c-banner-text">{{ t('portal.warningMediaDir') }}</span>
+      </motion.div>
+    </AnimatePresence>
+
+    <!-- Main content -->
+    <main class="v2c-main">
+      <!-- Tile grid (2x2 with parallax) -->
+      <div ref="gridEl" class="v2c-grid" :style="{ transform: `translate(${px}px, ${py}px)` }">
+        <AnimatePresence>
+          <motion.button
+            v-for="(section, i) in SECTIONS"
+            :key="section.id"
+            class="v2c-tile"
+            :class="{
+              'v2c-tile--locked': !sectionVisible(section),
+              'v2c-tile--on': selected === section.id,
+            }"
+            type="button"
+            :style="{
+              '--v2c-accent': accentToken(section),
+              '--v2c-container': containerToken(section),
+            }"
+            :initial="{ opacity: 0, y: 34, scale: 0.9 }"
+            :animate="{ opacity: 1, y: 0, scale: 1 }"
+            :exit="{ opacity: 0, scale: 0.9, y: 12 }"
+            :transition="{ type: 'spring', stiffness: 210, damping: 21, delay: 0.08 + i * 0.09 }"
+            :while-hover="{ scale: 1.03, y: -5 }"
+            :while-tap="{ scale: 0.96 }"
+            @click="toggle(section.id)"
+          >
+            <div class="v2c-icon-box">
+              <component :is="section.icon" :size="28" :weight="'duotone'" />
+            </div>
+
+            <h3 class="v2c-name">{{ t(section.nameKey) }}</h3>
+            <p class="v2c-desc">{{ t(section.descKey) }}</p>
+
+            <span class="v2c-chip">
+              {{ t('portal.count.available', { n: visibleRoutes(section).length }) }}
+            </span>
+
+            <!-- Prismatic glow ring (layout-animated) -->
+            <AnimatePresence>
+              <motion.span
+                v-if="selected === section.id"
+                class="v2c-glow-wrap"
+                layout-id="v2c-glow"
+                layout="position"
+                :style="{ '--glow-accent': accentToken(section) }"
+                :exit="{ opacity: 0, scaleY: 0, scaleX: 1.6, filter: 'blur(24px) brightness(0.3) saturate(0.5)', transition: { duration: 0.4, ease: [0.4, 0, 1, 1] } }"
+                :transition="{ layout: { type: 'spring', stiffness: 200, damping: 22 } }"
+              >
+                <span class="v2c-glow-crt" />
+              </motion.span>
+            </AnimatePresence>
+
+            <!-- Lock overlay -->
+            <div v-if="!sectionVisible(section)" class="v2c-lock">
+              <PhLock :size="18" :weight="'duotone'" />
+              <span>{{ t('portal.locked') }}</span>
+            </div>
+          </motion.button>
+        </AnimatePresence>
+      </div>
+
+      <!-- Quick-access panel / All apps panel -->
+      <AnimatePresence mode="wait">
+        <motion.section
+          v-if="selectedSection"
+          :key="`qa-${selectedSection.id}`"
+          class="v2c-panel"
+          :style="{ '--glow-accent': accentToken(selectedSection) }"
+          :initial="{ opacity: 0, y: 20 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :exit="{ opacity: 0, y: -12 }"
+          :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
+        >
+          <div class="v2c-panel-head">
+            <span class="v2c-panel-dot" :style="{ background: accentToken(selectedSection) }" />
+            <h4 class="v2c-panel-title">
+              {{ t('portal.quickAccess') }}
+              <span class="v2c-panel-app" :style="{ color: accentToken(selectedSection) }">
+                {{ t(selectedSection.nameKey) }}
+              </span>
+            </h4>
+          </div>
+
+          <div class="v2c-pills">
+            <AnimatePresence>
+              <motion.a
+                v-for="(r, ri) in activeRoutes"
+                :key="r.id"
+                class="v2c-pill"
+                :href="r.href"
+                :initial="{ opacity: 0, scale: 0.82, y: 12 }"
+                :animate="{ opacity: 1, scale: 1, y: 0 }"
+                :exit="{ opacity: 0, scale: 0.86, y: 6 }"
+                :transition="{ type: 'spring', stiffness: 320, damping: 22, delay: ri * 0.05 }"
+              >
+                <span class="v2c-pill-dot" :style="{ background: accentToken(selectedSection) }" />
+                <component :is="r.icon" :size="16" :weight="'duotone'" class="v2c-pill-ico" />
+                <span class="v2c-pill-label">{{ t(r.labelKey) }}</span>
+                <PhArrowRight :size="14" class="v2c-pill-arrow" />
+              </motion.a>
+            </AnimatePresence>
+          </div>
+        </motion.section>
+
+        <!-- Default: show all visible sections grouped -->
+        <motion.section
+          v-else
+          key="all"
+          class="v2c-panel"
+          :initial="{ opacity: 0, y: 20 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :exit="{ opacity: 0, y: -12 }"
+          :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
+        >
+          <div class="v2c-panel-head">
+            <h4 class="v2c-panel-title">{{ t('portal.allApps') }}</h4>
+          </div>
+
+          <div class="v2c-groups">
+            <AnimatePresence>
+              <div
+                v-for="section in visibleGroups"
+                :key="section.id"
+                class="v2c-group"
+                :layout="true"
+                :transition="{ type: 'spring', stiffness: 220, damping: 26 }"
+              >
+                <span
+                  class="v2c-group-label"
+                  :style="{ color: accentToken(section) }"
+                >
+                  {{ t(section.nameKey) }}
+                </span>
+                <div class="v2c-pills">
+                  <AnimatePresence>
+                    <motion.a
+                      v-for="r in visibleRoutes(section)"
+                      :key="r.id"
+                      class="v2c-pill"
+                      :href="r.href"
+                      :initial="{ opacity: 0, scale: 0.82, y: 12 }"
+                      :animate="{ opacity: 1, scale: 1, y: 0 }"
+                      :exit="{ opacity: 0, scale: 0.86, y: 6 }"
+                      :transition="{ type: 'spring', stiffness: 320, damping: 22 }"
+                    >
+                      <span class="v2c-pill-dot" :style="{ background: accentToken(section) }" />
+                      <component :is="r.icon" :size="16" :weight="'duotone'" class="v2c-pill-ico" />
+                      <span class="v2c-pill-label">{{ t(r.labelKey) }}</span>
+                      <PhArrowRight :size="14" class="v2c-pill-arrow" />
+                    </motion.a>
+                  </AnimatePresence>
+                </div>
+              </div>
+            </AnimatePresence>
+          </div>
+        </motion.section>
+      </AnimatePresence>
+    </main>
+  </div>
+</template>

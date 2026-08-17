@@ -501,6 +501,8 @@
       "settings": "Параметры приложения"
     },
     "quickAccess": "Быстрый доступ",
+    "allApps": "Все приложения",
+    "count": { "available": "{n} доступно" },
     "items": {
       "gallery": "Галерея",
       "search": "Поиск",

@@ -127,8 +127,13 @@ async def login_page(request: Request):
 @pages_router.get('/')
 async def index(request: Request, user: dict = Depends(require_permission('view'))):
     s = _get_settings()
-    username = request.session.get('username') if request.session.get('authenticated') else None
-    return render_template(request, 'home.html', page='home', s=s, username=username)
+    media_dir = s.get('media_dir', '')
+    media_dir_empty = True
+    if media_dir:
+        import os
+        media_dir_empty = not (os.path.isdir(media_dir) and os.listdir(media_dir))
+    mv_home_config = {'media_dir': media_dir, 'media_dir_empty': media_dir_empty}
+    return render_template(request, 'home.html', page='home', s=s, mv_home_config=mv_home_config)
 
 
 # ───────────────────────────────────────────────────────

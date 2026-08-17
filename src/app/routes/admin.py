@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 
 from ..auth import _invalidate_users_cache, require_admin, require_auth
-from ..config import _DB_PATH, load_settings, save_settings
+from ..config import DEFAULT_ROLE_PRESETS, _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
 from ..helpers import log_debug_red
 
@@ -25,14 +25,9 @@ from ..state import settings as _settings, spawn_task
 # users.permissions — JSON-строка {perm: bool}; пресеты ролей ниже.
 # has_permission() — backend-зеркало фронтовой hasPerm (D1: гейт download).
 
-KNOWN_PERMS: tuple[str, ...] = ('view', 'search', 'download', 'tag', 'comics', 'admin')
+KNOWN_PERMS: tuple[str, ...] = ('view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin')
 
-ROLE_PRESETS: dict[str, list[str]] = {
-    'god': ['view', 'search', 'download', 'tag', 'comics', 'admin'],
-    'admin': ['view', 'search', 'download', 'tag', 'comics', 'admin'],
-    'moderator': ['view', 'search', 'download', 'tag'],
-    'user': ['view'],
-}
+ROLE_PRESETS: dict[str, list[str]] = DEFAULT_ROLE_PRESETS
 
 ASSIGNABLE_ROLES: tuple[str, ...] = ('admin', 'moderator', 'user')
 
@@ -66,9 +61,18 @@ def normalize_permissions(raw) -> str | None:
     return json.dumps(out)
 
 
+def _effective_role_presets() -> dict[str, list[str]]:
+    settings = load_settings()
+    stored = settings.get('role_presets')
+    merged = {**DEFAULT_ROLE_PRESETS, **(stored or {})}
+    merged['god'] = list(KNOWN_PERMS)
+    return merged
+
+
 def preset_permissions(role: str) -> str:
     """JSON-строка пресета прав для роли (неизвестные роли → пресет user)."""
-    perms = ROLE_PRESETS.get(role, ROLE_PRESETS['user'])
+    presets = _effective_role_presets()
+    perms = presets.get(role, presets.get('user', list(KNOWN_PERMS)))
     return json.dumps({p: True for p in perms})
 
 
@@ -82,7 +86,8 @@ def has_permission(role: str | None, permissions: str | None, perm: str) -> bool
             data = json.loads(parsed)
             if perm in data:
                 return bool(data[perm])
-    return perm in ROLE_PRESETS.get(role or 'user', ROLE_PRESETS['user'])
+    presets = _effective_role_presets()
+    return perm in presets.get(role or 'user', presets.get('user', list(KNOWN_PERMS)))
 
 
 def require_permission(perm: str):

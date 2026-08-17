@@ -9,17 +9,17 @@
  * D4: используется в UsersView (редактор прав) и D1 (фронт-гейт кнопок).
  */
 
-export const KNOWN_PERMS = ['view', 'search', 'download', 'tag', 'comics', 'admin'] as const
+export const KNOWN_PERMS = ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'] as const
 
 export type Perm = (typeof KNOWN_PERMS)[number]
 
 export type UserRole = 'god' | 'admin' | 'moderator' | 'user'
 
 export const ROLE_PRESETS: Record<UserRole, readonly Perm[]> = {
-  god: ['view', 'search', 'download', 'tag', 'comics', 'admin'],
-  admin: ['view', 'search', 'download', 'tag', 'comics', 'admin'],
-  moderator: ['view', 'search', 'download', 'tag'],
-  user: ['view'],
+  god: ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'],
+  admin: ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'],
+  moderator: ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download'],
+  user: ['view', 'comics', 'search', 'settings'],
 }
 
 export const ASSIGNABLE_ROLES: readonly UserRole[] = ['admin', 'moderator', 'user']

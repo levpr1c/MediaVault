@@ -4,6 +4,7 @@
          _IMAGE_EXTS, _VIDEO_EXTS, _AUDIO_EXTS, _MEDIA_EXTS,
          _AUTO_TAG_MAP, _THUMB_LARGE, _THUMB_XL, _THUMB_RATIO_LIMIT,
          META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA,
+         DEFAULT_ROLE_PRESETS,
          load_settings, save_settings
 """
 
@@ -91,6 +92,15 @@ _DEFAULT_SETTINGS = {
     'session_https_only': False,
     # Режим развёртывания (выбирается на /setup): 'personal' | 'public' (binding run.py не меняет)
     'deployment': 'personal',
+}
+
+# ── Пресеты ролей по умолчанию ─────────────────────────────────────────
+
+DEFAULT_ROLE_PRESETS: dict[str, list[str]] = {
+    'god': ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'],
+    'admin': ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'],
+    'moderator': ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download'],
+    'user': ['view', 'comics', 'search', 'settings'],
 }
 
 

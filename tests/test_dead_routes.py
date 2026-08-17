@@ -8,7 +8,6 @@ The catchall at pages.py (content_mgmt_catchall) now serves the SPA shell
 only for a whitelist of live routes and raises HTTP 404 for anything else.
 """
 
-import re
 from pathlib import Path
 
 # ── Deleted URLs (C6) ─────────────────────────────────────────────────

@@ -199,7 +199,7 @@ async def mediavault_comics_catchall(request: Request, path: str, user: dict = D
 
 
 @pages_router.get('/popular-tags')
-async def popular_tags_route(request: Request, user: dict = Depends(require_permission('view'))):
+async def popular_tags_route(request: Request):
     s = _get_settings()
     return render_template(request, 'shared/popular_tags.html', page='popular_tags', s=s)
 
@@ -210,18 +210,18 @@ async def popular_tags_route(request: Request, user: dict = Depends(require_perm
 
 
 @pages_router.get('/comics')
-async def comics_route(request: Request, user: dict = Depends(require_permission('comics'))):
+async def comics_route(request: Request):
     return RedirectResponse('/mediavault/comics', status_code=303)
 
 
 @pages_router.get('/comics/list')
-async def comics_list_route(request: Request, user: dict = Depends(require_permission('comics'))):
+async def comics_list_route(request: Request):
     """Legacy comics list → SPA base (bookmark preservation)."""
     return RedirectResponse('/mediavault/comics/', status_code=303)
 
 
 @pages_router.get('/comics/view')
-async def comics_view_route(request: Request, user: dict = Depends(require_permission('comics'))):
+async def comics_view_route(request: Request):
     """Legacy reader → SPA comic reader (bookmark preservation).
 
     Old URL: /comics/view?id=<comic_id>&p=<page>.

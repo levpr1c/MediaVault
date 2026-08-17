@@ -18,6 +18,7 @@ from .. import render_template
 from ..auth import require_admin
 from ..config import SETTINGS_FILE
 from ..database import get_async_session
+from .admin import require_any_permission, require_permission
 
 pages_router = APIRouter()
 
@@ -124,7 +125,7 @@ async def login_page(request: Request):
 
 
 @pages_router.get('/')
-async def index(request: Request):
+async def index(request: Request, user: dict = Depends(require_permission('view'))):
     s = _get_settings()
     username = request.session.get('username') if request.session.get('authenticated') else None
     return render_template(request, 'home.html', page='home', s=s, username=username)
@@ -136,19 +137,19 @@ async def index(request: Request):
 
 
 @pages_router.get('/mediavault/gallery')
-async def mediavault_gallery_route(request: Request):
+async def mediavault_gallery_route(request: Request, user: dict = Depends(require_permission('view'))):
     s = _get_settings()
     return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
 
 
 @pages_router.get('/mediavault')
-async def mediavault_route(request: Request):
+async def mediavault_route(request: Request, user: dict = Depends(require_permission('view'))):
     """MV SPA base. Redirect to trailing-slash URL (createWebHistory)."""
     return RedirectResponse('/mediavault/', status_code=303)
 
 
 @pages_router.get('/mediavault/')
-async def mediavault_spa_base(request: Request):
+async def mediavault_spa_base(request: Request, user: dict = Depends(require_permission('view'))):
     """MV SPA base shell (catalog)."""
     s = _get_settings()
     mv_role, mv_permissions = await _mv_shell_auth(request)
@@ -159,7 +160,7 @@ async def mediavault_spa_base(request: Request):
 
 
 @pages_router.get('/mediavault/search')
-async def mediavault_search_route(request: Request):
+async def mediavault_search_route(request: Request, user: dict = Depends(require_permission('search'))):
     """MV Search SPA shell (D1: ContentSearch перенесён из CM)."""
     s = _get_settings()
     mv_role, mv_permissions = await _mv_shell_auth(request)
@@ -170,19 +171,19 @@ async def mediavault_search_route(request: Request):
 
 
 @pages_router.get('/mediavault/comics')
-async def mediavault_comics_route(request: Request):
+async def mediavault_comics_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """Comics SPA base. Redirect to trailing-slash URL (createWebHistory)."""
     return RedirectResponse('/mediavault/comics/', status_code=303)
 
 
 @pages_router.get('/mediavault/comics/view')
-async def mediavault_comics_view_route(request: Request):
+async def mediavault_comics_view_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """MV alias for the legacy reader → SPA comic (bookmark preservation)."""
     return RedirectResponse(_comics_view_redirect_url(request), status_code=303)
 
 
 @pages_router.get('/mediavault/comics/{path:path}')
-async def mediavault_comics_catchall(request: Request, path: str):
+async def mediavault_comics_catchall(request: Request, path: str, user: dict = Depends(require_permission('comics'))):
     """SPA shell for /mediavault/comics/* deep links (200, not redirect)."""
     s = _get_settings()
     mv_role, mv_permissions = await _mv_shell_auth(request)
@@ -193,7 +194,7 @@ async def mediavault_comics_catchall(request: Request, path: str):
 
 
 @pages_router.get('/popular-tags')
-async def popular_tags_route(request: Request):
+async def popular_tags_route(request: Request, user: dict = Depends(require_permission('view'))):
     s = _get_settings()
     return render_template(request, 'shared/popular_tags.html', page='popular_tags', s=s)
 
@@ -204,18 +205,18 @@ async def popular_tags_route(request: Request):
 
 
 @pages_router.get('/comics')
-async def comics_route(request: Request):
+async def comics_route(request: Request, user: dict = Depends(require_permission('comics'))):
     return RedirectResponse('/mediavault/comics', status_code=303)
 
 
 @pages_router.get('/comics/list')
-async def comics_list_route(request: Request):
+async def comics_list_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """Legacy comics list → SPA base (bookmark preservation)."""
     return RedirectResponse('/mediavault/comics/', status_code=303)
 
 
 @pages_router.get('/comics/view')
-async def comics_view_route(request: Request):
+async def comics_view_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """Legacy reader → SPA comic reader (bookmark preservation).
 
     Old URL: /comics/view?id=<comic_id>&p=<page>.
@@ -229,10 +230,8 @@ async def comics_view_route(request: Request):
 
 
 @pages_router.get('/content-mgmt/tags-auto')
-async def content_mgmt_tags_auto(request: Request):
+async def content_mgmt_tags_auto(request: Request, user: dict = Depends(require_permission('tag'))):
     """TagFetch Auto: SSE-поток поиска тегов."""
-    if request.session.get('role') != 'admin':
-        return RedirectResponse('/', status_code=303)
     s = _get_settings()
     return render_template(
         request, 'tagfetch/auto.html', page='tagfetch', subview='auto', s=s, cm_tab='auto',
@@ -240,10 +239,8 @@ async def content_mgmt_tags_auto(request: Request):
 
 
 @pages_router.get('/content-mgmt/tags-manual')
-async def content_mgmt_tags_manual(request: Request):
+async def content_mgmt_tags_manual(request: Request, user: dict = Depends(require_permission('tag'))):
     """TagFetch Manual: браузер файлов + ручной fetch тегов."""
-    if request.session.get('role') != 'admin':
-        return RedirectResponse('/', status_code=303)
     s = _get_settings()
     return render_template(
         request, 'tagfetch/manual.html', page='tagfetch', subview='manual', s=s, cm_tab='manual',
@@ -251,35 +248,35 @@ async def content_mgmt_tags_manual(request: Request):
 
 
 @pages_router.get('/content-mgmt/tags-manage')
-async def content_mgmt_tags_manage(request: Request, user: dict = Depends(require_admin)):
+async def content_mgmt_tags_manage(request: Request, user: dict = Depends(require_permission('tag'))):
     """Tags management → Content Management SPA shell (tabs Files/Groups)."""
     s = _get_settings()
     return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
 @pages_router.get('/content-mgmt/tags-group')
-async def content_mgmt_tags_group(request: Request, user: dict = Depends(require_admin)):
+async def content_mgmt_tags_group(request: Request, user: dict = Depends(require_permission('tag'))):
     """Tag groups/categories → Content Management SPA shell."""
     s = _get_settings()
     return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
 @pages_router.get('/content-mgmt/comics-edit')
-async def content_mgmt_comics_edit(request: Request, user: dict = Depends(require_admin)):
+async def content_mgmt_comics_edit(request: Request, user: dict = Depends(require_permission('comics-edit'))):
     """Comics editor → Content Management SPA shell."""
     s = _get_settings()
     return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
 @pages_router.get('/content-mgmt/')
-async def content_mgmt_index(request: Request, user: dict = Depends(require_admin)):
+async def content_mgmt_index(request: Request, user: dict = Depends(require_any_permission('tag', 'comics-edit'))):
     """Content Management SPA base (trailing slash for createWebHistory)."""
     s = _get_settings()
     return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
 
 
 @pages_router.get('/content-mgmt/{path:path}')
-async def content_mgmt_catchall(request: Request, path: str, user: dict = Depends(require_admin)):
+async def content_mgmt_catchall(request: Request, path: str, user: dict = Depends(require_any_permission('tag', 'comics-edit'))):
     """Content Management SPA deep links (200, not redirect — bookmarks stay).
 
     Only whitelisted live SPA routes get the shell; anything else is a 404

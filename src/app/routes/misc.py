@@ -27,6 +27,7 @@ from .. import render_template
 from ..auth import _admin_required, _auth_required, require_admin, require_auth
 from ..config import UA
 from ..database import _has_non_meta_tags, get_async_session
+from .admin import require_permission
 from ..helpers import (
     _set_log_level,
     log_debug,
@@ -159,7 +160,7 @@ async def similar_page(request: Request):
 
 
 @misc_router.get('/settings')
-async def settings_page(request: Request):
+async def settings_page(request: Request, user: dict = Depends(require_permission('settings'))):
     """Настройки приложения: вкладки Appearance / API Keys / Database / Account."""
     s = load_settings()
     theme = s.get('theme', 'dark')

@@ -127,6 +127,43 @@ def require_permission(perm: str):
     return _check
 
 
+def require_any_permission(*perms: str):
+    """Depends-фабрика: require_auth + проверка ЛЮБОГО из переданных прав.
+
+    Использование: Depends(require_any_permission('tag', 'comics-edit'))
+    — доступ есть если есть хотя бы одно из прав. God → всегда разрешено.
+    """
+    async def _check(request: Request) -> dict[str, str | bool]:
+        user = await require_auth(request)
+        if not user.get('authenticated'):
+            raise HTTPException(status_code=401, detail={'error': 'auth_required'})
+        if user.get('role') == 'god':
+            return user
+        permissions = None
+        uid = request.session.get('user_id')
+        if uid is not None:
+            try:
+                async with get_async_session() as session:
+                    row = (
+                        await session.execute(
+                            text('SELECT permissions FROM users WHERE id = :id'),
+                            {'id': uid},
+                        )
+                    ).fetchone()
+                    permissions = row[0] if row else None
+            except Exception:
+                permissions = None
+        role = user.get('role')
+        if not any(has_permission(role, permissions, p) for p in perms):
+            log_debug_red('[Auth] require_any_permission(%s): FORBIDDEN user=%s role=%s',
+                          ','.join(perms), user.get('username'), role)
+            raise HTTPException(status_code=403, detail={
+                'error': 'forbidden', 'message': f'any of {", ".join(perms)} permissions required',
+            })
+        return user
+    return _check
+
+
 # ── Routes ────────────────────────────────────────────────────────────────
 
 

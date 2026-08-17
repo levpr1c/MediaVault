@@ -223,7 +223,7 @@ async def content_page_legacy(request: Request):
     return RedirectResponse('/content-mgmt/tags-manage', status_code=303)
 
 
-@admin_router.get('/api/admin/users')
+@admin_router.get('/api/admin/access')
 async def api_admin_users(request: Request, user: dict = Depends(require_admin)):
     try:
         async with get_async_session() as session:
@@ -241,7 +241,7 @@ async def api_admin_users(request: Request, user: dict = Depends(require_admin))
         return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@admin_router.post('/api/admin/users')
+@admin_router.post('/api/admin/access')
 async def api_admin_add_user(request: Request, user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -277,7 +277,7 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@admin_router.delete('/api/admin/users/{user_id}')
+@admin_router.delete('/api/admin/access/{user_id}')
 async def api_admin_delete_user(user_id: int, request: Request, user: dict = Depends(require_admin)):
     try:
         async with get_async_session() as session:
@@ -296,7 +296,7 @@ async def api_admin_delete_user(user_id: int, request: Request, user: dict = Dep
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@admin_router.post('/api/admin/users/{user_id}/role')
+@admin_router.post('/api/admin/access/{user_id}/role')
 async def api_admin_set_role(user_id: int, request: Request, user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -332,7 +332,7 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
         return JSONResponse(status_code=500, content={'error': str(e)})
 
 
-@admin_router.post('/api/admin/users/{user_id}/password')
+@admin_router.post('/api/admin/access/{user_id}/password')
 async def api_admin_set_password(user_id: int, request: Request, user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:

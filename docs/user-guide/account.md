@@ -28,7 +28,7 @@ async def endpoint(user = Depends(require_admin)):
 
 ## Управление пользователями (admin)
 
-- Создание/удаление — в [админке](admin.md) (`/api/admin/users`)
+- Создание/удаление — в [админке](admin.md) (`/api/admin/access`)
 - Смена пароля — `/api/set_password`
 - Роль назначается при создании
 

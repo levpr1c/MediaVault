@@ -62,12 +62,18 @@
       "permissions": "Права",
       "perm": {
         "view": "Просмотр",
-        "search": "Поиск",
-        "download": "Скачивание",
-        "tag": "Теги",
         "comics": "Комиксы",
+        "search": "Поиск",
+        "settings": "Настройки",
+        "tag": "Теги",
+        "comics-edit": "Редакт. комиксов",
+        "download": "Скачивание",
         "admin": "Админка"
       },
+      "presets": "Пресеты ролей",
+      "presetsDesc": "Права по умолчанию для каждой роли. Пользователи наследуют эти права, если не заданы явно.",
+      "presetsSaved": "Пресеты ролей сохранены",
+      "presetsSaveFailed": "Не удалось сохранить пресеты ролей",
       "save": "Сохранить",
       "saveSuccess": "Права сохранены",
       "saveError": "Не удалось сохранить права",
@@ -481,6 +487,51 @@
   "portal": {
     "themeBtn": "Тема",
     "langBtn": "RU",
+    "title": "MediaVault",
+    "sections": {
+      "mediavault": "MediaVault",
+      "content": "Content Management",
+      "admin": "Админ",
+      "settings": "Настройки"
+    },
+    "subtitle": {
+      "mediavault": "Галерея, комиксы и поиск",
+      "content": "Теги, категории, алиасы, комиксы, тегфетч",
+      "admin": "Пользователи, БД, ключи, плагины",
+      "settings": "Параметры приложения"
+    },
+    "quickAccess": "Быстрый доступ",
+    "items": {
+      "gallery": "Галерея",
+      "search": "Поиск",
+      "comics": "Комиксы",
+      "tags": "Теги",
+      "tagCategories": "Категории тегов",
+      "tagAliases": "Алиасы тегов",
+      "comicsEdit": "Редактор комиксов",
+      "tagfetch": "Тегфетч",
+      "admin": "Админ-панель",
+      "users": "Пользователи",
+      "database": "База данных",
+      "plugins": "Плагины",
+      "settings": "Настройки"
+    },
+    "locked": "Нет доступа",
+    "warningMediaDir": "Каталог медиа пуст — возможно, накопитель не подключён.",
+    "account": {
+      "openSettings": "Настройки",
+      "quit": "Выйти"
+    },
+    "permissions": {
+      "view": "Просмотр",
+      "comics": "Комиксы",
+      "search": "Поиск",
+      "settings": "Настройки",
+      "tag": "Теги",
+      "comics-edit": "Редактирование комиксов",
+      "download": "Скачивание",
+      "admin": "Админ"
+    },
     "setup": {
       "desc": "Создайте аккаунт владельца и настройте MediaVault",
       "step1": "1. Аккаунт владельца",

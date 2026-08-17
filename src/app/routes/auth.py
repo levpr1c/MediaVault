@@ -3,6 +3,8 @@
 Экспорт: auth_router
 """
 
+import json
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -15,11 +17,40 @@ auth_router = APIRouter()
 
 
 @auth_router.get('/api/auth_status')
-def api_auth_status(request: Request):
+async def api_auth_status(request: Request):
     if not _has_users_sync():
         return {'authenticated': True, 'password_set': False}
-    return {'authenticated': bool(request.session.get('authenticated')), 'password_set': True,
-            'username': request.session.get('username') if request.session.get('authenticated') else None}
+    authenticated = bool(request.session.get('authenticated'))
+    role: str | None = None
+    permissions: dict[str, object] | None = None
+    if authenticated:
+        user_id = request.session.get('user_id')
+        if user_id is not None:
+            try:
+                async with get_async_session() as session:
+                    row = (
+                        await session.execute(
+                            text('SELECT role, permissions FROM users WHERE id = :uid'),
+                            {'uid': user_id},
+                        )
+                    ).fetchone()
+                    if row:
+                        role = row[0]
+                        perms_raw = row[1]
+                        if perms_raw:
+                            try:
+                                permissions = json.loads(perms_raw)
+                            except (json.JSONDecodeError, TypeError):
+                                permissions = None
+            except Exception:
+                pass
+    return {
+        'authenticated': authenticated,
+        'password_set': True,
+        'username': request.session.get('username') if authenticated else None,
+        'role': role,
+        'permissions': permissions,
+    }
 
 
 @auth_router.post('/api/login')

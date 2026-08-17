@@ -51,22 +51,36 @@ def test_live_spa_paths_return_200(auth_client):
 
 
 def test_home_renders_three_mediavault_search_links(auth_client):
-    """home.html: all search links point to the MV search (C6, Q13).
+    """home.html SPA shell + routes.ts: search links point to MV search (C6, Q13).
 
-    Old /content-mgmt/search and /nhentai-search URLs were replaced with
-    /mediavault/search and /mediavault/search?site=nhentai. The template
-    source carries 3 search links (admin block: Images + NHentai; shared
-    block: Content Search) — the admin render shows 2 of them (the third
-    lives in the non-admin {% else %} branch).
+    Original test (C6): the old home.html template carried 3 search links
+    directly in its HTML (admin block: Images + NHentai; shared block:
+    Content Search). All pointed at /mediavault/search.
+
+    After C2 (portal-home): home.html is now a standalone SPA shell —
+    ``<div id="mv-home">`` + portal.js. Legacy <a> links no longer exist
+    in the server-rendered HTML; they live in the Vue frontend at
+    ``static/vue/src/portal/routes.ts`` (SECTIONS array → AppRoute.href).
+    This test verifies the same guarantee in two parts:
+      1. The SPA shell renders (200) and loads portal.js.
+      2. routes.ts defines /mediavault/search and contains NO dead URLs.
     """
+    # ── Part 1: SPA shell renders ──────────────────────────────────
     response = auth_client.get('/')
     assert response.status_code == 200
-    # Rendered admin view: 2 MV search links (block is admin-gated)
-    rendered = re.findall(r'href="/mediavault/search', response.text)
-    assert len(rendered) >= 2, f'expected >=2 links, got {len(rendered)}'
-    # Template source: all 3 search links point at MV search
-    tpl = (Path(__file__).parent.parent / 'templates' / 'home.html').read_text(encoding='utf-8')
-    assert len(re.findall(r'href="/mediavault/search', tpl)) == 3
+    assert 'id="mv-home"' in response.text, 'home page missing #mv-home SPA mount'
+    assert '/static/dist/portal/assets/portal.js' in response.text, 'home page missing portal.js'
+
+    # ── Part 2: routes.ts contains /mediavault/search ──────────────
+    routes_ts = (
+        Path(__file__).parent.parent / 'static' / 'vue' / 'src' / 'portal' / 'routes.ts'
+    ).read_text(encoding='utf-8')
+    assert 'href: \'/mediavault/search\'' in routes_ts, (
+        'routes.ts must define a /mediavault/search route'
+    )
+    # No dead URLs leaked into the frontend routes
+    for dead in DEAD_URLS:
+        assert dead not in routes_ts, f'routes.ts still references deleted {dead}'
 
 
 def test_home_has_no_dead_route_links(auth_client):

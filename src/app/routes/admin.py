@@ -164,6 +164,55 @@ def require_any_permission(*perms: str):
     return _check
 
 
+# ── Role presets API ───────────────────────────────────────────────────────
+
+
+@admin_router.get('/api/admin/role-presets')
+async def api_admin_role_presets_get(request: Request, user: dict = Depends(require_admin)):
+    """Return effective role presets (merged settings + defaults, god forced)."""
+    return {'presets': _effective_role_presets()}
+
+
+@admin_router.post('/api/admin/role-presets')
+async def api_admin_role_presets_set(request: Request, user: dict = Depends(require_admin)):
+    """Save role presets with validation.
+
+    - god role is immutable (always all KNOWN_PERMS)
+    - admin role always contains 'admin' perm
+    - unknown permissions filtered out
+    - empty permission list allowed
+    - unknown roles (not in ASSIGNABLE_ROLES + god) discarded
+    """
+    data = await request.json()
+    if data is None or not isinstance(data, dict):
+        return JSONResponse(status_code=400, content={'error': 'invalid_data'})
+    incoming = data.get('presets')
+    if incoming is None or not isinstance(incoming, dict):
+        return JSONResponse(status_code=400, content={'error': 'missing_presets'})
+
+    valid_roles = set(ASSIGNABLE_ROLES) | {'god'}
+    cleaned: dict[str, list[str]] = {}
+    for role, perms in incoming.items():
+        if role not in valid_roles:
+            continue
+        if not isinstance(perms, list):
+            continue
+        if role == 'god':
+            # god is immutable — always all KNOWN_PERMS
+            cleaned['god'] = list(KNOWN_PERMS)
+            continue
+        filtered = [p for p in perms if p in KNOWN_PERMS]
+        # admin role always contains 'admin' perm
+        if role == 'admin' and 'admin' not in filtered:
+            filtered.append('admin')
+        cleaned[role] = filtered
+
+    settings = load_settings()
+    settings['role_presets'] = cleaned
+    save_settings(settings)
+    return {'presets': _effective_role_presets()}
+
+
 # ── Routes ────────────────────────────────────────────────────────────────
 
 

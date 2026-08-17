@@ -36,7 +36,7 @@
       "emptyActivity": "No recent files",
       "addedAt": "Added"
     },
-    "users": {
+    "access": {
       "intro": "Access management: user roles and permissions. Delegate admin roles and configure view, search, download, and tagging permissions.",
       "username": "Username",
       "role": "Role",

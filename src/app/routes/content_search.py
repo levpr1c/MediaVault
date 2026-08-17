@@ -285,7 +285,7 @@ async def search_joyreactor(query, page=1, settings=None):
 
 
 @content_search_router.get('/api/content-mgmt/search')
-async def api_content_search(request: Request, user: dict = Depends(require_auth)):
+async def api_content_search(request: Request, user: dict = Depends(require_permission('search'))):
     """API: parallel search across selected sites."""
     q = (request.query_params.get('q') or '').strip()
     page = int(request.query_params.get('page') or '1')
@@ -628,7 +628,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_auth
 
 
 @content_search_router.get('/api/content-mgmt/plugin-sources')
-async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_auth)):
+async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_permission('search'))):
     """Return search sources from loaded plugins that have search() capability."""
     log_debug_red('[ContentSearch] plugin_sources: user=%s', user.get('username', ''))
     sources = []
@@ -662,7 +662,7 @@ async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends
 
 
 @content_search_router.get('/api/content-mgmt/search/nhentai-gallery')
-async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_auth)):
+async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
     gid = (request.query_params.get('gid') or '').strip()
     log_debug_red('[ContentSearch] nhentai_gallery: gid="%s" user=%s', gid, user.get('username', ''))
@@ -706,7 +706,7 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
 
 
 @content_search_router.get('/api/content-mgmt/search/joyreactor-gallery')
-async def api_content_search_joyreactor_gallery(request: Request, user: dict = Depends(require_auth)):
+async def api_content_search_joyreactor_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch JoyReactor post gallery pages."""
     post_id = (request.query_params.get('id') or '').strip()
     log_debug_red('[ContentSearch] joyreactor_gallery: post_id="%s" user=%s', post_id, user.get('username', ''))
@@ -760,7 +760,7 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
 
 
 @content_search_router.get('/api/content-mgmt/search/plugin-gallery')
-async def api_content_search_plugin_gallery(request: Request, user: dict = Depends(require_auth)):
+async def api_content_search_plugin_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch manga gallery pages via plugin scraper."""
     site = (request.query_params.get('site') or request.query_params.get('source') or '')
     manga_url = request.query_params.get('url', '')
@@ -872,7 +872,7 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
 
 
 @content_search_router.get('/api/content-mgmt/search/gallery')
-async def api_content_search_gallery(request: Request, user: dict = Depends(require_auth)):
+async def api_content_search_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Unified gallery endpoint dispatching to nhentai/joyreactor/plugin sources.
 
     Query params:

@@ -82,14 +82,14 @@ def test_404_increments_http_errors_and_requests(client):
 
 
 def test_path_normalization_for_digit_segments(client):
-    """(f) /api/admin/users/5 и /api/admin/users/7 → один path-лейбл {id}."""
-    assert client.get('/api/admin/users/5').status_code == 405
-    assert client.get('/api/admin/users/7').status_code == 405
+    """(f) /api/admin/access/5 и /api/admin/access/7 → один path-лейбл {id}."""
+    assert client.get('/api/admin/access/5').status_code == 405
+    assert client.get('/api/admin/access/7').status_code == 405
 
     users_samples = [
-        s for s in _metric_samples('http_requests_total') if s.labels.get('path', '').startswith('/api/admin/users/')
+        s for s in _metric_samples('http_requests_total') if s.labels.get('path', '').startswith('/api/admin/access/')
     ]
-    assert users_samples, 'no http_requests_total samples for /api/admin/users*'
+    assert users_samples, 'no http_requests_total samples for /api/admin/access*'
     paths = {s.labels['path'] for s in users_samples}
-    assert paths == {'/api/admin/users/{id}'}
+    assert paths == {'/api/admin/access/{id}'}
     assert sum(s.value for s in users_samples) == 2.0

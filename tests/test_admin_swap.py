@@ -3,7 +3,7 @@
 (a) GET /admin (admin) → 200 SPA shell, содержит #mv-admin-app;
 (b) GET /admin/users (catch-all) → 200 SPA shell;
 (c) GET /admin-vue → 404 (старый URL мёртв);
-(d) GET /api/admin/users → 200 (API-контракт легаси сохранён для Vue SPA).
+(d) GET /api/admin/access → 200 (API-контракт легаси сохранён для Vue SPA).
 """
 
 
@@ -30,8 +30,8 @@ def test_admin_vue_old_url_404(auth_client):
 
 
 def test_admin_api_users_still_works(auth_client):
-    """(d) GET /api/admin/users → 200 + список пользователей (легаси API жив)."""
-    resp = auth_client.get('/api/admin/users')
+    """(d) GET /api/admin/access → 200 + список пользователей (легаси API жив)."""
+    resp = auth_client.get('/api/admin/access')
     assert resp.status_code == 200
     data = resp.json()
     assert 'users' in data

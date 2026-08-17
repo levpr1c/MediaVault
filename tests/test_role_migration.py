@@ -184,21 +184,21 @@ def _insert_god_user(uid_username_password: tuple) -> int:
 
 def test_god_role_not_assignable_via_api(auth_client):
     """Роль god нельзя присвоить: ни при создании, ни через role-эндпоинт."""
-    resp = auth_client.post('/api/admin/users', json={
+    resp = auth_client.post('/api/admin/access', json={
         'username': 'wannabe_god', 'password': 'pass1234', 'role': 'god',
     })
     assert resp.status_code == 400
     assert resp.json().get('error') == 'god_role_not_assignable'
 
     # обычный user создаётся — role-эндпоинту есть на чём проверять
-    resp = auth_client.post('/api/admin/users', json={
+    resp = auth_client.post('/api/admin/access', json={
         'username': 'plain_api', 'password': 'pass1234', 'role': 'user',
     })
     assert resp.status_code == 200
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     uid = next(u['id'] for u in users if u['username'] == 'plain_api')
 
-    resp = auth_client.post(f'/api/admin/users/{uid}/role', json={'role': 'god'})
+    resp = auth_client.post(f'/api/admin/access/{uid}/role', json={'role': 'god'})
     assert resp.status_code == 400
     assert resp.json().get('error') == 'god_role_not_assignable'
 
@@ -207,16 +207,16 @@ def test_god_cannot_be_demoted_or_deleted(auth_client):
     """Роль god нельзя снять; юзера-владельца нельзя удалить."""
     god_id = _insert_god_user(('god_owner', 'godpass123'))
 
-    resp = auth_client.post(f'/api/admin/users/{god_id}/role', json={'role': 'user'})
+    resp = auth_client.post(f'/api/admin/access/{god_id}/role', json={'role': 'user'})
     assert resp.status_code == 400
     assert resp.json().get('error') == 'cannot_change_god_role'
 
-    resp = auth_client.delete(f'/api/admin/users/{god_id}')
+    resp = auth_client.delete(f'/api/admin/access/{god_id}')
     assert resp.status_code == 400
     assert resp.json().get('error') == 'cannot_delete_protected_role'
 
     # god на месте и всё ещё god
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     god = next(u for u in users if u['id'] == god_id)
     assert god['role'] == 'god'
 
@@ -228,26 +228,26 @@ def test_god_can_login_and_access_admin_api(client):
     resp = client.post('/api/login', json={'username': 'god_admin', 'password': 'godpass123'})
     assert resp.status_code == 200
 
-    resp = client.get('/api/admin/users')
+    resp = client.get('/api/admin/access')
     assert resp.status_code == 200
     assert 'users' in resp.json()
 
 
 def test_permissions_read_and_write_via_api(auth_client):
     """permissions читаются в GET и пишутся через role-эндпоинт (D7-плюмбинг)."""
-    resp = auth_client.post('/api/admin/users', json={
+    resp = auth_client.post('/api/admin/access', json={
         'username': 'perm_user', 'password': 'pass1234', 'role': 'user',
     })
     assert resp.status_code == 200
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     uid = next(u['id'] for u in users if u['username'] == 'perm_user')
 
-    resp = auth_client.post(f'/api/admin/users/{uid}/role', json={
+    resp = auth_client.post(f'/api/admin/access/{uid}/role', json={
         'role': 'admin', 'permissions': '{"view": true, "tag": true}',
     })
     assert resp.status_code == 200
 
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     updated = next(u for u in users if u['id'] == uid)
     assert updated['role'] == 'admin'
     assert updated['permissions'] == '{"view": true, "tag": true}'

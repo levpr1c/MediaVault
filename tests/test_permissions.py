@@ -39,16 +39,16 @@ _APP_CONFIG = sys.modules['app.config']
 
 
 def _create_user(auth_client, username: str, role: str, password: str = 'pass1234') -> dict:
-    resp = auth_client.post('/api/admin/users', json={
+    resp = auth_client.post('/api/admin/access', json={
         'username': username, 'password': password, 'role': role,
     })
     assert resp.status_code == 200, resp.text
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     return next(u for u in users if u['username'] == username)
 
 
 def _get_user(auth_client, user_id: int) -> dict:
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     return next(u for u in users if u['id'] == user_id)
 
 
@@ -80,7 +80,7 @@ def _create_user_with_perms(auth_client, username: str, role: str,
         perms_dict: dict[str, bool] = {p: True for p in perms}
     else:
         perms_dict = perms
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={
         'role': role, 'permissions': perms_dict,
     })
     assert resp.status_code == 200, resp.text
@@ -130,7 +130,7 @@ def test_set_role_without_permissions_applies_preset(auth_client):
     u = _create_user(auth_client, 'preset_switcher', 'user')
     assert json.loads(u['permissions']) == {p: True for p in ROLE_PRESETS['user']}
 
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={'role': 'moderator'})
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={'role': 'moderator'})
     assert resp.status_code == 200
 
     updated = _get_user(auth_client, u['id'])
@@ -148,7 +148,7 @@ def test_manual_permissions_override_preset(auth_client):
         'view': True, 'search': True, 'download': False,
         'tag': True, 'comics': False, 'admin': False,
     }
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={
         'role': 'moderator', 'permissions': custom,
     })
     assert resp.status_code == 200
@@ -161,7 +161,7 @@ def test_manual_permissions_override_preset(auth_client):
 def test_unknown_permissions_are_stripped(auth_client):
     """Неизвестные права отбрасываются, известные сохраняются (валидация 8 прав)."""
     u = _create_user(auth_client, 'unknown_perm', 'user')
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={
         'role': 'admin',
         'permissions': {'view': True, 'hack': True, 'owner': False},
     })
@@ -174,7 +174,7 @@ def test_unknown_permissions_are_stripped(auth_client):
 def test_invalid_permissions_input_400(auth_client):
     """Некорректный permissions (не JSON) → 400 invalid_permissions, юзер не тронут."""
     u = _create_user(auth_client, 'bad_perm_input', 'user')
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={
         'role': 'admin', 'permissions': 'not-json{{{',
     })
     assert resp.status_code == 400
@@ -199,27 +199,27 @@ def test_god_role_cannot_be_demoted_via_role_endpoint(auth_client):
     """Роль god нельзя снять через role-эндпоинт (400, god на месте)."""
     god_id = _insert_god_user('god_d4_owner', 'godpass123')
 
-    resp = auth_client.post(f'/api/admin/users/{god_id}/role', json={
+    resp = auth_client.post(f'/api/admin/access/{god_id}/role', json={
         'role': 'user', 'permissions': {'view': True},
     })
     assert resp.status_code == 400
     assert resp.json().get('error') == 'cannot_change_god_role'
 
-    users = auth_client.get('/api/admin/users').json()['users']
+    users = auth_client.get('/api/admin/access').json()['users']
     god = next(u for u in users if u['id'] == god_id)
     assert god['role'] == 'god'
 
 
 def test_god_role_still_not_assignable(auth_client):
     """god не присваивается ни при создании, ни через role (D7 не ослаблен)."""
-    resp = auth_client.post('/api/admin/users', json={
+    resp = auth_client.post('/api/admin/access', json={
         'username': 'wannabe_god_d4', 'password': 'pass1234', 'role': 'god',
     })
     assert resp.status_code == 400
     assert resp.json().get('error') == 'god_role_not_assignable'
 
     u = _create_user(auth_client, 'plain_d4', 'user')
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={'role': 'god'})
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={'role': 'god'})
     assert resp.status_code == 400
     assert resp.json().get('error') == 'god_role_not_assignable'
 
@@ -229,7 +229,7 @@ def test_moderator_role_is_assignable(auth_client):
     u = _create_user(auth_client, 'moderator_d4', 'moderator')
     assert u['role'] == 'moderator'
 
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={'role': 'user'})
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={'role': 'user'})
     assert resp.status_code == 200
     assert _get_user(auth_client, u['id'])['role'] == 'user'
 
@@ -252,7 +252,7 @@ def test_download_permission_gate_level(auth_client):
 def test_explicit_false_download_wins_over_role(auth_client):
     """Явный false в permissions перебивает пресет роли (admin без download → False)."""
     u = _create_user(auth_client, 'explicit_false', 'admin')
-    resp = auth_client.post(f"/api/admin/users/{u['id']}/role", json={
+    resp = auth_client.post(f"/api/admin/access/{u['id']}/role", json={
         'role': 'admin',
         'permissions': {'view': True, 'download': False},
     })

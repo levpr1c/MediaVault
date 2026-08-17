@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import AccountDropdown from './AccountDropdown.vue'
 
 /**
  * Тулбар portal-страниц: переключатель темы (POST /api/theme, fire-and-forget
  * как legacy Shared.toggleTheme) + переключатель языка. Язык — паттерн
  * settings onLanguageChange: vue-i18n locale.value + localStorage +
  * cookie mediavault_lang + CustomEvent('languageChanged') (его слушают
- * легаси-скрипты). Доступен на login и setup.
+ * легаси-скрипты). Доступен на login, setup и home.
+ * AccountDropdown добавлен для home-страницы (C3).
  */
 const { locale, t } = useI18n()
 
@@ -53,5 +55,6 @@ function toggleLocale(): void {
     <button type="button" :title="t('portal.langBtn')" @click="toggleLocale">
       {{ t('portal.langBtn') }}
     </button>
+    <AccountDropdown />
   </div>
 </template>

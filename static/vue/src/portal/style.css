@@ -1100,6 +1100,93 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   top: 18px;
   right: 20px;
   z-index: 200;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ─── Account dropdown (v2c) ─── */
+.v2c-acct {
+  position: relative;
+}
+
+.v2c-acct-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--fg);
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: transform 0.15s, background 0.2s, border-color 0.2s;
+}
+
+.v2c-acct-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+}
+
+.v2c-acct-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  min-width: 200px;
+  padding: 8px;
+  border-radius: 16px;
+  background: var(--v2c-surface);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(24px) saturate(1.4);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.5);
+  z-index: 300;
+}
+
+[data-theme='light'] .v2c-acct-menu {
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.15);
+}
+
+.v2c-acct-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  color: var(--fg-dim);
+  text-decoration: none;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.v2c-acct-item:hover {
+  color: var(--fg);
+  background: var(--v2c-state-hover);
+}
+
+.v2c-acct-sep {
+  height: 1px;
+  margin: 4px;
+  background: var(--glass-border);
+}
+
+.v2c-acct-quit {
+  color: #f87171;
+}
+
+.v2c-acct-quit:hover {
+  color: #fca5a5;
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2c-acct-btn,
+  .v2c-acct-item {
+    transition: none;
+  }
 }
 
 .v2c-banner {

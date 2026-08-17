@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { motion, AnimatePresence } from 'motion-v'
 import { PhArrowRight, PhLock } from '@phosphor-icons/vue'
 import PortalToolbar from './PortalToolbar.vue'
+import WarningBanner from './WarningBanner.vue'
 import { SECTIONS, visibleRoutes, sectionVisible, type Section } from './routes'
 import { initPortalStore, store } from './store'
 
@@ -114,22 +115,8 @@ function containerToken(s: Section): string {
       <PortalToolbar />
     </motion.div>
 
-    <!-- Warning banner for empty media dir -->
-    <AnimatePresence>
-      <motion.div
-        v-if="store.mediaDirEmpty"
-        key="media-warn"
-        class="v2c-banner"
-        role="alert"
-        :initial="{ y: -48, opacity: 0 }"
-        :animate="{ y: 0, opacity: 1 }"
-        :exit="{ y: -48, opacity: 0 }"
-        :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
-      >
-        <span class="v2c-banner-dot" aria-hidden="true" />
-        <span class="v2c-banner-text">{{ t('portal.warningMediaDir') }}</span>
-      </motion.div>
-    </AnimatePresence>
+    <!-- Warning banner for empty media dir (isolated component) -->
+    <WarningBanner />
 
     <!-- Main content -->
     <main class="v2c-main">

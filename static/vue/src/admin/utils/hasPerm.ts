@@ -6,7 +6,7 @@
  * - явные permissions (JSON-строка `{perm: bool}`) приоритетнее пресета роли;
  * - иначе — пресет роли (ROLE_PRESETS), неизвестная роль → пресет user.
  *
- * D4: используется в UsersView (редактор прав) и D1 (фронт-гейт кнопок).
+ * D4: используется в AccessView (редактор прав) и D1 (фронт-гейт кнопок).
  */
 
 export const KNOWN_PERMS = ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'] as const

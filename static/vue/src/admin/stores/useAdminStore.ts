@@ -83,7 +83,7 @@ export const useAdminStore = defineStore('admin', () => {
     loading.value = true
     error.value = null
     try {
-      const data = await fetchJson<UsersResponse>('/api/admin/users')
+      const data = await fetchJson<UsersResponse>('/api/admin/access')
       users.value = data.users ?? []
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err)
@@ -144,7 +144,7 @@ export const useAdminStore = defineStore('admin', () => {
   // После успеха всегда перечитываем список, чтобы таблица была свежей.
 
   async function addUser(username: string, password: string, role: string): Promise<void> {
-    await mutateJson('/api/admin/users', {
+    await mutateJson('/api/admin/access', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, role }),
@@ -153,7 +153,7 @@ export const useAdminStore = defineStore('admin', () => {
   }
 
   async function deleteUser(id: number): Promise<void> {
-    await mutateJson(`/api/admin/users/${id}`, { method: 'DELETE' })
+    await mutateJson(`/api/admin/access/${id}`, { method: 'DELETE' })
     await loadUsers()
   }
 
@@ -162,7 +162,7 @@ export const useAdminStore = defineStore('admin', () => {
   async function updateUserRole(id: number, role: string, permissions?: string): Promise<void> {
     const body: Record<string, unknown> = { role }
     if (permissions !== undefined) body.permissions = permissions
-    await mutateJson(`/api/admin/users/${id}/role`, {
+    await mutateJson(`/api/admin/access/${id}/role`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -171,7 +171,7 @@ export const useAdminStore = defineStore('admin', () => {
   }
 
   async function setPassword(id: number, password: string): Promise<void> {
-    await mutateJson(`/api/admin/users/${id}/password`, {
+    await mutateJson(`/api/admin/access/${id}/password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password }),

@@ -5,12 +5,12 @@ import { createPinia } from 'pinia'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import i18n from '../i18n'
-import UsersView from '../admin/views/UsersView.vue'
+import AccessView from '../admin/views/AccessView.vue'
 import { hasPerm } from '../admin/utils/hasPerm'
 import type { AdminUser } from '../admin/stores/useAdminStore'
 
 /* ───── CSS source contract (happy-dom не инжектит <style> из SFC) ───── */
-const SFC_PATH = join(process.cwd(), 'src/admin/views/UsersView.vue')
+const SFC_PATH = join(process.cwd(), 'src/admin/views/AccessView.vue')
 const SFC_SOURCE = readFileSync(SFC_PATH, 'utf8')
 
 function uvCssBlock(selector: string): string {
@@ -40,7 +40,7 @@ const users: AdminUser[] = [
 ]
 
 function mountView() {
-  return mount(UsersView, {
+  return mount(AccessView, {
     global: {
       plugins: [createPinia(), i18n],
     },
@@ -58,7 +58,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('UsersView', () => {
+describe('AccessView', () => {
   it('(a) renders rows from mocked GET and marks self', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ users })))
     const wrapper = mountView()
@@ -95,12 +95,12 @@ describe('UsersView', () => {
     const calls = fetchMock.mock.calls
     expect(calls).toHaveLength(4)
     expect(calls[0][0]).toBe('/api/settings')
-    expect(calls[1][0]).toBe('/api/admin/users')
-    expect(calls[2][0]).toBe('/api/admin/users')
+    expect(calls[1][0]).toBe('/api/admin/access')
+    expect(calls[2][0]).toBe('/api/admin/access')
     expect(calls[2][1]).toMatchObject({ method: 'POST' })
     expect(JSON.parse(calls[2][1].body)).toEqual({ username: 'carol', password: 'secret123', role: 'admin' })
     // refresh после успешного добавления
-    expect(calls[3][0]).toBe('/api/admin/users')
+    expect(calls[3][0]).toBe('/api/admin/access')
     expect(wrapper.text()).toContain('carol')
   })
 
@@ -121,13 +121,13 @@ describe('UsersView', () => {
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls[2][0]).toBe('/api/admin/users/2')
+    expect(calls[2][0]).toBe('/api/admin/access/2')
     expect(calls[2][1]).toMatchObject({ method: 'DELETE' })
     expect(wrapper.text()).not.toContain('bob')
     expect(wrapper.text()).toContain('root')
   })
 
-  it('(d) expander renders role select + 6 checkboxes', async () => {
+  it('(d) expander renders role select + 8 checkboxes', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ users })))
     const wrapper = mountView()
     await flushPromises()
@@ -142,15 +142,17 @@ describe('UsersView', () => {
     // god недоступен для назначения — только admin/moderator/user
     expect(options.map((o) => (o.element as HTMLOptionElement).value)).toEqual(['admin', 'moderator', 'user'])
     const boxes = permRow.findAll('.uv-perm-check input[type="checkbox"]')
-    expect(boxes).toHaveLength(6)
-    // user-пресет: только view включён
-    expect((boxes[0].element as HTMLInputElement).checked).toBe(true)
-    for (let i = 1; i < 6; i++) {
+    expect(boxes).toHaveLength(8)
+    // user-пресет: view, comics, search, settings
+    for (let i = 0; i < 4; i++) {
+      expect((boxes[i].element as HTMLInputElement).checked).toBe(true)
+    }
+    for (let i = 4; i < 8; i++) {
       expect((boxes[i].element as HTMLInputElement).checked).toBe(false)
     }
   })
 
-  it('(e) role change refills checkboxes from preset (moderator→user → only view)', async () => {
+  it('(e) role change refills checkboxes from preset (moderator→user → view/comics/search/settings)', async () => {
     const modUsers: AdminUser[] = [
       { id: 1, username: 'root', role: 'admin', permissions: null, created_at: '2026-01-01 10:00:00' },
       { id: 2, username: 'bob', role: 'moderator', permissions: null, created_at: '2026-01-02 10:00:00' },
@@ -161,26 +163,24 @@ describe('UsersView', () => {
 
     await wrapper.findAll('.uv-user-row')[1].find('.uv-expand-btn').trigger('click')
     await nextTick()
-    // строка прав bob — вторая (ряды чередуются)
     const permRow = wrapper.findAll('.uv-perm-row')[1]
     const select = permRow.find('.uv-perm-select')
-    // чекбоксы скоупим по строке bob — оба ряда прав теперь всегда в DOM
     const boxes = () => permRow.findAll('.uv-perm-check input[type="checkbox"]')
 
-    // moderator-пресет: view/search/download/tag
+    // moderator-пресет: view, comics, search, settings, tag, comics-edit, download (7 из 8)
     expect((select.element as HTMLSelectElement).value).toBe('moderator')
+    for (let i = 0; i < 7; i++) {
+      expect((boxes()[i].element as HTMLInputElement).checked).toBe(true)
+    }
+    expect((boxes()[7].element as HTMLInputElement).checked).toBe(false)
+
+    // Смена роли на user → пресет user: view, comics, search, settings
+    await select.setValue('user')
+    await nextTick()
     for (let i = 0; i < 4; i++) {
       expect((boxes()[i].element as HTMLInputElement).checked).toBe(true)
     }
-    for (let i = 4; i < 6; i++) {
-      expect((boxes()[i].element as HTMLInputElement).checked).toBe(false)
-    }
-
-    // Смена роли на user → пресет user, ручные правки сброшены
-    await select.setValue('user')
-    await nextTick()
-    expect((boxes()[0].element as HTMLInputElement).checked).toBe(true)
-    for (let i = 1; i < 6; i++) {
+    for (let i = 4; i < 8; i++) {
       expect((boxes()[i].element as HTMLInputElement).checked).toBe(false)
     }
   })
@@ -199,22 +199,24 @@ describe('UsersView', () => {
     await nextTick()
     const permRow = wrapper.findAll('.uv-perm-row')[1]
     const boxes = permRow.findAll('.uv-perm-check input[type="checkbox"]')
-    // search (индекс 1) включён вручную поверх user-пресета
-    await boxes[1].setValue(true)
+    // tag (индекс 4) включён вручную поверх user-пресета
+    await boxes[4].setValue(true)
     await permRow.find('.uv-perm-save').trigger('click')
     await flushPromises()
 
     const calls = fetchMock.mock.calls
-    expect(calls[2][0]).toBe('/api/admin/users/2/role')
+    expect(calls[2][0]).toBe('/api/admin/access/2/role')
     expect(calls[2][1]).toMatchObject({ method: 'POST' })
     const body = JSON.parse(calls[2][1].body)
     expect(body.role).toBe('user')
     expect(JSON.parse(body.permissions)).toEqual({
       view: true,
+      comics: true,
       search: true,
+      settings: true,
+      tag: true,
+      'comics-edit': false,
       download: false,
-      tag: false,
-      comics: false,
       admin: false,
     })
     expect(wrapper.find('.uv-toast-success').text()).toContain('Permissions saved')
@@ -238,7 +240,7 @@ describe('UsersView', () => {
     expect((select.element as HTMLSelectElement).value).toBe('god')
     expect(permRow.findAll('.uv-perm-select option')).toHaveLength(1)
     const boxes = permRow.findAll('.uv-perm-check input[type="checkbox"]')
-    expect(boxes).toHaveLength(6)
+    expect(boxes).toHaveLength(8)
     for (const box of boxes) {
       expect((box.element as HTMLInputElement).checked).toBe(true)
       expect((box.element as HTMLInputElement).disabled).toBe(true)
@@ -359,7 +361,7 @@ describe('UsersView', () => {
 
 describe('hasPerm', () => {
   it('god grants every permission', () => {
-    for (const p of ['view', 'search', 'download', 'tag', 'comics', 'admin']) {
+    for (const p of ['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin']) {
       expect(hasPerm('god', null, p)).toBe(true)
     }
   })
@@ -367,14 +369,14 @@ describe('hasPerm', () => {
   it('explicit permissions override the preset', () => {
     expect(hasPerm('user', '{"view":true}', 'view')).toBe(true)
     expect(hasPerm('user', '{"view":true}', 'download')).toBe(false)
-    expect(hasPerm('user', '{"view":true}', 'search')).toBe(false)
+    expect(hasPerm('user', '{"view":true}', 'admin')).toBe(false)
   })
 
   it('falls back to role preset when no explicit permissions', () => {
     expect(hasPerm('moderator', null, 'tag')).toBe(true)
-    expect(hasPerm('moderator', null, 'comics')).toBe(false)
+    expect(hasPerm('moderator', null, 'admin')).toBe(false)
     expect(hasPerm('user', null, 'view')).toBe(true)
-    expect(hasPerm('user', null, 'search')).toBe(false)
+    expect(hasPerm('user', null, 'admin')).toBe(false)
   })
 })
 
@@ -408,7 +410,7 @@ describe('uv-btn animation contract', () => {
 
   it('scoped reduced-motion guard отключает переходы кнопок и экспандера', () => {
     const m = SFC_SOURCE.match(/@media \(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/)
-    expect(m, 'UsersView.vue должен иметь свой prefers-reduced-motion guard').toBeTruthy()
+    expect(m, 'AccessView.vue должен иметь свой prefers-reduced-motion guard').toBeTruthy()
     const block = m![1]!
     expect(block).toContain('.uv-btn::after')
     expect(block).toContain('.uv-btn svg')

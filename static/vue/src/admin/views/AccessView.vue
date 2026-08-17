@@ -55,10 +55,10 @@ function canDelete(u: AdminUser): boolean {
 }
 
 function roleLabel(role: string): string {
-  if (role === 'god') return t('admin.users.roleGod')
-  if (role === 'moderator') return t('admin.users.roleModerator')
-  if (role === 'admin') return t('admin.users.roleAdmin')
-  return t('admin.users.roleUser')
+  if (role === 'god') return t('admin.access.roleGod')
+  if (role === 'moderator') return t('admin.access.roleModerator')
+  if (role === 'admin') return t('admin.access.roleAdmin')
+  return t('admin.access.roleUser')
 }
 
 function roleBadgeClass(role: string): string {
@@ -69,9 +69,9 @@ function roleBadgeClass(role: string): string {
 }
 
 function roleOptionLabel(role: string): string {
-  if (role === 'admin') return t('admin.users.roleAdmin')
-  if (role === 'moderator') return t('admin.users.roleModerator')
-  return t('admin.users.roleUser')
+  if (role === 'admin') return t('admin.access.roleAdmin')
+  if (role === 'moderator') return t('admin.access.roleModerator')
+  return t('admin.access.roleUser')
 }
 
 function formatCreated(value: string | number | null): string {
@@ -134,9 +134,9 @@ async function saveDeployment(): Promise<void> {
   deploymentSaving.value = true
   try {
     await store.saveSettings({ deployment: deployment.value })
-    showToast('success', t('admin.users.deploymentSaved'))
+    showToast('success', t('admin.access.deploymentSaved'))
   } catch (err) {
-    showToast('error', `${t('admin.users.deploymentSaveFailed')}: ${errorText(err)}`)
+    showToast('error', `${t('admin.access.deploymentSaveFailed')}: ${errorText(err)}`)
   } finally {
     deploymentSaving.value = false
   }
@@ -152,7 +152,7 @@ function openAdd(): void {
 async function submitAdd(): Promise<void> {
   try {
     await store.addUser(addForm.username.trim(), addForm.password, addForm.role)
-    showToast('success', t('admin.users.userAdded'))
+    showToast('success', t('admin.access.userAdded'))
     showAdd.value = false
   } catch (err) {
     showToast('error', errorText(err))
@@ -169,7 +169,7 @@ async function confirmDelete(): Promise<void> {
   if (target === null) return
   try {
     await store.deleteUser(target.id)
-    showToast('success', t('admin.users.userDeleted'))
+    showToast('success', t('admin.access.userDeleted'))
     showDelete.value = false
     deleteTarget.value = null
   } catch (err) {
@@ -243,11 +243,11 @@ async function savePermissions(u: AdminUser): Promise<void> {
   savingId.value = u.id
   try {
     await store.updateUserRole(u.id, d.role, JSON.stringify(d.perms))
-    showToast('success', t('admin.users.saveSuccess'))
+    showToast('success', t('admin.access.saveSuccess'))
     delete draft[u.id]
     expandedId.value = null
   } catch (err) {
-    showToast('error', `${t('admin.users.saveError')}: ${errorText(err)}`)
+    showToast('error', `${t('admin.access.saveError')}: ${errorText(err)}`)
   } finally {
     savingId.value = null
   }
@@ -264,7 +264,7 @@ async function confirmPassword(): Promise<void> {
   if (target === null) return
   try {
     await store.setPassword(target.id, passwordValue.value)
-    showToast('success', t('admin.users.passwordChanged'))
+    showToast('success', t('admin.access.passwordChanged'))
     showPassword.value = false
     passwordTarget.value = null
   } catch (err) {
@@ -276,14 +276,14 @@ async function confirmPassword(): Promise<void> {
 <template>
   <div class="uv-page fx-stagger">
     <div class="uv-header">
-      <h1 class="uv-title">{{ t('admin.title.users') }}</h1>
+      <h1 class="uv-title">{{ t('admin.title.access') }}</h1>
       <button class="uv-btn uv-btn-primary uv-add-btn" @click="openAdd">
         <PhUserPlus class="uv-btn-icon" />
-        {{ t('admin.users.add') }}
+        {{ t('admin.access.add') }}
       </button>
     </div>
 
-    <p class="uv-intro">{{ t('admin.users.intro') }}</p>
+    <p class="uv-intro">{{ t('admin.access.intro') }}</p>
 
     <div v-if="loadError" class="uv-banner uv-banner-error">
       <PhWarning class="uv-banner-icon" />
@@ -292,15 +292,15 @@ async function confirmPassword(): Promise<void> {
 
     <div class="uv-card">
       <div v-if="loading && users.length === 0" class="uv-empty">{{ t('common.loading') }}</div>
-      <div v-else-if="users.length === 0" class="uv-empty">{{ t('admin.users.empty') }}</div>
+      <div v-else-if="users.length === 0" class="uv-empty">{{ t('admin.access.empty') }}</div>
       <div v-else class="uv-table-wrap">
         <table class="uv-table">
           <thead>
             <tr>
-              <th>{{ t('admin.users.username') }}</th>
-              <th>{{ t('admin.users.role') }}</th>
-              <th>{{ t('admin.users.created') }}</th>
-              <th class="uv-th-actions">{{ t('admin.users.actions') }}</th>
+              <th>{{ t('admin.access.username') }}</th>
+              <th>{{ t('admin.access.role') }}</th>
+              <th>{{ t('admin.access.created') }}</th>
+              <th class="uv-th-actions">{{ t('admin.access.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -308,7 +308,7 @@ async function confirmPassword(): Promise<void> {
               <tr class="uv-user-row">
                 <td>
                   <span class="uv-username">{{ u.username }}</span>
-                  <span v-if="isSelf(u)" class="uv-self-badge">{{ t('admin.users.you') }}</span>
+                  <span v-if="isSelf(u)" class="uv-self-badge">{{ t('admin.access.you') }}</span>
                 </td>
                 <td>
                   <span class="uv-role-badge" :class="roleBadgeClass(u.role)">
@@ -329,16 +329,16 @@ async function confirmPassword(): Promise<void> {
                   >
                     <PhCaretDown v-if="isExpanded(u)" class="uv-btn-icon" />
                     <PhCaretRight v-else class="uv-btn-icon" />
-                    <span>{{ t('admin.users.permissions') }}</span>
+                    <span>{{ t('admin.access.permissions') }}</span>
                   </button>
-                  <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.users.setPassword')" @click="openPassword(u)">
+                  <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.access.setPassword')" @click="openPassword(u)">
                     <PhKey class="uv-btn-icon" />
-                    <span>{{ t('admin.users.setPassword') }}</span>
+                    <span>{{ t('admin.access.setPassword') }}</span>
                   </button>
                   <button
                     class="uv-btn uv-btn-sm uv-btn-danger uv-delete-btn"
                     :disabled="!canDelete(u)"
-                    :title="canDelete(u) ? '' : t('admin.users.lastAdminGuard')"
+                    :title="canDelete(u) ? '' : t('admin.access.lastAdminGuard')"
                     @click="openDelete(u)"
                   >
                     <PhTrash class="uv-btn-icon" />
@@ -354,16 +354,16 @@ async function confirmPassword(): Promise<void> {
                     <div class="uv-perm-clip">
                       <div class="uv-perm-panel">
                         <div class="uv-perm-field">
-                          <span class="uv-field-label">{{ t('admin.users.role') }}</span>
+                          <span class="uv-field-label">{{ t('admin.access.role') }}</span>
                           <select
                             class="uv-input uv-perm-select"
                             v-model="draftFor(u).role"
                             :disabled="!canEditRole(u)"
-                            :title="isLastAdmin(u) ? t('admin.users.lastAdminGuard') : ''"
+                            :title="isLastAdmin(u) ? t('admin.access.lastAdminGuard') : ''"
                             @change="onRoleChange(u)"
                           >
                             <template v-if="u.role === 'god'">
-                              <option value="god">{{ t('admin.users.roleGod') }}</option>
+                              <option value="god">{{ t('admin.access.roleGod') }}</option>
                             </template>
                             <template v-else>
                               <option v-for="r in ASSIGNABLE_ROLES" :key="r" :value="r">{{ roleOptionLabel(r) }}</option>
@@ -371,10 +371,10 @@ async function confirmPassword(): Promise<void> {
                           </select>
                         </div>
                         <div class="uv-perm-checks">
-                          <span class="uv-field-label uv-perm-checks-label">{{ t('admin.users.permissions') }}</span>
+                          <span class="uv-field-label uv-perm-checks-label">{{ t('admin.access.permissions') }}</span>
                           <label v-for="p in KNOWN_PERMS" :key="p" class="uv-perm-check">
                             <input type="checkbox" v-model="draftFor(u).perms[p]" :disabled="!canEditPerms(u)" />
-                            <span>{{ t('admin.users.perm.' + p) }}</span>
+                            <span>{{ t('admin.access.perm.' + p) }}</span>
                           </label>
                         </div>
                         <button
@@ -383,7 +383,7 @@ async function confirmPassword(): Promise<void> {
                           @click="savePermissions(u)"
                         >
                           <PhFloppyDisk class="uv-btn-icon" />
-                          {{ t('admin.users.save') }}
+                          {{ t('admin.access.save') }}
                         </button>
                       </div>
                     </div>
@@ -398,23 +398,23 @@ async function confirmPassword(): Promise<void> {
 
     <!-- Права доступа: режим развёртывания -->
     <div class="uv-card uv-deploy-card">
-      <h2 class="uv-deploy-title">{{ t('admin.users.deploymentTitle') }}</h2>
+      <h2 class="uv-deploy-title">{{ t('admin.access.deploymentTitle') }}</h2>
 
       <label class="uv-radio" :class="{ 'uv-radio--selected': deployment === 'personal' }">
         <input v-model="deployment" type="radio" name="deployment" value="personal" class="uv-radio-input" />
-        <span class="uv-radio-title">{{ t('admin.users.deploymentPersonal') }}</span>
-        <span class="uv-radio-desc">{{ t('admin.users.deploymentPersonalDesc') }}</span>
+        <span class="uv-radio-title">{{ t('admin.access.deploymentPersonal') }}</span>
+        <span class="uv-radio-desc">{{ t('admin.access.deploymentPersonalDesc') }}</span>
       </label>
 
       <label class="uv-radio" :class="{ 'uv-radio--selected': deployment === 'public' }">
         <input v-model="deployment" type="radio" name="deployment" value="public" class="uv-radio-input" />
-        <span class="uv-radio-title">{{ t('admin.users.deploymentPublic') }}</span>
-        <span class="uv-radio-desc">{{ t('admin.users.deploymentPublicDesc') }}</span>
+        <span class="uv-radio-title">{{ t('admin.access.deploymentPublic') }}</span>
+        <span class="uv-radio-desc">{{ t('admin.access.deploymentPublicDesc') }}</span>
       </label>
 
       <p class="uv-hint">
         <PhInfo class="uv-hint-icon" />
-        {{ t('admin.users.deploymentRestartHint') }}
+        {{ t('admin.access.deploymentRestartHint') }}
       </p>
 
       <button class="uv-btn uv-btn-primary uv-deploy-save" :disabled="deploymentSaving" @click="saveDeployment">
@@ -427,23 +427,23 @@ async function confirmPassword(): Promise<void> {
     <div v-if="showAdd" class="uv-modal">
       <div class="uv-modal-box uv-modal-add">
         <div class="uv-modal-header">
-          <h3 class="uv-modal-title">{{ t('admin.users.add') }}</h3>
+          <h3 class="uv-modal-title">{{ t('admin.access.add') }}</h3>
           <button class="uv-modal-close" @click="showAdd = false"><PhX /></button>
         </div>
         <div class="uv-modal-body">
           <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.users.username') }}</span>
+            <span class="uv-field-label">{{ t('admin.access.username') }}</span>
             <input id="uv-add-username" v-model="addForm.username" class="uv-input" type="text" />
           </label>
           <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.users.password') }}</span>
+            <span class="uv-field-label">{{ t('admin.access.password') }}</span>
             <input id="uv-add-password" v-model="addForm.password" class="uv-input" type="password" />
           </label>
           <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.users.role') }}</span>
+            <span class="uv-field-label">{{ t('admin.access.role') }}</span>
             <select id="uv-add-role" v-model="addForm.role" class="uv-input">
-              <option value="user">{{ t('admin.users.roleUser') }}</option>
-              <option value="admin">{{ t('admin.users.roleAdmin') }}</option>
+              <option value="user">{{ t('admin.access.roleUser') }}</option>
+              <option value="admin">{{ t('admin.access.roleAdmin') }}</option>
             </select>
           </label>
         </div>
@@ -451,7 +451,7 @@ async function confirmPassword(): Promise<void> {
           <button class="uv-btn uv-modal-cancel" @click="showAdd = false">{{ t('common.cancel') }}</button>
           <button class="uv-btn uv-btn-primary uv-add-submit" @click="submitAdd">
             <PhCheck class="uv-btn-icon" />
-            {{ t('admin.users.add') }}
+            {{ t('admin.access.add') }}
           </button>
         </div>
       </div>
@@ -461,11 +461,11 @@ async function confirmPassword(): Promise<void> {
     <div v-if="showDelete && deleteTarget" class="uv-modal">
       <div class="uv-modal-box uv-modal-delete">
         <div class="uv-modal-header">
-          <h3 class="uv-modal-title">{{ t('admin.users.deleteTitle') }}</h3>
+          <h3 class="uv-modal-title">{{ t('admin.access.deleteTitle') }}</h3>
           <button class="uv-modal-close" @click="showDelete = false"><PhX /></button>
         </div>
         <div class="uv-modal-body">
-          <p class="uv-modal-text">{{ t('admin.users.deleteConfirm', { name: deleteTarget.username }) }}</p>
+          <p class="uv-modal-text">{{ t('admin.access.deleteConfirm', { name: deleteTarget.username }) }}</p>
         </div>
         <div class="uv-modal-actions">
           <button class="uv-btn uv-modal-cancel" @click="showDelete = false">{{ t('common.cancel') }}</button>
@@ -481,12 +481,12 @@ async function confirmPassword(): Promise<void> {
     <div v-if="showPassword && passwordTarget" class="uv-modal">
       <div class="uv-modal-box uv-modal-password">
         <div class="uv-modal-header">
-          <h3 class="uv-modal-title">{{ t('admin.users.setPassword') }}: {{ passwordTarget.username }}</h3>
+          <h3 class="uv-modal-title">{{ t('admin.access.setPassword') }}: {{ passwordTarget.username }}</h3>
           <button class="uv-modal-close" @click="showPassword = false"><PhX /></button>
         </div>
         <div class="uv-modal-body">
           <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.users.newPassword') }}</span>
+            <span class="uv-field-label">{{ t('admin.access.newPassword') }}</span>
             <input id="uv-password" v-model="passwordValue" class="uv-input" type="password" />
           </label>
         </div>

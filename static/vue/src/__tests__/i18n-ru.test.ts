@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import i18n from '../i18n'
-import UsersView from '../admin/views/UsersView.vue'
+import AccessView from '../admin/views/AccessView.vue'
 import type { AdminUser } from '../admin/stores/useAdminStore'
 
 /**
@@ -25,7 +25,7 @@ const users: AdminUser[] = [
 ]
 
 function mountView() {
-  return mount(UsersView, {
+  return mount(AccessView, {
     global: {
       plugins: [createPinia(), i18n],
     },
@@ -44,7 +44,7 @@ afterEach(() => {
 })
 
 describe('i18n ru-locale', () => {
-  it('renders UsersView with Russian labels', async () => {
+  it('renders AccessView with Russian labels', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ users })))
     const wrapper = mountView()
     await flushPromises()

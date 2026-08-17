@@ -20,10 +20,9 @@ export function createAdminRouter(history: RouterHistory = createWebHistory('/ad
         component: () => import('./views/DashboardView.vue'),
       },
       {
-        path: '/users',
-        name: 'users',
-        // Заглушка — наполняется в T7
-        component: () => import('./views/UsersView.vue'),
+        path: '/access',
+        name: 'access',
+        component: () => import('./views/AccessView.vue'),
       },
       {
         path: '/database',

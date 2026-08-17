@@ -17,7 +17,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { path: '/dashboard', labelKey: 'admin.nav.dashboard', icon: PhGauge },
-  { path: '/users', labelKey: 'admin.nav.users', icon: PhUsers },
+  { path: '/access', labelKey: 'admin.nav.users', icon: PhUsers },
   { path: '/database', labelKey: 'admin.nav.database', icon: PhDatabase },
   { path: '/api-keys', labelKey: 'admin.nav.apiKeys', icon: PhKey },
   { path: '/plugins', labelKey: 'admin.nav.plugins', icon: PhPuzzlePiece },

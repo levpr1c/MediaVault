@@ -43,7 +43,7 @@ describe('i18n', () => {
 })
 
 describe('useAdminStore', () => {
-  it('loadUsers fetches /api/admin/users and fills state', async () => {
+  it('loadUsers fetches /api/admin/access and fills state', async () => {
     setActivePinia(createPinia())
     const store = useAdminStore()
 
@@ -58,7 +58,7 @@ describe('useAdminStore', () => {
 
     await store.loadUsers()
 
-    expect(fetch).toHaveBeenCalledWith('/api/admin/users')
+    expect(fetch).toHaveBeenCalledWith('/api/admin/access')
     expect(store.users).toEqual(users)
     expect(store.loading).toBe(false)
     expect(store.error).toBeNull()

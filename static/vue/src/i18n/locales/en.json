@@ -11,7 +11,7 @@
     },
     "title": {
       "dashboard": "Dashboard",
-      "users": "Access rights",
+      "access": "Access rights",
       "database": "Database",
       "apiKeys": "API Keys",
       "plugins": "Plugins"

@@ -11,7 +11,7 @@
     },
     "title": {
       "dashboard": "Дашборд",
-      "users": "Права доступа",
+      "access": "Права доступа",
       "database": "База данных",
       "apiKeys": "API-ключи",
       "plugins": "Плагины"

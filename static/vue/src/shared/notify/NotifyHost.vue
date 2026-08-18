@@ -77,8 +77,7 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
   border-radius: 12px;
   border: 1px solid var(--border, #333);
   background: color-mix(in srgb, var(--surface, #1e1e1e) 85%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  /* backdrop-filter removed for testing */
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-family: var(--font, 'IBM Plex Sans', sans-serif);
   font-size: 13px;
@@ -159,14 +158,27 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
 }
 
 .mv-toast-leave-active {
-  animation: mv-toast-out 0.2s ease forwards,
-            mv-prismatic-glow-out 0.3s ease forwards;
+  animation: mv-toast-out 0.4s ease forwards,
+            mv-prismatic-glow-out 0.4s ease forwards;
 }
 
 .mv-toast-move {
   transition: transform 0.25s ease;
 }
 
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .mv-toast-enter-active,
+  .mv-toast-leave-active,
+  .mv-toast-move {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+</style>
+
+<!-- Unscoped: Vue 3 scoped styles break @keyframes name matching -->
+<style>
 @keyframes mv-toast-in {
   from {
     opacity: 0;
@@ -191,10 +203,12 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
 
 @keyframes mv-prismatic-glow {
   0% {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4),
-                0 0 20px rgba(200, 170, 115, 0.4),
-                0 0 40px rgba(99, 102, 241, 0.2),
-                inset 0 0 12px rgba(168, 85, 247, 0.15);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5),
+                0 0 30px rgba(200, 170, 115, 0.65),
+                0 0 50px rgba(185, 131, 0, 0.45),
+                0 0 60px rgba(99, 102, 241, 0.4),
+                0 0 75px rgba(168, 85, 247, 0.3),
+                inset 0 0 16px rgba(168, 85, 247, 0.2);
   }
   100% {
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
@@ -203,22 +217,13 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
 
 @keyframes mv-prismatic-glow-out {
   0% {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5),
+                0 0 25px rgba(200, 170, 115, 0.55),
+                0 0 40px rgba(185, 131, 0, 0.35),
+                0 0 50px rgba(99, 102, 241, 0.35);
   }
   100% {
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4),
-                0 0 15px rgba(200, 170, 115, 0.3),
-                0 0 30px rgba(99, 102, 241, 0.15);
-  }
-}
-
-/* Reduced motion */
-@media (prefers-reduced-motion: reduce) {
-  .mv-toast-enter-active,
-  .mv-toast-leave-active,
-  .mv-toast-move {
-    animation: none !important;
-    transition: none !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
 }
 </style>

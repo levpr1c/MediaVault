@@ -56,3 +56,36 @@ def create_db_backup() -> str | None:
     except Exception as e:
         log_error('create_db_backup error: %s', e)
         return None
+
+
+def create_import_backup() -> str | None:
+    """Безусловный снапшот БД перед импортом (не per-day, всегда уникальное имя).
+
+    Имя MediaVaultDataBase-preimport-YYYYMMDD-HHMMSS.db матчится глобом
+    `MediaVaultDataBase-*.db` в _prune_old_backups → retention автоматический.
+    Используется как источник rollback при неудачном swap импорта.
+
+    Returns:
+        Путь к созданной копии, или None при ошибке (логируется log_error).
+    """
+    try:
+        if not os.path.exists(_DB_PATH):
+            log_error('create_import_backup: skip — database not found at %s', _DB_PATH)
+            return None
+        os.makedirs(_BACKUP_DIR, exist_ok=True)
+        ts = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+        backup_path = os.path.join(_BACKUP_DIR, f'MediaVaultDataBase-preimport-{ts}.db')
+        n = 1
+        while os.path.exists(backup_path):
+            backup_path = os.path.join(_BACKUP_DIR, f'MediaVaultDataBase-preimport-{ts}-{n}.db')
+            n += 1
+        conn = sqlite3.connect(_DB_PATH, timeout=30)
+        try:
+            conn.execute(f"VACUUM INTO '{backup_path.replace(chr(39), chr(39) * 2)}'")
+        finally:
+            conn.close()
+        log_info('Pre-import backup created: %s', backup_path)
+        return backup_path
+    except Exception as e:
+        log_error('create_import_backup error: %s', e)
+        return None

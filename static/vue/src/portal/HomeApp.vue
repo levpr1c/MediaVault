@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'motion-v'
 import { PhArrowRight, PhLock } from '@phosphor-icons/vue'
 import PortalToolbar from './PortalToolbar.vue'
 import WarningBanner from './WarningBanner.vue'
-import { SECTIONS, visibleRoutes, sectionVisible, type Section } from './routes'
+import { SECTIONS, visibleRoutes, sectionVisible, type Section, type AppRoute } from './routes'
 import { initPortalStore, store } from './store'
 
 const { t } = useI18n()
@@ -29,13 +29,52 @@ function toggle(id: string): void {
   selected.value = selected.value === id ? null : id
 }
 
+const MANAGEMENT_IDS = new Set(['admin', 'settings'])
+
 const selectedSection = computed(() => SECTIONS.find((s) => s.id === selected.value) ?? null)
 
-const activeRoutes = computed(() =>
-  selectedSection.value ? visibleRoutes(selectedSection.value) : [],
+const isManagementSelected = computed(() =>
+  selected.value !== null && MANAGEMENT_IDS.has(selected.value),
 )
 
+/** Routes for the quick-access panel, grouped by section. */
+const panelGroups = computed(() => {
+  if (!selected.value) return []
+  if (isManagementSelected.value) {
+    return SECTIONS
+      .filter((s) => MANAGEMENT_IDS.has(s.id) && sectionVisible(s))
+      .map((s) => ({ section: s, routes: visibleRoutes(s) }))
+  }
+  const sec = selectedSection.value
+  return sec ? [{ section: sec, routes: visibleRoutes(sec) }] : []
+})
+
 const visibleGroups = computed(() => SECTIONS.filter(sectionVisible))
+
+/** Merged groups for the "all apps" view — admin + settings become one. */
+const allGroups = computed(() => {
+  const result: Array<{ id: string; label: string; routes: AppRoute[]; accent: string }> = []
+  const normal = visibleGroups.value.filter((s) => !MANAGEMENT_IDS.has(s.id))
+  const mgmt = visibleGroups.value.filter((s) => MANAGEMENT_IDS.has(s.id))
+
+  for (const section of normal) {
+    result.push({
+      id: section.id,
+      label: t(section.nameKey),
+      routes: visibleRoutes(section),
+      accent: accentToken(section),
+    })
+  }
+  if (mgmt.length > 0) {
+    result.push({
+      id: 'management',
+      label: t('portal.sections.management'),
+      routes: mgmt.flatMap((s) => visibleRoutes(s)),
+      accent: accentToken(mgmt[0]),
+    })
+  }
+  return result
+})
 
 /* ---------- grid parallax ---------- */
 const gridEl = ref<HTMLElement | null>(null)
@@ -196,29 +235,42 @@ function containerToken(s: Section): string {
             <h4 class="v2c-panel-title">
               {{ t('portal.quickAccess') }}
               <span class="v2c-panel-app" :style="{ color: accentToken(selectedSection) }">
-                {{ t(selectedSection.nameKey) }}
+                {{ isManagementSelected ? t('portal.sections.management') : t(selectedSection.nameKey) }}
               </span>
             </h4>
           </div>
 
-          <div class="v2c-pills">
-            <AnimatePresence>
-              <motion.a
-                v-for="(r, ri) in activeRoutes"
-                :key="r.id"
-                class="v2c-pill"
-                :href="r.href"
-                :initial="{ opacity: 0, scale: 0.82, y: 12 }"
-                :animate="{ opacity: 1, scale: 1, y: 0 }"
-                :exit="{ opacity: 0, scale: 0.86, y: 6 }"
-                :transition="{ type: 'spring', stiffness: 320, damping: 22, delay: ri * 0.05 }"
-              >
-                <span class="v2c-pill-dot" :style="{ background: accentToken(selectedSection) }" />
-                <component :is="r.icon" :size="16" :weight="'duotone'" class="v2c-pill-ico" />
-                <span class="v2c-pill-label">{{ t(r.labelKey) }}</span>
-                <PhArrowRight :size="14" class="v2c-pill-arrow" />
-              </motion.a>
-            </AnimatePresence>
+          <div
+            v-for="(pg, gi) in panelGroups"
+            :key="pg.section.id"
+            :class="isManagementSelected ? 'v2c-panel-group' : undefined"
+          >
+            <span
+              v-if="isManagementSelected"
+              class="v2c-panel-group-label"
+              :style="{ color: accentToken(pg.section) }"
+            >
+              {{ t(pg.section.nameKey) }}
+            </span>
+            <div class="v2c-pills">
+              <AnimatePresence>
+                <motion.a
+                  v-for="(r, ri) in pg.routes"
+                  :key="r.id"
+                  class="v2c-pill"
+                  :href="r.href"
+                  :initial="{ opacity: 0, scale: 0.82, y: 12 }"
+                  :animate="{ opacity: 1, scale: 1, y: 0 }"
+                  :exit="{ opacity: 0, scale: 0.86, y: 6 }"
+                  :transition="{ type: 'spring', stiffness: 320, damping: 22, delay: gi * 0.12 + ri * 0.05 }"
+                >
+                  <span class="v2c-pill-dot" :style="{ background: accentToken(pg.section) }" />
+                  <component :is="r.icon" :size="16" :weight="'duotone'" class="v2c-pill-ico" />
+                  <span class="v2c-pill-label">{{ t(r.labelKey) }}</span>
+                  <PhArrowRight :size="14" class="v2c-pill-arrow" />
+                </motion.a>
+              </AnimatePresence>
+            </div>
           </div>
         </motion.section>
 
@@ -239,22 +291,22 @@ function containerToken(s: Section): string {
           <div class="v2c-groups">
             <AnimatePresence>
               <div
-                v-for="section in visibleGroups"
-                :key="section.id"
+                v-for="group in allGroups"
+                :key="group.id"
                 class="v2c-group"
                 :layout="true"
                 :transition="{ type: 'spring', stiffness: 220, damping: 26 }"
               >
                 <span
                   class="v2c-group-label"
-                  :style="{ color: accentToken(section) }"
+                  :style="{ color: group.accent }"
                 >
-                  {{ t(section.nameKey) }}
+                  {{ group.label }}
                 </span>
                 <div class="v2c-pills">
                   <AnimatePresence>
                     <motion.a
-                      v-for="r in visibleRoutes(section)"
+                      v-for="r in group.routes"
                       :key="r.id"
                       class="v2c-pill"
                       :href="r.href"
@@ -263,7 +315,7 @@ function containerToken(s: Section): string {
                       :exit="{ opacity: 0, scale: 0.86, y: 6 }"
                       :transition="{ type: 'spring', stiffness: 320, damping: 22 }"
                     >
-                      <span class="v2c-pill-dot" :style="{ background: accentToken(section) }" />
+                      <span class="v2c-pill-dot" :style="{ background: group.accent }" />
                       <component :is="r.icon" :size="16" :weight="'duotone'" class="v2c-pill-ico" />
                       <span class="v2c-pill-label">{{ t(r.labelKey) }}</span>
                       <PhArrowRight :size="14" class="v2c-pill-arrow" />

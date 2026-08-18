@@ -39,6 +39,9 @@ thumb_regen_progress: dict[str, object] = {
 }
 thumb_regen_cancel: bool = False
 
+# ── Импорт БД (concurrent-import guard) ──
+db_import_in_progress = False
+
 # ── Перехеширование ──
 rehash_progress: dict[str, object] = {
     'status': 'idle',

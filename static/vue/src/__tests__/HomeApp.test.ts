@@ -208,20 +208,20 @@ describe('HomeApp', () => {
     expect(labels).toContain('Tag fetch')
   })
 
-  it('(c3) clicking locked section tile still opens panel but with 0 routes', async () => {
+  it('(c3) clicking locked admin section shows management panel with visible sibling routes', async () => {
     const wrapper = mountHome(moderatorAuth)
     await flushPromises()
 
-    // Click admin tile (locked for moderator)
     await wrapper.findAll('.v2c-tile')[2].trigger('click')
     await nextTick()
 
-    // Panel appears (selectedSection is set regardless of perms)
     const panelHead = wrapper.find('.v2c-panel-head')
     expect(panelHead.exists()).toBe(true)
     expect(panelHead.text()).toContain('Quick access')
-    // But no pills since admin section has 0 visible routes
-    expect(wrapper.findAll('.v2c-pill')).toHaveLength(0)
+    expect(panelHead.text()).toContain('Admin & Settings')
+    const pills = wrapper.findAll('.v2c-pill')
+    expect(pills).toHaveLength(1)
+    expect(pills[0].attributes('href')).toBe('/settings')
   })
 
   it('(d1) route pills carry href attribute', async () => {
@@ -239,17 +239,18 @@ describe('HomeApp', () => {
     expect(hrefs).toContain('/mediavault/search')
   })
 
-  it('(d2) settings pill has href /settings', async () => {
+  it('(d2) settings tile opens management panel with admin + settings routes', async () => {
     const wrapper = mountHome(adminAuth)
     await flushPromises()
 
-    // Click settings tile (index 3)
     await wrapper.findAll('.v2c-tile')[3].trigger('click')
     await nextTick()
 
     const pills = wrapper.findAll('.v2c-pill')
-    expect(pills).toHaveLength(1)
-    expect(pills[0].attributes('href')).toBe('/settings')
+    expect(pills).toHaveLength(2)
+    const hrefs = pills.map(p => p.attributes('href'))
+    expect(hrefs).toContain('/settings')
+    expect(hrefs).toContain('/admin')
   })
 
   it('(e1) clicking same tile again deselects and shows all-apps panel', async () => {
@@ -284,22 +285,20 @@ describe('HomeApp', () => {
     expect(wrapper.find('.v2c-panel-head').text()).toContain('Admin')
   })
 
-  it('(f1) all-apps panel excludes locked sections from visibleGroups', async () => {
+  it('(f1) all-apps panel excludes locked sections, merges admin+settings', async () => {
     const wrapper = mountHome(moderatorAuth)
     await flushPromises()
 
-    // Default: all-apps panel with groups
     const groups = wrapper.findAll('.v2c-group')
-    // 3 groups: mediavault, content, settings (admin excluded)
     expect(groups).toHaveLength(3)
     const groupLabels = groups.map(g => g.find('.v2c-group-label').text())
     expect(groupLabels).toContain('MediaVault')
     expect(groupLabels).toContain('Content Management')
-    expect(groupLabels).toContain('Settings')
+    expect(groupLabels).toContain('Admin & Settings')
     expect(groupLabels).not.toContain('Admin')
   })
 
-  it('(f2) user with view+settings: only mediavault + settings in all-apps', async () => {
+  it('(f2) user with view+settings: mediavault + management in all-apps', async () => {
     const wrapper = mountHome(userAuth)
     await flushPromises()
 
@@ -307,7 +306,7 @@ describe('HomeApp', () => {
     expect(groups).toHaveLength(2)
     const labels = groups.map(g => g.find('.v2c-group-label').text())
     expect(labels).toContain('MediaVault')
-    expect(labels).toContain('Settings')
+    expect(labels).toContain('Admin & Settings')
     expect(labels).not.toContain('Content Management')
     expect(labels).not.toContain('Admin')
   })

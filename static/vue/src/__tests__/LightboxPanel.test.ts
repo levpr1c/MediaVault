@@ -10,7 +10,7 @@ function mountPanel(props: Record<string, unknown> = {}): VueWrapper {
       ...props,
     },
     global: {
-      stubs: { PhDownloadSimple: true },
+      stubs: { PhDownload: true },
     },
   })
 }

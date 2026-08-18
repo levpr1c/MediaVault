@@ -5,11 +5,12 @@
          _ensure_common_meta, _categorize_r34_tag,
          find_file_in_db, _remove_stale_record, _relocate_or_clean, _get_tag_categories,
          _COMMON_META_TAGS, _R34_CAT_PREFIXES, _NHENTAI_TYPE_MAP,
-         async_engine, async_session_factory, get_async_session
+         async_engine, async_session_factory, get_async_session, _db_gate
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 import time
@@ -23,10 +24,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-import re
-
 from .config import _DB_PATH, _ensure_db_dir
-from .helpers import log_debug_green, log_error, log_info, log_info_yellow, log_warning
+from .helpers import log_error, log_info, log_info_yellow, log_warning
 from .state import settings
 
 # ── Соединение с БД (sync) ──
@@ -66,6 +65,65 @@ async_session_factory = async_sessionmaker(
 )
 
 
+class _DBGate:
+    """Readers-writer gate: много конкурентных сессий БД, эксклюзивный swap.
+
+    Reader'ы (get_async_session) конкурируют свободно, но ждут, пока
+    писатель (импорт БД) не закончит критическую секцию; писатель ждёт,
+    пока reader'ы полностью уйдут. asyncio.Condition завязывается на loop,
+    а модульный синглтон живёт в приложении (один loop) и в тестах
+    (TestClient создаёт свежий loop на каждый контекст) — при смене loop
+    Condition пересоздаётся.
+    """
+
+    def __init__(self) -> None:
+        self._readers = 0
+        self._writer_waiting = False
+        self._bound_loop: asyncio.AbstractEventLoop | None = None
+        self._cond: asyncio.Condition | None = None
+
+    def _condition(self) -> asyncio.Condition:
+        loop = asyncio.get_running_loop()
+        if self._cond is None or self._bound_loop is not loop:
+            self._cond = asyncio.Condition()
+            self._bound_loop = loop
+        return self._cond
+
+    @asynccontextmanager
+    async def read(self):
+        cond = self._condition()
+        async with cond:
+            while self._writer_waiting:
+                await cond.wait()
+            self._readers += 1
+        try:
+            yield
+        finally:
+            cond = self._condition()
+            async with cond:
+                self._readers -= 1
+                if self._readers == 0 and self._writer_waiting:
+                    cond.notify_all()
+
+    @asynccontextmanager
+    async def write(self):
+        cond = self._condition()
+        async with cond:
+            self._writer_waiting = True
+            while self._readers > 0:
+                await cond.wait()
+        try:
+            yield
+        finally:
+            cond = self._condition()
+            async with cond:
+                self._writer_waiting = False
+                cond.notify_all()
+
+
+_db_gate = _DBGate()
+
+
 @event.listens_for(async_engine.sync_engine, 'connect')
 def _set_sqlite_pragma(dbapi_connection, connection_record):
     """Применяет PRAGMA на каждое async-соединение (aiosqlite сам их не ставит)."""
@@ -83,8 +141,11 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     Usage:
         async with get_async_session() as session:
             result = await session.execute(select(File))
+
+    Сессия создаётся и живёт внутри read-секции _db_gate — swap БД
+    (импорт) ждёт её завершения и гарантированно не пересекается с ней.
     """
-    async with async_session_factory() as session:
+    async with _db_gate.read(), async_session_factory() as session:
         yield session
 
 

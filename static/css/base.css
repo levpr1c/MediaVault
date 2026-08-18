@@ -272,6 +272,17 @@ html{scrollbar-width:thin;scrollbar-color:var(--surface3) transparent}
   -webkit-backdrop-filter: none !important;
 }
 
+/* ─── FLAT MODE (html[data-effects-level="0"]) ───
+   Фоны в base.css уже сплошные; плоский режим убирает тени/свечение. */
+html[data-effects-level="0"] .btn-primary:hover,
+html[data-effects-level="0"] .action-btn-primary:hover {
+  box-shadow: none;
+}
+
+html[data-effects-level="0"] .video-badge {
+  filter: none;
+}
+
 /* ─── SHARED GRID (masonry/gallery base) ─── */
 .shared-grid {
   column-width: var(--thumb-size, 200px);

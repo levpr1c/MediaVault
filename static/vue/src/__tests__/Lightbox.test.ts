@@ -28,7 +28,7 @@ const iconStubs = {
   PhX: true,
   PhCaretLeft: true,
   PhCaretRight: true,
-  PhDownloadSimple: true,
+  PhDownload: true,
   PhMagnifyingGlassPlus: true,
   PhMinus: true,
   PhPlus: true,

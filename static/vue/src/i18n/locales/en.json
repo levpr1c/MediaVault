@@ -492,7 +492,8 @@
       "mediavault": "MediaVault",
       "content": "Content Management",
       "admin": "Admin",
-      "settings": "Settings"
+      "settings": "Settings",
+      "management": "Admin & Settings"
     },
     "subtitle": {
       "mediavault": "Gallery, comics and search",

@@ -16,11 +16,12 @@ target_metadata = Base.metadata
 
 
 def _build_async_db_url() -> str:
-    """Build async SQLite URL from app config."""
+    """Build async SQLite URL from app config (env-var override for DB import)."""
     import os
 
     from app.config import _DB_PATH
-    db_path = os.path.abspath(_DB_PATH)
+    db_path = os.environ.get('MEDIAVAULT_ALEMBIC_DB_PATH') or _DB_PATH
+    db_path = os.path.abspath(db_path)
     return f'sqlite+aiosqlite:///{db_path}'
 
 

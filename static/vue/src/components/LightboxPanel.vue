@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { inject, ref, computed } from 'vue'
 import { MANGA_MODE_KEY } from '../composables/useMediaUrl'
-import { PhDownloadSimple } from '@phosphor-icons/vue'
+import { PhDownload } from '@phosphor-icons/vue'
 import type { LightboxFile, CatItem } from './Lightbox.vue'
 
 /* ───── Types ───── */
@@ -295,7 +295,7 @@ function esc(str: string): string {
         title="Download"
         @click="handleDownload"
       >
-        <PhDownloadSimple :size="18" weight="bold" />
+        <PhDownload :size="18" weight="bold" />
         <span v-if="downloadLabelFn">{{ downloadLabelFn(file) }}</span>
       </button>
     </div>

@@ -49,8 +49,8 @@ export const useSettingsStore = defineStore('settings', () => {
 
   // ── Типизированные геттеры (косметические ключи) ──
   const browserCache = computed(() => (settings.value.browser_cache as string) ?? 'default')
-  const effects = computed(() => (settings.value.effects as boolean) ?? true)
-  const threeBg = computed(() => (settings.value.three_bg as boolean) ?? true)
+  // Уровень эффектов 0–3 (3 = максимум, 2 = статичный фон, 1 = экономия, 0 = плоский).
+  const effectsLevel = computed(() => (settings.value.effects_level as number) ?? 3)
 
   // ── Actions ──
 
@@ -80,15 +80,6 @@ export const useSettingsStore = defineStore('settings', () => {
       body: JSON.stringify(patch),
     })
     settings.value = { ...settings.value, ...patch }
-  }
-
-  async function toggleEffects(): Promise<void> {
-    await mutateJson('/api/effects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ effects: !effects.value }),
-    })
-    settings.value = { ...settings.value, effects: !effects.value }
   }
 
   async function setTheme(theme: string): Promise<void> {
@@ -122,11 +113,9 @@ export const useSettingsStore = defineStore('settings', () => {
     isAdmin,
     username,
     browserCache,
-    effects,
-    threeBg,
+    effectsLevel,
     loadSettings,
     save,
-    toggleEffects,
     setTheme,
     changePassword,
     changeUsername,

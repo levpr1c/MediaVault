@@ -492,7 +492,8 @@
       "mediavault": "MediaVault",
       "content": "Content Management",
       "admin": "Админ",
-      "settings": "Настройки"
+      "settings": "Настройки",
+      "management": "Админ и настройки"
     },
     "subtitle": {
       "mediavault": "Галерея, комиксы и поиск",

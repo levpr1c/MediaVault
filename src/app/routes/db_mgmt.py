@@ -9,18 +9,21 @@ import json
 import os
 import sqlite3
 import time
+from typing import cast
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.pool import QueuePool
 from starlette.responses import FileResponse
-from typing import cast
 
 from .. import state as _state
-from ..auth import require_admin
-from ..config import _DB_PATH, _ensure_db_dir, load_settings as _load_settings, save_settings as _save_settings
-from ..database import get_async_session
+from ..auth import _invalidate_users_cache, require_admin
+from ..config import _DB_PATH, _ensure_db_dir
+from ..config import load_settings as _load_settings
+from ..config import save_settings as _save_settings
+from ..database import _db_gate, async_engine, get_async_session
 from ..helpers import (
     log_debug,
     log_debug_green,
@@ -28,7 +31,7 @@ from ..helpers import (
     log_error,
     log_info,
 )
-from ..services.backup import create_db_backup
+from ..services.backup import create_import_backup
 from ..services.thumbnail import _get_thumbnail, _regen_all_thumbnails
 from ..tasks.scan import quick_scan as _quick_scan
 
@@ -50,27 +53,154 @@ async def api_export_db(request: Request, user: dict = Depends(require_admin)):
     )
 
 
+# ── Import DB (hardened) ──────────────────────────────────────────────
+
+_MAX_IMPORT_BYTES = 1 << 30
+_STREAM_CHUNK = 1 << 20
+_SQLITE_MAGIC = b'SQLite format 3\x00'
+_INTEGRITY_CHECK_LIMIT = 512 << 20  # 512 MiB
+_SWAP_DRAIN_TIMEOUT = 60  # секунд
+
+
+def _validate_db_file(path: str, size: int) -> tuple[bool, str]:
+    """Проверяет SQLite-файл: magic-заголовок, целостность, обязательные таблицы."""
+    try:
+        with open(path, 'rb') as f:
+            if f.read(16) != _SQLITE_MAGIC:
+                return False, 'not a SQLite database (bad magic header)'
+        conn = sqlite3.connect(path, timeout=30)
+        try:
+            check = 'quick_check' if size > _INTEGRITY_CHECK_LIMIT else 'integrity_check'
+            rows = conn.execute(f'PRAGMA {check}').fetchall()
+            if rows and rows[0][0] != 'ok':
+                return False, f'{check} failed: {rows[0][0]}'
+            missing = []
+            for table in ('files', 'alembic_version'):
+                r = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                ).fetchone()
+                if not r:
+                    missing.append(table)
+            if missing:
+                return False, 'missing required table(s): ' + ','.join(missing)
+            return True, ''
+        finally:
+            conn.close()
+    except Exception as e:
+        return False, str(e)
+
+
+async def _run_alembic_upgrade_on(db_path: str) -> None:
+    """Запускает alembic upgrade head против конкретного файла.
+
+    env.py читает MEDIAVAULT_ALEMBIC_DB_PATH override → живой движок не
+    затрагивается; миграция в потоке (asyncio.run внутри env.py легален
+    только вне event loop).
+    """
+    from pathlib import Path
+
+    from alembic.config import Config
+
+    from alembic import command
+
+    cfg = Config(str(Path(__file__).parent.parent.parent / 'alembic.ini'))
+    cfg.get_main_option('script_location')
+    cfg.config_file_name = None
+    os.environ['MEDIAVAULT_ALEMBIC_DB_PATH'] = db_path
+    try:
+        await asyncio.to_thread(command.upgrade, cfg, 'head')
+    finally:
+        os.environ.pop('MEDIAVAULT_ALEMBIC_DB_PATH', None)
+
+
+def _remove_db_sidecars() -> None:
+    """Удаляет -wal/-shm рядом с БД (подавляет FileNotFoundError)."""
+    for side in ('-wal', '-shm'):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(_DB_PATH + side)
+
+
+async def _swap_db_file(tmp: str, backup_path: str) -> None:
+    """Quiesce БД, меняет файлы, валидирует, откатывается при failure."""
+    async with _db_gate.write():
+        await async_engine.dispose()
+        # belt: при gate reader'ы уже 0, но ловим in-flight checkedout-сессии
+        deadline = time.monotonic() + _SWAP_DRAIN_TIMEOUT
+        while cast(QueuePool, async_engine.sync_engine.pool).checkedout() > 0:
+            if time.monotonic() > deadline:
+                raise RuntimeError('timeout waiting for in-flight DB sessions')
+            await asyncio.sleep(0.05)
+
+        _remove_db_sidecars()
+        try:
+            os.replace(tmp, _DB_PATH)
+            ok, err = await asyncio.to_thread(_validate_db_file, _DB_PATH, os.path.getsize(_DB_PATH))
+            if not ok:
+                raise RuntimeError(f'post-swap validation failed: {err}')
+        except BaseException:
+            _remove_db_sidecars()
+            os.replace(backup_path, _DB_PATH)
+            _remove_db_sidecars()
+            await async_engine.dispose()
+            log_error('import_db: swap failed, restored pre-import backup (%s)', backup_path)
+            raise
+
+
 @db_mgmt_router.post('/api/import_db')
 async def api_import_db(file: UploadFile = File(...), user: dict = Depends(require_admin)):
-    """Replace the DB with an uploaded file."""
+    """Replace the DB with an uploaded file (validated, backed up, swap-safe)."""
     if not file.filename:
         return JSONResponse(status_code=400, content={'error': 'empty filename'})
+    if _state.db_import_in_progress:
+        return JSONResponse(status_code=409, content={'error': 'import already in progress'})
+    _state.db_import_in_progress = True
     tmp = None
     try:
         _ensure_db_dir()
         tmp = _DB_PATH + '.import_tmp'
-        contents = await file.read()
+
+        # стриминг аплоада с жёстким лимитом (не читаем всё в RAM)
+        written = 0
         with open(tmp, 'wb') as f:
-            f.write(contents)
-        conn = sqlite3.connect(tmp)
-        conn.execute('SELECT COUNT(*) FROM files')
-        conn.close()
-        create_db_backup()
-        os.replace(tmp, _DB_PATH)
-        return {'ok': True}
+            while True:
+                chunk = await file.read(_STREAM_CHUNK)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > _MAX_IMPORT_BYTES:
+                    raise ValueError(f'file too large (> {_MAX_IMPORT_BYTES >> 20} MiB)')
+                f.write(chunk)
+        if written == 0:
+            raise ValueError('empty file')
+        log_info('import_db: received %d bytes', written)
+
+        ok, err = await asyncio.to_thread(_validate_db_file, tmp, written)
+        if not ok:
+            raise ValueError(f'invalid database: {err}')
+
+        await _run_alembic_upgrade_on(tmp)
+
+        backup_path = await asyncio.to_thread(create_import_backup)
+        if not backup_path:
+            raise RuntimeError('failed to create pre-import backup')
+
+        await _swap_db_file(tmp, backup_path)
+        tmp = None  # consumed by swap
+
+        _invalidate_users_cache()
+        _state.api_cache.clear()
+        _state.md5_cache.clear()
+        log_info('import_db: swap OK, backup=%s', os.path.basename(backup_path))
+        return {'ok': True, 'backup': os.path.basename(backup_path)}
+    except ValueError as e:
+        log_error('import_db rejected: %s', e)
+        return JSONResponse(status_code=400, content={'error': str(e)})
     except Exception as e:
+        log_error('import_db error: %s', e)
         return JSONResponse(status_code=500, content={'error': str(e)})
     finally:
+        _state.db_import_in_progress = False
         if tmp and os.path.exists(tmp):
             with contextlib.suppress(OSError):
                 os.remove(tmp)

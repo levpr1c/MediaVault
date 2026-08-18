@@ -5,6 +5,46 @@ import { useNotify } from '../../shared/notify'
 
 const { notify } = useNotify()
 
+/** Build a human-readable download summary from a file's metadata */
+export function downloadSummary(file: CsLightboxItem, count = 1): string {
+  const parts: string[] = []
+
+  // File name (truncate if > 40 chars)
+  const name = file._galleryTitle || file._displayName || file.name || ''
+  if (name) {
+    parts.push(name.length > 40 ? name.slice(0, 37) + '...' : name)
+  }
+
+  // Character (from tags_by_category)
+  const chars = file._tagsByCategory?.['character']
+  if (chars?.length) {
+    parts.push(chars.slice(0, 2).join(', '))
+  }
+
+  // Copyright (from tags_by_category)
+  const copyright = file._tagsByCategory?.['copyright']
+  if (copyright?.length) {
+    parts.push(copyright[0])
+  }
+
+  // Author (from tags_by_category or _author)
+  const artists = file._tagsByCategory?.['artist'] || file._tagsByCategory?.['author']
+  if (artists?.length) {
+    parts.push(artists[0])
+  }
+
+  // First 2 general tags
+  const general = file._tagsByCategory?.['general']
+  if (general?.length) {
+    parts.push(general.slice(0, 2).join(', '))
+  }
+
+  if (count > 1) {
+    return `${count} files — ${parts.join(' · ')}`
+  }
+  return parts.join(' · ') || 'Download completed'
+}
+
 /** Poll download task status every 2 seconds until completed/failed */
 function pollTask(
   taskId: string,
@@ -62,7 +102,7 @@ export function useDownload() {
           notify(err, 'error')
           return
         }
-        notify('Download completed: 1', 'success')
+        notify(downloadSummary(file), 'success')
       })
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Download failed', 'error')
@@ -129,7 +169,10 @@ export function useDownload() {
           notify(err, 'error')
           return
         }
-        let msg = `Download completed: ${result?.count || 0} files`
+        const title = file._galleryTitle || ''
+        let msg = title
+          ? `Download completed: ${result?.count || 0} files — ${title.length > 40 ? title.slice(0, 37) + '...' : title}`
+          : `Download completed: ${result?.count || 0} files`
         if (result?.comics_id) {
           msg += ` — View comics: /comics/view?id=${result.comics_id}`
         }
@@ -179,7 +222,7 @@ export function useDownload() {
           notify(err, 'error')
           return
         }
-        let msg = `Download completed: ${result?.count || 0} files`
+        let msg = downloadSummary(file, result?.count || 0)
         if (result?.comics_id) {
           msg += ` — View comics: /comics/view?id=${result.comics_id}`
         }

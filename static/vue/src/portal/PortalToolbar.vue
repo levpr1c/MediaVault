@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { PhSun, PhMoon } from '@phosphor-icons/vue'
 import AccountDropdown from './AccountDropdown.vue'
 
 /**
@@ -15,13 +17,20 @@ const { locale, t } = useI18n()
 const THEME_KEY = 'mv-theme'
 
 function currentTheme(): 'dark' | 'light' {
-  const stored = localStorage.getItem(THEME_KEY)
-  if (stored === 'dark' || stored === 'light') return stored
+  try {
+    const stored = localStorage.getItem(THEME_KEY)
+    if (stored === 'dark' || stored === 'light') return stored
+  } catch {
+    // localStorage unavailable (happy-dom / private mode)
+  }
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
 }
 
+const theme = ref<'dark' | 'light'>(currentTheme())
+
 function toggleTheme(): void {
-  const next = currentTheme() === 'dark' ? 'light' : 'dark'
+  const next = theme.value === 'dark' ? 'light' : 'dark'
+  theme.value = next
   document.documentElement.dataset.theme = next
   localStorage.setItem(THEME_KEY, next)
   void fetch('/api/theme', {
@@ -50,7 +59,7 @@ function toggleLocale(): void {
 <template>
   <div class="portal-toolbar">
     <button type="button" :title="t('portal.themeBtn')" @click="toggleTheme">
-      {{ t('portal.themeBtn') }}
+      <component :is="theme === 'dark' ? PhSun : PhMoon" :size="20" :weight="'duotone'" />
     </button>
     <button type="button" :title="t('portal.langBtn')" @click="toggleLocale">
       {{ t('portal.langBtn') }}

@@ -869,7 +869,7 @@ describe('ContentSearch.vue Wave F: JR download mode files/set', () => {
 
       // интервал 2000ms → статус completed (count: 3) → success
       await vi.advanceTimersByTimeAsync(2000)
-      expect(mockNotify).toHaveBeenCalledWith('Download completed: 3 files', 'success')
+      expect(mockNotify).toHaveBeenCalledWith('3 files — JR Post 3501', 'success')
     } finally {
       vi.useRealTimers()
     }

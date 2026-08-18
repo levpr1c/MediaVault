@@ -32,7 +32,6 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
         class="mv-toast"
         :class="`mv-toast-${toast.type}`"
       >
-        <div class="mv-toast-bar" :style="{ background: `linear-gradient(180deg, rgb(200,170,115), rgb(185,131,0), rgb(99,102,241), rgb(168,85,247))` }"></div>
         <component :is="typeIcon[toast.type]" class="mv-toast-icon" :style="{ color: typeColor[toast.type] }" />
         <div class="mv-toast-body">
           <div v-if="toast.title" class="mv-toast-title">{{ toast.title }}</div>
@@ -56,7 +55,7 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 10000;
+  z-index: 10002;
   pointer-events: none;
 }
 
@@ -86,17 +85,6 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
   line-height: 1.45;
   color: var(--text, #e0e0e0);
   position: relative;
-  overflow: hidden;
-}
-
-.mv-toast-bar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  flex-shrink: 0;
-  border-radius: 12px 0 0 12px;
 }
 
 .mv-toast-icon {
@@ -166,11 +154,13 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
 
 /* Enter / exit animations */
 .mv-toast-enter-active {
-  animation: mv-toast-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: mv-toast-in 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+            mv-prismatic-glow 1.2s ease-out 0.2s forwards;
 }
 
 .mv-toast-leave-active {
-  animation: mv-toast-out 0.2s ease forwards;
+  animation: mv-toast-out 0.2s ease forwards,
+            mv-prismatic-glow-out 0.3s ease forwards;
 }
 
 .mv-toast-move {
@@ -196,6 +186,29 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
   to {
     opacity: 0;
     transform: translateY(-8px) scale(0.96);
+  }
+}
+
+@keyframes mv-prismatic-glow {
+  0% {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4),
+                0 0 20px rgba(200, 170, 115, 0.4),
+                0 0 40px rgba(99, 102, 241, 0.2),
+                inset 0 0 12px rgba(168, 85, 247, 0.15);
+  }
+  100% {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+}
+
+@keyframes mv-prismatic-glow-out {
+  0% {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  100% {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4),
+                0 0 15px rgba(200, 170, 115, 0.3),
+                0 0 30px rgba(99, 102, 241, 0.15);
   }
 }
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useSearch, type CsResultWithSource, type CsLightboxItem, type CsTaskStatus } from '../hooks/useSearch'
-import { useDownload } from '../hooks/useDownload'
+import { useDownload, downloadSummary } from '../hooks/useDownload'
 import { usePlugins } from '../hooks/usePlugins'
 import { canDownloadContentSearch } from '../utils/shellAuth'
 import type { LightboxFile } from '../../components/Lightbox.vue'
@@ -524,7 +524,8 @@ function startJrDownload(file: CsLightboxItem, mode: JrDownloadMode): void {
             notify(err, 'error')
             return
           }
-          notify(`Download completed: ${result?.count || 0} files`, 'success')
+          const n = result?.count || 0
+          notify(downloadSummary(file, n), 'success')
         })
       }
     })

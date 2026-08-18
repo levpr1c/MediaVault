@@ -2,8 +2,10 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhPuzzlePiece, PhWarning } from '@phosphor-icons/vue'
+import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
+const { notify } = useNotify()
 
 // ─── Plugin row (контракт GET /api/admin/plugins) ───
 interface PluginInfo {
@@ -21,23 +23,6 @@ const loading = ref(true)
 const loadError = ref('')
 const busy = ref<Record<string, boolean>>({})
 const note = ref('')
-
-// ─── Toast ───
-interface ToastState {
-  type: 'success' | 'error'
-  message: string
-}
-const toast = ref<ToastState | null>(null)
-let toastTimer: ReturnType<typeof setTimeout> | null = null
-
-function showToast(type: ToastState['type'], message: string): void {
-  if (toastTimer !== null) clearTimeout(toastTimer)
-  toast.value = { type, message }
-  toastTimer = setTimeout(() => {
-    toast.value = null
-    toastTimer = null
-  }, 3500)
-}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -82,7 +67,7 @@ async function togglePlugin(p: PluginInfo): Promise<void> {
     p.status = p.enabled ? 'loaded' : 'disabled'
     if (typeof data.note === 'string' && data.note.length > 0) note.value = data.note
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   } finally {
     busy.value[p.name] = false
   }
@@ -167,17 +152,6 @@ onMounted(() => {
         </template>
       </template>
     </div>
-
-    <!-- Toast -->
-    <transition name="plugins-toast">
-      <div
-        v-if="toast"
-        class="plugins-toast"
-        :class="toast.type === 'error' ? 'plugins-toast-error' : 'plugins-toast-success'"
-      >
-        {{ toast.message }}
-      </div>
-    </transition>
   </div>
 </template>
 
@@ -400,43 +374,6 @@ onMounted(() => {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
   color: var(--text);
   font-size: 13px;
-}
-
-/* ─── Toast ─── */
-.plugins-toast {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 200;
-  max-width: 360px;
-  padding: 12px 18px;
-  border-radius: var(--radius);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-}
-
-.plugins-toast-success {
-  background: color-mix(in srgb, var(--success) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
-  color: var(--success);
-}
-
-.plugins-toast-error {
-  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-
-.plugins-toast-enter-active,
-.plugins-toast-leave-active {
-  transition: all 0.25s ease;
-}
-
-.plugins-toast-enter-from,
-.plugins-toast-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
 }
 
 /* ─── Responsive ─── */

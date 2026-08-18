@@ -3,9 +3,11 @@ import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '../shared/AppHeader.vue'
 import { useSettingsStore } from './stores/useSettingsStore'
+import { useNotify, NotifyHost } from '../shared/notify'
 
 const { t, locale } = useI18n()
 const store = useSettingsStore()
+const { notify } = useNotify()
 
 // ─── Табы (D6: database-настройки переехали в админку) ──────────────────────
 type TabId = 'appearance' | 'account'
@@ -32,23 +34,6 @@ const pwConfirm = ref('')
 const usernameNew = ref('')
 const usernamePassword = ref('')
 
-// ─── Тосты ───────────────────────────────────────────────────────────────────
-interface Toast {
-  id: number
-  kind: 'success' | 'error'
-  text: string
-}
-const toasts = ref<Toast[]>([])
-let toastSeq = 0
-
-function pushToast(kind: Toast['kind'], text: string): void {
-  const id = ++toastSeq
-  toasts.value.push({ id, kind, text })
-  window.setTimeout(() => {
-    toasts.value = toasts.value.filter((t) => t.id !== id)
-  }, 4000)
-}
-
 // ─── Синхронизация формы со стором ──────────────────────────────────────────
 function syncFromStore(): void {
   browserCache.value = store.browserCache
@@ -74,10 +59,10 @@ onMounted(() => {
 async function run(action: () => Promise<void>, successMsg: string): Promise<void> {
   try {
     await action()
-    pushToast('success', successMsg)
+    notify(successMsg, 'success')
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    pushToast('error', t('settings.saveFailed', { error: msg }))
+    notify(t('settings.saveFailed', { error: msg }), 'error')
   }
 }
 
@@ -123,11 +108,11 @@ function onChangePassword(): void {
   const current = pwCurrent.value
   const next = pwNew.value
   if (next.length < 4) {
-    pushToast('error', t('settings.account.passwordShort'))
+    notify(t('settings.account.passwordShort'), 'error')
     return
   }
   if (next !== pwConfirm.value) {
-    pushToast('error', t('settings.account.passwordMismatch'))
+    notify(t('settings.account.passwordMismatch'), 'error')
     return
   }
   void run(async () => {
@@ -135,7 +120,7 @@ function onChangePassword(): void {
     pwCurrent.value = ''
     pwNew.value = ''
     pwConfirm.value = ''
-    pushToast('success', t('settings.account.passwordChanged'))
+    notify(t('settings.account.passwordChanged'), 'success')
   }, '')
 }
 
@@ -144,7 +129,7 @@ function onChangeUsername(): void {
     await store.changeUsername(usernameNew.value.trim(), usernamePassword.value)
     usernameNew.value = ''
     usernamePassword.value = ''
-    pushToast('success', t('settings.account.usernameChanged'))
+    notify(t('settings.account.usernameChanged'), 'success')
   }, '')
 }
 </script>
@@ -270,16 +255,7 @@ function onChangeUsername(): void {
       </div>
     </section>
 
-    <!-- ─── Тосты ─── -->
-    <div class="st-toasts">
-      <div
-        v-for="toast in toasts" :key="toast.id"
-        class="st-toast"
-        :class="toast.kind === 'error' ? 'st-toast-error' : 'st-toast-success'"
-      >
-        {{ toast.text }}
-      </div>
-    </div>
+    <NotifyHost />
   </div>
 </div>
 </template>
@@ -454,25 +430,4 @@ function onChangeUsername(): void {
 .st-seg-num { min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .st-username { font-size: 14px; font-weight: 600; }
-
-.st-toasts {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: var(--z-toast, 10000);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.st-toast {
-  border-radius: var(--radius, 8px);
-  padding: 10px 14px;
-  font-size: 13px;
-  max-width: 340px;
-  box-shadow: 0 4px 16px var(--shadow, rgba(0, 0, 0, 0.3));
-  background: var(--st-surface);
-  border: 1px solid var(--st-border);
-}
-.st-toast-success { border-color: var(--st-success); }
-.st-toast-error { border-color: var(--st-danger); color: var(--st-danger); }
 </style>

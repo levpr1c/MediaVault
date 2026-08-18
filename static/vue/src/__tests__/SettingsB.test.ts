@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, type Pinia } from 'pinia'
 import i18n from '../i18n'
 import SettingsApp from '../settings/SettingsApp.vue'
+import { useNotify } from '../shared/notify'
 
 /* ═══════════════════════════════════════════════════════════
  * D6 (Settings B+): настройки доступны ВСЕМ ролям.
@@ -56,6 +57,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   document.documentElement.lang = 'en'
+  const { toasts } = useNotify()
+  toasts.splice(0, toasts.length)
 })
 
 describe('SettingsB (D6 — все роли)', () => {
@@ -103,7 +106,7 @@ describe('SettingsB (D6 — все роли)', () => {
     await wrapper.find('.st-pw-submit').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.st-toast-error').exists()).toBe(true)
+    expect(wrapper.find('.mv-toast-error').exists()).toBe(true)
     const postPaths = fetchMock.mock.calls.map((c) => c[0])
     expect(postPaths).not.toContain('/api/set_password')
   })

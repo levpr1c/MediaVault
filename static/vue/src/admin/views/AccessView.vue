@@ -27,9 +27,11 @@ import {
   type Perm,
   type UserRole,
 } from '../utils/hasPerm'
+import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
 const store = useAdminStore()
+const { notify } = useNotify()
 
 const users = computed(() => store.users)
 const adminCount = computed(() => users.value.filter((u) => u.role === 'admin').length)
@@ -96,23 +98,7 @@ const passwordValue = ref('')
 const showDelete = ref(false)
 const deleteTarget = ref<AdminUser | null>(null)
 
-// ── Toast ──
-interface ToastState {
-  type: 'success' | 'error'
-  message: string
-}
-const toast = ref<ToastState | null>(null)
-let toastTimer: ReturnType<typeof setTimeout> | null = null
-
-function showToast(type: ToastState['type'], message: string): void {
-  if (toastTimer !== null) clearTimeout(toastTimer)
-  toast.value = { type, message }
-  toastTimer = setTimeout(() => {
-    toast.value = null
-    toastTimer = null
-  }, 3500)
-}
-
+// ── Error helper ──
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -136,9 +122,9 @@ async function saveDeployment(): Promise<void> {
   deploymentSaving.value = true
   try {
     await store.saveSettings({ deployment: deployment.value })
-    showToast('success', t('admin.access.deploymentSaved'))
+    notify(t('admin.access.deploymentSaved'), 'success')
   } catch (err) {
-    showToast('error', `${t('admin.access.deploymentSaveFailed')}: ${errorText(err)}`)
+    notify(`${t('admin.access.deploymentSaveFailed')}: ${errorText(err)}`, 'error')
   } finally {
     deploymentSaving.value = false
   }
@@ -154,10 +140,10 @@ function openAdd(): void {
 async function submitAdd(): Promise<void> {
   try {
     await store.addUser(addForm.username.trim(), addForm.password, addForm.role)
-    showToast('success', t('admin.access.userAdded'))
+    notify(t('admin.access.userAdded'), 'success')
     showAdd.value = false
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -171,11 +157,11 @@ async function confirmDelete(): Promise<void> {
   if (target === null) return
   try {
     await store.deleteUser(target.id)
-    showToast('success', t('admin.access.userDeleted'))
+    notify(t('admin.access.userDeleted'), 'success')
     showDelete.value = false
     deleteTarget.value = null
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -245,11 +231,11 @@ async function savePermissions(u: AdminUser): Promise<void> {
   savingId.value = u.id
   try {
     await store.updateUserRole(u.id, d.role, JSON.stringify(d.perms))
-    showToast('success', t('admin.access.saveSuccess'))
+    notify(t('admin.access.saveSuccess'), 'success')
     delete draft[u.id]
     expandedId.value = null
   } catch (err) {
-    showToast('error', `${t('admin.access.saveError')}: ${errorText(err)}`)
+    notify(`${t('admin.access.saveError')}: ${errorText(err)}`, 'error')
   } finally {
     savingId.value = null
   }
@@ -266,11 +252,11 @@ async function confirmPassword(): Promise<void> {
   if (target === null) return
   try {
     await store.setPassword(target.id, passwordValue.value)
-    showToast('success', t('admin.access.passwordChanged'))
+    notify(t('admin.access.passwordChanged'), 'success')
     showPassword.value = false
     passwordTarget.value = null
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -303,7 +289,7 @@ async function loadPresets(): Promise<void> {
     const data = await store.fetchRolePresets()
     initPresetDraft(data)
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   } finally {
     presetsLoading.value = false
   }
@@ -325,9 +311,9 @@ async function savePresets(): Promise<void> {
       out[role] = KNOWN_PERMS.filter((p) => presetsDraft[role][p])
     }
     await store.saveRolePresets(out)
-    showToast('success', t('admin.access.presetsSaved'))
+    notify(t('admin.access.presetsSaved'), 'success')
   } catch (err) {
-    showToast('error', `${t('admin.access.presetsSaveFailed')}: ${errorText(err)}`)
+    notify(`${t('admin.access.presetsSaveFailed')}: ${errorText(err)}`, 'error')
   } finally {
     presetsSaving.value = false
   }
@@ -603,13 +589,6 @@ async function savePresets(): Promise<void> {
         </div>
       </div>
     </div>
-
-    <!-- Toast -->
-    <transition name="uv-toast">
-      <div v-if="toast" class="uv-toast" :class="toast.type === 'error' ? 'uv-toast-error' : 'uv-toast-success'">
-        {{ toast.message }}
-      </div>
-    </transition>
   </div>
 </template>
 
@@ -1246,43 +1225,6 @@ async function savePresets(): Promise<void> {
 .uv-input:focus {
   outline: none;
   border-color: var(--accent);
-}
-
-/* ─── Toast ─── */
-.uv-toast {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 200;
-  max-width: 360px;
-  padding: 12px 18px;
-  border-radius: var(--radius);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-}
-
-.uv-toast-success {
-  background: color-mix(in srgb, var(--success) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
-  color: var(--success);
-}
-
-.uv-toast-error {
-  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-
-.uv-toast-enter-active,
-.uv-toast-leave-active {
-  transition: all 0.25s ease;
-}
-
-.uv-toast-enter-from,
-.uv-toast-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
 }
 
 /* ─── Permissions expander: «выезжающее меню» (grid-rows 0fr↔1fr) ─── */

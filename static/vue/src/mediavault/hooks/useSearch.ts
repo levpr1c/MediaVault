@@ -1,4 +1,5 @@
 import { ref, computed, type Ref, type ComputedRef } from 'vue'
+import { useNotify } from '../../shared/notify'
 
 // ── Shared Types ───────────────────────────────────────────────
 
@@ -156,13 +157,7 @@ export function useSearch() {
 
   // ── Internal Helpers ───────────────────────────────────────
 
-  function notify(msg: string, type: 'info' | 'success' | 'error' | 'warn' = 'info'): void {
-    try {
-      window.Shared?.notify?.(msg, type)
-    } catch {
-      console.log(`[${type}] ${msg}`)
-    }
-  }
+  const { notify } = useNotify()
 
   async function fetchPage(
     rawQuery: string,

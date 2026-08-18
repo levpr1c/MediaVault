@@ -5,6 +5,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ContentSearch from '../mediavault/components/ContentSearch.vue'
 
+const mockNotify = vi.hoisted(() => vi.fn())
+
+vi.mock('../shared/notify', () => ({
+  useNotify: () => ({ toasts: [], notify: mockNotify, dismiss: vi.fn() }),
+  NotifyHost: { template: '<div class="mv-notify-host" />' },
+}))
+
 /* ═══════════════════════════════════════════════════════════════
  * Grid card fix (T4): min-height превью + z-order текст→glow→фото→бейджи
  *
@@ -125,7 +132,7 @@ function mountCs(): VueWrapper {
 
 beforeEach(() => {
   ;(window as unknown as { Lb?: unknown }).Lb = { open: vi.fn(), close: vi.fn() }
-  ;(window as unknown as { Shared?: unknown }).Shared = { notify: vi.fn() }
+  mockNotify.mockClear()
   class ResizeObserverMock {
     observe() {}
     unobserve() {}
@@ -852,18 +859,17 @@ describe('ContentSearch.vue Wave F: JR download mode files/set', () => {
 
     const btn = Array.from(document.body.querySelectorAll('.cs-jr-dialog-btn'))
       .find(b => b.textContent!.includes('set'))!
-    const notify = (window as unknown as { Shared: { notify: ReturnType<typeof vi.fn> } }).Shared.notify
 
     vi.useFakeTimers()
     try {
       ;(btn as HTMLButtonElement).click()
       await flushMicrotasks()
       expect(dlBodies(fn)).toEqual([{ id: 3501, title: 'JR Post 3501', tags: 'a', mode: 'set' }])
-      expect(notify).toHaveBeenCalledWith('Download started', 'info')
+      expect(mockNotify).toHaveBeenCalledWith('Download started', 'info')
 
       // интервал 2000ms → статус completed (count: 3) → success
       await vi.advanceTimersByTimeAsync(2000)
-      expect(notify).toHaveBeenCalledWith('Download completed: 3 files', 'success')
+      expect(mockNotify).toHaveBeenCalledWith('Download completed: 3 files', 'success')
     } finally {
       vi.useRealTimers()
     }

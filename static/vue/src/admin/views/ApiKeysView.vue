@@ -2,26 +2,12 @@
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhEye, PhEyeSlash, PhFloppyDisk, PhWarning } from '@phosphor-icons/vue'
+import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
+const { notify } = useNotify()
 
-// ─── Toast ───
-interface ToastState {
-  type: 'success' | 'error'
-  message: string
-}
-const toast = ref<ToastState | null>(null)
-let toastTimer: ReturnType<typeof setTimeout> | null = null
-
-function showToast(type: ToastState['type'], message: string): void {
-  if (toastTimer !== null) clearTimeout(toastTimer)
-  toast.value = { type, message }
-  toastTimer = setTimeout(() => {
-    toast.value = null
-    toastTimer = null
-  }, 3500)
-}
-
+// ─── Helpers ───
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -170,7 +156,7 @@ async function loadAll(): Promise<void> {
     if (typeof status.active === 'string') credBackend.value = status.active
     if (Array.isArray(status.available)) credAvailable.value = status.available
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -194,9 +180,9 @@ function saveAll(): void {
         body: JSON.stringify(body),
       })
       if (!resp.ok) throw new Error(await readError(resp))
-      showToast('success', t('admin.apiKeys.saved'))
+      notify(t('admin.apiKeys.saved'), 'success')
     } catch (err) {
-      showToast('error', errorText(err))
+      notify(errorText(err), 'error')
     }
   })()
 }
@@ -213,15 +199,15 @@ async function setCredBackend(name: string): Promise<void> {
     })
     if (!resp.ok) {
       keyringError.value = await readError(resp)
-      showToast('error', keyringError.value)
+      notify(keyringError.value, 'error')
       return
     }
     const data = (await resp.json()) as { current?: string }
     credBackend.value = data.current || name
-    showToast('success', t('admin.apiKeys.saved'))
+    notify(t('admin.apiKeys.saved'), 'success')
   } catch (err) {
     keyringError.value = errorText(err)
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   } finally {
     backendBusy.value = false
   }
@@ -362,12 +348,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Toast -->
-    <transition name="api-toast">
-      <div v-if="toast" class="api-toast" :class="toast.type === 'error' ? 'api-toast-error' : 'api-toast-success'">
-        {{ toast.message }}
-      </div>
-    </transition>
   </div>
 </template>
 
@@ -640,43 +620,6 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-}
-
-/* ─── Toast ─── */
-.api-toast {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 200;
-  max-width: 360px;
-  padding: 12px 18px;
-  border-radius: var(--radius);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-}
-
-.api-toast-success {
-  background: color-mix(in srgb, var(--success) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
-  color: var(--success);
-}
-
-.api-toast-error {
-  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-
-.api-toast-enter-active,
-.api-toast-leave-active {
-  transition: all 0.25s ease;
-}
-
-.api-toast-enter-from,
-.api-toast-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
 }
 
 /* ─── Responsive ─── */

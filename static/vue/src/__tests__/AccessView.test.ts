@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import i18n from '../i18n'
 import AccessView from '../admin/views/AccessView.vue'
+import { useNotify, NotifyHost } from '../shared/notify'
 import { hasPerm } from '../admin/utils/hasPerm'
 import type { AdminUser } from '../admin/stores/useAdminStore'
 
@@ -40,7 +41,11 @@ const users: AdminUser[] = [
 ]
 
 function mountView() {
-  return mount(AccessView, {
+  const Wrapper = {
+    template: '<div><AccessView /><NotifyHost /></div>',
+    components: { AccessView, NotifyHost },
+  }
+  return mount(Wrapper, {
     global: {
       plugins: [createPinia(), i18n],
     },
@@ -56,6 +61,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
+  // Clear shared toasts between tests
+  const { toasts } = useNotify()
+  toasts.splice(0, toasts.length)
 })
 
 describe('AccessView', () => {
@@ -222,7 +230,7 @@ describe('AccessView', () => {
       download: false,
       admin: false,
     })
-    expect(wrapper.find('.uv-toast-success').text()).toContain('Permissions saved')
+    expect(wrapper.find('.mv-toast-success').text()).toContain('Permissions saved')
   })
 
   it('(g) god/owner row: select disabled god, all checkboxes checked + disabled', async () => {
@@ -306,8 +314,8 @@ describe('AccessView', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledTimes(4)
-    expect(wrapper.find('.uv-toast-error').exists()).toBe(true)
-    expect(wrapper.find('.uv-toast-error').text()).toContain('UNIQUE constraint failed')
+    expect(wrapper.find('.mv-toast-error').exists()).toBe(true)
+    expect(wrapper.find('.mv-toast-error').text()).toContain('UNIQUE constraint failed')
     expect(wrapper.findAll('.uv-user-row')).toHaveLength(2)
   })
 
@@ -342,7 +350,7 @@ describe('AccessView', () => {
     expect(calls[3][0]).toBe('/api/settings')
     expect(calls[3][1]).toMatchObject({ method: 'POST' })
     expect(JSON.parse(calls[3][1].body)).toEqual({ deployment: 'public' })
-    expect(wrapper.find('.uv-toast-success').text()).toContain('Deployment saved')
+    expect(wrapper.find('.mv-toast-success').text()).toContain('Deployment saved')
   })
 
   it('(l) deployment save shows error toast when save fails', async () => {
@@ -360,8 +368,8 @@ describe('AccessView', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledTimes(4)
-    expect(wrapper.find('.uv-toast-error').exists()).toBe(true)
-    expect(wrapper.find('.uv-toast-error').text()).toContain('boom')
+    expect(wrapper.find('.mv-toast-error').exists()).toBe(true)
+    expect(wrapper.find('.mv-toast-error').text()).toContain('boom')
   })
 })
 
@@ -447,7 +455,7 @@ describe('Role presets editor', () => {
     expect(body.presets.user).toEqual(['view', 'comics', 'search', 'settings'])
     expect(body.presets.moderator).toEqual(['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download'])
     expect(body.presets.admin).toEqual(['view', 'comics', 'search', 'settings', 'tag', 'comics-edit', 'download', 'admin'])
-    expect(wrapper.find('.uv-toast-success').text()).toContain('Role presets saved')
+    expect(wrapper.find('.mv-toast-success').text()).toContain('Role presets saved')
   })
 
   it('(p5) presets are fetched on mount (GET /api/admin/role-presets)', async () => {

@@ -6,6 +6,7 @@ import { usePlugins } from '../hooks/usePlugins'
 import { canDownloadContentSearch } from '../utils/shellAuth'
 import type { LightboxFile } from '../../components/Lightbox.vue'
 import { PhWarning } from '@phosphor-icons/vue'
+import { useNotify, NotifyHost } from '../../shared/notify'
 
 import {
   STATIC_SOURCES,
@@ -19,6 +20,8 @@ import ContentSearchSourceBar from './ContentSearchSourceBar.vue'
 import ContentSearchResults from './ContentSearchResults.vue'
 import ContentSearchPagination from './ContentSearchPagination.vue'
 import ContentSearchJrDialog from './ContentSearchJrDialog.vue'
+
+const { notify } = useNotify()
 
 interface CsCatItem {
   name: string
@@ -291,7 +294,7 @@ function showLightbox(index: number): void {
           downloadLabelFn: (file) => {
             const f = file as unknown as CsLightboxItem
             const site = f._sourceSite || 'unknown'
-            return '\u2B07 Download from ' + site
+            return 'Download from ' + site
           },
         }
       : {}),
@@ -528,15 +531,6 @@ function startJrDownload(file: CsLightboxItem, mode: JrDownloadMode): void {
     .catch(() => {
       notify('Download failed', 'error')
     })
-}
-
-/** Уведомления через window.Shared.notify (копия паттерна useDownload.ts) */
-function notify(msg: string, type: 'info' | 'success' | 'error' | 'warn' = 'info'): void {
-  try {
-    window.Shared?.notify?.(msg, type)
-  } catch {
-    console.log(`[${type}] ${msg}`)
-  }
 }
 
 /** Поллинг статуса таска каждые 2s до завершения/ошибки (копия паттерна useDownload.ts) */
@@ -788,12 +782,6 @@ watch(pageItems, () => {
       @page-size="onPageSizeChange"
     />
 
-    <!-- Loading -->
-    <div v-if="loading" class="cs-loading">
-      <span class="fetch-spinner"></span>
-      <span>Loading...</span>
-    </div>
-
     <!-- Pagination Top -->
     <ContentSearchPagination
       position="top"
@@ -842,6 +830,7 @@ watch(pageItems, () => {
       @close="closeJrDialog"
       @confirm="confirmJrDownload"
     />
+    <NotifyHost />
   </div>
 </template>
 
@@ -876,16 +865,6 @@ watch(pageItems, () => {
   margin-bottom: 12px;
   font-size: 13px;
   background: rgba(239, 68, 68, 0.1);
-}
-
-/* ── Loading ── */
-.cs-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 16px;
-  color: var(--text2, #aaa);
-  font-size: 14px;
 }
 
 /* ── Empty ── */

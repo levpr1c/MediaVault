@@ -4,6 +4,7 @@ import { createPinia, type Pinia } from 'pinia'
 import i18n from '../i18n'
 import SettingsApp from '../settings/SettingsApp.vue'
 import { useSettingsStore } from '../settings/stores/useSettingsStore'
+import { useNotify } from '../shared/notify'
 
 /* ═══════════════════════════════════════════════════════════
  * T9 + D6: SettingsApp — 2 таба (appearance + account), database
@@ -68,6 +69,8 @@ afterEach(() => {
   delete document.documentElement.dataset.threeBg
   delete document.documentElement.dataset.noEffects
   document.cookie = 'mv-effects-level=;path=/;max-age=0'
+  const { toasts } = useNotify()
+  toasts.splice(0, toasts.length)
 })
 
 describe('SettingsApp', () => {
@@ -154,8 +157,8 @@ describe('SettingsApp', () => {
     await wrapper.find('#st-browser-cache').setValue('nocache')
     await flushPromises()
 
-    expect(wrapper.find('.st-toast-error').exists()).toBe(true)
-    expect(wrapper.find('.st-toast-error').text()).toContain('forbidden')
+    expect(wrapper.find('.mv-toast-error').exists()).toBe(true)
+    expect(wrapper.find('.mv-toast-error').text()).toContain('forbidden')
     // состояние не изменилось: ни в сторе, ни в UI
     expect(store.settings.browser_cache).toBe('default')
     expect((wrapper.find('#st-browser-cache').element as HTMLSelectElement).value).toBe('default')

@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
 import { useRipple } from './composables/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
+import { NotifyHost } from '../shared/notify'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -167,6 +168,7 @@ function toggleLocale() {
     <main class="admin-main">
       <RouterView />
     </main>
+    <NotifyHost />
   </div>
 </template>
 

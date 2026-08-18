@@ -21,26 +21,11 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import { useSSE } from '../composables/useSSE'
+import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
 const sse = useSSE()
-
-// ─── Toast ───
-interface ToastState {
-  type: 'success' | 'error'
-  message: string
-}
-const toast = ref<ToastState | null>(null)
-let toastTimer: ReturnType<typeof setTimeout> | null = null
-
-function showToast(type: ToastState['type'], message: string): void {
-  if (toastTimer !== null) clearTimeout(toastTimer)
-  toast.value = { type, message }
-  toastTimer = setTimeout(() => {
-    toast.value = null
-    toastTimer = null
-  }, 3500)
-}
+const { notify } = useNotify()
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -119,9 +104,9 @@ async function runPost(endpoint: string): Promise<void> {
   try {
     const resp = await fetch(endpoint, { method: 'POST' })
     if (!resp.ok) throw new Error(await readError(resp))
-    showToast('success', t('admin.database.done'))
+    notify(t('admin.database.done'), 'success')
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -139,7 +124,7 @@ function onImportFile(e: Event): void {
 
 async function importDb(): Promise<void> {
   if (!importFile.value) {
-    showToast('error', t('admin.database.chooseFile'))
+    notify(t('admin.database.chooseFile'), 'error')
     return
   }
   const fd = new FormData()
@@ -147,9 +132,9 @@ async function importDb(): Promise<void> {
   try {
     const resp = await fetch('/api/import_db', { method: 'POST', body: fd })
     if (!resp.ok) throw new Error(await readError(resp))
-    showToast('success', t('admin.database.importOk'))
+    notify(t('admin.database.importOk'), 'success')
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -186,7 +171,7 @@ function startRegen(): void {
         },
       })
     } catch (err) {
-      showToast('error', errorText(err))
+      notify(errorText(err), 'error')
     }
   })()
 }
@@ -203,11 +188,11 @@ function handleRegenEvent(d: RegenEvent): void {
     regenText.value = `${d.total ?? 0} ${t('admin.database.processed')}`
     regenActive.value = false
     sse.close()
-    showToast('success', t('admin.database.done'))
+    notify(t('admin.database.done'), 'success')
   } else if (d.type === 'cancelled') {
     regenActive.value = false
     sse.close()
-    showToast('success', t('admin.database.cancelled'))
+    notify(t('admin.database.cancelled'), 'success')
   } else if (d.type === 'error') {
     regenActive.value = false
     regenError.value = d.message || t('admin.database.error')
@@ -232,7 +217,7 @@ function startRehash(): void {
       if (!resp.ok) throw new Error(await readError(resp))
       const data = (await resp.json()) as { total?: number }
       if ((data.total ?? 0) === 0) {
-        showToast('success', t('admin.database.noDuplicates'))
+        notify(t('admin.database.noDuplicates'), 'success')
         return
       }
       rehashActive.value = true
@@ -240,7 +225,7 @@ function startRehash(): void {
       rehashText.value = t('admin.database.rehashRunning')
       pollRehash()
     } catch (err) {
-      showToast('error', errorText(err))
+      notify(errorText(err), 'error')
     }
   })()
 }
@@ -256,11 +241,11 @@ function pollRehash(): void {
         if (data.status === 'done') {
           stopRehashPoll()
           rehashActive.value = false
-          showToast('success', t('admin.database.rehashDone'))
+          notify(t('admin.database.rehashDone'), 'success')
         } else if (data.status === 'error') {
           stopRehashPoll()
           rehashActive.value = false
-          showToast('error', data.error || t('admin.database.error'))
+          notify(data.error || t('admin.database.error'), 'error')
         } else {
           rehashBar.value = data.total && data.total > 0 ? Math.round(((data.done ?? 0) / data.total) * 100) : 0
           rehashText.value = `${data.done ?? 0} / ${data.total ?? 0}`
@@ -313,11 +298,11 @@ function openFindDuplicates(): void {
       dupGroups.value = data.groups ?? []
       if (dupGroups.value.length === 0) {
         dupModal.value = false
-        showToast('success', t('admin.database.noDuplicates'))
+        notify(t('admin.database.noDuplicates'), 'success')
       }
     } catch (err) {
       dupModal.value = false
-      showToast('error', errorText(err))
+      notify(errorText(err), 'error')
     } finally {
       dupLoading.value = false
     }
@@ -331,7 +316,7 @@ function toggleDup(f: DupFile): void {
 async function removeSelectedDup(): Promise<void> {
   const paths = dupGroups.value.flatMap((g) => g.files.filter((f) => f.remove).map((f) => f.path))
   if (paths.length === 0) {
-    showToast('error', t('admin.database.noSelection'))
+    notify(t('admin.database.noSelection'), 'error')
     return
   }
   try {
@@ -342,9 +327,9 @@ async function removeSelectedDup(): Promise<void> {
     })
     if (!resp.ok) throw new Error(await readError(resp))
     dupModal.value = false
-    showToast('success', t('admin.database.done'))
+    notify(t('admin.database.done'), 'success')
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -362,7 +347,7 @@ async function loadSettings(): Promise<void> {
     folders.comics_dir = typeof data.comics_dir === 'string' ? data.comics_dir : 'Comics'
     folders.downloads_dir = typeof data.downloads_dir === 'string' ? data.downloads_dir : 'Downloads'
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -384,9 +369,9 @@ async function saveFolders(): Promise<void> {
       body: JSON.stringify({ ...folders }),
     })
     if (!resp.ok) throw new Error(await readError(resp))
-    showToast('success', t('admin.database.saved'))
+    notify(t('admin.database.saved'), 'success')
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -401,13 +386,13 @@ async function pickFolder(): Promise<void> {
     const data = (await resp.json()) as { path?: string }
     if (data.path) folders.media_dir = data.path
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
 async function scanFolder(): Promise<void> {
   if (!folders.media_dir.trim()) {
-    showToast('error', t('admin.database.selectFolder'))
+    notify(t('admin.database.selectFolder'), 'error')
     return
   }
   try {
@@ -421,12 +406,12 @@ async function scanFolder(): Promise<void> {
     if (!scanResp.ok) throw new Error(await readError(scanResp))
     const data = (await scanResp.json()) as { skipped?: string }
     if (data.skipped === 'scan_in_progress') {
-      showToast('error', t('admin.database.scanInProgress'))
+      notify(t('admin.database.scanInProgress'), 'error')
       return
     }
-    showToast('success', t('admin.database.scanStarted'))
+    notify(t('admin.database.scanStarted'), 'success')
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -438,10 +423,10 @@ async function createFolders(): Promise<void> {
     const parts: string[] = []
     if (data.created?.length) parts.push(`${t('admin.database.created')}: ${data.created.join(', ')}`)
     if (data.existing?.length) parts.push(`${t('admin.database.existing')}: ${data.existing.join(', ')}`)
-    showToast('success', parts.join('; ') || t('admin.database.created'))
+    notify(parts.join('; ') || t('admin.database.created'), 'success')
     void checkMount()
   } catch (err) {
-    showToast('error', errorText(err))
+    notify(errorText(err), 'error')
   }
 }
 
@@ -682,13 +667,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-
-    <!-- Toast -->
-    <transition name="db-toast">
-      <div v-if="toast" class="db-toast" :class="toast.type === 'error' ? 'db-toast-error' : 'db-toast-success'">
-        {{ toast.message }}
-      </div>
-    </transition>
   </div>
 </template>
 
@@ -1100,43 +1078,6 @@ onBeforeUnmount(() => {
   color: var(--text);
   word-break: break-all;
   line-height: 1.3;
-}
-
-/* ─── Toast ─── */
-.db-toast {
-  position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 200;
-  max-width: 360px;
-  padding: 12px 18px;
-  border-radius: var(--radius);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-}
-
-.db-toast-success {
-  background: color-mix(in srgb, var(--success) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
-  color: var(--success);
-}
-
-.db-toast-error {
-  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-
-.db-toast-enter-active,
-.db-toast-leave-active {
-  transition: all 0.25s ease;
-}
-
-.db-toast-enter-from,
-.db-toast-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
 }
 
 /* ─── Responsive ─── */

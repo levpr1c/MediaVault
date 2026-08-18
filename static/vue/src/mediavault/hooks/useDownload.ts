@@ -1,14 +1,9 @@
 import type { CsLightboxItem, CsTaskStatus, CsMangaCheck } from './useSearch'
+import { useNotify } from '../../shared/notify'
 
 // ── Helpers ────────────────────────────────────────────────────
 
-function notify(msg: string, type: 'info' | 'success' | 'error' | 'warn' = 'info'): void {
-  try {
-    window.Shared?.notify?.(msg, type)
-  } catch {
-    console.log(`[${type}] ${msg}`)
-  }
-}
+const { notify } = useNotify()
 
 /** Poll download task status every 2 seconds until completed/failed */
 function pollTask(

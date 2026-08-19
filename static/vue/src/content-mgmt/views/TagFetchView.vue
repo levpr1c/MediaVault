@@ -28,22 +28,22 @@ const { t } = useI18n()
 
     <div class="cm-tagfetch-cards">
       <!-- Ручной режим: один файл → поиск тегов по MD5 -->
-      <a href="/content-mgmt/tags-manual" class="cm-tagfetch-card">
+      <router-link to="/tagfetch/manual" class="cm-tagfetch-card">
         <div class="cm-tagfetch-icon"><PhHand :size="36" weight="duotone" /></div>
         <div class="cm-tagfetch-title">{{ t('cm.tagfetch.manual', 'Ручной') }}</div>
         <div class="cm-tagfetch-desc">
           {{ t('cm.tagfetch.manualDesc', 'Выберите один файл — получите теги с источников') }}
         </div>
-      </a>
+      </router-link>
 
       <!-- Авторежим: пакетная обработка с SSE-прогрессом -->
-      <a href="/content-mgmt/tags-auto" class="cm-tagfetch-card">
+      <router-link to="/tagfetch/auto" class="cm-tagfetch-card">
         <div class="cm-tagfetch-icon"><PhLightning :size="36" weight="duotone" /></div>
         <div class="cm-tagfetch-title">{{ t('cm.tagfetch.auto', 'Авто') }}</div>
         <div class="cm-tagfetch-desc">
           {{ t('cm.tagfetch.autoDesc', 'Пакетный поиск тегов с прогрессом') }}
         </div>
-      </a>
+      </router-link>
     </div>
   </motion.div>
 </template>

@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 /* ─── Admin SPA Global Styles ─── */
 
 /* Шрифт IBM Plex Sans: зеркало строк 17-28 static/css/base.css. Админка
@@ -465,4 +467,13 @@ a:hover {
 .action-btn-primary:hover {
   background: var(--accent-hover); border-color: var(--accent-hover);
   box-shadow: 0 2px 16px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.action-btn:focus-visible,
+.action-btn-primary:focus-visible {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 16px var(--accent-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-btn { transition: none !important; }
 }

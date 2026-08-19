@@ -46,6 +46,16 @@ export function createContentMgmtRouter(history: RouterHistory = createWebHistor
         name: 'tagfetch',
         component: () => import('./views/TagFetchView.vue'),
       },
+      {
+        path: '/tagfetch/manual',
+        name: 'tagfetch-manual',
+        component: () => import('./views/TagFetchManualView.vue'),
+      },
+      {
+        path: '/tagfetch/auto',
+        name: 'tagfetch-auto',
+        component: () => import('./views/TagFetchAutoView.vue'),
+      },
     ],
   })
 }

@@ -78,10 +78,16 @@ const headerNavItems = computed<NavItem[]>(() => navGroups.flatMap((g) => g.subg
 /* Легаси-страницы (B4 их не трогал — живут вне SPA):
    /content-mgmt/tags-manage — drag-to-tag (комиксы через ?mode=comics, решение 6);
    /content-mgmt/tags-auto + /content-mgmt/tags-manual — tagfetch (pages.py:327/338). */
-const legacyLinks = [
+type NavLink = { href: string; labelKey: string; icon: Component; fallback: string }
+type SpaLink = { path: string; labelKey: string; icon: Component; fallback: string }
+
+const legacyNavLinks: NavLink[] = [
   { href: '/content-mgmt/tags-manage', labelKey: 'cm.header.comicsTags', icon: PhCards, fallback: 'Comics Tags' },
-  { href: '/content-mgmt/tags-auto', labelKey: 'cm.header.tagsAuto', icon: PhLightning, fallback: 'TagFetch Auto' },
-  { href: '/content-mgmt/tags-manual', labelKey: 'cm.header.tagsManual', icon: PhHand, fallback: 'TagFetch Manual' },
+]
+
+const spaNavLinks: SpaLink[] = [
+  { path: '/tagfetch/auto', labelKey: 'cm.header.tagsAuto', icon: PhLightning, fallback: 'TagFetch Auto' },
+  { path: '/tagfetch/manual', labelKey: 'cm.header.tagsManual', icon: PhHand, fallback: 'TagFetch Manual' },
 ]
 
 function isActive(path: string): boolean {
@@ -152,7 +158,7 @@ function toggleLocale() {
 
       <template #actions>
         <a
-          v-for="link in legacyLinks"
+          v-for="link in legacyNavLinks"
           :key="link.href"
           :href="link.href"
           class="cm-theme-btn"
@@ -162,6 +168,17 @@ function toggleLocale() {
         >
           <component :is="link.icon" />
         </a>
+        <RouterLink
+          v-for="link in spaNavLinks"
+          :key="link.path"
+          :to="link.path"
+          class="cm-theme-btn"
+          :title="t(link.labelKey, link.fallback)"
+          :aria-label="t(link.labelKey, link.fallback)"
+          data-ripple
+        >
+          <component :is="link.icon" />
+        </RouterLink>
       </template>
     </AppHeader>
 
@@ -197,7 +214,7 @@ function toggleLocale() {
       <div class="cm-sidebar-footer">
         <div class="cm-sidebar-legacy">
           <a
-            v-for="link in legacyLinks"
+            v-for="link in legacyNavLinks"
             :key="link.href"
             :href="link.href"
             class="cm-theme-btn"
@@ -207,6 +224,17 @@ function toggleLocale() {
           >
             <component :is="link.icon" />
           </a>
+          <RouterLink
+            v-for="link in spaNavLinks"
+            :key="link.path"
+            :to="link.path"
+            class="cm-theme-btn"
+            :title="t(link.labelKey, link.fallback)"
+            :aria-label="t(link.labelKey, link.fallback)"
+            data-ripple
+          >
+            <component :is="link.icon" />
+          </RouterLink>
         </div>
         <div class="cm-sidebar-actions">
           <button

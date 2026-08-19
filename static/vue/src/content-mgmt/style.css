@@ -56,6 +56,8 @@
   --pt-idle:#4b5563;
   --pt-track:#374151;
   --radius:8px;
+  --radius-card:14px;
+  --radius-inner:10px;
   --font:'IBM Plex Sans',sans-serif;
 }
 
@@ -476,4 +478,43 @@ a:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .action-btn { transition: none !important; }
+}
+
+/* ── T5: Shared utility classes for tagfetch glass-morphism design ── */
+
+/* Grain overlay — noise texture pseudo-element */
+.tf-grain {
+  position: relative;
+}
+.tf-grain::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.04;
+  z-index: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23grain)'/%3E%3C/svg%3E");
+}
+
+/* Glass-morphism card with radial-gradient spotlight */
+.tf-glass {
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(600px circle at var(--mx, 25%) var(--my, 50%), var(--accent-glow), transparent 65%), var(--surface);
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--text-dim) 25%, transparent);
+}
+
+.tf-glass-lg {
+  background: radial-gradient(800px circle at var(--mx, 25%) var(--my, 50%), var(--accent-glow), transparent 65%), var(--surface);
+}
+
+/* Eyebrow label — small uppercase section label */
+.tf-eyebrow {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 0.5rem;
 }

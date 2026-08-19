@@ -346,6 +346,8 @@
       "comicsEditor": "Comics editor",
       "internet": "Internet",
       "tagfetch": "Tag Fetch",
+      "tagfetchManual": "TagFetch Manual",
+      "tagfetchAuto": "TagFetch Auto",
       "search": "Search"
     },
     "header": {
@@ -438,6 +440,7 @@
       "notFetched": "Not fetched",
       "preview": "Preview",
       "rescan": "Rescan",
+      "results": "Results",
       "resultsHint": "Results will appear here as files are scanned.",
       "saveAll": "Save All",
       "saveBoth": "Save Both",

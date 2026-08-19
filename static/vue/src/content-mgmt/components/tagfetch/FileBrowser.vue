@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhFolder, PhFolderOpen, PhImage, PhVideo, PhArrowUp } from '@phosphor-icons/vue'
+import { useTilt } from '../../composables/fx/tilt'
 
 const { t } = useI18n()
 
@@ -113,11 +114,14 @@ function cycleSort() {
 }
 
 /* ── Lifecycle ── */
+const rootEl = ref<HTMLElement | null>(null)
+useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
+
 watch(() => props.modelValue, browse, { immediate: true })
 </script>
 
 <template>
-  <div class="fb">
+  <div ref="rootEl" class="fb tf-glass tf-glass-lg">
     <!-- Toolbar -->
     <div class="fb-toolbar">
       <nav class="fb-crumb">
@@ -130,6 +134,7 @@ watch(() => props.modelValue, browse, { immediate: true })
       <button class="action-btn" @click="cycleSort" :title="sortMode">{{ SORT_LABELS[sortMode] }}</button>
     </div>
     <!-- Filters -->
+    <span class="tf-eyebrow">Filter</span>
     <div class="fb-filters">
       <button v-for="f in filters" :key="f.key" class="action-btn"
         :class="{ active: filterMode === f.key }" @click="filterMode = f.key">{{ f.label }}</button>
@@ -166,18 +171,18 @@ watch(() => props.modelValue, browse, { immediate: true })
 </template>
 
 <style scoped>
-.fb { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px; font-size: 13px; }
+.fb { display: flex; flex-direction: column; gap: 6px; padding: 10px; font-size: 13px; position: relative; overflow: hidden; }
 .fb-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .fb-crumb { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text2); min-width: 0; flex-shrink: 1; }
 .fb-crumb-sep { opacity: .4; }
 .fb-crumb-btn { background: none; border: none; color: var(--text2); cursor: pointer; padding: 0; font: inherit; white-space: nowrap; }
 .fb-crumb-btn:hover { color: var(--accent); }
 .fb-search { flex: 1; min-width: 120px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface2); color: var(--text); font: inherit; outline: none; }
-.fb-search:focus { border-color: var(--accent); }
+.fb-search:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
 .fb-filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .fb-list { display: flex; flex-direction: column; gap: 1px; max-height: 260px; overflow-y: auto; }
 .fb-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: none; border-radius: 8px; background: none; color: var(--text); cursor: pointer; font: inherit; text-align: left; width: 100%; }
-.fb-item:hover { background: var(--surface2); }
+.fb-item:hover { background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .fb-item--dir { color: var(--text2); }
 .fb-icon { flex-shrink: 0; font-size: 14px; }
 .fb-status { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; margin-right: -2px; }

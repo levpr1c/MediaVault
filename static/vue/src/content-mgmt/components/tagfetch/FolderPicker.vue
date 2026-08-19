@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { PhFolder, PhCaretDown } from '@phosphor-icons/vue'
+import { useTilt } from '../../composables/fx/tilt'
 
 const props = defineProps<{
   modelValue: string
@@ -28,23 +30,22 @@ function selectRoot(root: string) {
 function clickCrumb(index: number) {
   emit('update:modelValue', '/' + segments.value.slice(0, index + 1).join('/'))
 }
+
+const rootEl = ref<HTMLElement | null>(null)
+useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
 </script>
 
 <template>
-  <div class="relative flex flex-col gap-2.5 rounded-[28px] bg-[var(--surface)] p-3 px-4 border border-[var(--border)]">
+  <div ref="rootEl" class="tf-glass overflow-visible flex flex-col gap-2.5 p-3 px-4">
     <!-- Dropdown -->
     <button
       type="button"
       class="flex items-center gap-2 w-full px-3.5 py-2.5 rounded-2xl bg-[var(--surface2)] border border-[var(--border)] text-sm font-semibold text-[var(--text)] transition-colors hover:bg-[var(--surface3)] cursor-pointer"
       @click="open = !open"
     >
-      <svg class="w-4 h-4 text-[var(--text2)] shrink-0" viewBox="0 0 256 256" fill="currentColor">
-        <path d="M216,72H131.31L116.69,57.38A16,16,0,0,0,105.37,52H40A24,24,0,0,0,16,76V192a24,24,0,0,0,24,24H216a24,24,0,0,0,24-24V96A24,24,0,0,0,216,72ZM40,76H105.37l14.63,14.62A16,16,0,0,0,134.63,96H216V192H40Z"/>
-      </svg>
+      <PhFolder :size="16" class="text-[var(--text2)] shrink-0" />
       <span class="flex-1 text-left truncate">{{ activeRoot || '…' }}</span>
-      <svg class="w-3.5 h-3.5 text-[var(--text2)] shrink-0 transition-transform" :class="{ 'rotate-180': open }" viewBox="0 0 256 256" fill="currentColor">
-        <path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/>
-      </svg>
+      <PhCaretDown :size="14" class="text-[var(--text2)] shrink-0 transition-transform" :class="{ 'rotate-180': open }" />
     </button>
 
     <!-- Click-outside backdrop -->

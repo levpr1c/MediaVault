@@ -65,7 +65,8 @@ const navGroups: NavGroup[] = [
         subgroups: [
           {
             items: [
-              { path: '/tagfetch', labelKey: 'cm.nav.tagfetch', icon: PhCloudArrowDown },
+              { path: '/tagfetch/manual', labelKey: 'cm.nav.tagfetchManual', icon: PhHand },
+              { path: '/tagfetch/auto', labelKey: 'cm.nav.tagfetchAuto', icon: PhCloudArrowDown },
             ],
           },
         ],

@@ -3,6 +3,7 @@ import { ref, watch, computed } from 'vue'
 import type { Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { motion, AnimatePresence } from 'motion-v'
+import { useTilt } from '../../composables/fx/tilt'
 
 const { t } = useI18n()
 
@@ -77,6 +78,9 @@ const tooltipFile = computed(() => props.hoverFile)
 const tooltipIsVideo = computed(() => props.hoverFile ? VIDEO_EXTS.includes(extOf(props.hoverFile.name)) : false)
 const tooltipMediaUrl = computed(() => props.hoverFile ? `/api/media?path=${encodeURIComponent(props.hoverFile.path)}` : '')
 
+const rootEl = ref<HTMLElement | null>(null)
+useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
+
 function onTooltipMove(e: MouseEvent): void {
   tooltipX.value = e.clientX + 16
   tooltipY.value = e.clientY - 8
@@ -97,7 +101,8 @@ watch(() => props.file?.path, async (absPath) => {
 
 <template>
   <!-- Main preview area -->
-  <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+  <div ref="rootEl" class="fvp-root tf-glass tf-glass-lg">
+    <div class="tf-eyebrow">{{ t('cm.tagfetch.preview') }}</div>
     <!-- No file state -->
     <div v-if="!file" class="flex h-48 items-center justify-center text-sm text-[var(--text2)]">
       {{ t('cm.tagfetch.noFile') }}
@@ -181,7 +186,7 @@ watch(() => props.file?.path, async (absPath) => {
       <div
         v-if="tooltipFile"
         :style="{ left: `${tooltipX}px`, top: `${tooltipY}px` }"
-        class="pointer-events-none fixed z-[9999] min-w-[180px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
+        class="pointer-events-none fixed z-[9999] min-w-[180px] rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[0_8px_32px_rgba(0,0,0,0.4)] backdrop-blur-sm"
         @mousemove="onTooltipMove"
       >
         <img
@@ -198,9 +203,9 @@ watch(() => props.file?.path, async (absPath) => {
           <span
             class="font-medium"
             :class="{
-              'text-emerald-400': tooltipFile.saved,
-              'text-amber-400': tooltipFile.status === 'found' && !tooltipFile.saved,
-              'text-red-400': tooltipFile.status === 'not_found',
+              'text-[var(--success)]': tooltipFile.saved,
+              'text-[var(--warning)]': tooltipFile.status === 'found' && !tooltipFile.saved,
+              'text-[var(--danger)]': tooltipFile.status === 'not_found',
             }"
           >{{ tooltipFile.status ?? 'unknown' }}</span>
         </div>
@@ -210,6 +215,11 @@ watch(() => props.file?.path, async (absPath) => {
 </template>
 
 <style scoped>
+.fvp-root {
+  position: relative;
+  overflow: hidden;
+  padding: 1rem;
+}
 .tip-enter-active { transition: opacity 0.15s, transform 0.15s; }
 .tip-leave-active { transition: opacity 0.1s, transform 0.1s; }
 .tip-enter-from, .tip-leave-to { opacity: 0; transform: scale(0.96); }

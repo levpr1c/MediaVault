@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { motion } from 'motion-v'
 import { PhMagnifyingGlass, PhFloppyDisk, PhTag, PhXCircle } from '@phosphor-icons/vue'
+import { useTilt } from '../../composables/fx/tilt'
+import { CATEGORY_COLORS, chipBg } from './categoryColors'
 
 const { t } = useI18n()
 
@@ -38,13 +40,6 @@ const emit = defineEmits<{
   clearCache: []
 }>()
 
-const CATEGORY_COLORS: Record<string, string> = {
-  artist: '#ff4444',
-  character: '#44cc44',
-  copyright: '#4488ff',
-  meta: '#999',
-}
-
 const DAN_GROUPS: Array<{ key: keyof TagPanelFetchedData; label: string; colorKey: string }> = [
   { key: 'dan_artist', label: 'Artist', colorKey: 'artist' },
   { key: 'dan_character', label: 'Character', colorKey: 'character' },
@@ -70,10 +65,6 @@ const dbTagList = computed(() => {
     .map((tag) => ({ tag, color: props.fetchedData?.tag_categories?.[tag] ?? '' }))
 })
 
-function chipBg(color: string): string {
-  return color ? color + '22' : 'transparent'
-}
-
 function groupColor(colorKey: string): string {
   return CATEGORY_COLORS[colorKey] ?? 'var(--text)'
 }
@@ -81,17 +72,21 @@ function groupColor(colorKey: string): string {
 const hasR34 = computed(() => (props.fetchedData?.r34?.length ?? 0) > 0)
 const hasDan = computed(() => (props.fetchedData?.dan?.length ?? 0) > 0)
 const hasBoth = computed(() => hasR34.value && hasDan.value)
+
+const rootEl = ref<HTMLElement | null>(null)
+useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div ref="rootEl" class="flex flex-col gap-4">
+    <div class="tf-eyebrow">{{ t('cm.tagfetch.tags') }}</div>
     <div v-if="!file"
       class="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--text2)]">
       {{ t('cm.tagfetch.noFile') }}
     </div>
 
     <div v-else-if="!fetchedData"
-      class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+      class="tp-card p-6">
       <div class="mb-3 flex items-center gap-2 text-xs font-semibold text-[var(--text2)]">
         <PhTag :size="14" class="text-[var(--text2)]" />
         {{ t('cm.tagfetch.tags') }}
@@ -103,9 +98,9 @@ const hasBoth = computed(() => hasR34.value && hasDan.value)
 
     <template v-else>
       <!-- Rule34 -->
-      <div v-if="hasR34" class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <div v-if="hasR34" class="tp-card p-4">
         <div class="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text2)]">
-          <span class="inline-block h-2 w-2 rounded-full bg-[#44cc44]" />
+          <span class="dot-r34" />
           {{ t('cm.tagfetch.sourceR34') }}
           <span class="text-[10px] opacity-50">({{ fetchedData.r34.length }})</span>
         </div>
@@ -119,9 +114,9 @@ const hasBoth = computed(() => hasR34.value && hasDan.value)
       </div>
 
       <!-- Danbooru (grouped) -->
-      <div v-if="hasDan" class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <div v-if="hasDan" class="tp-card p-4">
         <div class="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text2)]">
-          <span class="inline-block h-2 w-2 rounded-full bg-[#4488ff]" />
+          <span class="dot-dan" />
           {{ t('cm.tagfetch.sourceDan') }}
           <span class="text-[10px] opacity-50">({{ fetchedData.dan.length }})</span>
         </div>
@@ -140,7 +135,7 @@ const hasBoth = computed(() => hasR34.value && hasDan.value)
       </div>
 
       <!-- DB Tags -->
-      <div v-if="dbTagList.length > 0" class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <div v-if="dbTagList.length > 0" class="tp-card p-4">
         <div class="mb-2 flex items-center gap-2 text-xs font-semibold text-[var(--text2)]">
           <PhTag :size="14" class="text-[var(--text2)]" />
           {{ t('cm.tagfetch.dbTags') }}
@@ -156,7 +151,7 @@ const hasBoth = computed(() => hasR34.value && hasDan.value)
       </div>
 
       <div v-if="!hasR34 && !hasDan && dbTagList.length === 0"
-        class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-xs text-[var(--text2)] opacity-60">
+        class="tp-card p-6 text-xs text-[var(--text2)] opacity-60">
         {{ t('cm.tagfetch.noTagsFound') }}
       </div>
 
@@ -181,3 +176,30 @@ const hasBoth = computed(() => hasR34.value && hasDan.value)
     </template>
   </div>
 </template>
+
+<style scoped>
+/* Glass-morphism card */
+.tp-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--text-dim) 25%, transparent);
+  background: radial-gradient(600px circle at var(--mx, 25%) var(--my, 50%), var(--accent-glow), transparent 65%), var(--surface);
+}
+
+/* Source indicator dots */
+.dot-r34 {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: var(--success);
+}
+.dot-dan {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: var(--accent);
+}
+</style>

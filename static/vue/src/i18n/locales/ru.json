@@ -346,6 +346,8 @@
       "comicsEditor": "Редактор комиксов",
       "internet": "Интернет",
       "tagfetch": "Поиск тегов",
+      "tagfetchManual": "Ручной TagFetch",
+      "tagfetchAuto": "Авто TagFetch",
       "search": "Поиск"
     },
     "header": {
@@ -438,6 +440,7 @@
       "notFetched": "Не получено",
       "preview": "Предпросмотр",
       "rescan": "Повторить скан",
+      "results": "Результаты",
       "resultsHint": "Результаты появятся по мере сканирования файлов.",
       "saveAll": "Сохранить все",
       "saveBoth": "Сохранить оба",

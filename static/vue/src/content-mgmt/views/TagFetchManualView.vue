@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { motion } from 'motion-v'
 import { PhFloppyDisk } from '@phosphor-icons/vue'
+import { useTilt } from '../composables/fx/tilt'
 import FolderPicker from '../components/tagfetch/FolderPicker.vue'
 import FileBrowser from '../components/tagfetch/FileBrowser.vue'
 import FilePreview from '../components/tagfetch/FilePreview.vue'
@@ -67,6 +68,11 @@ const hoverFileForPreview = computed(() => {
   const h = hoverData.value
   return h ? { path: h.path, rel_path: '', name: h.name } : null
 })
+
+const previewEl = ref<HTMLElement | null>(null)
+const tagsEl = ref<HTMLElement | null>(null)
+useTilt(previewEl, { maxDeg: 2, restX: 25, restY: 45 })
+useTilt(tagsEl, { maxDeg: 2, restX: 25, restY: 45 })
 
 /* ── API ── */
 async function fetchTags(absPath: string) {
@@ -166,20 +172,22 @@ void (async () => {
 
     <div class="tf-layout">
       <!-- Sidebar: file browser -->
-      <div class="tf-sidebar">
+      <div class="tf-sidebar tf-glass">
         <FolderPicker v-model="currentPath" :media-dir="mediaDir" />
         <FileBrowser v-model="currentPath" :media-dir="mediaDir" @select="onSelectFile" @hover="hoverData = $event" />
       </div>
 
       <!-- Main area: preview + tags -->
       <div class="tf-main">
-        <div class="tf-preview">
+        <div ref="previewEl" class="tf-preview tf-glass tf-glass-lg">
+          <div class="tf-eyebrow">{{ t('cm.tagfetch.preview') }}</div>
           <FilePreview :file="selectedFile" :fetched-data="fetchedData" :hover-file="hoverFileForPreview" />
           <div v-if="loading" class="tf-status">{{ t('cm.tagfetch.fetching') }}</div>
           <div v-else-if="fetchError" class="tf-status tf-error">{{ fetchError }}</div>
         </div>
 
-        <div class="tf-tags">
+        <div ref="tagsEl" class="tf-tags tf-glass tf-glass-lg">
+          <div class="tf-eyebrow">{{ t('cm.tagfetch.tags') }}</div>
           <TagPanel
             :file="tagPanelFile"
             :fetched-data="tagPanelData"
@@ -198,23 +206,17 @@ void (async () => {
 .tf-layout { display: flex; gap: 12px; flex: 1; min-height: 0; }
 .tf-sidebar { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; }
 .tf-main { flex: 1; display: flex; gap: 12px; min-width: 0; }
-.tf-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.tf-tags { flex: 1; min-width: 0; overflow-y: auto; }
+.tf-preview {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.tf-tags {
+  flex: 1; min-width: 0; overflow-y: auto;
+  overflow-x: hidden;
+}
 .tf-status { text-align: center; font-size: 12px; color: var(--text2); padding: 8px; }
 .tf-error { color: var(--danger); }
 
-.tf-grain { position: relative; }
-.tf-grain::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 128px 128px;
-  opacity: 0.03;
-  pointer-events: none;
-  z-index: 0;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .tf-status { transition: none !important; }

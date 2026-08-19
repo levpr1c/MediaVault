@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { motion } from 'motion-v'
 import { PhPlay, PhX, PhFloppyDisk, PhWarning, PhArrowCircleRight } from '@phosphor-icons/vue'
+import { useTilt } from '../../composables/fx/tilt'
 import type { ScanStats } from './auto-types'
 
 const { t } = useI18n()
@@ -39,17 +40,20 @@ const statusText = computed(() => {
 const foundCount = computed(() => {
   return props.stats.saved
 })
+
+const rootEl = ref<HTMLElement | null>(null)
+useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
 </script>
 
 <template>
-  <div class="rounded-[28px] bg-[var(--surface)] border border-[var(--border)] p-4 flex flex-col gap-3">
+  <div ref="rootEl" class="tf-glass tf-grain p-4 flex flex-col gap-3">
     <!-- Progress bar -->
     <div v-if="scanning || done" class="w-full">
       <div class="relative h-2 rounded-full bg-[var(--surface3)] overflow-hidden">
         <div
           class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
           :class="done && stats.errors > 0 ? 'bg-[var(--danger)]' : 'bg-[var(--accent)]'"
-          :style="{ width: progressPct + '%' }"
+          :style="{ width: progressPct + '%', boxShadow: '0 0 12px var(--accent-glow)' }"
         />
       </div>
     </div>

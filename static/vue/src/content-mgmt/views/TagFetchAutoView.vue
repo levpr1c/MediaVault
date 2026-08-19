@@ -2,6 +2,7 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { motion } from 'motion-v'
+import { useTilt } from '../composables/fx/tilt'
 import AutoFolderPicker from '../components/tagfetch/AutoFolderPicker.vue'
 import AutoScanProgress from '../components/tagfetch/AutoScanProgress.vue'
 import AutoResultsGrid from '../components/tagfetch/AutoResultsGrid.vue'
@@ -38,6 +39,9 @@ const {
 /* ── Computed ── */
 const canStart = computed(() => selectedDirs.value.length > 0 && !scanning.value)
 
+const sidebarEl = ref<HTMLElement | null>(null)
+useTilt(sidebarEl, { maxDeg: 2, restX: 25, restY: 45 })
+
 /* ── Init: load media_dir ── */
 async function loadSettings() {
   try {
@@ -68,16 +72,16 @@ onUnmounted(() => {
     :reduced-motion="'user'"
   >
     <!-- Header -->
-    <div class="cm-page-header mb-4">
+    <div class="cm-page-header">
       <h1 class="cm-page-title">{{ t('cm.tagfetch.auto', 'TagFetch Auto') }}</h1>
     </div>
 
     <!-- Layout: sidebar + main -->
-    <div class="flex gap-4 flex-col lg:flex-row">
+    <div class="flex gap-3 flex-col lg:flex-row">
       <!-- Sidebar: folder picker + controls -->
-      <div class="w-full lg:w-72 shrink-0 flex flex-col gap-3">
+      <div ref="sidebarEl" class="tf-glass w-full lg:w-72 shrink-0 flex flex-col gap-3 p-3">
         <!-- Scan type toggle -->
-        <div class="flex gap-1 rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-1">
+        <div class="tf-glass flex gap-1 p-1">
           <button
             type="button"
             class="flex-1 text-[12px] font-semibold py-2 rounded-xl transition-colors"
@@ -138,7 +142,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Main: results grid -->
-      <div class="flex-1 min-w-0">
+      <div class="flex-1 min-w-0 tf-glass tf-glass-lg p-3">
         <AutoResultsGrid
           :results="results"
           :tag-colors="tagColors"
@@ -149,21 +153,3 @@ onUnmounted(() => {
   </motion.div>
 </template>
 
-<style scoped>
-.tf-grain { position: relative; }
-.tf-grain::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 128px 128px;
-  opacity: 0.03;
-  pointer-events: none;
-  z-index: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tf-grain::after { animation: none !important; }
-}
-</style>

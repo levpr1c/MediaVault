@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhCaretRight, PhFolder, PhFolderOpen } from '@phosphor-icons/vue'
+import { useTilt } from '../../composables/fx/tilt'
 import type { BrowseEntry, BrowseResponse } from './auto-types'
 import { useFolderTree, type TreeNode } from './useFolderTree'
 
@@ -78,15 +79,18 @@ async function toggleExpand(node: TreeNode) {
 }
 
 /* ── Init ── */
+const rootEl = ref<HTMLElement | null>(null)
+useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
+
 loadRoots()
 </script>
 
 <template>
-  <div class="rounded-[28px] bg-[var(--surface)] border border-[var(--border)] p-4">
+  <div ref="rootEl" class="tf-glass rounded-[14px] p-4">
     <!-- Header -->
-    <div class="flex items-center gap-2 mb-3">
-      <PhFolder class="w-4 h-4 text-[var(--accent)] shrink-0" :weight="'fill'" />
-      <span class="text-sm font-semibold text-[var(--text)]">{{ t('cm.tagfetch.exclusions') }}</span>
+    <div class="flex items-center gap-1.5 mb-3">
+      <PhFolder class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" :weight="'fill'" />
+      <span class="tf-eyebrow" style="margin-bottom:0">{{ t('cm.tagfetch.exclusions') }}</span>
     </div>
 
     <!-- Loading -->
@@ -197,7 +201,7 @@ loadRoots()
   width: 16px;
   height: 16px;
   border: 1.5px solid var(--border-light);
-  border-radius: 4px;
+  border-radius: var(--radius-inner);
   background: var(--surface2);
   cursor: pointer;
   position: relative;

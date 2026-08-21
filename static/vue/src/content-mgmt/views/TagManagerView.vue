@@ -80,6 +80,11 @@ type PageItem = { type: 'page' | 'ellipsis'; value: number }
 
 const activeTab = ref<'files' | 'comics'>(route.query.mode === 'comics' ? 'comics' : 'files')
 
+// Boolean mirrors for template bindings (v-if narrowing makes direct
+// `activeTab === 'comics'` comparisons a TS2367 error inside branches)
+const isFiles = computed(() => activeTab.value === 'files')
+const isComics = computed(() => activeTab.value === 'comics')
+
 function syncTabFromRoute(): void {
   activeTab.value = route.query.mode === 'comics' ? 'comics' : 'files'
 }
@@ -757,30 +762,6 @@ watch(selectedComic, (comic) => {
 
 <template>
   <div class="tm-page">
-    <!-- ═══ Tab switcher ═══ -->
-    <div class="tm-tabs" role="tablist">
-      <button
-        type="button"
-        role="tab"
-        class="tm-tab"
-        :class="{ 'tm-tab--active': activeTab === 'files' }"
-        :aria-selected="activeTab === 'files'"
-        @click="setTab('files')"
-      >
-        {{ t('cm.tags.files') }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="tm-tab"
-        :class="{ 'tm-tab--active': activeTab === 'comics' }"
-        :aria-selected="activeTab === 'comics'"
-        @click="setTab('comics')"
-      >
-        {{ t('cm.tags.comics') }}
-      </button>
-    </div>
-
     <!-- ═══ FILES TAB: tags sidebar + masonry grid ═══ -->
     <div v-if="activeTab === 'files'" class="tm-layout">
       <!-- ── LEFT PANEL: tag categories sidebar ── -->
@@ -840,8 +821,37 @@ watch(selectedComic, (comic) => {
 
       <!-- ── RIGHT PANEL: file grid ── -->
       <div class="tm-files-panel">
-        <!-- Toolbar: search / sort / thumb size / page size / untagged / originals -->
+        <!-- Toolbar: tab switch / search / sort / thumb size / page size / untagged / originals -->
         <div class="tm-toolbar">
+          <!-- M3 segmented switch: Files / Comics (slides into toolbar row) -->
+          <div class="tm-tabs" role="tablist">
+            <span
+              class="tm-tab-thumb"
+              :class="{ 'tm-tab-thumb--comics': isComics }"
+              aria-hidden="true"
+            ></span>
+            <button
+              type="button"
+              role="tab"
+              class="tm-tab"
+              :class="{ 'tm-tab--active': isFiles }"
+              :aria-selected="isFiles"
+              @click="setTab('files')"
+            >
+              {{ t('cm.tags.files') }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="tm-tab"
+              :class="{ 'tm-tab--active': isComics }"
+              :aria-selected="isComics"
+              @click="setTab('comics')"
+            >
+              {{ t('cm.tags.comics') }}
+            </button>
+          </div>
+
           <div class="tm-search tm-search--file">
             <svg
               class="tm-search-icon"
@@ -994,8 +1004,40 @@ watch(selectedComic, (comic) => {
 
     <!-- ═══ COMICS TAB: tags sidebar + masonry grid + page viewer ═══ -->
     <div v-else-if="activeTab === 'comics'" class="tm-comics">
-      <!-- ── LEFT PANEL: draggable tag chips ── -->
-      <aside class="tm-tags-panel">
+      <!-- ── Switch row (same segmented control as files toolbar) ── -->
+      <div class="tm-comics-toolbar">
+        <div class="tm-tabs" role="tablist">
+          <span
+            class="tm-tab-thumb"
+            :class="{ 'tm-tab-thumb--comics': isComics }"
+            aria-hidden="true"
+          ></span>
+          <button
+            type="button"
+            role="tab"
+            class="tm-tab"
+            :class="{ 'tm-tab--active': isFiles }"
+            :aria-selected="isFiles"
+            @click="setTab('files')"
+          >
+            {{ t('cm.tags.files') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="tm-tab"
+            :class="{ 'tm-tab--active': isComics }"
+            :aria-selected="isComics"
+            @click="setTab('comics')"
+          >
+            {{ t('cm.tags.comics') }}
+          </button>
+        </div>
+      </div>
+
+      <div class="tm-comics-body">
+        <!-- ── LEFT PANEL: draggable tag chips ── -->
+        <aside class="tm-tags-panel">
         <div class="tm-search tm-search--panel">
           <svg
             class="tm-search-icon"
@@ -1096,6 +1138,7 @@ watch(selectedComic, (comic) => {
           </MasonryWall>
         </div>
       </div>
+      </div><!-- /.tm-comics-body -->
 
       <!-- ── Page viewer overlay: page image + tag panel ── -->
       <Teleport to="body">
@@ -1209,20 +1252,48 @@ watch(selectedComic, (comic) => {
   padding: 16px 20px;
 }
 
-/* ═══ Tab switcher ═══ */
+/* ═══ Tab switcher (M3 segmented, lives inside .tm-toolbar) ═══ */
 .tm-tabs {
-  align-self: flex-start;
+  position: relative;
   display: inline-flex;
-  gap: 4px;
+  width: 250px; /* matches .tm-tags-panel width */
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  overflow: hidden;
   flex-shrink: 0;
 }
 
+/* Sliding active-segment thumb: translateX(100%) moves it onto segment 2 */
+.tm-tab-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--accent);
+  transform: translateX(0);
+  transition: transform var(--transition);
+}
+
+.tm-tab-thumb--comics {
+  transform: translateX(100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-tab-thumb {
+    transition: none;
+  }
+}
+
 .tm-tab {
-  padding: 6px 20px;
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 12px;
   border: none;
   border-radius: calc(var(--radius) - 2px);
   background: transparent;
@@ -1230,18 +1301,17 @@ watch(selectedComic, (comic) => {
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background var(--transition), color var(--transition);
+  transition: color var(--transition);
 }
 
-.tm-tab:hover {
-  background: var(--surface2);
+.tm-tab:hover:not(.tm-tab--active) {
   color: var(--text);
 }
 
 .tm-tab--active,
 .tm-tab--active:hover {
-  background: var(--accent);
   color: #fff;
 }
 
@@ -1689,6 +1759,21 @@ watch(selectedComic, (comic) => {
 .tm-comics {
   display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+/* Switch row above the comics panels (mirrors files-toolbar placement) */
+.tm-comics-toolbar {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* Panels row below the switch */
+.tm-comics-body {
+  display: flex;
+  flex: 1;
   gap: 14px;
   min-height: 0;
 }
@@ -2067,16 +2152,8 @@ watch(selectedComic, (comic) => {
   }
 }
 
-/* Very narrow: toolbar wraps tighter, tabs stretch */
+/* Very narrow: toolbar wraps tighter, file search takes full row */
 @media (max-width: 560px) {
-  .tm-tabs {
-    align-self: stretch;
-  }
-
-  .tm-tab {
-    flex: 1;
-  }
-
   .tm-search--file {
     min-width: 100%;
   }

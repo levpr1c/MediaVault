@@ -58,6 +58,40 @@ static/vue/
 - Новые async-компоненты — lazy-import по контейнеру. MotionPlugin подключён в lightbox/content-mgmt/mediavault монтах.
 - style.css каждого standalone-приложения содержит :root токены-зеркало base.css с пометкой «Do not remove» (без них var()-циклы → прозрачный фон).
 
+## VIDEO BADGE (GALLERY CARDS)
+Паттерн бейджа видео на карточках галереи. Источник истины: `src/mediavault/components/ContentSearchCard.vue` (markup :144-148, CSS :248-263). **Копировать 1:1 — НЕ редизайнить** (значения выверены; внедрение в TagManagerView идёт по этому рецепту).
+
+Разметка (внутри `.cs-card-thumb`, поверх img):
+```html
+<span v-if="hasVideo(item)" class="cs-vid-badge">
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+    <polygon points="5,3 19,12 5,21" />
+  </svg>
+</span>
+```
+
+CSS (essentials):
+```css
+.cs-vid-badge {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+}
+```
+
+Photo-first карточка: img `width:100%; height:auto` — натуральные пропорции сохраняются, masonry поглощает разную высоту карточек (рецепт `ContentSearchCard.vue:200-204`).
+
 ## ANTI-PATTERNS
 - Lightbox.vue 1424 — неразбитый монолит (split начат: Shell/Panel/Toolbar/Gallery/Manga выделены).
 - Тесты ассертят сырой CSS через cssBlock() — переименование селектора ломает тесты, не UI.

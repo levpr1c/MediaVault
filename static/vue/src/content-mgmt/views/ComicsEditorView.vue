@@ -1,1113 +1,1475 @@
 <script setup lang="ts">
-// Порт content/comics.js + ComicPicker (F5). Карточки комиксов, CRUD,
-// создание/редактирование через модалку с выбором файлов из галереи,
-// авто-фетч/обогащение метаданных с поллингом scan-progress.
-//
-// API (comics.py):
-//   GET  /api/comics/list                          → [{id,title,cover,created_at,source,page_count}]
-//   POST /api/comics/get {id}                      → {id,title,cover,pages:[{page_number,path}]}
-//   POST /api/comics/add {title,paths[],cover_path?}→ {id,title}
-//   POST /api/comics/update {id,title,paths,cover_path} → {ok}
-//   POST /api/comics/delete {id}                   → {ok}
-//   GET  /api/comics/metadata-export?comic_id=     → {ok,path}
-//   POST /api/comics/metadata-import?comic_id=     → {ok,message,title}
-//   POST /api/comics/auto-fetch, /enrich-metadata  → {ok,async:true} / {skipped:'scan_in_progress'}
-//   GET  /api/admin/scan-progress                  → {status,type,total_folders,folders_done,current_folder,error}
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+/**
+ * ComicsEditorView — comics CRUD grid for Content Management.
+ *
+ * Masonry grid of comic cards (cover / title / page count / source badge /
+ * hover toolbar), create+edit modal with a file picker, per-comic metadata
+ * export/import, background auto-fetch and metadata enrichment with progress
+ * polling, and a single-page preview through ComicPageViewer.
+ *
+ * Backend surface (src/app/routes/comics.py + tagfetch.py + admin.py):
+ *   GET  /api/comics/list                     → grid items
+ *   POST /api/comics/get                      → edit payload (pages)
+ *   POST /api/comics/add | update | delete    → CRUD
+ *   GET  /api/comics/metadata-export?comic_id → write metadata.json
+ *   POST /api/comics/metadata-import?comic_id → read metadata.json back
+ *   POST /api/comics/auto-fetch               → bg: auto-create from folders
+ *   POST /api/comics/enrich-metadata          → bg: enrich existing comics
+ *   GET  /api/admin/scan-progress             → poll bg jobs every 2s
+ *   GET  /api/gallery                         → file picker source
+ *   GET  /api/thumbnail?path=                 → covers and picker thumbs
+ *
+ * Exposed API (legacy bridge / tests): openPageViewer(path) opens the page
+ * preview for an absolute-or-relative media path; comicThumb(cover) builds a
+ * thumbnail URL (null for a missing cover).
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
 import {
-  PhPlus,
-  PhDownloadSimple,
-  PhUploadSimple,
-  PhTrash,
-  PhImages,
+  PhBookOpen,
+  PhCaretDown,
+  PhCaretUp,
+  PhCheck,
   PhCircleNotch,
-  PhArrowsClockwise,
+  PhCloudArrowDown,
+  PhDownloadSimple,
+  PhImages,
+  PhMagnifyingGlass,
+  PhPencilSimple,
+  PhPlus,
+  PhSparkle,
+  PhStack,
+  PhTrash,
+  PhUploadSimple,
+  PhX,
 } from '@phosphor-icons/vue'
+import MasonryWall from '../../components/masonry-wall.vue'
 import ComicPageViewer from '../components/ComicPageViewer.vue'
-import type { ComicSummary } from '../stores/useContentMgmtStore'
-import { notify, errorText, readApiError } from '../utils'
+import { errorText, notify, readApiError } from '../utils'
 
 const { t } = useI18n()
 
-// ── Галерея (для модалки выбора файлов) ─────────────────────────
+// ── Types ────────────────────────────────────────────────────────────────────
 
+/** Row of GET /api/comics/list. */
+interface ComicListItem {
+  id: number
+  title: string
+  cover: string | null
+  created_at: string | number
+  source: string
+  page_count: number
+}
+
+/** Row of POST /api/comics/get. */
+interface ComicDetail {
+  id: number
+  title: string
+  cover: string | null
+  pages: { page_number: number; path: string }[]
+}
+
+/** Row of GET /api/gallery → files[]. */
 interface GalleryFile {
   path: string
   name: string
+  tags?: string
   type?: string
   width?: number
   height?: number
   mtime?: number
+  fetched?: boolean
 }
 
-// ── Состояние ────────────────────────────────────────────────────
+interface GalleryResponse {
+  files: GalleryFile[]
+  total: number
+  media_dir_set?: boolean
+}
 
-const comics = ref<ComicSummary[]>([])
-const loading = ref(false)
-const error = ref<string | null>(null)
+/** Snapshot of GET /api/admin/scan-progress. */
+interface ScanProgress {
+  status?: string
+  type?: string
+  current_folder?: string
+  total_folders?: number
+  folders_done?: number
+  error?: string
+}
 
-// Авто-фетч / обогащение
-const autoFetchBusy = ref(false)
-const enrichBusy = ref(false)
-let pollTimer: ReturnType<typeof setInterval> | null = null
+/** File chosen for the comic being created/edited (order = page order). */
+interface SelectedFile {
+  path: string
+  name: string
+}
 
-// Модалка пикера
-const pickerOpen = ref(false)
-const pickerSaving = ref(false)
-const editingId = ref<number | null>(null)
-const title = ref('')
-const selectedPaths = ref<string[]>([])
-const coverPath = ref<string | null>(null)
-const galleryFiles = ref<GalleryFile[]>([])
-const galleryLoading = ref(false)
-const sourceFilter = ref<'all' | 'gallery' | 'downloads' | 'comics'>('all')
-const fileSearch = ref('')
+// ── Grid state ───────────────────────────────────────────────────────────────
 
-// Просмотр страницы
-const viewerPageUrl = ref<string | null>(null)
-const viewerTitle = ref('')
-
-// ── Загрузка списка ──────────────────────────────────────────────
+const comics = ref<ComicListItem[]>([])
+const loading = ref(true)
+const loadError = ref('')
 
 async function loadComics(): Promise<void> {
   loading.value = true
-  error.value = null
+  loadError.value = ''
   try {
     const resp = await fetch('/api/comics/list')
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    comics.value = (await resp.json()) as ComicSummary[]
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    comics.value = (await resp.json()) as ComicListItem[]
   } catch (err) {
-    error.value = errorText(err)
+    loadError.value = errorText(err)
   } finally {
     loading.value = false
   }
 }
 
-onMounted(loadComics)
-onUnmounted(stopPoll)
+// ── Source badges ────────────────────────────────────────────────────────────
+// Badge colors fixed by spec: R34=#4488ff, Dan=#44cc44, NH=#ff8800.
 
-// ── Авто-фетч / обогащение ───────────────────────────────────────
+type SourceKind = 'r34' | 'dan' | 'nh'
 
-async function startAutoFetch(): Promise<void> {
-  if (autoFetchBusy.value) return
-  autoFetchBusy.value = true
-  error.value = null
+const SOURCE_COLORS: Record<SourceKind, string> = {
+  r34: '#4488ff',
+  dan: '#44cc44',
+  nh: '#ff8800',
+}
+
+function sourceKind(source: string): SourceKind | null {
+  const s = source.trim().toLowerCase()
+  if (s === 'r34' || s === 'rule34') return 'r34'
+  if (s === 'dan' || s === 'danbooru') return 'dan'
+  if (s === 'nh' || s === 'nhentai') return 'nh'
+  return null
+}
+
+/** Inline badge color; empty string hides the badge entirely. */
+function sourceColor(source: string): string {
+  const kind = sourceKind(source)
+  return kind ? SOURCE_COLORS[kind] : ''
+}
+
+/** Short site identifier shown inside the badge (proper noun, not translated). */
+function sourceLabel(source: string): string {
+  const kind = sourceKind(source)
+  if (kind === 'r34') return 'R34'
+  if (kind === 'dan') return 'Dan'
+  if (kind === 'nh') return 'NH'
+  return ''
+}
+
+// ── Page preview (ComicPageViewer wrapper) ───────────────────────────────────
+
+const viewerShow = ref(false)
+const viewerPageUrl = ref('')
+
+/** Thumbnail URL for a media path; null when there is no cover to show. */
+function comicThumb(cover: string | null | undefined): string | null {
+  if (!cover) return null
+  return `/api/thumbnail?path=${encodeURIComponent(cover)}`
+}
+
+/** Open the fullscreen single-page preview for a media path. */
+function openPageViewer(path: string): void {
+  const url = comicThumb(path)
+  if (!url) return
+  viewerPageUrl.value = url
+  viewerShow.value = true
+}
+
+function closeViewer(): void {
+  viewerShow.value = false
+}
+
+// ── Background jobs: auto-fetch / enrich ─────────────────────────────────────
+// Both endpoints spawn a fire-and-forget task that reports through the shared
+// scan_progress dict; we poll GET /api/admin/scan-progress every 2 seconds.
+
+type JobKind = 'autoFetch' | 'enrich'
+
+const JOB_ENDPOINTS: Record<JobKind, string> = {
+  autoFetch: '/api/comics/auto-fetch',
+  enrich: '/api/comics/enrich-metadata',
+}
+
+const POLL_INTERVAL_MS = 2000
+/** Hard cap: ~30 minutes of polling before giving up. */
+const MAX_POLLS = 900
+
+const jobRunning = ref(false)
+const jobProgress = ref({ done: 0, total: 0, current: '' })
+
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let pollCount = 0
+
+async function startJob(kind: JobKind): Promise<void> {
+  if (jobRunning.value) return
   try {
-    const resp = await fetch('/api/comics/auto-fetch', { method: 'POST' })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    const data = (await resp.json()) as { skipped?: string }
-    if (data.skipped === 'scan_in_progress') {
-      notify('Скан уже выполняется', 'warning')
+    const resp = await fetch(JOB_ENDPOINTS[kind], {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    const data = (await resp.json()) as { ok?: boolean; skipped?: string }
+    if (data.skipped) return // another scan owns the lock — nothing to poll
+    jobRunning.value = true
+    jobProgress.value = { done: 0, total: 0, current: '' }
+    pollCount = 0
+    schedulePoll()
+  } catch (err) {
+    notify(errorText(err), 'error')
+  }
+}
+
+function schedulePoll(): void {
+  clearTimeout(pollTimer)
+  pollTimer = setTimeout(() => { void pollJob() }, POLL_INTERVAL_MS)
+}
+
+async function pollJob(): Promise<void> {
+  if (!jobRunning.value) return
+  pollCount++
+  if (pollCount > MAX_POLLS) {
+    stopJob()
+    return
+  }
+  try {
+    const resp = await fetch('/api/admin/scan-progress')
+    if (!resp.ok) throw new Error(String(resp.status))
+    const data = (await resp.json()) as ScanProgress
+    jobProgress.value = {
+      done: data.folders_done ?? 0,
+      total: data.total_folders ?? 0,
+      current: data.current_folder ?? '',
+    }
+    if (data.status && data.status !== 'scanning') {
+      stopJob()
       return
     }
-    notify('Авто-фетч запущен', 'success')
-    startPoll()
-  } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
-  } finally {
-    autoFetchBusy.value = false
+  } catch {
+    // transient network hiccup — keep polling until the cap
   }
+  schedulePoll()
 }
 
-async function startEnrich(): Promise<void> {
-  if (enrichBusy.value) return
-  enrichBusy.value = true
-  error.value = null
-  try {
-    const resp = await fetch('/api/comics/enrich-metadata', { method: 'POST' })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    const data = (await resp.json()) as { skipped?: string }
-    if (data.skipped === 'scan_in_progress') {
-      notify('Скан уже выполняется', 'warning')
-      return
-    }
-    notify('Обогащение метаданных запущено', 'success')
-    startPoll()
-  } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
-  } finally {
-    enrichBusy.value = false
-  }
+function stopJob(): void {
+  clearTimeout(pollTimer)
+  pollTimer = undefined
+  jobRunning.value = false
+  void loadComics()
 }
 
-function startPoll(): void {
-  stopPoll()
-  pollTimer = setInterval(async () => {
-    try {
-      const resp = await fetch('/api/admin/scan-progress')
-      if (!resp.ok) return
-      const data = (await resp.json()) as { status: string; error?: string }
-      if (data.status === 'done' || data.status === 'idle') {
-        stopPoll()
-        await loadComics()
-        notify('Готово!', 'success')
-      } else if (data.status === 'error') {
-        stopPoll()
-        notify(data.error || 'Ошибка скана', 'error')
-      }
-    } catch {
-      stopPoll()
-    }
-  }, 2000)
-}
+// ── Per-card actions ─────────────────────────────────────────────────────────
 
-function stopPoll(): void {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-// ── CRUD ─────────────────────────────────────────────────────────
-
-async function deleteComic(id: number): Promise<void> {
-  const comic = comics.value.find(c => c.id === id)
-  if (!comic) return
-  if (!window.confirm(`${t('cm.common.delete', 'Удалить')} «${comic.title}»?`)) return
-  error.value = null
+async function deleteComic(comic: ComicListItem): Promise<void> {
+  if (!window.confirm(`${t('cm.common.delete')} "${comic.title}"?`)) return
   try {
     const resp = await fetch('/api/comics/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: comic.id }),
     })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    notify(t('cm.common.deleted', 'Удалено'), 'success')
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    notify(t('cm.common.deleted'), 'success')
     await loadComics()
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   }
 }
 
-async function exportMetadata(id: number): Promise<void> {
-  error.value = null
+async function exportMetadata(comic: ComicListItem): Promise<void> {
   try {
-    const resp = await fetch(`/api/comics/metadata-export?comic_id=${id}`)
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    const data = (await resp.json()) as { ok?: boolean; error?: string }
-    if (!data.ok) throw new Error(data.error || 'Ошибка экспорта')
-    notify(t('cm.comics.metadataExported', 'Метаданные экспортированы'), 'success')
+    const resp = await fetch(`/api/comics/metadata-export?comic_id=${comic.id}`)
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    const data = (await resp.json()) as { ok?: boolean; path?: string }
+    const where = data.path ? `: ${data.path}` : ''
+    notify(`${t('cm.comics.metadataExported')}${where}`, 'success')
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   }
 }
 
-async function importMetadata(id: number): Promise<void> {
-  error.value = null
+async function importMetadata(comic: ComicListItem): Promise<void> {
   try {
-    const resp = await fetch(`/api/comics/metadata-import?comic_id=${id}`, { method: 'POST' })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    const data = (await resp.json()) as { ok?: boolean; error?: string }
-    if (!data.ok) throw new Error(data.error || 'Ошибка импорта')
-    notify(t('cm.comics.metadataImported', 'Метаданные импортированы'), 'success')
+    const resp = await fetch(`/api/comics/metadata-import?comic_id=${comic.id}`, { method: 'POST' })
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    notify(t('cm.comics.metadataImported'), 'success')
     await loadComics()
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   }
 }
 
-// ── Пикер: открыть на создание / редактирование ──────────────────
+// ── Create / edit modal ──────────────────────────────────────────────────────
 
-async function openCreate(): Promise<void> {
+const modalOpen = ref(false)
+const editingId = ref<number | null>(null)
+const modalSaving = ref(false)
+const modalError = ref('')
+const formTitle = ref('')
+const selectedFiles = ref<SelectedFile[]>([])
+const coverPath = ref('')
+
+function openCreate(): void {
   editingId.value = null
-  title.value = ''
-  selectedPaths.value = []
-  coverPath.value = null
-  fileSearch.value = ''
-  sourceFilter.value = 'all'
-  pickerOpen.value = true
-  await loadGallery()
+  formTitle.value = ''
+  selectedFiles.value = []
+  coverPath.value = ''
+  modalError.value = ''
+  modalOpen.value = true
+  void loadPicker()
 }
 
-async function openEdit(id: number): Promise<void> {
-  error.value = null
+async function openEdit(comic: ComicListItem): Promise<void> {
+  modalError.value = ''
   try {
     const resp = await fetch('/api/comics/get', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: comic.id }),
     })
-    if (!resp.ok) {
-      const msg = await readApiError(resp, `HTTP ${resp.status}`)
-      throw new Error(msg === 'not_found' ? 'Комикс не найден' : msg)
-    }
-    const comic = (await resp.json()) as { id: number; title: string; cover: string | null; pages: Array<{ page_number: number; path: string }> }
-    editingId.value = id
-    title.value = comic.title
-    selectedPaths.value = comic.pages.map(p => p.path)
-    coverPath.value = comic.cover
-    fileSearch.value = ''
-    sourceFilter.value = 'all'
-    pickerOpen.value = true
-    await loadGallery()
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    const detail = (await resp.json()) as ComicDetail
+    editingId.value = detail.id
+    formTitle.value = detail.title
+    selectedFiles.value = detail.pages.map(p => ({ path: p.path, name: baseName(p.path) }))
+    coverPath.value = detail.cover ?? ''
+    modalOpen.value = true
+    void loadPicker()
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   }
 }
 
-function closePicker(): void {
-  pickerOpen.value = false
+function closeModal(): void {
+  modalOpen.value = false
 }
 
-async function loadGallery(): Promise<void> {
-  galleryLoading.value = true
-  try {
-    const resp = await fetch('/api/gallery?per_page=0')
-    if (!resp.ok) return
-    const data = (await resp.json()) as { files?: GalleryFile[] }
-    galleryFiles.value = (data.files || []).filter(f => f.path)
-  } catch {
-    // не фатально — можно выбрать из пустого списка
-  } finally {
-    galleryLoading.value = false
+function baseName(path: string): string {
+  const idx = path.lastIndexOf('/')
+  return idx === -1 ? path : path.slice(idx + 1)
+}
+
+// ── Selected files list: cover / reorder / remove ────────────────────────────
+
+/** Click on a selected thumbnail promotes it to cover; second click resets to first page. */
+function setCover(file: SelectedFile): void {
+  coverPath.value = coverPath.value === file.path ? '' : file.path
+}
+
+function moveUp(index: number): void {
+  if (index <= 0) return
+  const files = [...selectedFiles.value]
+  const [item] = files.splice(index, 1)
+  files.splice(index - 1, 0, item as SelectedFile)
+  selectedFiles.value = files
+}
+
+function moveDown(index: number): void {
+  const files = [...selectedFiles.value]
+  if (index >= files.length - 1) return
+  const [item] = files.splice(index, 1)
+  files.splice(index + 1, 0, item as SelectedFile)
+  selectedFiles.value = files
+}
+
+function removeSelected(index: number): void {
+  const removed = selectedFiles.value[index]
+  const files = [...selectedFiles.value]
+  files.splice(index, 1)
+  selectedFiles.value = files
+  if (removed && coverPath.value === removed.path) {
+    coverPath.value = files[0]?.path ?? ''
   }
 }
 
-// Фильтрация файлов по источнику + поиску (копия _getFilteredGalleryData)
-const filteredGallery = computed(() => {
-  let list = galleryFiles.value
-  if (sourceFilter.value === 'gallery') {
-    list = list.filter(f => {
-      if (f.path.startsWith('Comics/')) return false
-      if (f.path.startsWith('Downloads/nHentai/')) return false
-      if (f.path.startsWith('Gallery/')) return true
-      if (f.path.startsWith('Downloads/rule34/')) return true
-      if (f.path.startsWith('Downloads/danbooru/')) return true
-      if (!f.path.includes('/')) return true
-      return false
-    })
-  } else if (sourceFilter.value === 'downloads') {
-    list = list.filter(f => f.path.startsWith('Downloads/') && !f.path.startsWith('Downloads/nHentai/'))
-  } else if (sourceFilter.value === 'comics') {
-    list = list.filter(f => f.path.startsWith('Comics/') || f.path.startsWith('Downloads/nHentai/'))
-  }
-  const q = fileSearch.value.trim().toLowerCase()
-  if (q) list = list.filter(f => (f.name || '').toLowerCase().includes(q))
-  return list
+const isSelected = computed(() => {
+  const set = new Set(selectedFiles.value.map(f => f.path))
+  return (path: string): boolean => set.has(path)
 })
 
-function isSelected(path: string): boolean {
-  return selectedPaths.value.includes(path)
+/** Toggle a gallery file in/out of the selection (append keeps click order). */
+function toggleFile(file: GalleryFile): void {
+  const idx = selectedFiles.value.findIndex(f => f.path === file.path)
+  if (idx >= 0) {
+    removeSelected(idx)
+    return
+  }
+  selectedFiles.value = [...selectedFiles.value, { path: file.path, name: file.name }]
+  if (!coverPath.value) coverPath.value = file.path
 }
 
-function toggleSelect(path: string): void {
-  const idx = selectedPaths.value.indexOf(path)
-  if (idx >= 0) {
-    selectedPaths.value.splice(idx, 1)
-    if (coverPath.value === path) coverPath.value = selectedPaths.value[0] ?? null
-  } else {
-    selectedPaths.value.push(path)
-    if (!coverPath.value) coverPath.value = path
+// ── File picker: search + source filter + gallery grid ───────────────────────
+
+type PickerSource = 'all' | SourceKind
+
+const PICKER_SOURCES: PickerSource[] = ['all', 'r34', 'dan', 'nh']
+
+const pickerLoading = ref(false)
+const pickerError = ref('')
+const galleryFiles = ref<GalleryFile[]>([])
+const pickerQuery = ref('')
+const pickerSource = ref<PickerSource>('all')
+
+/** Load the gallery index once per modal session (client-side filtering after). */
+async function loadPicker(): Promise<void> {
+  if (galleryFiles.value.length > 0) return
+  pickerLoading.value = true
+  pickerError.value = ''
+  try {
+    const resp = await fetch('/api/gallery?per_page=2000')
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    const data = (await resp.json()) as GalleryResponse
+    if (data.media_dir_set === false) {
+      pickerError.value = t('cm.tagfetch.noMediaDir')
+    }
+    galleryFiles.value = data.files ?? []
+  } catch (err) {
+    pickerError.value = errorText(err)
+  } finally {
+    pickerLoading.value = false
   }
 }
 
-function setCover(path: string): void {
-  coverPath.value = path
+/** Download-source folder conventions written by content-search tasks. */
+function matchesSource(path: string, source: PickerSource): boolean {
+  if (source === 'all') return true
+  const p = path.toLowerCase()
+  if (source === 'r34') return p.includes('/rule34/')
+  if (source === 'dan') return p.includes('/danbooru/')
+  return p.includes('/nhentai/')
 }
 
-function removePath(idx: number): void {
-  const removed = selectedPaths.value[idx]
-  selectedPaths.value.splice(idx, 1)
-  if (coverPath.value === removed) coverPath.value = selectedPaths.value[0] ?? null
+const filteredGallery = computed<GalleryFile[]>(() => {
+  const q = pickerQuery.value.trim().toLowerCase()
+  return galleryFiles.value.filter((f) => {
+    if (!matchesSource(f.path, pickerSource.value)) return false
+    if (q && !f.name.toLowerCase().includes(q)) return false
+    return true
+  })
+})
+
+/** Site identifier for a picker source chip (proper nouns, not translated). */
+function pickerSourceLabel(source: PickerSource): string {
+  if (source === 'all') return t('cm.common.all')
+  if (source === 'r34') return 'R34'
+  if (source === 'dan') return 'Dan'
+  return 'NH'
 }
 
-function movePath(idx: number, dir: -1 | 1): void {
-  const target = idx + dir
-  if (target < 0 || target >= selectedPaths.value.length) return
-  const tmp = selectedPaths.value[idx]
-  selectedPaths.value[idx] = selectedPaths.value[target]
-  selectedPaths.value[target] = tmp
-}
+// ── Save (create or update) ──────────────────────────────────────────────────
 
 async function saveComic(): Promise<void> {
-  const name = title.value.trim()
-  if (!name) {
-    notify(t('cm.comics.titleRequired', 'Введите название'), 'error')
+  const title = formTitle.value.trim()
+  if (!title) {
+    modalError.value = t('cm.comics.titleRequired')
     return
   }
-  if (!selectedPaths.value.length) {
-    notify(t('cm.comics.selectFiles', 'Выберите хотя бы один файл'), 'error')
+  if (selectedFiles.value.length === 0) {
+    modalError.value = t('cm.comics.selectFiles')
     return
   }
-  pickerSaving.value = true
-  error.value = null
+  modalSaving.value = true
+  modalError.value = ''
+  const paths = selectedFiles.value.map(f => f.path)
+  const payload: Record<string, unknown> = {
+    title,
+    paths,
+    cover_path: coverPath.value || paths[0],
+  }
+  if (editingId.value !== null) payload.id = editingId.value
   try {
-    const body: Record<string, unknown> = {
-      title: name,
-      paths: selectedPaths.value,
-    }
-    if (coverPath.value) body.cover_path = coverPath.value
-    if (editingId.value !== null) body.id = editingId.value
     const url = editingId.value !== null ? '/api/comics/update' : '/api/comics/add'
     const resp = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
     })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    const data = (await resp.json()) as { error?: string }
-    if (data.error) throw new Error(data.error)
-    notify(
-      editingId.value !== null
-        ? t('cm.comics.updated', 'Комикс обновлён')
-        : t('cm.comics.created', 'Комикс создан'),
-      'success',
-    )
-    closePicker()
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    notify(editingId.value !== null ? t('cm.comics.updated') : t('cm.comics.created'), 'success')
+    closeModal()
     await loadComics()
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    modalError.value = errorText(err)
   } finally {
-    pickerSaving.value = false
+    modalSaving.value = false
   }
 }
 
-// ── Просмотр страницы ────────────────────────────────────────────
+// ── Modal chrome: scroll lock + Escape ───────────────────────────────────────
 
-function openPageViewer(path: string): void {
-  viewerPageUrl.value = `/api/thumbnail?path=${encodeURIComponent(path)}`
-  viewerTitle.value = path.split('/').pop() || ''
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Escape') return
+  if (viewerShow.value) return // ComicPageViewer owns Escape while open
+  if (modalOpen.value) closeModal()
 }
 
-function closeViewer(): void {
-  viewerPageUrl.value = null
-}
+watch(modalOpen, (open) => {
+  document.body.style.overflow = open ? 'hidden' : ''
+})
 
-function comicThumb(cover: string | null): string | null {
-  return cover ? `/api/thumbnail?path=${encodeURIComponent(cover)}` : null
-}
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  void loadComics()
+})
 
-const SOURCE_LABELS: Record<string, string> = { r34: 'R34', dan: 'Dan', nhentai: 'NH' }
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  clearTimeout(pollTimer)
+  document.body.style.overflow = ''
+})
 
-function sourceLabel(source: string): string {
-  return SOURCE_LABELS[source] || source || ''
-}
-
-// Экспонирование внутренних функций для unit-тестов: script setup без
-// defineExpose не отдаёт их через wrapper.vm (прецедент — LightboxManga.vue).
 defineExpose({ openPageViewer, comicThumb })
 </script>
 
 <template>
-  <motion.div
-    class="cm-main cm-comics-editor"
-    :initial="{ opacity: 0, y: 8 }"
-    :animate="{ opacity: 1, y: 0 }"
-    :transition="{ duration: 0.25 }"
-    :reduced-motion="'user'"
-  >
-    <div class="cm-page-header">
-      <h1 class="cm-page-title">{{ t('cm.comics.title', 'Комиксы') }}</h1>
-
-      <div class="cm-editor-actions">
-        <button class="action-btn" type="button" :disabled="enrichBusy" @click="startEnrich">
-          <PhArrowsClockwise :size="16" />
-          <span v-if="enrichBusy">{{ t('cm.common.loading', 'Загрузка…') }}</span>
-          <span v-else>{{ t('cm.comics.enrich', 'Обогатить метаданные') }}</span>
+  <div class="cm-comics fx-stagger">
+    <!-- ── Header + toolbar ── -->
+    <div class="cm-comics-head">
+      <h1 class="cm-page-title">{{ t('cm.comics.title') }}</h1>
+      <div class="cm-comics-actions">
+        <button
+          class="action-btn"
+          type="button"
+          :disabled="jobRunning"
+          :title="t('cm.comics.enrich')"
+          @click="startJob('enrich')"
+        >
+          <PhSparkle :size="14" :aria-hidden="true" />
+          {{ t('cm.comics.enrich') }}
         </button>
-        <button class="action-btn" type="button" :disabled="autoFetchBusy" @click="startAutoFetch">
-          <PhCircleNotch v-if="autoFetchBusy" :size="16" class="cm-spin" />
-          <PhDownloadSimple v-else :size="16" />
-          <span v-if="autoFetchBusy">{{ t('cm.common.loading', 'Загрузка…') }}</span>
-          <span v-else>{{ t('cm.comics.autoFetch', 'Авто-фетч') }}</span>
+        <button
+          class="action-btn"
+          type="button"
+          :disabled="jobRunning"
+          :title="t('cm.comics.autoFetch')"
+          @click="startJob('autoFetch')"
+        >
+          <PhCloudArrowDown :size="14" :aria-hidden="true" />
+          {{ t('cm.comics.autoFetch') }}
+        </button>
+        <button class="action-btn action-btn-primary" type="button" @click="openCreate">
+          <PhPlus :size="14" :aria-hidden="true" />
+          {{ t('cm.comics.create') }}
         </button>
       </div>
     </div>
 
-    <!-- Ошибка -->
-    <div v-if="error" class="cm-editor-error">
-      {{ error }}
+    <!-- ── Background job progress strip ── -->
+    <div v-if="jobRunning" class="cm-comics-job" role="status">
+      <PhCircleNotch :size="16" class="cm-comics-job-spin" :aria-hidden="true" />
+      <span class="cm-comics-job-counter">{{ jobProgress.done }} / {{ jobProgress.total }}</span>
+      <span v-if="jobProgress.current" class="cm-comics-job-folder">{{ jobProgress.current }}</span>
     </div>
 
-    <!-- Загрузка -->
-    <div v-if="loading" class="cm-editor-loading">
-      <PhCircleNotch :size="20" class="cm-spin" weight="bold" />
-      <span>{{ t('cm.common.loading', 'Загрузка…') }}</span>
-    </div>
+    <!-- ── Grid states ── -->
+    <div v-if="loadError" class="cm-comics-state cm-comics-state--error">{{ loadError }}</div>
+    <div v-else-if="loading" class="cm-comics-state">{{ t('cm.common.loading') }}</div>
+    <div v-else-if="comics.length === 0" class="cm-comics-state">{{ t('cm.comics.noFiles') }}</div>
 
-    <!-- Сетка комиксов -->
-    <div v-else-if="comics.length" class="cm-comics-grid">
-      <div
-        v-for="c in comics"
-        :key="c.id"
-        class="cm-comic-card"
-        @click="openEdit(c.id)"
-      >
-        <div class="cm-comic-cover">
-          <img
-            v-if="comicThumb(c.cover)"
-            :src="comicThumb(c.cover)!"
-            loading="lazy"
-            alt=""
-          />
-          <span v-else class="cm-comic-fallback"><PhImages :size="32" /></span>
-        </div>
-        <div class="cm-comic-info">
-          <span class="cm-comic-title">{{ c.title }}</span>
-          <div class="cm-comic-meta">
-            <span v-if="c.page_count" class="cm-comic-pages">{{ c.page_count }}p</span>
-            <span v-if="sourceLabel(c.source)" class="cm-comic-site-badge">{{ sourceLabel(c.source) }}</span>
-          </div>
-        </div>
-        <div class="cm-comic-toolbar">
-          <button
-            class="action-btn"
-            type="button"
-            :title="t('cm.comics.exportMeta', 'Экспорт метаданных')"
-            @click.stop="exportMetadata(c.id)"
+    <!-- ── Masonry grid ── -->
+    <MasonryWall
+      v-else
+      :items="comics"
+      :column-width="230"
+      :gap="12"
+      :key-mapper="(item) => item.id"
+    >
+      <template #default="{ item }">
+        <article class="cm-comic-card fx-shine">
+          <div
+            class="cm-comic-cover"
+            role="button"
+            tabindex="0"
+            :aria-label="item.title"
+            @click="openPageViewer(item.cover ?? '')"
+            @keydown.enter.prevent="openPageViewer(item.cover ?? '')"
           >
-            <PhDownloadSimple :size="14" />
-          </button>
-          <button
-            class="action-btn"
-            type="button"
-            :title="t('cm.comics.importMeta', 'Импорт метаданных')"
-            @click.stop="importMetadata(c.id)"
-          >
-            <PhUploadSimple :size="14" />
-          </button>
-          <button
-            class="action-btn danger"
-            type="button"
-            :title="t('cm.common.delete', 'Удалить')"
-            @click.stop="deleteComic(c.id)"
-          >
-            <PhTrash :size="14" />
-          </button>
-        </div>
-      </div>
-
-      <!-- Карточка создания -->
-      <div class="cm-comic-add-card" @click="openCreate">
-        <div class="cm-comic-add-icon"><PhPlus :size="40" /></div>
-        <div class="cm-comic-add-label">{{ t('cm.comics.create', 'Создать комикс') }}</div>
-      </div>
-    </div>
-
-    <!-- Пусто -->
-    <div v-else-if="!loading" class="cm-editor-empty">
-      <button class="action-btn action-btn-primary" type="button" @click="openCreate">
-        <PhPlus :size="16" />
-        <span>{{ t('cm.comics.create', 'Создать комикс') }}</span>
-      </button>
-    </div>
-
-    <!-- ── Модалка пикера ── -->
-    <Teleport to="body">
-      <div v-if="pickerOpen" class="cm-modal-overlay" @click.self="closePicker">
-        <div class="cm-modal">
-          <div class="cm-modal-head">
-            <span class="cm-modal-title">
-              {{ editingId !== null ? t('cm.comics.edit', 'Редактировать комикс') : t('cm.comics.create', 'Создать комикс') }}
-            </span>
-            <button class="cm-modal-close" type="button" @click="closePicker">✕</button>
-          </div>
-
-          <div class="cm-modal-body">
-            <!-- Название -->
-            <input
-              v-model="title"
-              class="cm-modal-title-input"
-              type="text"
-              :placeholder="t('cm.comics.titlePlaceholder', 'Название комикса…')"
-              @keyup.enter="saveComic"
-            />
-
-            <!-- Выбранные файлы -->
-            <div v-if="selectedPaths.length" class="cm-selected">
-              <div class="cm-selected-head">
-                <span class="cm-selected-label">
-                  {{ t('cm.comics.selected', 'Выбрано') }}: {{ selectedPaths.length }}
-                </span>
-                <span class="cm-selected-hint">
-                  {{ t('cm.comics.coverHint', 'Клик по файлу — обложка, стрелки — порядок') }}
-                </span>
-              </div>
-              <div class="cm-selected-list">
-                <div
-                  v-for="(p, idx) in selectedPaths"
-                  :key="p"
-                  class="cm-selected-item"
-                  :class="{ 'is-cover': coverPath === p }"
-                  @click="setCover(p)"
-                >
-                  <span class="cm-selected-idx">{{ idx + 1 }}</span>
-                  <span class="cm-selected-name" :title="p">{{ p.split('/').pop() }}</span>
-                  <button class="cm-selected-btn" type="button" title="Вверх" @click.stop="movePath(idx, -1)">↑</button>
-                  <button class="cm-selected-btn" type="button" title="Вниз" @click.stop="movePath(idx, 1)">↓</button>
-                  <button class="cm-selected-btn danger" type="button" title="Убрать" @click.stop="removePath(idx)">✕</button>
-                </div>
-              </div>
+            <img
+              v-if="comicThumb(item.cover)"
+              :src="comicThumb(item.cover) ?? ''"
+              :alt="item.title"
+              class="cm-comic-img"
+              loading="lazy"
+            >
+            <div v-else class="cm-comic-fallback">
+              <PhBookOpen :size="36" :aria-hidden="true" />
             </div>
 
-            <!-- Поиск + источник -->
-            <div class="cm-picker-toolbar">
-              <input
-                v-model="fileSearch"
-                class="cm-picker-search"
-                type="text"
-                :placeholder="t('cm.comics.searchFiles', 'Поиск файлов…')"
-              />
-              <div class="cm-picker-sources">
-                <button
-                  v-for="s in ['all', 'gallery', 'downloads', 'comics'] as const"
-                  :key="s"
-                  class="cpage-source-btn"
-                  :class="{ active: sourceFilter === s }"
-                  type="button"
-                  @click="sourceFilter = s"
-                >
-                  {{ s === 'all' ? t('cm.common.all', 'Все') : s }}
-                </button>
-              </div>
-            </div>
+            <span
+              v-if="sourceColor(item.source)"
+              class="cm-comic-source"
+              :style="{ backgroundColor: sourceColor(item.source) }"
+            >{{ sourceLabel(item.source) }}</span>
 
-            <!-- Сетка файлов -->
-            <div class="cm-picker-gallery">
-              <div v-if="galleryLoading" class="cm-picker-loading">
-                <PhCircleNotch :size="18" class="cm-spin" weight="bold" />
-                <span>{{ t('cm.common.loading', 'Загрузка…') }}</span>
-              </div>
-              <div
-                v-for="f in filteredGallery"
-                :key="f.path"
-                class="cm-picker-file"
-                :class="{ selected: isSelected(f.path) }"
-                @click="toggleSelect(f.path)"
+            <!-- Hover toolbar -->
+            <div class="cm-comic-toolbar" @click.stop>
+              <button
+                class="cm-comic-tool"
+                type="button"
+                :title="t('cm.comics.edit')"
+                :aria-label="t('cm.comics.edit')"
+                @click="openEdit(item)"
               >
-                <span class="cm-picker-file-check">✓</span>
-                <span class="cm-picker-file-name" :title="f.path">{{ f.name }}</span>
-              </div>
-              <div v-if="!galleryLoading && !filteredGallery.length" class="cm-picker-empty">
-                {{ t('cm.comics.noFiles', 'Нет файлов') }}
-              </div>
+                <PhPencilSimple :size="14" :aria-hidden="true" />
+              </button>
+              <button
+                class="cm-comic-tool"
+                type="button"
+                :title="t('cm.comics.exportMeta')"
+                :aria-label="t('cm.comics.exportMeta')"
+                @click="exportMetadata(item)"
+              >
+                <PhDownloadSimple :size="14" :aria-hidden="true" />
+              </button>
+              <button
+                class="cm-comic-tool"
+                type="button"
+                :title="t('cm.comics.importMeta')"
+                :aria-label="t('cm.comics.importMeta')"
+                @click="importMetadata(item)"
+              >
+                <PhUploadSimple :size="14" :aria-hidden="true" />
+              </button>
+              <button
+                class="cm-comic-tool cm-comic-tool--danger"
+                type="button"
+                :title="t('cm.common.delete')"
+                :aria-label="t('cm.common.delete')"
+                @click="deleteComic(item)"
+              >
+                <PhTrash :size="14" :aria-hidden="true" />
+              </button>
             </div>
           </div>
 
-          <div class="cm-modal-foot">
-            <button class="action-btn" type="button" @click="closePicker">
-              {{ t('cm.common.cancel', 'Отмена') }}
-            </button>
-            <button class="action-btn action-btn-primary" type="button" :disabled="pickerSaving" @click="saveComic">
-              <span v-if="pickerSaving">{{ t('cm.common.saving', 'Сохранение…') }}</span>
-              <span v-else>{{ t('cm.common.save', 'Сохранить') }}</span>
-            </button>
+          <div class="cm-comic-meta">
+            <span class="cm-comic-title" :title="item.title">{{ item.title }}</span>
+            <span class="cm-comic-pages">
+              <PhStack :size="13" :aria-hidden="true" />
+              {{ item.page_count }}
+            </span>
+          </div>
+        </article>
+      </template>
+    </MasonryWall>
+
+    <!-- ── Create / edit modal ── -->
+    <Teleport to="body">
+      <Transition name="cmce-modal">
+        <div v-if="modalOpen" class="cmce-backdrop" @click.self="closeModal">
+          <div class="cmce-panel" role="dialog" aria-modal="true">
+            <header class="cmce-header">
+              <span class="cmce-title">
+                {{ editingId !== null ? t('cm.comics.edit') : t('cm.comics.create') }}
+              </span>
+              <button
+                class="cmce-icon-btn"
+                type="button"
+                :aria-label="t('cm.common.cancel')"
+                @click="closeModal"
+              >
+                <PhX :size="16" weight="bold" :aria-hidden="true" />
+              </button>
+            </header>
+
+            <div class="cmce-body">
+              <!-- Left pane: title + ordered selection -->
+              <section class="cmce-pane">
+                <input
+                  v-model="formTitle"
+                  class="cmce-input"
+                  type="text"
+                  :placeholder="t('cm.comics.titlePlaceholder')"
+                >
+
+                <div class="cmce-pane-label">
+                  {{ t('cm.comics.selected') }}
+                  <span class="cmce-count">{{ selectedFiles.length }}</span>
+                </div>
+                <div class="cmce-hint">{{ t('cm.comics.coverHint') }}</div>
+
+                <div v-if="selectedFiles.length === 0" class="cmce-empty">
+                  {{ t('cm.comics.noFiles') }}
+                </div>
+                <ol v-else class="cmce-selected">
+                  <li
+                    v-for="(file, i) in selectedFiles"
+                    :key="file.path"
+                    class="cmce-selected-row"
+                    :class="{ 'cmce-selected-row--cover': coverPath === file.path }"
+                  >
+                    <span class="cmce-index">{{ i + 1 }}</span>
+                    <button
+                      class="cmce-thumb"
+                      type="button"
+                      :title="t('cm.comics.coverHint')"
+                      @click="setCover(file)"
+                    >
+                      <img
+                        v-if="comicThumb(file.path)"
+                        :src="comicThumb(file.path) ?? ''"
+                        :alt="file.name"
+                        loading="lazy"
+                      >
+                      <PhBookOpen v-else :size="16" :aria-hidden="true" />
+                    </button>
+                    <span class="cmce-name" :title="file.name">{{ file.name }}</span>
+                    <span class="cmce-row-actions">
+                      <button
+                        class="cmce-icon-btn"
+                        type="button"
+                        :disabled="i === 0"
+                        :aria-label="t('cm.comics.coverHint')"
+                        @click="moveUp(i)"
+                      >
+                        <PhCaretUp :size="13" :aria-hidden="true" />
+                      </button>
+                      <button
+                        class="cmce-icon-btn"
+                        type="button"
+                        :disabled="i === selectedFiles.length - 1"
+                        :aria-label="t('cm.comics.coverHint')"
+                        @click="moveDown(i)"
+                      >
+                        <PhCaretDown :size="13" :aria-hidden="true" />
+                      </button>
+                      <button
+                        class="cmce-icon-btn cmce-icon-btn--danger"
+                        type="button"
+                        :aria-label="t('cm.common.delete')"
+                        @click="removeSelected(i)"
+                      >
+                        <PhX :size="13" weight="bold" :aria-hidden="true" />
+                      </button>
+                    </span>
+                  </li>
+                </ol>
+              </section>
+
+              <!-- Right pane: file search + source filter + gallery grid -->
+              <section class="cmce-pane">
+                <div class="cmce-picker-bar">
+                  <div class="cmce-search">
+                    <PhMagnifyingGlass :size="14" class="cmce-search-icon" :aria-hidden="true" />
+                    <input
+                      v-model="pickerQuery"
+                      type="search"
+                      class="cmce-search-input"
+                      :placeholder="t('cm.comics.searchFiles')"
+                    >
+                  </div>
+                  <div class="cmce-source-filter" role="group" :aria-label="t('cm.comics.searchFiles')">
+                    <button
+                      v-for="s in PICKER_SOURCES"
+                      :key="s"
+                      class="action-btn"
+                      :class="{ active: pickerSource === s }"
+                      type="button"
+                      @click="pickerSource = s"
+                    >
+                      {{ pickerSourceLabel(s) }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="pickerError" class="cmce-picker-error">{{ pickerError }}</div>
+                <div v-else-if="pickerLoading" class="cmce-empty">{{ t('cm.common.loading') }}</div>
+                <div v-else-if="filteredGallery.length === 0" class="cmce-empty">
+                  {{ t('cm.comics.noFiles') }}
+                </div>
+
+                <div v-else class="cmce-gallery">
+                  <button
+                    v-for="file in filteredGallery"
+                    :key="file.path"
+                    class="cmce-cell"
+                    type="button"
+                    :class="{ 'cmce-cell--picked': isSelected(file.path) }"
+                    :title="file.name"
+                    @click="toggleFile(file)"
+                  >
+                    <img
+                      v-if="comicThumb(file.path)"
+                      :src="comicThumb(file.path) ?? ''"
+                      :alt="file.name"
+                      loading="lazy"
+                    >
+                    <span v-else class="cmce-cell-fallback">
+                      <PhImages :size="20" :aria-hidden="true" />
+                    </span>
+                    <span v-if="isSelected(file.path)" class="cmce-cell-check">
+                      <PhCheck :size="12" weight="bold" :aria-hidden="true" />
+                    </span>
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <footer class="cmce-footer">
+              <span v-if="modalError" class="cmce-error">{{ modalError }}</span>
+              <span class="cmce-spacer" />
+              <button class="action-btn" type="button" :disabled="modalSaving" @click="closeModal">
+                {{ t('cm.common.cancel') }}
+              </button>
+              <button
+                class="action-btn action-btn-primary"
+                type="button"
+                :disabled="modalSaving"
+                @click="saveComic"
+              >
+                {{ modalSaving ? t('cm.common.saving') : t('cm.common.save') }}
+              </button>
+            </footer>
           </div>
         </div>
-      </div>
+      </Transition>
     </Teleport>
 
-    <!-- Просмотр страницы (из превью в будущем) -->
-    <ComicPageViewer
-      v-if="viewerPageUrl"
-      :page-url="viewerPageUrl"
-      :title="viewerTitle"
-      @close="closeViewer"
-    />
-  </motion.div>
+    <!-- ── Single-page preview ── -->
+    <ComicPageViewer :page-url="viewerPageUrl" :show="viewerShow" @close="closeViewer" />
+  </div>
 </template>
 
 <style scoped>
-.cm-editor-actions {
+/* ─── Page layout ─── */
+.cm-comics {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  min-height: 0;
+}
+
+.cm-comics-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cm-comics-actions {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.cm-editor-error {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--danger);
-  background: var(--surface);
-  color: var(--danger);
-  font-size: 13px;
-  margin-bottom: 12px;
-}
-
-.cm-editor-loading {
+/* ─── Background job strip ─── */
+.cm-comics-job {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 24px;
-  color: var(--text2);
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
   font-size: 13px;
+  color: var(--text2);
 }
 
-.cm-spin {
-  animation: cm-spin 0.8s linear infinite;
+.cm-comics-job-spin {
+  color: var(--accent);
+  animation: cmce-spin 0.8s linear infinite;
 }
 
-@keyframes cm-spin {
+@keyframes cmce-spin {
   to { transform: rotate(360deg); }
 }
 
-.cm-comics-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 8px;
-  padding: 4px 0;
+.cm-comics-job-counter {
+  min-width: 72px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
+.cm-comics-job-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ─── States ─── */
+.cm-comics-state {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--text2);
+  font-size: 14px;
+}
+
+.cm-comics-state--error {
+  color: var(--danger);
+}
+
+/* ─── Comic card ─── */
 .cm-comic-card {
-  display: flex;
-  flex-direction: column;
-  aspect-ratio: 3 / 4;
-  border-radius: 12px;
   border: 1px solid var(--border);
+  border-radius: var(--radius);
   overflow: hidden;
   background: var(--surface);
-  cursor: pointer;
-  position: relative;
-  transition: all 0.15s;
+  transition: border-color var(--transition), box-shadow var(--transition);
 }
 
 .cm-comic-card:hover {
   border-color: var(--accent);
   box-shadow: 0 4px 16px var(--shadow);
-  transform: translateY(-2px);
 }
 
 .cm-comic-cover {
+  position: relative;
+  display: block;
   width: 100%;
-  flex: 1;
+  aspect-ratio: 3 / 4;
   background: var(--surface2);
+  cursor: zoom-in;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.cm-comic-cover img {
+.cm-comic-img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
 
 .cm-comic-fallback {
-  font-size: 32px;
-  line-height: 1;
-  color: var(--text2);
-  display: flex;
-}
-
-.cm-comic-info {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 36px;
+  inset: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
-  backdrop-filter: blur(3px);
+  justify-content: center;
+  color: var(--text2);
+  background:
+    radial-gradient(240px 160px at 50% 30%, var(--accent-glow), transparent 70%),
+    var(--surface2);
 }
 
-.cm-comic-title {
-  font-size: 12px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* Source badge (top-left corner) */
+.cm-comic-source {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 2px 8px;
+  border-radius: 999px;
   color: #fff;
-}
-
-.cm-comic-meta {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.cm-comic-pages {
-  font-size: 10px;
-  color: #fff;
-  opacity: 0.8;
-}
-
-.cm-comic-site-badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  color: #fff;
-  background: var(--accent);
-  border-radius: 4px;
-  padding: 1px 5px;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
 }
 
+/* Hover toolbar (top-right corner) */
 .cm-comic-toolbar {
   position: absolute;
   top: 6px;
   right: 6px;
-  display: none;
+  z-index: 3;
+  display: flex;
   gap: 4px;
-}
-
-.cm-comic-card:hover .cm-comic-toolbar {
-  display: flex;
-}
-
-.cm-comic-toolbar .action-btn {
   padding: 4px;
-  background: rgba(0, 0, 0, 0.5);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity var(--transition), transform var(--transition);
+}
+
+.cm-comic-cover:hover .cm-comic-toolbar,
+.cm-comic-cover:focus-within .cm-comic-toolbar {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.cm-comic-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: #fff;
-  border-color: transparent;
-}
-
-.cm-comic-toolbar .action-btn:hover {
-  background: rgba(0, 0, 0, 0.75);
-  color: var(--accent);
-}
-
-.cm-comic-add-card {
-  flex: 0 0 200px;
-  height: 280px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  border: 2px dashed var(--border);
-  border-radius: 12px;
   cursor: pointer;
-  transition: all 0.15s;
-  color: var(--text2);
-  gap: 8px;
-  flex-shrink: 0;
+  transition: background var(--transition), color var(--transition);
 }
 
-.cm-comic-add-card:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-glow);
+.cm-comic-tool:hover {
+  background: rgba(255, 255, 255, 0.18);
 }
 
-.cm-comic-add-icon {
-  font-size: 40px;
-  opacity: 0.6;
-  line-height: 1;
-  display: flex;
+.cm-comic-tool--danger:hover {
+  background: color-mix(in srgb, var(--danger) 70%, transparent);
 }
 
-.cm-comic-add-label {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.cm-editor-empty {
-  padding: 48px;
-  display: flex;
-  justify-content: center;
-}
-
-/* ── Модалка ── */
-.cm-modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-modal, 10000);
-  background: var(--overlay, rgba(0, 0, 0, 0.7));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(4px);
-  animation: cm-overlay-in 0.2s ease;
-}
-
-@keyframes cm-overlay-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
-.cm-modal {
-  width: min(760px, 92vw);
-  max-height: 86vh;
-  display: flex;
-  flex-direction: column;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  overflow: hidden;
-  animation: cm-modal-in 0.2s ease;
-}
-
-@keyframes cm-modal-in {
-  from { opacity: 0; transform: scale(0.96) translateY(6px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cm-modal-overlay,
-  .cm-modal {
-    animation: none !important;
+@media (hover: none) {
+  /* Touch devices: toolbar always visible */
+  .cm-comic-toolbar {
+    opacity: 1;
+    transform: none;
   }
 }
 
-.cm-modal-head {
+/* Card meta row */
+.cm-comic-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.cm-comic-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cm-comic-pages {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─── Modal ─── */
+.cmce-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--overlay);
+  backdrop-filter: blur(4px);
+}
+
+.cmce-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 96vw);
+  height: min(720px, 92vh);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.cmce-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
-.cm-modal-title {
+.cmce-title {
   font-size: 14px;
   font-weight: 700;
   color: var(--text);
 }
 
-.cm-modal-close {
-  background: none;
-  border: none;
-  color: var(--text2);
-  font-size: 16px;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 6px;
-  transition: color 0.15s;
-}
-
-.cm-modal-close:hover {
-  color: var(--danger);
-}
-
-.cm-modal-body {
+.cmce-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(280px, 5fr) minmax(320px, 7fr);
 }
 
-.cm-modal-title-input {
+@media (max-width: 860px) {
+  .cmce-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+}
+
+.cmce-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  overflow: hidden;
+}
+
+.cmce-pane + .cmce-pane {
+  border-left: 1px solid var(--border);
+}
+
+@media (max-width: 860px) {
+  .cmce-pane + .cmce-pane {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+}
+
+.cmce-input {
   width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  border-radius: var(--radius);
+  background: var(--surface);
   color: var(--text);
-  font-size: 13px;
-  transition: border-color 0.15s;
+  font-family: inherit;
+  font-size: 14px;
 }
 
-.cm-modal-title-input:focus {
+.cmce-input:focus {
   outline: none;
   border-color: var(--accent);
 }
 
-.cm-selected-head {
+.cmce-pane-label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
-}
-
-.cm-selected-label {
   font-size: 12px;
   font-weight: 700;
-  color: var(--text);
-}
-
-.cm-selected-hint {
-  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--text2);
 }
 
-.cm-selected-list {
-  max-height: 160px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px;
+.cmce-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
 }
 
-.cm-selected-item {
+.cmce-hint {
+  margin-top: -4px;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.cmce-empty {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--text2);
+  font-size: 13px;
+}
+
+/* Selected list */
+.cmce-selected {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cmce-selected-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.15s;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
-.cm-selected-item:hover {
-  background: var(--surface2);
+.cmce-selected-row--cover {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.cm-selected-item.is-cover {
-  background: var(--accent-glow);
-  border: 1px solid var(--accent);
-}
-
-.cm-selected-idx {
-  font-size: 11px;
-  color: var(--text2);
-  min-width: 16px;
-  text-align: center;
-}
-
-.cm-selected-name {
-  flex: 1;
+.cmce-index {
+  width: 20px;
+  flex-shrink: 0;
+  text-align: right;
   font-size: 12px;
-  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text2);
+}
+
+.cmce-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface2);
+  color: var(--text2);
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color var(--transition);
+}
+
+.cmce-thumb:hover {
+  border-color: var(--accent);
+}
+
+.cmce-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cmce-name {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  color: var(--text);
 }
 
-.cm-selected-btn {
-  background: none;
-  border: none;
+.cmce-row-actions {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* Icon buttons (modal chrome + rows) */
+.cmce-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface2);
   color: var(--text2);
   cursor: pointer;
-  font-size: 12px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  transition: color 0.15s;
+  transition: background var(--transition), color var(--transition);
 }
 
-.cm-selected-btn:hover {
-  color: var(--accent);
+.cmce-icon-btn:hover:not(:disabled) {
+  background: var(--surface3);
+  color: var(--text);
 }
 
-.cm-selected-btn.danger:hover {
+.cmce-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
+.cmce-icon-btn--danger:hover {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
   color: var(--danger);
+  border-color: var(--danger);
 }
 
-.cm-picker-toolbar {
+/* Picker bar */
+.cmce-picker-bar {
   display: flex;
-  gap: 8px;
   align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.cm-picker-search {
-  flex: 1;
-  min-width: 160px;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13px;
-}
-
-.cm-picker-search:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.cm-picker-sources {
-  display: flex;
-  gap: 4px;
-}
-
-.cpage-source-btn {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text2);
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 11px;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.cpage-source-btn:hover {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.cpage-source-btn.active {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-}
-
-.cm-picker-gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 4px;
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.cm-picker-file {
+.cmce-search {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  cursor: pointer;
-  font-size: 11px;
-  color: var(--text2);
-  transition: all 0.15s;
-  overflow: hidden;
+  flex: 1;
+  min-width: 160px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--transition);
 }
 
-.cm-picker-file:hover {
-  background: var(--surface2);
-  color: var(--text);
-}
-
-.cm-picker-file.selected {
-  background: var(--accent-glow);
+.cmce-search:focus-within {
   border-color: var(--accent);
-  color: var(--text);
 }
 
-.cm-picker-file-check {
-  flex-shrink: 0;
-  width: 14px;
-  text-align: center;
-  color: var(--accent);
-  visibility: hidden;
-}
-
-.cm-picker-file.selected .cm-picker-file-check {
-  visibility: visible;
-}
-
-.cm-picker-file-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cm-picker-loading,
-.cm-picker-empty {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 20px;
+.cmce-search-icon {
   color: var(--text2);
+  flex-shrink: 0;
+}
+
+.cmce-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
   font-size: 13px;
 }
 
-.cm-modal-foot {
-  display: flex;
-  justify-content: flex-end;
+.cmce-search-input::placeholder {
+  color: var(--text2);
+}
+
+.cmce-source-filter {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.cmce-picker-error {
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--warning);
+  font-size: 13px;
+}
+
+/* Gallery grid */
+.cmce-gallery {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 8px;
-  padding: 12px 16px;
+  align-content: start;
+  padding-right: 2px;
+}
+
+.cmce-cell {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface2);
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color var(--transition), transform var(--transition);
+}
+
+.cmce-cell:hover {
+  border-color: var(--border-light);
+}
+
+.cmce-cell--picked {
+  border-color: var(--accent);
+}
+
+.cmce-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cmce-cell-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text2);
+}
+
+.cmce-cell-check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Footer */
+.cmce-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 10px 14px;
+  background: var(--surface);
   border-top: 1px solid var(--border);
+}
+
+.cmce-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.cmce-spacer {
+  flex: 1;
+}
+
+/* Modal transition */
+.cmce-modal-enter-active,
+.cmce-modal-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.cmce-modal-enter-active .cmce-panel,
+.cmce-modal-leave-active .cmce-panel {
+  transition: transform 0.2s ease;
+}
+
+.cmce-modal-enter-from,
+.cmce-modal-leave-to {
+  opacity: 0;
+}
+
+.cmce-modal-enter-from .cmce-panel,
+.cmce-modal-leave-to .cmce-panel {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-comics-job-spin,
+  .cmce-modal-enter-active,
+  .cmce-modal-leave-active,
+  .cmce-modal-enter-active .cmce-panel,
+  .cmce-modal-leave-active .cmce-panel,
+  .cm-comic-card,
+  .cm-comic-toolbar,
+  .cmce-cell {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 </style>

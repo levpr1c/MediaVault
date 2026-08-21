@@ -8,19 +8,12 @@ import {
   PhArrowsLeftRight,
   PhBookOpen,
   PhCloudArrowDown,
-  PhSunDim,
-  PhMoonStars,
-  PhHouse,
-  PhCards,
-  PhLightning,
-  PhHand,
 } from '@phosphor-icons/vue'
 import { useRipple } from './composables/fx/ripple'
-import { useThemeWave } from '../shared/fx/themeWave'
 import AppHeader from '../shared/AppHeader.vue'
 
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 interface NavItem {
   path: string
@@ -38,8 +31,6 @@ interface NavGroup {
   subgroups: NavSubgroup[]
 }
 
-/* Группы сайдбара — решение 11 плана (ярлыки идут через vue-i18n cm.*;
-   фолбэк-текст = как в плане, F6 добавит ключи в локали). */
 const navGroups: NavGroup[] = [
   {
     labelKey: 'cm.nav.local',
@@ -60,88 +51,33 @@ const navGroups: NavGroup[] = [
       },
     ],
   },
+  {
+    labelKey: 'cm.nav.internet',
+    subgroups: [
       {
-        labelKey: 'cm.nav.internet',
-        subgroups: [
-          {
-            items: [
-              { path: '/tagfetch/manual', labelKey: 'cm.nav.tagfetchManual', icon: PhHand },
-              { path: '/tagfetch/auto', labelKey: 'cm.nav.tagfetchAuto', icon: PhCloudArrowDown },
-            ],
-          },
+        items: [
+          { path: '/tagfetch', labelKey: 'cm.nav.tagfetch', icon: PhCloudArrowDown },
         ],
       },
+    ],
+  },
 ]
 
 /* Хедер (режим <2:1) показывает плоский список всех пунктов. */
 const headerNavItems = computed<NavItem[]>(() => navGroups.flatMap((g) => g.subgroups.flatMap((s) => s.items)))
 
-/* Легаси-страницы (B4 их не трогал — живут вне SPA):
-   /content-mgmt/tags-manage — drag-to-tag (комиксы через ?mode=comics, решение 6);
-   /content-mgmt/tags-auto + /content-mgmt/tags-manual — tagfetch (pages.py:327/338). */
-type NavLink = { href: string; labelKey: string; icon: Component; fallback: string }
-type SpaLink = { path: string; labelKey: string; icon: Component; fallback: string }
-
-const legacyNavLinks: NavLink[] = [
-  { href: '/content-mgmt/tags-manage', labelKey: 'cm.header.comicsTags', icon: PhCards, fallback: 'Comics Tags' },
-]
-
-const spaNavLinks: SpaLink[] = [
-  { path: '/tagfetch/auto', labelKey: 'cm.header.tagsAuto', icon: PhLightning, fallback: 'TagFetch Auto' },
-  { path: '/tagfetch/manual', labelKey: 'cm.header.tagsManual', icon: PhHand, fallback: 'TagFetch Manual' },
-]
-
 function isActive(path: string): boolean {
   return route.path === path
 }
 
-/* Тема: голый toggle — вызывается из onThemeWavePeak (колбэк startViewTransition). */
-const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light')
-const themeIcon = computed<Component>(() => (theme.value === 'dark' ? PhSunDim : PhMoonStars))
-
-function toggleTheme() {
-  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
-  theme.value = next
-  document.documentElement.setAttribute('data-theme', next)
-  fetch('/api/theme', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ theme: next }),
-  })
-}
-
-/* Волна смены темы: смена data-theme + POST внутри колбэка startViewTransition
-   (браузер захватывает старый снапшот до колбэка, новый — после).
-   Хедерная кнопка темы переехала в AppHeader (своя useThemeWave),
-   здесь остаётся только кнопка в футере сайдбара. */
-const themeBtnFooterRef = ref<HTMLElement | null>(null)
-
-function onThemeWavePeak(): void {
-  toggleTheme()
-  window.dispatchEvent(new CustomEvent('content-mgmt-theme-changed'))
-}
-
-useThemeWave(themeBtnFooterRef, onThemeWavePeak)
-
-/* Ripple по всему shell: кнопки темы/локали/легаси, dash-btn и т.д. */
+/* Ripple по всему shell. */
 const shellRef = ref<HTMLElement | null>(null)
 useRipple(shellRef)
-
-/* Локаль: единый механизм legacy (localStorage + кука + documentElement.lang + событие). */
-function toggleLocale() {
-  const next = locale.value === 'en' ? 'ru' : 'en'
-  locale.value = next
-  localStorage.setItem('mediavault_lang', next)
-  document.cookie = 'mediavault_lang=' + next + ';path=/;max-age=31536000'
-  document.documentElement.lang = next
-  document.dispatchEvent(new CustomEvent('languageChanged', { detail: { lang: next } }))
-}
 </script>
 
 <template>
   <div class="cm-shell" ref="shellRef">
-    <!-- Header (режим <2:1) — общий AppHeader (C2): бренд+пасхалка,
-         табы навигации в #nav, легаси-ссылки в #actions, справа 3 кнопки. -->
+    <!-- Header (режим <2:1) — общий AppHeader -->
     <AppHeader app="cm">
       <template #nav>
         <RouterLink
@@ -154,31 +90,6 @@ function toggleLocale() {
         >
           <component :is="item.icon" class="cm-nav-icon fx-spring" />
           <span class="cm-nav-label">{{ t(item.labelKey) }}</span>
-        </RouterLink>
-      </template>
-
-      <template #actions>
-        <a
-          v-for="link in legacyNavLinks"
-          :key="link.href"
-          :href="link.href"
-          class="cm-theme-btn"
-          :title="t(link.labelKey, link.fallback)"
-          :aria-label="t(link.labelKey, link.fallback)"
-          data-ripple
-        >
-          <component :is="link.icon" />
-        </a>
-        <RouterLink
-          v-for="link in spaNavLinks"
-          :key="link.path"
-          :to="link.path"
-          class="cm-theme-btn"
-          :title="t(link.labelKey, link.fallback)"
-          :aria-label="t(link.labelKey, link.fallback)"
-          data-ripple
-        >
-          <component :is="link.icon" />
         </RouterLink>
       </template>
     </AppHeader>
@@ -213,52 +124,14 @@ function toggleLocale() {
       </nav>
 
       <div class="cm-sidebar-footer">
-        <div class="cm-sidebar-legacy">
-          <a
-            v-for="link in legacyNavLinks"
-            :key="link.href"
-            :href="link.href"
-            class="cm-theme-btn"
-            :title="t(link.labelKey, link.fallback)"
-            :aria-label="t(link.labelKey, link.fallback)"
-            data-ripple
-          >
-            <component :is="link.icon" />
-          </a>
-          <RouterLink
-            v-for="link in spaNavLinks"
-            :key="link.path"
-            :to="link.path"
-            class="cm-theme-btn"
-            :title="t(link.labelKey, link.fallback)"
-            :aria-label="t(link.labelKey, link.fallback)"
-            data-ripple
-          >
-            <component :is="link.icon" />
-          </RouterLink>
-        </div>
-        <div class="cm-sidebar-actions">
-          <button
-            class="cm-theme-btn"
-            type="button"
-            :title="t('settings.theme.label')"
-            :aria-label="t('settings.theme.label')"
-            ref="themeBtnFooterRef"
-            data-ripple
-          >
-            <component :is="themeIcon" />
-          </button>
-          <button class="cm-lang-btn" type="button" data-ripple @click="toggleLocale">{{ locale.toUpperCase() }}</button>
-          <a
-            href="/"
-            class="cm-theme-btn"
-            :title="t('admin.nav.home')"
-            :aria-label="t('admin.nav.home')"
-            data-ripple
-          >
-            <PhHouse />
-          </a>
-        </div>
+        <a
+          href="/"
+          class="cm-theme-btn"
+          :title="t('admin.nav.home')"
+          :aria-label="t('admin.nav.home')"
+          data-ripple
+        >
+        </a>
       </div>
     </aside>
 
@@ -273,17 +146,11 @@ function toggleLocale() {
 /* ─── Layout (копия паттерна AdminApp.vue, классы cm-*) ─── */
 .cm-shell {
   display: flex;
-  flex-direction: column; /* базовое состояние = хеддер (aspect < 2:1) */
+  flex-direction: column;
   height: 100vh;
   background: var(--bg);
   color: var(--text);
   font-family: 'IBM Plex Sans', sans-serif;
-}
-
-/* ─── Header (режим <2:1) — стили живут в shared/AppHeader.vue;
-   здесь только адаптация слот-контента к его высоте. ─── */
-.app-header .cm-nav-item {
-  padding: 6px 10px;
 }
 
 /* ─── Sidebar (режим >=2:1) ─── */
@@ -292,25 +159,18 @@ function toggleLocale() {
   min-width: 220px;
   background: var(--surface);
   border-right: 1px solid var(--surface2);
-  display: none; /* базовое состояние = хеддер */
+  display: none;
   flex-direction: column;
   overflow: hidden;
 }
 
 .cm-sidebar-footer {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-top: 1px solid var(--surface2);
-  margin-top: auto; /* кнопки внизу сайдбара */
-}
-
-.cm-sidebar-legacy,
-.cm-sidebar-actions {
-  display: flex;
   align-items: center;
   gap: 6px;
+  padding: 12px;
+  border-top: 1px solid var(--surface2);
+  margin-top: auto;
 }
 
 .cm-brand {
@@ -329,7 +189,7 @@ function toggleLocale() {
 .cm-brand-icon {
   width: 22px;
   height: 22px;
-  color: var(--brand); /* зелёный тег-силуэт */
+  color: var(--brand);
   flex-shrink: 0;
   transition: transform var(--transition);
 }
@@ -349,7 +209,7 @@ function toggleLocale() {
 .cm-nav {
   flex: 1;
   display: flex;
-  flex-direction: row; /* хеддер: горизонтально */
+  flex-direction: row;
   align-items: center;
   gap: 2px;
   padding: 0 4px;
@@ -421,7 +281,6 @@ function toggleLocale() {
   flex-shrink: 0;
 }
 
-/* Пружина иконки при наведении на всю ссылку (не только на svg) */
 .cm-nav-item:hover .fx-spring {
   transform: scale(1.15);
 }
@@ -434,13 +293,12 @@ function toggleLocale() {
   white-space: nowrap;
 }
 
-/* ─── Кнопки темы/локали/легаси (голый toggle, волна — копия админки) ─── */
-.cm-theme-btn,
-.cm-lang-btn {
+/* ─── Кнопки (голый toggle, паттерн admin) ─── */
+.cm-theme-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  position: relative; /* для ripple-инка */
+  position: relative;
   overflow: hidden;
   height: 32px;
   min-width: 32px;
@@ -452,11 +310,11 @@ function toggleLocale() {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  text-decoration: none;
   transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 
-.cm-theme-btn:hover,
-.cm-lang-btn:hover {
+.cm-theme-btn:hover {
   background: var(--surface3);
   color: var(--text);
   text-decoration: none;
@@ -475,21 +333,21 @@ function toggleLocale() {
   min-width: 0;
 }
 
-/* ─── Sidebar mode (aspect >= 2:1) — ОДНА media-query ─── */
+/* ─── Sidebar mode (aspect >= 2:1) ─── */
 @media (min-aspect-ratio: 2/1) {
   .cm-shell { flex-direction: row; }
   .cm-sidebar { display: flex; }
   .app-header { display: none; }
 }
 
-/* Коллапс сайдбара: узкие широкие экраны → рейл 64px, иконки + title */
+/* Коллапс сайдбара: узкие широкие экраны → рейл 64px */
 @media (min-aspect-ratio: 2/1) and (max-width: 1100px) {
   .cm-sidebar { width: 64px; min-width: 64px; }
   .cm-brand { justify-content: center; padding: 16px 0; }
   .cm-nav-item { justify-content: center; }
   .cm-nav-label, .cm-brand-text { display: none; }
   .cm-nav-group-label, .cm-nav-subgroup-label { display: none; }
-  .cm-sidebar-footer { flex-direction: column; justify-content: center; }
+  .cm-sidebar-footer { justify-content: center; }
 }
 
 /* Коллапс хеддера: узкие экраны → иконки + title */

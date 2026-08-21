@@ -460,24 +460,29 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
         safe_path = '/'
     media_dir = settings.get('media_dir', '')
     try:
-        entries = []
-        for name in sorted(os.listdir(safe_path), key=lambda n: (not os.path.isdir(os.path.join(safe_path, n)), n.lower())):
-            full = os.path.join(safe_path, name)
-            if name.lower() in _RESTRICTED_FOLDERS:
-                continue
-            try:
-                rel_path = ''
-                if media_dir:
-                    rp = os.path.relpath(full, media_dir)
-                    if not rp.startswith('..'):
-                        rel_path = rp
-                entries.append({'name': name, 'path': full, 'rel_path': rel_path, 'is_dir': os.path.isdir(full), 'mtime': int(os.path.getmtime(full)) if not os.path.isdir(full) else 0})
-            except OSError:
-                pass
+        entries = await asyncio.to_thread(_list_dir_sync, safe_path, media_dir)
         parent = os.path.dirname(safe_path) if safe_path != '/' else None
         return {'path': safe_path, 'parent': parent, 'entries': entries}
     except OSError as e:
         return JSONResponse(status_code=400, content={'error': str(e)})
+
+
+def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
+    entries = []
+    for name in sorted(os.listdir(safe_path), key=lambda n: (not os.path.isdir(os.path.join(safe_path, n)), n.lower())):
+        full = os.path.join(safe_path, name)
+        if name.lower() in _RESTRICTED_FOLDERS:
+            continue
+        try:
+            rel_path = ''
+            if media_dir:
+                rp = os.path.relpath(full, media_dir)
+                if not rp.startswith('..'):
+                    rel_path = rp
+            entries.append({'name': name, 'path': full, 'rel_path': rel_path, 'is_dir': os.path.isdir(full), 'mtime': int(os.path.getmtime(full)) if not os.path.isdir(full) else 0})
+        except OSError:
+            pass
+    return entries
 
 
 def _compute_referer(netloc: str, scheme: str) -> str:

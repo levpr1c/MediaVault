@@ -52,7 +52,9 @@ from ..helpers import (
 )
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
 from ..state import (
+    BROWSE_CACHE_TTL,
     api_cache,
+    browse_status_cache,
     credential_store,
     md5_cache,
     scan_progress,
@@ -889,20 +891,87 @@ async def api_check_status(request: Request):
     if not paths:
         return {}
     await ensure_scan_results_table()
+
+    now = time.time()
+    cached_folder = browse_status_cache.get('_current_folder', {})
+    uncached = []
     result = {}
     for p in paths:
+        entry = cached_folder.get(p)
+        if entry and (now - entry[1]) < BROWSE_CACHE_TTL:
+            result[p] = entry[0]
+        else:
+            uncached.append(p)
+
+    if not uncached:
+        return result
+
+    folder_key = result.get(paths[0], None)
+    try:
+        _folder = paths[0].rsplit('/', 1)[0] if '/' in paths[0] else ''
+    except Exception:
+        _folder = ''
+
+    all_variants: list[str] = []
+    variant_map: dict[str, list[str]] = {}
+    for p in uncached:
+        variants = [p, '/' + p, p.lstrip('/')]
+        if settings.get('media_dir'):
+            md = settings['media_dir'].rstrip('/')
+            child = os.path.basename(md)
+            if child:
+                variants.append(child + '/' + p.lstrip('/'))
+        variants.append(os.path.basename(p))
+        variant_map[p] = variants
+        all_variants.extend(variants)
+
+    unique_variants = list(set(all_variants))
+    found_map: dict[str, dict] = {}
+    if unique_variants:
+        try:
+            async with get_async_session() as session:
+                placeholders = ', '.join(f':v{i}' for i in range(len(unique_variants)))
+                params = {f'v{i}': v for i, v in enumerate(unique_variants)}
+                result_q = await session.execute(
+                    text(f'SELECT path, name, tags, type FROM files WHERE path IN ({placeholders})'),
+                    params,
+                )
+                for row in result_q.fetchall():
+                    found_map[row[0]] = {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
+        except Exception:
+            pass
+
+    scan_found: set[str] = set()
+    scan_not_found: set[str] = set()
+    if uncached:
+        try:
+            async with get_async_session() as session:
+                placeholders = ', '.join(f':p{i}' for i in range(len(uncached)))
+                params = {f'p{i}': p for i, p in enumerate(uncached)}
+                sr = await session.execute(
+                    text(f'SELECT path, tags_found FROM scan_results WHERE path IN ({placeholders})'),
+                    params,
+                )
+                for row in sr.fetchall():
+                    if row[1]:
+                        scan_found.add(row[0])
+                    else:
+                        scan_not_found.add(row[0])
+        except Exception:
+            pass
+
+    for p in uncached:
         status = 'no_tags'
         has_db_tags = False
-        row = None
-        if os.path.exists(_DB_PATH):
-            row = await find_file_in_db(p)
-            if row and _has_non_meta_tags(row['tags']):
+        for v in variant_map[p]:
+            if v in found_map and _has_non_meta_tags(found_map[v]['tags']):
                 has_db_tags = True
+                break
         if has_db_tags:
             status = 'db'
-        elif await has_tags_found(p):
+        elif p in scan_found or any(v in scan_found for v in variant_map[p]):
             status = 'found'
-        elif await was_tags_not_found(p):
+        elif p in scan_not_found or any(v in scan_not_found for v in variant_map[p]):
             status = 'not_found'
         else:
             md5 = md5_cache.get(p, '')
@@ -911,7 +980,10 @@ async def api_check_status(request: Request):
                 dan = api_cache.get(f'{md5}_dan', {})
                 if (isinstance(r34, dict) and r34.get('tags')) or (isinstance(dan, dict) and dan.get('tags')):
                     status = 'found'
-        result[p] = {'status': status}
+        result[p] = status
+        if _folder:
+            browse_status_cache.setdefault('_current_folder', {})[p] = (status, now)
+
     return result
 
 
@@ -927,6 +999,7 @@ async def api_clear_cache(request: Request):
     if not rel_path:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
     log_debug('clear_cache path=%s', rel_path)
+    browse_status_cache.clear()
     md5 = md5_cache.get(rel_path, '')
     if md5:
         api_cache.pop(f'{md5}_r34', None)
@@ -1223,6 +1296,7 @@ async def api_save_file(request: Request):
                 if r34_result:
                     await _ensure_r34_categories(r34_result.get('tags', []))
 
+        browse_status_cache.clear()
         return {'ok': True, 'tags': new_tags}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
@@ -1244,6 +1318,7 @@ async def api_save_all_fetched(request: Request):
 
     log_info('save_all_fetched starting: %d paths, dry_run=%s', len(paths), dry_run)
 
+    browse_status_cache.clear()
     results = []
     saved_count = 0
 

@@ -1,224 +1,966 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+/**
+ * TagFetchManualView — manual tag fetching page (3-column layout).
+ *
+ * LEFT   (~250px): FolderPicker (root dropdown + breadcrumb) + FileBrowser
+ *                   (dirs, media files with status dots, filters, sort).
+ * CENTER          : selected file card (thumb + name + size), Rule34 preview
+ *                   (image + flat tag chips), Danbooru preview (image + tags
+ *                   grouped by category with colored chips).
+ * RIGHT  (~200px) : action buttons — Fetch Tags, Save R34, Save Dan,
+ *                   Save Both, Clear Cache.
+ * BOTTOM          : DB Tags panel (chips colored by category, with count).
+ * HEADER          : page title + Save All button.
+ *
+ * API: GET /api/settings, GET /api/fetch_file?path=, POST /api/save_file,
+ *      POST /api/clear_cache, POST /api/save_all_fetched
+ *      (GET /api/browse + POST /api/check_status live inside FileBrowser).
+ */
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
-import { PhFloppyDisk } from '@phosphor-icons/vue'
-import { useTilt } from '../composables/fx/tilt'
+import {
+  PhCloudArrowDown,
+  PhDatabase,
+  PhDownloadSimple,
+  PhFileVideo,
+  PhImage,
+  PhMagnifyingGlass,
+  PhTag,
+  PhTrash,
+} from '@phosphor-icons/vue'
 import FolderPicker from '../components/tagfetch/FolderPicker.vue'
 import FileBrowser from '../components/tagfetch/FileBrowser.vue'
-import FilePreview from '../components/tagfetch/FilePreview.vue'
-import TagPanel from '../components/tagfetch/TagPanel.vue'
-import type { TagPanelFile, TagPanelFetchedData } from '../components/tagfetch/TagPanel.vue'
+import { CATEGORY_COLORS, CATEGORY_LABELS, chipBg } from '../components/tagfetch/categoryColors'
+import type { BrowseEntry } from '../components/tagfetch/auto-types'
+import { esc, notify, errorText, readApiError } from '../utils'
 
 const { t } = useI18n()
 
-/* ── Types ── */
-interface ApiFetchedData {
+// ── Types ────────────────────────────────────────────────────────────────────
+
+/** Response of GET /api/fetch_file (see routes/media.py api_fetch_file). */
+interface FetchFileResponse {
   r34: string[]
+  r34_image: string
+  r34_preview: string
   dan: string[]
-  r34_image?: string
-  r34_preview?: string
-  dan_image?: string
-  dan_preview?: string
-  dan_artist?: string[]
-  dan_character?: string[]
-  dan_copyright?: string[]
-  dan_meta?: string[]
-  dan_general?: string[]
-  db_tags?: string[]
-  tag_categories?: Record<string, string[]>
+  dan_general: string[]
+  dan_artist: string[]
+  dan_character: string[]
+  dan_copyright: string[]
+  dan_meta: string[]
+  dan_image: string
+  dan_preview: string
+  db_tags: string
+  tag_categories: Record<string, string>
+  md5: string
 }
 
-/* ── State ── */
+type SaveSource = 'r34' | 'dan' | 'both'
+
+interface DanGroup {
+  category: string
+  label: string
+  tags: string[]
+}
+
+interface TagChip {
+  tag: string
+  color: string
+}
+
+// ── Settings / media dir ─────────────────────────────────────────────────────
+
 const mediaDir = ref('')
-const currentPath = ref('/')
-const selectedFile = ref<{ path: string; rel_path: string; name: string } | null>(null)
-const hoverData = ref<{ path: string; name: string } | null>(null)
-const fetchedData = ref<ApiFetchedData | null>(null)
-const loading = ref(false)
-const fetchError = ref('')
+const rootDir = ref('')
+const settingsError = ref('')
 
-/* ── Computed: type adapters ── */
-const tagPanelFile = computed<TagPanelFile | null>(() => {
-  const f = selectedFile.value
-  return f ? { path: f.path, rel_path: f.rel_path, name: f.name } : null
-})
-
-const tagPanelData = computed<TagPanelFetchedData | null>(() => {
-  const d = fetchedData.value
-  if (!d) return null
-  return {
-    r34: d.r34 ?? [],
-    dan: d.dan ?? [],
-    dan_artist: d.dan_artist ?? [],
-    dan_character: d.dan_character ?? [],
-    dan_copyright: d.dan_copyright ?? [],
-    dan_meta: d.dan_meta ?? [],
-    dan_general: d.dan_general ?? [],
-    r34_image: d.r34_image ?? d.r34_preview ?? null,
-    dan_image: d.dan_image ?? d.dan_preview ?? null,
-    db_tags: Array.isArray(d.db_tags) ? d.db_tags.join(', ') : '',
-    tag_categories: d.tag_categories
-      ? Object.fromEntries(Object.entries(d.tag_categories).map(([k, v]) => [k, Array.isArray(v) ? v[0] ?? '' : String(v)]))
-      : {},
+/** GET /api/settings → media_dir for folder roots. */
+async function loadSettings(): Promise<void> {
+  try {
+    const resp = await fetch('/api/settings')
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    const data = (await resp.json()) as { media_dir?: string }
+    mediaDir.value = data.media_dir ?? ''
+    rootDir.value = mediaDir.value
+  } catch (err) {
+    settingsError.value = errorText(err)
   }
-})
+}
 
-const hoverFileForPreview = computed(() => {
-  const h = hoverData.value
-  return h ? { path: h.path, rel_path: '', name: h.name } : null
-})
+// ── Selection state ──────────────────────────────────────────────────────────
 
-const previewEl = ref<HTMLElement | null>(null)
-const tagsEl = ref<HTMLElement | null>(null)
-useTilt(previewEl, { maxDeg: 2, restX: 25, restY: 45 })
-useTilt(tagsEl, { maxDeg: 2, restX: 25, restY: 45 })
+const selected = ref<BrowseEntry | null>(null)
+const hoverName = ref('')
+const hoverPath = ref('')
 
-/* ── API ── */
-async function fetchTags(absPath: string) {
-  loading.value = true
-  fetchError.value = ''
+function onSelect(file: BrowseEntry): void {
+  selected.value = file
+  resetFetchState()
+}
+
+function onHover(path: string, name: string): void {
+  hoverPath.value = path
+  hoverName.value = name
+}
+
+// ── Fetch / save state ───────────────────────────────────────────────────────
+
+const fetching = ref(false)
+const savingSource = ref<SaveSource | null>(null)
+const savingAll = ref(false)
+const clearing = ref(false)
+
+const fetchedData = ref<FetchFileResponse | null>(null)
+const dbTags = ref('')
+const tagColors = ref<Record<string, string>>({})
+const r34ImgBroken = ref(false)
+const danImgBroken = ref(false)
+
+function resetFetchState(): void {
   fetchedData.value = null
+  dbTags.value = ''
+  tagColors.value = {}
+  r34ImgBroken.value = false
+  danImgBroken.value = false
+}
+
+// ── Computed views over fetch data ───────────────────────────────────────────
+
+const r34Tags = computed<string[]>(() => fetchedData.value?.r34 ?? [])
+
+const r34Image = computed<string>(() => {
+  const d = fetchedData.value
+  if (!d) return ''
+  return d.r34_image || d.r34_preview || ''
+})
+
+const danImage = computed<string>(() => {
+  const d = fetchedData.value
+  if (!d) return ''
+  return d.dan_image || d.dan_preview || ''
+})
+
+/** Danbooru tag groups in display order; empty groups are dropped. */
+const DAN_GROUP_DEFS: Array<{ key: keyof FetchFileResponse; category: string }> = [
+  { key: 'dan_artist', category: 'artist' },
+  { key: 'dan_character', category: 'character' },
+  { key: 'dan_copyright', category: 'copyright' },
+  { key: 'dan_meta', category: 'meta' },
+  { key: 'dan_general', category: 'general' },
+]
+
+const danGroups = computed<DanGroup[]>(() => {
+  const d = fetchedData.value
+  if (!d) return []
+  const groups: DanGroup[] = []
+  for (const def of DAN_GROUP_DEFS) {
+    const tags = d[def.key] as string[] | undefined
+    if (tags && tags.length > 0) {
+      groups.push({
+        category: def.category,
+        label: CATEGORY_LABELS[def.category] ?? def.category,
+        tags,
+      })
+    }
+  }
+  return groups
+})
+
+const danTotal = computed<number>(() =>
+  danGroups.value.reduce((acc, g) => acc + g.tags.length, 0),
+)
+
+/** DB tags parsed into chips colored by category map. */
+const dbChips = computed<TagChip[]>(() =>
+  dbTags.value
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(tag => ({ tag, color: tagColors.value[tag] ?? '' })),
+)
+
+// ── File helpers ─────────────────────────────────────────────────────────────
+
+const VIDEO_EXTS = ['.mp4', '.webm', '.mov', '.avi', '.mkv']
+
+function isVideo(name: string): boolean {
+  const dot = name.lastIndexOf('.')
+  return dot !== -1 && VIDEO_EXTS.includes(name.slice(dot).toLowerCase())
+}
+
+const isVideoSelected = computed<boolean>(() =>
+  selected.value ? isVideo(selected.value.name) : false,
+)
+
+const thumbUrl = computed<string>(() => {
+  if (!selected.value) return ''
+  return `/api/thumbnail?path=${encodeURIComponent(selected.value.rel_path)}`
+})
+
+function formatSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return ''
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return `${value.toFixed(value >= 100 || unit === 0 ? 0 : 1)} ${units[unit]}`
+}
+
+const sizeLabel = computed<string>(() => formatSize(selected.value?.size))
+
+/** Inline style for a colored chip (color + translucent bg). */
+function chipStyle(color: string): Record<string, string> {
+  return { color, background: chipBg(color, 0.15) }
+}
+
+/** Open the local preview in the lightbox singleton. */
+function openInLightbox(): void {
+  if (!selected.value) return
   try {
-    const res = await fetch(`/api/fetch_file?path=${encodeURIComponent(absPath)}`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    fetchedData.value = await res.json() as ApiFetchedData
-  } catch (e: unknown) {
-    fetchError.value = e instanceof Error ? e.message : 'Fetch failed'
-  } finally {
-    loading.value = false
+    window.Lb?.open(0, [{ path: thumbUrl.value, name: selected.value.name }])
+  } catch {
+    // lightbox not available on this page
   }
 }
 
-function onSelectFile(file: { path: string; rel_path: string; name: string }) {
-  selectedFile.value = file
-  fetchTags(file.path)
+// ── Actions ──────────────────────────────────────────────────────────────────
+
+/** GET /api/fetch_file — look up tags by MD5 on Rule34 and Danbooru. */
+async function fetchTags(): Promise<void> {
+  if (!selected.value || fetching.value) return
+  fetching.value = true
+  r34ImgBroken.value = false
+  danImgBroken.value = false
+  try {
+    const resp = await fetch(`/api/fetch_file?path=${encodeURIComponent(selected.value.rel_path)}`)
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    const data = (await resp.json()) as FetchFileResponse
+    fetchedData.value = data
+    dbTags.value = data.db_tags ?? ''
+    tagColors.value = data.tag_categories ?? {}
+    const found = data.r34.length > 0 || data.dan.length > 0
+    notify(found ? t('cm.tagfetch.done') : t('cm.tagfetch.noTagsFound'), found ? 'success' : 'info')
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    fetching.value = false
+  }
 }
 
-async function onSave(source: 'r34' | 'dan' | 'both') {
-  if (!selectedFile.value) return
+/** POST /api/save_file — merge cached API tags into DB for the current file. */
+async function saveTo(source: SaveSource): Promise<void> {
+  if (!selected.value || savingSource.value) return
+  savingSource.value = source
   try {
-    await fetch('/api/save_file', {
+    const resp = await fetch('/api/save_file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: selectedFile.value.rel_path, source }),
+      body: JSON.stringify({ path: selected.value.rel_path, source }),
     })
-  } catch { /* silent */ }
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    const data = (await resp.json()) as { ok?: boolean; tags?: string }
+    if (data.ok) {
+      if (typeof data.tags === 'string') dbTags.value = data.tags
+      notify(t('cm.tagfetch.saved'), 'success')
+    }
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    savingSource.value = null
+  }
 }
 
-async function onClearCache() {
-  if (!selectedFile.value) return
+/** POST /api/clear_cache — drop cached API/MD5 results for the current file. */
+async function clearCache(): Promise<void> {
+  if (!selected.value || clearing.value) return
+  clearing.value = true
   try {
-    await fetch('/api/clear_cache', {
+    const resp = await fetch('/api/clear_cache', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: selectedFile.value.rel_path }),
+      body: JSON.stringify({ path: selected.value.rel_path }),
     })
-    fetchedData.value = null
-  } catch { /* silent */ }
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    const data = (await resp.json()) as { ok?: boolean }
+    if (data.ok) {
+      resetFetchState()
+      notify(t('cm.tagfetch.clearCache'), 'success')
+    }
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    clearing.value = false
+  }
 }
 
-async function onSaveAll() {
+/** POST /api/save_all_fetched — save all cached tags for the current file. */
+async function saveAll(): Promise<void> {
+  if (!selected.value || savingAll.value) return
+  savingAll.value = true
   try {
-    const res = await fetch('/api/browse?path=' + encodeURIComponent(currentPath.value))
-    if (!res.ok) return
-    const data = await res.json() as { entries: Array<{ rel_path: string; is_dir: boolean }> }
-    const mediaPaths = data.entries.filter(e => !e.is_dir).map(e => e.rel_path)
-    if (!mediaPaths.length) return
-    const sr = await fetch('/api/check_status', {
+    const resp = await fetch('/api/save_all_fetched', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: mediaPaths }),
+      body: JSON.stringify({ paths: [selected.value.rel_path] }),
     })
-    if (!sr.ok) return
-    const statuses = await sr.json() as Record<string, { status: string; saved: boolean }>
-    const toSave = mediaPaths.filter(p => statuses[p]?.status === 'found' && !statuses[p]?.saved)
-    if (!toSave.length) return
-    await fetch('/api/save_all_fetched', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: toSave }),
-    })
-  } catch { /* silent */ }
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    const data = (await resp.json()) as {
+      saved?: number
+      total?: number
+      results?: Array<{ saved?: boolean }>
+    }
+    if (data.results?.[0]?.saved && typeof data.results[0].saved === 'boolean') {
+      // refresh DB tags panel from the authoritative save result
+      await refreshDbTags()
+    }
+    notify(`${t('cm.tagfetch.saveAll')}: ${data.saved ?? 0}/${data.total ?? 1}`, 'success')
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    savingAll.value = false
+  }
 }
 
-/* ── Init ── */
-void (async () => {
+/** Re-fetch DB tags for the current file via /api/fetch_file cache hit. */
+async function refreshDbTags(): Promise<void> {
+  if (!selected.value) return
   try {
-    const res = await fetch('/api/settings')
-    if (res.ok) { const d = await res.json() as { media_dir: string }; mediaDir.value = d.media_dir }
-  } catch { /* silent */ }
-})()
+    const resp = await fetch(`/api/fetch_file?path=${encodeURIComponent(selected.value.rel_path)}`)
+    if (!resp.ok) return
+    const data = (await resp.json()) as FetchFileResponse
+    dbTags.value = data.db_tags ?? ''
+    tagColors.value = data.tag_categories ?? {}
+  } catch {
+    // keep previous db tags on failure
+  }
+}
+
+onMounted(() => {
+  void loadSettings()
+})
 </script>
 
 <template>
-  <motion.div
-    class="flex flex-col h-full relative tf-grain"
-    :initial="{ opacity: 0, y: 8 }"
-    :animate="{ opacity: 1, y: 0 }"
-    :transition="{ duration: 0.25 }"
-    :reduced-motion="'user'"
-  >
-    <div class="cm-page-header">
-      <h1 class="cm-page-title">{{ t('cm.tagfetch.manual', 'TagFetch Manual') }}</h1>
-      <motion.button
-        class="action-btn"
-        :while-tap="{ scale: 0.97 }"
-        @click="onSaveAll"
+  <div class="tfm-page fx-stagger">
+    <!-- ── Header: title + Save All ── -->
+    <div class="tfm-header">
+      <h1 class="cm-page-title">{{ t('cm.tagfetch.manual') }}</h1>
+      <span class="tfm-spacer" />
+      <button
+        type="button"
+        class="action-btn action-btn-primary"
+        :disabled="!selected || savingAll"
+        @click="saveAll"
       >
-        <PhFloppyDisk :size="14" /> {{ t('cm.tagfetch.saveAll') }}
-      </motion.button>
+        <PhCloudArrowDown :size="14" />
+        {{ savingAll ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveAll') }}
+      </button>
     </div>
 
-    <div class="tf-layout">
-      <!-- Sidebar: file browser -->
-      <div class="tf-sidebar tf-glass">
-        <FolderPicker v-model="currentPath" :media-dir="mediaDir" />
-        <FileBrowser v-model="currentPath" :media-dir="mediaDir" @select="onSelectFile" @hover="hoverData = $event" />
-      </div>
-
-      <!-- Main area: preview + tags -->
-      <div class="tf-main">
-        <div ref="previewEl" class="tf-preview tf-glass tf-glass-lg">
-          <div class="tf-eyebrow">{{ t('cm.tagfetch.preview') }}</div>
-          <FilePreview :file="selectedFile" :fetched-data="fetchedData" :hover-file="hoverFileForPreview" />
-          <div v-if="loading" class="tf-status">{{ t('cm.tagfetch.fetching') }}</div>
-          <div v-else-if="fetchError" class="tf-status tf-error">{{ fetchError }}</div>
-        </div>
-
-        <div ref="tagsEl" class="tf-tags tf-glass tf-glass-lg">
-          <div class="tf-eyebrow">{{ t('cm.tagfetch.tags') }}</div>
-          <TagPanel
-            :file="tagPanelFile"
-            :fetched-data="tagPanelData"
-            can-tag
-            @fetch="selectedFile && fetchTags(selectedFile.path)"
-            @save="onSave"
-            @clear-cache="onClearCache"
-          />
-        </div>
-      </div>
+    <!-- ── Settings warnings ── -->
+    <div v-if="settingsError" class="tfm-warning">
+      {{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}
     </div>
-  </motion.div>
+    <div v-else-if="!mediaDir" class="tfm-warning">
+      {{ t('cm.tagfetch.noMediaDir') }}
+    </div>
+
+    <!-- ── 3-column layout ── -->
+    <div class="tfm-columns">
+      <!-- LEFT: folder picker + file browser -->
+      <aside class="tfm-left">
+        <div class="tfm-picker">
+          <FolderPicker v-model="rootDir" :media-dir="mediaDir" />
+        </div>
+        <FileBrowser
+          :key="rootDir"
+          :media-dir="rootDir"
+          @select="onSelect"
+          @hover="onHover"
+        />
+        <div v-if="hoverName" class="tfm-hover" :title="hoverPath">
+          {{ hoverName }}
+        </div>
+      </aside>
+
+      <!-- CENTER: file card + source previews -->
+      <section class="tfm-center" :aria-label="t('cm.tagfetch.preview')">
+        <div v-if="!selected" class="tfm-empty">
+          <PhMagnifyingGlass :size="40" class="tfm-empty-icon" />
+          <span>{{ t('cm.tagfetch.noFile') }}</span>
+        </div>
+
+        <template v-else>
+          <!-- Selected file card -->
+          <div class="tfm-file-card">
+            <button type="button" class="tfm-thumb" @click="openInLightbox">
+              <img
+                v-if="!isVideoSelected"
+                :src="thumbUrl"
+                :alt="esc(selected.name)"
+                class="tfm-thumb-img"
+                loading="lazy"
+              />
+              <div v-else class="tfm-thumb-placeholder">
+                <PhFileVideo :size="32" />
+                <span class="tfm-video-badge">{{ t('cm.tagfetch.video') }}</span>
+              </div>
+            </button>
+            <div class="tfm-file-meta">
+              <div class="tfm-file-name" :title="selected.name">{{ selected.name }}</div>
+              <div v-if="sizeLabel" class="tfm-file-size">{{ sizeLabel }}</div>
+              <div class="tfm-file-path" :title="selected.rel_path">{{ selected.rel_path }}</div>
+            </div>
+          </div>
+
+          <!-- Source previews -->
+          <div class="tfm-previews">
+            <!-- Rule34 -->
+            <div class="tfm-source">
+              <div class="tfm-source-head">
+                <span>{{ t('cm.tagfetch.sourceR34') }}</span>
+                <span v-if="fetchedData" class="tfm-count">({{ r34Tags.length }})</span>
+              </div>
+              <div class="tfm-source-body">
+                <template v-if="fetching">
+                  <div class="tfm-state">{{ t('cm.tagfetch.fetching') }}</div>
+                </template>
+                <template v-else-if="!fetchedData">
+                  <div class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.notFetched') }}</div>
+                </template>
+                <template v-else>
+                  <img
+                    v-if="r34Image && !r34ImgBroken"
+                    :src="r34Image"
+                    :alt="t('cm.tagfetch.preview')"
+                    class="tfm-preview-img"
+                    loading="lazy"
+                    @error="r34ImgBroken = true"
+                  />
+                  <div v-else class="tfm-noimg">
+                    <PhImage :size="24" />
+                    <span>{{ t('cm.tagfetch.noImage') }}</span>
+                  </div>
+                  <div v-if="r34Tags.length > 0" class="tfm-chips">
+                    <span
+                      v-for="tag in r34Tags"
+                      :key="tag"
+                      class="tfm-chip"
+                      :style="chipStyle(CATEGORY_COLORS.general)"
+                      :title="esc(tag)"
+                    >{{ tag }}</span>
+                  </div>
+                  <div v-else class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.noTagsFound') }}</div>
+                </template>
+              </div>
+            </div>
+
+            <!-- Danbooru -->
+            <div class="tfm-source">
+              <div class="tfm-source-head">
+                <span>{{ t('cm.tagfetch.sourceDan') }}</span>
+                <span v-if="fetchedData" class="tfm-count">({{ danTotal }})</span>
+              </div>
+              <div class="tfm-source-body">
+                <template v-if="fetching">
+                  <div class="tfm-state">{{ t('cm.tagfetch.fetching') }}</div>
+                </template>
+                <template v-else-if="!fetchedData">
+                  <div class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.notFetched') }}</div>
+                </template>
+                <template v-else>
+                  <img
+                    v-if="danImage && !danImgBroken"
+                    :src="danImage"
+                    :alt="t('cm.tagfetch.preview')"
+                    class="tfm-preview-img"
+                    loading="lazy"
+                    @error="danImgBroken = true"
+                  />
+                  <div v-else class="tfm-noimg">
+                    <PhImage :size="24" />
+                    <span>{{ t('cm.tagfetch.noImage') }}</span>
+                  </div>
+                  <div v-if="danGroups.length > 0" class="tfm-groups">
+                    <div v-for="group in danGroups" :key="group.category" class="tfm-group">
+                      <div class="tfm-group-label">{{ group.label }}</div>
+                      <div class="tfm-chips">
+                        <span
+                          v-for="tag in group.tags"
+                          :key="tag"
+                          class="tfm-chip"
+                          :style="chipStyle(CATEGORY_COLORS[group.category] ?? CATEGORY_COLORS.uncategorized)"
+                          :title="esc(tag)"
+                        >{{ tag }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-else class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.noTagsFound') }}</div>
+                </template>
+              </div>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- RIGHT: actions -->
+      <aside class="tfm-right" :aria-label="t('cm.tagfetch.tags')">
+        <button
+          type="button"
+          class="action-btn action-btn-primary tfm-action"
+          :disabled="!selected || fetching"
+          @click="fetchTags"
+        >
+          <PhMagnifyingGlass :size="14" />
+          {{ fetching ? t('cm.tagfetch.fetching') : t('cm.tagfetch.fetchTags') }}
+        </button>
+
+        <button
+          type="button"
+          class="action-btn tfm-action"
+          :disabled="!selected || r34Tags.length === 0 || savingSource !== null"
+          @click="saveTo('r34')"
+        >
+          <PhDownloadSimple :size="14" />
+          {{ savingSource === 'r34' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveR34') }}
+        </button>
+
+        <button
+          type="button"
+          class="action-btn tfm-action"
+          :disabled="!selected || danTotal === 0 || savingSource !== null"
+          @click="saveTo('dan')"
+        >
+          <PhDownloadSimple :size="14" />
+          {{ savingSource === 'dan' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveDan') }}
+        </button>
+
+        <button
+          type="button"
+          class="action-btn tfm-action"
+          :disabled="!selected || r34Tags.length === 0 || danTotal === 0 || savingSource !== null"
+          @click="saveTo('both')"
+        >
+          <PhDownloadSimple :size="14" />
+          {{ savingSource === 'both' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveBoth') }}
+        </button>
+
+        <button
+          type="button"
+          class="action-btn danger tfm-action"
+          :disabled="!selected || clearing"
+          @click="clearCache"
+        >
+          <PhTrash :size="14" />
+          {{ t('cm.tagfetch.clearCache') }}
+        </button>
+      </aside>
+    </div>
+
+    <!-- ── BOTTOM: DB tags panel ── -->
+    <section class="tfm-dbtags" :aria-label="t('cm.tagfetch.dbTags')">
+      <div class="tfm-dbtags-head">
+        <PhDatabase :size="14" />
+        <span>{{ t('cm.tagfetch.dbTags') }}</span>
+        <span v-if="dbChips.length > 0" class="tfm-count">({{ dbChips.length }})</span>
+      </div>
+      <div v-if="dbChips.length > 0" class="tfm-chips">
+        <span
+          v-for="chip in dbChips"
+          :key="chip.tag"
+          class="tfm-chip"
+          :style="chip.color ? chipStyle(chip.color) : undefined"
+          :title="esc(chip.tag)"
+        >{{ chip.tag }}</span>
+      </div>
+      <div v-else class="tfm-state tfm-state--dim">
+        {{ selected ? t('cm.tagfetch.notFetched') : t('cm.tagfetch.noFile') }}
+      </div>
+    </section>
+  </div>
 </template>
 
 <style scoped>
-.tf-layout { display: flex; gap: 12px; flex: 1; min-height: 0; }
-.tf-sidebar { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; }
-.tf-main { flex: 1; display: flex; gap: 12px; min-width: 0; }
-.tf-preview {
-  flex: 1; min-width: 0;
-  display: flex; flex-direction: column; gap: 8px;
+.tfm-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 20px;
 }
-.tf-tags {
-  flex: 1; min-width: 0; overflow-y: auto;
-  overflow-x: hidden;
+
+/* ── Header ── */
+.tfm-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
-.tf-status { text-align: center; font-size: 12px; color: var(--text2); padding: 8px; }
-.tf-error { color: var(--danger); }
 
+.tfm-spacer {
+  flex: 1;
+}
 
-@media (prefers-reduced-motion: reduce) {
-  .tf-status { transition: none !important; }
+/* ── Warnings ── */
+.tfm-warning {
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--warning);
+  font-size: 13px;
+}
+
+/* ── Columns ── */
+.tfm-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+/* LEFT sidebar */
+.tfm-left {
+  width: 250px;
+  min-width: 250px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.tfm-picker {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.tfm-left :deep(.fb) {
+  flex: 1;
+  min-height: 0;
+}
+
+.tfm-left :deep(.fb-entries) {
+  max-height: none;
+}
+
+.tfm-hover {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text2);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* CENTER */
+.tfm-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.tfm-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text2);
+  font-size: 14px;
+  min-height: 240px;
+}
+
+.tfm-empty-icon {
+  opacity: 0.5;
+}
+
+/* Selected file card */
+.tfm-file-card {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.tfm-thumb {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  overflow: hidden;
+  cursor: zoom-in;
+  transition: border-color var(--transition);
+}
+
+.tfm-thumb:hover {
+  border-color: var(--accent);
+}
+
+.tfm-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tfm-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text2);
+  position: relative;
+}
+
+.tfm-video-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.tfm-file-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  justify-content: center;
+}
+
+.tfm-file-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tfm-file-size {
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.tfm-file-path {
+  font-size: 11px;
+  color: var(--text2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+/* Source previews */
+.tfm-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .tfm-previews {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tfm-source {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.tfm-source-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tfm-count {
+  color: var(--text2);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.tfm-source-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.tfm-preview-img {
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: var(--radius);
+  align-self: center;
+  object-fit: contain;
+}
+
+.tfm-noimg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.tfm-state {
+  padding: 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.tfm-state--dim {
+  color: var(--text2);
+}
+
+/* Tag groups (Danbooru) */
+.tfm-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tfm-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+/* Chips */
+.tfm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tfm-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--chip-bg);
+  color: var(--chip-text);
+}
+
+/* RIGHT actions */
+.tfm-right {
+  width: 200px;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.tfm-action {
+  justify-content: center;
+  width: 100%;
+}
+
+/* BOTTOM DB tags panel */
+.tfm-dbtags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.tfm-dbtags-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Narrow screens: stack columns vertically */
+@media (max-width: 900px) {
+  .tfm-columns {
+    flex-direction: column;
+  }
+
+  .tfm-left,
+  .tfm-right {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .tfm-right {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .tfm-action {
+    width: auto;
+    flex: 1 1 140px;
+  }
+
+  .tfm-left :deep(.fb-entries) {
+    max-height: 300px;
+  }
 }
 </style>

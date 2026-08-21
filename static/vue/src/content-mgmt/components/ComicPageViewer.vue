@@ -1,160 +1,155 @@
 <script setup lang="ts">
-// Полноэкранный просмотр страницы комикса (F3: обёртка над shared-вьюером).
-// Используется ComicsEditorView (превью страницы) и TagManagerView (таб
-// «Комиксы»). Read-only: управление тегами остаётся за вызывающим вью.
-//
-// Обёртка над shared/viewer/ComicViewer.vue (F1): из pageUrl (URL вида
-// /api/media?path=… или /api/thumbnail?path=…) извлекается file_path, и
-// страница передаётся вьюеру как pages=[{id:0, file_path, page_number:1}].
-// Shared-вьюер сам строит src=/api/media?path=… (полное разрешение вместо
-// миниатюры) и рендерит видео-страницы (по расширению path) как
-// <video controls>; зум/навигация — тоже его. Копипасты нет: только импорт.
-//
-// Props:
-//   pageUrl — URL страницы (через /api/thumbnail?path= или /api/media?path=)
-//   title   — название комикса (опционально)
-// Emits:
-//   close   — запрос закрытия просмотра
-//
-// ⚠ Esc-гвард: у ComicViewer СВОЙ window keydown (Esc закрывает зум-оверлей).
-// Обработчик обёртки зарегистрирован раньше (document до window), поэтому при
-// открытом .cv-zoom-overlay Esc закрывает ТОЛЬКО зум, а не просмотр
-// (паттерн mediavault/components/ComicViewerModal.vue).
-import { computed, onMounted, onUnmounted } from 'vue'
+/**
+ * ComicPageViewer — fullscreen overlay for viewing a single comic page.
+ * Wraps shared ComicViewer with a single-page comic context.
+ * Extracts path from pageUrl (patterns: /api/media?path= or /api/thumbnail?path=).
+ */
+import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import type { ComicPage } from '../../shared/viewer/types'
 
-const props = defineProps<{
-  pageUrl: string | undefined
+const props = withDefaults(defineProps<{
+  pageUrl?: string
   title?: string
-}>()
+  show?: boolean
+}>(), {
+  pageUrl: '',
+  show: true,
+})
 
 const emit = defineEmits<{
   close: []
 }>()
 
-/** file_path из pageUrl: достаёт `path` из query (/api/media?path=…,
- *  /api/thumbnail?path=…); если это голый путь или URL без query —
- *  использует pageUrl как есть. */
-function filePathFromUrl(url: string | undefined): string {
-  if (!url) return ''
+const { t } = useI18n()
+
+/** Extract file path from pageUrl (media or thumbnail endpoint). */
+function extractPath(url: string): string {
   try {
-    return new URL(url, window.location.origin).searchParams.get('path') ?? url
+    const u = new URL(url, window.location.origin)
+    return u.searchParams.get('path') ?? url
   } catch {
     return url
   }
 }
 
-const pages = computed<ComicPage[]>(() => {
-  const filePath = filePathFromUrl(props.pageUrl)
-  return filePath ? [{ id: 0, file_path: filePath, page_number: 1 }] : []
-})
+const filePath = computed(() => extractPath(props.pageUrl))
 
-function close(): void {
-  emit('close')
-}
-
-// ── Клавиатура: Esc закрывает (кроме открытого зум-оверлея ComicViewer) ──
+const pages = computed<ComicPage[]>(() => [{
+  id: 0,
+  file_path: filePath.value,
+  page_number: 1,
+}])
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return
-  if (document.querySelector('.cv-zoom-overlay')) return // зум закрывает Esc первым
-  close()
+  if (!props.show) return
+  if (document.querySelector('.cv-zoom-overlay')) return
+  emit('close')
 }
 
-// ── Жизненный цикл ──────────────────────────────────────────────
-
-onMounted(() => {
-  document.addEventListener('keydown', onKeydown)
-  // Блокируем скролл фона под просмотром
-  document.body.style.overflow = 'hidden'
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
 })
 
-onUnmounted(() => {
-  document.removeEventListener('keydown', onKeydown)
-  document.body.style.overflow = ''
+watch(() => props.show, (open) => {
+  document.body.style.overflow = open ? 'hidden' : ''
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="cpv-overlay" @click.self="close">
-      <div class="cpv-topbar">
-        <span class="cpv-title" :title="title">{{ title || '' }}</span>
-        <button class="cpv-btn cpv-close" type="button" title="Закрыть ( Esc )" @click="close">
-          <PhX :size="18" />
-        </button>
-      </div>
-
-      <div class="cpv-body">
-        <ComicViewer v-if="pages.length" :pages="pages" :title="title" />
-        <div v-else class="cpv-empty">
-          <span>Нет изображения</span>
+    <Transition name="cpv-modal">
+      <div v-if="show" class="cpv-backdrop" @click.self="emit('close')">
+        <div class="cpv-panel" role="dialog" aria-modal="true">
+          <header class="cpv-header">
+            <span class="cpv-title">{{ t('cm.tagfetch.preview') }}</span>
+            <button
+              class="cpv-btn cpv-btn--icon"
+              type="button"
+              :aria-label="t('cm.tags.close')"
+              @click="emit('close')"
+            >
+              <PhX :size="18" weight="bold" />
+            </button>
+          </header>
+          <div class="cpv-body">
+            <ComicViewer :pages="pages" />
+          </div>
         </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>
 
 <style scoped>
-.cpv-overlay {
+.cpv-backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal, 10000);
-  background: var(--overlay, rgba(0, 0, 0, 0.92));
-  display: flex;
-  flex-direction: column;
-  animation: cpv-fade 0.2s ease;
-}
-
-@keyframes cpv-fade {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-
-.cpv-topbar {
-  flex-shrink: 0;
+  z-index: var(--z-overlay);
   display: flex;
   align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.cpv-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(96vw, 1400px);
+  height: min(92vh, 920px);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+}
+
+.cpv-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px;
+  flex-shrink: 0;
+  height: 48px;
+  padding: 0 12px 0 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
 .cpv-title {
-  flex: 1;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .cpv-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text2);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.cpv-btn:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface2);
   color: var(--text);
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
 }
 
-.cpv-close:hover:not(:disabled) {
-  border-color: var(--danger);
-  color: var(--danger);
+.cpv-btn:hover {
+  background: var(--surface3);
+  color: var(--text);
 }
 
 .cpv-body {
@@ -164,15 +159,38 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
-/* Вьюер занимает всю область под шапкой (паттерн .cmv-body ComicViewerModal) */
 .cpv-body :deep(.cv-root) {
   flex: 1 1 auto;
   min-height: 0;
 }
 
-.cpv-empty {
-  color: var(--text2);
-  font-size: 14px;
-  padding: 40px;
+.cpv-modal-enter-active,
+.cpv-modal-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.cpv-modal-enter-active .cpv-panel,
+.cpv-modal-leave-active .cpv-panel {
+  transition: transform 0.2s ease;
+}
+
+.cpv-modal-enter-from,
+.cpv-modal-leave-to {
+  opacity: 0;
+}
+
+.cpv-modal-enter-from .cpv-panel,
+.cpv-modal-leave-to .cpv-panel {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cpv-modal-enter-active,
+  .cpv-modal-leave-active,
+  .cpv-modal-enter-active .cpv-panel,
+  .cpv-modal-leave-active .cpv-panel {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 </style>

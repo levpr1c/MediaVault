@@ -1,18 +1,42 @@
+/**
+ * Category colors and labels — single source of truth.
+ * Import from here; never duplicate inline.
+ */
+
 export const CATEGORY_COLORS: Record<string, string> = {
   artist: '#ff4444',
   character: '#44cc44',
   copyright: '#4488ff',
-  meta: '#999',
+  translator: '#ff8800',
+  general: '#cccccc',
+  meta: '#999999',
+  language: '#aa66cc',
+  category: '#ffaa00',
+  uncategorized: '#666666',
 }
 
 export const CATEGORY_LABELS: Record<string, string> = {
   artist: 'Artist',
   character: 'Character',
   copyright: 'Copyright',
+  translator: 'Translator',
+  general: 'General',
   meta: 'Meta',
+  language: 'Language',
+  category: 'Category',
+  uncategorized: 'Uncategorized',
 }
 
-export function chipBg(color: string | undefined): string {
-  if (!color) return 'var(--surface2, rgba(255,255,255,0.06))'
-  return `${color}22`
+/**
+ * Convert a hex color to rgba with the given alpha.
+ */
+export function chipBg(hex: string, alpha: number): string {
+  let h = hex.replace('#', '')
+  if (h.length === 3) h = h.split('').map(c => c + c).join('')
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return `rgba(128,128,128,${alpha})`
+  const num = parseInt(h, 16)
+  const r = (num >> 16) & 255
+  const g = (num >> 8) & 255
+  const b = num & 255
+  return `rgba(${r},${g},${b},${alpha})`
 }

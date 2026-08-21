@@ -5,13 +5,14 @@ import i18n from '../i18n'
 import ComicsEditorView from '../content-mgmt/views/ComicsEditorView.vue'
 
 /* ═══════════════════════════════════════════════════════════════
- * ComicsEditorView — превью комиксов (C1: восстановление URL; F3: shared-вьюер).
- * comicThumb() (обложки карточек) строит /api/thumbnail?path= вместо /thumbs/
- * (проверяем через DOM img в карточке). openPageViewer() кладёт в
- * viewerPageUrl /api/thumbnail?path= — ComicPageViewer (обёртка F3) извлекает
- * path и передаёт в shared ComicViewer, который строит src=/api/media?path=…
- * (полное разрешение; видео-страницы рендерит как <video>). Проверяем через
- * defineExpose + рендер ComicPageViewer (Teleport → body).
+ * ComicsEditorView — превью комиксов (masonry-грид карточек).
+ * comicThumb() (обложки карточек, класс .cm-comic-img) строит
+ * /api/thumbnail?path= вместо /thumbs/ (проверяем через DOM img в
+ * карточке). openPageViewer() кладёт в viewerPageUrl /api/thumbnail?path=
+ * — ComicPageViewer (обёртка) извлекает path и передаёт в shared
+ * ComicViewer, который строит src=/api/media?path=… (полное разрешение;
+ * видео-страницы рендерит как <video>). Проверяем через defineExpose +
+ * рендер ComicPageViewer (Teleport → body).
  * ═══════════════════════════════════════════════════════════════ */
 
 const comics = [
@@ -67,7 +68,7 @@ describe('ComicsEditorView', () => {
     const wrapper = mountEditor(vi.fn().mockResolvedValue(okJson(comics)))
     await flushPromises()
 
-    const img = wrapper.find('.cm-comic-cover img')
+    const img = wrapper.find('.cm-comic-img')
     expect(img.exists()).toBe(true)
     const src = img.attributes('src') ?? ''
     expect(src).toMatch(/^\/api\/thumbnail\?path=/)

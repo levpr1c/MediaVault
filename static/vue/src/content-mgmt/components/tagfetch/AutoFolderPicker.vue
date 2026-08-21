@@ -1,193 +1,213 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+/**
+ * AutoFolderPicker — checkbox folder tree for selecting scan folders.
+ * 2 levels: roots + children, lazy-loads children via GET /api/browse.
+ * Uses useFolderTree composable for checked/indeterminate state.
+ */
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhCaretRight, PhFolder, PhFolderOpen } from '@phosphor-icons/vue'
-import { useTilt } from '../../composables/fx/tilt'
-import type { BrowseEntry, BrowseResponse } from './auto-types'
-import { useFolderTree, type TreeNode } from './useFolderTree'
+import {
+  PhFolderOpen,
+  PhFolderNotchOpen,
+  PhFolder,
+  PhCheck,
+  PhMinus,
+} from '@phosphor-icons/vue'
+import { useFolderTree, type FolderTreeNode } from '../../composables/useFolderTree'
+import type { BrowseResponse } from './auto-types'
 
-const { t } = useI18n()
-
-/* ── Props & emits ── */
 const props = defineProps<{
-  mediaDir: string
+  modelValue: string[]
   disabled?: boolean
+  mediaDir?: string
 }>()
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', paths: string[]): void
+  'update:modelValue': [value: string[]]
 }>()
 
-/* ── State ── */
-const loading = ref(true)
-const rootNodes = ref<TreeNode[]>([])
-const loadingPaths = ref<Set<string>>(new Set())
+const { t } = useI18n()
 
-/* ── Tree checkbox composable ── */
 const {
+  roots,
+  setRoots,
   checkedPaths,
-  totalPaths,
   allChecked,
   someChecked,
   toggleNode,
-  toggleSelectAll,
-  nodeIsChecked,
-  nodeIsIndeterminate,
-} = useFolderTree({ emit, rootNodes })
+  toggleAll,
+} = useFolderTree()
 
-/* ── Fetch helpers ── */
-async function fetchEntries(dirPath: string): Promise<BrowseEntry[]> {
-  const res = await fetch(`/api/browse?path=${encodeURIComponent(dirPath)}`)
-  if (!res.ok) return []
-  const data: BrowseResponse = await res.json()
-  return data.entries.filter((e) => e.is_dir)
-}
+const loadingRoots = ref(true)
 
-/* ── Load top-level dirs ── */
-async function loadRoots() {
-  loading.value = true
-  const entries = await fetchEntries(props.mediaDir)
-  rootNodes.value = entries.map((e) => ({
-    entry: e,
-    children: [],
-    expanded: false,
-    loaded: false,
-    checked: false,
-  }))
-  loading.value = false
-}
+/** Build initial root nodes from mediaDir. */
+async function loadRoots(): Promise<void> {
+  if (!props.mediaDir) return
+  loadingRoots.value = true
 
-/* ── Expand / collapse ── */
-async function toggleExpand(node: TreeNode) {
-  if (node.expanded) {
-    node.expanded = false
-    return
+  try {
+    const resp = await fetch(`/api/browse?path=${encodeURIComponent(props.mediaDir)}`)
+    if (!resp.ok) return
+    const data = (await resp.json()) as BrowseResponse
+
+    const treeNodes: FolderTreeNode[] = data.entries
+      .filter(e => e.is_dir)
+      .map(e => ({
+        name: e.name,
+        rel_path: e.rel_path,
+        children: undefined,
+        checked: false,
+        indeterminate: false,
+      }))
+
+    setRoots(treeNodes)
+  } catch {
+    // silently fail
+  } finally {
+    loadingRoots.value = false
   }
-  node.expanded = true
-  if (node.loaded) return
-  loadingPaths.value.add(node.entry.path)
-  const entries = await fetchEntries(node.entry.path)
-  node.children = entries.map((e) => ({
-    entry: e,
-    children: [],
-    expanded: false,
-    loaded: false,
-    checked: false,
-  }))
-  node.loaded = true
-  loadingPaths.value.delete(node.entry.path)
 }
 
-/* ── Init ── */
-const rootEl = ref<HTMLElement | null>(null)
-useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
+/** Lazy-load children of a folder node. */
+async function loadChildren(node: FolderTreeNode): Promise<void> {
+  if (node.children) return // already loaded
 
-loadRoots()
+  try {
+    const resp = await fetch(`/api/browse?path=${encodeURIComponent(node.rel_path)}`)
+    if (!resp.ok) return
+    const data = (await resp.json()) as BrowseResponse
+
+    node.children = data.entries
+      .filter(e => e.is_dir)
+      .map(e => ({
+        name: e.name,
+        rel_path: e.rel_path,
+        children: undefined,
+        checked: node.checked,
+        indeterminate: false,
+      }))
+  } catch {
+    // silently fail
+  }
+}
+
+/** Handle node click: toggle + lazy-load children. */
+async function handleToggle(node: FolderTreeNode): Promise<void> {
+  await loadChildren(node)
+  toggleNode(node)
+  emit('update:modelValue', checkedPaths.value)
+}
+
+/** Handle select-all toggle. */
+function handleToggleAll(): void {
+  // Ensure children loaded for all root nodes
+  for (const root of roots.value) {
+    void loadChildren(root)
+  }
+  toggleAll()
+  emit('update:modelValue', checkedPaths.value)
+}
+
+/** Expand/collapse state for children. */
+const expanded = ref<Set<string>>(new Set())
+
+function toggleExpand(node: FolderTreeNode): void {
+  if (expanded.value.has(node.rel_path)) {
+    expanded.value.delete(node.rel_path)
+  } else {
+    expanded.value.add(node.rel_path)
+    void loadChildren(node)
+  }
+}
+
+function isExpanded(node: FolderTreeNode): boolean {
+  return expanded.value.has(node.rel_path)
+}
+
+// Sync checkedPaths → parent v-model on root change
+watch(checkedPaths, (paths) => {
+  emit('update:modelValue', paths)
+})
+
+// Re-load roots when mediaDir becomes available (async setting fetch)
+watch(() => props.mediaDir, (val) => {
+  if (val) void loadRoots()
+})
+
+// Initial load
+void loadRoots()
 </script>
 
 <template>
-  <div ref="rootEl" class="tf-glass rounded-[14px] p-4">
-    <!-- Header -->
-    <div class="flex items-center gap-1.5 mb-3">
-      <PhFolder class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" :weight="'fill'" />
-      <span class="tf-eyebrow" style="margin-bottom:0">{{ t('cm.tagfetch.exclusions') }}</span>
+  <div class="afp" :class="{ 'afp--disabled': disabled }">
+    <!-- Select-all checkbox -->
+    <div class="afp-select-all">
+      <button
+        class="afp-checkbox"
+        type="button"
+        :disabled="disabled"
+        :aria-label="t('cm.tagfetch.selectAll')"
+        @click="handleToggleAll"
+      >
+        <PhCheck v-if="allChecked" :size="12" />
+        <PhMinus v-else-if="someChecked" :size="12" />
+      </button>
+      <span class="afp-select-all-label">{{ t('cm.tagfetch.selectAll') }}</span>
+      <span class="afp-count">({{ checkedPaths.length }})</span>
     </div>
 
-    <!-- Loading -->
-    <div v-if="loading" class="flex items-center gap-2 py-3 text-sm text-[var(--text2)]">
-      <div class="w-4 h-4 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
+    <!-- Loading state -->
+    <div v-if="loadingRoots" class="afp-loading">
       {{ t('cm.tagfetch.loadingDirs') }}
     </div>
 
-    <!-- Empty -->
-    <div v-else-if="rootNodes.length === 0" class="py-3 text-sm text-[var(--text2)]">
-      {{ t('cm.tagfetch.noDirs') }}
-    </div>
-
-    <!-- Tree -->
-    <div v-else class="flex flex-col gap-0.5">
-      <!-- Select All -->
-      <label
-        class="flex items-center gap-2.5 px-2.5 py-2 rounded-xl cursor-pointer select-none transition-colors hover:bg-[var(--surface2)]"
-        :class="{ 'opacity-40 pointer-events-none': disabled }"
-      >
-        <input
-          type="checkbox"
-          class="auto-checkbox"
-          :checked="allChecked"
-          :indeterminate.prop="someChecked"
-          @change="toggleSelectAll"
-        />
-        <span class="text-[13px] font-semibold text-[var(--text)]">{{ t('cm.tagfetch.selectAll') }}</span>
-        <span class="text-[11px] text-[var(--text2)] ml-auto">{{ checkedPaths.size }}/{{ totalPaths }}</span>
-      </label>
-
-      <!-- Separator -->
-      <div class="h-px bg-[var(--border)] mx-2 my-1" />
-
-      <!-- Root nodes -->
-      <div v-for="node in rootNodes" :key="node.entry.path">
-        <div
-          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl select-none transition-colors"
-          :class="[
-            node.checked ? 'bg-[var(--accent-glow)]' : 'hover:bg-[var(--surface2)]',
-            disabled ? 'opacity-40 pointer-events-none' : 'cursor-pointer',
-          ]"
-        >
-          <!-- Expand arrow -->
+    <!-- Root nodes -->
+    <div v-else class="afp-tree">
+      <div v-for="root in roots" :key="root.rel_path" class="afp-node">
+        <div class="afp-node-row">
+          <!-- Expand toggle -->
           <button
+            class="afp-expand"
             type="button"
-            class="w-5 h-5 flex items-center justify-center shrink-0 rounded transition-transform"
-            :class="{ 'rotate-90': node.expanded }"
             :disabled="disabled"
-            @click.stop="toggleExpand(node)"
+            @click="toggleExpand(root)"
           >
-            <PhCaretRight class="w-3.5 h-3.5 text-[var(--text2)]" />
+            <PhFolderOpen v-if="isExpanded(root)" :size="16" />
+            <PhFolder v-else :size="16" />
           </button>
 
           <!-- Checkbox -->
-          <input
-            type="checkbox"
-            class="auto-checkbox"
-            :checked="nodeIsChecked(node)"
-            :indeterminate.prop="nodeIsIndeterminate(node)"
+          <button
+            class="afp-checkbox"
+            type="button"
             :disabled="disabled"
-            @change="toggleNode(node)"
-            @click.stop
-          />
+            :aria-label="root.name"
+            @click="handleToggle(root)"
+          >
+            <PhCheck v-if="root.checked" :size="12" />
+            <PhMinus v-else-if="root.indeterminate" :size="12" />
+          </button>
 
-          <!-- Folder icon + name -->
-          <div class="flex items-center gap-1.5 min-w-0">
-            <PhFolderOpen v-if="node.expanded" class="w-4 h-4 text-[var(--accent)] shrink-0" :weight="'fill'" />
-            <PhFolder v-else class="w-4 h-4 text-[var(--text2)] shrink-0" :weight="'fill'" />
-            <span class="text-[13px] font-medium text-[var(--text)] truncate">{{ node.entry.name }}</span>
-          </div>
-
-          <!-- Loading indicator -->
-          <div v-if="loadingPaths.has(node.entry.path)" class="w-3.5 h-3.5 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin ml-auto shrink-0" />
+          <span class="afp-node-name">{{ root.name }}</span>
         </div>
 
-        <!-- Children -->
-        <div v-if="node.expanded && node.children.length > 0" class="ml-5 flex flex-col gap-0.5">
-          <div
-            v-for="child in node.children"
-            :key="child.entry.path"
-            class="flex items-center gap-2 px-2.5 py-1 rounded-lg select-none transition-colors"
-            :class="[
-              child.checked ? 'bg-[var(--accent-glow)]' : 'hover:bg-[var(--surface2)]',
-              disabled ? 'opacity-40 pointer-events-none' : 'cursor-pointer',
-            ]"
-          >
-            <input
-              type="checkbox"
-              class="auto-checkbox"
-              :checked="child.checked"
-              :disabled="disabled"
-              @change="toggleNode(child)"
-              @click.stop
-            />
-            <PhFolder class="w-3.5 h-3.5 text-[var(--text2)] shrink-0" :weight="'fill'" />
-            <span class="text-[12px] text-[var(--text)] truncate">{{ child.entry.name }}</span>
+        <!-- Children (lazy-loaded) -->
+        <div v-if="isExpanded(root) && root.children" class="afp-children">
+          <div v-for="child in root.children" :key="child.rel_path" class="afp-node afp-node--child">
+            <div class="afp-node-row">
+              <PhFolderNotchOpen :size="14" class="afp-child-icon" />
+              <button
+                class="afp-checkbox afp-checkbox--sm"
+                type="button"
+                :disabled="disabled"
+                :aria-label="child.name"
+                @click="handleToggle(child)"
+              >
+                <PhCheck v-if="child.checked" :size="10" />
+                <PhMinus v-else-if="child.indeterminate" :size="10" />
+              </button>
+              <span class="afp-node-name afp-node-name--sm">{{ child.name }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -196,49 +216,133 @@ loadRoots()
 </template>
 
 <style scoped>
-.auto-checkbox {
-  appearance: none;
+.afp {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: 8px 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.afp--disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.afp-select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.afp-select-all-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.afp-count {
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.afp-loading {
+  padding: 16px;
+  text-align: center;
+  color: var(--text2);
+  font-size: 13px;
+}
+
+.afp-tree {
+  padding: 4px 0;
+}
+
+.afp-node {
+  user-select: none;
+}
+
+.afp-node-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.afp-node-row:hover {
+  background: var(--surface2);
+}
+
+.afp-node--child {
+  padding-left: 20px;
+}
+
+.afp-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--text2);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color var(--transition);
+}
+
+.afp-expand:hover {
+  color: var(--text);
+}
+
+.afp-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border-light);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.afp-checkbox:hover {
+  border-color: var(--accent);
+}
+
+.afp-checkbox--sm {
   width: 16px;
   height: 16px;
-  border: 1.5px solid var(--border-light);
-  border-radius: var(--radius-inner);
-  background: var(--surface2);
-  cursor: pointer;
-  position: relative;
+}
+
+.afp-child-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text2);
   flex-shrink: 0;
-  transition: all 0.15s ease;
 }
-.auto-checkbox:checked {
-  background: var(--accent);
-  border-color: var(--accent);
+
+.afp-node-name {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.auto-checkbox:checked::after {
-  content: '';
-  position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 5px;
-  height: 9px;
-  border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
+
+.afp-node-name--sm {
+  font-size: 12px;
 }
-.auto-checkbox:indeterminate {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.auto-checkbox:indeterminate::after {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 6px;
-  width: 8px;
-  height: 2px;
-  background: #fff;
-  border-radius: 1px;
-}
-.auto-checkbox:disabled {
-  opacity: 0.4;
-  cursor: default;
+
+.afp-children {
+  padding-left: 8px;
 }
 </style>

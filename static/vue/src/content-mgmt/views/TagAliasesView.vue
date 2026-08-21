@@ -1,429 +1,244 @@
 <script setup lang="ts">
-// Таблица алиасов тегов + Danbooru-fetch (F5, B2).
-// API (tag_aliases.py):
-//   GET    /api/tag-aliases?[q=]           → [{alias, tag, source}]
-//   POST   /api/tag-aliases {alias, tag}   → {ok}  (upsert, source='manual')
-//   DELETE /api/tag-aliases/{alias}        → {ok}
-//   POST   /api/tag-aliases/fetch          → {inserted, pages}  (502 fetch_failed)
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
-import {
-  PhPlus,
-  PhTrash,
-  PhMagnifyingGlass,
-  PhCloudArrowDown,
-  PhCircleNotch,
-} from '@phosphor-icons/vue'
-import type { TagAlias } from '../stores/useContentMgmtStore'
-import { notify, errorText, readApiError } from '../utils'
+import { PhDownloadSimple, PhMagnifyingGlass, PhPlus, PhTrash } from '@phosphor-icons/vue'
+import { errorText, notify, readApiError } from '../utils'
 
 const { t } = useI18n()
 
-const aliases = ref<TagAlias[]>([])
-const loading = ref(false)
-const error = ref<string | null>(null)
+interface AliasRow {
+  alias: string
+  tag: string
+  source: string
+}
 
-// Поиск по алиасу/тегу (debounce → ?q=)
-const searchQ = ref('')
-let debounceTimer: ReturnType<typeof setTimeout> | null = null
-
-// Форма добавления
+const rows = ref<AliasRow[]>([])
+const loading = ref(true)
+const loadError = ref('')
+const query = ref('')
 const newAlias = ref('')
 const newTag = ref('')
 const adding = ref(false)
+const importing = ref(false)
+const importBanner = ref('')
 
-// Danbooru-fetch
-const fetching = ref(false)
-const fetchResult = ref<{ inserted: number; pages: number } | null>(null)
+let debounce: ReturnType<typeof setTimeout> | undefined
 
-async function load(): Promise<void> {
+async function load(q = ''): Promise<void> {
   loading.value = true
-  error.value = null
+  loadError.value = ''
   try {
-    const q = searchQ.value.trim()
     const url = q ? `/api/tag-aliases?q=${encodeURIComponent(q)}` : '/api/tag-aliases'
     const resp = await fetch(url)
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    aliases.value = (await resp.json()) as TagAlias[]
+    if (!resp.ok) throw new Error(String(resp.status))
+    rows.value = (await resp.json()) as AliasRow[]
   } catch (err) {
-    error.value = errorText(err)
+    loadError.value = errorText(err)
   } finally {
     loading.value = false
   }
 }
 
-watch(searchQ, () => {
-  if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(load, 300)
-})
+onMounted(() => { void load() })
+onBeforeUnmount(() => clearTimeout(debounce))
 
-onMounted(load)
+function onSearchInput(): void {
+  clearTimeout(debounce)
+  debounce = setTimeout(() => { void load(query.value.trim()) }, 300)
+}
 
 async function addAlias(): Promise<void> {
   const alias = newAlias.value.trim()
   const tag = newTag.value.trim()
-  if (!alias || !tag) {
-    notify('Заполните оба поля: алиас и тег', 'error')
-    return
-  }
+  if (!alias || !tag || adding.value) return
   adding.value = true
-  error.value = null
   try {
     const resp = await fetch('/api/tag-aliases', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ alias, tag }),
     })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    notify(`Алиас «${alias}» → «${tag}» сохранён`, 'success')
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
     newAlias.value = ''
     newTag.value = ''
-    await load()
+    await load(query.value.trim())
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   } finally {
     adding.value = false
   }
 }
 
-async function removeAlias(alias: string): Promise<void> {
-  if (!window.confirm(`Удалить алиас «${alias}»?`)) return
-  error.value = null
+async function removeAlias(row: AliasRow): Promise<void> {
+  if (!window.confirm(`${t('cm.common.delete')} "${row.alias}"?`)) return
   try {
-    const resp = await fetch(`/api/tag-aliases/${encodeURIComponent(alias)}`, {
-      method: 'DELETE',
-    })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    notify(`Алиас «${alias}» удалён`, 'success')
-    await load()
+    const resp = await fetch(`/api/tag-aliases/${encodeURIComponent(row.alias)}`, { method: 'DELETE' })
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    await load(query.value.trim())
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   }
 }
 
-async function fetchFromDanbooru(): Promise<void> {
-  if (fetching.value) return
-  fetching.value = true
-  fetchResult.value = null
-  error.value = null
+async function importDanbooru(): Promise<void> {
+  importing.value = true
+  importBanner.value = ''
   try {
     const resp = await fetch('/api/tag-aliases/fetch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     })
-    if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-    fetchResult.value = (await resp.json()) as { inserted: number; pages: number }
-    notify(`Импортировано алиасов: ${fetchResult.value.inserted}`, 'success')
-    await load()
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    const data = (await resp.json()) as { inserted: number; pages: number }
+    importBanner.value = t('cm.tagAliases.fetchOk', { n: data.inserted, p: data.pages })
+    await load(query.value.trim())
   } catch (err) {
-    error.value = errorText(err)
-    notify(error.value, 'error')
+    notify(errorText(err), 'error')
   } finally {
-    fetching.value = false
+    importing.value = false
   }
 }
 </script>
 
 <template>
-  <motion.div
-    class="cm-main"
-    :initial="{ opacity: 0, y: 8 }"
-    :animate="{ opacity: 1, y: 0 }"
-    :transition="{ duration: 0.25 }"
-    :reduced-motion="'user'"
-  >
-    <div class="cm-page-header">
-      <h1 class="cm-page-title">{{ t('cm.tagAliases.title', 'Алиасы тегов') }}</h1>
-
-      <button
-        class="action-btn"
-        type="button"
-        :disabled="fetching"
-        :title="'Импортировать алиасы с Danbooru'"
-        @click="fetchFromDanbooru"
-      >
-        <PhCloudArrowDown :size="16" />
-        <span v-if="fetching">{{ t('cm.common.loading', 'Загрузка…') }}</span>
-        <span v-else>{{ t('cm.tagAliases.fetch', 'Импорт с Danbooru') }}</span>
+  <div class="ta-page fx-stagger">
+    <div class="ta-head">
+      <h1 class="cm-page-title">{{ t('cm.tagAliases.title') }}</h1>
+      <button class="action-btn action-btn-primary" :disabled="importing" @click="importDanbooru">
+        <PhDownloadSimple :size="16" :aria-hidden="true" />
+        {{ importing ? t('cm.common.loading') : t('cm.tagAliases.fetch') }}
       </button>
     </div>
 
-    <!-- Результат импорта -->
-    <div v-if="fetchResult" class="cm-alias-fetch-result">
-      <span class="cm-alias-fetch-ok">
-        {{ t('cm.tagAliases.fetchOk', 'Импортировано алиасов: {n} (страниц: {p})', {
-          named: { n: String(fetchResult.inserted), p: String(fetchResult.pages) },
-        }) }}
-      </span>
-    </div>
+    <div v-if="importBanner" class="ta-banner">{{ importBanner }}</div>
 
-    <!-- Ошибка -->
-    <div v-if="error" class="cm-alias-error">
-      {{ error }}
-    </div>
-
-    <!-- Форма добавления -->
-    <div class="cm-alias-add">
-      <input
-        v-model="newAlias"
-        class="cm-alias-input"
-        type="text"
-        :placeholder="t('cm.tagAliases.aliasPlaceholder', 'Алиас (например: hypno)')"
-        @keyup.enter="addAlias"
-      />
-      <span class="cm-alias-arrow">→</span>
-      <input
-        v-model="newTag"
-        class="cm-alias-input"
-        type="text"
-        :placeholder="t('cm.tagAliases.tagPlaceholder', 'Тег (например: hypnotized)')"
-        @keyup.enter="addAlias"
-      />
-      <button class="action-btn action-btn-primary" type="button" :disabled="adding" @click="addAlias">
-        <PhPlus :size="16" />
-        <span>{{ t('cm.common.add', 'Добавить') }}</span>
+    <form class="ta-add" @submit.prevent="addAlias">
+      <input v-model="newAlias" class="ta-input" :placeholder="t('cm.tagAliases.aliasPlaceholder')">
+      <input v-model="newTag" class="ta-input" :placeholder="t('cm.tagAliases.tagPlaceholder')">
+      <button type="submit" class="action-btn action-btn-primary" :disabled="adding || !newAlias.trim() || !newTag.trim()">
+        <PhPlus :size="16" :aria-hidden="true" />
+        {{ t('cm.common.add') }}
       </button>
+    </form>
+
+    <div class="ta-search">
+      <PhMagnifyingGlass class="ta-search-icon" :aria-hidden="true" />
+      <input v-model="query" type="search" :placeholder="t('cm.tagAliases.searchPlaceholder')" @input="onSearchInput">
     </div>
 
-    <!-- Поиск -->
-    <div class="cm-alias-search">
-      <PhMagnifyingGlass :size="15" class="cm-alias-search-icon" />
-      <input
-        v-model="searchQ"
-        class="cm-alias-search-input"
-        type="text"
-        :placeholder="t('cm.tagAliases.searchPlaceholder', 'Поиск по алиасу или тегу…')"
-      />
-    </div>
+    <div v-if="loadError" class="ta-error">{{ loadError }}</div>
+    <div v-else-if="loading" class="ta-empty">{{ t('cm.common.loading') }}</div>
 
-    <!-- Таблица -->
-    <div class="cm-alias-table-wrap">
-      <div v-if="loading" class="cm-alias-loading">
-        <PhCircleNotch :size="18" class="cm-alias-spinner" weight="bold" />
-        <span>{{ t('cm.common.loading', 'Загрузка…') }}</span>
-      </div>
+    <table v-else-if="rows.length > 0" class="ta-table">
+      <thead>
+        <tr>
+          <th>{{ t('cm.tagAliases.alias') }}</th>
+          <th>{{ t('cm.tagAliases.tag') }}</th>
+          <th>{{ t('cm.tagAliases.source') }}</th>
+          <th class="ta-col-actions" />
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="row in rows" :key="row.alias">
+          <td class="ta-alias">{{ row.alias }}</td>
+          <td>{{ row.tag }}</td>
+          <td><span class="ta-badge" :class="`ta-badge--${row.source}`">{{ row.source }}</span></td>
+          <td class="ta-actions">
+            <button class="action-btn danger" @click="removeAlias(row)">
+              <PhTrash :size="14" :aria-hidden="true" />
+              {{ t('cm.common.delete') }}
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
 
-      <table v-else-if="aliases.length" class="cm-alias-table">
-        <thead>
-          <tr>
-            <th>{{ t('cm.tagAliases.alias', 'Алиас') }}</th>
-            <th>{{ t('cm.tagAliases.tag', 'Тег') }}</th>
-            <th>{{ t('cm.tagAliases.source', 'Источник') }}</th>
-            <th class="cm-alias-col-actions"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="a in aliases" :key="a.alias">
-            <td class="cm-alias-cell-alias">{{ a.alias }}</td>
-            <td>{{ a.tag }}</td>
-            <td>
-              <span class="cm-alias-source" :class="`cm-alias-source-${a.source}`">{{ a.source }}</span>
-            </td>
-            <td class="cm-alias-col-actions">
-              <button
-                class="action-btn danger"
-                type="button"
-                :title="`Удалить алиас ${a.alias}`"
-                @click="removeAlias(a.alias)"
-              >
-                <PhTrash :size="15" />
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <div v-else-if="!loading" class="cm-alias-empty">
-        {{ t('cm.tagAliases.empty', 'Алиасы не найдены') }}
-      </div>
-    </div>
-  </motion.div>
+    <div v-else class="ta-empty">{{ t('cm.tagAliases.empty') }}</div>
+  </div>
 </template>
 
 <style scoped>
-.cm-alias-fetch-result {
+.ta-page { padding: 20px; }
+
+.ta-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.ta-banner {
+  margin-top: 12px;
   padding: 8px 12px;
-  border-radius: 8px;
   border: 1px solid var(--success);
-  background: var(--surface);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--text);
   font-size: 13px;
-  margin-bottom: 12px;
 }
 
-.cm-alias-fetch-ok {
-  color: var(--success);
-}
+.ta-add { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 
-.cm-alias-error {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--danger);
+.ta-input {
+  flex: 1;
+  min-width: 180px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: var(--surface);
-  color: var(--danger);
-  font-size: 13px;
-  margin-bottom: 12px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
 }
+.ta-input:focus { outline: none; border-color: var(--accent); }
 
-.cm-alias-add {
+.ta-search {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-
-.cm-alias-input {
-  flex: 0 1 240px;
-  padding: 7px 10px;
+  max-width: 360px;
+  margin: 14px 0;
+  padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
-
-.cm-alias-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
-}
-
-.cm-alias-arrow {
-  color: var(--text2);
-  font-size: 14px;
-}
-
-.cm-alias-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  margin-bottom: 12px;
-  max-width: 340px;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.cm-alias-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
-}
-
-.cm-alias-search-icon {
-  color: var(--text2);
-  flex-shrink: 0;
-}
-
-.cm-alias-search-input {
+.ta-search:focus-within { border-color: var(--accent); }
+.ta-search input {
+  flex: 1;
   border: none;
   outline: none;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
-  flex: 1;
-}
-
-.cm-alias-table-wrap {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.cm-alias-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.cm-alias-table th {
-  text-align: left;
-  padding: 8px 12px;
-  color: var(--text2);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  z-index: 1;
-}
-
-.cm-alias-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-}
-
-.cm-alias-table tbody tr {
-  transition: background 0.15s;
-}
-
-.cm-alias-table tbody tr:hover {
-  background: var(--surface2);
-}
-
-.cm-alias-cell-alias {
-  font-weight: 600;
-  color: var(--accent);
-}
-
-.cm-alias-source {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--surface2);
-  color: var(--text2);
-}
-
-.cm-alias-source-manual {
-  color: var(--pt-ok, #22c55e);
-}
-
-.cm-alias-source-danbooru {
-  color: var(--accent);
-}
-
-.cm-alias-col-actions {
-  width: 48px;
-  text-align: right;
-}
-
-.cm-alias-col-actions .action-btn {
-  padding: 4px 6px;
-}
-
-.cm-alias-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 24px;
-  color: var(--text2);
-  font-size: 13px;
-}
-
-.cm-alias-spinner {
-  animation: cm-alias-spin 0.8s linear infinite;
-}
-
-@keyframes cm-alias-spin {
-  to { transform: rotate(360deg); }
-}
-
-.cm-alias-empty {
-  padding: 40px;
-  text-align: center;
-  color: var(--text2);
+  font-family: inherit;
   font-size: 14px;
 }
+.ta-search-icon { width: 16px; height: 16px; color: var(--text2); flex-shrink: 0; }
+
+.ta-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ta-table th {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.ta-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.ta-alias { font-weight: 600; }
+.ta-col-actions { width: 1%; }
+.ta-actions { text-align: right; white-space: nowrap; }
+
+.ta-badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ta-badge--danbooru { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.ta-badge--manual { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
+
+.ta-empty, .ta-error { padding: 24px 0; color: var(--text2); font-size: 14px; }
+.ta-error { color: var(--danger); }
 </style>

@@ -54,6 +54,10 @@ rehash_progress: dict[str, object] = {
 api_cache: dict[str, object] = {}
 md5_cache: dict[str, object] = {}
 
+# ── Кэш статусов файлов (folder_path → {rel_path: (status, timestamp)}) ──
+browse_status_cache: dict[str, dict[str, tuple[str, float]]] = {}
+BROWSE_CACHE_TTL = 300  # 5 минут
+
 # ── Статус источников (для source_status/source_latency_ms гейджей) ──
 # site → {'ok': bool, 'latency_ms': float | None, 'ts': float}
 source_status_cache: dict[str, dict[str, Any]] = {}

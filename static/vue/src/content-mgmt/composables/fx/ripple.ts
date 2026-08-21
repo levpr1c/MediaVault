@@ -7,7 +7,7 @@ import { onUnmounted, watch, type Ref } from 'vue'
  * любому вложенному [data-ripple] (в т.ч. добавленным позже). Для каждого
  * клика создаётся спан .fx-ripple-ink с CSS-переменными --x/--y — координаты
  * точки клика относительно элемента (стили: position:absolute, scale+fade
- * ~600ms — добавляются в T5). Спан удаляется по animationend.
+ * ~600ms — добавляются в CSS). Спан удаляется по animationend.
  *
  * Фолбэк-таймер: если CSS отключает анимацию (prefers-reduced-motion →
  * animation:none), animationend не наступит — спан всё равно убирается, чтобы
@@ -19,7 +19,7 @@ import { onUnmounted, watch, type Ref } from 'vue'
 /** Селектор элементов, на которых срабатывает волна. */
 const RIPPLE_SELECTOR = '[data-ripple]'
 
-/** Длительность анимации инка, мс (синхронна с keyframes в T5 CSS). */
+/** Длительность анимации инка, мс (синхронна с keyframes в CSS). */
 const RIPPLE_DURATION_MS = 600
 
 /** Страховка от отключённых анимаций: принудительный remove инка. */
@@ -29,12 +29,10 @@ export function useRipple(rootEl: Ref<HTMLElement | null>) {
   function onClick(e: MouseEvent): void {
     const root = rootEl.value
     if (!root) return
-    // Делегирование: ищем ближайший элемент с [data-ripple] от точки клика.
     const target = e.target instanceof Element ? e.target.closest(RIPPLE_SELECTOR) : null
     if (!(target instanceof HTMLElement)) return
     const rect = target.getBoundingClientRect()
     if (rect.width === 0 || rect.height === 0) return
-    // Инк накрывает элемент с запасом, чтобы волна дошла до углов.
     const size = Math.max(rect.width, rect.height) * 2.2
     const ink = document.createElement('span')
     ink.className = 'fx-ripple-ink'

@@ -3,11 +3,10 @@ import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
 /**
  * Фабрика роутера — история инжектится снаружи, чтобы тесты могли
  * подсунуть createMemoryHistory(), а боевое приложение использует
- * createWebHistory('/content-mgmt/') — SPA живёт на /content-mgmt
- * (B4 держит backend-рендер shell с 200, чтобы deep-ссылки работали).
+ * createWebHistory('/content-mgmt/') — SPA живёт на /content-mgmt.
  *
- * Deep-link `/search?site=nhentai` → SearchView сам читает route.query.site
- * и преселектит источник (F5, мигрированный ContentSearch).
+ * NO legacy aliases — old paths (/tags-manage, /tags-group, /comics-edit)
+ * are removed. Backend pages.py still serves the shell for deep-links.
  */
 export function createContentMgmtRouter(history: RouterHistory = createWebHistory('/content-mgmt/')) {
   return createRouter({
@@ -20,14 +19,11 @@ export function createContentMgmtRouter(history: RouterHistory = createWebHistor
       {
         path: '/tags',
         name: 'tags',
-        // Легаси deep-links из base.html/home.html/admin.py:303 живут и после F6 (pages.py отдаёт shell).
-        alias: '/tags-manage',
         component: () => import('./views/TagManagerView.vue'),
       },
       {
         path: '/tag-categories',
         name: 'tag-categories',
-        alias: '/tags-group',
         component: () => import('./views/TagCategoriesView.vue'),
       },
       {
@@ -38,7 +34,6 @@ export function createContentMgmtRouter(history: RouterHistory = createWebHistor
       {
         path: '/comics',
         name: 'comics',
-        alias: '/comics-edit',
         component: () => import('./views/ComicsEditorView.vue'),
       },
       {

@@ -1,146 +1,228 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+/**
+ * AutoScanProgress — progress bar + action buttons for auto-scan.
+ */
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
-import { PhPlay, PhX, PhFloppyDisk, PhWarning, PhArrowCircleRight } from '@phosphor-icons/vue'
-import { useTilt } from '../../composables/fx/tilt'
+import {
+  PhPlay,
+  PhXCircle,
+  PhFloppyDisk,
+  PhArrowClockwise,
+  PhCircleNotch,
+} from '@phosphor-icons/vue'
 import type { ScanStats } from './auto-types'
 
-const { t } = useI18n()
-
 const props = defineProps<{
-  scanning: boolean
-  done: boolean
-  index: number
-  total: number
-  stats: ScanStats
-  totalAll: number
+  stats: ScanStats | null
+  status: string
   canStart: boolean
-  isSaving: boolean
+  saving: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'start'): void
-  (e: 'cancel'): void
-  (e: 'save'): void
+  start: []
+  cancel: []
+  save: []
+  rescan: []
 }>()
 
-const progressPct = computed(() => {
-  if (props.total === 0) return 0
-  return Math.round((props.index / props.total) * 100)
+const { t } = useI18n()
+
+const percent = computed(() => {
+  if (!props.stats || props.stats.totalAll === 0) return 0
+  return Math.round((props.stats.index / props.stats.totalAll) * 100)
+})
+
+const isScanning = computed(() => props.status === 'scanning')
+const isDone = computed(() => props.status === 'done')
+const isSaving = computed(() => props.status === 'saving')
+const isReconnecting = computed(() => props.status === 'reconnecting')
+const hasFound = computed(() => {
+  if (!props.stats) return false
+  return props.stats.saved > 0 || props.stats.skipped > 0
 })
 
 const statusText = computed(() => {
-  if (props.scanning) return `${t('cm.tagfetch.scanning')} ${props.index}/${props.total}…`
-  if (props.done) return `${t('cm.tagfetch.done')} — ${props.stats.saved} ${t('cm.tagfetch.saved').toLowerCase()}, ${props.stats.skipped} ${t('cm.tagfetch.skipped').toLowerCase()}, ${props.stats.errors} ${t('cm.tagfetch.errors').toLowerCase()}`
-  if (props.totalAll > 0) return `${props.totalAll} ${t('cm.tagfetch.gallery').toLowerCase()}`
-  return t('cm.tagfetch.selectAndStart')
+  if (isReconnecting.value) return t('cm.tagfetch.reconnecting', 'Reconnecting...')
+  if (isScanning.value && props.stats) {
+    return `${t('cm.tagfetch.scanning')} ${props.stats.index}/${props.stats.totalAll}`
+  }
+  if (isDone.value) return t('cm.tagfetch.done')
+  if (isSaving.value) return t('cm.tagfetch.saving')
+  if (props.status === 'error') return props.status
+  return ''
 })
-
-const foundCount = computed(() => {
-  return props.stats.saved
-})
-
-const rootEl = ref<HTMLElement | null>(null)
-useTilt(rootEl, { maxDeg: 2, restX: 25, restY: 45 })
 </script>
 
 <template>
-  <div ref="rootEl" class="tf-glass tf-grain p-4 flex flex-col gap-3">
+  <div class="asp">
     <!-- Progress bar -->
-    <div v-if="scanning || done" class="w-full">
-      <div class="relative h-2 rounded-full bg-[var(--surface3)] overflow-hidden">
+    <div v-if="stats" class="asp-progress-wrap">
+      <div class="asp-progress-bar">
         <div
-          class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
-          :class="done && stats.errors > 0 ? 'bg-[var(--danger)]' : 'bg-[var(--accent)]'"
-          :style="{ width: progressPct + '%', boxShadow: '0 0 12px var(--accent-glow)' }"
+          class="asp-progress-fill"
+          :class="{ 'asp-progress-fill--reconnect': isReconnecting }"
+          :style="{ width: percent + '%' }"
         />
       </div>
+      <span class="asp-progress-text">{{ statusText }}</span>
     </div>
 
     <!-- Stats row -->
-    <div class="flex items-center gap-3 flex-wrap text-[12px] font-medium text-[var(--text2)]">
-      <span>{{ statusText }}</span>
-
-      <template v-if="scanning || done">
-        <span class="inline-flex items-center gap-1 text-[var(--success)]">
-          <PhFloppyDisk class="w-3.5 h-3.5" :weight="'fill'" />
-          {{ stats.saved }}
-        </span>
-        <span v-if="stats.skipped > 0" class="inline-flex items-center gap-1 text-[var(--text2)]">
-          <PhArrowCircleRight class="w-3.5 h-3.5" />
-          {{ stats.skipped }}
-        </span>
-        <span v-if="stats.errors > 0" class="inline-flex items-center gap-1 text-[var(--danger)]">
-          <PhWarning class="w-3.5 h-3.5" :weight="'fill'" />
-          {{ stats.errors }}
-        </span>
-      </template>
+    <div v-if="stats" class="asp-stats">
+      <span class="asp-stat">{{ t('cm.tagfetch.scanning') }}: {{ stats.saved + stats.skipped }}/{{ stats.totalAll }}</span>
+      <span v-if="stats.errors > 0" class="asp-stat asp-stat--err">{{ t('cm.tagfetch.errors') }}: {{ stats.errors }}</span>
     </div>
 
-    <!-- Buttons row -->
-    <div class="flex items-center gap-2 flex-wrap">
+    <!-- Action buttons -->
+    <div class="asp-actions">
       <!-- Start -->
-      <motion.button
-        v-if="!scanning && !done"
-        type="button"
+      <button
+        v-if="!isScanning && !isSaving"
         class="action-btn action-btn-primary"
+        type="button"
         :disabled="!canStart"
-        :while-tap="{ scale: 0.97 }"
         @click="emit('start')"
       >
-        <PhPlay class="w-4 h-4" :weight="'fill'" />
-        {{ t('cm.tagfetch.autoStart') }}
-      </motion.button>
+        <PhPlay :size="14" />
+        {{ t('cm.tagfetch.startScan') }}
+      </button>
 
       <!-- Cancel (during scan) -->
-      <motion.button
-        v-if="scanning"
+      <button
+        v-if="isScanning"
+        class="action-btn"
         type="button"
-        class="action-btn danger"
-        :while-tap="{ scale: 0.97 }"
         @click="emit('cancel')"
       >
-        <PhX class="w-4 h-4" :weight="'bold'" />
+        <PhXCircle :size="14" />
         {{ t('cm.tagfetch.cancel') }}
-      </motion.button>
+      </button>
 
-      <!-- Cancel & Save (during scan, with results) -->
-      <motion.button
-        v-if="scanning && foundCount > 0"
-        type="button"
+      <!-- Cancel & Save (scanning + found) -->
+      <button
+        v-if="isScanning && hasFound"
         class="action-btn action-btn-primary"
-        :while-tap="{ scale: 0.97 }"
+        type="button"
+        :disabled="saving"
         @click="emit('save')"
       >
-        <PhFloppyDisk class="w-4 h-4" :weight="'fill'" />
+        <PhFloppyDisk :size="14" />
         {{ t('cm.tagfetch.cancelSave') }}
-      </motion.button>
+      </button>
 
-      <!-- Save (after scan, with results) -->
-      <motion.button
-        v-if="done && foundCount > 0"
-        type="button"
+      <!-- Save All (done + found) -->
+      <button
+        v-if="isDone && hasFound"
         class="action-btn action-btn-primary"
-        :disabled="isSaving"
-        :while-tap="{ scale: 0.97 }"
+        type="button"
+        :disabled="saving"
         @click="emit('save')"
       >
-        <PhFloppyDisk class="w-4 h-4" :weight="'fill'" />
-        {{ isSaving ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveAll') }}
-      </motion.button>
+        <PhFloppyDisk :size="14" />
+        {{ t('cm.tagfetch.saveAll') }}
+      </button>
 
-      <!-- Restart (after scan) -->
-      <motion.button
-        v-if="done"
-        type="button"
+      <!-- Saving spinner -->
+      <button v-if="isSaving" class="action-btn" type="button" disabled>
+        <PhCircleNotch :size="14" class="asp-spin" />
+        {{ t('cm.tagfetch.saving') }}
+      </button>
+
+      <!-- Rescan (done) -->
+      <button
+        v-if="isDone"
         class="action-btn"
-        :while-tap="{ scale: 0.97 }"
-        @click="emit('start')"
+        type="button"
+        @click="emit('rescan')"
       >
-        <PhPlay class="w-4 h-4" :weight="'fill'" />
+        <PhArrowClockwise :size="14" />
         {{ t('cm.tagfetch.rescan') }}
-      </motion.button>
+      </button>
     </div>
   </div>
 </template>
+
+<style scoped>
+.asp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.asp-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.asp-progress-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--surface3);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.asp-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+
+.asp-progress-fill--reconnect {
+  background: var(--warning);
+  animation: asp-pulse 1s ease-in-out infinite;
+}
+
+@keyframes asp-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+.asp-progress-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.asp-stats {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.asp-stat--err {
+  color: var(--danger);
+}
+
+.asp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.asp-spin {
+  animation: asp-spin 0.8s linear infinite;
+}
+
+@keyframes asp-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asp-progress-fill,
+  .asp-progress-fill--reconnect,
+  .asp-spin {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+</style>

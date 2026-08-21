@@ -27,6 +27,7 @@ pages_router = APIRouter()
 _LIVE_CM_SPA_PATHS = frozenset({
     '', 'tags', 'tags-manage', 'tag-categories', 'tags-group',
     'tag-aliases', 'comics', 'comics-edit', 'tagfetch',
+    'tagfetch/manual', 'tagfetch/auto',
 })
 
 

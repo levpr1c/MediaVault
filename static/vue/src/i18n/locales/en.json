@@ -439,6 +439,7 @@
       "noTagsFound": "No tags found for this file.",
       "notFetched": "Not fetched",
       "preview": "Preview",
+      "reconnecting": "Reconnecting...",
       "rescan": "Rescan",
       "results": "Results",
       "resultsHint": "Results will appear here as files are scanned.",

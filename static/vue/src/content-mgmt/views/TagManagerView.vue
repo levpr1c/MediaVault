@@ -1,41 +1,49 @@
 <script setup lang="ts">
-// Порт content/tags-manage/tags-manage.ts + content/comics-tags.ts (F5).
-// Два сегмента: «Файлы» (сетка файлов + панель тегов, drag-назначение тегов)
-// и «Комиксы» (список комиксов + превью ComicPageViewer + панель тегов
-// страниц через эндпоинты B1: /api/comics/pages/tag|untag, /api/fileinfo).
-//
-// Deep-link: /tags?mode=comics — открывает таб «Комиксы» (роутер сам читает
-// route.query.mode; здесь зеркалим через watch на route.query).
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+/**
+ * TagManagerView — tag management page (Files tab).
+ *
+ * LEFT   : tag chips grouped by category (color-coded, draggable, searchable);
+ *          popular tags not in any category form the "uncategorized" section.
+ * RIGHT  : masonry file grid (masonry-wall.vue) — thumbnail cards with video
+ *          badge, filename and first 4 tag chips; thumb size S/M/L drives the
+ *          masonry column width. Toolbar: file search, sort cycle
+ *          (name/newest/oldest), page size cycle (All/30/60/90), thumb size,
+ *          "untagged only" filter, Find Originals bridge stub.
+ *
+ * Drag-and-drop: tag chip → file card → POST /api/tags (add). If the tag is
+ * already on the file a warning notification is shown instead.
+ * Click a card → lightbox (window.Lb) with tag panel; onSaveTags →
+ * POST /api/save_file (source='tag_editor').
+ *
+ * Layout prefs persist to localStorage: content_files_thumb_size,
+ * content_files_page_size, content_files_sort.
+ *
+ * API: GET /api/categories, GET /api/popular_tags,
+ *      GET /api/gallery?per_page=0&folders=gallery,downloads,
+ *      GET /api/content-mgmt/files-without-tags,
+ *      POST /api/tags, POST /api/save_file.
+ */
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
-import {
-  PhMagnifyingGlass,
-  PhSortAscending,
-  PhSortDescending,
-  PhFileText,
-  PhPlay,
-  PhCaretLeft,
-  PhCaretRight,
-  PhX,
-  PhPlus,
-  PhTrash,
-  PhArrowLeft,
-  PhArrowRight,
-  PhBookBookmark,
-  PhNoteBlank,
-  PhFunnelSimple,
-} from '@phosphor-icons/vue'
-import ComicPageViewer from '../components/ComicPageViewer.vue'
-import { hexToRgba, esc, notify, errorText, readApiError } from '../utils'
+import { useRoute, useRouter } from 'vue-router'
+import MasonryWall from '../../components/masonry-wall.vue'
+import type { LightboxFile } from '../../components/Lightbox.vue'
+import { CATEGORY_COLORS, chipBg } from '../components/tagfetch/categoryColors'
+import { errorText, esc, hexToRgba, notify, readApiError } from '../utils'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-/* ───────── Типы (зеркала legacy-контрактов) ───────── */
+// ── Types ────────────────────────────────────────────────────────────────────
 
+interface CategoryVm {
+  name: string
+  color: string
+  members: string[]
+}
+
+/** Row of GET /api/gallery (see routes/media.py api_gallery). */
 interface GalleryFile {
   path: string
   name: string
@@ -44,1636 +52,2033 @@ interface GalleryFile {
   width: number
   height: number
   mtime: number
-  fetched?: boolean
+  fetched: boolean
 }
 
-interface CatGroup {
-  name: string
-  color: string
-  tags: string[]
-}
-
-interface PopularTag {
-  name: string
-  count: number
-}
-
-interface ComicItem {
-  id: number
-  title: string
-  cover?: string
-  source?: string
-  page_count?: number
-}
-
-interface ComicPage {
-  path: string
-  page_number?: number
-}
-
-interface ComicDetail {
-  id: number
-  title: string
-  cover?: string
-  pages?: ComicPage[]
-}
-
-/* ───────── Активный таб: Файлы / Комиксы ───────── */
-
-type CmMode = 'files' | 'comics'
-
-const activeMode = ref<CmMode>('files')
-
-function switchMode(mode: CmMode): void {
-  if (activeMode.value === mode) return
-  router.replace({ query: { ...route.query, mode } })
-}
-
-/* ───────── Состояние категорий и тегов ───────── */
-
-const cats = ref<CatGroup[]>([])
-const tagToCat = ref<Record<string, string>>({})
-const catCache = ref<Record<string, string>>({})
-const popTags = ref<PopularTag[]>([])
-
-interface CategoriesData {
-  categories?: Array<{ name: string; color: string }>
+interface CategoriesResponse {
+  categories?: Array<{ name: string; color?: string }>
   members?: Record<string, string[]>
-  cat_colors?: Record<string, string>
-  cat_map?: Record<string, string>
 }
 
-interface GalleryData {
+interface PopularTagsResponse {
+  tags?: Array<{ name: string; count: number }>
+}
+
+interface GalleryResponse {
   files?: GalleryFile[]
+  total?: number
 }
 
-interface PopularTagsData {
-  tags?: PopularTag[]
-}
-
-interface FilesWithoutTagsData {
+interface FilesWithoutTagsResponse {
   ok?: boolean
   files?: GalleryFile[]
 }
 
-interface FileInfoData {
-  db_tags?: string
+type PageItem = { type: 'page' | 'ellipsis'; value: number }
+
+// ── Tab state (synced with ?mode= query param) ───────────────────────────────
+
+const activeTab = ref<'files' | 'comics'>(route.query.mode === 'comics' ? 'comics' : 'files')
+
+function syncTabFromRoute(): void {
+  activeTab.value = route.query.mode === 'comics' ? 'comics' : 'files'
 }
 
-function applyCategories(data: CategoriesData): void {
-  const categories = data.categories || []
-  const members = data.members || {}
-  cats.value = categories.map((c) => ({ name: c.name, color: c.color, tags: members[c.name] || [] }))
-  tagToCat.value = {}
-  catCache.value = {}
-  cats.value.forEach((c) =>
-    c.tags.forEach((tag) => {
-      tagToCat.value[tag] = c.name
-      catCache.value[tag] = c.color
-    }),
-  )
+watch(() => route.query.mode, syncTabFromRoute)
+
+function setTab(tab: 'files' | 'comics'): void {
+  activeTab.value = tab
+  const query = { ...route.query }
+  if (tab === 'comics') query.mode = 'comics'
+  else delete query.mode
+  void router.replace({ query })
 }
 
-/** Секции левой панели: категории (с фильтром по поиску) + несортированные. */
-const tagSections = computed(() => {
-  const q = tagSearchQ.value.toLowerCase()
-  const sections: Array<{ name: string; color: string; tags: Array<{ name: string; count: number }> }> = []
-  cats.value.forEach((cat) => {
-    let tags = cat.tags
-    if (q) tags = tags.filter((tag) => tag.toLowerCase().includes(q))
-    if (!tags.length && !cat.name.toLowerCase().includes(q)) return
-    sections.push({ name: cat.name, color: cat.color, tags: tags.map((tag) => ({ name: tag, count: 0 })) })
-  })
-  const uncat = popTags.value.filter((item) => {
-    if (q && !item.name.toLowerCase().includes(q)) return false
-    return !tagToCat.value[item.name]
-  })
-  if (uncat.length) {
-    sections.push({ name: 'uncategorized', color: '#999999', tags: uncat.slice(0, 20) })
-  }
-  return sections
-})
+// ── Tags state ───────────────────────────────────────────────────────────────
 
-/* ───────── Файлы: загрузка / фильтрация / пагинация ───────── */
+const categories = ref<CategoryVm[]>([])
+const popularTags = ref<string[]>([])
+const tagSearch = ref('')
+/** tag → category name, built at load time for chip coloring. */
+const tagCategoryMap = ref<Record<string, string>>({})
+
+// ── Files state ──────────────────────────────────────────────────────────────
 
 const allFiles = ref<GalleryFile[]>([])
 const filteredFiles = ref<GalleryFile[]>([])
-const untaggedFiles = ref<GalleryFile[]>([])
-const untaggedMode = ref(false)
-const filesSearchQ = ref('')
-const tagSearchQ = ref('')
+const selectedFile = ref<GalleryFile | null>(null)
+const fileSearch = ref('')
+const noTagsOnly = ref(false)
+const noTagsCount = ref(0)
+const loading = ref(true)
+const loadError = ref('')
 
-const loading = ref(false)
-const error = ref('')
+// ── Pagination / sort / thumb size ───────────────────────────────────────────
 
-// Префы раскладки из localStorage (ключи как в легаси).
-const layoutMode = ref('columns')
-const thumbSize = ref(160)
-const sortMode = ref<'name' | 'newest' | 'oldest'>('name')
-const pageSize = ref(0)
-const currentPage = ref(1)
+const page = ref(1)
+const pageSize = ref<number>(0) // 0 = All
+const pageSizeOptions: readonly number[] = [0, 30, 60, 90]
+const sortBy = ref<'name' | 'newest' | 'oldest'>('name')
+const thumbSize = ref<'S' | 'M' | 'L'>('M')
 
-function loadLayoutPrefs(): void {
-  try {
-    layoutMode.value = localStorage.getItem('content_files_layout') || 'columns'
-    thumbSize.value = parseInt(localStorage.getItem('content_files_thumb') || '160', 10) || 160
-    const s = localStorage.getItem('content_files_sort')
-    sortMode.value = s === 'newest' || s === 'oldest' ? s : 'name'
-    pageSize.value = parseInt(localStorage.getItem('content_files_pagesize') || '0', 10) || 0
-  } catch {
-    // localStorage недоступен — остаёмся на дефолтах
+const THUMB_WIDTHS = { S: 120, M: 180, L: 240 } as const
+const SORT_CYCLE = ['name', 'newest', 'oldest'] as const
+
+// ── Drag state ───────────────────────────────────────────────────────────────
+
+const dragTag = ref('')
+const dragCategory = ref('')
+
+// ── Layout prefs (localStorage content_files_*) ──────────────────────────────
+
+const LS_THUMB_SIZE = 'content_files_thumb_size'
+const LS_PAGE_SIZE = 'content_files_page_size'
+const LS_SORT = 'content_files_sort'
+
+function loadPrefs(): void {
+  const ts = localStorage.getItem(LS_THUMB_SIZE)
+  if (ts === 'S' || ts === 'M' || ts === 'L') thumbSize.value = ts
+  const rawPage = localStorage.getItem(LS_PAGE_SIZE)
+  if (rawPage !== null) {
+    const parsed = Number(rawPage)
+    if (pageSizeOptions.includes(parsed)) pageSize.value = parsed
   }
+  const st = localStorage.getItem(LS_SORT)
+  if (st === 'name' || st === 'newest' || st === 'oldest') sortBy.value = st
 }
 
-function saveLayoutPrefs(): void {
-  try {
-    localStorage.setItem('content_files_layout', layoutMode.value)
-    localStorage.setItem('content_files_thumb', String(thumbSize.value))
-    localStorage.setItem('content_files_sort', sortMode.value)
-    localStorage.setItem('content_files_pagesize', String(pageSize.value))
-  } catch {
-    // ignore
+function persistPrefs(): void {
+  localStorage.setItem(LS_THUMB_SIZE, thumbSize.value)
+  localStorage.setItem(LS_PAGE_SIZE, String(pageSize.value))
+  localStorage.setItem(LS_SORT, sortBy.value)
+}
+
+watch([thumbSize, pageSize, sortBy], persistPrefs)
+
+// ── Tag helpers ──────────────────────────────────────────────────────────────
+
+/** "a,b,c" → ['a','b','c'] (trimmed, empty dropped). */
+function parseTags(tags: string): string[] {
+  return tags.split(',').map(s => s.trim()).filter(Boolean)
+}
+
+/** Mirrors backend _has_non_meta_tags (database.py): meta + aspect-ratio tags don't count. */
+const META_TAGS = new Set(['sound', 'animated', 'photo', 'video', 'gif'])
+const ASPECT_RATIO_RE = /^\d+:\d+$/
+
+function isNonMetaTag(tag: string): boolean {
+  return tag !== '' && !META_TAGS.has(tag) && !ASPECT_RATIO_RE.test(tag)
+}
+
+/** Color for a tag chip from its category (fallback: general). */
+function tagColor(tag: string): string {
+  const cat = tagCategoryMap.value[tag]
+  return CATEGORY_COLORS[cat] ?? CATEGORY_COLORS.general
+}
+
+/** Inline style for a colored chip (text color + translucent bg/border). */
+function chipStyle(color: string): Record<string, string> {
+  return { color, background: chipBg(color, 0.15), borderColor: chipBg(color, 0.35) }
+}
+
+/** Tags grouped by category, filtered by the tag search box. */
+const displayTags = computed<CategoryVm[]>(() => {
+  const q = tagSearch.value.trim().toLowerCase()
+  if (!q) return categories.value
+  return categories.value
+    .map(c => ({ ...c, members: c.members.filter(m => m.toLowerCase().includes(q)) }))
+    .filter(c => c.members.length > 0)
+})
+
+// ── File helpers / computed views ────────────────────────────────────────────
+
+const VIDEO_EXTS = ['.mp4', '.webm', '.mov', '.avi', '.mkv']
+
+function isVideo(file: GalleryFile): boolean {
+  const dot = file.name.lastIndexOf('.')
+  return dot !== -1 && VIDEO_EXTS.includes(file.name.slice(dot).toLowerCase())
+}
+
+function thumbUrl(file: GalleryFile): string {
+  return `/api/thumbnail?path=${encodeURIComponent(file.path)}`
+}
+
+/** First 4 tags of a file for the card chips row. */
+function fileTagChips(file: GalleryFile): string[] {
+  return parseTags(file.tags).slice(0, 4)
+}
+
+const thumbWidth = computed<number>(() => THUMB_WIDTHS[thumbSize.value])
+
+// ── Filtering / sorting / pagination ─────────────────────────────────────────
+
+function applyFilters(): void {
+  let list = allFiles.value
+  if (noTagsOnly.value) list = list.filter(f => !f.fetched)
+  const q = fileSearch.value.trim().toLowerCase()
+  if (q) {
+    list = list.filter(
+      f => f.name.toLowerCase().includes(q) || f.tags.toLowerCase().includes(q),
+    )
   }
+  const sorted = [...list]
+  if (sortBy.value === 'name') sorted.sort((a, b) => a.name.localeCompare(b.name))
+  else if (sortBy.value === 'newest') sorted.sort((a, b) => b.mtime - a.mtime)
+  else sorted.sort((a, b) => a.mtime - b.mtime)
+  filteredFiles.value = sorted
+  // clamp current page into the new range
+  const tp = pageSize.value > 0 ? Math.max(1, Math.ceil(sorted.length / pageSize.value)) : 1
+  page.value = Math.min(Math.max(1, page.value), tp)
 }
 
-async function loadFilesTab(): Promise<void> {
-  loadLayoutPrefs()
-  loading.value = true
-  error.value = ''
-  try {
-    const [catData, galleryData, popData] = await Promise.all([
-      fetchJson<CategoriesData>('/api/categories'),
-      fetchJson<GalleryData>('/api/gallery?per_page=0&folders=gallery,downloads'),
-      fetchJson<PopularTagsData>('/api/popular_tags'),
-    ])
-    applyCategories(catData)
-    allFiles.value = galleryData.files || []
-    popTags.value = popData.tags || []
-    untaggedMode.value = false
-    sortAndFilter()
-  } catch (e) {
-    error.value = errorText(e)
-    notify(error.value, 'error')
-  } finally {
-    loading.value = false
-  }
-}
+watch([noTagsOnly, fileSearch], () => {
+  page.value = 1
+  applyFilters()
+})
 
-function sortAndFilter(): void {
-  const q = filesSearchQ.value.toLowerCase()
-  const source = untaggedMode.value ? untaggedFiles.value : allFiles.value
-  let list = source.slice()
-  if (q) list = list.filter((f) => (f.name || '').toLowerCase().includes(q))
-  if (sortMode.value === 'newest') list.sort((a, b) => (b.mtime || 0) - (a.mtime || 0))
-  else if (sortMode.value === 'oldest') list.sort((a, b) => (a.mtime || 0) - (b.mtime || 0))
-  else list.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-  filteredFiles.value = list
-  currentPage.value = 1
-}
-
-function toggleSort(): void {
-  const modes: Array<'name' | 'newest' | 'oldest'> = ['name', 'newest', 'oldest']
-  const idx = modes.indexOf(sortMode.value)
-  sortMode.value = modes[(idx + 1) % modes.length]
-  saveLayoutPrefs()
-  sortAndFilter()
-}
-
-function setPageSize(size: number): void {
-  pageSize.value = size
-  currentPage.value = 1
-  saveLayoutPrefs()
-}
-
-function setThumbSize(size: number): void {
-  thumbSize.value = size
-  saveLayoutPrefs()
-}
-
-const pageItems = computed<GalleryFile[]>(() => {
+const paginatedFiles = computed<GalleryFile[]>(() => {
   if (pageSize.value <= 0) return filteredFiles.value
-  const start = (currentPage.value - 1) * pageSize.value
+  const start = (page.value - 1) * pageSize.value
   return filteredFiles.value.slice(start, start + pageSize.value)
 })
 
-const totalPages = computed(() =>
-  pageSize.value > 0 ? Math.max(1, Math.ceil(filteredFiles.value.length / pageSize.value)) : 1,
-)
-
-/** Номера страниц с эллипсами (как в легаси). */
-const visiblePages = computed<number[]>(() => {
-  const total = totalPages.value
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
-  const half = 3
-  const cur = currentPage.value
-  if (cur <= half + 1) return Array.from({ length: 7 }, (_, i) => i + 1)
-  if (cur >= total - half) return Array.from({ length: 7 }, (_, i) => total - 6 + i)
-  return [1, cur - half, cur - half + 1, cur - half + 2, cur + half - 2, cur + half - 1, total]
+const totalPages = computed<number>(() => {
+  if (pageSize.value <= 0) return 1
+  return Math.max(1, Math.ceil(filteredFiles.value.length / pageSize.value))
 })
 
-function goToPage(page: number): void {
-  currentPage.value = Math.max(1, Math.min(page, totalPages.value))
+/** Page buttons with ellipsis (max 7 visible), pattern of ContentSearchPagination. */
+const pageNumbers = computed<PageItem[]>(() => {
+  const tp = totalPages.value
+  const cp = page.value
+  const maxVisible = 7
+  const pages: PageItem[] = []
+  let start = 1
+  let end = tp
+  if (tp > maxVisible) {
+    const half = Math.floor(maxVisible / 2)
+    if (cp <= half + 1) end = maxVisible
+    else if (cp >= tp - half) start = tp - maxVisible + 1
+    else { start = cp - half; end = cp + half }
+  }
+  if (start > 1) {
+    pages.push({ type: 'page', value: 1 })
+    if (start > 2) pages.push({ type: 'ellipsis', value: -1 })
+  }
+  for (let i = start; i <= end; i++) pages.push({ type: 'page', value: i })
+  if (end < tp) {
+    if (end < tp - 1) pages.push({ type: 'ellipsis', value: -1 })
+    pages.push({ type: 'page', value: tp })
+  }
+  return pages
+})
+
+function goToPage(n: number): void {
+  page.value = Math.min(Math.max(1, n), totalPages.value)
 }
 
-async function showFilesWithoutTags(): Promise<void> {
-  untaggedMode.value = !untaggedMode.value
-  if (!untaggedMode.value) {
-    sortAndFilter()
-    return
-  }
-  try {
-    const data = await fetchJson<FilesWithoutTagsData>('/api/content-mgmt/files-without-tags')
-    untaggedFiles.value = data.files || []
-    sortAndFilter()
-  } catch (e) {
-    error.value = errorText(e)
-    notify(error.value, 'error')
-    untaggedMode.value = false
-  }
+// ── Toolbar cycles ───────────────────────────────────────────────────────────
+
+function changeSort(): void {
+  const idx = SORT_CYCLE.indexOf(sortBy.value)
+  sortBy.value = SORT_CYCLE[(idx + 1) % SORT_CYCLE.length]
+  applyFilters()
 }
 
+function changeThumbSize(): void {
+  const order: Array<'S' | 'M' | 'L'> = ['S', 'M', 'L']
+  thumbSize.value = order[(order.indexOf(thumbSize.value) + 1) % order.length]
+}
+
+function changePageSize(): void {
+  const idx = pageSizeOptions.indexOf(pageSize.value)
+  pageSize.value = pageSizeOptions[(idx + 1) % pageSizeOptions.length]
+  page.value = 1
+  applyFilters()
+}
+
+const sortLabel = computed<string>(() => {
+  if (sortBy.value === 'newest') return t('cm.tags.sortByNewest')
+  if (sortBy.value === 'oldest') return t('cm.tags.sortByOldest')
+  return t('cm.tags.sortByName')
+})
+
+const pageSizeLabel = computed<string>(() =>
+  pageSize.value <= 0 ? t('cm.tags.all') : String(pageSize.value),
+)
+
+/** Legacy "Find Originals" toolbar bridge — not available inside the SPA. */
 function openFindOriginals(): void {
-  if (window.FindOriginals?.open) window.FindOriginals.open()
-  else notify(t('cm.tags.findOriginalsUnavailable', 'Find Originals недоступен в SPA'), 'error')
+  notify(t('cm.tags.findOriginalsUnavailable'), 'info')
 }
 
-/* ───────── Назначение тега файлу / комиксу (drag-n-drop) ───────── */
+// ── Data loading ─────────────────────────────────────────────────────────────
 
-const dragOverPath = ref<string | null>(null)
-
-function onChipDragStart(e: DragEvent, tag: string): void {
-  if (!e.dataTransfer) return
-  e.dataTransfer.setData('text/plain', tag)
-  e.dataTransfer.effectAllowed = 'copy'
+async function fetchJson<T>(resp: Response, fallback: string): Promise<T> {
+  if (!resp.ok) throw new Error(await readApiError(resp, fallback))
+  return await resp.json() as T
 }
 
-async function assignTag(path: string, tag: string): Promise<void> {
-  try {
-    await fetchJson('/api/tags', {
-      method: 'POST',
-      body: { path, tags: [tag], action: 'add' },
-    })
-    notify(`${tag} → ${path.split('/').pop()}`, 'success')
-  } catch (e) {
-    notify(errorText(e), 'error')
-  }
-}
-
-function onFileDrop(e: DragEvent, path: string): void {
-  const tag = e.dataTransfer?.getData('text/plain')
-  dragOverPath.value = null
-  if (tag) assignTag(path, tag)
-}
-
-// ── Комиксы: назначение тега всем страницам (как comics-tags.ts) ──
-
-const taggedComics = ref<Set<number>>(new Set())
-
-function onComicDrop(e: DragEvent, comicId: number): void {
-  const tag = e.dataTransfer?.getData('text/plain')
-  dragOverPath.value = null
-  if (tag) assignTagToComic(comicId, tag)
-}
-
-async function assignTagToComic(comicId: number, tag: string): Promise<void> {
-  try {
-    const comic = (await fetchJson('/api/comics/get', { method: 'POST', body: { id: comicId } })) as ComicDetail
-    const pages = comic.pages || []
-    if (!pages.length) return
-    const source = tagToCat.value[tag] ? 'manual' : ''
-    let completed = 0
-    for (const page of pages) {
-      try {
-        await fetchJson('/api/comics/pages/tag', { method: 'POST', body: { path: page.path, tag, source } })
-      } finally {
-        completed++
-      }
-    }
-    if (completed === pages.length) {
-      taggedComics.value = new Set(taggedComics.value).add(comicId)
-      notify(`${tag} → ${comic.title}`, 'success')
-    }
-  } catch (e) {
-    notify(errorText(e), 'error')
-  }
-}
-
-/* ───────── Комиксы: список + превью + теги страниц (B1) ───────── */
-
-const comics = ref<ComicItem[]>([])
-const comicsSearchQ = ref('')
-
-async function loadComicsTab(): Promise<void> {
+async function loadData(): Promise<void> {
   loading.value = true
-  error.value = ''
+  loadError.value = ''
   try {
-    const [catData, listData] = await Promise.all([
-      fetchJson<CategoriesData>('/api/categories?sources=auto,rule34,danbooru'),
-      fetchJson<ComicItem[]>('/api/comics/list'),
+    const [catResp, popResp, galResp, ntResp] = await Promise.all([
+      fetch('/api/categories'),
+      fetch('/api/popular_tags'),
+      fetch('/api/gallery?per_page=0&folders=gallery,downloads'),
+      fetch('/api/content-mgmt/files-without-tags'),
     ])
-    applyCategories(catData)
-    comics.value = listData || []
-  } catch (e) {
-    error.value = errorText(e)
-    notify(error.value, 'error')
+    const catData = await fetchJson<CategoriesResponse>(catResp, t('cm.tagfetch.loadFailed'))
+    const popData = await fetchJson<PopularTagsResponse>(popResp, t('cm.tagfetch.loadFailed'))
+    const galData = await fetchJson<GalleryResponse>(galResp, t('cm.tagfetch.loadFailed'))
+    const ntData = await fetchJson<FilesWithoutTagsResponse>(ntResp, t('cm.tagfetch.loadFailed'))
+
+    categories.value = (catData.categories ?? []).map(c => ({
+      name: c.name,
+      color: c.color || CATEGORY_COLORS[c.name] || CATEGORY_COLORS.uncategorized,
+      members: catData.members?.[c.name] ?? [],
+    }))
+    tagCategoryMap.value = {}
+    for (const cat of categories.value) {
+      for (const tag of cat.members) tagCategoryMap.value[tag] = cat.name
+    }
+
+    popularTags.value = (popData.tags ?? []).map(entry => entry.name)
+    // Popular tags not present in any category → "uncategorized" section
+    const known = new Set(categories.value.flatMap(c => c.members))
+    const orphans = popularTags.value.filter(name => !known.has(name))
+    if (orphans.length > 0) {
+      categories.value.push({
+        name: 'uncategorized',
+        color: CATEGORY_COLORS.uncategorized,
+        members: orphans,
+      })
+    }
+
+    allFiles.value = galData.files ?? []
+    noTagsCount.value = (ntData.files ?? []).length
+    applyFilters()
+  } catch (err) {
+    loadError.value = errorText(err)
   } finally {
     loading.value = false
   }
 }
 
-const filteredComics = computed(() => {
-  const q = comicsSearchQ.value.toLowerCase()
-  if (!q) return comics.value
-  return comics.value.filter((c) => (c.title || '').toLowerCase().includes(q))
-})
+// ── Drag-and-drop tagging ────────────────────────────────────────────────────
 
-// Превью комикса: текущий комикс, страницы, индекс, теги страницы.
-const preview = ref<ComicDetail | null>(null)
-const previewPageIdx = ref(0)
-const pageTags = ref<string[]>([])
-const newPageTag = ref('')
-
-const previewPage = computed<ComicPage | null>(() => preview.value?.pages?.[previewPageIdx.value] ?? null)
-const previewPageUrl = computed(() => (previewPage.value ? mediaUrl(previewPage.value.path) : ''))
-
-async function openComic(comic: ComicItem): Promise<void> {
-  try {
-    const detail = (await fetchJson('/api/comics/get', { method: 'POST', body: { id: comic.id } })) as ComicDetail
-    if (!detail.pages?.length) return
-    preview.value = detail
-    previewPageIdx.value = 0
-    await loadPageTags()
-  } catch (e) {
-    notify(errorText(e), 'error')
+function onDragStart(event: DragEvent, tag: string, category: string): void {
+  dragTag.value = tag
+  dragCategory.value = category
+  if (event.dataTransfer) {
+    event.dataTransfer.setData('text/plain', tag)
+    event.dataTransfer.effectAllowed = 'copy'
   }
 }
 
-function closePreview(): void {
-  preview.value = null
-  previewPageIdx.value = 0
-  pageTags.value = []
-}
-
-function prevPage(): void {
-  if (!preview.value?.pages?.length) return
-  previewPageIdx.value = (previewPageIdx.value - 1 + preview.value.pages.length) % preview.value.pages.length
-  loadPageTags()
-}
-
-function nextPage(): void {
-  if (!preview.value?.pages?.length) return
-  previewPageIdx.value = (previewPageIdx.value + 1) % preview.value.pages.length
-  loadPageTags()
-}
-
-function setPreviewPage(idx: number): void {
-  previewPageIdx.value = idx
-  loadPageTags()
-}
-
-/** Теги текущей страницы: GET /api/fileinfo → db_tags (B1-чтение). */
-async function loadPageTags(): Promise<void> {
-  const page = previewPage.value
-  if (!page) {
-    pageTags.value = []
+/**
+ * Drop a tag on a file card → POST /api/tags {path, tags:[tag], action:'add'}
+ * (contract of routes/tags.py api_tags). If the tag is already on the file,
+ * show a warning instead of duplicating.
+ */
+async function onDrop(event: DragEvent, filePath: string): Promise<void> {
+  event.preventDefault()
+  const tag = (event.dataTransfer?.getData('text/plain') || dragTag.value).trim()
+  dragTag.value = ''
+  dragCategory.value = ''
+  if (!tag) return
+  const file = allFiles.value.find(f => f.path === filePath)
+  const currentTags = parseTags(file?.tags ?? '')
+  if (currentTags.includes(tag)) {
+    notify(`${tag} already exists`, 'warning')
     return
   }
   try {
-    const info = await fetchJson<FileInfoData>(`/api/fileinfo?path=${encodeURIComponent(page.path)}`)
-    pageTags.value = (info.db_tags || '').split(',').map((s: string) => s.trim()).filter(Boolean)
-  } catch {
-    pageTags.value = []
-  }
-}
-
-async function addPageTag(tag: string): Promise<void> {
-  const page = previewPage.value
-  if (!page || !tag.trim()) return
-  try {
-    await fetchJson('/api/comics/pages/tag', {
+    const resp = await fetch('/api/tags', {
       method: 'POST',
-      body: { path: page.path, tag: tag.trim(), source: tagToCat.value[tag.trim()] ? 'manual' : '' },
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: filePath, tags: [tag], action: 'add' }),
     })
-    if (!pageTags.value.includes(tag.trim())) pageTags.value.push(tag.trim())
-    notify(`${tag.trim()} → ${t('cm.tags.page', 'страница')}`, 'success')
-  } catch (e) {
-    notify(errorText(e), 'error')
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    if (file) {
+      file.tags = currentTags.length > 0 ? `${file.tags},${tag}` : tag
+      if (isNonMetaTag(tag) && !file.fetched) {
+        file.fetched = true
+        noTagsCount.value = Math.max(0, noTagsCount.value - 1)
+      }
+    }
+    notify(t('cm.tagfetch.saved'), 'success')
+  } catch (err) {
+    notify(errorText(err), 'error')
   }
 }
 
-function submitPageTag(): void {
-  const tag = newPageTag.value.trim()
-  if (!tag) return
-  newPageTag.value = ''
-  addPageTag(tag)
+function onDragOver(event: DragEvent): void {
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
 }
 
-async function removePageTag(tag: string): Promise<void> {
-  const page = previewPage.value
-  if (!page) return
-  try {
-    await fetchJson('/api/comics/pages/untag', {
-      method: 'POST',
-      body: { path: page.path, tag },
-    })
-    pageTags.value = pageTags.value.filter((x) => x !== tag)
-  } catch (e) {
-    notify(errorText(e), 'error')
-  }
-}
+// ── Save / lightbox ──────────────────────────────────────────────────────────
 
-// ── Клавиатура: ←/→ для страниц в превью (Esc закрывает через ComicPageViewer) ──
-
-function onKeydown(e: KeyboardEvent): void {
-  if (!preview.value) return
-  const target = e.target as HTMLElement | null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
-  if (e.key === 'ArrowLeft') {
-    e.preventDefault()
-    prevPage()
-  } else if (e.key === 'ArrowRight') {
-    e.preventDefault()
-    nextPage()
-  }
-}
-
-/* ───────── Хелперы URL / fetch ───────── */
-
-function thumbUrl(path: string): string {
-  return '/api/thumbnail?path=' + encodeURIComponent(path)
-}
-
-function mediaUrl(path: string): string {
-  return '/api/media?path=' + encodeURIComponent(path)
-}
-
-async function fetchJson<T = unknown>(url: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const resp = await fetch(url, {
-    method: init?.method || 'GET',
-    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-    body: init?.body ? JSON.stringify(init.body) : undefined,
+/** POST /api/save_file with source='tag_editor' → backend saves the tags string. */
+async function saveFile(path: string, tags: string): Promise<{ ok?: boolean }> {
+  const resp = await fetch('/api/save_file', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path, tags, source: 'tag_editor' }),
   })
-  if (!resp.ok) throw new Error(await readApiError(resp, `HTTP ${resp.status}`))
-  return (await resp.json()) as T
+  if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+  const data = await resp.json() as { ok?: boolean; tags?: string }
+  const file = allFiles.value.find(f => f.path === path)
+  if (file) {
+    if (typeof data.tags === 'string') file.tags = data.tags
+    file.fetched = parseTags(file.tags).some(isNonMetaTag)
+  }
+  return data
 }
 
-function isVideo(f: GalleryFile): boolean {
-  return f.type === 'video' || /\.(mp4|webm|mkv|avi|mov)$/i.test(f.name)
-}
-
-function isImage(f: GalleryFile): boolean {
-  return f.type === 'image' || /\.(jpg|jpeg|png|gif|webp|avif|bmp)$/i.test(f.name)
-}
-
-function onCoverError(e: Event): void {
-  const img = e.currentTarget as HTMLImageElement | null
-  if (img) img.style.display = 'none'
-}
-
-/** Просмотр файла: лайтбокс если загружен, иначе — в новой вкладке. */
-function viewFile(path: string): void {
-  const idx = filteredFiles.value.findIndex((f) => f.path === path)
-  if (idx < 0) return
-  if (window.Lb?.open) {
-    window.Lb.open(idx, filteredFiles.value, {
-      prefix: 'cm',
+/** Open the lightbox singleton on this file's page with the tag panel enabled. */
+function openLightbox(file: GalleryFile): void {
+  selectedFile.value = file
+  const data: LightboxFile[] = paginatedFiles.value.map(f => ({
+    path: f.path,
+    name: f.name,
+    tags: f.tags,
+    width: f.width,
+    height: f.height,
+  }))
+  const idx = Math.max(0, data.findIndex(d => d.path === file.path))
+  try {
+    window.Lb?.open(idx, data, {
       tagPanel: true,
-      onSaveTags: (p, tags) => fetchJson('/api/save_file', { method: 'POST', body: { path: p, source: tags } }),
-      getCatListFn: () => cats.value.map((c) => ({ name: c.name, color: c.color })),
-      getTagCategoryNameFn: (tag) => tagToCat.value[tag] || '',
-      getVisualOrderFn: () => [],
-      hexToRgba,
+      mediaUrlFn: (p: string) => `/api/media?path=${encodeURIComponent(p)}`,
+      nameFn: f => f.name ?? '',
+      onSaveTags: async (path, tags) => {
+        try {
+          return await saveFile(path, tags)
+        } catch (err) {
+          notify(errorText(err), 'error')
+          return {}
+        }
+      },
     })
-  } else {
-    window.open('/api/media?path=' + encodeURIComponent(path), '_blank')
+  } catch {
+    // lightbox not available on this page
   }
 }
 
-// Deep-link: /tags?mode=comics — открывает таб «Комиксы» (роутер сам читает
-// route.query.mode; здесь зеркалим через watch на route.query).
-// ⚠ watch с { immediate: true } обязан стоять ПОСЛЕ всех объявлений refs,
-// на которые опираются loadFilesTab()/loadComicsTab() — иначе ReferenceError
-// (TDZ: 'loading' и др. ещё не инициализированы при синхронном вызове).
-watch(
-  () => route.query.mode,
-  (mode) => {
-    activeMode.value = mode === 'comics' ? 'comics' : 'files'
-    if (activeMode.value === 'files') loadFilesTab()
-    else loadComicsTab()
-  },
-  { immediate: true },
-)
+// ── Bootstrap ────────────────────────────────────────────────────────────────
 
 onMounted(() => {
-  document.addEventListener('keydown', onKeydown)
+  loadPrefs()
+  void loadData()
+  if (activeTab.value === 'comics') void loadComics()
 })
 
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKeydown)
+// ── Comics tab ───────────────────────────────────────────────────────────────
+// Masonry grid of comics (GET /api/comics/list) + per-page tag viewer.
+// Dragging a tag chip onto a comic card tags EVERY page sequentially via
+// POST /api/comics/pages/tag. Backend contract is path-based
+// ({path, tag, source} / {path, tag}) — see src/app/routes/comics.py.
+
+/** Row of GET /api/comics/list. */
+interface ComicListItem {
+  id: number
+  title: string
+  cover: string | null
+  source: string
+  page_count: number
+}
+
+/** Page row of POST /api/comics/get. */
+interface ComicPage {
+  page_number: number
+  path: string
+}
+
+/** Response of POST /api/comics/get. */
+interface ComicDetail {
+  id: number
+  title: string
+  cover: string | null
+  pages: ComicPage[]
+}
+
+/** Subset of GET /api/fileinfo used here. */
+interface FileInfoResponse {
+  db_tags?: string
+}
+
+const comics = ref<ComicListItem[]>([])
+const comicsLoading = ref(false)
+const comicsError = ref('')
+const selectedComic = ref<ComicDetail | null>(null)
+const comicPages = ref<ComicPage[]>([])
+const currentPageIndex = ref(0)
+const pageTags = ref<Record<string, string[]>>({})
+const comicPageViewerShow = ref(false)
+const comicPageTagSearch = ref('')
+const dragComicsTag = ref('')
+const dragComicsCategory = ref('')
+const comicCategories = ref<Array<{ name: string; members: string[] }>>([])
+const comicsSaving = ref(false)
+
+/** Thumbnail URL for a cover or page path ('' when missing). */
+function comicThumb(path: string | null | undefined): string {
+  if (!path) return ''
+  return `/api/thumbnail?path=${encodeURIComponent(path)}`
+}
+
+// Source badge colors fixed by spec: R34=#4488ff, Dan=#44cc44, NH=#ff8800.
+type ComicsSourceKind = 'r34' | 'dan' | 'nh'
+
+const COMICS_SOURCE_COLORS: Record<ComicsSourceKind, string> = {
+  r34: '#4488ff',
+  dan: '#44cc44',
+  nh: '#ff8800',
+}
+
+/** Badge color for a comic source; '' hides the badge. */
+function comicSourceColor(source: string): string {
+  const s = source.trim().toLowerCase()
+  if (s === 'r34' || s === 'rule34') return COMICS_SOURCE_COLORS.r34
+  if (s === 'dan' || s === 'danbooru') return COMICS_SOURCE_COLORS.dan
+  if (s === 'nh' || s === 'nhentai') return COMICS_SOURCE_COLORS.nh
+  return ''
+}
+
+async function loadComics(): Promise<void> {
+  comicsLoading.value = true
+  comicsError.value = ''
+  try {
+    const resp = await fetch('/api/comics/list')
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    comics.value = (await resp.json()) as ComicListItem[]
+    // Snapshot of category membership for page-tag source resolution.
+    comicCategories.value = categories.value.map(c => ({ name: c.name, members: c.members }))
+  } catch (err) {
+    comicsError.value = errorText(err)
+  } finally {
+    comicsLoading.value = false
+  }
+}
+
+/** POST /api/comics/get {id} → detail with ordered pages. */
+async function fetchComicDetail(comicId: number): Promise<ComicDetail> {
+  const resp = await fetch('/api/comics/get', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: comicId }),
+  })
+  if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+  return (await resp.json()) as ComicDetail
+}
+
+/** Open the page viewer for a comic and load the first page tags. */
+async function loadComicPages(comic: ComicListItem): Promise<void> {
+  try {
+    const detail = await fetchComicDetail(comic.id)
+    selectedComic.value = detail
+    comicPages.value = detail.pages
+    currentPageIndex.value = 0
+    comicPageViewerShow.value = true
+    const first = detail.pages[0]
+    if (first) await loadPageTags(first.path)
+  } catch (err) {
+    notify(errorText(err), 'error')
+  }
+}
+
+/** GET /api/fileinfo?path= → db_tags parsed into pageTags[path]. */
+async function loadPageTags(filePath: string): Promise<void> {
+  try {
+    const resp = await fetch(`/api/fileinfo?path=${encodeURIComponent(filePath)}`)
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    const data = (await resp.json()) as FileInfoResponse
+    pageTags.value = { ...pageTags.value, [filePath]: parseTags(data.db_tags ?? '') }
+  } catch (err) {
+    notify(errorText(err), 'error')
+    pageTags.value = { ...pageTags.value, [filePath]: [] }
+  }
+}
+
+/** Tags of the page currently shown in the viewer. */
+const currentPageTags = computed<string[]>(() => {
+  const page = comicPages.value[currentPageIndex.value]
+  return page ? (pageTags.value[page.path] ?? []) : []
+})
+
+/** Known tags matching the add-tag search (suggestion list). */
+const filteredComicsTags = computed<Array<{ name: string }>>(() => {
+  const q = comicPageTagSearch.value.trim().toLowerCase()
+  if (!q) return []
+  return categories.value
+    .flatMap(c => c.members)
+    .filter(name => name.toLowerCase().includes(q))
+    .slice(0, 12)
+    .map(name => ({ name }))
+})
+
+/**
+ * Source for a page tag: 'manual' when the tag already belongs to a category,
+ * otherwise '' — no per-tag origin is exposed to the client.
+ */
+function resolvePageTagSource(tag: string): string {
+  for (const cat of comicCategories.value) {
+    if (cat.members.includes(tag)) return 'manual'
+  }
+  return ''
+}
+
+/** POST /api/comics/pages/tag {path, tag, source} for the current page. */
+async function tagComicsPage(tag: string, source: string): Promise<void> {
+  const page = comicPages.value[currentPageIndex.value]
+  if (!page) return
+  comicsSaving.value = true
+  try {
+    const resp = await fetch('/api/comics/pages/tag', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: page.path, tag, source }),
+    })
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    await loadPageTags(page.path)
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    comicsSaving.value = false
+  }
+}
+
+/** POST /api/comics/pages/untag {path, tag} for the current page. */
+async function untagComicsPage(tag: string): Promise<void> {
+  const page = comicPages.value[currentPageIndex.value]
+  if (!page) return
+  comicsSaving.value = true
+  try {
+    const resp = await fetch('/api/comics/pages/untag', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: page.path, tag }),
+    })
+    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    await loadPageTags(page.path)
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    comicsSaving.value = false
+  }
+}
+
+function onComicsDragStart(event: DragEvent, tag: string, category: string): void {
+  dragComicsTag.value = tag
+  dragComicsCategory.value = category
+  if (event.dataTransfer) {
+    event.dataTransfer.setData('text/plain', tag)
+    event.dataTransfer.effectAllowed = 'copy'
+  }
+}
+
+function onComicsDragOver(event: DragEvent): void {
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+/**
+ * Drop a tag on a comic card → fetch its pages, then tag every page
+ * sequentially (one POST /api/comics/pages/tag request per page).
+ */
+async function onComicsDrop(event: DragEvent, comic: ComicListItem): Promise<void> {
+  event.preventDefault()
+  const tag = (event.dataTransfer?.getData('text/plain') || dragComicsTag.value).trim()
+  dragComicsTag.value = ''
+  dragComicsCategory.value = ''
+  if (!tag) return
+  const source = resolvePageTagSource(tag)
+  try {
+    const detail = await fetchComicDetail(comic.id)
+    comicsSaving.value = true
+    for (const p of detail.pages) {
+      const resp = await fetch('/api/comics/pages/tag', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: p.path, tag, source }),
+      })
+      if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+    }
+    notify(t('cm.tagfetch.saved'), 'success')
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    comicsSaving.value = false
+  }
+}
+
+function closeComicViewer(): void {
+  comicPageViewerShow.value = false
+  selectedComic.value = null
+  comicPages.value = []
+  currentPageIndex.value = 0
+  pageTags.value = {}
+  comicPageTagSearch.value = ''
+}
+
+/** Prev/next page; tags are re-read from the server for the new page. */
+async function navigatePage(direction: -1 | 1): Promise<void> {
+  const next = currentPageIndex.value + direction
+  if (next < 0 || next >= comicPages.value.length) return
+  currentPageIndex.value = next
+  const page = comicPages.value[next]
+  if (page) await loadPageTags(page.path)
+}
+
+function addPageTag(tag: string): void {
+  const trimmed = tag.trim()
+  if (!trimmed) return
+  comicPageTagSearch.value = ''
+  void tagComicsPage(trimmed, resolvePageTagSource(trimmed))
+}
+
+function removePageTag(tag: string): void {
+  void untagComicsPage(tag)
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'comics' && !comicsLoading.value && comics.value.length === 0) void loadComics()
+})
+
+watch(selectedComic, (comic) => {
+  if (!comic) return
+  const page = comicPages.value[currentPageIndex.value]
+  if (page && pageTags.value[page.path] === undefined) void loadPageTags(page.path)
 })
 </script>
 
 <template>
-  <motion.div
-    class="cm-tagmanager"
-    :initial="{ opacity: 0, y: 8 }"
-    :animate="{ opacity: 1, y: 0 }"
-    :transition="{ duration: 0.25 }"
-    :reduced-motion="'user'"
-  >
-    <!-- ── Табы ── -->
-    <div class="cm-tabs" role="tablist">
+  <div class="tm-page">
+    <!-- ═══ Tab switcher ═══ -->
+    <div class="tm-tabs" role="tablist">
       <button
         type="button"
-        class="cm-tab"
-        :class="{ active: activeMode === 'files' }"
         role="tab"
-        :aria-selected="activeMode === 'files'"
-        @click="switchMode('files')"
+        class="tm-tab"
+        :class="{ 'tm-tab--active': activeTab === 'files' }"
+        :aria-selected="activeTab === 'files'"
+        @click="setTab('files')"
       >
-        {{ t('cm.tags.files', 'Файлы') }}
+        {{ t('cm.tags.files') }}
       </button>
       <button
         type="button"
-        class="cm-tab"
-        :class="{ active: activeMode === 'comics' }"
         role="tab"
-        :aria-selected="activeMode === 'comics'"
-        @click="switchMode('comics')"
+        class="tm-tab"
+        :class="{ 'tm-tab--active': activeTab === 'comics' }"
+        :aria-selected="activeTab === 'comics'"
+        @click="setTab('comics')"
       >
-        {{ t('cm.tags.comics', 'Комиксы') }}
+        {{ t('cm.tags.comics') }}
       </button>
     </div>
 
-    <div v-if="loading" class="cm-loading">
-      <span class="fetch-spinner"></span>
-      <span>{{ t('cm.loading', 'Загрузка…') }}</span>
-    </div>
-
-    <div v-else-if="error" class="cm-error">{{ error }}</div>
-
-    <!-- ══════════ ТАБ «ФАЙЛЫ» ══════════ -->
-    <div v-else-if="activeMode === 'files'" class="cm-files">
-      <div class="cm-files-toolbar cm-files-toolbar-desktop">
-        <div class="cm-tb-search">
-          <PhMagnifyingGlass :size="14" class="cm-tb-search-icon" />
+    <!-- ═══ FILES TAB: tags sidebar + masonry grid ═══ -->
+    <div v-if="activeTab === 'files'" class="tm-layout">
+      <!-- ── LEFT PANEL: tag categories sidebar ── -->
+      <aside class="tm-tags-panel">
+        <!-- Tag search box -->
+        <div class="tm-search tm-search--panel">
+          <svg
+            class="tm-search-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <line x1="16.5" y1="16.5" x2="21" y2="21" />
+          </svg>
           <input
-            v-model="filesSearchQ"
-            type="text"
-            class="cm-tb-search-input"
-            :placeholder="t('cm.tags.searchFiles', 'Поиск файлов…')"
-            @input="sortAndFilter"
-          />
+            v-model="tagSearch"
+            type="search"
+            class="tm-search-input"
+            :placeholder="t('cm.tags.searchTags')"
+          >
         </div>
-        <span class="cm-files-count">{{ filteredFiles.length }}</span>
-        <span class="cm-files-tb-sep"></span>
 
-        <button type="button" class="cm-files-tb-action" :title="t('cm.tags.sort', 'Сортировка')" @click="toggleSort">
-          <PhSortAscending v-if="sortMode === 'name'" :size="14" />
-          <PhSortDescending v-else :size="14" />
-        </button>
-        <span class="cm-files-tb-label">
-          {{
-            sortMode === 'name'
-              ? t('cm.tags.sortByName', 'По имени')
-              : sortMode === 'newest'
-                ? t('cm.tags.sortByNewest', 'Сначала новые')
-                : t('cm.tags.sortByOldest', 'Сначала старые')
-          }}
-        </span>
-
-        <span class="cm-files-tb-sep"></span>
-        <button
-          type="button"
-          class="cm-files-tb-action"
-          :class="{ active: pageSize === 0 }"
-          @click="setPageSize(0)"
-        >
-          {{ t('cm.tags.all', 'Все') }}
-        </button>
-        <button
-          type="button"
-          class="cm-files-tb-action"
-          :class="{ active: pageSize === 30 }"
-          @click="setPageSize(30)"
-        >
-          30
-        </button>
-        <button
-          type="button"
-          class="cm-files-tb-action"
-          :class="{ active: pageSize === 60 }"
-          @click="setPageSize(60)"
-        >
-          60
-        </button>
-        <button
-          type="button"
-          class="cm-files-tb-action"
-          :class="{ active: pageSize === 90 }"
-          @click="setPageSize(90)"
-        >
-          90
-        </button>
-
-        <span class="cm-files-tb-sep"></span>
-        <button
-          type="button"
-          class="cm-files-tb-action thumb-size"
-          :class="{ active: thumbSize === 140 }"
-          :title="'S'"
-          @click="setThumbSize(140)"
-        >
-          S
-        </button>
-        <button
-          type="button"
-          class="cm-files-tb-action thumb-size"
-          :class="{ active: thumbSize === 180 }"
-          :title="'M'"
-          @click="setThumbSize(180)"
-        >
-          M
-        </button>
-        <button
-          type="button"
-          class="cm-files-tb-action thumb-size"
-          :class="{ active: thumbSize === 220 }"
-          :title="'L'"
-          @click="setThumbSize(220)"
-        >
-          L
-        </button>
-
-        <span class="cm-files-tb-sep"></span>
-        <button type="button" class="cm-action-btn" :class="{ active: untaggedMode }" @click="showFilesWithoutTags">
-          <PhFunnelSimple :size="14" />
-          <span>{{ t('cm.tags.filesWithoutTags', 'Без тегов') }}</span>
-        </button>
-        <button type="button" class="cm-action-btn" @click="openFindOriginals">
-          <PhMagnifyingGlass :size="14" />
-          <span>{{ t('cm.tags.findOriginals', 'Оригиналы') }}</span>
-        </button>
-      </div>
-
-      <div class="cm-files-body">
-        <!-- Левая панель: категории + чипы (drag source) -->
-        <aside class="cm-files-left cm-tag-panel">
-          <div class="cm-files-left-search">
-            <input
-              v-model="tagSearchQ"
-              type="text"
-              class="cm-tag-search-input"
-              :placeholder="t('cm.tags.searchTags', 'Поиск тегов…')"
-            />
-          </div>
-          <div class="cm-files-left-content">
-            <template v-if="tagSections.length">
-              <div v-for="sec in tagSections" :key="sec.name" class="cm-files-left-section">
-                <div class="cm-files-left-section-title" :style="{ color: sec.color }">
-                  {{ sec.name === 'uncategorized' ? t('cm.tags.uncategorized', 'Без категории') : sec.name }}
-                </div>
-                <div class="cm-files-left-tags">
-                  <span
-                    v-for="tagItem in sec.tags"
-                    :key="tagItem.name"
-                    class="tag-chip cm-tags-chip"
-                    draggable="true"
-                    :title="`${tagItem.name}${tagItem.count ? ' (' + tagItem.count + ')' : ''}`"
-                    :style="{ color: sec.color, background: hexToRgba(sec.color, 0.12) }"
-                    @dragstart="onChipDragStart($event, tagItem.name)"
-                  >
-                    {{ tagItem.name }}
-                    <span v-if="tagItem.count" class="cm-tags-count-badge">({{ tagItem.count }})</span>
-                  </span>
-                </div>
-              </div>
-            </template>
-            <div v-else class="cm-files-left-empty">{{ t('cm.tags.noTags', 'Теги не найдены') }}</div>
-          </div>
-        </aside>
-
-        <!-- Правая часть: сетка файлов -->
-        <div class="cm-files-right">
-          <div class="cm-files-right-scroll">
-            <div
-              class="cm-files-gallery"
-              :class="{ [layoutMode]: layoutMode !== 'columns' }"
-              :style="{ '--thumb-size': thumbSize + 'px' }"
-            >
-              <div
-                v-for="f in pageItems"
-                :key="f.path"
-                class="file-card"
-                :class="{ 'tag-dragover': dragOverPath === f.path }"
-                :data-filepath="f.path"
-                @click="viewFile(f.path)"
-                @dragover.prevent="dragOverPath = f.path"
-                @dragleave="dragOverPath === f.path && (dragOverPath = null)"
-                @drop.prevent="onFileDrop($event, f.path)"
-              >
-                <div class="file-card-thumb">
-                  <img v-if="isImage(f) || isVideo(f)" :src="thumbUrl(f.path)" loading="lazy" :alt="f.name" />
-                  <PhNoteBlank v-else :size="24" class="file-card-fallback" />
-                  <PhPlay v-if="isVideo(f)" :size="16" class="file-card-video-badge" weight="fill" />
-                </div>
-                <div class="file-card-body">
-                  <div class="file-card-name">{{ f.name }}</div>
-                </div>
-              </div>
-              <div v-if="!pageItems.length" class="cm-files-gallery-empty">
-                {{ t('cm.tags.mediaDirEmpty', 'Файлы не найдены') }}
-              </div>
-            </div>
+        <!-- Scrollable categories list -->
+        <div class="tm-tags-scroll">
+          <div v-if="displayTags.length === 0" class="tm-panel-empty">
+            {{ t('cm.tags.noTags') }}
           </div>
 
-          <!-- Пагинация -->
-          <div v-if="pageSize > 0 && filteredFiles.length > pageSize" class="cm-files-pagination">
-            <button
-              type="button"
-              class="cm-files-tb-action"
-              :disabled="currentPage <= 1"
-              @click="goToPage(currentPage - 1)"
-            >
-              <PhCaretLeft :size="14" />
-            </button>
-            <template v-if="visiblePages[0] > 1">
-              <button type="button" class="cm-files-tb-action page-num" @click="goToPage(1)">1</button>
-              <span v-if="visiblePages[0] > 2" class="page-num-ellipsis">…</span>
-            </template>
-            <button
-              v-for="pg in visiblePages"
-              :key="pg"
-              type="button"
-              class="cm-files-tb-action page-num"
-              :class="{ active: pg === currentPage }"
-              @click="goToPage(pg)"
-            >
-              {{ pg }}
-            </button>
-            <template v-if="visiblePages[visiblePages.length - 1] < totalPages">
-              <span v-if="visiblePages[visiblePages.length - 1] < totalPages - 1" class="page-num-ellipsis">…</span>
+          <section v-for="cat in displayTags" :key="cat.name" class="tm-cat">
+            <header class="tm-cat-head">
+              <span class="tm-dot" :style="{ background: cat.color }" aria-hidden="true"></span>
+              <span class="tm-cat-name">{{ cat.name === 'uncategorized' ? t('cm.tags.uncategorized') : cat.name }}</span>
+              <span class="tm-cat-count">{{ cat.members.length }}</span>
+            </header>
+
+            <div class="tm-chip-wrap">
               <button
+                v-for="tag in cat.members"
+                :key="tag"
                 type="button"
-                class="cm-files-tb-action page-num"
-                @click="goToPage(totalPages)"
+                class="tm-chip"
+                :style="chipStyle(cat.color)"
+                draggable="true"
+                :title="tag"
+                @dragstart="onDragStart($event, tag, cat.name)"
               >
-                {{ totalPages }}
+                {{ tag }}
               </button>
-            </template>
-            <button
-              type="button"
-              class="cm-files-tb-action"
-              :disabled="currentPage >= totalPages"
-              @click="goToPage(currentPage + 1)"
-            >
-              <PhCaretRight :size="14" />
-            </button>
-          </div>
+            </div>
+          </section>
         </div>
+      </aside>
+
+      <!-- ── RIGHT PANEL: file grid ── -->
+      <div class="tm-files-panel">
+        <!-- Toolbar: search / sort / thumb size / page size / untagged / originals -->
+        <div class="tm-toolbar">
+          <div class="tm-search tm-search--file">
+            <svg
+              class="tm-search-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <line x1="16.5" y1="16.5" x2="21" y2="21" />
+            </svg>
+            <input
+              v-model="fileSearch"
+              type="search"
+              class="tm-search-input"
+              :placeholder="t('cm.tags.searchFiles')"
+            >
+          </div>
+
+          <button
+            type="button"
+            class="tm-tool-btn"
+            :title="t('cm.tags.sort')"
+            @click="changeSort"
+          >
+            {{ sortLabel }}
+          </button>
+
+          <button
+            type="button"
+            class="tm-tool-btn tm-tool-btn--narrow"
+            title="S / M / L"
+            @click="changeThumbSize"
+          >
+            {{ thumbWidth }}px
+          </button>
+
+          <button
+            type="button"
+            class="tm-tool-btn tm-tool-btn--narrow"
+            :title="t('cm.tags.all')"
+            @click="changePageSize"
+          >
+            {{ pageSizeLabel }}
+          </button>
+
+          <label class="tm-toggle">
+            <input v-model="noTagsOnly" type="checkbox" class="tm-toggle-box">
+            <span class="tm-toggle-label">{{ t('cm.tags.filesWithoutTags') }}</span>
+            <span class="tm-count">{{ noTagsCount }}</span>
+          </label>
+
+          <button
+            type="button"
+            class="tm-tool-btn"
+            :title="t('cm.tags.findOriginals')"
+            @click="openFindOriginals"
+          >
+            {{ t('cm.tags.findOriginals') }}
+          </button>
+        </div>
+
+        <!-- Grid states -->
+        <div v-if="loadError" class="tm-state tm-state--error">{{ loadError }}</div>
+        <div v-else-if="loading" class="tm-state">{{ t('cm.common.loading') }}</div>
+        <div v-else-if="filteredFiles.length === 0" class="tm-state">{{ t('cm.tags.mediaDirEmpty') }}</div>
+
+        <!-- Masonry grid -->
+        <div v-else class="tm-wall-wrap">
+          <MasonryWall :items="paginatedFiles" :column-width="thumbWidth" :gap="12">
+            <template #default="{ item }">
+              <article
+                class="tm-card"
+                @click="openLightbox(item)"
+                @dragover.prevent="onDragOver"
+                @drop="onDrop($event, item.path)"
+              >
+                <div class="tm-thumb">
+                  <img
+                    :src="thumbUrl(item)"
+                    :alt="item.name"
+                    class="tm-thumb-img"
+                    loading="lazy"
+                    draggable="false"
+                  >
+                  <span v-if="isVideo(item)" class="tm-video-badge">{{ t('cm.tagfetch.video') }}</span>
+                </div>
+
+                <div class="tm-card-info">
+                  <div class="tm-card-name" :title="item.name">{{ item.name }}</div>
+
+                  <div v-if="fileTagChips(item).length > 0" class="tm-card-chips">
+                    <span
+                      v-for="tag in fileTagChips(item)"
+                      :key="tag"
+                      class="tm-chip tm-chip--static"
+                      :style="chipStyle(tagColor(tag))"
+                    >
+                      {{ tag }}
+                    </span>
+                  </div>
+                  <div v-else class="tm-card-notags">{{ t('cm.tags.noPageTags') }}</div>
+                </div>
+              </article>
+            </template>
+          </MasonryWall>
+        </div>
+
+        <!-- Pagination -->
+        <nav
+          v-if="!loading && !loadError && filteredFiles.length > 0 && pageSize > 0"
+          class="tm-pagination"
+          :aria-label="t('cm.tags.page')"
+        >
+          <button
+            type="button"
+            class="tm-page-btn"
+            :disabled="page <= 1"
+            @click="goToPage(page - 1)"
+          >
+            {{ t('cm.tags.prevPage') }}
+          </button>
+
+          <template v-for="(p, idx) in pageNumbers" :key="idx">
+            <span v-if="p.type === 'ellipsis'" class="tm-page-ellipsis">…</span>
+            <button
+              v-else
+              type="button"
+              class="tm-page-btn"
+              :class="{ 'tm-page-btn--active': p.value === page }"
+              @click="goToPage(p.value)"
+            >
+              {{ p.value }}
+            </button>
+          </template>
+
+          <button
+            type="button"
+            class="tm-page-btn"
+            :disabled="page >= totalPages"
+            @click="goToPage(page + 1)"
+          >
+            {{ t('cm.tags.nextPage') }}
+          </button>
+        </nav>
       </div>
     </div>
 
-    <!-- ══════════ ТАБ «КОМИКСЫ» ══════════ -->
-    <div v-else class="cm-files cm-comics">
-      <div class="cm-files-toolbar cm-files-toolbar-desktop">
-        <div class="cm-tb-search">
-          <PhMagnifyingGlass :size="14" class="cm-tb-search-icon" />
+    <!-- ═══ COMICS TAB: tags sidebar + masonry grid + page viewer ═══ -->
+    <div v-else-if="activeTab === 'comics'" class="tm-comics">
+      <!-- ── LEFT PANEL: draggable tag chips ── -->
+      <aside class="tm-tags-panel">
+        <div class="tm-search tm-search--panel">
+          <svg
+            class="tm-search-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <line x1="16.5" y1="16.5" x2="21" y2="21" />
+          </svg>
           <input
-            v-model="comicsSearchQ"
-            type="text"
-            class="cm-tb-search-input"
-            :placeholder="t('cm.tags.searchComics', 'Поиск комиксов…')"
-          />
+            v-model="tagSearch"
+            type="search"
+            class="tm-search-input"
+            :placeholder="t('cm.tags.searchTags')"
+          >
         </div>
-        <span class="cm-files-count">{{ filteredComics.length }}</span>
-      </div>
 
-      <div class="cm-files-body">
-        <!-- Та же левая панель категорий -->
-        <aside class="cm-files-left cm-tag-panel">
-          <div class="cm-files-left-search">
-            <input
-              v-model="tagSearchQ"
-              type="text"
-              class="cm-tag-search-input"
-              :placeholder="t('cm.tags.searchTags', 'Поиск тегов…')"
-            />
+        <div class="tm-tags-scroll">
+          <div v-if="displayTags.length === 0" class="tm-panel-empty">
+            {{ t('cm.tags.noTags') }}
           </div>
-          <div class="cm-files-left-content">
-            <template v-if="tagSections.length">
-              <div v-for="sec in tagSections" :key="sec.name" class="cm-files-left-section">
-                <div class="cm-files-left-section-title" :style="{ color: sec.color }">
-                  {{ sec.name === 'uncategorized' ? t('cm.tags.uncategorized', 'Без категории') : sec.name }}
-                </div>
-                <div class="cm-files-left-tags">
-                  <span
-                    v-for="tagItem in sec.tags"
-                    :key="tagItem.name"
-                    class="tag-chip cm-tags-chip"
-                    draggable="true"
-                    :style="{ color: sec.color, background: hexToRgba(sec.color, 0.12) }"
-                    @dragstart="onChipDragStart($event, tagItem.name)"
+
+          <section v-for="cat in displayTags" :key="cat.name" class="tm-cat">
+            <header class="tm-cat-head">
+              <span class="tm-dot" :style="{ background: cat.color }" aria-hidden="true"></span>
+              <span class="tm-cat-name">{{ cat.name === 'uncategorized' ? t('cm.tags.uncategorized') : cat.name }}</span>
+              <span class="tm-cat-count">{{ cat.members.length }}</span>
+            </header>
+
+            <div class="tm-chip-wrap">
+              <button
+                v-for="tag in cat.members"
+                :key="tag"
+                type="button"
+                class="tm-chip"
+                :style="chipStyle(cat.color)"
+                draggable="true"
+                :title="tag"
+                @dragstart="onComicsDragStart($event, tag, cat.name)"
+              >
+                {{ tag }}
+              </button>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- ── RIGHT PANEL: comics masonry grid (drop target) ── -->
+      <div class="tm-comics-panel">
+        <div v-if="comicsError" class="tm-state tm-state--error">{{ comicsError }}</div>
+        <div v-else-if="comicsLoading" class="tm-state">{{ t('cm.common.loading') }}</div>
+        <div v-else-if="comics.length === 0" class="tm-state">{{ t('cm.tags.comicsEmpty') }}</div>
+
+        <div v-else class="tm-wall-wrap">
+          <MasonryWall :items="comics" :column-width="230" :gap="12" :key-mapper="(item) => item.id">
+            <template #default="{ item: comic }">
+              <div
+                class="tm-comic-card"
+                role="button"
+                tabindex="0"
+                :aria-label="comic.title"
+                @click="loadComicPages(comic)"
+                @keydown.enter.prevent="loadComicPages(comic)"
+                @dragover.prevent="onComicsDragOver"
+                @drop="onComicsDrop($event, comic)"
+              >
+                <div class="tm-comic-cover">
+                  <img
+                    v-if="comicThumb(comic.cover)"
+                    :src="comicThumb(comic.cover)"
+                    :alt="comic.title"
+                    class="tm-comic-cover-img"
+                    loading="lazy"
+                    draggable="false"
                   >
-                    {{ tagItem.name }}
+                  <div v-else class="tm-comic-cover-fallback"></div>
+                  <span
+                    v-if="comic.source && comicSourceColor(comic.source)"
+                    class="tm-comic-source"
+                    :style="{ background: comicSourceColor(comic.source) }"
+                  >
+                    {{ comic.source }}
                   </span>
                 </div>
-              </div>
-            </template>
-            <div v-else class="cm-files-left-empty">{{ t('cm.tags.noTags', 'Теги не найдены') }}</div>
-          </div>
-        </aside>
 
-        <!-- Сетка комиксов -->
-        <div class="cm-comics-tags-grid">
-          <div class="cm-comics-tags-grid-inner">
-            <template v-if="filteredComics.length">
-              <div
-                v-for="comic in filteredComics"
-                :key="comic.id"
-                class="cm-comic-card"
-                :class="{ 'has-tags': taggedComics.has(comic.id) }"
-                :data-comic-id="comic.id"
-                @click="openComic(comic)"
-                @dragover.prevent="dragOverPath = String(comic.id)"
-                @dragleave="dragOverPath === String(comic.id) && (dragOverPath = null)"
-                @drop.prevent="onComicDrop($event, comic.id)"
-              >
-                <div class="cm-comic-cover">
-                  <img
-                    v-if="comic.cover"
-                    :src="mediaUrl(comic.cover)"
-                    loading="lazy"
-                    :alt="comic.title"
-                    @error="onCoverError"
-                  />
-                  <PhBookBookmark v-else :size="32" class="cm-comic-fallback" />
-                </div>
-                <div class="cm-comic-info">
-                  <span class="cm-comic-title">{{ comic.title }}</span>
-                  <div class="cm-comic-meta">
-                    <span v-if="comic.page_count" class="cm-comic-pages">{{ comic.page_count }}p</span>
-                    <span v-if="comic.source" class="cm-comic-site-badge">{{ comic.source }}</span>
+                <div class="tm-comic-info">
+                  <div class="tm-comic-title" :title="comic.title">{{ comic.title }}</div>
+                  <div class="tm-comic-meta">
+                    <span>{{ comic.page_count }} {{ t('cm.tags.page') }}</span>
                   </div>
                 </div>
               </div>
             </template>
-            <div v-else class="cm-comics-tags-empty">
-              {{ t('cm.tags.comicsEmpty', 'Комиксы не найдены') }}
+          </MasonryWall>
+        </div>
+      </div>
+
+      <!-- ── Page viewer overlay: page image + tag panel ── -->
+      <Teleport to="body">
+        <div
+          v-if="comicPageViewerShow && selectedComic"
+          class="tm-page-viewer-overlay"
+          @click.self="closeComicViewer"
+        >
+          <div class="tm-page-viewer">
+            <div class="tm-page-viewer-main">
+              <button
+                type="button"
+                class="tm-page-nav"
+                :disabled="currentPageIndex <= 0"
+                :aria-label="t('cm.tags.prevPage')"
+                @click="navigatePage(-1)"
+              >
+                {{ t('cm.tags.prevPage') }}
+              </button>
+              <img
+                v-if="comicPages[currentPageIndex]"
+                :src="comicThumb(comicPages[currentPageIndex].path)"
+                class="tm-page-image"
+                :alt="selectedComic.title"
+              >
+              <button
+                type="button"
+                class="tm-page-nav"
+                :disabled="currentPageIndex >= comicPages.length - 1"
+                :aria-label="t('cm.tags.nextPage')"
+                @click="navigatePage(1)"
+              >
+                {{ t('cm.tags.nextPage') }}
+              </button>
+            </div>
+
+            <div class="tm-page-tag-panel">
+              <div class="tm-page-tag-header">
+                <span class="tm-page-tag-title">
+                  {{ t('cm.tags.pageTags') }} ({{ currentPageIndex + 1 }}/{{ comicPages.length }})
+                </span>
+                <span v-if="comicsSaving" class="tm-page-saving">{{ t('cm.common.saving') }}</span>
+                <button
+                  type="button"
+                  class="tm-page-close"
+                  :aria-label="t('cm.tags.close')"
+                  @click="closeComicViewer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div class="tm-page-tag-list">
+                <span
+                  v-for="tag in currentPageTags"
+                  :key="tag"
+                  class="tm-chip tm-chip--static tm-page-tag-chip"
+                  :style="chipStyle(tagColor(tag))"
+                >
+                  {{ tag }}
+                  <button
+                    type="button"
+                    class="tm-page-tag-remove"
+                    :aria-label="t('cm.tags.removeTag')"
+                    @click="removePageTag(tag)"
+                  >
+                    ✕
+                  </button>
+                </span>
+                <span v-if="currentPageTags.length === 0" class="tm-page-notags">
+                  {{ t('cm.tags.noPageTags') }}
+                </span>
+              </div>
+
+              <div class="tm-page-tag-add">
+                <input
+                  v-model="comicPageTagSearch"
+                  type="search"
+                  class="tm-page-tag-input"
+                  :placeholder="t('cm.tags.searchTags')"
+                >
+                <div v-if="comicPageTagSearch && filteredComicsTags.length > 0" class="tm-page-tag-suggestions">
+                  <button
+                    v-for="tag in filteredComicsTags"
+                    :key="tag.name"
+                    type="button"
+                    class="tm-page-tag-suggestion"
+                    :style="chipStyle(tagColor(tag.name))"
+                    @click="addPageTag(tag.name)"
+                  >
+                    {{ tag.name }}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </Teleport>
     </div>
-
-    <!-- ── Превью комикса: ComicPageViewer + панель тегов страницы ── -->
-    <ComicPageViewer
-      v-if="preview"
-      :page-url="previewPageUrl"
-      :title="preview ? `${preview.title} — ${t('cm.tags.page', 'стр')} ${previewPageIdx + 1}/${preview?.pages?.length || ''}` : ''"
-      @close="closePreview"
-    />
-
-    <Teleport v-if="preview" to="body">
-      <aside class="cm-page-tags-panel">
-        <div class="cm-page-tags-head">
-          <span class="cm-page-tags-title">{{ t('cm.tags.pageTags', 'Теги страницы') }}</span>
-          <div class="cm-page-tags-nav">
-            <button type="button" class="cm-page-tags-btn" :title="t('cm.tags.prevPage', '←')" @click="prevPage">
-              <PhArrowLeft :size="14" />
-            </button>
-            <button type="button" class="cm-page-tags-btn" :title="t('cm.tags.nextPage', '→')" @click="nextPage">
-              <PhArrowRight :size="14" />
-            </button>
-            <button type="button" class="cm-page-tags-btn" :title="t('cm.tags.close', 'Закрыть')" @click="closePreview">
-              <PhX :size="14" />
-            </button>
-          </div>
-        </div>
-
-        <!-- Миниатюры страниц -->
-        <div class="cm-page-strip">
-          <button
-            v-for="(page, idx) in preview?.pages || []"
-            :key="page.path + idx"
-            type="button"
-            class="cm-page-thumb"
-            :class="{ active: idx === previewPageIdx }"
-            @click="setPreviewPage(idx)"
-          >
-            <img :src="thumbUrl(page.path)" loading="lazy" :alt="`${idx + 1}`" />
-          </button>
-        </div>
-
-        <!-- Текущие теги страницы -->
-        <div class="cm-page-tags-list">
-          <span v-for="tag in pageTags" :key="tag" class="cm-page-tag" :style="{ color: catCache[tag] || '#cccccc' }">
-            {{ tag }}
-            <button
-              type="button"
-              class="cm-page-tag-rm"
-              :title="t('cm.tags.removeTag', 'Удалить тег')"
-              @click="removePageTag(tag)"
-            >
-              <PhTrash :size="11" />
-            </button>
-          </span>
-          <div v-if="!pageTags.length" class="cm-page-tags-empty">
-            {{ t('cm.tags.noPageTags', 'Нет тегов') }}
-          </div>
-        </div>
-
-        <!-- Добавить тег -->
-        <div class="cm-page-tag-add">
-          <input
-            v-model="newPageTag"
-            type="text"
-            class="cm-page-tag-input"
-            :placeholder="t('cm.tags.addTag', 'Добавить тег…')"
-            @keydown.enter="submitPageTag"
-          />
-          <button type="button" class="cm-page-tag-add-btn" :title="t('cm.tags.addTag', 'Добавить тег')" @click="submitPageTag">
-            <PhPlus :size="14" />
-          </button>
-        </div>
-      </aside>
-    </Teleport>
-  </motion.div>
+  </div>
 </template>
 
 <style scoped>
-/* ───────── Табы ───────── */
-.cm-tagmanager {
+/* ═══ Page shell ═══ */
+.tm-page {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  gap: 14px;
   height: 100%;
+  min-height: 0;
+  padding: 16px 20px;
 }
 
-.cm-tabs {
-  display: flex;
+/* ═══ Tab switcher ═══ */
+.tm-tabs {
+  align-self: flex-start;
+  display: inline-flex;
   gap: 4px;
-  padding: 8px 16px 0;
-  border-bottom: 1px solid var(--border);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
   flex-shrink: 0;
 }
 
-.cm-tab {
-  padding: 8px 16px;
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
+.tm-tab {
+  padding: 6px 20px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
   background: transparent;
   color: var(--text2);
+  font-family: inherit;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background var(--transition), color var(--transition);
 }
 
-.cm-tab:hover {
-  color: var(--text);
+.tm-tab:hover {
   background: var(--surface2);
+  color: var(--text);
 }
 
-.cm-tab.active {
-  color: var(--accent);
-  background: var(--surface);
-  border-color: var(--border);
-  position: relative;
+.tm-tab--active,
+.tm-tab--active:hover {
+  background: var(--accent);
+  color: #fff;
 }
 
-.cm-tab.active::after {
-  content: '';
-  position: absolute;
-  bottom: -1px;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: var(--surface);
+.tm-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-/* ───────── Состояния загрузки/ошибки ───────── */
-.cm-loading {
+/* ═══ Two-panel layout ═══ */
+.tm-layout {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 32px;
-  color: var(--text2);
-  font-size: 13px;
-}
-
-.cm-error {
-  padding: 24px 32px;
-  color: var(--danger);
-  font-size: 13px;
-}
-
-/* ───────── Панель «Файлы» (порт легаси-стилей) ───────── */
-.cm-files {
   flex: 1;
-  display: flex;
-  flex-direction: column;
+  gap: 14px;
   min-height: 0;
 }
 
-.cm-files-toolbar {
+/* ═══ LEFT PANEL: tags sidebar ═══ */
+.tm-tags-panel {
+  display: flex;
+  flex-direction: column;
+  width: 250px;
+  min-width: 250px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+/* ── Search boxes (shared) ── */
+.tm-search {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
+  gap: 8px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-  flex-shrink: 0;
+  background: var(--surface);
+  transition: border-color var(--transition), box-shadow var(--transition);
 }
 
-.cm-tb-search {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.tm-search--file {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   flex: 1;
-  max-width: 260px;
-  min-width: 120px;
+  min-width: 160px;
 }
 
-.cm-tb-search-icon {
-  flex-shrink: 0;
+.tm-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+
+.tm-search-icon {
+  width: 15px;
+  height: 15px;
   color: var(--text2);
+  flex-shrink: 0;
 }
 
-.cm-tb-search-input {
+.tm-search-input {
   flex: 1;
   min-width: 0;
-  background: transparent;
   border: none;
   outline: none;
+  background: transparent;
   color: var(--text);
+  font-family: inherit;
   font-size: 13px;
 }
 
-.cm-files-count {
-  font-size: 11px;
+.tm-search-input::placeholder {
   color: var(--text2);
-  flex-shrink: 0;
-  line-height: 28px;
 }
 
-.cm-files-tb-sep {
-  width: 1px;
-  height: 20px;
-  background: var(--border);
+/* ── Scrollable categories list ── */
+.tm-tags-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px 14px;
+}
+
+.tm-panel-empty {
+  padding: 20px 4px;
+  color: var(--text2);
+  font-size: 13px;
+}
+
+.tm-cat {
+  margin-bottom: 14px;
+}
+
+.tm-cat:last-child {
+  margin-bottom: 0;
+}
+
+.tm-cat-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+}
+
+.tm-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
-.cm-files-tb-action {
+.tm-cat-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-cat-count {
+  margin-left: auto;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+  flex-shrink: 0;
+}
+
+/* ── Draggable tag chips ── */
+.tm-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tm-chip {
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: grab;
+  transition: filter var(--transition), transform var(--transition);
+}
+
+.tm-chip:hover {
+  filter: brightness(1.25);
+}
+
+.tm-chip:active {
+  cursor: grabbing;
+  transform: scale(0.96);
+}
+
+.tm-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Static (read-only) chips on file cards */
+.tm-chip--static {
+  cursor: default;
+  font-size: 11px;
+}
+
+.tm-chip--static:hover {
+  filter: none;
+}
+
+/* ═══ RIGHT PANEL: files ═══ */
+.tm-files-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ── Toolbar ── */
+.tm-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tm-tool-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 28px;
-  min-width: 28px;
-  padding: 0 8px;
+  gap: 6px;
+  padding: 7px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text2);
-  font-size: 13px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+
+.tm-tool-btn:hover {
+  background: var(--surface2);
+  color: var(--text);
+  border-color: var(--border-light);
+}
+
+.tm-tool-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tm-tool-btn--narrow {
+  min-width: 64px;
+  justify-content: center;
+}
+
+/* ── Untagged-only toggle ── */
+.tm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--transition), border-color var(--transition);
+}
+
+.tm-toggle:hover {
+  background: var(--surface2);
+  border-color: var(--border-light);
+}
+
+.tm-toggle:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tm-toggle-box {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
   flex-shrink: 0;
 }
 
-.cm-files-tb-action:hover:not(:disabled) {
+.tm-toggle-label {
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color var(--transition);
+}
+
+.tm-toggle:hover .tm-toggle-label {
+  color: var(--text);
+}
+
+.tm-count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+/* ── Grid states ── */
+.tm-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text2);
+  font-size: 14px;
+}
+
+.tm-state--error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* ── Masonry wall wrapper ── */
+.tm-wall-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+/* ── File card ── */
+.tm-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
+}
+
+.tm-card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px var(--shadow);
+  transform: translateY(-1px);
+}
+
+.tm-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tm-thumb {
+  position: relative;
+  width: 100%;
+  background: var(--surface2);
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+}
+
+.tm-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tm-video-badge {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.tm-card-info {
+  padding: 8px 10px 10px;
+}
+
+.tm-card-name {
+  margin-bottom: 6px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tm-card-notags {
+  color: var(--text2);
+  font-size: 11px;
+  font-style: italic;
+}
+
+/* ═══ Pagination ═══ */
+.tm-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.tm-page-btn {
+  min-width: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+
+.tm-page-btn:hover:not(:disabled):not(.tm-page-btn--active) {
   background: var(--surface2);
   color: var(--text);
-  border-color: var(--accent);
+  border-color: var(--border-light);
 }
 
-.cm-files-tb-action.active {
-  background: var(--accent-glow);
-  color: var(--accent);
+.tm-page-btn--active,
+.tm-page-btn--active:hover {
+  background: var(--accent);
   border-color: var(--accent);
+  color: #fff;
 }
 
-.cm-files-tb-action:disabled {
+.tm-page-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }
 
-.cm-files-tb-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text2);
-  letter-spacing: 0.3px;
-  flex-shrink: 0;
+.tm-page-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.cm-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
+.tm-page-ellipsis {
+  padding: 0 3px;
   color: var(--text2);
   font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
-  flex-shrink: 0;
+  user-select: none;
 }
 
-.cm-action-btn:hover {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-.cm-action-btn.active {
-  background: var(--accent-glow);
-  color: var(--accent);
-  border-color: var(--accent);
-}
-
-.cm-files-body {
+/* ═══ COMICS TAB ═══ */
+.tm-comics {
+  display: flex;
   flex: 1;
-  display: flex;
+  gap: 14px;
   min-height: 0;
-  gap: 16px;
-  padding: 16px;
 }
 
-/* ───────── Левая панель категорий ───────── */
-.cm-tag-panel {
-  width: 240px;
-  flex-shrink: 0;
+/* Right panel: grid states + scrollable masonry wall */
+.tm-comics-panel {
   display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.cm-files-left-search {
-  padding: 10px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.cm-tag-search-input {
-  width: 100%;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface2);
-  color: var(--text);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.cm-tag-search-input:focus {
-  border-color: var(--accent);
-}
-
-.cm-files-left-content {
   flex: 1;
-  overflow-y: auto;
-  padding: 10px;
-  display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.cm-files-left-section-title {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 6px;
-}
-
-.cm-files-left-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.cm-files-left-empty,
-.cm-files-gallery-empty {
-  padding: 16px;
-  color: var(--text2);
-  font-size: 13px;
-  text-align: center;
-}
-
-/* ───────── Чипы тегов ───────── */
-.tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 8px;
-  border-radius: 20px;
-  font-size: 12px;
-  cursor: grab;
-  user-select: none;
-  transition: transform 0.1s;
-}
-
-.tag-chip:active {
-  cursor: grabbing;
-  transform: scale(0.95);
-}
-
-.tag-chip.dragging {
-  opacity: 0.4;
-}
-
-.cm-tags-count-badge {
-  opacity: 0.5;
-  font-size: 10px;
-}
-
-/* ───────── Сетка файлов ───────── */
-.cm-files-right {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
 
-.cm-files-right-scroll {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.cm-files-gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--thumb-size), 1fr));
-  gap: 10px;
-  padding-bottom: 12px;
-}
-
-.cm-files-gallery.fixed {
-  --grid-cols: 6;
-  grid-template-columns: repeat(var(--grid-cols), 1fr);
-}
-
-.file-card {
-  position: relative;
+/* ── Comic card ── */
+.tm-comic-card {
+  overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--surface);
-  overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+  transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
 }
 
-.file-card:hover {
+.tm-comic-card:hover {
   border-color: var(--accent);
-  box-shadow: 0 4px 12px var(--shadow);
-  transform: translateY(-2px);
+  box-shadow: 0 4px 14px var(--shadow);
+  transform: translateY(-1px);
 }
 
-.file-card.tag-dragover {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow);
+.tm-comic-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.file-card-thumb {
-  aspect-ratio: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--surface2);
-  overflow: hidden;
+.tm-comic-cover {
   position: relative;
-}
-
-.file-card-thumb img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.file-card-fallback {
-  color: var(--text2);
-  opacity: 0.5;
-}
-
-.file-card-video-badge {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  color: #fff;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
-}
-
-.file-card-name {
-  padding: 6px 8px;
-  font-size: 11px;
-  color: var(--text2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ───────── Пагинация ───────── */
-.cm-files-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 10px 0 0;
-  flex-shrink: 0;
-}
-
-.page-num-ellipsis {
-  color: var(--text2);
-  font-size: 11px;
-  padding: 0 2px;
-}
-
-/* ───────── Таб «Комиксы» ───────── */
-.cm-comics-tags-grid {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.cm-comics-tags-grid-inner {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-}
-
-.cm-comic-card {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  overflow: hidden;
-  cursor: pointer;
-  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
-}
-
-.cm-comic-card:hover {
-  border-color: var(--accent);
-  box-shadow: 0 4px 12px var(--shadow);
-  transform: translateY(-2px);
-}
-
-.cm-comic-card.tag-dragover {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow);
-}
-
-.cm-comic-card.has-tags {
-  border-color: var(--success);
-}
-
-.cm-comic-cover {
   aspect-ratio: 3 / 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   background: var(--surface2);
   overflow: hidden;
 }
 
-.cm-comic-cover img {
+.tm-comic-cover-img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
 }
 
-.cm-comic-fallback {
-  color: var(--text2);
-  opacity: 0.5;
+.tm-comic-cover-fallback {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(240px 160px at 50% 30%, var(--accent-glow), transparent 70%),
+    var(--surface2);
 }
 
-.cm-comic-info {
-  padding: 8px 10px;
+/* Source badge (top-left corner) */
+.tm-comic-source {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
 }
 
-.cm-comic-title {
-  display: block;
+.tm-comic-info {
+  padding: 8px 10px 10px;
+}
+
+.tm-comic-title {
+  margin-bottom: 6px;
+  color: var(--text);
   font-size: 12px;
   font-weight: 600;
-  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.cm-comic-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.cm-comic-pages {
-  font-size: 10px;
-  color: var(--text2);
-}
-
-.cm-comic-site-badge {
-  font-size: 9px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent-glow);
-  color: var(--accent);
-  text-transform: uppercase;
-}
-
-.cm-comics-tags-empty {
-  grid-column: 1 / -1;
-  padding: 24px;
-  color: var(--text2);
-  text-align: center;
-}
-
-/* ───────── Панель тегов страницы (поверх ComicPageViewer) ───────── */
-.cm-page-tags-panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 300px;
-  z-index: calc(var(--z-modal, 10000) + 10);
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-  gap: 10px;
-  animation: cm-panel-slide 0.2s ease;
-}
-
-@keyframes cm-panel-slide {
-  from { transform: translateX(24px); opacity: 0; }
-  to   { transform: translateX(0); opacity: 1; }
-}
-
-.cm-page-tags-head {
+.tm-comic-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.cm-page-tags-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.cm-page-tags-nav {
+/* ── Page viewer overlay ── */
+.tm-page-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
   display: flex;
-  gap: 4px;
-}
-
-.cm-page-tags-btn {
-  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text2);
-  cursor: pointer;
-  transition: all 0.15s;
+  padding: 24px;
+  background: var(--overlay);
+  backdrop-filter: blur(4px);
 }
 
-.cm-page-tags-btn:hover {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.cm-page-strip {
+.tm-page-viewer {
   display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  flex-shrink: 0;
-}
-
-.cm-page-thumb {
-  width: 52px;
-  height: 70px;
-  flex-shrink: 0;
-  border: 2px solid transparent;
-  border-radius: 6px;
+  width: min(1200px, 96vw);
+  height: min(860px, 92vh);
   overflow: hidden;
-  background: var(--surface2);
-  cursor: pointer;
-  padding: 0;
-  transition: border-color 0.15s;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
 }
 
-.cm-page-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.cm-page-thumb.active {
-  border-color: var(--accent);
-}
-
-.cm-page-tags-list {
-  flex: 1;
-  overflow-y: auto;
+.tm-page-viewer-main {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-content: flex-start;
-}
-
-.cm-page-tag {
-  display: inline-flex;
+  flex: 1;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 16px;
-  background: var(--surface2);
-  font-size: 12px;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
 }
 
-.cm-page-tag-rm {
+.tm-page-nav {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--text2);
-  cursor: pointer;
-  padding: 0;
-  opacity: 0.6;
-  transition: opacity 0.15s, color 0.15s;
-}
-
-.cm-page-tag-rm:hover {
-  opacity: 1;
-  color: var(--danger);
-}
-
-.cm-page-tags-empty {
-  color: var(--text2);
-  font-size: 12px;
-  padding: 8px;
-}
-
-.cm-page-tag-add {
-  display: flex;
-  gap: 6px;
+  width: 36px;
+  height: 48px;
   flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text2);
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
 }
 
-.cm-page-tag-input {
+.tm-page-nav:hover:not(:disabled) {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.tm-page-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tm-page-nav:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tm-page-image {
   flex: 1;
   min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface2);
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* ── Page tag panel ── */
+.tm-page-tag-panel {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tm-page-tag-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
   color: var(--text);
   font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s;
+  font-weight: 700;
 }
 
-.cm-page-tag-input:focus {
-  border-color: var(--accent);
+.tm-page-tag-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.cm-page-tag-add-btn {
+.tm-page-saving {
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tm-page-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border);
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--text2);
+  font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s;
-  flex-shrink: 0;
+  transition: background var(--transition), color var(--transition);
 }
 
-.cm-page-tag-add-btn:hover {
+.tm-page-close:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.tm-page-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tm-page-tag-list {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+
+.tm-page-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 9px;
+}
+
+.tm-page-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.tm-page-tag-remove:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.tm-page-notags {
+  color: var(--text2);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.tm-page-tag-add {
+  position: relative;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.tm-page-tag-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.tm-page-tag-input:focus {
+  outline: none;
   border-color: var(--accent);
-  color: var(--accent);
+}
+
+.tm-page-tag-suggestions {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 4px);
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 200px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.tm-page-tag-suggestion {
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter var(--transition);
+}
+
+.tm-page-tag-suggestion:hover {
+  filter: brightness(1.25);
+}
+
+/* ── Comics tab responsive ── */
+@media (max-width: 900px) {
+  .tm-comics {
+    flex-direction: column;
+  }
+
+  .tm-page-viewer {
+    flex-direction: column;
+  }
+
+  .tm-page-tag-panel {
+    width: 100%;
+    max-height: 40%;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* ═══ Responsive ═══ */
+
+/* Narrow screens: stack panels vertically */
+@media (max-width: 900px) {
+  .tm-page {
+    padding: 12px;
+  }
+
+  .tm-layout {
+    flex-direction: column;
+  }
+
+  .tm-tags-panel {
+    width: 100%;
+    min-width: 0;
+    max-height: 220px;
+  }
+
+  .tm-tags-scroll {
+    padding: 8px 10px 10px;
+  }
+}
+
+/* Very narrow: toolbar wraps tighter, tabs stretch */
+@media (max-width: 560px) {
+  .tm-tabs {
+    align-self: stretch;
+  }
+
+  .tm-tab {
+    flex: 1;
+  }
+
+  .tm-search--file {
+    min-width: 100%;
+  }
 }
 </style>

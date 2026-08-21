@@ -23,7 +23,7 @@
  *      GET /api/content-mgmt/files-without-tags,
  *      POST /api/tags, POST /api/save_file.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import MasonryWall from '../../components/masonry-wall.vue'
@@ -206,6 +206,17 @@ function isVideo(file: GalleryFile): boolean {
 
 function thumbUrl(file: GalleryFile): string {
   return `/api/thumbnail?path=${encodeURIComponent(file.path)}`
+}
+
+/** Thumb load bookkeeping: skeleton pulses until the img fires @load (or @error). */
+const loadedThumbs = reactive(new Set<string>())
+
+function markThumbLoaded(path: string): void {
+  loadedThumbs.add(path)
+}
+
+function isThumbLoaded(path: string): boolean {
+  return loadedThumbs.has(path)
 }
 
 /** First 4 tags of a file for the card chips row. */
@@ -932,12 +943,16 @@ watch(selectedComic, (comic) => {
                 @drop="onDrop($event, item.path)"
               >
                 <div class="tm-thumb">
+                  <div v-show="!isThumbLoaded(item.path)" class="tm-thumb-skeleton"></div>
                   <img
                     :src="thumbUrl(item)"
                     :alt="item.name"
                     class="tm-thumb-img"
+                    :class="{ 'tm-thumb-img--loaded': isThumbLoaded(item.path) }"
                     loading="lazy"
                     draggable="false"
+                    @load="markThumbLoaded(item.path)"
+                    @error="markThumbLoaded(item.path)"
                   >
                   <span v-if="isVideo(item)" class="tm-video-badge">{{ t('cm.tagfetch.video') }}</span>
                 </div>
@@ -1644,19 +1659,49 @@ watch(selectedComic, (comic) => {
   outline-offset: 1px;
 }
 
+/* Photo-first thumb (recipe: ContentSearchCard .cs-card-thumb) — natural aspect,
+   masonry absorbs varying card heights. Skeleton pulses underneath until @load. */
 .tm-thumb {
   position: relative;
   width: 100%;
+  min-height: 120px;
   background: var(--surface2);
-  aspect-ratio: 3 / 4;
   overflow: hidden;
+}
+
+.tm-thumb-skeleton {
+  position: absolute;
+  inset: 0;
+  background: var(--surface3);
+  animation: tm-thumb-pulse 1.6s ease-in-out infinite;
 }
 
 .tm-thumb-img {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.tm-thumb-img--loaded {
+  opacity: 1;
+}
+
+@keyframes tm-thumb-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-thumb-skeleton {
+    animation: none;
+  }
 }
 
 .tm-video-badge {

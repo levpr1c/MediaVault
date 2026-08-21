@@ -38,11 +38,11 @@
   --surface3:#383838;
   --text:#e0e0e0;
   --text2:#999;
-  --accent:#64b5f6;
-  --accent-hover:#42a5f5;
+  --accent:#ff9800;
+  --accent-hover:#fb8c00;
   --border:#333;
   --border-light:#555;
-  --accent-glow:rgba(100,181,246,0.12);
+  --accent-glow:rgba(255,152,0,0.14);
   --brand:#34d399;
   --shadow:rgba(0,0,0,0.3);
   --transition:0.2s ease;
@@ -55,6 +55,9 @@
   --pt-run:#3b82f6;
   --pt-idle:#4b5563;
   --pt-track:#374151;
+  /* Radius scale (mockup cm-glass): panels 12px / cards 10px / buttons 8px
+     (= --radius, the var() default most components use) / chips 6px.
+     Pills stay 999px, dots/circles 50%. Keep overrides on this scale. */
   --radius:8px;
   --radius-card:14px;
   --radius-inner:10px;
@@ -71,12 +74,12 @@
   --surface2:#e8e8e8;
   --text:#1a1a1a;
   --text2:#666;
-  --accent:#4a90d9;
-  --accent-hover:#357abd;
+  --accent:#ef6c00;
+  --accent-hover:#e65100;
   --border:#ddd;
   --surface3:#d4d4d4;
   --border-light:#eee;
-  --accent-glow:rgba(74,144,217,0.12);
+  --accent-glow:rgba(239,108,0,0.14);
   --brand:#34d399;
   --shadow:rgba(0,0,0,0.1);
 }

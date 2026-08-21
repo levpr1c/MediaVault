@@ -346,6 +346,7 @@ onMounted(() => {
   background: var(--surface2);
   color: var(--text2);
   cursor: pointer;
+  font-family: inherit;
   transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 

@@ -200,6 +200,7 @@ onUnmounted(() => {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  font-family: inherit;
   transition: background 0.15s;
 }
 

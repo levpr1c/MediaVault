@@ -332,6 +332,7 @@ function toggleLocale() {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  font-family: inherit;
   transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 

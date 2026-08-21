@@ -243,6 +243,7 @@ onUnmounted(() => {
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
+  font-family: inherit;
   transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 

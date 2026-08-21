@@ -142,6 +142,7 @@ function onAiChange(e: Event): void {
   cursor: pointer;
   transition: all 0.2s;
   white-space: nowrap;
+  font-family: inherit;
 }
 
 .cs-source-pill:hover {

@@ -1,28 +1,28 @@
-# AGENTS.md — services (бизнес-логика)
+# AGENTS.md — src/app/services (бизнес-логика)
 
 ## OVERVIEW
-Слой бизнес-логики MediaVault: HTTP-клиенты внешних API, разбор тегов, тумбнейлы, метрики, фоновая работа. Потребляется роутерами `src/app/routes/` и задачами `src/app/tasks/`. 9 модулей, ~1655 LOC, все < 400 LOC — без оверсайза.
+Слой бизнес-логики: HTTP-клиенты внешних API, разбор тегов, тумбнейлы, метрики. Потребляется routes/ и tasks/. 8 модулей ~1650 LOC, все <400 — оверсайза нет.
 
 ## MODULE INDEX
 | Модуль | LOC | Ответственность |
 |--------|-----|-----------------|
-| `booru_client.py` | 399 | HTTP-клиент к Rule34/Danbooru/EHentai/NHentai: таймауты, ретраи, headers |
-| `tag_resolver.py` | 320 | Разрешение алиасов тегов (синонимы → канон) |
-| `thumbnail.py` | 293 | Тумбнейлы AVIF: Pillow (картинки), FFmpeg (видео), dhash |
-| `metrics.py` | 222 | Реестр метрик: читается `routes/metrics.py` + пишется `tasks/metrics_snapshot.py` |
-| `workers.py` | 188 | Помощники фоновых задач (async-обёртки, запуск) |
-| `content_classifier.py` | 125 | Классификация контента: rating / class |
-| `backup.py` | 58 | `create_db_backup()` на старте приложения: `asyncio.to_thread`, нефатально |
-| `tag_extractor.py` | 49 | Извлечение тегов из ответов API |
-| `__init__.py` | 1 | Маркер namespace, без ре-экспортов |
+| booru_client.py | 399 | HTTP-клиент Rule34/Danbooru/EHentai/NHentai: таймауты, ретраи, headers |
+| tag_resolver.py | 320 | Разрешение алиасов тегов (синоним → канон); покрытие 13% |
+| thumbnail.py | 293 | AVIF-тумбнейлы: Pillow (img), FFmpeg (video), dhash |
+| metrics.py | 222 | Реестр метрик: читает routes/metrics.py, пишет tasks/metrics_snapshot.py; покрытие 99% |
+| workers.py | 188 | Помощники фоновых задач; покрытие 0% |
+| content_classifier.py | 125 | Классификация контента rating/class |
+| backup.py | 91 | create_db_backup() на старте: to_thread, нефатально |
+| tag_extractor.py | 49 | Извлечение тегов из ответов API; покрытие 0% |
 
 ## CONVENTIONS
-- Импорты `from app.services.X import ...` — через `sys.path` (см. корневой AGENTS.md).
-- HTTP-слой: только здесь, роутеры не ходят в сеть напрямую; см. `backends/` для клиентов API-источников.
-- `booru_client`: таймауты и ретраи обязательны; ошибки наружу отдаются глобальными exception handler'ами в `create_app` (см. src/app/AGENTS.md).
-- Метрики: регистрировать счётчики в `metrics.py`, не плодить инлайн-подсчёты в роутах.
-- `backup.py`: ошибки бэкапа не валят старт — только `log_error()`.
+- Импорты `from app.services.X import ...`.
+- Сеть — только здесь; роутеры не ходят в сеть напрямую (клиенты источников — в backends/).
+- booru_client: таймауты и ретраи обязательны; ошибки наружу — глобальными handler'ами create_app.
+- Метрики: регистрировать в metrics.py, не плодить инлайн-подсчёты в роутах.
+- backup.py: ошибки бэкапа не валят старт — только log_error().
 
 ## NOTES
-- ⚠ Дублирование медиа-хелперов: dhash / dimensions / aspect-ratio / ffprobe-audio продублированы в `services/thumbnail.py`, `tasks/scan.py`, `tasks/content_search.py`, `routes/media.py` — при правках синхронизировать везде.
-- Связка «клиент → классификатор → тумбнейл» повторяется для каждого источника контента; добавление источника = правка в 3+ местах (см. анти-паттерн if/elif в корневом AGENTS.md).
+- ⚠ Дублирование медиа-хелперов (dhash/dimensions/aspect-ratio/ffprobe-audio): здесь thumbnail.py + tasks/scan.py + tasks/content_search.py + routes/media.py — синхронизировать все копии.
+- Связка «клиент → классификатор → тумбнейл» повторяется на каждый источник; новый источник = правки в 3+ местах.
+- Покрытие тестами: workers.py и tag_extractor.py = 0% — при изменениях тестов ждать не от кого, проверять руками.

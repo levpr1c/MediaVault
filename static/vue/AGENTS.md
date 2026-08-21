@@ -1,70 +1,74 @@
 # MEDIAVAULT VUE 3 FRONTEND
 
-**Сгенерировано:** 2026-08-09 · Дочерний от корневого AGENTS.md · Package `static/vue/`
+**Сгенерировано:** 2026-08-22 · Дочерний от корневого AGENTS.md
 
 ## OVERVIEW
-Vue 3 + TS + Vite + Tailwind CSS v4. НЕ SPA: пять независимых Vite-сборок в одном пакете. Основной `main.ts` (lightbox-синглтон + условный виджет), отдельные сборки админки (`src/admin/`), mediavault, content-mgmt и настроек (`src/settings/`), CSS-first Tailwind v4 (`@import "tailwindcss"` — файла tailwind.config НЕТ). Внешние deps: `@phosphor-icons/vue`, `vue-router`, `pinia`, `vue-i18n`, `echarts` (Chart.js убран). `@primeicons/vue` и `@yeger/vue-masonry-wall` УДАЛЕНЫ (masonry завендорен в `masonry-wall.vue`).
+Vue 3 + TS + Vite + Tailwind v4 (CSS-first, tailwind.config НЕТ). НЕ одно SPA: ШЕСТЬ независимых Vite-сборок. Deps: vue-router, pinia 4, vue-i18n 11, echarts, @phosphor-icons/vue, motion-v (MotionPlugin), @ibm/plex-sans. Masonry завендорен (`masonry-wall.vue`).
 
 ## STRUCTURE
 ```
 static/vue/
 ├── src/
-│   ├── main.ts            # вход: lightbox-синглтон + условные монтирования
-│   ├── App.vue            # корневой компонент (используется admin)
-│   ├── style.css          # 1 строка: @import "tailwindcss"
-│   ├── components/
-│   │   ├── Lightbox.vue           # 1424 строки — монолит, mid-split
-│   │   ├── LightboxShell.vue 95 · LightboxPanel.vue 680
-│   │   ├── LightboxToolbar.vue 234 · LightboxGallery.vue 515 · LightboxManga.vue 451
-│   │   ├── ContentSearch.vue 908 · ContentSearch{Card,JrDialog,Pagination,Results,SearchBar,SourceBar}.vue
-│   │   ├── ContentSearchShared.ts · masonry-wall.vue (vendored)
-│   ├── admin/             # отдельное суб-приложение → свой AGENTS.md (src/admin/AGENTS.md)
-│   ├── settings/          # settings.ts (entry) · style.css (токены-зеркало base.css) · SettingsApp.vue 590 · mount.ts · stores/useSettingsStore.ts (Pinia)
-│   ├── composables/       # useMasonry, useMediaQuery, useMediaUrl, useViewportSize
-│   ├── hooks/             # useDownload, usePlugins, useSearch
-│   ├── i18n/              # index.ts + locales/{en,ru}.json (vue-i18n)
-│   └── __tests__/         # 15 vitest-файлов (169 it) — unit-тесты co-located
-├── tests/e2e/             # 3 spec: lightbox 20 · admin 4 · metrics 4 (28 тестов)
-├── index.html · admin.html · settings.html · vite.config.ts · vite.admin.config.ts · vite.settings.config.ts · vitest.config.ts
-└── tsconfig.json · package.json
+│   ├── main.ts              # 14 строк: legacy-bridge импорты + mountLightbox()
+│   ├── lightbox/mount.ts    # синглтон lightbox: window.Lb/__lbState, double-mount guard, popstate-close (201)
+│   ├── components/          # Lightbox.vue 1424 (монолит!) + Shell 95/Panel 680/Toolbar 234/Gallery 515/Manga 451; masonry-wall
+│   ├── mediavault/          # SPA галереи (~5.5k): MediaVaultApp 102, router 43, stores/useMediaVaultStore 67,
+│   │                        #   hooks/ (useSearch 388, useDownload 241, usePlugins 82),
+│   │                        #   views/ (ComicsCatalogView 613, ComicReaderView 261, search/SearchView 10),
+│   │                        #   components/ (ContentSearch 898 + Card/SearchBar/SourceBar/JrDialog/Pagination/Results, ComicViewerModal 373)
+│   ├── content-mgmt/        # SPA тегирования (~6k) → СВОЙ AGENTS.md
+│   ├── admin/               # SPA админки → СВОЙ AGENTS.md (src/admin/)
+│   ├── portal/              # login/home/setup SPA (~3.6k): SetupApp 721, HomeApp 332, LoginApp 117, routes.ts, store.ts;
+│   │                        #   ⚠ setup-wizard-example.html 997 LOC — мёртвый артефакт
+│   ├── settings/            # standalone настройки: SettingsApp 433, stores/useSettingsStore 123
+│   ├── shared/              # кросс-апп: viewer/ComicViewer.vue 1030 (+types, spreadLayout), AppHeader 272,
+│   │                        #   notify/ (NotifyHost 229, useNotify), fx/themeWave 94
+│   ├── composables/         # useMasonry, useMediaQuery, useMediaUrl, useViewportSize
+│   ├── i18n/                # index.ts + locales/{en,ru}.json (vue-i18n)
+│   └── __tests__/           # 34 vitest-файла, ~355 it()
+├── tests/e2e/               # playwright: lightbox 20 · admin 4 · metrics 4 · spa-smoke 4 (=32)
+├── vite.config.ts           # lightbox (root): iife + inlineDynamicImports → lightbox.js; Tailwind ЗДЕСЬ
+└── vite.{admin,mediavault,content-mgmt,settings,portal}.config.ts  # es/code-split; Tailwind ТОЛЬКО в content-mgmt (остальные 4 — ручные CSS-переменные)
 ```
 
-## ENTRY POINTS
-- **`src/main.ts` — не SPA.** Всегда: lightbox-синглтон (detached `<div data-v-lightbox>` на body, `reactive()` state, `window.Lb.open/close` + `window.__lbState`). Bridge-импорты 3 legacy-модулей (gallery/lightbox, find-originals, tagfetch/auto) — намеренно, документировано в файле. Условное монтирование: `#mv-content-search` → lazy `ContentSearch.vue`. Настройки в lightbox-бандл НЕ входят (отдельная сборка, см. ниже). `popstate` → закрыть лайтбокс.
-- **`src/admin/admin.ts` — свой вход.** `createApp(AdminApp)` + Pinia + i18n + vue-router, `mount('#mv-admin-app')`. В `main.ts` НЕ входит.
-- **`src/settings/settings.ts` — свой вход (standalone).** `initSettings()` из `./mount` (`mountSettingsApp`: Pinia + i18n + SettingsApp.vue) + `./style.css` (токены). Рендерит `templates/settings.html` → `/static/dist/settings/assets/settings.js`. В `main.ts` НЕ входит.
+## ENTRY POINTS & MOUNTING
+| Bundle | Вход | Template | Контейнер |
+|--------|------|----------|-----------|
+| lightbox.js | main.ts → lightbox/mount | templates/base.html (середина script-стека) | detached div, window.Lb |
+| admin | src/admin/admin.ts | admin.html (standalone) | #mv-admin-app |
+| mediavault | src/mediavault/mediavault.ts | mediavault.html (standalone) | #app; роут /mediavault/search оборачивает ContentSearch |
+| content-mgmt | content-mgmt.ts | content-mgmt.html (standalone) | #app |
+| settings | settings/settings.ts | settings.html (standalone) | #app |
+| portal | portal/portal.ts | login.html + home.html + setup.html (standalone) | #app |
+
+- ContentSearch БОЛЬШЕ НЕ ленивый виджет в main.ts (#mv-content-search удалён) — это роут mediavault SPA (deep-link ?site=/?q=).
+- Топ-level `hooks/` УДАЛЁН — переехал в mediavault/hooks/.
 
 ## BUILD
-Пять конфигов, все обязательны. Вывод → `../dist` (= `static/dist/`, gitignored; сейчас собран: lightbox.js, mediavault-vue.css, admin/, mediavault/, content-mgmt/, settings/).
-- **`vite.config.ts`**: base `/static/dist/`, формат **iife** + `inlineDynamicImports` → один `lightbox.js`; `cssCodeSplit: false` → `mediavault-vue.css`; CSS modules `camelCaseOnly`; Tailwind-плагин.
-- **`vite.admin.config.ts`**: base `/static/dist/admin/`, формат **es** (code-split), вход `admin.html` → `assets/admin.js`; Tailwind-плагина НЕТ — админка на ручных CSS-переменных; `src/admin/style.css` дублирует :root-токены намеренно (комментарий "Do not remove").
-- **`vite.mediavault.config.ts`**: base `/static/dist/mediavault/`, формат **es** (code-split), вход `mediavault.html` → `assets/mediavault.js`; Tailwind-плагина НЕТ.
-- **`vite.content-mgmt.config.ts`**: base `/static/dist/content-mgmt/`, формат **es** (code-split), вход `content-mgmt.html` → `assets/content-mgmt.js`; Tailwind-плагина НЕТ.
-- **`vite.settings.config.ts`**: base `/static/dist/settings/`, формат **es** (code-split), вход `settings.html` → `assets/settings.js`; Tailwind-плагина НЕТ — зеркало admin-сборки; `src/settings/style.css` дублирует :root-токены base.css намеренно (комментарий "Do not remove").
-- `npm run build` = `vue-tsc --noEmit && vite build` (корневая сборка, чистит `dist/`), затем **5 сборок параллельно** (`concurrently --kill-others-on-fail`): admin, mediavault, content-mgmt, settings, portal (у каждой свой подкаталог `../dist/<sub>/`, `emptyOutDir` бьёт только по нему). ⚠ Не использовать `npm-run-all` — падает на не-semver версии пакета `1.4.7.2` («Invalid version»).
+`npm run build` = `vue-tsc --noEmit && vite build` (корневая, ЧИСТИТ весь dist/) → затем 5 суб-сборок ПАРАЛЛЕЛЬНО (`concurrently --kill-others-on-fail`; у каждой emptyOutDir только свой `../dist/<sub>/`). ⚠ npm-run-all НЕ использовать — падает на не-semver версии `1.4.7.2`.
 
 ## TS / TESTS
-- **tsconfig**: `strict`, `verbatimModuleSyntax` (`import type` обязателен), `isolatedModules`, `allowImportingTsExtensions`, `noEmit` (проверяет vue-tsc), target ES2020, `moduleResolution: bundler`, alias `@/* → ./src/*`. `tests/e2e/` НЕ в `include` (в typecheck не попадает).
-- **vitest 4**: happy-dom, `globals: true`, include ТОЛЬКО `src/**/*.{test,spec}.{js,ts}` → unit-тесты co-located в `src/__tests__/`.
-- **e2e** (`tests/e2e/playwright.config.ts`): baseURL `http://localhost:5050` (или `$BASE_URL`), chromium only, self-skip при недоступном сервере (`test.skip(!ok)`). Требует ЖИВОЙ сервер. Креды e2e = live-DB `admin`/`admin` (≠ pytest `admin`/`admin123`).
+- tsconfig: strict, verbatimModuleSyntax (`import type` обязателен), isolatedModules, noEmit, alias `@/* → ./src/*`; tests/e2e вне include.
+- vitest 4: happy-dom, globals:true, только `src/**/*.{test,spec}.*`.
+- e2e: baseURL :5050 (или $BASE_URL), chromium, self-skip без живого сервера. Креды e2e = live-DB admin/admin (≠ pytest admin/admin123).
 
 ## CONVENTIONS
-- Синглтон, не SPA. Состояние: `reactive()` в main.ts; Pinia в admin + settings (не в lightbox).
-- Иконки — `@phosphor-icons/vue`. Локализация — vue-i18n; backend имеет ОТДЕЛЬНЫЙ LOCALE dict — синхронизировать вручную.
-- Новые async-компоненты — lazy-import с условным монтированием по контейнеру.
+- Lightbox = синглтон (reactive state + window.Lb API), не роут. Pinia: admin/settings/mediavault/portal — но НЕ lightbox.
+- Иконки @phosphor-icons/vue; i18n vue-i18n — backend LOCALE отдельная система, синхронизировать вручную.
+- Новые async-компоненты — lazy-import по контейнеру. MotionPlugin подключён в lightbox/content-mgmt/mediavault монтах.
+- style.css каждого standalone-приложения содержит :root токены-зеркало base.css с пометкой «Do not remove» (без них var()-циклы → прозрачный фон).
 
 ## ANTI-PATTERNS
-- `Lightbox.vue` 1424-строчный монолит (идут в split: Shell/Panel/Toolbar/Gallery/Manga уже выделены). `ContentSearch.vue` 908.
-- `hooks/` И `composables/` сосуществуют (React-нейминг протёк в Vue).
-- `window.Lb` / `window.__lbState` — глобальный API без type-safe интеграции.
-- Legacy-импорты в `main.ts` — кросс-граничный bridge.
-- Тесты ассертят сырой CSS через `cssBlock()` — переименование селектора ломает тесты, не ломая UI.
+- Lightbox.vue 1424 — неразбитый монолит (split начат: Shell/Panel/Toolbar/Gallery/Manga выделены).
+- Тесты ассертят сырой CSS через cssBlock() — переименование селектора ломает тесты, не UI.
+- portal/src/setup-wizard-example.html — мёртвый артефакт 997 LOC.
+- window.Lb/__lbState — нетипизированные глобалы.
 
 ## COMMANDS
 ```bash
-cd static/vue && npm run build        # vue-tsc && vite (root) && 5 сборок параллельно (concurrently)
-cd static/vue && npm run dev          # vite dev-сервер
-cd static/vue && npm run test         # vitest run (unit, src/__tests__)
-cd static/vue && npm run test:e2e     # playwright, НУЖЕН живой сервер на :5050
-cd static/vue && npm run type-check   # vue-tsc --noEmit
+cd static/vue && npm run build        # все 6 сборок
+npm run build:{admin,mediavault,content-mgmt,settings,portal}  # одиночная
+npm run type-check                    # vue-tsc --noEmit
+npm run test                          # vitest run
+npm run test:e2e                      # нужен живой сервер :5050
 ```

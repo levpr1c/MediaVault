@@ -1,70 +1,49 @@
-# tests/ — PYTEST SUITE (Python backend)
+# tests/ — PYTEST SUITE (backend)
 
-> CHILD of root AGENTS.md — ruff/pytest config живёт там, сюда не дублировать.
-> Vue-тесты ОТДЕЛЬНЫ: `static/vue/src/__tests__/` (vitest) + `static/vue/tests/e2e/` (playwright) — см. `static/vue/AGENTS.md`.
+> Дочерний root AGENTS.md — ruff/pytest конфиг там, не дублировать. Vue-тесты отдельно: static/vue/src/__tests__ (vitest) + static/vue/tests/e2e (playwright).
 
 ## OVERVIEW
-21 файл + `conftest.py` + `__init__.py` (пустой), ПЛОСКАЯ структура (без поддиректорий), ~164 test-функции.
-Backend: FastAPI **TestClient** (НЕ Flask). `asyncio_mode = "auto"` — декораторов `@pytest.mark.asyncio` НЕТ. Импорты `from app import ...` / `from backends...` (без `src.`-префикса) — задаётся `pythonpath=["src"]` в root pyproject.
-Докстринги кодируют историю инцидентов + теги задач (Metis/T-numbers).
+35 файлов, ~269 тест-функций, ПЛОСКАЯ структура. FastAPI **TestClient**; `asyncio_mode="auto"` — декораторов @pytest.mark.asyncio НЕТ. Импорты `from app import ...` без src.-префикса (`pythonpath=["src"]`). Докстринги кодируют историю инцидентов + теги задач (T/Metis/C/D/B-numbers) — НЕ стирать.
 
-## THE SACRED IMPORT ORDER (conftest.py) — #1 конвенция, НЕ ПЕРЕСТАВЛЯТЬ
-Всё на уровне ИМПОРТА модуля (не в фикстурах), до любых `from app import ...`:
-1. `tempfile.mkstemp` → временный путь БД.
-2. `mkdtemp` → временный каталог настроек.
-3. `mkdtemp(prefix='mv_media_')` + `thumbs/` → временный media_dir (Metis M7).
-4. `importlib.util.spec_from_file_location('app.config', src/app/config.py)` — грузит config.py САМ по себе и регистрирует в `sys.modules` под ОБОИМИ именами: `app.config` и `src.app.config`.
-5. Патч `_DB_PATH`/`_DB_DIR`/`SETTINGS_DIR`/`SETTINGS_FILE` — ДО импорта `app` (его `__init__` → `database.py` на модульном уровне биндит `_DB_PATH` и создаёт async_engine).
-6. Только теперь: `import pytest`, `TestClient`, `create_app`.
-7. `_app = create_app(settings=_TEST_SETTINGS)` — модульный, ОБЩИЙ для всех тестов (тесты НЕ изолированы!).
-8. Bootstrap БД: `alembic upgrade head` из `src/alembic.ini`. Трюк: `cfg.get_main_option('script_location')` читается ДО `cfg.config_file_name = None` (чтение мемоизируется; обнуление после — иначе env.py сделает `fileConfig` и задизейблит логгеры → ломает caplog-тесты).
-9. Raw `sqlite3` INSERT: admin/admin123 role=admin (в обход app.database), затем `_invalidate_users_cache()`.
-10. `atexit` cleanup: unlink БД + rmtree settings/media dirs.
+## SACRED IMPORT ORDER (conftest.py) — НЕ ПЕРЕСТАВЛЯТЬ
+Всё на уровне модуля, до любых `from app import ...`:
+1. tempfile: mkstemp → БД-путь; mkdtemp → settings-dir; mkdtemp('mv_media_') + thumbs/ → media_dir.
+2. importlib `spec_from_file_location('app.config', ...)` — грузит config.py САМ по себе, регистрирует в sys.modules под ОБОИМИ именами `app.config` и `src.app.config`.
+3. Патч `_DB_PATH/_DB_DIR/SETTINGS_DIR/SETTINGS_FILE` — ДО импорта app (database.py биндит _DB_PATH и создаёт async_engine на импорте).
+4. Только теперь: pytest, TestClient, create_app → `_app = create_app(...)` МОДУЛЬНЫЙ, общий для всех тестов (тесты НЕ изолированы!).
+5. Alembic bootstrap: `get_main_option('script_location')` прочитать ДО `config_file_name = None` (чтение мемоизируется; иначе env.py fileConfig задизейблит логгеры → ломает caplog).
+6. Raw sqlite3 INSERT admin/admin123 role=admin (в обход app.database) + `_invalidate_users_cache()`; atexit-cleanup.
 
 ## FIXTURES
 | Fixture | Что даёт |
 |---------|----------|
-| `app` | общий `_app` (create_app с `_TEST_SETTINGS`) |
-| `client` | TestClient-контекст-менеджер БЕЗ авторизации (триггерит lifespan) |
-| `auth_client` | `client` + POST `/api/login` admin/admin123 |
+| app | общий _app |
+| client | TestClient без авторизации (контекст-менеджер триггерит lifespan) |
+| auth_client | client + POST /api/login admin/**admin123** |
+| user_client | обычный юзер regular/pass123 |
 
-Локальные (в самих тестах): `test_security_fixes.py` — `media_dir`/`empty_settings`/`media_settings`;
-`test_nhentai_search_tags.py` — `install_transport` (httpx.MockTransport + monkeypatch-фабрика httpx.AsyncClient).
+Локальные: test_security_fixes (media_dir/empty_settings/media_settings); test_nhentai_search_tags (install_transport — httpx.MockTransport + monkeypatch-фабрика).
 
-## MOCKING CONVENTIONS
-- НЕТ `unittest.mock`/`respx`/`pytest-httpx`. Сеть в тестах ЗАПРЕЩЕНА (задокументировано).
-- HTTP фейкается: `httpx.MockTransport` + `monkeypatch.setattr(httpx, 'AsyncClient', factory)`; хендлеры диспатчат по `request.url.path`.
-- Свежий клиент на каждый вызов, т.к. api_raw использует `async with httpx.AsyncClient()`.
+## MOCKING
+НЕТ unittest.mock/respx/pytest-httpx. Сеть ЗАПРЕЩЕНА. HTTP фейкается `httpx.MockTransport` + `monkeypatch.setattr(httpx,'AsyncClient',factory)`; хендлеры диспатчат по request.url.path; свежий клиент на вызов.
 
-## TEST FILE TABLE (21)
-| Файл | Тестов | Про что |
-|------|-------:|---------|
-| test_smoke | 9 | базовые страницы/эндпоинты |
-| test_security_fixes | 47 | TDD-сьют path-traversal, ПАРА к `routes/media.py` (security boundary) |
-| test_migrations | 3 | EXPECTED_TABLES=11; monkeypatch `sys.modules['app.config']._DB_PATH` |
-| test_joyreactor_urls | 22 | разбор URL-ов joyreactor |
-| test_joyreactor_html | 13 | парсинг HTML joyreactor |
-| test_download_joyreactor | 10 | загрузка контента |
-| test_metrics_endpoint | 7 | `/metrics`, dual-auth |
-| test_media_referer | 6 | caplog, проверка referer |
-| test_metrics | 5 | метрики |
-| test_metrics_api | 5 | метрики API |
-| test_metrics_history | 5 | история метрик |
-| test_metrics_analytics | 5 | аналитика метрик |
-| test_nhentai_search_tags | 5 | MockTransport-сеть nhentai |
-| test_admin_swap | 4 | подмена admin |
-| test_content_search_tags | 4 | теги content-search |
-| test_settings_metrics | 4 | метрики настроек |
-| test_admin_vue_sources | 3 | источники admin_vue |
-| test_nhentai_gallery | 3 | галерея nhentai |
-| test_metrics_snapshot_values | 2 | значения снапшота |
-| test_settings_page_render | 1 | рендер страницы («throwaway») |
-| test_settings_user_access | 1 | доступ пользователя к настройкам |
+## FILE MAP (35)
+| Группа | Файлы (тестов) |
+|--------|----------------|
+| Security/access | security_fixes 42 (пара к routes/media.py), permissions 29 (8 perms), setup 9 (D5 /setup), account 6, admin_swap 4, settings_user_access 1 |
+| Миграции/config | migrations 3, role_migration 8 (D7), run_bind 8 (B1 deployment), effects_level 8 (B1), template_theme 2 (C5 data-theme) |
+| JoyReactor | joyreactor_urls 22, joyreactor_html 13, download_joyreactor 10 |
+| Метрики | metrics_endpoint 7, metrics 5, metrics_api 5, metrics_history 5, metrics_analytics 5, metrics_snapshot_values 2, settings_metrics 4 |
+| Контент/теги | tag_aliases 10 (B2), comics_routes 12 (B1), content_search_tags 4, nhentai_search_tags 5, nhentai_gallery 3, comics_thumbnail_urls 1 |
+| DB/инфра | db_import_safety 4, db_import_upload 1, dead_routes 5 (C6), media_referer 6, smoke 12, settings_page_render 1, admin_vue_sources 3, tagfetch_check_status 4 ⚠ |
 
 ## COMMANDS
 ```bash
-uv run pytest tests/ -v          # всё; coverage ВСЕГДА включён (addopts: --cov=src --cov-report=term-missing)
-uv run pytest tests/test_security_fixes.py -v   # регресс security-баундари
-uv run ruff check tests/         # CI-линт = ТОЛЬКО tests/ (E402 разрешён только в conftest)
+uv run pytest tests/ -v                        # coverage ВСЕГДА on (addopts --cov=src term-missing)
+uv run pytest tests/test_security_fixes.py -v  # регресс security-баундари
+uv run ruff check tests/                       # CI scope
 ```
-Правила ruff/pytest/basedpyright — в root (pyproject), НЕ дублировать.
+
+## NOTES
+- Покрытие ~37%: худшие — routes/tagfetch.py 10%, services/workers.py + tag_extractor.py 0%, tag_resolver 13%, PluginManager 18%.
+- ⚠ 4 падающих теста в test_tagfetch_check_status.py (pre-existing на момент генерации).

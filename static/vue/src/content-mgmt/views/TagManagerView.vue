@@ -116,7 +116,7 @@ const loadError = ref('')
 // ── Pagination / sort / thumb size ───────────────────────────────────────────
 
 const page = ref(1)
-const pageSize = ref<number>(0) // 0 = All
+const pageSize = ref<number>(30) // 0 = All; default 30 — «All» рендерил ~2770 карточек и вешал браузер
 const pageSizeOptions: readonly number[] = [0, 30, 60, 90]
 const sortBy = ref<'name' | 'newest' | 'oldest'>('name')
 const thumbSize = ref<'S' | 'M' | 'L'>('M')

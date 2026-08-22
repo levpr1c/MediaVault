@@ -526,7 +526,6 @@ defineExpose({ openPageViewer, comicThumb })
   <div class="cm-comics fx-stagger">
     <!-- ── Header + toolbar ── -->
     <div class="cm-comics-head">
-      <h1 class="cm-page-title">{{ t('cm.comics.title') }}</h1>
       <div class="cm-comics-actions">
         <button
           class="action-btn"
@@ -844,7 +843,7 @@ defineExpose({ openPageViewer, comicThumb })
 .cm-comics-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   flex-wrap: wrap;
 }

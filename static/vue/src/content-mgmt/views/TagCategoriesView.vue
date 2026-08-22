@@ -63,8 +63,6 @@ function chipStyle(color: string): Record<string, string> {
 
 <template>
   <div class="tc-page fx-stagger">
-    <h1 class="cm-page-title">{{ t('cm.tagCategories.title') }}</h1>
-
     <div class="tc-search">
       <PhMagnifyingGlass class="tc-search-icon" :aria-hidden="true" />
       <input v-model="query" type="search" :placeholder="t('cm.tagCategories.searchPlaceholder')">

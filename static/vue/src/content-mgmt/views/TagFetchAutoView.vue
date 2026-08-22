@@ -96,8 +96,6 @@ onUnmounted(() => {
 
 <template>
   <div class="tfa-page fx-stagger">
-    <h1 class="cm-page-title">{{ t('cm.tagfetch.auto') }}</h1>
-
     <!-- Toolbar row -->
     <div class="tfa-toolbar">
       <!-- Scan type toggle -->

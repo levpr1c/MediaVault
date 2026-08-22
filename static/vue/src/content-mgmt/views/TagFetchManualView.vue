@@ -346,10 +346,8 @@ onMounted(() => {
 
 <template>
   <div class="tfm-page fx-stagger">
-    <!-- ── Header: title + Save All ── -->
+    <!-- ── Header: actions ── -->
     <div class="tfm-header">
-      <h1 class="cm-page-title">{{ t('cm.tagfetch.manual') }}</h1>
-      <span class="tfm-spacer" />
       <button
         type="button"
         class="action-btn action-btn-primary"
@@ -598,11 +596,8 @@ onMounted(() => {
 .tfm-header {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
-}
-
-.tfm-spacer {
-  flex: 1;
 }
 
 /* ── Warnings ── */

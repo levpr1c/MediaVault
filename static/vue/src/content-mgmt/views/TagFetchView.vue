@@ -20,7 +20,6 @@ const modes: ModeCard[] = [
 
 <template>
   <div class="tf-landing">
-    <h1 class="cm-page-title">{{ t('cm.tagfetch.title') }}</h1>
     <p class="tf-hint">{{ t('cm.tagfetch.hint') }}</p>
 
     <div class="tf-grid fx-stagger">

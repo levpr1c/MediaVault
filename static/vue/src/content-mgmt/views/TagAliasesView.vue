@@ -104,7 +104,6 @@ async function importDanbooru(): Promise<void> {
 <template>
   <div class="ta-page fx-stagger">
     <div class="ta-head">
-      <h1 class="cm-page-title">{{ t('cm.tagAliases.title') }}</h1>
       <button class="action-btn action-btn-primary" :disabled="importing" @click="importDanbooru">
         <PhDownloadSimple :size="16" :aria-hidden="true" />
         {{ importing ? t('cm.common.loading') : t('cm.tagAliases.fetch') }}
@@ -161,7 +160,7 @@ async function importDanbooru(): Promise<void> {
 <style scoped>
 .ta-page { padding: 20px; }
 
-.ta-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ta-head { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 
 .ta-banner {
   margin-top: 12px;

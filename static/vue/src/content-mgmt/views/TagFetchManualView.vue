@@ -14,9 +14,9 @@
  *      POST /api/clear_cache, POST /api/save_all_fetched
  *      (GET /api/browse + POST /api/check_status live inside FileBrowser).
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AnimatePresence, motion } from 'motion-v'
+import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
   PhCloudArrowDown,
   PhDatabase,
@@ -91,6 +91,29 @@ async function loadSettings(): Promise<void> {
 
 const selected = ref<BrowseEntry | null>(null)
 
+// ── Selected-row highlight in the left list ─────────────────────────────────
+// FileBrowser owns the row DOM (and must stay untouched), so the view mirrors
+// `selected` onto rows via a marker class; CSS does the transition.
+
+const SELECTED_ROW_CLS = 'tfm-row-selected'
+
+function syncSelectedRow(): void {
+  const host = leftRef.value
+  if (!host) return
+  const name = selected.value?.name ?? ''
+  host.querySelectorAll<HTMLElement>('.fb-entry--file').forEach(row => {
+    const rowName = row.querySelector('.fb-entry-name')?.textContent ?? ''
+    row.classList.toggle(SELECTED_ROW_CLS, name !== '' && rowName === name)
+  })
+}
+
+/** Rows mount/patch asynchronously (dir loads, filters) → re-sync on DOM churn. */
+let rowObserver: MutationObserver | null = null
+
+watch(selected, () => {
+  void nextTick(syncSelectedRow)
+})
+
 // ── Hover preview popup ─────────────────────────────────────────────────────
 
 const leftRef = ref<HTMLElement | null>(null)
@@ -106,6 +129,32 @@ const POPUP_MARGIN = 8
 const popTransition = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   ? { duration: 0 }
   : { type: 'spring' as const, stiffness: 380, damping: 28 }
+
+// ── Enter animations (one-shot; gated by prefers-reduced-motion) ────────────
+// Reactive gate for the task-19 micro-animations: springs collapse to an
+// instant render when the user prefers reduced motion (mirrors popTransition's
+// contract, but stays live if the preference flips mid-session).
+const reduceMotion = useReducedMotion()
+
+type EnterTransition =
+  | { duration: 0 }
+  | { type: 'spring'; stiffness: number; damping: number; delay: number }
+
+/** Site-preview card enter: fade + y-offset spring, ~8ms stagger per index.
+ *  Under reduced motion the initial state is skipped entirely (:initial=false)
+ *  so cards render finished — zero animated frames. */
+const cardInitial = computed(() => (reduceMotion.value ? false : { opacity: 0, y: 14 }))
+
+function cardTransition(index: number): EnterTransition {
+  if (reduceMotion.value) return { duration: 0 }
+  return { type: 'spring', stiffness: 320, damping: 28, delay: index * 0.008 }
+}
+
+const dbtagsTransition = computed<EnterTransition>(() =>
+  reduceMotion.value
+    ? { duration: 0 }
+    : { type: 'spring', stiffness: 300, damping: 26, delay: 0 },
+)
 
 function onSelect(file: BrowseEntry): void {
   selected.value = file
@@ -163,6 +212,19 @@ function resetFetchState(): void {
   r34ImgBroken.value = false
   danImgBroken.value = false
 }
+
+/**
+ * DB tags panel re-keys when a fetch completes → its slide-up entrance plays
+ * exactly once per fetch (mounting in the idle state skips the animation via
+ * :initial="false", so the panel only animates AFTER data arrives — and under
+ * reduced motion even the data mount renders finished immediately).
+ */
+const dbtagsInitial = computed(() =>
+  fetchedData.value && !reduceMotion.value ? { opacity: 0, y: 16 } : false,
+)
+const dbtagsKey = computed(
+  () => `${selected.value?.rel_path ?? ''}:${fetchedData.value ? 'fetched' : 'idle'}`,
+)
 
 // ── Computed views over fetch data ───────────────────────────────────────────
 
@@ -401,10 +463,14 @@ async function refreshDbTags(): Promise<void> {
 onMounted(() => {
   void loadSettings()
   document.addEventListener('scroll', onDocScroll, { capture: true, passive: true })
+  rowObserver = new MutationObserver(syncSelectedRow)
+  if (leftRef.value) rowObserver.observe(leftRef.value, { childList: true, subtree: true })
 })
 
 onUnmounted(() => {
   document.removeEventListener('scroll', onDocScroll, { capture: true })
+  rowObserver?.disconnect()
+  rowObserver = null
 })
 </script>
 
@@ -551,10 +617,15 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Source previews -->
+          <!-- Source previews (enter: fade + y-offset spring, ~8ms stagger) -->
           <div class="tfm-previews">
             <!-- Rule34 -->
-            <div class="tfm-source">
+            <motion.div
+              class="tfm-source"
+              :initial="cardInitial"
+              :animate="{ opacity: 1, y: 0 }"
+              :transition="cardTransition(0)"
+            >
               <div class="tfm-source-head">
                 <span>{{ t('cm.tagfetch.sourceR34') }}</span>
                 <span v-if="fetchedData" class="tfm-count">({{ r34Tags.length }})</span>
@@ -591,10 +662,15 @@ onUnmounted(() => {
                   <div v-else class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.noTagsFound') }}</div>
                 </template>
               </div>
-            </div>
+            </motion.div>
 
             <!-- Danbooru -->
-            <div class="tfm-source">
+            <motion.div
+              class="tfm-source"
+              :initial="cardInitial"
+              :animate="{ opacity: 1, y: 0 }"
+              :transition="cardTransition(1)"
+            >
               <div class="tfm-source-head">
                 <span>{{ t('cm.tagfetch.sourceDan') }}</span>
                 <span v-if="fetchedData" class="tfm-count">({{ danTotal }})</span>
@@ -636,11 +712,19 @@ onUnmounted(() => {
                   <div v-else class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.noTagsFound') }}</div>
                 </template>
               </div>
-            </div>
+            </motion.div>
           </div>
 
-          <!-- Database Tags panel — directly under the site previews -->
-          <section class="tfm-dbtags" :aria-label="t('cm.tagfetch.dbTags')">
+          <!-- Database Tags panel — directly under the site previews.
+               Slide-up entrance plays when a fetch completes (key flip). -->
+          <motion.section
+            :key="dbtagsKey"
+            class="tfm-dbtags"
+            :aria-label="t('cm.tagfetch.dbTags')"
+            :initial="dbtagsInitial"
+            :animate="{ opacity: 1, y: 0 }"
+            :transition="dbtagsTransition"
+          >
             <div class="tfm-dbtags-head">
               <PhDatabase :size="14" />
               <span>{{ t('cm.tagfetch.dbTags') }}</span>
@@ -658,7 +742,7 @@ onUnmounted(() => {
             <div v-else class="tfm-state tfm-state--dim">
               {{ selected ? t('cm.tagfetch.notFetched') : t('cm.tagfetch.noFile') }}
             </div>
-          </section>
+          </motion.section>
         </template>
       </section>
     </div>
@@ -757,7 +841,10 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tfm-hpop {
+  .tfm-hpop,
+  .tfm-header .action-btn,
+  .tfm-card-actions .action-btn,
+  .tfm-left :deep(.fb-entry--file) {
     transition: none !important;
     animation: none !important;
   }
@@ -866,6 +953,26 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* ── Micro-animation plumbing (task 19) ──
+   Disabled-state opacity transition on action buttons (explicit property
+   list so opacity is guaranteed covered; --transition = "0.2s ease"). */
+.tfm-header .action-btn,
+.tfm-card-actions .action-btn {
+  transition: opacity var(--transition), background-color var(--transition),
+    border-color var(--transition), color var(--transition), box-shadow var(--transition);
+}
+
+/* Selected file row highlight — rows belong to FileBrowser (untouched),
+   so the marker class + transition are applied from this side via :deep. */
+.tfm-left :deep(.fb-entry--file) {
+  transition: background var(--transition), box-shadow var(--transition);
+}
+
+.tfm-left :deep(.fb-entry--file.tfm-row-selected) {
+  background: var(--accent-glow);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .tfm-file-meta {

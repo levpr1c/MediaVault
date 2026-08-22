@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
 import { CATEGORY_COLORS, chipBg } from '../components/tagfetch/categoryColors'
-import { errorText } from '../utils'
+import { errorText, notify, readApiError } from '../utils'
 
 const { t } = useI18n()
 
@@ -76,6 +76,75 @@ const filtered = computed<CategoryVm[]>(() => {
 function chipStyle(color: string): Record<string, string> {
   return { background: chipBg(color, 0.15), borderColor: chipBg(color, 0.35) }
 }
+
+// ── Drop-on-Uncategorized: remove tag from ALL categories ────────────────────
+// Pattern: TagManagerView.onDragStart — dataTransfer carries the tag name.
+// Backend contract (tagfetch.py api_categories_post): action 'remove_tag'
+// with NO category field deletes the tag from every category at once.
+
+const dropActive = ref(false)
+const removing = ref(false)
+
+function onChipDragStart(event: DragEvent, tag: string): void {
+  if (event.dataTransfer) {
+    event.dataTransfer.setData('text/plain', tag)
+    event.dataTransfer.effectAllowed = 'copy'
+  }
+}
+
+function onCardDragOver(event: DragEvent, cat: CategoryVm): void {
+  if (cat.name !== 'uncategorized') return // only Uncategorized is a drop target
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropActive.value = true
+}
+
+function onCardDragLeave(event: DragEvent, cat: CategoryVm): void {
+  if (cat.name !== 'uncategorized') return
+  const target = event.currentTarget
+  if (target instanceof Element && event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) return
+  dropActive.value = false
+}
+
+async function onCardDrop(event: DragEvent, cat: CategoryVm): Promise<void> {
+  if (cat.name !== 'uncategorized') return
+  event.preventDefault()
+  dropActive.value = false
+  const tag = (event.dataTransfer?.getData('text/plain') ?? '').trim()
+  if (!tag) return
+  await removeFromAllCategories(tag)
+}
+
+async function removeFromAllCategories(tag: string): Promise<void> {
+  if (removing.value) return
+  // Snapshot BEFORE mutating — deep-enough copy for rollback.
+  const snapshot = categories.value.map((c) => ({ ...c, members: [...c.members] }))
+  let touched = false
+  for (const cat of categories.value) {
+    const idx = cat.members.indexOf(tag)
+    if (idx !== -1) {
+      cat.members.splice(idx, 1)
+      cat.count = cat.members.length
+      touched = true
+    }
+  }
+  if (!touched) return
+  removing.value = true
+  try {
+    const resp = await fetch('/api/categories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'remove_tag', tag }),
+    })
+    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
+    notify(t('cm.tagCategories.tagRemoved', { tag }), 'success')
+  } catch (err) {
+    categories.value = snapshot // rollback optimistic removal
+    notify(`${t('cm.tagCategories.removeFailed')} ${errorText(err)}`, 'error')
+  } finally {
+    removing.value = false
+  }
+}
 </script>
 
 <template>
@@ -90,14 +159,29 @@ function chipStyle(color: string): Record<string, string> {
     <div v-else-if="filtered.length === 0" class="tc-empty">{{ t('cm.tagCategories.noCategories') }}</div>
 
     <div v-else class="tc-grid">
-      <section v-for="cat in filtered" :key="cat.name" class="tc-card">
+      <section
+        v-for="cat in filtered"
+        :key="cat.name"
+        class="tc-card"
+        :class="{ 'tc-card--droptarget': cat.name === 'uncategorized', 'tc-card--dropactive': cat.name === 'uncategorized' && dropActive }"
+        @dragover="onCardDragOver($event, cat)"
+        @dragleave="onCardDragLeave($event, cat)"
+        @drop="onCardDrop($event, cat)"
+      >
         <header class="tc-head">
           <span class="tc-dot" :style="{ background: cat.color }" />
           <span class="tc-name">{{ cat.name === 'uncategorized' ? t('cm.tags.uncategorized') : cat.name }}</span>
           <span class="tc-count">{{ cat.count }}</span>
         </header>
         <div v-if="cat.members.length > 0" class="tc-chips">
-          <span v-for="tag in cat.members" :key="tag" class="tc-chip" :style="chipStyle(cat.color)">{{ tag }}</span>
+          <span
+            v-for="tag in cat.members"
+            :key="tag"
+            class="tc-chip"
+            draggable="true"
+            :style="chipStyle(cat.color)"
+            @dragstart="onChipDragStart($event, tag)"
+          >{{ tag }}</span>
         </div>
         <div v-else class="tc-nomembers">{{ t('cm.tagCategories.empty') }}</div>
       </section>
@@ -149,7 +233,12 @@ function chipStyle(color: string): Record<string, string> {
 }
 
 .tc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.tc-chip { padding: 2px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; color: var(--text); }
+.tc-chip { padding: 2px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; color: var(--text); cursor: grab; }
+.tc-chip:active { cursor: grabbing; }
+
+/* Drop hint on the Uncategorized card only. */
+.tc-card--droptarget { transition: border-color 0.15s ease, background 0.15s ease; }
+.tc-card--dropactive { border-color: var(--accent); background: var(--accent-glow); }
 
 .tc-nomembers, .tc-empty, .tc-error { padding: 24px 0; color: var(--text2); font-size: 14px; }
 .tc-error { color: var(--danger); }

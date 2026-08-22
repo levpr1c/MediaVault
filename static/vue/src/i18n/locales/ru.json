@@ -401,7 +401,9 @@
       "empty": "Нет тегов",
       "loadError": "Ошибка загрузки:",
       "noCategories": "Категории не найдены",
+      "removeFailed": "Не удалось удалить тег:",
       "searchPlaceholder": "Поиск тега…",
+      "tagRemoved": "Тег «{tag}» удалён из всех категорий",
       "title": "Категории тегов"
     },
     "tagfetch": {

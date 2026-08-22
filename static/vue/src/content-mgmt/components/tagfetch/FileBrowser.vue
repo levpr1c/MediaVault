@@ -188,9 +188,17 @@ function goToParent(): void {
   }
 }
 
+/** /api/browse expects ABSOLUTE paths (silent '/' fallback otherwise —
+ *  a rel_path would list the filesystem ROOT). Join with mediaDir like
+ *  AutoFolderPicker does (9ca6421); fall back to the raw value when
+ *  mediaDir is absent (pre-settings-load). */
+function toAbsPath(rel: string): string {
+  return props.mediaDir ? `${props.mediaDir.replace(/\/+$/, '')}/${rel}` : rel
+}
+
 function openDir(entry: BrowseEntry): void {
   if (entry.is_dir) {
-    void navigate(entry.rel_path)
+    void navigate(toAbsPath(entry.rel_path))
   }
 }
 
@@ -205,8 +213,8 @@ function hoverFile(entry: BrowseEntry, ev?: MouseEvent): void {
 
 function breadcrumbClick(index: number): void {
   const allParts = breadcrumbs.value.slice(0, index + 1)
-  const path = '/' + allParts.join('/')
-  void navigate(path)
+  // segments are mediaDir-relative — same absolute-path contract as openDir
+  void navigate(toAbsPath(allParts.join('/')))
 }
 
 // Initial load

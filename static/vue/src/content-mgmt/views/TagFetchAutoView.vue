@@ -125,8 +125,8 @@ onUnmounted(() => {
       </div>
 
       <!-- Folder count badge -->
-      <span class="tfa-folder-count" :title="t('cm.tagfetch.exclusions')">
-        {{ t('cm.tagfetch.exclusions') }}
+      <span class="tfa-folder-count" :title="t('cm.tagfetch.selectedFolders')">
+        {{ t('cm.tagfetch.selectedFolders') }}
         <span class="tfa-folder-badge">{{ selectedFolders.length }}</span>
       </span>
 
@@ -161,7 +161,8 @@ onUnmounted(() => {
 
     <!-- Folder picker (disabled while scanning/saving) -->
     <section class="tfa-picker-section">
-      <div class="tfa-section-label">{{ t('cm.tagfetch.exclusions') }}</div>
+      <div class="tfa-section-label">{{ t('cm.tagfetch.selectedFolders') }}</div>
+      <p class="tfa-scan-hint">{{ t('cm.tagfetch.scanHint') }}</p>
       <AutoFolderPicker
         v-model="selectedFolders"
         :disabled="isScanning || isSaving"
@@ -260,5 +261,11 @@ onUnmounted(() => {
   color: var(--text2);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.tfa-scan-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text2);
 }
 </style>

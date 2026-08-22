@@ -126,7 +126,7 @@ const pageSizeOptions: readonly number[] = [0, 30, 60, 90]
 const sortBy = ref<'name' | 'newest' | 'oldest'>('name')
 const thumbSize = ref<'S' | 'M' | 'L'>('M')
 
-const THUMB_WIDTHS = { S: 120, M: 180, L: 240 } as const
+const THUMB_WIDTHS = { S: 240, M: 360, L: 480 } as const
 const SORT_CYCLE = ['name', 'newest', 'oldest'] as const
 
 // ── Drag state ───────────────────────────────────────────────────────────────
@@ -1473,7 +1473,7 @@ watch(selectedComic, (comic) => {
   max-width: 100%;
   padding: 2px 9px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--chip-bg);
   color: var(--text);
   font-family: inherit;

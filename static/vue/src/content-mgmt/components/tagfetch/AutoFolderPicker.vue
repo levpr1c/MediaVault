@@ -60,6 +60,19 @@ async function loadRoots(): Promise<void> {
         indeterminate: false,
       }))
 
+    // Synthetic ROOT node: checking it means «the entire media_dir».
+    // UI-only contract (backend prefix expansion lands in task 21):
+    // toggling this leaf just adds/removes '' in the checked list — it
+    // does NOT auto-check real folders; the backend expands '' to all
+    // subfolders at scan time.
+    treeNodes.unshift({
+      name: '/',
+      rel_path: '',
+      children: undefined,
+      checked: false,
+      indeterminate: false,
+    })
+
     setRoots(treeNodes)
   } catch {
     // silently fail
@@ -71,6 +84,7 @@ async function loadRoots(): Promise<void> {
 /** Lazy-load children of a folder node. */
 async function loadChildren(node: FolderTreeNode): Promise<void> {
   if (node.children) return // already loaded
+  if (!node.rel_path) return // synthetic media_dir root: nothing to lazy-load client-side
 
   try {
     const resp = await fetch(`/api/browse?path=${encodeURIComponent(node.rel_path)}`)
@@ -165,8 +179,9 @@ void loadRoots()
     <div v-else class="afp-tree">
       <div v-for="root in roots" :key="root.rel_path" class="afp-node">
         <div class="afp-node-row">
-          <!-- Expand toggle -->
+          <!-- Expand toggle (synthetic root: static icon, nothing to expand client-side) -->
           <button
+            v-if="root.rel_path"
             class="afp-expand"
             type="button"
             :disabled="disabled"
@@ -175,6 +190,9 @@ void loadRoots()
             <PhFolderOpen v-if="isExpanded(root)" :size="16" />
             <PhFolder v-else :size="16" />
           </button>
+          <span v-else class="afp-expand afp-expand--static">
+            <PhFolderOpen :size="16" />
+          </span>
 
           <!-- Checkbox -->
           <button
@@ -189,6 +207,9 @@ void loadRoots()
           </button>
 
           <span class="afp-node-name">{{ root.name }}</span>
+          <span v-if="!root.rel_path" class="afp-node-caption">
+            {{ t('cm.tagfetch.foldersRootCaption') }}
+          </span>
         </div>
 
         <!-- Children (lazy-loaded) -->
@@ -299,6 +320,14 @@ void loadRoots()
   color: var(--text);
 }
 
+.afp-expand--static {
+  cursor: default;
+}
+
+.afp-expand--static:hover {
+  color: var(--text2);
+}
+
 .afp-checkbox {
   display: inline-flex;
   align-items: center;
@@ -340,6 +369,12 @@ void loadRoots()
 
 .afp-node-name--sm {
   font-size: 12px;
+}
+
+.afp-node-caption {
+  font-size: 12px;
+  color: var(--text2);
+  white-space: nowrap;
 }
 
 .afp-children {

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * FolderPicker — root-folder dropdown + breadcrumb navigation.
- * Derives root segments from media_dir path. No API calls.
+ * Dropdown lists REAL media_dir subfolders via GET /api/browse
+ * (same source as AutoFolderPicker), plus media_dir itself first.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhFolderOpen, PhCaretDown, PhCaretRight } from '@phosphor-icons/vue'
 
@@ -12,20 +13,64 @@ const props = defineProps<{
   mediaDir?: string
 }>()
 
+/** Browse entry incl. the absolute `path` the API returns (media.py _list_dir_sync). */
+interface BrowseDirEntry {
+  name: string
+  is_dir: boolean
+  rel_path: string
+  path: string
+}
+
 const emit = defineEmits<{
   'update:modelValue': [value: string]
 }>()
 
 const { t } = useI18n()
 
-const showDropdown = ref(false)
+interface FolderOption {
+  /** Display label: `/ <basename>` for media_dir, rel_path for subfolders. */
+  label: string
+  /** Full absolute path emitted on selection. */
+  path: string
+}
 
-/** Root segments derived from mediaDir. */
-const roots = computed(() => {
-  if (!props.mediaDir) return []
-  const parts = props.mediaDir.split('/').filter(Boolean)
-  return parts
-})
+const showDropdown = ref(false)
+const options = ref<FolderOption[]>([])
+const loading = ref(false)
+const loadError = ref(false)
+
+/** Basename of a path ('' when empty). */
+function basename(path: string | undefined): string {
+  if (!path) return ''
+  return path.split('/').filter(Boolean).pop() ?? ''
+}
+
+/** Load real subdirectories of media_dir via the browse API. */
+async function loadOptions(): Promise<void> {
+  if (!props.mediaDir) {
+    options.value = []
+    return
+  }
+  loading.value = true
+  loadError.value = false
+  try {
+    const resp = await fetch(`/api/browse?path=${encodeURIComponent(props.mediaDir)}`)
+    if (!resp.ok) throw new Error(`browse failed: ${resp.status}`)
+    const data = (await resp.json()) as { entries: BrowseDirEntry[] }
+    const dirs: FolderOption[] = data.entries
+      .filter(e => e.is_dir)
+      .map(e => ({ label: e.rel_path || e.name, path: e.path }))
+    options.value = [{ label: `/ ${basename(props.mediaDir)}`, path: props.mediaDir }, ...dirs]
+  } catch {
+    options.value = []
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadOptions)
+watch(() => props.mediaDir, loadOptions)
 
 /** Breadcrumb segments from current modelValue relative to mediaDir. */
 const breadcrumbs = computed(() => {
@@ -37,16 +82,14 @@ const breadcrumbs = computed(() => {
   return relative.split('/').filter(Boolean)
 })
 
-function selectRoot(index: number): void {
-  const parts = roots.value.slice(0, index + 1)
-  const path = '/' + parts.join('/')
-  emit('update:modelValue', path)
+function selectOption(option: FolderOption): void {
+  emit('update:modelValue', option.path)
   showDropdown.value = false
 }
 
 function selectBreadcrumb(index: number): void {
-  const allParts = roots.value.concat(breadcrumbs.value.slice(0, index + 1))
-  const path = '/' + allParts.join('/')
+  const baseParts = (props.mediaDir ?? '').split('/').filter(Boolean)
+  const path = '/' + baseParts.concat(breadcrumbs.value.slice(0, index + 1)).join('/')
   emit('update:modelValue', path)
 }
 
@@ -72,23 +115,32 @@ watch(showDropdown, (open) => {
   <div class="fp">
     <!-- Root folder dropdown -->
     <div class="fp-dropdown">
-      <button class="fp-root-btn" type="button" @click="toggleDropdown">
+      <button
+        class="fp-root-btn"
+        type="button"
+        :disabled="loadError"
+        @click="toggleDropdown"
+      >
         <PhFolderOpen :size="16" />
-        <span class="fp-root-label">{{ roots[roots.length - 1] ?? t('cm.tagfetch.local') }}</span>
+        <span class="fp-root-label">{{ basename(mediaDir) || t('cm.tagfetch.local') }}</span>
         <PhCaretDown :size="14" />
       </button>
+      <span v-if="loadError" class="fp-error">{{ t('cm.tagfetch.loadFailed') }}</span>
       <Transition name="fp-dd">
         <div v-if="showDropdown" class="fp-dd-list">
-          <button
-            v-for="(root, i) in roots"
-            :key="i"
-            class="fp-dd-item"
-            type="button"
-            @click="selectRoot(i)"
-          >
-            <PhFolderOpen :size="14" />
-            {{ root }}
-          </button>
+          <div v-if="loading" class="fp-dd-loading">{{ t('cm.tagfetch.loadingDirs') }}</div>
+          <template v-else>
+            <button
+              v-for="option in options"
+              :key="option.path"
+              class="fp-dd-item"
+              type="button"
+              @click="selectOption(option)"
+            >
+              <PhFolderOpen :size="14" />
+              {{ option.label }}
+            </button>
+          </template>
         </div>
       </Transition>
     </div>
@@ -141,6 +193,22 @@ watch(showDropdown, (open) => {
 .fp-root-btn:hover {
   background: var(--surface2);
   border-color: var(--border-light);
+}
+
+.fp-root-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fp-error {
+  color: var(--danger, #ef5350);
+  font-size: 12px;
+}
+
+.fp-dd-loading {
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text2);
 }
 
 .fp-root-label {

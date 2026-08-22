@@ -1,16 +1,14 @@
 <script setup lang="ts">
 /**
- * TagFetchManualView — manual tag fetching page (3-column layout).
+ * TagFetchManualView — manual tag fetching page (two-column layout).
  *
- * LEFT   (~250px): FolderPicker (root dropdown + breadcrumb) + FileBrowser
+ * LEFT  (~280px)  : FolderPicker (root dropdown + breadcrumb) + FileBrowser
  *                   (dirs, media files with status dots, filters, sort).
- * CENTER          : selected file card (thumb + name + size), Rule34 preview
- *                   (image + flat tag chips), Danbooru preview (image + tags
- *                   grouped by category with colored chips).
- * RIGHT  (~200px) : action buttons — Fetch Tags, Save R34, Save Dan,
- *                   Save Both, Clear Cache.
- * BOTTOM          : DB Tags panel (chips colored by category, with count).
- * HEADER          : page title + Save All button.
+ *                   Full-height panel; hover preview popup overlays right.
+ * CENTER          : selected file card (thumb + meta + action buttons row
+ *                   inside), Rule34/Danbooru site previews (2-col grid),
+ *                   Database Tags panel directly under the previews.
+ * HEADER          : Save All button.
  *
  * API: GET /api/settings, GET /api/fetch_file?path=, POST /api/save_file,
  *      POST /api/clear_cache, POST /api/save_all_fetched
@@ -457,7 +455,7 @@ onUnmounted(() => {
         </div>
 
         <template v-else>
-          <!-- Selected file card -->
+          <!-- Selected file card (actions live inside, under the meta) -->
           <div class="tfm-file-card">
             <button type="button" class="tfm-thumb" @click="openInLightbox">
               <img
@@ -472,10 +470,63 @@ onUnmounted(() => {
                 <span class="tfm-video-badge">{{ t('cm.tagfetch.video') }}</span>
               </div>
             </button>
-            <div class="tfm-file-meta">
-              <div class="tfm-file-name" :title="selected.name">{{ selected.name }}</div>
-              <div v-if="sizeLabel" class="tfm-file-size">{{ sizeLabel }}</div>
-              <div class="tfm-file-path" :title="selected.rel_path">{{ selected.rel_path }}</div>
+            <div class="tfm-file-body">
+              <div class="tfm-file-meta">
+                <div class="tfm-file-name" :title="selected.name">{{ selected.name }}</div>
+                <div v-if="sizeLabel" class="tfm-file-size">{{ sizeLabel }}</div>
+                <div class="tfm-file-path" :title="selected.rel_path">{{ selected.rel_path }}</div>
+              </div>
+              <div class="tfm-card-actions">
+                <button
+                  type="button"
+                  class="action-btn action-btn-primary"
+                  :disabled="!selected || fetching"
+                  @click="fetchTags"
+                >
+                  <PhMagnifyingGlass :size="14" />
+                  {{ fetching ? t('cm.tagfetch.fetching') : t('cm.tagfetch.fetchTags') }}
+                </button>
+
+                <button
+                  type="button"
+                  class="action-btn"
+                  :disabled="!selected || r34Tags.length === 0 || savingSource !== null"
+                  @click="saveTo('r34')"
+                >
+                  <PhDownloadSimple :size="14" />
+                  {{ savingSource === 'r34' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveR34') }}
+                </button>
+
+                <button
+                  type="button"
+                  class="action-btn"
+                  :disabled="!selected || danTotal === 0 || savingSource !== null"
+                  @click="saveTo('dan')"
+                >
+                  <PhDownloadSimple :size="14" />
+                  {{ savingSource === 'dan' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveDan') }}
+                </button>
+
+                <button
+                  type="button"
+                  class="action-btn"
+                  :disabled="!selected || r34Tags.length === 0 || danTotal === 0 || savingSource !== null"
+                  @click="saveTo('both')"
+                >
+                  <PhDownloadSimple :size="14" />
+                  {{ savingSource === 'both' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveBoth') }}
+                </button>
+
+                <button
+                  type="button"
+                  class="action-btn danger"
+                  :disabled="!selected || clearing"
+                  @click="clearCache"
+                >
+                  <PhTrash :size="14" />
+                  {{ t('cm.tagfetch.clearCache') }}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -566,83 +617,30 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
+
+          <!-- Database Tags panel — directly under the site previews -->
+          <section class="tfm-dbtags" :aria-label="t('cm.tagfetch.dbTags')">
+            <div class="tfm-dbtags-head">
+              <PhDatabase :size="14" />
+              <span>{{ t('cm.tagfetch.dbTags') }}</span>
+              <span v-if="dbChips.length > 0" class="tfm-count">({{ dbChips.length }})</span>
+            </div>
+            <div v-if="dbChips.length > 0" class="tfm-chips">
+              <span
+                v-for="chip in dbChips"
+                :key="chip.tag"
+                class="tfm-chip"
+                :style="chip.color ? chipStyle(chip.color) : undefined"
+                :title="esc(chip.tag)"
+              >{{ chip.tag }}</span>
+            </div>
+            <div v-else class="tfm-state tfm-state--dim">
+              {{ selected ? t('cm.tagfetch.notFetched') : t('cm.tagfetch.noFile') }}
+            </div>
+          </section>
         </template>
       </section>
-
-      <!-- RIGHT: actions -->
-      <aside class="tfm-right" :aria-label="t('cm.tagfetch.tags')">
-        <button
-          type="button"
-          class="action-btn action-btn-primary tfm-action"
-          :disabled="!selected || fetching"
-          @click="fetchTags"
-        >
-          <PhMagnifyingGlass :size="14" />
-          {{ fetching ? t('cm.tagfetch.fetching') : t('cm.tagfetch.fetchTags') }}
-        </button>
-
-        <button
-          type="button"
-          class="action-btn tfm-action"
-          :disabled="!selected || r34Tags.length === 0 || savingSource !== null"
-          @click="saveTo('r34')"
-        >
-          <PhDownloadSimple :size="14" />
-          {{ savingSource === 'r34' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveR34') }}
-        </button>
-
-        <button
-          type="button"
-          class="action-btn tfm-action"
-          :disabled="!selected || danTotal === 0 || savingSource !== null"
-          @click="saveTo('dan')"
-        >
-          <PhDownloadSimple :size="14" />
-          {{ savingSource === 'dan' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveDan') }}
-        </button>
-
-        <button
-          type="button"
-          class="action-btn tfm-action"
-          :disabled="!selected || r34Tags.length === 0 || danTotal === 0 || savingSource !== null"
-          @click="saveTo('both')"
-        >
-          <PhDownloadSimple :size="14" />
-          {{ savingSource === 'both' ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveBoth') }}
-        </button>
-
-        <button
-          type="button"
-          class="action-btn danger tfm-action"
-          :disabled="!selected || clearing"
-          @click="clearCache"
-        >
-          <PhTrash :size="14" />
-          {{ t('cm.tagfetch.clearCache') }}
-        </button>
-      </aside>
     </div>
-
-    <!-- ── BOTTOM: DB tags panel ── -->
-    <section class="tfm-dbtags" :aria-label="t('cm.tagfetch.dbTags')">
-      <div class="tfm-dbtags-head">
-        <PhDatabase :size="14" />
-        <span>{{ t('cm.tagfetch.dbTags') }}</span>
-        <span v-if="dbChips.length > 0" class="tfm-count">({{ dbChips.length }})</span>
-      </div>
-      <div v-if="dbChips.length > 0" class="tfm-chips">
-        <span
-          v-for="chip in dbChips"
-          :key="chip.tag"
-          class="tfm-chip"
-          :style="chip.color ? chipStyle(chip.color) : undefined"
-          :title="esc(chip.tag)"
-        >{{ chip.tag }}</span>
-      </div>
-      <div v-else class="tfm-state tfm-state--dim">
-        {{ selected ? t('cm.tagfetch.notFetched') : t('cm.tagfetch.noFile') }}
-      </div>
-    </section>
   </div>
 </template>
 
@@ -676,17 +674,18 @@ onUnmounted(() => {
 
 /* ── Columns ── */
 .tfm-columns {
-  display: flex;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: 12px;
+  align-items: stretch;
   flex: 1;
   min-height: 0;
 }
 
 /* LEFT sidebar */
 .tfm-left {
-  width: 250px;
-  min-width: 250px;
+  width: 280px;
+  min-width: 280px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -830,12 +829,26 @@ onUnmounted(() => {
   text-transform: uppercase;
 }
 
+.tfm-file-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Action buttons row inside the file card (under the meta) */
+.tfm-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .tfm-file-meta {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  justify-content: center;
 }
 
 .tfm-file-name {
@@ -910,11 +923,11 @@ onUnmounted(() => {
 }
 
 .tfm-preview-img {
-  max-width: 100%;
-  max-height: 220px;
+  width: 100%;
+  height: 300px;
   border-radius: var(--radius);
-  align-self: center;
   object-fit: contain;
+  background: var(--surface2); /* neutral letterbox behind contained img */
 }
 
 .tfm-noimg {
@@ -977,26 +990,7 @@ onUnmounted(() => {
   color: var(--chip-text);
 }
 
-/* RIGHT actions */
-.tfm-right {
-  width: 200px;
-  min-width: 200px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-self: flex-start;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-}
-
-.tfm-action {
-  justify-content: center;
-  width: 100%;
-}
-
-/* BOTTOM DB tags panel */
+/* BOTTOM DB tags panel (lives inside the center stack, under previews) */
 .tfm-dbtags {
   display: flex;
   flex-direction: column;
@@ -1021,23 +1015,12 @@ onUnmounted(() => {
 /* Narrow screens: stack columns vertically */
 @media (max-width: 900px) {
   .tfm-columns {
-    flex-direction: column;
+    grid-template-columns: 1fr;
   }
 
-  .tfm-left,
-  .tfm-right {
+  .tfm-left {
     width: 100%;
     min-width: 0;
-  }
-
-  .tfm-right {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-
-  .tfm-action {
-    width: auto;
-    flex: 1 1 140px;
   }
 
   .tfm-left :deep(.fb-entries) {

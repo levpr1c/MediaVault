@@ -16,8 +16,9 @@
  *      POST /api/clear_cache, POST /api/save_all_fetched
  *      (GET /api/browse + POST /api/check_status live inside FileBrowser).
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AnimatePresence, motion } from 'motion-v'
 import {
   PhCloudArrowDown,
   PhDatabase,
@@ -91,17 +92,52 @@ async function loadSettings(): Promise<void> {
 // ── Selection state ──────────────────────────────────────────────────────────
 
 const selected = ref<BrowseEntry | null>(null)
+
+// ── Hover preview popup ─────────────────────────────────────────────────────
+
+const leftRef = ref<HTMLElement | null>(null)
 const hoverName = ref('')
 const hoverPath = ref('')
+/** Popup top (px) inside .tfm-left — aligned to hovered row, clamped to panel. */
+const hoverTop = ref(8)
+
+const POPUP_H = 165
+const POPUP_MARGIN = 8
+
+/** Spring by default; instant when the user prefers reduced motion. */
+const popTransition = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  ? { duration: 0 }
+  : { type: 'spring' as const, stiffness: 380, damping: 28 }
 
 function onSelect(file: BrowseEntry): void {
   selected.value = file
   resetFetchState()
 }
 
-function onHover(path: string, name: string): void {
+function hideHover(): void {
+  hoverPath.value = ''
+  hoverName.value = ''
+}
+
+function onHover(path: string, name: string, rowEl?: HTMLElement): void {
+  if (!path) {
+    hideHover()
+    return
+  }
   hoverPath.value = path
   hoverName.value = name
+  const host = leftRef.value
+  if (rowEl && host) {
+    // Visual position of the row within .tfm-left (accounts for list scroll).
+    const rowTop = rowEl.getBoundingClientRect().top - host.getBoundingClientRect().top
+    const maxTop = Math.max(POPUP_MARGIN, host.clientHeight - POPUP_H - POPUP_MARGIN)
+    hoverTop.value = Math.min(Math.max(rowTop, POPUP_MARGIN), maxTop)
+  }
+}
+
+/** Scroll does not bubble — capture-phase listener catches inner list scrolls. */
+function onDocScroll(ev: Event): void {
+  if (ev.target instanceof Node && leftRef.value?.contains(ev.target)) hideHover()
 }
 
 // ── Fetch / save state ───────────────────────────────────────────────────────
@@ -197,6 +233,11 @@ const thumbUrl = computed<string>(() => {
   if (!selected.value) return ''
   return `/api/thumbnail?path=${encodeURIComponent(selected.value.rel_path)}`
 })
+
+/** Hover popup thumbnail — same endpoint/param convention as thumbUrl. */
+const hoverThumbUrl = computed<string>(() =>
+  hoverPath.value ? `/api/thumbnail?path=${encodeURIComponent(hoverPath.value)}` : '',
+)
 
 function formatSize(bytes?: number): string {
   if (!bytes || bytes <= 0) return ''
@@ -341,6 +382,11 @@ async function refreshDbTags(): Promise<void> {
 
 onMounted(() => {
   void loadSettings()
+  document.addEventListener('scroll', onDocScroll, { capture: true, passive: true })
+})
+
+onUnmounted(() => {
+  document.removeEventListener('scroll', onDocScroll, { capture: true })
 })
 </script>
 
@@ -370,7 +416,7 @@ onMounted(() => {
     <!-- ── 3-column layout ── -->
     <div class="tfm-columns">
       <!-- LEFT: folder picker + file browser -->
-      <aside class="tfm-left">
+      <aside ref="leftRef" class="tfm-left" @mouseleave="hideHover">
         <div class="tfm-picker">
           <FolderPicker v-model="rootDir" :media-dir="mediaDir" />
         </div>
@@ -380,9 +426,27 @@ onMounted(() => {
           @select="onSelect"
           @hover="onHover"
         />
-        <div v-if="hoverName" class="tfm-hover" :title="hoverPath">
-          {{ hoverName }}
-        </div>
+        <!-- Hover preview popup: overlays right of the file list -->
+        <AnimatePresence>
+          <motion.div
+            v-if="hoverPath"
+            key="tfm-hpop"
+            class="tfm-hpop"
+            :style="{ top: `${hoverTop}px` }"
+            :initial="{ opacity: 0, scale: 0.92 }"
+            :animate="{ opacity: 1, scale: 1 }"
+            :exit="{ opacity: 0, scale: 0.95 }"
+            :transition="popTransition"
+            aria-hidden="true"
+          >
+            <img
+              v-if="hoverThumbUrl"
+              :src="hoverThumbUrl"
+              :alt="esc(hoverName)"
+              class="tfm-hpop-img"
+            />
+          </motion.div>
+        </AnimatePresence>
       </aside>
 
       <!-- CENTER: file card + source previews -->
@@ -627,6 +691,7 @@ onMounted(() => {
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+  position: relative; /* anchor for the hover preview popup */
 }
 
 .tfm-picker {
@@ -645,16 +710,37 @@ onMounted(() => {
   max-height: none;
 }
 
-.tfm-hover {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text2);
-  font-size: 11px;
+/* Hover preview popup — overlays right of the file list (absolute: no layout shift) */
+.tfm-hpop {
+  position: absolute;
+  left: 100%;
+  top: 8px;
+  margin-left: 8px;
+  width: 220px;
+  height: 165px;
+  border-radius: 10px;
+  background: var(--surface3);
+  border: 1px solid var(--border-light);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  z-index: 30;
+  transform-origin: left center;
+  pointer-events: none; /* never steal hover from the list rows */
+}
+
+.tfm-hpop-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--surface2); /* neutral placeholder behind contained img */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tfm-hpop {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 /* CENTER */

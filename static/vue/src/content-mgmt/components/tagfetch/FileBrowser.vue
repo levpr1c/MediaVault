@@ -27,7 +27,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [file: BrowseEntry]
-  hover: [path: string, name: string]
+  hover: [path: string, name: string, row?: HTMLElement]
 }>()
 
 const { t } = useI18n()
@@ -69,6 +69,10 @@ function filterLabel(mode: FilterMode): string {
 
 /** Breadcrumb segments from currentPath relative to mediaDir. */
 const breadcrumbs = computed(() => {
+  // mediaDir is empty/undefined until settings load, and currentPath (seeded
+  // from mediaDir) stays undefined until navigate() resolves — bail out
+  // instead of throwing TypeError from startsWith on an undefined receiver.
+  if (!props.mediaDir || !currentPath.value) return []
   const relative = currentPath.value.startsWith(props.mediaDir)
     ? currentPath.value.slice(props.mediaDir.length)
     : currentPath.value
@@ -194,8 +198,9 @@ function clickFile(entry: BrowseEntry): void {
   emit('select', entry)
 }
 
-function hoverFile(entry: BrowseEntry): void {
-  emit('hover', entry.rel_path, entry.name)
+function hoverFile(entry: BrowseEntry, ev?: MouseEvent): void {
+  const row = ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : undefined
+  emit('hover', entry.rel_path, entry.name, row)
 }
 
 function breadcrumbClick(index: number): void {
@@ -285,7 +290,7 @@ watch(() => props.mediaDir, (dir) => {
         :key="entry.rel_path"
         class="fb-entry fb-entry--file"
         @click="clickFile(entry)"
-        @mouseenter="hoverFile(entry)"
+        @mouseenter="hoverFile(entry, $event)"
       >
         <!-- Status dot -->
         <span class="fb-dot" :class="'fb-dot--' + (statusMap[entry.rel_path] ?? 'none')" />

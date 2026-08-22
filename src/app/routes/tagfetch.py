@@ -118,6 +118,29 @@ def _walk_tree(media_dir):
     return result
 
 
+def _filter_paths_by_folders(all_files, folders):
+    """Include-only фильтр rel-путей по выбранным папкам (task 21).
+
+    Путь остаётся, если он РАВЕН префиксу или лежит внутри него
+    (rel == prefix или rel.startswith(prefix + '/')) хотя бы для одного
+    префикса. Голый '' в folders означает «выбран весь media_dir» —
+    фильтрация отключается. Пустой/отсутствующий список — тоже (legacy
+    walk-all). Граница пути строгая: 'gallery' не матчит 'gallery2/x'.
+    """
+    if not folders:
+        return list(all_files)
+    prefixes = [f for f in folders if f]
+    if len(prefixes) != len(folders):
+        return list(all_files)
+    matched = []
+    for rel in all_files:
+        for prefix in prefixes:
+            if rel == prefix or rel.startswith(prefix + '/'):
+                matched.append(rel)
+                break
+    return matched
+
+
 def _content_md5_sync(filepath):
     """Content MD5 (CPU-bound файловое чтение): в отдельном потоке."""
     try:
@@ -1484,6 +1507,12 @@ async def api_auto_scan(request: Request):
                 rel = os.path.relpath(os.path.join(root, f), media_dir)
                 all_files.append(rel)
         total_all = len(all_files)
+        selected_folders = [f for f in (data.get('folders') or []) if isinstance(f, str)]
+        if selected_folders and all(selected_folders):
+            scoped = _filter_paths_by_folders(all_files, selected_folders)
+            log_info('auto_scan: folder scope active (%d folders) → %d of %d files',
+                     len(selected_folders), len(scoped), len(all_files))
+            all_files = scoped
         if scan_type == 'comics':
             paths = [p for p in all_files if p.startswith('Comics/') or p.startswith('Downloads/nHentai/')]
             log_debug('auto_scan[comics]: found %d files out of %d total', len(paths), total_all)

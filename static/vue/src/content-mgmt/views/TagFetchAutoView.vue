@@ -37,6 +37,9 @@ async function loadSettings(): Promise<void> {
 // ── Auto-scan composable ─────────────────────────────────────────────────────
 // Must be created synchronously in setup (registers onUnmounted cleanup);
 // mediaDir arrives async afterwards and is read by the picker directly.
+// selectedFolders must exist before the call — startScan reads it per scan.
+
+const selectedFolders = ref<string[]>([])
 
 const {
   stats,
@@ -49,7 +52,7 @@ const {
   cancel,
   handleSave,
   rescan,
-} = useAutoScan(mediaDir.value)
+} = useAutoScan(mediaDir.value, selectedFolders)
 
 /** Composable keeps results as unknown[]; grid expects typed items. */
 const resultItems = computed<AutoResultItem[]>(() => results.value as AutoResultItem[])
@@ -59,7 +62,6 @@ const resultItems = computed<AutoResultItem[]>(() => results.value as AutoResult
 type ScanType = 'gallery' | 'comics'
 
 const scanType = ref<ScanType>('gallery')
-const selectedFolders = ref<string[]>([])
 const autoScroll = ref(true)
 
 function setScanType(type: ScanType): void {

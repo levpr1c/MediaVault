@@ -1,4 +1,5 @@
 import { ref, computed, onUnmounted } from 'vue'
+import type { Ref } from 'vue'
 import type { ScanStats, SseEvent, BrowseEntry, BrowseResponse, SaveResult } from '../components/tagfetch/auto-types'
 
 // ── State machine ────────────────────────────────────────────────────────────
@@ -13,8 +14,12 @@ const RETRY_DELAY_MS = 2000
  * Auto-scan state machine.
  * Recursive dir walker, SSE stream reader, stats aggregation,
  * AbortController cancel, handleSave.
+ *
+ * selectedFolders (optional): checked folder rel-paths from the picker.
+ * Non-empty selection (after stripping the synthetic root '') scopes the
+ * scan server-side via { folders: [...] }; empty/root-only ⇒ {} walk-all.
  */
-export function useAutoScan(mediaDir: string) {
+export function useAutoScan(mediaDir: string, selectedFolders?: Ref<string[]>) {
   const state = ref<ScanState>('idle')
   const stats = ref<ScanStats | null>(null)
   const status = ref('')
@@ -52,15 +57,18 @@ export function useAutoScan(mediaDir: string) {
 
     abortController = new AbortController()
 
-    await runScanWithRetry(abortController.signal)
+    const folders = (selectedFolders?.value ?? []).filter(f => f !== '')
+    const body = JSON.stringify(folders.length ? { folders } : {})
+
+    await runScanWithRetry(abortController.signal, body)
   }
 
-  async function runScanWithRetry(signal: AbortSignal): Promise<void> {
+  async function runScanWithRetry(signal: AbortSignal, body: string): Promise<void> {
     try {
       const resp = await fetch('/api/auto_scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body,
         signal,
       })
 
@@ -128,7 +136,7 @@ export function useAutoScan(mediaDir: string) {
         status.value = 'reconnecting'
         await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS))
         if (!signal.aborted) {
-          await runScanWithRetry(signal)
+          await runScanWithRetry(signal, body)
         }
       } else {
         state.value = 'error'

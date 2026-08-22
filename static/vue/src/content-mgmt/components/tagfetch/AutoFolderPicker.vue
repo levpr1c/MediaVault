@@ -87,7 +87,13 @@ async function loadChildren(node: FolderTreeNode): Promise<void> {
   if (!node.rel_path) return // synthetic media_dir root: nothing to lazy-load client-side
 
   try {
-    const resp = await fetch(`/api/browse?path=${encodeURIComponent(node.rel_path)}`)
+    // /api/browse expects ABSOLUTE paths (silent '/' fallback otherwise —
+    // rel_path here would list the filesystem ROOT and mass-check bogus
+    // children). Join with mediaDir like FileBrowser does.
+    const absPath = props.mediaDir
+      ? `${props.mediaDir.replace(/\/+$/, '')}/${node.rel_path}`
+      : node.rel_path
+    const resp = await fetch(`/api/browse?path=${encodeURIComponent(absPath)}`)
     if (!resp.ok) return
     const data = (await resp.json()) as BrowseResponse
 

@@ -229,7 +229,7 @@ async function importDanbooru(): Promise<void> {
 .ta-badge {
   display: inline-block;
   padding: 1px 9px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--surface2);
   color: var(--text2);
   font-size: 12px;

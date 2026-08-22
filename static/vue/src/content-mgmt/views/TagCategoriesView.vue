@@ -23,14 +23,17 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const resp = await fetch('/api/categories')
-    if (!resp.ok) throw new Error(String(resp.status))
-    const data = (await resp.json()) as {
+    const [catResp, popResp] = await Promise.all([
+      fetch('/api/categories'),
+      fetch('/api/popular_tags'),
+    ])
+    if (!catResp.ok) throw new Error(String(catResp.status))
+    const data = (await catResp.json()) as {
       categories?: { name: string; color?: string }[]
       members?: Record<string, string[]>
     }
     const members = data.members ?? {}
-    categories.value = (data.categories ?? []).map((c) => {
+    const cats: CategoryVm[] = (data.categories ?? []).map((c) => {
       const tags = members[c.name] ?? []
       return {
         name: c.name,
@@ -39,6 +42,20 @@ async function load(): Promise<void> {
         members: tags,
       }
     })
+
+    // Legacy «Uncategorized» section FIRST: popular tags not present in any
+    // category's members — purely client-side, no DB writes. Popular-tags
+    // failure stays silent (legacy .catch(() => {})) so categories still show.
+    let orphans: string[] = []
+    if (popResp.ok) {
+      const popData = (await popResp.json()) as { tags?: { name?: string }[] }
+      const known = new Set(cats.flatMap((c) => c.members))
+      orphans = (popData.tags ?? [])
+        .map((entry) => entry.name)
+        .filter((name): name is string => !!name && !known.has(name))
+    }
+    cats.unshift({ name: 'uncategorized', color: '#999999', count: orphans.length, members: orphans })
+    categories.value = cats
   } catch (err) {
     loadError.value = errorText(err)
   } finally {
@@ -76,7 +93,7 @@ function chipStyle(color: string): Record<string, string> {
       <section v-for="cat in filtered" :key="cat.name" class="tc-card">
         <header class="tc-head">
           <span class="tc-dot" :style="{ background: cat.color }" />
-          <span class="tc-name">{{ cat.name }}</span>
+          <span class="tc-name">{{ cat.name === 'uncategorized' ? t('cm.tags.uncategorized') : cat.name }}</span>
           <span class="tc-count">{{ cat.count }}</span>
         </header>
         <div v-if="cat.members.length > 0" class="tc-chips">

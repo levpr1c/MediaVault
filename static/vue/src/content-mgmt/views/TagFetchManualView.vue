@@ -110,6 +110,11 @@ const popTransition = window.matchMedia?.('(prefers-reduced-motion: reduce)').ma
 function onSelect(file: BrowseEntry): void {
   selected.value = file
   resetFetchState()
+  fileDims.value = ''
+  // Dims source priority: fetchedData → selected BrowseEntry → /api/fileinfo.
+  // Neither FetchFileResponse nor BrowseEntry carry dimensions, so the lazy
+  // fileinfo call is the live source — fire-and-forget, never blocks render.
+  void loadDims(file.rel_path)
 }
 
 function hideHover(): void {
@@ -250,6 +255,21 @@ function formatSize(bytes?: number): string {
 }
 
 const sizeLabel = computed<string>(() => formatSize(selected.value?.size))
+
+/** WxH label for the selected file (e.g. «1920×1080»), best-effort. */
+const fileDims = ref('')
+
+/** GET /api/fileinfo?path= → dimensions string; stale responses are dropped. */
+async function loadDims(relPath: string): Promise<void> {
+  try {
+    const resp = await fetch(`/api/fileinfo?path=${encodeURIComponent(relPath)}`)
+    if (!resp.ok) return
+    const data = (await resp.json()) as { dimensions?: string }
+    if (selected.value?.rel_path === relPath) fileDims.value = data.dimensions ?? ''
+  } catch {
+    // dims are best-effort — meta block renders fine without them
+  }
+}
 
 /** Inline style for a colored chip (color + translucent bg). */
 function chipStyle(color: string): Record<string, string> {
@@ -466,7 +486,7 @@ onUnmounted(() => {
                 loading="lazy"
               />
               <div v-else class="tfm-thumb-placeholder">
-                <PhFileVideo :size="32" />
+                <PhFileVideo :size="96" />
                 <span class="tfm-video-badge">{{ t('cm.tagfetch.video') }}</span>
               </div>
             </button>
@@ -474,6 +494,7 @@ onUnmounted(() => {
               <div class="tfm-file-meta">
                 <div class="tfm-file-name" :title="selected.name">{{ selected.name }}</div>
                 <div v-if="sizeLabel" class="tfm-file-size">{{ sizeLabel }}</div>
+                <div v-if="fileDims" class="tfm-file-dims">{{ fileDims }}</div>
                 <div class="tfm-file-path" :title="selected.rel_path">{{ selected.rel_path }}</div>
               </div>
               <div class="tfm-card-actions">
@@ -783,8 +804,9 @@ onUnmounted(() => {
 
 .tfm-thumb {
   position: relative;
-  width: 96px;
-  height: 96px;
+  width: 360px;
+  max-width: 100%;
+  height: auto;
   flex-shrink: 0;
   padding: 0;
   border: 1px solid var(--border);
@@ -799,16 +821,18 @@ onUnmounted(() => {
   border-color: var(--accent);
 }
 
+/* Natural-aspect preview: width-driven, no crop (object-fit unset → contain-by-nature). */
 .tfm-thumb-img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  max-height: none;
   display: block;
 }
 
 .tfm-thumb-placeholder {
   width: 100%;
-  height: 100%;
+  min-height: 202px; /* 9/16-safe floor for the 360px frame */
+  height: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -861,6 +885,11 @@ onUnmounted(() => {
 }
 
 .tfm-file-size {
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.tfm-file-dims {
   font-size: 12px;
   color: var(--text2);
 }

@@ -954,7 +954,11 @@ watch(selectedComic, (comic) => {
                     @load="markThumbLoaded(item.path)"
                     @error="markThumbLoaded(item.path)"
                   >
-                  <span v-if="isVideo(item)" class="tm-video-badge">{{ t('cm.tagfetch.video') }}</span>
+                  <span v-if="isVideo(item)" class="tm-video-badge">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="5,3 19,12 5,21" />
+                    </svg>
+                  </span>
                 </div>
 
                 <div class="tm-card-info">
@@ -1706,17 +1710,19 @@ watch(selectedComic, (comic) => {
 
 .tm-video-badge {
   position: absolute;
-  bottom: 6px;
+  z-index: 2;
+  top: 6px;
   right: 6px;
-  padding: 2px 8px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.7);
   color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  pointer-events: none;
 }
 
 .tm-card-info {

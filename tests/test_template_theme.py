@@ -47,3 +47,32 @@ def test_spa_shells_follow_settings_theme_change(auth_client):
             assert _theme_of(resp.text) == 'light'
     finally:
         auth_client.post('/api/settings', json={'theme': 'dark'})
+
+
+def _lang_of(html: str) -> str:
+    """Достать lang из <html ...>."""
+    m = re.search(r'<html[^>]*\blang="([^"]+)"', html)
+    assert m, f'lang не найден в HTML: {html[:200]!r}'
+    return m.group(1)
+
+
+def test_cm_shell_lang_follows_cookie(auth_client):
+    """task-26: content-mgmt.html был захардкожен lang="en" — vue-i18n читает
+    documentElement.lang (i18n/index.ts:13) и не мог загрузить RU даже при
+    cookie mediavault_lang=ru (i18n.py get_lang).
+
+    (a) без cookie → lang="en"; (b) cookie mediavault_lang=ru → lang="ru"
+    на базовом роуте И на catchall deep-link.
+    """
+    resp = auth_client.get('/content-mgmt/')
+    assert resp.status_code == 200
+    assert _lang_of(resp.text) == 'en'
+
+    auth_client.cookies.set('mediavault_lang', 'ru')
+    try:
+        for path in ('/content-mgmt/', '/content-mgmt/tags'):
+            resp = auth_client.get(path)
+            assert resp.status_code == 200
+            assert _lang_of(resp.text) == 'ru', f'{path} не отдаёт lang="ru"'
+    finally:
+        auth_client.cookies.delete('mediavault_lang')

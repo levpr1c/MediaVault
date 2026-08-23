@@ -7,9 +7,9 @@ import { useThemeWave } from './fx/themeWave'
 /* ─────────────────────────────────────────────────────────────
  * Общий хедер MV + CM (C2).
  *
- * Бренд-цвета разделов — существующие значения: MV #6366f1 (индиго,
- * --brand в mediavault/style.css), CM #f59e0b (легаси brand_icon,
- * templates/shared/macros.html:12). Цвет уходит в CSS-переменную --brand
+ * Бренд-цвета разделов: MV #6366f1 (индиго, --brand в mediavault/style.css),
+ * CM var(--accent) — следует оранжевому акценту content-mgmt автоматически
+ * (тёмная/светлая тема, токены style.css). Цвет уходит в CSS-переменную --brand
  * на корне хедера, не трогая глобальный токен приложения.
  *
  * Слоты:
@@ -24,7 +24,7 @@ type AppId = 'mv' | 'cm'
 /** Бренд-цвета разделов (см. комментарий выше). Переопределить — props.brand. */
 const BRAND_COLORS: Record<AppId, string> = {
   mv: '#6366f1',
-  cm: '#f59e0b',
+  cm: 'var(--accent)',
 }
 
 /** Ключи заголовка бренда в локалях. */

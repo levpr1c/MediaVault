@@ -158,7 +158,7 @@ useRipple(shellRef)
   width: 220px;
   min-width: 220px;
   background: var(--surface);
-  border-right: 1px solid var(--surface2);
+  border-right: 1px solid var(--border);
   display: none;
   flex-direction: column;
   overflow: hidden;
@@ -169,7 +169,7 @@ useRipple(shellRef)
   align-items: center;
   gap: 6px;
   padding: 12px;
-  border-top: 1px solid var(--surface2);
+  border-top: 1px solid var(--border);
   margin-top: auto;
 }
 
@@ -178,7 +178,7 @@ useRipple(shellRef)
   align-items: center;
   gap: 10px;
   padding: 20px 18px;
-  border-bottom: 1px solid var(--surface2);
+  border-bottom: 1px solid var(--border);
   transition: opacity var(--transition);
 }
 

@@ -8,7 +8,7 @@ import AppHeader from '../shared/AppHeader.vue'
  * C2: общий хедер MV+CM (shared/AppHeader.vue).
  * 1) Справа ровно 3 кнопки: тема (useThemeWave), язык RU/EN, home → /.
  * 2) Пасхалка книжки: клики 2–4 → spin, 10–12 → fall; сброс по таймауту.
- * 3) --brand из app (mv #6366f1 / cm #f59e0b) + переопределение props.brand.
+ * 3) --brand из app (mv #6366f1 / cm var(--accent)) + переопределение props.brand.
  * 4) Слоты #nav / #actions рендерятся.
  * 5) toggleLocale пишет localStorage + куку + documentElement.lang + событие.
  * ═══════════════════════════════════════════════════════════════ */
@@ -170,9 +170,9 @@ describe('AppHeader — бренд-цвет', () => {
     expect(w.get('.app-header').attributes('style')).toContain('--brand: #6366f1')
   })
 
-  it('cm → --brand: #f59e0b', () => {
+  it('cm → --brand: var(--accent)', () => {
     const w = mountHeader({ app: 'cm' })
-    expect(w.get('.app-header').attributes('style')).toContain('--brand: #f59e0b')
+    expect(w.get('.app-header').attributes('style')).toContain('--brand: var(--accent)')
   })
 
   it('props.brand переопределяет значение app', () => {

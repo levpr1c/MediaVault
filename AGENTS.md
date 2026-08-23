@@ -80,6 +80,7 @@ MediaVault/
 - **DB:** never DROP TABLE — DELETE FROM + VACUUM only. Raw text() SQL coexists with ORM models.
 - **Auth dual idiom:** async routes use Depends; sync handlers (misc/tagfetch) call `_admin_required(request)` and check return value in body.
 - **Frontend:** TS strict + verbatimModuleSyntax (`import type` mandatory). Tailwind v4 plugin in lightbox (root) AND content-mgmt builds; admin/mediavault/settings/portal builds use manual CSS vars (style.css token blocks marked "Do not remove").
+- **CM restyle tokens:** content-mgmt accent = orange family (`#ff9800`/`#fb8c00` dark, `#ef6c00`/`#e65100` light); radii scale panels 12 / cards 10 / buttons 8 / chips 6, pills 999px reserved for count badges; animations via motion-v (^2.3.0), every one gated by prefers-reduced-motion.
 - **Two i18n systems:** backend LOCALE vs frontend vue-i18n — keep in sync manually.
 - **Docs:** any feature/code change → docs updated same commit.
 

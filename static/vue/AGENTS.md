@@ -57,6 +57,8 @@ static/vue/
 - Иконки @phosphor-icons/vue; i18n vue-i18n — backend LOCALE отдельная система, синхронизировать вручную.
 - Новые async-компоненты — lazy-import по контейнеру. MotionPlugin подключён в lightbox/content-mgmt/mediavault монтах.
 - style.css каждого standalone-приложения содержит :root токены-зеркало base.css с пометкой «Do not remove» (без них var()-циклы → прозрачный фон).
+- CM restyle-токены (content-mgmt/style.css :root): акцент оранжевый — тёмная тема `--accent:#ff9800` / `--accent-hover:#fb8c00` / `--accent-glow:rgba(255,152,0,.14)`; светлая темнее ради контраста — `#ef6c00` / `#e65100` / `rgba(239,108,0,.14)`. Шкала радиусов: панели 12 / карточки 10 / кнопки 8 (= `--radius`, дефолт большинства компонентов) / чипы 6; 999px — только пилюли-счётчики, точки/круги 50%.
+- Анимации через motion-v (^2.3.0; пружины/AnimatePresence): КАЖДАЯ анимация гейтится prefers-reduced-motion — useReducedMotion из motion-v ИЛИ CSS-fallback `@media (prefers-reduced-motion: reduce) { … { transition: none } }`.
 
 ## VIDEO BADGE (GALLERY CARDS)
 Паттерн бейджа видео на карточках галереи. **Для content-mgmt использовать общий компонент `src/content-mgmt/components/common/VideoBadge.vue`** — `<VideoBadge v-if="isVideo" />` внутри относительно-позиционированного контейнера превью (используется в TagManagerView + AutoResultsGrid). Эталон паттерна: `src/mediavault/components/ContentSearchCard.vue` (markup :144-148, CSS :248-263) — mediavault держит инлайн-копию (сборки независимы, импорт между ними невозможен). **Копировать 1:1 — НЕ редизайнить** (значения выверены).

@@ -952,7 +952,7 @@ defineExpose({ openPageViewer, comicThumb })
   left: 8px;
   z-index: 2;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   color: #fff;
   font-size: 11px;
   font-weight: 700;

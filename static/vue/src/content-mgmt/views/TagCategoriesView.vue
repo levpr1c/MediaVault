@@ -217,7 +217,7 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 
 .tc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 
-.tc-card { padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.tc-card { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 
 .tc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .tc-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
@@ -233,7 +233,7 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 }
 
 .tc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.tc-chip { padding: 2px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; color: var(--text); cursor: grab; }
+.tc-chip { padding: 2px 9px; border: 1px solid transparent; border-radius: 6px; font-size: 12px; color: var(--text); cursor: grab; }
 .tc-chip:active { cursor: grabbing; }
 
 /* Drop hint on the Uncategorized card only. */

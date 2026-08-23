@@ -47,7 +47,8 @@ function installFetchMock(): void {
     browseCalls.push(u)
     const path = new URLSearchParams(u.split('?')[1]).get('path') ?? ''
     if (path === '/media') return jsonResponse(ROOT_LISTING)
-    if (path === 'gallery') return jsonResponse(GALLERY_CHILDREN)
+    // Absolute path since 9ca6421 — /api/browse falls back to '/' on relative paths.
+    if (path === '/media/gallery') return jsonResponse(GALLERY_CHILDREN)
     return jsonResponse({ entries: [] })
   }))
 }
@@ -152,7 +153,7 @@ describe('AutoFolderPicker — synthetic media_dir root', () => {
     await flushPromises()
 
     expect(browseCalls.length).toBe(rootFetches + 1)
-    expect(browseCalls[browseCalls.length - 1]).toContain(encodeURIComponent('gallery'))
+    expect(browseCalls[browseCalls.length - 1]).toContain(encodeURIComponent('/media/gallery'))
     // Child row rendered from lazy payload.
     const childNames = w.findAll('.afp-node--child .afp-node-name').map(n => n.text())
     expect(childNames).toContain('artist_a')

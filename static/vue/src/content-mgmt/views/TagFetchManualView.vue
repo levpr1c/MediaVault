@@ -801,7 +801,7 @@ onUnmounted(() => {
 .tfm-picker {
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px; /* panel tier */
   background: var(--surface);
 }
 
@@ -868,7 +868,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: 10px;
   border: 1px dashed var(--border);
-  border-radius: 14px;
+  border-radius: 12px; /* panel tier (empty state inside picker) */
   background: var(--surface);
   color: var(--text2);
   font-size: 14px;
@@ -885,7 +885,7 @@ onUnmounted(() => {
   gap: 12px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 10px; /* card tier */
   background: var(--surface);
 }
 
@@ -1029,7 +1029,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 10px; /* card tier */
   background: var(--surface);
   overflow: hidden;
 }
@@ -1133,7 +1133,7 @@ onUnmounted(() => {
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 10px; /* card tier (content card in center stack) */
   background: var(--surface);
 }
 

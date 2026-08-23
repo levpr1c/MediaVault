@@ -64,7 +64,7 @@ const modes: ModeCard[] = [
   }
 }
 
-/* Карточка = целиком ссылка (паттерн admin: radius 14px, surface, hover-accent) */
+/* Карточка = целиком ссылка (паттерн admin: surface, hover-accent; radius = карточный ярус 10px) */
 .tf-card {
   display: flex;
   align-items: center;
@@ -73,7 +73,7 @@ const modes: ModeCard[] = [
   position: relative;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--surface);
   color: var(--text);
   text-decoration: none;

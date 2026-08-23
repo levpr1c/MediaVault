@@ -28,6 +28,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import MasonryWall from '../../components/masonry-wall.vue'
 import type { LightboxFile } from '../../components/Lightbox.vue'
+import VideoBadge from '../components/common/VideoBadge.vue'
 import { CATEGORY_COLORS, chipBg } from '../components/tagfetch/categoryColors'
 import { errorText, esc, hexToRgba, notify, readApiError } from '../utils'
 
@@ -954,11 +955,7 @@ watch(selectedComic, (comic) => {
                     @load="markThumbLoaded(item.path)"
                     @error="markThumbLoaded(item.path)"
                   >
-                  <span v-if="isVideo(item)" class="tm-video-badge">
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-                      <polygon points="5,3 19,12 5,21" />
-                    </svg>
-                  </span>
+                  <VideoBadge v-if="isVideo(item)" />
                 </div>
 
                 <div class="tm-card-info">
@@ -1706,23 +1703,6 @@ watch(selectedComic, (comic) => {
   .tm-thumb-skeleton {
     animation: none;
   }
-}
-
-.tm-video-badge {
-  position: absolute;
-  z-index: 2;
-  top: 6px;
-  right: 6px;
-  width: 20px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
 }
 
 .tm-card-info {

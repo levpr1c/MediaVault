@@ -3,10 +3,11 @@
  * AutoResultsGrid — masonry grid of auto-scan results.
  * Uses MasonryWall component (NOT CSS columns). Color-coded tag chips.
  */
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, reactive, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhFileVideo, PhX } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
+import VideoBadge from '../common/VideoBadge.vue'
 import { CATEGORY_COLORS, chipBg } from './categoryColors'
 import type { AutoResultItem } from './auto-types'
 
@@ -18,6 +19,17 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const gridRef = ref<HTMLElement | null>(null)
+
+/** Thumb load bookkeeping: skeleton pulses until the img fires @load (or @error). */
+const loadedThumbs = reactive(new Set<string>())
+
+function markThumbLoaded(relPath: string): void {
+  loadedThumbs.add(relPath)
+}
+
+function isThumbLoaded(relPath: string): boolean {
+  return loadedThumbs.has(relPath)
+}
 
 /** Maximum tag chips to display before "+N" overflow. */
 const MAX_CHIPS = 10
@@ -105,17 +117,23 @@ watch(() => props.results.length, () => {
         <div class="arg-card file-card" @click="openLightbox(item)">
           <!-- Thumbnail / video badge -->
           <div class="arg-thumb">
+            <div v-show="item.thumbUrl && !isThumbLoaded(item.rel_path)" class="arg-thumb-skeleton"></div>
             <img
-              v-if="item.thumbUrl && !item.is_video"
+              v-if="item.thumbUrl"
               :src="item.thumbUrl"
               :alt="item.filename"
               class="arg-thumb-img"
+              :class="{ 'arg-thumb-img--loaded': isThumbLoaded(item.rel_path) }"
               loading="lazy"
+              @load="markThumbLoaded(item.rel_path)"
+              @error="markThumbLoaded(item.rel_path)"
             />
-            <div v-else class="arg-thumb-placeholder">
+            <div v-if="!item.thumbUrl" class="arg-thumb-placeholder">
               <PhFileVideo :size="32" class="arg-thumb-icon" />
-              <span v-if="item.is_video" class="arg-video-badge">{{ t('cm.tagfetch.video') }}</span>
             </div>
+
+            <!-- Video indicator: play-triangle badge top-right (shared cs-vid-badge pattern) -->
+            <VideoBadge v-if="item.is_video" />
 
             <!-- Status badge -->
             <span class="arg-badge" :class="statusClass(item)">{{ statusLabel(item) }}</span>
@@ -174,49 +192,60 @@ watch(() => props.results.length, () => {
 .arg-thumb {
   position: relative;
   width: 100%;
-  aspect-ratio: 3 / 4;
+  min-height: 120px;
   background: var(--surface2);
   overflow: hidden;
 }
 
+/* Photo-first: natural aspect ratio, masonry absorbs differing card heights. */
 .arg-thumb-img {
+  display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.arg-thumb-img--loaded {
+  opacity: 1;
+}
+
+.arg-thumb-skeleton {
+  position: absolute;
+  inset: 0;
+  background: var(--surface3);
+  animation: arg-thumb-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes arg-thumb-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arg-thumb-skeleton {
+    animation: none;
+  }
 }
 
 .arg-thumb-placeholder {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  position: relative;
 }
 
 .arg-thumb-icon {
   color: var(--text2);
 }
 
-.arg-video-badge {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.65);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
 .arg-badge {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 6px;
+  left: 6px;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -276,7 +305,7 @@ watch(() => props.results.length, () => {
 .arg-chip {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;

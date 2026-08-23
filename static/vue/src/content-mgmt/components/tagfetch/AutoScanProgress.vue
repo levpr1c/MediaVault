@@ -152,7 +152,7 @@ const statusText = computed(() => {
   padding: 12px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 12px; /* panel scale */
 }
 
 .asp-progress-wrap {
@@ -165,14 +165,14 @@ const statusText = computed(() => {
   width: 100%;
   height: 6px;
   background: var(--surface3);
-  border-radius: 3px;
+  border-radius: 999px; /* pill */
   overflow: hidden;
 }
 
 .asp-progress-fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 3px;
+  border-radius: 999px; /* pill */
   transition: width 0.3s ease;
 }
 

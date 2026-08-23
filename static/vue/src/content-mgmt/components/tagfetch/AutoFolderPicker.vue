@@ -245,7 +245,7 @@ void loadRoots()
 <style scoped>
 .afp {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 12px; /* panel scale */
   background: var(--surface);
   padding: 8px 0;
   max-height: 280px;
@@ -341,7 +341,7 @@ void loadRoots()
   width: 18px;
   height: 18px;
   border: 2px solid var(--border-light);
-  border-radius: 4px;
+  border-radius: 6px; /* chip scale */
   background: var(--bg);
   color: var(--accent);
   cursor: pointer;

@@ -59,7 +59,7 @@ static/vue/
 - style.css каждого standalone-приложения содержит :root токены-зеркало base.css с пометкой «Do not remove» (без них var()-циклы → прозрачный фон).
 
 ## VIDEO BADGE (GALLERY CARDS)
-Паттерн бейджа видео на карточках галереи. Источник истины: `src/mediavault/components/ContentSearchCard.vue` (markup :144-148, CSS :248-263). **Копировать 1:1 — НЕ редизайнить** (значения выверены; внедрение в TagManagerView идёт по этому рецепту).
+Паттерн бейджа видео на карточках галереи. **Для content-mgmt использовать общий компонент `src/content-mgmt/components/common/VideoBadge.vue`** — `<VideoBadge v-if="isVideo" />` внутри относительно-позиционированного контейнера превью (используется в TagManagerView + AutoResultsGrid). Эталон паттерна: `src/mediavault/components/ContentSearchCard.vue` (markup :144-148, CSS :248-263) — mediavault держит инлайн-копию (сборки независимы, импорт между ними невозможен). **Копировать 1:1 — НЕ редизайнить** (значения выверены).
 
 Разметка (внутри `.cs-card-thumb`, поверх img):
 ```html

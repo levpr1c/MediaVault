@@ -18,6 +18,7 @@ node_modules/
 __pycache__/
 *.pyc
 venv/
+.venv/
 .tagfetch_settings.json
 .api_cache.json
 .md5_cache.json
@@ -27,7 +28,6 @@ venv/
 build/
 dist/
 *.spec
-!mediavault.spec
 *.exe
 
 # Local dev / scratch
@@ -36,7 +36,6 @@ tmp/
 *.log
 
 # OpenCode session state
-omo/
 
 .playwright-mcp/
 
@@ -45,7 +44,6 @@ static/dist/
 
 # Test artifacts
 test.py
-uv.lock
 .coverage
 
 # AGENTS.md copies (root only)
@@ -56,3 +54,13 @@ templates/AGENTS.md
 
 # Docs — теперь в репо (mkdocs)
 site/
+
+# Local review artifacts & caches
+.lavish/
+.pytest_cache/
+.ruff_cache/
+
+# Screenshots/mockups at repo root (QA noise)
+/*.png
+/*.jpeg
+/*.jpg

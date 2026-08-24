@@ -10,14 +10,6 @@ uv run python src/run.py      # запуск Granian на 127.0.0.1:5050
 uv run python src/run.py --debug
 ```
 
-## Бинарник (PyInstaller)
-
-```bash
-uv run pyinstaller mediavault.spec --clean --noconfirm
-```
-
-Спека: `mediavault.spec` в корне. Результат — исполняемый файл (одна папка или onefile — по спеке).
-
 ## Миграции БД
 
 ```bash
@@ -38,13 +30,12 @@ cd src && uv run alembic upgrade head
 cd static/vue && npm run build   # → static/dist/lightbox.js
 ```
 
-Бинарник включает `static/dist/lightbox.js` — **не забывай пересобирать Vue** перед релизом, если менял `static/vue/`.
+Перед релизом не забывай пересобирать фронтенд (`static/dist/`), если менял `static/vue/`.
 
 ## Чек-лист релиза
 
 - [ ] `uv run pytest tests/ -v` — зелёный
 - [ ] `cd static/vue && npm run build` — свежая сборка
-- [ ] `uv run pyinstaller mediavault.spec --clean --noconfirm` — бинарник собирается
 - [ ] Документация в `docs/` обновлена
 - [ ] Коммиты на русском, теги/релиз на GitHub
 

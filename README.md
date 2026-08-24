@@ -92,22 +92,6 @@ Optional — `python3-keyring` for storing API keys in system keychain (GNOME Ke
 | [📚 Docs home](docs/index.md) | Full documentation index |
 | [🤖 Build agent notes](AGENTS.md) | Project conventions and refactoring plan |
 
-## Build binary
-
-```bash
-# Install build deps (one-time)
-venv/bin/pip install pyinstaller
-
-# Build
-venv/bin/pyinstaller mediavault.spec --clean --noconfirm
-
-# Run
-./dist/mediavault/mediavault
-```
-
-FFmpeg is **not** bundled — install system-wide: `sudo apt install ffmpeg`.
-Data location is the same as source run (`~/.config/MediaVault/`, `~/.local/share/MediaVault/`).
-
 ## Arch Linux (AUR)
 
 Install from AUR (`mediavault-bin`):
@@ -119,23 +103,6 @@ paru -S mediavault-bin
 ```
 
 The package depends on `ffmpeg` and optionally `gnome-keyring` for API key encryption.
-
-### Release workflow
-
-```bash
-# 1. Build binary
-venv/bin/pyinstaller mediavault.spec --clean --noconfirm
-
-# 2. Rename for release
-mv dist/mediavault dist/mediavault-linux-amd64
-
-# 3. Compute checksum
-sha256sum dist/mediavault-linux-amd64
-
-# 4. Create GitHub Release v1.4.0 with dist/mediavault-linux-amd64 attached
-# 5. Update PKGBUILD in packaging/aur/mediavault-bin/ with new sha256sum and pkgver
-# 6. Push to AUR
-```
 
 ## Data locations
 

@@ -11,7 +11,7 @@
 - [Тестирование](testing.md) — pytest, Vitest, Playwright
 - [Конвенции](conventions.md) — стиль, антипаттерны, правила
 - [Разработка плагинов](plugins-dev.md) — BasePlugin, PluginManager
-- [Сборка и релиз](build.md) — PyInstaller, AUR, миграции БД
+- [Сборка и релиз](build.md) — фронтенд, AUR, миграции БД
 
 ## Быстрый обзор структуры
 

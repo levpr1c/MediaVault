@@ -30,9 +30,8 @@ FFmpeg и GNOME Keyring устанавливаются автоматическ�
 ```bash
 git clone https://github.com/levpr1c/MediaVault
 cd MediaVault
-python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-venv/bin/python src/web_app.py
+uv sync
+uv run python src/run.py
 # → http://localhost:5050
 ```
 
@@ -117,22 +116,6 @@ MediaVault состоит из трёх частей:
 
 ---
 
-## 🏗 Сборка бинарника
-
-```bash
-# Установить PyInstaller (один раз)
-venv/bin/pip install pyinstaller
-
-# Собрать
-venv/bin/pyinstaller mediavault.spec --clean --noconfirm
-
-# Запустить
-./dist/mediavault/mediavault
-```
-
-FFmpeg **не встроен** в бинарник — установи в систему: `sudo apt install ffmpeg`.
-Пути к данным те же, что и при запуске из исходников (`~/.config/MediaVault/`, `~/.local/share/MediaVault/`).
-
 ## Arch Linux (AUR)
 
 Установка из AUR (`mediavault-bin`):
@@ -144,23 +127,6 @@ paru -S mediavault-bin
 ```
 
 Пакет зависит от `ffmpeg` и опционально от `gnome-keyring` для шифрования API ключей.
-
-### Релизный процесс
-
-```bash
-# 1. Собрать бинарник
-venv/bin/pyinstaller mediavault.spec --clean --noconfirm
-
-# 2. Переименовать для релиза
-mv dist/mediavault dist/mediavault-linux-amd64
-
-# 3. Посчитать контрольную сумму
-sha256sum dist/mediavault-linux-amd64
-
-# 4. Создать GitHub Release v1.0.0, прикрепить dist/mediavault-linux-amd64
-# 5. Обновить PKGBUILD в packaging/aur/mediavault-bin/ (sha256sum, pkgver)
-# 6. Запушить в AUR
-```
 
 ## 📁 Где что лежит
 

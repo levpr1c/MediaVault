@@ -52,19 +52,6 @@ uv run python src/run.py --port 8080 --bind 0.0.0.0
 
 Режим развёртывания (`personal` / `public`) задаётся на `/setup` и в админке: **Права доступа → Доступность** (`/admin/access`), см. [Админка](user-guide/admin.md).
 
-## Способ 3: вручную (любой дистрибутив)
-
-```bash
-git clone https://github.com/levpr1c/MediaVault
-cd MediaVault
-python3 -m venv venv
-venv/bin/pip install -r requirements.txt
-venv/bin/python src/run.py
-# → http://localhost:5050
-```
-
-> **Примечание:** старый запуск через `src/legacy/web_app.py` больше не актуален — монолит мигрирован в `src/app/` (FastAPI).
-
 ## После запуска
 
 1. Открой `http://localhost:5050` — попадёшь на страницу входа

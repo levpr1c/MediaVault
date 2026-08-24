@@ -92,9 +92,8 @@ MediaVault/
 - **Oversized monoliths:** TagManagerView.vue 2084, ComicsEditorView.vue 1475, Lightbox.vue 1424 (unsplit), tagfetch.py/content_search.py 1728 each, tasks/content_search.py 1052.
 - **Vue tests assert raw CSS strings** (cssBlock()) — selector rename breaks tests without breaking UI.
 - **Untyped globals:** window.Lb / window.__lbState / Shared.* / _i18nData.
-- **Stale packaging:** mediavault.spec → deleted src/web_app.py (PyInstaller broken); PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2; license triple mismatch (LICENSE=GPL-3.0, PKGBUILD=GPL-3.0-only, pyproject=MIT ← outlier).
-- **requirements.txt** — legacy duplicate of pyproject deps, desynced (missing werkzeug/jinja2/itsdangerous/python-multipart).
-- **Root strays:** a.out, m3-mockup-full.jpeg, m3-orange.jpeg, mockup-full.jpeg, manga-viewer-root-causes.excalidraw, source-test-snapshot.md; portal/src/setup-wizard-example.html (997 LOC dead artifact).
+- **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2; license triple mismatch (LICENSE=GPL-3.0, PKGBUILD=GPL-3.0-only, pyproject=MIT ← outlier). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).
+- **Dead artifact:** portal/src/setup-wizard-example.html (997 LOC example file). Other root strays (a.out, mockups, excalidraw, source-test-snapshot.md) cleaned 2026-08-24.
 - **`/api/admin/backends/status` no-op** — ApiRawBackend has no is_available attr.
 - **credential_store wiring gap:** init_credential_store()/migrate_old_keys() have ZERO callers; state.py comment "initialized in create_app()" is FALSE — keyring activates only via misc.py:327 admin toggle.
 
@@ -122,4 +121,4 @@ uv run mkdocs serve -f docs/mkdocs.yml
 - **Coverage reality:** ~37% total; worst core gaps: routes/tagfetch.py 10%, services/workers.py + tag_extractor.py 0%, plugin manager 18%.
 - **⚠ Pre-existing failures:** 4 failing tests in tests/test_tagfetch_check_status.py at generation time.
 - **3 Alembic revisions:** baseline `61d7cb7f61ee`, `8ab4e405b4a9_add_user_roles_permissions`, `9129b98e22d4_add_metrics_history`.
-- **CI:** Gitea Actions, branch-pinned to v1.4.7.2-vue-ts; NO release workflow; docs.yml force-pushes orphan `pages` branch. `uv.lock` is gitignored.
+- **CI:** Gitea Actions, branch-pinned to v1.4.7.2-vue-ts; NO release workflow; docs.yml force-pushes orphan `pages` branch. `uv.lock` is tracked.

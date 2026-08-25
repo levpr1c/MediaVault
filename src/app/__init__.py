@@ -164,6 +164,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_error('Database migration failed: %s', e)
         log_error('%s', tb)
 
+    # Best-effort seeding of base tag categories ('meta' group). The Alembic
+    # baseline seeds nothing and the runtime seeders (_ensure_categories /
+    # _ensure_r34_categories) early-return until the first tagfetch ran, so a
+    # fresh DB showed no 'meta' group on the Categories page. Failure must
+    # never block startup (same contract as backup/migration above).
+    from .database import _ensure_common_meta, get_async_session
+
+    try:
+        async with get_async_session() as session:
+            await _ensure_common_meta(session)
+            await session.commit()
+    except Exception as e:
+        log_error('startup tag-category seeding failed: %s', e)
+
     # Снапшот-таск метрик: пишет metrics_history по интервалу с retention.
     # Lazy import + guard внутри цикла — сбой снапшота не влияет на старт.
     from . import state as _app_state

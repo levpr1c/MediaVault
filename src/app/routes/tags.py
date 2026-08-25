@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from ..auth import require_admin
 from ..database import get_async_session
+from ..services.cache import invalidate_tag_read_caches
 from ..services.tag_resolver import TagAliasResolver
 from ..state import settings
 
@@ -53,7 +54,8 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     action = data.get('action', 'add')
     if not path or not tags:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
-    rel = os.path.relpath(path, settings.get('media_dir', '/'))
+    media_dir = str(settings.get('media_dir', '/'))
+    rel = os.path.relpath(path, media_dir)
     if rel.startswith('..'):
         return JSONResponse(status_code=400, content={'error': 'invalid_path'})
     async with get_async_session() as session:
@@ -75,6 +77,7 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
             {'tags': ','.join(sorted(tag_set)), 'path': rel},
         )
         await session.commit()
+    invalidate_tag_read_caches(reason=f'tags:{action}')
     return {'ok': True, 'tags': ','.join(sorted(tag_set))}
 
 
@@ -101,6 +104,7 @@ async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_adm
                 {'tags': ','.join(sorted(tag_set)), 'path': file_path},
             )
         await session.commit()
+    invalidate_tag_read_caches(reason=f'tags_bulk:{action}')
     return {'ok': True}
 
 

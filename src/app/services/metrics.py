@@ -18,13 +18,19 @@ import resource
 import time
 from typing import Any
 
+from collections.abc import Callable
+from typing import TypeVar, cast
+
 from prometheus_client import REGISTRY, Counter, Gauge, Histogram
 from prometheus_client.exposition import generate_latest
 
 # ── Идемпотентная регистрация ──────────────────────────────────────────
 
 
-def _create(metric_cls, name: str, *args, **kwargs):
+_TMetric = TypeVar('_TMetric')
+
+
+def _create(metric_cls: Callable[..., _TMetric], name: str, *args, **kwargs) -> _TMetric:
     """Создать и зарегистрировать метрику на дефолтном REGISTRY.
 
     Повторный импорт/релоад модуля не должен падать с
@@ -37,7 +43,9 @@ def _create(metric_cls, name: str, *args, **kwargs):
     except ValueError:
         existing = REGISTRY._names_to_collectors.get(name)
         if existing is not None:
-            return existing
+            # Имя занято этой же метрикой (повторный импорт модуля) —
+            # существующий коллектор совместим с исходным классом.
+            return cast(_TMetric, existing)
         raise
 
 
@@ -123,7 +131,7 @@ thumb_regen_progress = _create(
 
 logins_total = _create(
     Counter, 'logins_total', 'Total successful logins.', ['device', 'role'])
-searches_total = _create(
+searches_total: Counter = _create(
     Counter, 'searches_total', 'Total content searches.', ['source', 'type'])
 downloads_total = _create(
     Counter, 'downloads_total', 'Total downloads by source site.', ['site'])

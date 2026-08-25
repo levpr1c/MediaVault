@@ -9,6 +9,7 @@ import hashlib
 import ipaddress
 import mimetypes
 import os
+from typing import cast
 import re
 import socket
 import time
@@ -77,7 +78,7 @@ def _resolve_host(hostname: str) -> list[str]:
     """Resolve hostname to list of IP strings via socket.getaddrinfo. Returns [] on failure."""
     try:
         results = socket.getaddrinfo(hostname, None)
-        return list({r[4][0] for r in results})
+        return list({str(r[4][0]) for r in results})
     except (socket.gaierror, OSError):
         return []
 
@@ -120,13 +121,15 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
         return None
     basename = os.path.basename(old_rel_path)
     found = None
-    for root, _, files in os.walk(md):
-        for f in files:
-            if f == basename:
-                found = os.path.join(root, f)
-                break
-        if found:
-            break
+
+    def _walk_find():
+        for root, _, files in os.walk(md):
+            for f in files:
+                if f == basename:
+                    return os.path.join(root, f)
+        return None
+
+    found = await asyncio.to_thread(_walk_find)
     if found:
         new_rel = os.path.relpath(found, md)
         if os.path.exists(_DB_PATH):
@@ -323,15 +326,73 @@ async def _mark_tags_not_found(rel_path: str) -> None:
 # ══════════════════════════════════════════════════════════════
 
 
+# ── /api/gallery pagination + search contract (plan task 3, 7) ──
+_GALLERY_PER_PAGE_CAP = 200
+_GALLERY_SORT_ORDERS: dict[str, str] = {
+    'name': 'name COLLATE NOCASE ASC',
+    'newest': 'mtime DESC',
+    'oldest': 'mtime ASC',
+}
+
+# NOT EXISTS поверх рекурсивного CSV-split колонки files.tags: строка «untagged»,
+# когда ни один токен не пережил trim, исключение мета-тегов
+# ({sound,animated,photo,video,gif}) и исключение аспект-тегов (^\d+:\d+$ —
+# в чистом SQLite: только цифры/двоеточия ∧ ровно одно двоеточие ∧ длина ≥ 3).
+# Семантика зеркалит фронтовый noTagsOnly → NOT _has_non_meta_tags(tags).
+_UNTAGGED_SQL = (
+    "NOT EXISTS ("
+    " WITH RECURSIVE _sp(_tok, _rest) AS ("
+    "   SELECT '', COALESCE(files.tags, '') || ','"
+    "   UNION ALL"
+    "   SELECT substr(_rest, 1, instr(_rest, ',') - 1), substr(_rest, instr(_rest, ',') + 1)"
+    "   FROM _sp WHERE _rest <> ''"
+    " )"
+    " SELECT 1 FROM _sp"
+    " WHERE TRIM(_sp._tok) <> ''"
+    " AND LOWER(TRIM(_sp._tok)) NOT IN ('sound', 'animated', 'photo', 'video', 'gif')"
+    " AND NOT (TRIM(_sp._tok) NOT GLOB '*[^0-9:]*'"
+    "   AND (LENGTH(TRIM(_sp._tok)) - LENGTH(REPLACE(TRIM(_sp._tok), ':', ''))) = 1"
+    "   AND LENGTH(TRIM(_sp._tok)) >= 3)"
+    ")"
+)
+
+
 @media_router.get('/api/gallery')
 async def api_gallery(request: Request):
-    """Return files from DB with pagination for MediaVault gallery."""
+    """Return files from DB with pagination for MediaVault gallery.
+
+    Query params:
+        page: 1-based page number (default 1); <1 или не-integer → 400.
+        per_page: элементов на страницу; >200 клампится до 200 (документированный
+            выбор вместо 400). ``per_page=0`` (и отрицательные) сохраняют LEGACY
+            fetch-all поведение — DEPRECATED, поддерживается до переезда фронта
+            на серверную пагинацию (plan task 7).
+        q: case-insensitive подстрока по name ИЛИ tags (паритет со старым
+            клиентским предикатом TagManagerView.applyFilters()).
+        untagged: 'true'/'1'/'yes' → только строки без реальных тегов, т.е.
+            NOT _has_non_meta_tags(tags) (мета-теги и N:N аспекты не считаются).
+        sort: 'name' (COLLATE NOCASE ASC), 'newest' (mtime DESC),
+            'oldest' (mtime ASC); неизвестное/пустое → fallback 'name'.
+
+    Ответ сохраняет все прежние ключи и добавляет ``pages`` =
+    ceil(total/per_page) (1 в legacy fetch-all режиме).
+    """
     settings = _get_settings()
     if not os.path.exists(_DB_PATH):
         return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}}
     try:
-        page = int(request.query_params.get('page') or '1')
-        per_page = int(request.query_params.get('per_page') or '0')
+        try:
+            page = int(request.query_params.get('page') or '1')
+        except ValueError:
+            return JSONResponse(status_code=400, content={'error': 'page must be an integer'})
+        if page < 1:
+            return JSONResponse(status_code=400, content={'error': 'page must be >= 1'})
+        try:
+            per_page = int(request.query_params.get('per_page') or '0')
+        except ValueError:
+            return JSONResponse(status_code=400, content={'error': 'per_page must be an integer'})
+        # >200 — clamp (задокументировано в докстринге); <0 ведёт себя как 0 (legacy fetch-all)
+        per_page = min(per_page, _GALLERY_PER_PAGE_CAP)
         from_date_str = request.query_params.get('from_date')
         to_date_str = request.query_params.get('to_date')
         from_date = int(from_date_str) if from_date_str else None
@@ -367,17 +428,28 @@ async def api_gallery(request: Request):
                 cl, p = _folder_sql_clause(folder, settings, prefix='folder')
                 where_clauses.append(cl)
                 params.update(p)
+            q_raw = (request.query_params.get('q') or '').strip().lower()
+            if q_raw:
+                escaped = q_raw.replace('\\', '\\\\').replace('%', r'\%').replace('_', r'\_')
+                where_clauses.append(
+                    "(LOWER(name) LIKE :q_like ESCAPE '\\' OR LOWER(COALESCE(tags, '')) LIKE :q_like ESCAPE '\\')"
+                )
+                params['q_like'] = f'%{escaped}%'
+            if (request.query_params.get('untagged') or '').strip().lower() in ('1', 'true', 'yes'):
+                where_clauses.append(_UNTAGGED_SQL)
+            sort_raw = (request.query_params.get('sort') or 'name').strip().lower()
+            order_by = _GALLERY_SORT_ORDERS.get(sort_raw, _GALLERY_SORT_ORDERS['name'])
             where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
             if per_page > 0:
                 offset = (page - 1) * per_page
                 result = await session.execute(
-                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY name ASC LIMIT :limit OFFSET :offset'),
+                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY {order_by} LIMIT :limit OFFSET :offset'),
                     {**params, 'limit': per_page, 'offset': offset},
                 )
                 rows = result.fetchall()
             else:
                 result = await session.execute(
-                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY name ASC'),
+                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY {order_by}'),
                     params,
                 )
                 rows = result.fetchall()
@@ -391,30 +463,39 @@ async def api_gallery(request: Request):
                 seen.add(r[0])
                 files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'fetched': _has_non_meta_tags(r[2] or '')})
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
-            folder_counts = {}
+            pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             comics_dir = settings.get('comics_dir', 'Comics')
             downloads_dir = settings.get('downloads_dir', 'Downloads')
-            for ft in ('gallery', 'comics', 'downloads'):
-                if ft == 'gallery':
-                    c = (await session.execute(text("SELECT COUNT(*) FROM files WHERE folder_type = 'gallery'"))).scalar_one()
-                elif ft == 'comics':
-                    c = (await session.execute(
-                        text('SELECT COUNT(*) FROM files WHERE path LIKE :comics_like1 OR path LIKE :comics_like2'),
-                        {'comics_like1': comics_dir + '/%', 'comics_like2': downloads_dir + '/nhentai/%'},
-                    )).scalar_one()
-                else:
-                    c = (await session.execute(
-                        text("SELECT COUNT(*) FROM files WHERE folder_type = 'downloads' AND (path LIKE :dl_like1 OR path LIKE :dl_like2)"),
-                        {'dl_like1': f'{downloads_dir}/Rule34/%', 'dl_like2': f'{downloads_dir}/Danbooru/%'},
-                    )).scalar_one()
-                if c > 0:
-                    folder_counts[ft] = c
+            combined_query = text(
+                "SELECT"
+                "  SUM(CASE WHEN folder_type = 'gallery' THEN 1 ELSE 0 END) AS gallery,"
+                "  SUM(CASE WHEN path LIKE :comics_like1 OR path LIKE :comics_like2 THEN 1 ELSE 0 END) AS comics,"
+                "  SUM(CASE WHEN folder_type = 'downloads' AND (path LIKE :dl_like1 OR path LIKE :dl_like2) THEN 1 ELSE 0 END) AS downloads"
+                " FROM files"
+            )
+            combined_row = (await session.execute(
+                combined_query,
+                {
+                    'comics_like1': comics_dir + '/%',
+                    'comics_like2': downloads_dir + '/nhentai/%',
+                    'dl_like1': f'{downloads_dir}/Rule34/%',
+                    'dl_like2': f'{downloads_dir}/Danbooru/%',
+                },
+            )).one()
+            folder_counts = {}
+            if combined_row[0]:
+                folder_counts['gallery'] = combined_row[0]
+            if combined_row[1]:
+                folder_counts['comics'] = combined_row[1]
+            if combined_row[2]:
+                folder_counts['downloads'] = combined_row[2]
             log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',
                       folder or 'all', page, per_page, len(files), total)
             return {
                 'files': files,
                 'categories': categories,
                 'total': total,
+                'pages': pages,
                 'page': page,
                 'per_page': per_page,
                 'media_dir_set': bool(settings.get('media_dir', '')),
@@ -799,8 +880,10 @@ async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
     ext = os.path.splitext(raw_path)[1].lower()
     if ext in _IMAGE_EXTS:
         try:
-            with Image.open(safe) as img:
-                info['dimensions'] = f'{img.width}×{img.height}'
+            def _open_image():
+                with Image.open(safe) as img:
+                    return f'{img.width}×{img.height}'
+            info['dimensions'] = await asyncio.to_thread(_open_image)
         except Exception:
             pass
     if os.path.exists(_DB_PATH):
@@ -950,18 +1033,20 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
         log_info_green('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
     else:
         log_info_red('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
+    r34_map = cast(dict, r34_result)
+    dan_map = cast(dict, dan_result)
     return {
-        'r34': r34_result.get('tags', []),
-        'r34_image': r34_result.get('file_url', ''),
-        'r34_preview': r34_result.get('preview_url', ''),
-        'dan': dan_result.get('tags', []),
-        'dan_general': dan_result.get('tag_general', []),
-        'dan_artist': dan_result.get('tag_artist', []),
-        'dan_character': dan_result.get('tag_character', []),
-        'dan_copyright': dan_result.get('tag_copyright', []),
-        'dan_meta': dan_result.get('tag_meta', []),
-        'dan_image': dan_result.get('large_file_url', '') or dan_result.get('file_url', ''),
-        'dan_preview': dan_result.get('large_file_url', '') or dan_result.get('preview_url', ''),
+        'r34': r34_map.get('tags', []),
+        'r34_image': r34_map.get('file_url', ''),
+        'r34_preview': r34_map.get('preview_url', ''),
+        'dan': dan_map.get('tags', []),
+        'dan_general': dan_map.get('tag_general', []),
+        'dan_artist': dan_map.get('tag_artist', []),
+        'dan_character': dan_map.get('tag_character', []),
+        'dan_copyright': dan_map.get('tag_copyright', []),
+        'dan_meta': dan_map.get('tag_meta', []),
+        'dan_image': dan_map.get('large_file_url', '') or dan_map.get('file_url', ''),
+        'dan_preview': dan_map.get('large_file_url', '') or dan_map.get('preview_url', ''),
         'db_tags': db_tags,
         'tag_categories': tag_categories,
         'md5': md5

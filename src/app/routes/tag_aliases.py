@@ -27,6 +27,7 @@ from ..auth import require_admin
 from ..config import HTTP_TIMEOUT_MEDIUM
 from ..database import get_async_session
 from ..helpers import log_error, log_info
+from ..services.cache import invalidate_tag_read_caches
 
 tag_aliases_router = APIRouter()
 
@@ -112,6 +113,7 @@ async def api_tag_aliases_upsert(request: Request, admin_user: dict = Depends(re
             {'alias': alias, 'tag': tag, 'created_at': _now_sql()},
         )
         await session.commit()
+    invalidate_tag_read_caches(reason=f'tag_alias_upsert:{alias}')
     return {'ok': True}
 
 
@@ -125,6 +127,7 @@ async def api_tag_aliases_delete(
             text('DELETE FROM tag_aliases WHERE source_tag = :alias'), {'alias': alias}
         )
         await session.commit()
+    invalidate_tag_read_caches(reason=f'tag_alias_delete:{alias}')
     return {'ok': True}
 
 
@@ -198,6 +201,7 @@ async def api_tag_aliases_fetch(request: Request, admin_user: dict = Depends(req
             )
         await session.commit()
 
+    invalidate_tag_read_caches(reason=f'tag_alias_fetch:{source}')
     log_info(
         '[TagAliases] fetch %s: done, %d inserted over %d pages', source, len(fetched), pages
     )

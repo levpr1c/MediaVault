@@ -327,7 +327,6 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
                 for sid in search_sites:
                     plugin_site_map[sid] = instance
 
-    set(site_map.keys()) | set(booru_site_map.keys()) | set(plugin_site_map.keys())
     requested_sites = sites_param.split(',') if sites_param else []
     standard_sites = [site_map[s] for s in requested_sites if s in site_map]
     booru_sites = [s for s in requested_sites if s in booru_site_map]
@@ -422,7 +421,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
             t0 = time.monotonic()
             try:
                 log_debug_red('[ContentSearch] booru %s: searching query="%s" page=%d', site_key, site_q, page)
-                raw = client.search(site_q, page=page, limit=100)
+                raw = await asyncio.to_thread(client.search, site_q, page=page, limit=100)
                 items = raw.get('results', [])
                 # Map unified format → expected format for frontend
                 mapped = []

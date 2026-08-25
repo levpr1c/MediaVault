@@ -76,6 +76,13 @@ _THUMB_LARGE = 360            # normal aspect ratio thumbnails
 _THUMB_XL = 600               # extra large for panoramic / very tall images
 _THUMB_RATIO_LIMIT = 21 / 9   # images beyond this ratio get cropped to 21:9 and XL size
 
+# ── Лимиты загрузки комиксов (task 21) ──
+
+_COMICS_UPLOAD_MAX_BYTES = 20 * 1024 * 1024   # cap одного изображения (upload-file)
+_CBZ_MAX_ENTRIES = 500                        # максимум записей в архиве
+_CBZ_MAX_TOTAL_BYTES = 200 * 1024 * 1024      # суммарный uncompressed-размер архива
+_CBZ_MAX_ENTRY_BYTES = 20 * 1024 * 1024       # uncompressed-размер одной записи
+
 
 # ── Настройки (load/save) ──
 
@@ -104,8 +111,27 @@ DEFAULT_ROLE_PRESETS: dict[str, list[str]] = {
 }
 
 
+_settings_cache: dict | None = None
+_settings_cache_mtime: float = 0.0
+_settings_cache_time: float = 0.0
+_SETTINGS_CACHE_TTL: float = 5.0
+
+
 def load_settings() -> dict:
     """Загружает настройки из файла или возвращает defaults."""
+    global _settings_cache, _settings_cache_mtime, _settings_cache_time  # noqa: PLW0603
+
+    import time as _time
+
+    now = _time.monotonic()
+    try:
+        current_mtime = os.path.getmtime(SETTINGS_FILE)
+    except OSError:
+        current_mtime = 0.0
+
+    if _settings_cache is not None and current_mtime == _settings_cache_mtime and (now - _settings_cache_time) < _SETTINGS_CACHE_TTL:
+        return dict(_settings_cache)
+
     try:
         with open(SETTINGS_FILE) as f:
             s = json.load(f)
@@ -124,23 +150,26 @@ def load_settings() -> dict:
     s.setdefault('metrics_token', '')
     s.setdefault('session_https_only', False)
     s.setdefault('deployment', 'personal')
-    # Уровень эффектов 0..3 — источник истины; старые bool effects/three_bg
-    # остаются в файле как производные (совместимость с легаси-читателями).
-    # Миграция: effects=False → 1; elif three_bg=False → 2; иначе 3.
     s.setdefault('effects_level',
                  1 if s.get('effects') is False
                  else 2 if s.get('three_bg') is False
                  else 3)
+
+    _settings_cache = dict(s)
+    _settings_cache_mtime = current_mtime
+    _settings_cache_time = now
     return s
 
 
 def save_settings(s: dict) -> None:
     """Сохраняет настройки в файл."""
+    global _settings_cache, _settings_cache_mtime, _settings_cache_time  # noqa: PLW0603
     os.makedirs(SETTINGS_DIR, exist_ok=True)
     with open(SETTINGS_FILE, 'w') as f:
         json.dump(s, f, indent=2)
     with contextlib.suppress(OSError):
         os.chmod(SETTINGS_FILE, 0o600)
+    _settings_cache = None
 
 
 # ── Утилиты путей ──

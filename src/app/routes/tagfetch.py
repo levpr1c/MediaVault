@@ -51,6 +51,7 @@ from ..helpers import (
     log_info,
 )
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
+from ..services.cache import invalidate_tag_read_caches, tag_read_cache
 from ..state import (
     BROWSE_CACHE_TTL,
     api_cache,
@@ -83,6 +84,10 @@ tagfetch_router = APIRouter()
 # потребитель — async-генератор SSE, работающий в event loop → asyncio.Lock
 # (Todo 14). Threading-версия была бы блокирующей для loop при контенции.
 _db_lock = asyncio.Lock()
+
+
+def _natural_sort_key(s: str) -> list:
+    return [int(c) if c.isdigit() else c.lower() for c in re.split(r'(\d+)', s)]
 
 
 async def _check_internet():
@@ -338,7 +343,7 @@ async def _comics_auto_create_bg(media_dir):
             continue
         img_files = [f for f in files if not f.startswith('.') and os.path.splitext(f)[1].lower() in _MEDIA_EXTS]
         if img_files:
-            folders.append((rel, sorted(img_files, key=str.lower)))
+            folders.append((rel, sorted(img_files, key=_natural_sort_key)))
 
     async with scan_progress_lock:
         scan_progress['total_folders'] = len(folders)
@@ -1037,6 +1042,9 @@ async def api_popular_tags_get(request: Request):
     """Return aggregated list of popular tags (global counts from all files)."""
     if not os.path.exists(_DB_PATH):
         return {'tags': []}
+    cached = tag_read_cache.get('popular_tags')
+    if cached is not None:
+        return cached
     try:
         async with get_async_session() as session:
             rows = (await session.execute(text('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""'))).fetchall()
@@ -1048,7 +1056,9 @@ async def api_popular_tags_get(request: Request):
                 if t:
                     counter[t] = counter.get(t, 0) + 1
         sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
-        return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
+        payload = {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
+        tag_read_cache['popular_tags'] = payload
+        return payload
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
 
@@ -1093,6 +1103,10 @@ async def api_categories_get(request: Request):
         return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}
     try:
         sources_param = request.query_params.get('sources', '')
+        cache_key = f'categories:{sources_param}'
+        cached = tag_read_cache.get(cache_key)
+        if cached is not None:
+            return cached
         async with get_async_session() as session:
             if sources_param:
                 sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
@@ -1124,12 +1138,14 @@ async def api_categories_get(request: Request):
                 members_full[cat_name].append(tag_name)
                 cat_map[tag_name] = cat_name
         categories = [{'name': n, 'color': cat_colors[n]} for n in cat_names]
-        return {
+        payload = {
             'categories': categories,
             'members': members_full,
             'cat_colors': cat_colors,
             'cat_map': cat_map,
         }
+        tag_read_cache[cache_key] = payload
+        return payload
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})
 
@@ -1170,6 +1186,9 @@ async def api_categories_post(request: Request):
                         log_debug('[Tagfetch] add_tag: tag=%s already exists in category=%s (source=%s, unchanged)', tag_name, existing_category, source)
                         return {'ok': True, 'already_exists': True}
                 source = data.get('source', 'manual')
+                # Parent row must exist, else the member row is an orphan invisible
+                # on the Categories page (it reads strictly FROM tag_categories).
+                await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"), {'name': cat_name, 'color': '#999999'})
                 cur = await session.execute(text("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': tag_name, 'cat': cat_name, 'source': source, 'ts': int(time.time())})
                 if cast(CursorResult, cur).rowcount > 0:
                     log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
@@ -1195,6 +1214,7 @@ async def api_categories_post(request: Request):
                 exists = (await session.execute(text("SELECT 1 FROM tag_categories WHERE name = :name"), {'name': data['name']})).fetchone() is not None
                 return {'exists': exists}
             await session.commit()
+        invalidate_tag_read_caches(reason=f'categories:{action}')
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})

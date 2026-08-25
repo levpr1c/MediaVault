@@ -9,6 +9,7 @@ import asyncio
 from typing import Any
 
 from .helpers import log_error
+from .services.cache import DEFAULT_TTL_SECONDS, TTLCache
 
 # ── Настройки (кэш, синхронизируется с settings.json) ──
 settings: dict[str, object] = {}
@@ -50,9 +51,9 @@ rehash_progress: dict[str, object] = {
     'error': '',
 }
 
-# ── Кэш API/MD5 ──
-api_cache: dict[str, object] = {}
-md5_cache: dict[str, object] = {}
+# ── Кэш API/MD5 (TTL-bounded, dict-совместимый интерфейс; см. services/cache.py) ──
+api_cache: TTLCache[str, object] = TTLCache(ttl=DEFAULT_TTL_SECONDS)
+md5_cache: TTLCache[str, object] = TTLCache(ttl=DEFAULT_TTL_SECONDS)
 
 # ── Кэш статусов файлов (folder_path → {rel_path: (status, timestamp)}) ──
 browse_status_cache: dict[str, dict[str, tuple[str, float]]] = {}

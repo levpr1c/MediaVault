@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import (
 
 from .config import _DB_PATH, _ensure_db_dir
 from .helpers import log_error, log_info, log_info_yellow, log_warning
+from .services.cache import tag_read_cache
 from .state import settings
 
 # ── Соединение с БД (sync) ──
@@ -330,7 +331,7 @@ async def find_file_in_db(file_rel_path):
             file_rel_path.lstrip('/'),
         ]
         if settings.get('media_dir'):
-            md = settings['media_dir'].rstrip('/')
+            md = str(settings['media_dir']).rstrip('/')
             child = os.path.basename(md)
             if child:
                 attempts.append(child + '/' + file_rel_path.lstrip('/'))
@@ -366,7 +367,7 @@ async def _remove_stale_record(session: AsyncSession, rel_path, reason=''):
 async def _relocate_or_clean(old_rel_path):
     """Search for a file by basename in media_dir. If found, update DB path.
     If not found, delete the stale DB record. Returns new safe path or None."""
-    md = settings.get('media_dir', '')
+    md = str(settings.get('media_dir', ''))
     if not md or not os.path.isdir(md):
         return None
     basename = os.path.basename(old_rel_path)
@@ -414,7 +415,10 @@ async def _relocate_or_clean(old_rel_path):
 
 
 async def _get_tag_categories():
-    """Returns ({tag: color}, {tag: (category, color)}) dicts."""
+    """Returns ({tag: color}, {tag: (category, color)}) dicts (кэш ~60s)."""
+    cached = tag_read_cache.get('tag_category_map')
+    if isinstance(cached, tuple):
+        return cached
     try:
         async with get_async_session() as session:
             rows = (
@@ -430,6 +434,8 @@ async def _get_tag_categories():
         for tag_name, cat_name, color in rows:
             tag_colors[tag_name] = color
             cat_map[tag_name] = (cat_name, color)
-        return tag_colors, cat_map
+        result = (tag_colors, cat_map)
+        tag_read_cache['tag_category_map'] = result
+        return result
     except Exception:
         return {}, {}

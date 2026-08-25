@@ -66,6 +66,9 @@ class File(Base):
 
     __table_args__ = (
         Index('idx_files_phash', 'phash'),
+        Index('ix_files_path', 'path'),
+        Index('ix_files_name', 'name'),
+        Index('ix_files_folder_type_mtime', 'folder_type', 'mtime'),
     )
 
     def __repr__(self) -> str:
@@ -89,6 +92,10 @@ class FileTag(Base):
 
     # Связи
     file: Mapped[File] = relationship('File', back_populates='file_tags')
+
+    __table_args__ = (
+        Index('ix_file_tags_path', 'path'),
+    )
 
     def __repr__(self) -> str:
         return f'<FileTag path={self.path!r} tag={self.tag!r}>'
@@ -136,6 +143,10 @@ class TagCategoryMember(Base):
         'TagCategory', back_populates='members',
         primaryjoin='TagCategoryMember.category == TagCategory.name',
         foreign_keys='TagCategoryMember.category',
+    )
+
+    __table_args__ = (
+        Index('ix_tag_category_members_tag_name', 'tag_name'),
     )
 
     def __repr__(self) -> str:
@@ -240,6 +251,10 @@ class ComicPage(Base):
 
     # Связи
     comic: Mapped[Comic] = relationship('Comic', back_populates='pages')
+
+    __table_args__ = (
+        Index('ix_comic_pages_comic_id', 'comic_id'),
+    )
 
     def __repr__(self) -> str:
         return f'<ComicPage id={self.id} comic={self.comic_id} page={self.page_number}>'

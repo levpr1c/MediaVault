@@ -50,7 +50,7 @@ class ApiRawBackend:
                                     'file_url': file_url,
                                     'preview_url': data[0].get('preview_url', '')}
                 except Exception as e:
-                    log_debug_red('[Rule34] fetch: attempt=%d exception: %s', attempt, e)
+                    log_debug_red('[Rule34] fetch: attempt=%d exception: %r', attempt, e)
                     if attempt < 2:
                         await asyncio.sleep(1)
         log_debug_red('[Rule34] fetch: FAILED after 3 attempts')
@@ -111,7 +111,7 @@ class ApiRawBackend:
                     else:
                         log_debug_red('[Danbooru] fetch: HTTP %d, body_preview=%s', r.status_code, r.text[:200])
                 except Exception as e:
-                    log_debug_red('[Danbooru] fetch: attempt=%d exception: %s', attempt, e)
+                    log_debug_red('[Danbooru] fetch: attempt=%d exception: %r', attempt, e)
                     if attempt < 2:
                         await asyncio.sleep(1)
         log_debug_red('[Danbooru] fetch: FAILED after 3 attempts')
@@ -171,7 +171,7 @@ class ApiRawBackend:
                 'uploader': g.get('uploader', ''),
             }
         except Exception as e:
-            log_debug_red('[EHentai] fetch exception: %s', e)
+            log_debug_red('[EHentai] fetch exception: %r', e)
         log_debug_red('[EHentai] fetch: FAILED')
         return {'tags': [], 'file_url': '', 'preview_url': ''}
 
@@ -197,7 +197,7 @@ class ApiRawBackend:
                     if r.status_code == 200:
                         results.extend(r.json().get('gmetadata', []))
                 except Exception as e:
-                    log_debug_red('[EHentai] gdata batch exception: %s', e)
+                    log_debug_red('[EHentai] gdata batch exception: %r', e)
         log_debug_red('[EHentai] gdata: %d results', len(results))
         return results
 
@@ -289,7 +289,7 @@ class ApiRawBackend:
                     'page_sizes': page_sizes,
                 }
         except Exception as e:
-            log_debug_red('[NHentai] fetch exception: %s', e)
+            log_debug_red('[NHentai] fetch exception: %r', e)
         return {'tags': [], 'file_url': '', 'preview_url': ''}
 
     async def _search_nhentai(self, query, page, settings):
@@ -398,7 +398,7 @@ class ApiRawBackend:
             log_debug_red('[NHentai] search: status=%d, results=%d, total=%d', r.status_code, len(results), total)
             return {'results': results, 'total': total}
         except Exception as e:
-            log_debug_red('[NHentai] search exception: %s', e)
+            log_debug_red('[NHentai] search exception: %r', e)
         return {'results': [], 'total': 0}
 
     async def _resolve_nhentai_tag_ids(self, tag_ids):
@@ -424,7 +424,7 @@ class ApiRawBackend:
                             if isinstance(entry, dict) and entry.get('id') is not None:
                                 tag_map[entry['id']] = entry
         except Exception as e:
-            log_debug_red('[NHentai] tags/ids exception: %s', e)
+            log_debug_red('[NHentai] tags/ids exception: %r', e)
         return tag_map
 
     async def search(self, site, query, page=1, settings=None):
@@ -474,7 +474,7 @@ class ApiRawBackend:
                 log_debug_red('[Rule34] search: status=%d, total=%d, results=%d', r.status_code, total, len(results))
                 return {'results': results, 'total': total}
         except Exception as e:
-            log_debug_red('[Rule34] search exception: %s', e)
+            log_debug_red('[Rule34] search exception: %r', e)
         return {'results': [], 'total': 0}
 
     async def _search_danbooru(self, query, page, settings):
@@ -546,7 +546,7 @@ class ApiRawBackend:
                     else:
                         log_debug_red('[Danbooru] search: HTTP %d, body=%s', r.status_code, r.text[:200])
             except Exception as e:
-                log_debug_red('[Danbooru] search: attempt=%d exception: %s', attempt, e)
+                log_debug_red('[Danbooru] search: attempt=%d exception: %r', attempt, e)
                 if attempt < 1:
                     await asyncio.sleep(1)
         return {'results': [], 'total': 0}

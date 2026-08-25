@@ -10,10 +10,10 @@
                         │
 ┌───────────────────────▼─────────────────────────┐
 │  FastAPI — src/app/__init__.py: create_app()     │
-│  • 13 APIRouter из routes/ (импорты внутри       │
+│  • 15 APIRouter из routes/ (импорты внутри       │
 │    функции — против circular imports)            │
-│  • lifespan: alembic upgrade head + start_background_task │
-│  • @api_error_handler для API-роутов             │
+│  • lifespan: backup → alembic upgrade head       │
+│  • глобальные exception handlers: JSON для /api/ │
 └───────────────────────┬─────────────────────────┘
                         │
         ┌───────────────┴───────────────┐
@@ -56,7 +56,52 @@ uv run python src/run.py --debug   # debug-логи, 1 воркер
 
 - `src/app/tasks/scan.py` — сканирование media_dir (миниатюры, MD5, теги)
 - `src/app/tasks/content_search.py` — скачивание с booru-сайтов
-- Запускаются через `start_background_task()` (asyncio) — см. `src/app/helpers.py`/`state.py`
+- `src/app/tasks/metrics_snapshot.py` — периодический снапшот метрик (запускается в lifespan)
+- Запуск — `spawn_task()` из `src/app/state.py`: fire-and-forget с сильными ссылками (защита от GC)
+
+## Производительность
+
+Блок оптимизаций, разгружающих event loop и БД.
+
+### Разблокировка event loop
+
+Все блокирующие операции в async-роутах обёрнуты в `asyncio.to_thread`, чтобы не останавливать цикл событий:
+
+- обход ФС при relocate (`_walk_find`), листинг каталогов (`/api/browse`), DNS-resolve для SSRF-проверок
+- генерация миниатюр (`get_thumbnail`), чтение размеров картинки (`/api/fileinfo`), подсчёт MD5
+- в `lifespan`: бэкап БД и `alembic upgrade head`
+
+### TTL-кешы
+
+Реализация: `src/app/services/cache.py` — `TTLCache`, dict-совместимый кеш с инъекцией часов (детерминенные тесты).
+
+| Кеш | TTL | Назначение |
+|---|---|---|
+| `state.api_cache` | ~5 мин (`DEFAULT_TTL_SECONDS`) | ответы внешних API |
+| `state.md5_cache` | ~5 мин | MD5-хеши файлов |
+| `tag_read_cache` | `TAG_READ_CACHE_TTL` | горячие теговые чтения; сброс через `invalidate_tag_read_caches()` |
+| browse-кеш | `BROWSE_CACHE_TTL` = 300 c | статусы листинга `/api/browse` |
+
+В отличие от прежних безлимитных dict'ов записи вытесняются по времени — память больше не растёт вместе с аптаймом.
+
+### Индексы БД
+
+Миграция `c7e3a9f1b2d4_add_performance_indexes` добавляет:
+
+| Индекс | Таблица | Под что |
+|---|---|---|
+| `ix_files_path` | files | выборка по пути, пагинация галереи |
+| `ix_files_name` | files | поиск по имени (`q`) |
+| `ix_files_folder_type_mtime` | files | фильтр папки + сортировки newest/oldest |
+| `ix_tag_category_members_tag_name` | tag_category_members | категории тегов |
+| `ix_comic_pages_comic_id` | comic_pages | страницы комикса |
+| `ix_file_tags_path` | file_tags | теги файла |
+
+Плюс `idx_files_phash` из baseline-миграции (похожие файлы).
+
+### Мемоизация настроек
+
+`load_settings()` в `src/app/config.py` кеширует словарь настроек и инвалидирует кеш по mtime файла + TTL. Частые чтения настроек на каждый запрос больше не бьют по диску; `save_settings()` сбрасывает кеш при записи.
 
 ## Внешние API
 
@@ -69,8 +114,8 @@ uv run python src/run.py --debug   # debug-логи, 1 воркер
 
 ## Кеши
 
-- `state.api_cache` — кеш ответов внешних API
-- `state.md5_cache` — кеш MD5-хешей файлов
+Детали и TTL — в разделе [Производительность](#event-loop) выше.
+
 - Потокобезопасность: asyncio-замки (после миграции с threading), исключения — `scan_progress_lock` (threading, для sync-потребителей)
 
 ---

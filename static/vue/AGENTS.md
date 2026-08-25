@@ -18,8 +18,7 @@ static/vue/
 │   │                        #   components/ (ContentSearch 898 + Card/SearchBar/SourceBar/JrDialog/Pagination/Results, ComicViewerModal 373)
 │   ├── content-mgmt/        # SPA тегирования (~6k) → СВОЙ AGENTS.md
 │   ├── admin/               # SPA админки → СВОЙ AGENTS.md (src/admin/)
-│   ├── portal/              # login/home/setup SPA (~3.6k): SetupApp 721, HomeApp 332, LoginApp 117, routes.ts, store.ts;
-│   │                        #   ⚠ setup-wizard-example.html 997 LOC — мёртвый артефакт
+│   ├── portal/              # login/home/setup SPA (~3.6k): SetupApp 721, HomeApp 332, LoginApp 117, routes.ts, store.ts
 │   ├── settings/            # standalone настройки: SettingsApp 433, stores/useSettingsStore 123
 │   ├── shared/              # кросс-апп: viewer/ComicViewer.vue 1030 (+types, spreadLayout), AppHeader 272,
 │   │                        #   notify/ (NotifyHost 229, useNotify), fx/themeWave 94
@@ -97,7 +96,6 @@ Photo-first карточка: img `width:100%; height:auto` — натураль
 ## ANTI-PATTERNS
 - Lightbox.vue 1424 — неразбитый монолит (split начат: Shell/Panel/Toolbar/Gallery/Manga выделены).
 - Тесты ассертят сырой CSS через cssBlock() — переименование селектора ломает тесты, не UI.
-- portal/src/setup-wizard-example.html — мёртвый артефакт 997 LOC.
 - window.Lb/__lbState — нетипизированные глобалы.
 
 ## COMMANDS

@@ -89,11 +89,10 @@ MediaVault/
 - **Per-source if/elif chains** — admin_vue `_step_details_{nhentai,ehentai,joyreactor}`; content_search 4 near-identical gallery fetchers; if/elif inside ApiRawBackend.
 - **Two parallel JoyReactor clients** (client.py 943 + graphql_no_login.py 589) — changes usually need both.
 - **Duplicated media helpers** (dhash/dimensions/aspect-ratio/ffprobe-audio) across tasks/scan.py, tasks/content_search.py, services/thumbnail.py, routes/media.py — edit ALL copies together.
-- **Oversized monoliths:** TagManagerView.vue 2084, ComicsEditorView.vue 1475, Lightbox.vue 1424 (unsplit), tagfetch.py/content_search.py 1728 each, tasks/content_search.py 1052.
+- **Oversized monoliths:** TagManagerView.vue now split (shell 282 + tabs/); ComicsEditorView.vue 1494, Lightbox.vue 1424 (split started: Shell/Panel/Toolbar/Gallery/Manga), tagfetch.py/content_search.py 1728 each, tasks/content_search.py 1052, comics.py 841.
 - **Vue tests assert raw CSS strings** (cssBlock()) — selector rename breaks tests without breaking UI.
 - **Untyped globals:** window.Lb / window.__lbState / Shared.* / _i18nData.
 - **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2; license triple mismatch (LICENSE=GPL-3.0, PKGBUILD=GPL-3.0-only, pyproject=MIT ← outlier). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).
-- **Dead artifact:** portal/src/setup-wizard-example.html (997 LOC example file). Other root strays (a.out, mockups, excalidraw, source-test-snapshot.md) cleaned 2026-08-24.
 - **`/api/admin/backends/status` no-op** — ApiRawBackend has no is_available attr.
 - **credential_store wiring gap:** init_credential_store()/migrate_old_keys() have ZERO callers; state.py comment "initialized in create_app()" is FALSE — keyring activates only via misc.py:327 admin toggle.
 

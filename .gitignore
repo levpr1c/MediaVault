@@ -64,3 +64,4 @@ site/
 /*.png
 /*.jpeg
 /*.jpg
+static/vue/test-results/

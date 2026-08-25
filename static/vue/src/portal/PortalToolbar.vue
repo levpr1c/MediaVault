@@ -10,8 +10,14 @@ import AccountDropdown from './AccountDropdown.vue'
  * settings onLanguageChange: vue-i18n locale.value + localStorage +
  * cookie mediavault_lang + CustomEvent('languageChanged') (его слушают
  * легаси-скрипты). Доступен на login, setup и home.
- * AccountDropdown добавлен для home-страницы (C3).
+ * AccountDropdown рендерится только при showAccount (Decision 6: на login
+ * аккаунт-меню не нужно — там пользователь ещё не вошёл; home передаёт
+ * ничего → true, LoginApp передаёт :show-account="false").
  */
+withDefaults(
+  defineProps<{ showAccount?: boolean }>(),
+  { showAccount: true },
+)
 const { locale, t } = useI18n()
 
 const THEME_KEY = 'mv-theme'
@@ -64,6 +70,6 @@ function toggleLocale(): void {
     <button type="button" :title="t('portal.langBtn')" @click="toggleLocale">
       {{ t('portal.langBtn') }}
     </button>
-    <AccountDropdown />
+    <AccountDropdown v-if="showAccount" />
   </div>
 </template>

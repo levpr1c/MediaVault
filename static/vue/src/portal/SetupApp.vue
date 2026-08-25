@@ -360,7 +360,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
 <template>
   <PortalBackground v-if="threeBg" />
   <div class="portal-shell">
-    <div class="portal-card portal-card--setup" @focusin="onFocusIn" @focusout="onFocusOut">
+    <div class="portal-card portal-card--setup m3p-setup-card" @focusin="onFocusIn" @focusout="onFocusOut">
       <header class="setup-header">
         <div class="setup-header-title-row">
           <h1>MediaVault</h1>
@@ -379,9 +379,25 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
       </div>
 
       <template v-else>
-        <p class="portal-step-label">
-          {{ t(`portal.setup.step${stepIndex + 1}`) }}
-        </p>
+        <!-- Прогресс-бар вместо текстовой метки «шаг N»: сегменты с
+             title-подсказками (ключи portal.setup.stepN), состояние
+             active/done; движение гейтится prefers-reduced-motion в CSS. -->
+        <div
+          class="m3p-progress"
+          role="progressbar"
+          :aria-valuemin="1"
+          :aria-valuemax="STEPS.length"
+          :aria-valuenow="stepIndex + 1"
+          :aria-label="t('portal.setup.progressAria', { current: stepIndex + 1, total: STEPS.length })"
+        >
+          <span
+            v-for="(s, i) in STEPS"
+            :key="s"
+            class="m3p-progress-seg"
+            :class="{ active: i === stepIndex, done: i < stepIndex }"
+            :title="t(`portal.setup.step${i + 1}`)"
+          ></span>
+        </div>
 
         <!-- Направленный слайд+фейд между шагами (AnimatePresence mode=wait
              ждёт exit старого шага, затем монтирует новый с initial) -->

@@ -195,7 +195,10 @@ describe('SetupApp (portal)', () => {
     const wrapper = mountSetup()
     expect(wrapper.findAll('.portal-steps .step')).toHaveLength(3)
     expect(wrapper.find('#mv-setup-username').exists()).toBe(true)
-    expect(wrapper.text()).toContain('1. Owner account')
+    // T18: текстовая метка «шаг N» заменена прогресс-баром (сегмент 1 активен)
+    const segs = wrapper.findAll('.m3p-progress-seg')
+    expect(segs).toHaveLength(3)
+    expect(segs[0]?.classes()).toContain('active')
     expect(wrapper.find('.portal-grid').exists()).toBe(false)
     expect(wrapper.find('.portal-info').exists()).toBe(false)
     expect(wrapper.find('.setup-info-zone').exists()).toBe(true)
@@ -246,16 +249,18 @@ describe('SetupApp (portal)', () => {
 
   it('walks through all 3 steps', async () => {
     const wrapper = mountSetup()
+    const activeSeg = (i: number) => wrapper.findAll('.m3p-progress-seg')[i]?.classes()
     await fillAccount(wrapper)
     await submitStep(wrapper)
-    expect(wrapper.text()).toContain('2. Deployment mode')
+    // T18: шаги различаются по прогресс-бару — текстовая метка «шаг N» удалена
+    expect(activeSeg(1)).toContain('active')
 
     await submitStep(wrapper)
-    expect(wrapper.text()).toContain('3. Media folder & API keys')
+    expect(activeSeg(2)).toContain('active')
 
     await wrapper.find('.btn-ghost').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('2. Deployment mode')
+    expect(activeSeg(1)).toContain('active')
   })
 
   it('has no skip button on step 1', () => {
@@ -522,7 +527,10 @@ describe('SetupApp (portal)', () => {
 
     await back.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('1. Owner account')
+    // T18: возврат на шаг 1 проверяется по прогресс-бару (метка «шаг N» удалена)
+    const segsAfterBack = wrapper.findAll('.m3p-progress-seg')
+    expect(segsAfterBack[0]?.classes()).toContain('active')
+    expect(segsAfterBack[1]?.classes()).not.toContain('done')
     expect(wrapper.find('.setup-nav--left .btn-ghost').exists()).toBe(false)
   })
 
@@ -546,11 +554,12 @@ describe('SetupApp (portal)', () => {
     expect(fwd.text()).toContain('Next')
     await fwd.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('2. Deployment mode')
+    // T18: прогресс-бар вместо текстовой метки шага
+    expect(wrapper.findAll('.m3p-progress-seg')[1]?.classes()).toContain('active')
 
     await wrapper.find('.setup-nav-btn--forward').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('3. Media folder & API keys')
+    expect(wrapper.findAll('.m3p-progress-seg')[2]?.classes()).toContain('active')
     expect(wrapper.find('.setup-nav-btn--forward').text()).toContain('Finish setup')
   })
 

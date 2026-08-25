@@ -950,6 +950,8 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   border-radius: 4px;
 }
 
+/*! HOME-FREEZE-START */
+
 /* ─── Unbounded display font (vision2f home page) ─── */
 @font-face{font-family:'Unbounded';font-style:normal;font-weight:200 900;font-display:swap;src:url('/static/fonts/Unbounded-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'Unbounded';font-style:normal;font-weight:200 900;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
@@ -1663,4 +1665,318 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 
 html[data-no-effects] .v2c-bg .blob {
   animation: none;
+}
+
+/*! HOME-FREEZE-END */
+
+/* ══════════════════════════════════════════════════════════════════════════
+   M3 PRISMATIC RESTYLE — login + setup (T18). APPEND-ONLY SECTION.
+   Rules below live strictly AFTER the HOME-FREEZE region and are namespaced
+   under .m3p-* / .m3p-scope so they can never restyle the home half.
+   Accent: amber #f59e0b · hover #d97706 · glow rgba(245,158,11,.14).
+   Radii: hero 14 / panels 12 / cards 10 / buttons 8 / chips 6
+   (999px pills stay reserved for count badges). backdrop-filter is used on
+   the login glass card ONLY. All motion gated by prefers-reduced-motion;
+   decorative blobs hidden under html[data-no-effects].
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.m3p-scope {
+  /* Section-scoped tokens — global :root stays untouched. */
+  --m3p-accent: #f59e0b;
+  --m3p-accent-hover: #d97706;
+  --m3p-accent-glow: rgba(245, 158, 11, 0.14);
+  --m3p-r-hero: 14px;
+  --m3p-r-panel: 12px;
+  --m3p-r-card: 10px;
+  --m3p-r-btn: 8px;
+  --m3p-r-chip: 6px;
+  --m3p-prism: linear-gradient(135deg,
+    #ff0080, #ff8c00, #40e0d0, #f59e0b, #a855f7, #ff0080);
+}
+
+/* Light theme: darker amber pair for contrast (mirrors CM restyle convention). */
+html[data-theme="light"] .m3p-scope {
+  --m3p-accent: #d97706;
+  --m3p-accent-hover: #b45309;
+  --m3p-accent-glow: rgba(217, 119, 6, 0.16);
+}
+
+/* ── Shared card language ───────────────────────────────────────────────── */
+
+.m3p-login-card {
+  position: relative;
+  z-index: 1;
+  width: min(380px, 100%);
+  padding: 38px 32px 30px;
+  border-radius: var(--m3p-r-hero);
+  background: var(--glass-bg);
+  /* Glass: backdrop-filter allowed HERE only (login card). */
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: var(--shadow);
+}
+
+/* Prismatic border mask — Safari pair REQUIRED:
+   -webkit-mask-composite:xor AND mask-composite:exclude. */
+.m3p-login-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: var(--m3p-prism);
+  background-size: 300% 300%;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  animation: m3pPrismShift 6s linear infinite;
+  pointer-events: none;
+}
+
+.m3p-login-card:hover::before,
+.m3p-login-card:focus-within::before {
+  opacity: 1;
+}
+
+@keyframes m3pPrismShift {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3p-login-card::before {
+    animation: none;
+  }
+}
+
+/* Unbounded wordmark with prism gradient on "Vault". */
+.m3p-login-card h1,
+.m3p-setup-card h1 {
+  font-family: 'Unbounded', var(--font);
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.m3p-wordmark-prism {
+  background: var(--m3p-prism);
+  background-size: 300% 300%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: m3pPrismShift 6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3p-wordmark-prism {
+    animation: none;
+  }
+}
+
+/* ── Login atmosphere: soft blobs (fuller atmosphere OK on auth pages) ──── */
+
+.m3p-atmo {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.m3p-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(70px);
+}
+
+.m3p-blob--a {
+  width: 420px;
+  height: 420px;
+  top: -12%;
+  left: -8%;
+  background: radial-gradient(circle at 35% 35%, rgba(245, 158, 11, 0.20), transparent 65%);
+  animation: m3pDriftA 26s ease-in-out infinite alternate;
+}
+
+.m3p-blob--b {
+  width: 360px;
+  height: 360px;
+  bottom: -16%;
+  right: -6%;
+  background: radial-gradient(circle at 60% 60%, rgba(99, 102, 241, 0.18), transparent 65%);
+  animation: m3pDriftB 32s ease-in-out infinite alternate;
+}
+
+@keyframes m3pDriftA {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(6%, 8%, 0) scale(1.12); }
+}
+
+@keyframes m3pDriftB {
+  from { transform: translate3d(0, 0, 0) scale(1.08); }
+  to { transform: translate3d(-7%, -6%, 0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3p-blob--a,
+  .m3p-blob--b {
+    animation: none;
+  }
+}
+
+html[data-no-effects] .m3p-blob--a,
+html[data-no-effects] .m3p-blob--b {
+  display: none;
+}
+
+/* ── Login fields / buttons (amber focus ring, radii scale) ─────────────── */
+
+.m3p-login-card .m3p-field input[type="text"],
+.m3p-login-card .m3p-field input[type="password"],
+.m3p-login-card .m3p-field input[type="url"] {
+  border-radius: var(--m3p-r-btn);
+}
+
+.m3p-login-card .m3p-field input:focus {
+  border-color: var(--m3p-accent);
+  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
+}
+
+.m3p-eye {
+  border-radius: var(--m3p-r-chip);
+}
+
+.m3p-eye:hover {
+  color: var(--m3p-accent);
+}
+
+.m3p-btn-primary {
+  border-radius: var(--m3p-r-btn);
+  background: linear-gradient(135deg, var(--m3p-accent), var(--m3p-accent-hover));
+  color: #fff;
+}
+
+.m3p-btn-primary:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px var(--m3p-accent-glow), 0 4px 16px rgba(245, 158, 11, 0.28);
+  filter: brightness(1.05);
+}
+
+.m3p-scope .btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
+}
+
+.m3p-login-card .portal-error {
+  border-radius: var(--m3p-r-chip);
+}
+
+.m3p-login-foot {
+  margin: 18px 0 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+  text-align: center;
+}
+
+.m3p-login-foot a {
+  color: var(--m3p-accent);
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.m3p-login-foot a:hover {
+  color: var(--m3p-accent-hover);
+  text-decoration: underline;
+}
+
+/* ── Setup alignment to the same language ───────────────────────────────── */
+
+.m3p-setup-card {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--m3p-r-panel);
+}
+
+.m3p-setup-card .portal-field input[type="text"],
+.m3p-setup-card .portal-field input[type="password"],
+.m3p-setup-card .portal-field input[type="url"] {
+  border-radius: var(--m3p-r-btn);
+}
+
+.m3p-setup-card .portal-field input:focus {
+  border-color: var(--m3p-accent);
+  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
+}
+
+.m3p-setup-card .segmented-btn.active {
+  background: var(--m3p-accent);
+}
+
+.m3p-setup-card .portal-radio label.selected {
+  border-color: var(--m3p-accent);
+  background: var(--m3p-accent-glow);
+}
+
+.m3p-setup-card .portal-collapse-toggle {
+  color: var(--m3p-accent);
+}
+
+.m3p-setup-card .portal-steps .step.active {
+  background: var(--m3p-accent);
+  box-shadow: 0 0 12px var(--m3p-accent-glow);
+}
+
+.m3p-setup-card .btn-ghost:not(:disabled):hover {
+  color: var(--fg);
+  border-color: var(--m3p-accent);
+}
+
+.m3p-setup-card .btn-primary {
+  border-radius: var(--m3p-r-btn);
+  background: linear-gradient(135deg, var(--m3p-accent), var(--m3p-accent-hover));
+}
+
+.m3p-setup-card .btn-primary:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px var(--m3p-accent-glow), 0 4px 16px rgba(245, 158, 11, 0.28);
+  filter: brightness(1.05);
+}
+
+.m3p-setup-card .portal-error {
+  border-radius: var(--m3p-r-chip);
+}
+
+/* ── Setup progress bar (replaces the "шаг N/3" text label) ─────────────── */
+
+.m3p-progress {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 16px;
+}
+
+.m3p-progress-seg {
+  flex: 1;
+  height: 4px;
+  border-radius: var(--m3p-r-chip);
+  background: var(--surface3);
+  transition: background 0.3s ease, box-shadow 0.3s ease;
+}
+
+.m3p-progress-seg.done {
+  background: var(--m3p-accent);
+  opacity: 0.55;
+}
+
+.m3p-progress-seg.active {
+  background: var(--m3p-accent);
+  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3p-progress-seg {
+    transition: none;
+  }
 }

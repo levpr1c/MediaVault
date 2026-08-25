@@ -60,14 +60,20 @@ async function submit(): Promise<void> {
 
 <template>
   <PortalBackground v-if="threeBg" />
-  <PortalToolbar />
+  <PortalToolbar :show-account="false" />
   <div class="portal-shell">
-    <div class="portal-card portal-card--login">
-      <h1>MediaVault</h1>
+    <!-- Атмосфера логина: два мягких блоба (янтарный + индиго). Полная
+         атмосфера разрешена на auth-страницах; гасится data-no-effects. -->
+    <div class="m3p-atmo" aria-hidden="true">
+      <div class="m3p-blob m3p-blob--a"></div>
+      <div class="m3p-blob m3p-blob--b"></div>
+    </div>
+    <div class="portal-card portal-card--login m3p-login-card">
+      <h1>Media<span class="m3p-wordmark-prism">Vault</span></h1>
       <p class="sub">{{ t('portal.login.desc') }}</p>
 
       <form @submit.prevent="submit">
-        <div class="portal-field">
+        <div class="portal-field m3p-field">
           <label for="mv-login-username">{{ t('portal.login.username') }}</label>
           <input
             id="mv-login-username"
@@ -80,7 +86,7 @@ async function submit(): Promise<void> {
           />
         </div>
 
-        <div class="portal-field">
+        <div class="portal-field m3p-field">
           <label for="mv-login-password">{{ t('portal.login.password') }}</label>
           <div class="portal-input-wrap">
             <input
@@ -93,7 +99,7 @@ async function submit(): Promise<void> {
             />
             <button
               type="button"
-              class="portal-eye"
+              class="portal-eye m3p-eye"
               :aria-label="showPassword ? t('portal.hidePassword') : t('portal.showPassword')"
               @click="showPassword = !showPassword"
             >
@@ -106,12 +112,13 @@ async function submit(): Promise<void> {
         <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
 
         <div class="portal-actions">
-          <button class="btn btn-primary" type="submit" :disabled="loading">
+          <button class="btn btn-primary m3p-btn-primary" type="submit" :disabled="loading">
             <span v-if="loading" class="portal-spinner" aria-hidden="true"></span>
             {{ t('portal.login.signIn') }}
           </button>
         </div>
       </form>
+
     </div>
   </div>
 </template>

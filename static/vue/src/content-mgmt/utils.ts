@@ -54,6 +54,13 @@ export function notify(msg: string, type: NotifyType = 'info'): void {
   console.log(`[content-mgmt:${type}] ${msg}`)
 }
 
+// ── Теги ─────────────────────────────────────────────────────────────────────
+
+/** "a,b,c" → ['a','b','c'] (trimmed, empty dropped). Используется FilesTab и ComicsTaggerTab. */
+export function parseTags(tags: string): string[] {
+  return tags.split(',').map(s => s.trim()).filter(Boolean)
+}
+
 // ── Ошибки ────────────────────────────────────────────────────────────────────
 
 /** Достаёт текст ошибки из неизвестного значения (try/catch / rejected fetch). */

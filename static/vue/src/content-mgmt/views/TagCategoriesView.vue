@@ -162,7 +162,7 @@ async function removeFromAllCategories(tag: string): Promise<void> {
       <section
         v-for="cat in filtered"
         :key="cat.name"
-        class="tc-card"
+        class="tc-card fx-corner"
         :class="{ 'tc-card--droptarget': cat.name === 'uncategorized', 'tc-card--dropactive': cat.name === 'uncategorized' && dropActive }"
         @dragover="onCardDragOver($event, cat)"
         @dragleave="onCardDragLeave($event, cat)"
@@ -217,7 +217,9 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 
 .tc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 
-.tc-card { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+/* fx-corner host: position:relative + border + radius required (utility
+   ::before is inset:0 absolute). */
+.tc-card { position: relative; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 
 .tc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .tc-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
@@ -239,6 +241,11 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 /* Drop hint on the Uncategorized card only. */
 .tc-card--droptarget { transition: border-color 0.15s ease, background 0.15s ease; }
 .tc-card--dropactive { border-color: var(--accent); background: var(--accent-glow); }
+
+/* Reduced motion: drop-target hint appears instantly (idiom B). */
+@media (prefers-reduced-motion: reduce) {
+  .tc-card--droptarget { transition: none !important; }
+}
 
 .tc-nomembers, .tc-empty, .tc-error { padding: 24px 0; color: var(--text2); font-size: 14px; }
 .tc-error { color: var(--danger); }

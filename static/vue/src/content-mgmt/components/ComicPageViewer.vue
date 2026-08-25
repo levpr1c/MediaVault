@@ -1,29 +1,79 @@
 <script setup lang="ts">
 /**
- * ComicPageViewer — fullscreen overlay for viewing a single comic page.
- * Wraps shared ComicViewer with a single-page comic context.
- * Extracts path from pageUrl (patterns: /api/media?path= or /api/thumbnail?path=).
+ * ComicPageViewer — SINGLE viewer overlay for content-mgmt.
+ *
+ * Two modes:
+ * 1. Preview mode (default): wraps shared ComicViewer with zoom/pan.
+ *    Props: pageUrl, title, show. Emits: close.
+ * 2. Tagger mode (taggerMode=true): page image + prev/next nav + tag panel
+ *    with add/remove/search. Props: pages, currentPageIndex, etc.
+ *    Emits: close, navigate, addTag, removeTag, update:tagSearch.
+ *
+ * Merged from the former ComicsTaggerTab inline Teleport overlay and the
+ * standalone ComicPageViewer wrapper. Escape closes; body overflow is
+ * locked while open.
  */
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
+import { chipStyle } from './tagfetch/categoryColors'
 import type { ComicPage } from '../../shared/viewer/types'
 
+export type TagSuggestion = { name: string }
+
+/** Page row from composable (path-based, not id-based like shared ComicPage). */
+export interface TaggerPage {
+  page_number: number
+  path: string
+}
+
 const props = withDefaults(defineProps<{
-  pageUrl?: string
-  title?: string
+  /** Whether the overlay is visible. */
   show?: boolean
+  /** Header title (preview mode). Also used as img alt in tagger mode. */
+  title?: string
+  /** Page URL for preview mode (/api/media?path= or /api/thumbnail?path=). */
+  pageUrl?: string
+  /** Enable tagger mode with nav + tag panel. */
+  taggerMode?: boolean
+  /** Ordered pages for tagger navigation (path-based, from composable). */
+  pages?: TaggerPage[]
+  /** 0-based index of the currently displayed page. */
+  currentPageIndex?: number
+  /** Tags of the currently displayed page. */
+  currentPageTags?: string[]
+  /** True while a save operation is in progress. */
+  saving?: boolean
+  /** Current value of the tag search input. */
+  tagSearch?: string
+  /** Autocomplete suggestions for the tag search. */
+  suggestions?: TagSuggestion[]
+  /** Build a thumbnail URL from a file path. */
+  thumbnailUrl?: (path: string | null | undefined) => string
+  /** Get the color for a tag chip. */
+  tagColor?: (tag: string) => string
 }>(), {
-  pageUrl: '',
   show: true,
+  title: '',
+  pageUrl: '',
+  taggerMode: false,
+  currentPageIndex: 0,
+  saving: false,
+  tagSearch: '',
 })
 
 const emit = defineEmits<{
   close: []
+  navigate: [direction: -1 | 1]
+  addTag: [tag: string]
+  removeTag: [tag: string]
+  'update:tagSearch': [value: string]
 }>()
 
 const { t } = useI18n()
+
+// ── Preview mode ─────────────────────────────────────────────────────────────
 
 /** Extract file path from pageUrl (media or thumbnail endpoint). */
 function extractPath(url: string): string {
@@ -37,11 +87,26 @@ function extractPath(url: string): string {
 
 const filePath = computed(() => extractPath(props.pageUrl))
 
-const pages = computed<ComicPage[]>(() => [{
+const previewPages = computed<ComicPage[]>(() => [{
   id: 0,
   file_path: filePath.value,
   page_number: 1,
 }])
+
+// ── Tagger mode computed ─────────────────────────────────────────────────────
+
+const pageCount = computed(() => props.pages?.length ?? 0)
+
+const currentPagePath = computed(() => {
+  const page = props.pages?.[props.currentPageIndex]
+  return page ? (props.thumbnailUrl?.(page.path) ?? '') : ''
+})
+
+function onTagInput(event: Event): void {
+  emit('update:tagSearch', (event.target as HTMLInputElement).value)
+}
+
+// ── Escape key + body overflow ───────────────────────────────────────────────
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return
@@ -65,7 +130,8 @@ watch(() => props.show, (open) => {
   <Teleport to="body">
     <Transition name="cpv-modal">
       <div v-if="show" class="cpv-backdrop" @click.self="emit('close')">
-        <div class="cpv-panel" role="dialog" aria-modal="true">
+        <!-- ═══ Preview mode ═══ -->
+        <div v-if="!taggerMode" class="cpv-panel" role="dialog" aria-modal="true">
           <header class="cpv-header">
             <span class="cpv-title">{{ t('cm.tagfetch.preview') }}</span>
             <button
@@ -78,7 +144,100 @@ watch(() => props.show, (open) => {
             </button>
           </header>
           <div class="cpv-body">
-            <ComicViewer :pages="pages" />
+            <ComicViewer :pages="previewPages" />
+          </div>
+        </div>
+
+        <!-- ═══ Tagger mode ═══ -->
+        <div v-else class="cpv-panel cpv-panel--tagger" role="dialog" aria-modal="true">
+          <div class="cpv-body cpv-body--tagger">
+            <div class="cpv-viewer-main">
+              <button
+                type="button"
+                class="cpv-page-nav"
+                :disabled="currentPageIndex <= 0"
+                :aria-label="t('cm.tags.prevPage')"
+                @click="emit('navigate', -1)"
+              >
+                {{ t('cm.tags.prevPage') }}
+              </button>
+              <img
+                v-if="currentPagePath"
+                :src="currentPagePath"
+                class="cpv-page-image"
+                :alt="title"
+              >
+              <button
+                type="button"
+                class="cpv-page-nav"
+                :disabled="currentPageIndex >= pageCount - 1"
+                :aria-label="t('cm.tags.nextPage')"
+                @click="emit('navigate', 1)"
+              >
+                {{ t('cm.tags.nextPage') }}
+              </button>
+            </div>
+
+            <div class="cpv-tag-panel">
+              <div class="cpv-tag-header">
+                <span class="cpv-tag-title">
+                  {{ t('cm.tags.pageTags') }} ({{ currentPageIndex + 1 }}/{{ pageCount }})
+                </span>
+                <span v-if="saving" class="cpv-saving">{{ t('cm.common.saving') }}</span>
+                <button
+                  type="button"
+                  class="cpv-btn cpv-btn--icon cpv-btn--small"
+                  :aria-label="t('cm.tags.close')"
+                  @click="emit('close')"
+                >
+                  <PhX :size="14" weight="bold" />
+                </button>
+              </div>
+
+              <div class="cpv-tag-list">
+                <span
+                  v-for="tag in (currentPageTags ?? [])"
+                  :key="tag"
+                  class="cpv-chip cpv-chip--static cpv-tag-chip"
+                  :style="chipStyle(tagColor?.(tag) ?? '#ccc')"
+                >
+                  {{ tag }}
+                  <button
+                    type="button"
+                    class="cpv-tag-remove"
+                    :aria-label="t('cm.tags.removeTag')"
+                    @click="emit('removeTag', tag)"
+                  >
+                    ✕
+                  </button>
+                </span>
+                <span v-if="!(currentPageTags?.length)" class="cpv-notags">
+                  {{ t('cm.tags.noPageTags') }}
+                </span>
+              </div>
+
+              <div class="cpv-tag-add">
+                <input
+                  :value="tagSearch"
+                  type="search"
+                  class="cpv-tag-input"
+                  :placeholder="t('cm.tags.searchTags')"
+                  @input="onTagInput"
+                >
+                <div v-if="tagSearch && suggestions?.length" class="cpv-tag-suggestions">
+                  <button
+                    v-for="s in suggestions"
+                    :key="s.name"
+                    type="button"
+                    class="cpv-tag-suggestion"
+                    :style="chipStyle(tagColor?.(s.name) ?? '#ccc')"
+                    @click="emit('addTag', s.name)"
+                  >
+                    {{ s.name }}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -87,6 +246,7 @@ watch(() => props.show, (open) => {
 </template>
 
 <style scoped>
+/* ── Base overlay (shared between modes) ── */
 .cpv-backdrop {
   position: fixed;
   inset: 0;
@@ -111,6 +271,7 @@ watch(() => props.show, (open) => {
   color: var(--text);
 }
 
+/* ── Header (preview mode) ── */
 .cpv-header {
   display: flex;
   align-items: center;
@@ -152,6 +313,21 @@ watch(() => props.show, (open) => {
   color: var(--text);
 }
 
+.cpv-btn--small {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+}
+
+.cpv-btn--small:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+/* ── Body (preview mode) ── */
 .cpv-body {
   flex: 1;
   min-height: 0;
@@ -164,6 +340,257 @@ watch(() => props.show, (open) => {
   min-height: 0;
 }
 
+/* ── Tagger mode ── */
+.cpv-panel--tagger {
+  width: min(1200px, 96vw);
+  height: min(860px, 92vh);
+}
+
+.cpv-body--tagger {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.cpv-viewer-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+}
+
+.cpv-page-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 48px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text2);
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.cpv-page-nav:hover:not(:disabled) {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.cpv-page-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cpv-page-nav:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cpv-page-image {
+  flex: 1;
+  min-width: 0;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* ── Tag panel ── */
+.cpv-tag-panel {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.cpv-tag-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.cpv-tag-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cpv-saving {
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cpv-tag-list {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 5px;
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+
+.cpv-chip {
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--chip-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: grab;
+  transition: filter var(--transition), transform var(--transition);
+}
+
+.cpv-chip:hover {
+  filter: brightness(1.25);
+}
+
+.cpv-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cpv-chip--static {
+  cursor: default;
+  font-size: 11px;
+}
+
+.cpv-chip--static:hover {
+  filter: none;
+}
+
+.cpv-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 9px;
+}
+
+.cpv-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.cpv-tag-remove:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.cpv-notags {
+  color: var(--text2);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.cpv-tag-add {
+  position: relative;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.cpv-tag-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.cpv-tag-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.cpv-tag-suggestions {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 4px);
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 200px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.cpv-tag-suggestion {
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter var(--transition);
+}
+
+.cpv-tag-suggestion:hover {
+  filter: brightness(1.25);
+}
+
+/* ── Responsive ── */
+@media (max-width: 900px) {
+  .cpv-panel--tagger {
+    flex-direction: column;
+  }
+
+  .cpv-tag-panel {
+    width: 100%;
+    max-height: 40%;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* ── Transition ── */
 .cpv-modal-enter-active,
 .cpv-modal-leave-active {
   transition: opacity 0.2s ease;

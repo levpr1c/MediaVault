@@ -40,3 +40,11 @@ export function chipBg(hex: string, alpha: number): string {
   const b = num & 255
   return `rgba(${r},${g},${b},${alpha})`
 }
+
+/**
+ * Inline style for a colored tag chip: category text color + translucent
+ * bg/border derived from chipBg. Shared by FilesTab and ComicsTaggerTab.
+ */
+export function chipStyle(color: string): Record<string, string> {
+  return { color, background: chipBg(color, 0.15), borderColor: chipBg(color, 0.35) }
+}

@@ -822,9 +822,7 @@ onUnmounted(() => {
   margin-left: 8px;
   width: 220px;
   height: 165px;
-  border-radius: 10px;
   background: var(--surface3);
-  border: 1px solid var(--border-light);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   z-index: 30;
@@ -896,16 +894,9 @@ onUnmounted(() => {
   height: auto;
   flex-shrink: 0;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
   background: var(--surface2);
   overflow: hidden;
   cursor: zoom-in;
-  transition: border-color var(--transition);
-}
-
-.tfm-thumb:hover {
-  border-color: var(--accent);
 }
 
 /* Natural-aspect preview: width-driven, no crop (object-fit unset → contain-by-nature). */
@@ -1028,8 +1019,6 @@ onUnmounted(() => {
 .tfm-source {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 10px; /* card tier */
   background: var(--surface);
   overflow: hidden;
 }
@@ -1061,7 +1050,6 @@ onUnmounted(() => {
 .tfm-preview-img {
   width: 100%;
   height: 300px;
-  border-radius: var(--radius);
   object-fit: contain;
   background: var(--surface2); /* neutral letterbox behind contained img */
 }
@@ -1072,8 +1060,6 @@ onUnmounted(() => {
   justify-content: center;
   gap: 8px;
   padding: 18px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius);
   color: var(--text2);
   font-size: 12px;
 }

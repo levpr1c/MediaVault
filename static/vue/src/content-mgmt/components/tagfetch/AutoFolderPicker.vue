@@ -386,4 +386,14 @@ void loadRoots()
 .afp-children {
   padding-left: 8px;
 }
+
+/* ── prefers-reduced-motion (idiom B): hover/check feedback appears
+   instantly (.action-btn is gated globally in style.css) ── */
+@media (prefers-reduced-motion: reduce) {
+  .afp-node-row,
+  .afp-expand,
+  .afp-checkbox {
+    transition: none !important;
+  }
+}
 </style>

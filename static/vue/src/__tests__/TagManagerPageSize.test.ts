@@ -14,11 +14,13 @@ import { createContentMgmtRouter } from '../content-mgmt/router'
  * в localStorage выбор '0' продолжает работать (пользователь явно
  * выбрал All — не отбираем у него его настройку).
  *
- * Пагинация клиентская (slice в paginatedFiles) — сервер не трогаем:
- * /api/gallery не имеет q-параметра, контракт не меняем.
+ * Пагинация серверная: view шлёт per_page (клампится ≤200, 0 = legacy All),
+ * мок эмулирует серверный слайсинг — клиентский slice удалён.
  * ═══════════════════════════════════════════════════════════════ */
 
 const TOTAL_FILES = 75 // > 30 и < 60+30 → однозначно различает 30 / All
+
+const galleryCalls: string[] = []
 
 function galleryFile(i: number) {
   return {
@@ -42,7 +44,18 @@ function installFetchMock(): void {
   vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
     const u = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
     if (u.startsWith('/api/gallery')) {
-      return jsonResponse({ files: Array.from({ length: TOTAL_FILES }, (_, i) => galleryFile(i)), total: TOTAL_FILES })
+      galleryCalls.push(u)
+      // Сервер-верный мок: per_page 0 → всё, иначе срез (контракт routes/media.py).
+      const perPage = Number(new URL(u, 'http://localhost').searchParams.get('per_page') ?? '30')
+      const all = Array.from({ length: TOTAL_FILES }, (_, i) => galleryFile(i))
+      const files = perPage > 0 ? all.slice(0, perPage) : all
+      return jsonResponse({
+        files,
+        total: TOTAL_FILES,
+        page: 1,
+        per_page: perPage,
+        pages: perPage > 0 ? Math.ceil(TOTAL_FILES / perPage) : 1,
+      })
     }
     if (u.startsWith('/api/categories')) return jsonResponse({ categories: [], members: {} })
     if (u.startsWith('/api/popular_tags')) return jsonResponse({ tags: [] })
@@ -100,7 +113,15 @@ function pageSizeButton(w: VueWrapper) {
   return btn!
 }
 
+/** Значение query-параметра последнего /api/gallery запроса. */
+function lastGalleryParam(name: string): string {
+  const last = galleryCalls[galleryCalls.length - 1]
+  expect(last, 'ожидается хотя бы один /api/gallery запрос').toBeDefined()
+  return new URL(last!, 'http://localhost').searchParams.get(name) ?? ''
+}
+
 beforeEach(() => {
+  galleryCalls.length = 0
   vi.stubGlobal('localStorage', makeMemoryStorage())
   installFetchMock()
 })
@@ -134,13 +155,17 @@ describe('TagManagerView — page size по умолчанию', () => {
     expect(wrapper.findAll('.tm-card').length).toBe(30)
     await btn.trigger('click')
     expect(pageSizeButton(wrapper).text().trim()).toBe('60')
+    expect(lastGalleryParam('per_page')).toBe('60')
     await pageSizeButton(wrapper).trigger('click')
     expect(pageSizeButton(wrapper).text().trim()).toBe('90')
+    expect(lastGalleryParam('per_page')).toBe('90')
     await pageSizeButton(wrapper).trigger('click')
     expect(pageSizeButton(wrapper).text().trim()).toBe('All')
+    expect(lastGalleryParam('per_page')).toBe('0')
     expect(wrapper.findAll('.tm-card').length).toBe(TOTAL_FILES)
     await pageSizeButton(wrapper).trigger('click')
     expect(pageSizeButton(wrapper).text().trim()).toBe('30')
+    expect(lastGalleryParam('per_page')).toBe('30')
     expect(wrapper.findAll('.tm-card').length).toBe(30)
   })
 })

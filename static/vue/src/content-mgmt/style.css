@@ -13,11 +13,15 @@
   padding: 0;
 }
 
-/* ─── Design tokens (dark + light; mirrors static/css/base.css) ───
+/* ─── Design tokens v2 — M3 Prismatic anchor (dark + light) ───
    SPA loads ONLY its own built CSS, never base.css. Views use
    `var(--x, fallback)` self-references — without :root definitions each one
    cycles → guaranteed-invalid → var() resolves to initial (transparent bg,
-   0px border). These anchors fix that. Do not remove. */
+   0px border). These anchors fix that.
+   v2 (T13, m3-prismatic-restyle): accent = amber #f59e0b family
+   (DESIGN.md --accent-content); radius scale gains hero 14px; pills 999px
+   are COUNT BADGES ONLY. Components consume these NAMES — changing values
+   flows automatically, removing keys breaks the SPA. Do not remove. */
 :root {
   --bg:#121212;
   --surface:#1e1e1e;
@@ -25,11 +29,11 @@
   --surface3:#383838;
   --text:#e0e0e0;
   --text2:#999;
-  --accent:#ff9800;
-  --accent-hover:#fb8c00;
+  --accent:#f59e0b;
+  --accent-hover:#d97706;
   --border:#333;
   --border-light:#555;
-  --accent-glow:rgba(255,152,0,0.14);
+  --accent-glow:rgba(245,158,11,0.14);
   --brand:#34d399;
   --shadow:rgba(0,0,0,0.3);
   --overlay:rgba(0,0,0,0.8);
@@ -45,10 +49,14 @@
   --pt-run:#3b82f6;
   --pt-idle:#4b5563;
   --pt-track:#374151;
-  /* Radius scale (mockup cm-glass): panels 12px / cards 10px / buttons 8px
-     (= --radius, the var() default most components use) / chips 6px.
-     Pills stay 999px, dots/circles 50%. Keep overrides on this scale. */
+  /* Radius scale v2 (M3 Prismatic adapted): hero 14 / panels 12 / cards 10 /
+     buttons 8 (= --radius, the var() default most components use) / chips 6.
+     Pills 999px = count badges ONLY; dots/circles 50%. Keep overrides on scale. */
+  --radius-hero:14px;
   --radius:8px;
+  /* Signature prismatic gradient (DESIGN.md 1.3): first stop = last → seamless
+     loop when shifting background-position. Consumed by .prism-text. */
+  --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
   --font:'IBM Plex Sans',sans-serif;
   --font-btn:'IBM Plex Sans',sans-serif;
   --font-heading:'IBM Plex Sans',sans-serif;
@@ -60,19 +68,19 @@
   --z-toast:10000;
 }
 
-/* ─── Светлая тема (зеркало base.css light) ─── */
+/* ─── Светлая тема (v2: contrast-safe ambers, зеркало amber-пары T18) ─── */
 [data-theme="light"] {
   --bg:#f5f5f5;
   --surface:#ffffff;
   --surface2:#e8e8e8;
   --text:#1a1a1a;
   --text2:#666;
-  --accent:#ef6c00;
-  --accent-hover:#e65100;
+  --accent:#b45309;
+  --accent-hover:#92400e;
   --border:#ddd;
   --surface3:#d4d4d4;
   --border-light:#eee;
-  --accent-glow:rgba(239,108,0,0.14);
+  --accent-glow:rgba(180,83,9,0.14);
   --brand:#34d399;
   --shadow:rgba(0,0,0,0.1);
   --overlay:rgba(0,0,0,0.6);
@@ -349,6 +357,118 @@ a:hover {
   overflow: hidden;
 }
 
+/* ═══ Signature utilities (T13, m3-prismatic-restyle) ═══
+   Atmosphere blobs + corner highlights + prism text. Всё движение
+   гейтится тройным блоком prefers-reduced-motion в конце файла. */
+
+/* ── Атмосфера: ровно ДВА размытых пятна сверху страницы ──
+   Контейнер (.cm-main) обязан быть stacking context (isolation: isolate),
+   иначе z-index:-1 утянет пятна под фон shell. */
+.tm-blob {
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(96px);
+  will-change: transform;
+}
+
+.tm-blob--amber {
+  width: 480px;
+  height: 480px;
+  top: -180px;
+  left: -100px;
+  background: radial-gradient(circle, var(--accent), transparent 70%);
+  opacity: 0.28;
+  animation: tm-blob-drift-a 26s ease-in-out infinite alternate;
+}
+
+.tm-blob--indigo {
+  width: 420px;
+  height: 420px;
+  top: -160px;
+  right: -120px;
+  background: radial-gradient(circle, #6366f1, transparent 70%);
+  opacity: 0.24;
+  animation: tm-blob-drift-b 34s ease-in-out infinite alternate;
+}
+
+[data-theme="light"] .tm-blob--amber,
+[data-theme="light"] .tm-blob--indigo {
+  opacity: 0.18;
+}
+
+@keyframes tm-blob-drift-a {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(60px, -40px, 0) scale(1.08); }
+  100% { transform: translate3d(-40px, 30px, 0) scale(0.95); }
+}
+
+@keyframes tm-blob-drift-b {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(-50px, 40px, 0) scale(1.1); }
+  100% { transform: translate3d(40px, -30px, 0) scale(0.96); }
+}
+
+/* ── Corner highlights (порт рецепта vision2f .v2c-tile::before) ──
+   color-mix не транзишенится → градиент живёт на ::before и проявляется
+   через opacity; brightness затемнил бы контент → не используем. */
+.fx-corner {
+  position: relative;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.fx-corner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 120px 90px at 8% 8%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%),
+    radial-gradient(ellipse 100px 80px at 92% 92%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  z-index: 1;
+}
+
+.fx-corner:hover::before {
+  opacity: 1;
+}
+
+.fx-corner:hover {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow:
+    0 8px 20px var(--shadow),
+    0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+/* ── Prism text (DESIGN.md 4.3): градиентная маска — ТОЛЬКО брендинг ──
+   Применяется исключительно к «Vault» в wordmark'е ContentMgmtApp. */
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .prism-text {
+    background-image: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 40%, #ff0080),
+      color-mix(in srgb, var(--accent) 30%, #ff8c00),
+      color-mix(in srgb, var(--accent) 25%, #40e0d0),
+      color-mix(in srgb, var(--accent) 40%, #6366f1),
+      color-mix(in srgb, var(--accent) 35%, #a855f7),
+      color-mix(in srgb, var(--accent) 40%, #ff0080)
+    );
+    background-size: 300% 300%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: prism-shift 4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes prism-shift {
+  from { background-position: 0% 50%; }
+  to   { background-position: 100% 50%; }
+}
+
 /* ── prefers-reduced-motion: все эффекты отключены ──
    Triple gate: (1) media query, (2) data-no-effects, (3) data-effects-level="0" */
 @media (prefers-reduced-motion: reduce) {
@@ -360,6 +480,11 @@ a:hover {
   .fx-stagger,
   .fx-stagger > *,
   .fx-ripple-ink,
+  .tm-blob--amber,
+  .tm-blob--indigo,
+  .fx-corner,
+  .fx-corner::before,
+  .prism-text,
   .action-btn {
     animation: none !important;
     transition: none !important;
@@ -377,11 +502,21 @@ a:hover {
 [data-no-effects="true"] .fx-spring,
 [data-no-effects="true"] .fx-stagger,
 [data-no-effects="true"] .fx-ripple-ink,
+[data-no-effects="true"] .tm-blob--amber,
+[data-no-effects="true"] .tm-blob--indigo,
+[data-no-effects="true"] .fx-corner,
+[data-no-effects="true"] .fx-corner::before,
+[data-no-effects="true"] .prism-text,
 [data-effects-level="0"] .fx-shine,
 [data-effects-level="0"] .fx-underline,
 [data-effects-level="0"] .fx-spring,
 [data-effects-level="0"] .fx-stagger,
-[data-effects-level="0"] .fx-ripple-ink {
+[data-effects-level="0"] .fx-ripple-ink,
+[data-effects-level="0"] .tm-blob--amber,
+[data-effects-level="0"] .tm-blob--indigo,
+[data-effects-level="0"] .fx-corner,
+[data-effects-level="0"] .fx-corner::before,
+[data-effects-level="0"] .prism-text {
   animation: none !important;
   transition: none !important;
 }

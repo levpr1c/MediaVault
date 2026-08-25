@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import i18n from '../i18n'
 import ComicsEditorView from '../content-mgmt/views/ComicsEditorView.vue'
 
@@ -48,7 +49,7 @@ function mountEditor(fetchMock: ReturnType<typeof vi.fn>): VueWrapper {
   vi.stubGlobal('fetch', fetchMock)
   return mount(ComicsEditorView, {
     global: {
-      plugins: [i18n],
+      plugins: [i18n, createPinia()],
     },
   })
 }

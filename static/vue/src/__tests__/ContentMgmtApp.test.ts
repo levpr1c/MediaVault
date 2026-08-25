@@ -13,13 +13,14 @@ import { createContentMgmtRouter } from '../content-mgmt/router'
  * разделы.
  * ═══════════════════════════════════════════════════════════════ */
 
-/** Все path-записи роутера: 7 чистых маршрутов + редирект корня. */
+/** Все path-записи роутера: 8 чистых маршрутов + редирект корня. */
 const ACTIVE_ROUTES = [
   '/',
   '/tags',
   '/tag-categories',
   '/tag-aliases',
   '/comics',
+  '/comics/wizard',
   '/tagfetch',
   '/tagfetch/manual',
   '/tagfetch/auto',

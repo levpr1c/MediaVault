@@ -48,7 +48,7 @@ describe('content-mgmt/style.css — контракт рерайта', () => {
 
   it(':root-токены заанкорены (SPA не грузит base.css)', () => {
     expect(CSS_SOURCE).toContain('--bg:#121212')
-    expect(CSS_SOURCE).toContain('--accent:#ff9800')
+    expect(CSS_SOURCE).toContain('--accent:#f59e0b')
     expect(CSS_SOURCE).toContain('[data-theme="light"]')
   })
 

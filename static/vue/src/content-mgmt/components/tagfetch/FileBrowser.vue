@@ -487,4 +487,14 @@ watch(() => props.mediaDir, (dir) => {
   color: var(--text2);
   font-size: 14px;
 }
+
+/* ── prefers-reduced-motion (idiom B): hover/focus feedback appears
+   instantly (.action-btn is gated globally in style.css) ── */
+@media (prefers-reduced-motion: reduce) {
+  .fb-search,
+  .fb-crumb,
+  .fb-entry {
+    transition: none !important;
+  }
+}
 </style>

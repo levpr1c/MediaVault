@@ -124,4 +124,13 @@ const modes: ModeCard[] = [
   color: var(--accent);
   transform: translateX(3px);
 }
+
+/* ── prefers-reduced-motion (idiom B): hover lift/chevron slide appear
+   instantly; entrance stagger is gated globally via .fx-stagger ── */
+@media (prefers-reduced-motion: reduce) {
+  .tf-card,
+  .tf-card-chevron {
+    transition: none !important;
+  }
+}
 </style>

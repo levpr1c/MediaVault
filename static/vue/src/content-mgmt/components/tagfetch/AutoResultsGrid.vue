@@ -114,7 +114,7 @@ watch(() => props.results.length, () => {
       :gap="10"
     >
       <template #default="{ item }">
-        <div class="arg-card file-card" @click="openLightbox(item)">
+        <div class="arg-card file-card fx-corner" @click="openLightbox(item)">
           <!-- Thumbnail / video badge -->
           <div class="arg-thumb">
             <div v-show="item.thumbUrl && !isThumbLoaded(item.rel_path)" class="arg-thumb-skeleton"></div>

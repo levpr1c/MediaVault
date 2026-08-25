@@ -8,6 +8,7 @@ import {
   PhArrowsLeftRight,
   PhBookOpen,
   PhCloudArrowDown,
+  PhPlusCircle,
 } from '@phosphor-icons/vue'
 import { useRipple } from './composables/fx/ripple'
 import AppHeader from '../shared/AppHeader.vue'
@@ -47,6 +48,7 @@ const navGroups: NavGroup[] = [
         labelKey: 'cm.nav.comics',
         items: [
           { path: '/comics', labelKey: 'cm.nav.comicsEditor', icon: PhBookOpen },
+          { path: '/comics/wizard', labelKey: 'cm.nav.comicsWizard', icon: PhPlusCircle },
         ],
       },
     ],
@@ -100,7 +102,7 @@ useRipple(shellRef)
         <svg class="cm-brand-icon" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
           <path d="M243.31,136,144,36.69A15.86,15.86,0,0,0,132.69,32H40a8,8,0,0,0-8,8v92.69A15.86,15.86,0,0,0,36.69,144L136,243.31a16,16,0,0,0,22.63,0l84.68-84.68a16,16,0,0,0,0-22.63Zm-96,96L48,132.69V48h84.69L232,147.31ZM96,84A12,12,0,1,1,84,72,12,12,0,0,1,96,84Z"/>
         </svg>
-        <span class="cm-brand-text">Content Management</span>
+        <span class="cm-brand-text">Media<span class="prism-text">Vault</span></span>
       </div>
 
       <nav class="cm-nav cm-nav--groups">
@@ -137,6 +139,8 @@ useRipple(shellRef)
 
     <!-- Main content -->
     <main class="cm-main">
+      <div class="tm-blob tm-blob--amber" aria-hidden="true"></div>
+      <div class="tm-blob tm-blob--indigo" aria-hidden="true"></div>
       <RouterView />
     </main>
   </div>
@@ -331,6 +335,9 @@ useRipple(shellRef)
   overflow-y: auto;
   position: relative;
   min-width: 0;
+  /* Stacking context: держит .tm-blob (z-index:-1) над фоном shell,
+     но под контентом RouterView. Убрать — пятна уйдут под фон. */
+  isolation: isolate;
 }
 
 /* ─── Sidebar mode (aspect >= 2:1) ─── */
@@ -353,5 +360,16 @@ useRipple(shellRef)
 /* Коллапс хеддера: узкие экраны → иконки + title */
 @media (max-width: 900px) {
   .app-header .cm-nav-label { display: none; }
+}
+
+/* ── prefers-reduced-motion (idiom B): hover/focus transitions appear
+   instantly; layout and colors unchanged ── */
+@media (prefers-reduced-motion: reduce) {
+  .cm-brand,
+  .cm-brand-icon,
+  .cm-nav-item,
+  .cm-theme-btn {
+    transition: none !important;
+  }
 }
 </style>

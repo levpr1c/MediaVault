@@ -208,7 +208,7 @@ watch(() => props.show, (open) => {
                     :aria-label="t('cm.tags.removeTag')"
                     @click="emit('removeTag', tag)"
                   >
-                    ✕
+                    <PhX :size="14" weight="bold" />
                   </button>
                 </span>
                 <span v-if="!(currentPageTags?.length)" class="cpv-notags">

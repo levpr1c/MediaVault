@@ -23,7 +23,6 @@ from app.services.cache import (
     tag_read_cache,
 )
 
-
 # ── Fixtures / helpers ──────────────────────────────────────────────────
 
 

@@ -7,12 +7,12 @@ TDD: This test MUST FAIL before fixes, PASS after.
 """
 
 import asyncio
+import contextlib
 import time
 
 import httpx
 import pytest
 from httpx import ASGITransport
-
 
 # ── Fixtures ─────────────────────────────────────────────────────────────
 
@@ -92,14 +92,10 @@ async def test_booru_search_does_not_block_event_loop(
     await asyncio.wait_for(gallery_done.wait(), timeout=3.0)
     total_gallery = gallery_elapsed[0]
 
-    try:
+    with contextlib.suppress(Exception):
         await asyncio.wait_for(cs_task, timeout=5.0)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         await gallery_task
-    except Exception:
-        pass
 
     assert total_gallery < 1.0, (
         f'Gallery took {total_gallery:.2f}s — event loop blocked by booru search'
@@ -132,7 +128,6 @@ async def test_relocate_or_clean_does_not_block_event_loop(
 
     monkeypatch.setattr('app.routes.media._get_settings', _patched_settings)
 
-    original_walk = _os.walk
 
     def _slow_walk(path, *args, **kwargs):  # noqa: ARG001
         time.sleep(1.5)
@@ -159,14 +154,10 @@ async def test_relocate_or_clean_does_not_block_event_loop(
     await asyncio.wait_for(gallery_done.wait(), timeout=3.0)
     total_gallery = gallery_elapsed[0]
 
-    try:
+    with contextlib.suppress(Exception):
         await asyncio.wait_for(media_task, timeout=5.0)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         await gallery_task
-    except Exception:
-        pass
 
     assert total_gallery < 1.0, (
         f'Gallery took {total_gallery:.2f}s — event loop blocked by os.walk'
@@ -194,7 +185,8 @@ async def test_fileinfo_image_dimensions_do_not_block_event_loop(
     img_path = img_dir / 'test.png'
     Image.new('RGB', (100, 100), color='red').save(str(img_path))
 
-    from app.config import _safe_media_path as _orig_safe, load_settings as _load
+    from app.config import _safe_media_path as _orig_safe
+    from app.config import load_settings as _load
 
     def _patched_settings():
         s = _load()
@@ -240,14 +232,10 @@ async def test_fileinfo_image_dimensions_do_not_block_event_loop(
     await asyncio.wait_for(gallery_done.wait(), timeout=3.0)
     total_gallery = gallery_elapsed[0]
 
-    try:
+    with contextlib.suppress(Exception):
         await asyncio.wait_for(fi_task, timeout=5.0)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         await gallery_task
-    except Exception:
-        pass
 
     assert total_gallery < 1.0, (
         f'Gallery took {total_gallery:.2f}s — event loop blocked by PIL'

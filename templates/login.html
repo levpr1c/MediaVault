@@ -12,6 +12,9 @@
         if (l <= 1) d.setAttribute('data-no-effects', ''); else d.removeAttribute('data-no-effects');
       }
     } catch (e) {}
+    document.addEventListener('visibilitychange', function () {
+      document.documentElement.classList.toggle('page-hidden', document.hidden);
+    });
   })();
 </script>
 <meta charset="utf-8">

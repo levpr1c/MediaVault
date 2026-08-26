@@ -1980,3 +1980,193 @@ html[data-no-effects] .m3p-blob--b {
     transition: none;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GPU PERFORMANCE PATCH (user-provided optimisation, applied verbatim)
+   Reduces: blur radii, concurrent animations, will-change pinning,
+   backdrop-filter cost, SVG feTurbulence grain, layer sizes.
+   Appended AFTER HOME-FREEZE-END — frozen source bytes untouched.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --perf-blur-card: 6px;
+  --perf-blob-blur: 48px;
+}
+
+/* Не держим фоновые элементы постоянно зарезервированными в GPU-слоях */
+.layer,
+.conic,
+.v2c-bg .blob,
+.m3p-blob,
+.v2c-glow-wrap,
+.v2c-glow-crt {
+  will-change: auto;
+}
+
+/* Меньше дорогих blur-операций */
+.v2c-bg .blob {
+  filter: blur(var(--perf-blob-blur));
+}
+
+.m3p-blob {
+  filter: blur(var(--perf-blob-blur));
+}
+
+.portal-card,
+.m3p-login-card,
+.v2c-tile,
+.v2c-acct-btn,
+.v2c-acct-menu,
+.v2c-banner {
+  -webkit-backdrop-filter: blur(var(--perf-blur-card)) saturate(120%);
+  backdrop-filter: blur(var(--perf-blur-card)) saturate(120%);
+}
+
+/* Уменьшаем размер фоновых слоёв */
+.layer {
+  width: 110%;
+  height: 110%;
+  top: -5%;
+  left: -5%;
+}
+
+.conic {
+  width: 120%;
+  height: 120%;
+  top: -10%;
+  left: -10%;
+}
+
+/* Убираем постоянное дорогое зерно */
+.grain {
+  display: none;
+}
+
+/* Менее дорогая подсветка плиток */
+.v2c-glow-crt {
+  filter: blur(6px);
+  background-size: 150% 150%;
+}
+
+/* Анимации не должны перерисовываться слишком активно */
+.v2c-glow-crt,
+.v2c-pill-label,
+.m3p-wordmark-prism,
+.m3p-login-card::before {
+  animation-duration: 10s;
+}
+
+/* Меньше дорогих hover-эффектов */
+.v2c-tile:hover .v2c-icon-box {
+  transform: none;
+}
+
+.v2c-tile:hover::before {
+  opacity: 0.7;
+}
+
+/* ── Только один движущийся blob ── */
+.v2c-bg .blob--a,
+.m3p-blob--a {
+  filter: blur(var(--perf-blob-blur));
+  animation-duration: 50s;
+}
+
+.v2c-bg .blob--b,
+.m3p-blob--b,
+.v2c-glow-crt {
+  animation: none !important;
+}
+
+/* ── data-effects-level: реальные уровни ── */
+
+/* Level 0 — почти без нагрузки */
+html[data-effects-level="0"] .portal-bg,
+html[data-effects-level="0"] .v2c-bg,
+html[data-effects-level="0"] .m3p-atmo,
+html[data-effects-level="0"] > body > .grain,
+html[data-effects-level="0"] .grain {
+  display: none !important;
+}
+
+html[data-effects-level="0"] .portal-card,
+html[data-effects-level="0"] .m3p-login-card,
+html[data-effects-level="0"] .v2c-tile,
+html[data-effects-level="0"] .v2c-acct-btn,
+html[data-effects-level="0"] .v2c-banner {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  background: var(--v2c-surface, #1a1c26) !important;
+}
+
+/* Level 1 — лёгкий фон */
+html[data-effects-level="1"] .grain {
+  display: none;
+}
+
+html[data-effects-level="1"] .v2c-bg .blob,
+html[data-effects-level="1"] .m3p-blob {
+  filter: blur(24px);
+  animation-duration: 60s;
+}
+
+html[data-effects-level="1"] .portal-card,
+html[data-effects-level="1"] .m3p-login-card,
+html[data-effects-level="1"] .v2c-tile {
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+/* Level 2 — красивый но разумный */
+html[data-effects-level="2"] .grain {
+  display: none;
+}
+
+html[data-effects-level="2"] .v2c-bg .blob--b,
+html[data-effects-level="2"] .m3p-blob--b {
+  animation: none;
+}
+
+html[data-effects-level="2"] .v2c-bg .blob,
+html[data-effects-level="2"] .m3p-blob {
+  filter: blur(40px);
+}
+
+/* Fix: level 2 должен глушить blobs тоже (был баг) */
+html[data-effects-level="2"] .v2c-bg .blob,
+html[data-effects-level="2"] .m3p-blob,
+html[data-effects-level="2"] .v2c-glow-crt,
+html[data-effects-level="2"] .m3p-wordmark-prism {
+  animation: none;
+}
+
+/* ── Touch devices: автоотключение тяжёлых эффектов ── */
+@media (hover: none) and (pointer: coarse) {
+  .v2c-bg .blob,
+  .m3p-blob,
+  .v2c-glow-crt,
+  .m3p-login-card::before,
+  .m3p-wordmark-prism {
+    animation: none !important;
+  }
+
+  .grain {
+    display: none !important;
+  }
+
+  .portal-card,
+  .m3p-login-card,
+  .v2c-tile {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ── Page hidden: pause CSS animations ── */
+html.page-hidden .v2c-bg .blob,
+html.page-hidden .m3p-blob,
+html.page-hidden .v2c-glow-crt,
+html.page-hidden .grain {
+  animation-play-state: paused !important;
+}

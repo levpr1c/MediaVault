@@ -40,7 +40,7 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
             os.close(fd)
             env = {**os.environ, 'FONTCONFIG_PATH': '/etc/fonts'}
             r = subprocess.run(
-                ['ffmpeg', '-y', '-i', filepath, '-vframes', '1', '-vf',
+                ['ffmpeg', '-y', '-i', '--', filepath, '-vframes', '1', '-vf',
                  f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
                  '-preset', '10', '-crf', '30', tmp],
                 capture_output=True, timeout=30, env=env)

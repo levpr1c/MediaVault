@@ -112,7 +112,7 @@ def _video_has_audio_sync(filepath):
         result = subprocess.run(
             ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
              '-show_entries', 'stream=codec_type', '-of', 'csv=p=0',
-             filepath],
+             '--', filepath],
             capture_output=True, text=True, timeout=5
         )
         return result.returncode == 0 and result.stdout.strip() == 'audio'

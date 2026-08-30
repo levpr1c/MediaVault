@@ -13,7 +13,10 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from app.helpers import log_error, log_warning
+
 from .interface import BasePlugin
+from .security import scan_plugin_source
 
 logger = logging.getLogger(__name__)
 
@@ -24,10 +27,12 @@ class PluginManager:
     Сканирует папку plugins/, загружает плагины и управляет их жизненным циклом.
     """
 
-    def __init__(self, plugins_dir: str | Path):
+    def __init__(self, plugins_dir: str | Path, allowed_roots: list[Path] | None = None):
         self.plugins_dir = Path(plugins_dir)
         self._plugins: dict[str, BasePlugin] = {}
         self._metadata: dict[str, dict] = {}
+        # F-3: корни, в которых плагину разрешены файловые операции (AST-guard).
+        self._allowed_roots = [Path(p) for p in (allowed_roots or [])]
 
     def discover(self) -> list[dict]:
         """Найти все плагины в папке plugins/.
@@ -87,6 +92,35 @@ class PluginManager:
         )
         if not spec or not spec.loader:
             logger.error("Не удалось загрузить spec для %s", plugin_name)
+            return None
+
+        # F-3: AST-guard — отказываемся от очевидно-вредоносного кода ДО exec.
+        # Сканируем все .py плагина (plugin.py + подпакеты); целостность
+        # подпакетов дополнительно покрыта SHA-256 манифестом (plugins_hashes).
+        local_roots = frozenset(
+            d.name
+            for d in plugin_dir.iterdir()
+            if d.is_dir() and (d / "__init__.py").exists()
+        )
+        guard_roots = [*self._allowed_roots, plugin_dir]
+        hard: list[str] = []
+        warnings: list[str] = []
+        for py_file in sorted(plugin_dir.rglob("*.py")):
+            try:
+                source = py_file.read_text(encoding="utf-8")
+            except OSError as e:
+                logger.error("Не удалось прочитать %s: %s", py_file, e)
+                return None
+            file_hard, file_warnings = scan_plugin_source(
+                source, py_file, guard_roots, local_roots
+            )
+            hard.extend(file_hard)
+            warnings.extend(file_warnings)
+        for w in warnings:
+            log_warning("Плагин '%s': %s", plugin_name, w)
+        if hard:
+            for v in hard:
+                log_error("Плагин '%s' отклонён AST-guard: %s", plugin_name, v)
             return None
 
         module = importlib.util.module_from_spec(spec)

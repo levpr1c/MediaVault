@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import os
 
+from .config import save_settings
 from .helpers import log_error, log_info, log_info_green
 
 # Module-level ref to FastAPI app, set by init_plugins()
@@ -17,11 +18,17 @@ logger = logging.getLogger(__name__)
 
 
 def init_plugins(app) -> None:
-    """Загружает плагины и регистрирует в app.state.plugins_loaded / app.state.plugin_manager."""
+    """Загружает плагины и регистрирует в app.state.plugins_loaded / app.state.plugin_manager.
+
+    F-3 (security): плагины — opt-in (загружаются ТОЛЬКО после явного включения
+    в админке), целостность по SHA-256 (plugins_hashes в settings.json),
+    AST-guard перед exec (см. src/plugins/security.py).
+    """
     global _app
     _app = app
 
     from plugins import PluginManager
+    from plugins.security import compute_plugin_hashes
 
     settings = getattr(app.state, 'settings', {}) if hasattr(app, 'state') else getattr(app, 'settings', {})
     config = getattr(app.state, 'config', {}) if hasattr(app, 'state') else getattr(app, 'config', {})
@@ -32,19 +39,33 @@ def init_plugins(app) -> None:
 
     if os.path.isdir(plugins_dir):
         try:
-            pm = PluginManager(plugins_dir)
+            pm = PluginManager(plugins_dir, allowed_roots=_plugin_allowed_roots(settings))
             enabled_map = settings.get('plugins_enabled', {})
+            hashes = settings.get('plugins_hashes', {})
             discovered = pm.discover()
             for meta in discovered:
                 name = meta.get('name') or os.path.basename(meta['_path'])
-                if enabled_map.get(name, True):
-                    instance = pm.load_plugin(name)
-                    if instance:
-                        try:
-                            instance.initialize(app)
-                            loaded[name] = instance
-                        except Exception as e:
-                            log_error('Ошибка инициализации плагина \'%s\': %s', name, e)
+                # F-3 (a): opt-in — по умолчанию ВЫКЛЮЧЕНЫ, грузим только явно включённые.
+                if not enabled_map.get(name, False):
+                    continue
+                # F-3 (b): целостность — сверяем SHA-256 манифест ДО exec.
+                current = compute_plugin_hashes(meta['_path'])
+                recorded = hashes.get(name)
+                if recorded is not None and recorded != current:
+                    log_error('Плагин \'%s\' отклонён: SHA-256 не совпадает с plugins_hashes (файлы изменены/подменены)', name)
+                    continue
+                if recorded is None:
+                    # Первая загрузка после включения: фиксируем манифест ДО exec (TOFU).
+                    hashes[name] = current
+                    settings['plugins_hashes'] = hashes
+                    save_settings(settings)
+                instance = pm.load_plugin(name)
+                if instance:
+                    try:
+                        instance.initialize(app)
+                        loaded[name] = instance
+                    except Exception as e:
+                        log_error('Ошибка инициализации плагина \'%s\': %s', name, e)
             if loaded:
                 log_info_green('Загружено плагинов: %s', ', '.join(loaded.keys()))
             else:
@@ -54,6 +75,27 @@ def init_plugins(app) -> None:
 
     app.state.plugins_loaded = loaded
     app.state.plugin_manager = pm
+
+
+def _plugin_allowed_roots(settings: dict) -> list:
+    """Разрешённые корни для файловых операций плагинов (AST-guard).
+
+    DownloadDir (абсолютный или media_dir/downloads_dir) + /tmp
+    (joyreactor кеширует webm в /tmp/joyreactor-webm — факт из реального плагина).
+    Папка самого плагина добавляется в PluginManager.load_plugin.
+    """
+    from pathlib import Path
+
+    roots: list[Path] = []
+    media_dir = settings.get('media_dir', '') or ''
+    downloads_dir = settings.get('downloads_dir', '') or ''
+    if downloads_dir:
+        if os.path.isabs(downloads_dir):
+            roots.append(Path(downloads_dir))
+        elif media_dir:
+            roots.append(Path(media_dir) / downloads_dir)
+    roots.append(Path('/tmp'))
+    return roots
 
 
 def _get_extensions() -> dict:

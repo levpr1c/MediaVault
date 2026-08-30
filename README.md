@@ -82,6 +82,12 @@ Optional — `python3-keyring` for storing API keys in system keychain (GNOME Ke
 - **NHentai manga download**: `POST /api/content-search/download-manga` downloads all pages of a gallery into `Downloads/nhentai/{gid}/` with DB indexing and gallery tags
 - **Lightbox `downloadLabelFn` option**: dynamic download button text showing site name (e.g. "Download from Danbooru")
 
+## Plugins & security
+
+Plugins are **opt-in** (Admin Panel → Plugins) and **trusted code**: they run with the same privileges as the MediaVault process. Before loading, each plugin is checked against a static AST filter that blocks obviously-malicious patterns (`__import__`, `eval`/`exec`/`compile`, `os.system`/`subprocess`, file writes outside the plugin folder / DownloadDir / `/tmp`, `__subclasses__`/`__globals__` escapes), and its SHA-256 is recorded in `settings.json` (`plugins_hashes`) — a modified plugin is refused on the next start.
+
+> ⚠ This AST filter is **not a sandbox**: it catches obvious malware but can be bypassed by obfuscated code. Treat plugins as trusted. A full subprocess sandbox is a separate future plan.
+
 ## Documentation
 
 | Document | Description |

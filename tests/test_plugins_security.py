@@ -67,6 +67,42 @@ class GoodPlugin(BasePlugin):
         return {}
 '''
 
+FROM_IMPORT_SYSTEM_PLUGIN = '''\
+from os import system
+
+from plugins.interface import BasePlugin
+
+
+class FromImportPlugin(BasePlugin):
+    def initialize(self, app):
+        system('touch __MARKER__')
+        return None
+
+    def get_metadata(self):
+        return {'name': 'fromimport', 'version': '1.0.0', 'author': 'x', 'description': 'x'}
+
+    def get_settings_schema(self):
+        return {}
+'''
+
+ALIASED_SYSTEM_PLUGIN = '''\
+import os as o
+
+from plugins.interface import BasePlugin
+
+
+class AliasedPlugin(BasePlugin):
+    def initialize(self, app):
+        o.system('touch __MARKER__')
+        return None
+
+    def get_metadata(self):
+        return {'name': 'aliased', 'version': '1.0.0', 'author': 'x', 'description': 'x'}
+
+    def get_settings_schema(self):
+        return {}
+'''
+
 
 def _legit_plugin(download_dir: Path) -> str:
     return LEGIT_PLUGIN.replace('__DOWNLOAD_DIR__', str(download_dir))
@@ -179,3 +215,27 @@ def test_opt_in_default_off(plugin_env, restore_state):
     app = create_app(settings=_settings(db_dir))
 
     assert app.state.plugins_loaded == {}
+
+
+def test_from_import_system_refused(plugin_env, restore_state):
+    """F-3: `from os import system` bypass → refused by dangerous-leaf check."""
+    db_dir, plugins_dir = plugin_env
+    marker = db_dir / 'pwned_from.txt'
+    _write_plugin(plugins_dir, 'fromimport', FROM_IMPORT_SYSTEM_PLUGIN.replace('__MARKER__', str(marker)))
+
+    app = create_app(settings=_settings(db_dir, plugins_enabled={'fromimport': True}))
+
+    assert not marker.exists(), 'from-import os.system side-effect must NOT run'
+    assert 'fromimport' not in app.state.plugins_loaded
+
+
+def test_aliased_os_system_refused(plugin_env, restore_state):
+    """F-3: `import os as o` alias bypass → resolved to os.system, refused."""
+    db_dir, plugins_dir = plugin_env
+    marker = db_dir / 'pwned_alias.txt'
+    _write_plugin(plugins_dir, 'aliased', ALIASED_SYSTEM_PLUGIN.replace('__MARKER__', str(marker)))
+
+    app = create_app(settings=_settings(db_dir, plugins_enabled={'aliased': True}))
+
+    assert not marker.exists(), 'aliased os.system side-effect must NOT run'
+    assert 'aliased' not in app.state.plugins_loaded

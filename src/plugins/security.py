@@ -79,13 +79,38 @@ _FILE_OP_CALLS = frozenset({
     'shutil.rmtree', 'shutil.copytree',
 })
 
+# Leaf names that must never be from-imported (aligns with _BLOCKED_CALLS /
+# _FILE_OP_CALLS): `from os import system` would otherwise bypass the call
+# check — `system(...)` is a bare Name call, not in any block set.
+_DANGEROUS_IMPORT_LEAVES = frozenset({
+    '__import__', 'eval', 'exec', 'compile',
+    'system', 'popen', 'startfile',
+    'spawnl', 'spawnle', 'spawnlp', 'spawnlpe',
+    'spawnv', 'spawnve', 'spawnvp', 'spawnvpe',
+    'execl', 'execle', 'execlp', 'execlpe',
+    'execv', 'execve', 'execvp', 'execvpe',
+    'run', 'Popen', 'call', 'check_call', 'check_output',
+    'getoutput', 'getstatusoutput',
+    'create_subprocess_exec', 'create_subprocess_shell',
+    'open', 'remove', 'unlink', 'makedirs', 'rmdir', 'removedirs',
+    'rename', 'replace', 'chmod', 'chown', 'link', 'symlink',
+    'truncate', 'utime',
+    'copy', 'copy2', 'copyfile', 'move', 'rmtree', 'copytree',
+    'read_text', 'read_bytes', 'write_text', 'write_bytes',
+    'mkdir', 'touch', 'symlink_to', 'hardlink_to',
+})
 
-def _call_target(node: ast.AST) -> str:
-    """Dotted name of a call/attribute chain, e.g. ``os.path.join``."""
+
+def _call_target(node: ast.AST, aliases: dict[str, str]) -> str:
+    """Dotted name of a call/attribute chain, e.g. ``os.path.join``.
+
+    Resolves the first segment through import aliases (``import os as o`` →
+    ``o.system`` → ``os.system``).
+    """
     if isinstance(node, ast.Name):
-        return node.id
+        return aliases.get(node.id, node.id)
     if isinstance(node, ast.Attribute):
-        base = _call_target(node.value)
+        base = _call_target(node.value, aliases)
         return f'{base}.{node.attr}' if base else node.attr
     return ''
 
@@ -103,7 +128,24 @@ def _collect_constants(tree: ast.Module) -> dict[str, str]:
     return constants
 
 
-def _resolve_path_arg(node: ast.AST | None, constants: dict[str, str]) -> str | None:
+def _collect_aliases(tree: ast.Module) -> dict[str, str]:
+    """Import aliases (``import os as o`` → ``o`` → ``os``) for call resolution."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0 or node.module is None:
+                continue
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = f'{node.module}.{alias.name}'
+    return aliases
+
+
+def _resolve_path_arg(node: ast.AST | None, constants: dict[str, str], aliases: dict[str, str]) -> str | None:
     """Resolve a path expression to a literal string, if statically possible."""
     if node is None:
         return None
@@ -112,38 +154,38 @@ def _resolve_path_arg(node: ast.AST | None, constants: dict[str, str]) -> str | 
     if isinstance(node, ast.Name):
         return constants.get(node.id)
     if isinstance(node, ast.Call):
-        target = _call_target(node.func)
+        target = _call_target(node.func, aliases)
         if target == 'os.path.join':
             resolved: list[str] = []
             for arg in node.args:
-                part = _resolve_path_arg(arg, constants)
+                part = _resolve_path_arg(arg, constants, aliases)
                 if part is None:
                     return None
                 resolved.append(part)
             return os.path.join(*resolved)
         if target in ('Path', 'pathlib.Path') and node.args:
-            return _resolve_path_arg(node.args[0], constants)
+            return _resolve_path_arg(node.args[0], constants, aliases)
         return None
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        left = _resolve_path_arg(node.left, constants)
-        right = _resolve_path_arg(node.right, constants)
+        left = _resolve_path_arg(node.left, constants, aliases)
+        right = _resolve_path_arg(node.right, constants, aliases)
         if left is not None and right is not None:
             return os.path.join(left, right)
         return None
     return None
 
 
-def _file_op_path(node: ast.Call, constants: dict[str, str]) -> str | None:
+def _file_op_path(node: ast.Call, constants: dict[str, str], aliases: dict[str, str]) -> str | None:
     """Path argument of a file-op call, if statically resolvable."""
-    target = _call_target(node.func)
+    target = _call_target(node.func, aliases)
     if target in ('Path', 'pathlib.Path'):
-        return _resolve_path_arg(node.args[0], constants) if node.args else None
+        return _resolve_path_arg(node.args[0], constants, aliases) if node.args else None
     if target.startswith('Path.') or target.startswith('pathlib.Path.'):
         if isinstance(node.func, ast.Attribute):
-            return _resolve_path_arg(node.func.value, constants)
+            return _resolve_path_arg(node.func.value, constants, aliases)
         return None
     if node.args:
-        return _resolve_path_arg(node.args[0], constants)
+        return _resolve_path_arg(node.args[0], constants, aliases)
     return None
 
 
@@ -180,6 +222,10 @@ def _check_imports(tree: ast.Module, plugin_local_roots: frozenset[str]) -> list
             top = node.module.split('.')[0]
             if not _import_allowed(top, plugin_local_roots):
                 violations.append(f'from {node.module} import ... — не в allow-list')
+            else:
+                for alias in node.names:
+                    if alias.name in _DANGEROUS_IMPORT_LEAVES:
+                        violations.append(f'from {node.module} import {alias.name} — запрещено (опасное имя)')
     return violations
 
 
@@ -194,6 +240,7 @@ def _check_attrs(tree: ast.Module) -> list[str]:
 def _check_calls(
     tree: ast.Module,
     constants: dict[str, str],
+    aliases: dict[str, str],
     allowed_roots: list[Path],
 ) -> tuple[list[str], list[str]]:
     hard: list[str] = []
@@ -201,7 +248,7 @@ def _check_calls(
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        target = _call_target(node.func)
+        target = _call_target(node.func, aliases)
         if target in _BLOCKED_CALLS:
             hard.append(f'вызов {target}() запрещён')
             continue
@@ -211,7 +258,7 @@ def _check_calls(
                 hard.append(f'getattr({arg.value!r}) запрещён (getattr-escape)')
                 continue
         if target in _FILE_OP_CALLS:
-            path = _file_op_path(node, constants)
+            path = _file_op_path(node, constants, aliases)
             if path is None:
                 warnings.append(f'файловая операция {target}() с динамическим путём — статически не проверена')
             elif not _path_allowed(path, allowed_roots):
@@ -238,12 +285,13 @@ def scan_plugin_source(
         return [f'не удалось разобрать {filename.name}: {exc}'], []
 
     constants = _collect_constants(tree)
+    aliases = _collect_aliases(tree)
     hard: list[str] = []
     warnings: list[str] = []
 
     hard.extend(_check_imports(tree, plugin_local_roots))
     hard.extend(_check_attrs(tree))
-    call_hard, call_warnings = _check_calls(tree, constants, allowed_roots)
+    call_hard, call_warnings = _check_calls(tree, constants, aliases, allowed_roots)
     hard.extend(call_hard)
     warnings.extend(call_warnings)
     return hard, warnings

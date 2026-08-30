@@ -560,7 +560,7 @@ async def api_admin_plugins(request: Request, user: dict = Depends(require_admin
     result = []
     for meta in pm.discover():
         name = meta.get('name') or os.path.basename(meta.get('_path', ''))
-        is_enabled = enabled_map.get(name, True)
+        is_enabled = enabled_map.get(name, False)
         result.append({
             'name': name,
             'version': meta.get('version', ''),
@@ -581,7 +581,7 @@ async def api_admin_plugins_toggle(name: str, request: Request, user: dict = Dep
         return JSONResponse(status_code=400, content={'error': 'invalid plugin name'})
     settings = load_settings()
     enabled_map = settings.get('plugins_enabled', {})
-    current = enabled_map.get(name, True)
+    current = enabled_map.get(name, False)
     enabled_map[name] = not current
     settings['plugins_enabled'] = enabled_map
     save_settings(settings)

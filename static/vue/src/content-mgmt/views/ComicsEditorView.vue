@@ -22,6 +22,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  PhArrowsDownUp,
   PhArrowsMerge,
   PhBookOpen,
   PhCheck,
@@ -371,6 +372,8 @@ async function splitAtSelected(): Promise<void> {
 interface GalleryFile {
   path: string
   name: string
+  /** Unix mtime (seconds) — returned by /api/gallery; drives newest/oldest sort. */
+  mtime?: number
 }
 
 interface GalleryResponse {
@@ -387,13 +390,16 @@ const pickerError = ref('')
 const galleryFiles = ref<GalleryFile[]>([])
 const pickerQuery = ref('')
 const pickerSource = ref<PickerSource>('all')
+type PickerSort = 'name' | 'newest' | 'oldest'
+const PICKER_SORT_CYCLE: readonly PickerSort[] = ['name', 'newest', 'oldest']
+const pickerSort = ref<PickerSort>('name')
 
 async function loadPicker(): Promise<void> {
   if (galleryFiles.value.length > 0) return
   pickerLoading.value = true
   pickerError.value = ''
   try {
-    const resp = await fetch('/api/gallery?per_page=2000')
+    const resp = await fetch('/api/gallery?per_page=0')
     if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
     const data = (await resp.json()) as GalleryResponse
     if (data.media_dir_set === false) {
@@ -409,19 +415,38 @@ async function loadPicker(): Promise<void> {
 
 function matchesSource(path: string, source: PickerSource): boolean {
   if (source === 'all') return true
-  const p = path.toLowerCase()
-  if (source === 'r34') return p.includes('/rule34/')
-  if (source === 'dan') return p.includes('/danbooru/')
-  return p.includes('/nhentai/')
+  // Match the source folder as a path segment, case-insensitively and
+  // regardless of a wrapper dir (Downloads/Rule34, rule34, Rule34, ...).
+  const segs = path.replace(/\\/g, '/').toLowerCase().split('/')
+  if (source === 'r34') return segs.includes('rule34')
+  if (source === 'dan') return segs.includes('danbooru')
+  return segs.includes('nhentai')
+}
+
+function cyclePickerSort(): void {
+  const idx = PICKER_SORT_CYCLE.indexOf(pickerSort.value)
+  pickerSort.value = PICKER_SORT_CYCLE[(idx + 1) % PICKER_SORT_CYCLE.length]
+}
+
+function pickerSortLabel(sort: PickerSort): string {
+  if (sort === 'name') return t('cm.tagfetch.sortName')
+  if (sort === 'newest') return t('cm.tagfetch.sortNewest')
+  return t('cm.tagfetch.sortOldest')
 }
 
 const filteredGallery = computed<GalleryFile[]>(() => {
   const q = pickerQuery.value.trim().toLowerCase()
-  return galleryFiles.value.filter((f) => {
+  const list = galleryFiles.value.filter((f) => {
     if (!matchesSource(f.path, pickerSource.value)) return false
     if (q && !f.name.toLowerCase().includes(q)) return false
     return true
   })
+  const sort = pickerSort.value
+  if (sort === 'name') {
+    return [...list].sort((a, b) => a.name.localeCompare(b.name))
+  }
+  const dir = sort === 'newest' ? -1 : 1
+  return [...list].sort((a, b) => dir * ((a.mtime ?? 0) - (b.mtime ?? 0)))
 })
 
 function pickerSourceLabel(source: PickerSource): string {
@@ -714,7 +739,48 @@ defineExpose({ openPageViewer, comicThumb })
             <div v-if="detailLoading" class="cmce-loading">{{ t('cm.common.loading') }}</div>
 
             <div v-else class="cmce-body">
-              <!-- Left pane: incremental add (library picker + upload) -->
+              <!-- Left pane: vertical filmstrip (BINDING layout) + split -->
+              <section class="cmce-pane cmce-pane--strip">
+                <div class="cmce-strip-bar">
+                  <span class="cmce-count">
+                    <PhStack :size="12" :aria-hidden="true" />
+                    {{ pageItems.length }}
+                  </span>
+                  <span class="cmce-hint">{{ t('cm.comics.coverHint') }}</span>
+                  <button
+                    class="action-btn"
+                    type="button"
+                    :disabled="splitting || selectedIndex < 0 || pageItems.length < 2"
+                    :title="selectedIndex >= 0 ? t('cm.editor.splitAt', { n: selectedIndex + 1 }) : t('cm.editor.split')"
+                    @click="splitAtSelected"
+                  >
+                    <PhCircleNotch v-if="splitting" :size="14" class="cmce-spin" :aria-hidden="true" />
+                    <PhScissors v-else :size="14" :aria-hidden="true" />
+                    {{
+                      selectedIndex >= 0
+                        ? t('cm.editor.splitAt', { n: selectedIndex + 1 })
+                        : t('cm.editor.split')
+                    }}
+                  </button>
+                </div>
+
+                <div v-if="pageItems.length === 0" class="cmce-empty">
+                  {{ t('cm.comics.noFiles') }}
+                </div>
+                <PageFilmstrip
+                  v-else
+                  v-model:items="pageItems"
+                  :cover-path="coverPath"
+                  removable
+                  show-dims
+                  :selected-id="selectedPageId"
+                  @remove="removePage"
+                  @pick-cover="pickCover"
+                  @select="selectPage"
+                />
+              </section>
+
+              <!-- Right pane: incremental add (library picker + upload) -->
               <section class="cmce-pane">
                 <div class="cmce-pane-label">{{ t('cm.editor.addFromLibrary') }}</div>
 
@@ -754,6 +820,15 @@ defineExpose({ openPageViewer, comicThumb })
                       {{ pickerSourceLabel(s) }}
                     </button>
                   </div>
+                  <button
+                    class="action-btn cmce-sort-btn"
+                    type="button"
+                    :title="t('cm.comics.sort')"
+                    @click="cyclePickerSort"
+                  >
+                    <PhArrowsDownUp :size="14" :aria-hidden="true" />
+                    {{ pickerSortLabel(pickerSort) }}
+                  </button>
                 </div>
 
                 <div v-if="pickerError" class="cmce-picker-error">{{ pickerError }}</div>
@@ -786,47 +861,6 @@ defineExpose({ openPageViewer, comicThumb })
                     </span>
                   </button>
                 </div>
-              </section>
-
-              <!-- Right pane: vertical filmstrip (BINDING layout) + split -->
-              <section class="cmce-pane cmce-pane--strip">
-                <div class="cmce-strip-bar">
-                  <span class="cmce-count">
-                    <PhStack :size="12" :aria-hidden="true" />
-                    {{ pageItems.length }}
-                  </span>
-                  <span class="cmce-hint">{{ t('cm.comics.coverHint') }}</span>
-                  <button
-                    class="action-btn"
-                    type="button"
-                    :disabled="splitting || selectedIndex < 0 || pageItems.length < 2"
-                    :title="selectedIndex >= 0 ? t('cm.editor.splitAt', { n: selectedIndex + 1 }) : t('cm.editor.split')"
-                    @click="splitAtSelected"
-                  >
-                    <PhCircleNotch v-if="splitting" :size="14" class="cmce-spin" :aria-hidden="true" />
-                    <PhScissors v-else :size="14" :aria-hidden="true" />
-                    {{
-                      selectedIndex >= 0
-                        ? t('cm.editor.splitAt', { n: selectedIndex + 1 })
-                        : t('cm.editor.split')
-                    }}
-                  </button>
-                </div>
-
-                <div v-if="pageItems.length === 0" class="cmce-empty">
-                  {{ t('cm.comics.noFiles') }}
-                </div>
-                <PageFilmstrip
-                  v-else
-                  v-model:items="pageItems"
-                  :cover-path="coverPath"
-                  removable
-                  show-dims
-                  :selected-id="selectedPageId"
-                  @remove="removePage"
-                  @pick-cover="pickCover"
-                  @select="selectPage"
-                />
               </section>
             </div>
 
@@ -1126,7 +1160,7 @@ defineExpose({ openPageViewer, comicThumb })
 .cmce-panel {
   display: flex;
   flex-direction: column;
-  width: min(1180px, 96vw);
+  width: min(1416px, 96vw);
   height: min(760px, 92vh);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1183,7 +1217,8 @@ defineExpose({ openPageViewer, comicThumb })
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(300px, 5fr) minmax(320px, 7fr);
+  /* Strip (filmstrip) on the LEFT, wider; picker on the RIGHT. */
+  grid-template-columns: minmax(320px, 7fr) minmax(300px, 5fr);
 }
 
 @media (max-width: 900px) {
@@ -1383,7 +1418,7 @@ defineExpose({ openPageViewer, comicThumb })
 
 .cmce-cell {
   position: relative;
-  aspect-ratio: 3 / 4;
+  min-height: 96px;
   padding: 0;
   border: 2px solid var(--border);
   border-radius: 6px;
@@ -1404,8 +1439,7 @@ defineExpose({ openPageViewer, comicThumb })
 .cmce-cell img {
   display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
 }
 
 .cmce-cell-fallback {

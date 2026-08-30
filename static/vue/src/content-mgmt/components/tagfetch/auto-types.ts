@@ -39,6 +39,8 @@ export interface BrowseEntry {
   is_dir: boolean
   rel_path: string
   size?: number
+  /** Last-modified epoch seconds; /api/browse returns it (media.py). */
+  mtime?: number
 }
 
 export interface BrowseResponse {

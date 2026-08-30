@@ -113,3 +113,97 @@ describe('FileBrowser — /api/browse absolute paths', () => {
     expect(browseUrls[browseUrls.length - 1]).toBe('/api/browse?path=Sub')
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════
+ * FileBrowser — newest/oldest sort by MTIME (Phase B fix, Oracle-mandated).
+ *
+ * Regression anchor: the pre-fix code sorted newest/oldest by FILE SIZE
+ * (FileBrowser.vue:112-114), so "newest" meant "biggest file". The fix sorts
+ * by mtime. The fixture's SIZE order deliberately differs from its MTIME order
+ * so a size-based sort cannot satisfy these assertions.
+ * ═══════════════════════════════════════════════════════════════ */
+
+const SORT_MEDIA_DIR = '/home/user/Media'
+
+/** big.jpg  size 200 · mtime 500  |  small.png size 100 · mtime 1000
+ *  → size-newest = [big, small]; mtime-newest = [small, big]. */
+const SORT_ENTRIES = [
+  { name: 'big.jpg', rel_path: 'big.jpg', is_dir: false, size: 200, mtime: 500 },
+  { name: 'small.png', rel_path: 'small.png', is_dir: false, size: 100, mtime: 1000 },
+]
+
+function installSortFetchMock(): void {
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+    const u = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
+    if (u.startsWith('/api/browse')) {
+      return { ok: true, json: async () => ({ entries: structuredClone(SORT_ENTRIES), current_path: SORT_MEDIA_DIR, parent_path: null }) } as unknown as Response
+    }
+    if (u.startsWith('/api/check_status')) {
+      return { ok: true, json: async () => ({}) } as unknown as Response
+    }
+    throw new Error(`unexpected fetch in test: ${u}`)
+  }))
+}
+
+function fileRowNames(w: VueWrapper): string[] {
+  return w.findAll('.fb-entry--file').map(r => r.find('.fb-entry-name').text())
+}
+
+describe('FileBrowser — newest/oldest sort by mtime', () => {
+  beforeEach(() => {
+    installSortFetchMock()
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  it('newest sorts by mtime descending (not size)', async () => {
+    wrapper = mount(FileBrowser, {
+      props: { mediaDir: SORT_MEDIA_DIR, sort: 'newest' },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+
+    // mtime-newest: small.png (mtime 1000) is NEWER than big.jpg (mtime 500)
+    expect(fileRowNames(wrapper)).toEqual(['small.png', 'big.jpg'])
+  })
+
+  it('oldest sorts by mtime ascending (not size)', async () => {
+    wrapper = mount(FileBrowser, {
+      props: { mediaDir: SORT_MEDIA_DIR, sort: 'oldest' },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+
+    // mtime-oldest: big.jpg (mtime 500) is OLDER than small.png (mtime 1000)
+    expect(fileRowNames(wrapper)).toEqual(['big.jpg', 'small.png'])
+  })
+
+  it('falls back to name order when mtime is missing (malformed input)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+      const u = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
+      if (u.startsWith('/api/browse')) {
+        return { ok: true, json: async () => ({ entries: structuredClone([
+          { name: 'b.png', rel_path: 'b.png', is_dir: false, size: 50 },
+          { name: 'a.jpg', rel_path: 'a.jpg', is_dir: false, size: 60 },
+        ]), current_path: SORT_MEDIA_DIR, parent_path: null }) } as unknown as Response
+      }
+      if (u.startsWith('/api/check_status')) {
+        return { ok: true, json: async () => ({}) } as unknown as Response
+      }
+      throw new Error(`unexpected fetch in test: ${u}`)
+    }))
+    wrapper = mount(FileBrowser, {
+      props: { mediaDir: SORT_MEDIA_DIR, sort: 'newest' },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+
+    // both mtime undefined → (0-0) stable → insertion order preserved
+    expect(fileRowNames(wrapper)).toEqual(['b.png', 'a.jpg'])
+  })
+})

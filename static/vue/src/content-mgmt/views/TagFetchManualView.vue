@@ -18,17 +18,19 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
+  PhCaretDown,
   PhCloudArrowDown,
   PhDatabase,
   PhDownloadSimple,
   PhFileVideo,
   PhImage,
   PhMagnifyingGlass,
+  PhSlidersHorizontal,
   PhTag,
   PhTrash,
 } from '@phosphor-icons/vue'
 import FolderPicker from '../components/tagfetch/FolderPicker.vue'
-import FileBrowser from '../components/tagfetch/FileBrowser.vue'
+import FileBrowser, { type FilterMode, type SortMode } from '../components/tagfetch/FileBrowser.vue'
 import { CATEGORY_COLORS, CATEGORY_LABELS, chipBg } from '../components/tagfetch/categoryColors'
 import type { BrowseEntry } from '../components/tagfetch/auto-types'
 import { esc, notify, errorText, readApiError } from '../utils'
@@ -66,6 +68,34 @@ interface DanGroup {
 interface TagChip {
   tag: string
   color: string
+}
+
+// ── Header sort/filter controls (lifted from FileBrowser, B1) ───────────────
+
+const SORT_CYCLE: SortMode[] = ['name', 'newest', 'oldest']
+const FILTER_CYCLE: FilterMode[] = ['all', 'no_tags', 'not_found', 'found', 'db']
+
+const sortMode = ref<SortMode>('name')
+const filterMode = ref<FilterMode>('all')
+/** Expandable "settings before content" row (filter chips + sort dropdown). */
+const showSettings = ref(false)
+
+function filterLabel(mode: FilterMode): string {
+  switch (mode) {
+    case 'all': return t('cm.tagfetch.filterAll')
+    case 'no_tags': return t('cm.tagfetch.filterNoTags')
+    case 'not_found': return t('cm.tagfetch.filterNotFound')
+    case 'found': return t('cm.tagfetch.filterFound')
+    case 'db': return t('cm.tagfetch.filterInDb')
+  }
+}
+
+function sortLabel(mode: SortMode): string {
+  switch (mode) {
+    case 'name': return t('cm.tagfetch.sortName')
+    case 'newest': return t('cm.tagfetch.sortNewest')
+    case 'oldest': return t('cm.tagfetch.sortOldest')
+  }
 }
 
 // ── Settings / media dir ─────────────────────────────────────────────────────
@@ -476,8 +506,19 @@ onUnmounted(() => {
 
 <template>
   <div class="tfm-page fx-stagger">
-    <!-- ── Header: actions ── -->
+    <!-- ── Header: settings (filter/sort) + actions ── -->
     <div class="tfm-header">
+      <button
+        type="button"
+        class="action-btn tfm-settings-toggle"
+        :class="{ active: showSettings }"
+        :aria-expanded="showSettings"
+        @click="showSettings = !showSettings"
+      >
+        <PhSlidersHorizontal :size="14" />
+        {{ t('cm.tagfetch.settings') }}
+      </button>
+
       <button
         type="button"
         class="action-btn action-btn-primary"
@@ -488,6 +529,49 @@ onUnmounted(() => {
         {{ savingAll ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveAll') }}
       </button>
     </div>
+
+    <!-- Expandable "settings before content" row: filter chips + sort dropdown -->
+    <AnimatePresence>
+      <motion.div
+        v-if="showSettings"
+        key="tfm-settings"
+        class="tfm-settings"
+        :initial="reduceMotion ? false : { opacity: 0, height: 0 }"
+        :animate="{ opacity: 1, height: 'auto' }"
+        :exit="reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }"
+        :transition="reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 320, damping: 28 }"
+      >
+        <div class="tfm-settings-inner">
+          <span class="tfm-settings-label">{{ t('cm.tagfetch.filterLabel') }}</span>
+          <div class="tfm-filter-chips">
+            <button
+              v-for="fm in FILTER_CYCLE"
+              :key="fm"
+              type="button"
+              class="tfm-filter-chip"
+              :class="{ active: filterMode === fm }"
+              @click="filterMode = fm"
+            >
+              {{ filterLabel(fm) }}
+            </button>
+          </div>
+
+          <span class="tfm-settings-label">{{ t('cm.tagfetch.sortLabel') }}</span>
+          <div class="tfm-sort">
+            <select
+              v-model="sortMode"
+              class="tfm-sort-select"
+              :aria-label="t('cm.tagfetch.sortLabel')"
+            >
+              <option v-for="sm in SORT_CYCLE" :key="sm" :value="sm">
+                {{ sortLabel(sm) }}
+              </option>
+            </select>
+            <PhCaretDown :size="12" class="tfm-sort-caret" />
+          </div>
+        </div>
+      </motion.div>
+    </AnimatePresence>
 
     <!-- ── Settings warnings ── -->
     <div v-if="settingsError" class="tfm-warning">
@@ -507,6 +591,8 @@ onUnmounted(() => {
         <FileBrowser
           :key="rootDir"
           :media-dir="rootDir"
+          v-model:filter="filterMode"
+          v-model:sort="sortMode"
           @select="onSelect"
           @hover="onHover"
         />
@@ -763,8 +849,105 @@ onUnmounted(() => {
 .tfm-header {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 12px;
+}
+
+/* Settings toggle (filter/sort reveal) — tonal button, active = accent */
+.tfm-settings-toggle {
+  color: var(--text2);
+}
+
+.tfm-settings-toggle.active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-glow);
+}
+
+/* ── Expandable "settings before content" row ── */
+.tfm-settings {
+  overflow: hidden;
+}
+
+.tfm-settings-inner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px; /* panel tier */
+  background: var(--surface);
+}
+
+.tfm-settings-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tfm-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tfm-filter-chip {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px; /* chip tier */
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition),
+    border-color var(--transition);
+}
+
+.tfm-filter-chip:hover {
+  color: var(--text);
+  border-color: var(--border-light);
+}
+
+.tfm-filter-chip.active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-glow);
+}
+
+.tfm-sort {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tfm-sort-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 26px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px; /* chip tier */
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--transition);
+}
+
+.tfm-sort-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tfm-sort-caret {
+  position: absolute;
+  right: 8px;
+  pointer-events: none;
+  color: var(--text2);
 }
 
 /* ── Warnings ── */
@@ -842,7 +1025,9 @@ onUnmounted(() => {
   .tfm-hpop,
   .tfm-header .action-btn,
   .tfm-card-actions .action-btn,
-  .tfm-left :deep(.fb-entry--file) {
+  .tfm-left :deep(.fb-entry--file),
+  .tfm-filter-chip,
+  .tfm-sort-select {
     transition: none !important;
     animation: none !important;
   }

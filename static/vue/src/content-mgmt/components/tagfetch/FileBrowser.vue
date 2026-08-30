@@ -11,23 +11,28 @@ import {
   PhCaretUp,
   PhCaretRight,
   PhMagnifyingGlass,
-  PhArrowsDownUp,
   PhFile,
   PhFileVideo,
   PhFileImage,
 } from '@phosphor-icons/vue'
 import type { BrowseEntry, BrowseResponse } from './auto-types'
 
-type SortMode = 'name' | 'newest' | 'oldest'
-type FilterMode = 'all' | 'no_tags' | 'not_found' | 'found' | 'db'
+export type SortMode = 'name' | 'newest' | 'oldest'
+export type FilterMode = 'all' | 'no_tags' | 'not_found' | 'found' | 'db'
 
 const props = defineProps<{
   mediaDir: string
+  /** Sort mode (lifted to the header via v-model:sort). */
+  sort?: SortMode
+  /** Filter mode (lifted to the header via v-model:filter). */
+  filter?: FilterMode
 }>()
 
 const emit = defineEmits<{
   select: [file: BrowseEntry]
   hover: [path: string, name: string, row?: HTMLElement]
+  'update:sort': [mode: SortMode]
+  'update:filter': [mode: FilterMode]
 }>()
 
 const { t } = useI18n()
@@ -37,35 +42,9 @@ const entries = ref<BrowseEntry[]>([])
 const parentPath = ref<string | null>(null)
 const loading = ref(false)
 const search = ref('')
-const sortMode = ref<SortMode>('name')
 
 /** Status map for media files: rel_path → status. */
 const statusMap = ref<Record<string, string>>({})
-
-const SORT_CYCLE: SortMode[] = ['name', 'newest', 'oldest']
-
-/** Sort label. */
-const sortLabel = computed(() => {
-  switch (sortMode.value) {
-    case 'name': return t('cm.tagfetch.sortName')
-    case 'newest': return t('cm.tagfetch.sortNewest')
-    case 'oldest': return t('cm.tagfetch.sortOldest')
-  }
-})
-
-const filterModeFilter = ref<FilterMode>('all')
-
-const FILTER_CYCLE: FilterMode[] = ['all', 'no_tags', 'not_found', 'found', 'db']
-
-function filterLabel(mode: FilterMode): string {
-  switch (mode) {
-    case 'all': return t('cm.tagfetch.filterAll')
-    case 'no_tags': return t('cm.tagfetch.filterNoTags')
-    case 'not_found': return t('cm.tagfetch.filterNotFound')
-    case 'found': return t('cm.tagfetch.filterFound')
-    case 'db': return t('cm.tagfetch.filterInDb')
-  }
-}
 
 /** Breadcrumb segments from currentPath relative to mediaDir. */
 const breadcrumbs = computed(() => {
@@ -106,22 +85,22 @@ const displayEntries = computed(() => {
   const dirs = result.filter(e => e.is_dir).sort((a, b) => a.name.localeCompare(b.name))
   const files = result.filter(e => !e.is_dir)
 
-  if (sortMode.value === 'name') {
+  if (props.sort === 'name') {
     files.sort((a, b) => a.name.localeCompare(b.name))
-  } else if (sortMode.value === 'newest') {
-    files.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+  } else if (props.sort === 'newest') {
+    files.sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0))
   } else {
-    files.sort((a, b) => (a.size ?? 0) - (b.size ?? 0))
+    files.sort((a, b) => (a.mtime ?? 0) - (b.mtime ?? 0))
   }
 
   // Filter mode for files only
   const filteredFiles = files.filter(f => {
-    if (filterModeFilter.value === 'all') return true
+    if (props.filter === 'all') return true
     const status = statusMap.value[f.rel_path]
-    if (filterModeFilter.value === 'no_tags') return status === 'no_tags' || !status
-    if (filterModeFilter.value === 'not_found') return status === 'not_found'
-    if (filterModeFilter.value === 'found') return status === 'found'
-    if (filterModeFilter.value === 'db') return status === 'db'
+    if (props.filter === 'no_tags') return status === 'no_tags' || !status
+    if (props.filter === 'not_found') return status === 'not_found'
+    if (props.filter === 'found') return status === 'found'
+    if (props.filter === 'db') return status === 'db'
     return true
   })
 
@@ -172,16 +151,6 @@ async function checkStatus(files: BrowseEntry[]): Promise<void> {
   }
 }
 
-function cycleSort(): void {
-  const idx = SORT_CYCLE.indexOf(sortMode.value)
-  sortMode.value = SORT_CYCLE[(idx + 1) % SORT_CYCLE.length]
-}
-
-function cycleFilter(): void {
-  const idx = FILTER_CYCLE.indexOf(filterModeFilter.value)
-  filterModeFilter.value = FILTER_CYCLE[(idx + 1) % FILTER_CYCLE.length]
-}
-
 function goToParent(): void {
   if (parentPath.value) {
     void navigate(parentPath.value)
@@ -225,7 +194,7 @@ watch(() => props.mediaDir, (dir) => {
 
 <template>
   <div class="fb">
-    <!-- Toolbar -->
+    <!-- Toolbar: search only (sort/filter controls live in the page header) -->
     <div class="fb-toolbar">
       <!-- Search -->
       <div class="fb-search">
@@ -236,26 +205,6 @@ watch(() => props.mediaDir, (dir) => {
           class="fb-search-input"
           :placeholder="t('cm.tagfetch.searchFiles')"
         />
-      </div>
-
-      <!-- Sort button -->
-      <button class="action-btn" type="button" @click="cycleSort">
-        <PhArrowsDownUp :size="14" />
-        {{ sortLabel }}
-      </button>
-
-      <!-- Filter buttons -->
-      <div class="fb-filters">
-        <button
-          v-for="fm in FILTER_CYCLE"
-          :key="fm"
-          class="action-btn"
-          :class="{ active: filterModeFilter === fm }"
-          type="button"
-          @click="filterModeFilter = fm"
-        >
-          {{ filterLabel(fm) }}
-        </button>
       </div>
     </div>
 
@@ -373,11 +322,6 @@ watch(() => props.mediaDir, (dir) => {
 
 .fb-search-input::placeholder {
   color: var(--text2);
-}
-
-.fb-filters {
-  display: flex;
-  gap: 4px;
 }
 
 .fb-breadcrumbs {

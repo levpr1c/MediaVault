@@ -352,6 +352,31 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
         return JSONResponse(status_code=500, content={'error': str(e)})
 
 
+@admin_router.post('/api/admin/users/{user_id}/reset-2fa')
+async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depends(require_admin)):
+    """Эскап-хатч lockout (Phase D): сброс 2FA юзера, потерявшего авторизатор и recovery-коды."""
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id FROM users WHERE id = :uid'), {'uid': user_id}
+                )
+            ).fetchone()
+            if row is None:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            await session.execute(
+                text(
+                    'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL '
+                    'WHERE id = :uid'
+                ),
+                {'uid': user_id},
+            )
+            await session.commit()
+        return {'ok': True}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
 @admin_router.post('/api/rescan/full')
 async def api_rescan_full(request: Request, user: dict = Depends(require_admin)):
     from ..helpers import log_debug

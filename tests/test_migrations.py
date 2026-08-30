@@ -60,6 +60,9 @@ EXPECTED_TABLES = {
 # are missing (fixes the silent scan.py INSERT failure on old live DBs).
 GUARDED_ALTER_COLUMNS = ('content_rating', 'content_class', 'source_site')
 
+# Columns revision #5 (add_totp_2fa) adds to `users` (Phase D).
+TOTP_2FA_COLUMNS = ('totp_secret', 'totp_enabled', 'recovery_codes')
+
 
 def _alembic_config() -> Config:
     """Build an Alembic Config pointing at src/alembic.ini.
@@ -220,3 +223,33 @@ def test_foreign_alembic_version_fails_clearly(tmp_path, monkeypatch):
     # The error must be identifiable — it should name the missing revision.
     message = str(excinfo.value)
     assert bogus_rev in message, f'error should name the missing revision, got: {message}'
+
+
+def test_totp_2fa_columns_added_to_users(tmp_path, monkeypatch):
+    """Fresh DB → upgrade head adds the 3 TOTP 2FA columns to `users` (Phase D)."""
+    db_path = tmp_path / 'totp.db'
+    monkeypatch.setattr(_APP_CONFIG, '_DB_PATH', str(db_path))
+    command.upgrade(_alembic_config(), 'head')
+
+    cols = _columns(db_path, 'users')
+    for column in TOTP_2FA_COLUMNS:
+        assert column in cols, f'migration did not add column {column!r}'
+
+    # totp_enabled defaults to 0 (server_default) — existing rows are not 2FA.
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute(
+            'INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)',
+            ['u', 'h', 'user'],
+        )
+        conn.commit()
+        row = conn.execute(
+            'SELECT totp_enabled, totp_secret, recovery_codes FROM users WHERE username = ?',
+            ['u'],
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is not None
+    assert row[0] == 0
+    assert row[1] is None
+    assert row[2] is None

@@ -323,6 +323,23 @@
       "changeUsername": "Change username",
       "usernameChanged": "Username changed.",
       "usernameError": "Failed to change username: {error}"
+    },
+    "2fa": {
+      "title": "Two-factor authentication",
+      "description": "Add an extra layer of security to your account",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "enable": "Enable 2FA",
+      "disable": "Disable 2FA",
+      "scanQr": "Scan this QR code with your authenticator app",
+      "enterCode": "Enter the 6-digit code from your app",
+      "code": "6-digit code",
+      "verify": "Verify",
+      "recoveryCodes": "Recovery codes",
+      "recoveryCodesWarning": "Save these codes somewhere safe. Each can be used only once.",
+      "invalidCode": "Invalid code",
+      "enabledSuccess": "Two-factor authentication enabled",
+      "disabledSuccess": "Two-factor authentication disabled"
     }
   },
   "common": {
@@ -737,6 +754,31 @@
       "signIn": "Sign In",
       "invalidCredentials": "Invalid username or password",
       "serverError": "Server error, try again"
+    }
+  },
+  "auth": {
+    "2fa": {
+      "title": "Two-factor authentication",
+      "subtitle": "Add an extra layer of security to your account",
+      "enable": "Enable 2FA",
+      "disable": "Disable 2FA",
+      "scanQr": "Scan this QR code with your authenticator app",
+      "enterCode": "Enter the 6-digit code from your app",
+      "code": "6-digit code",
+      "verify": "Verify",
+      "enabled": "Two-factor authentication is enabled",
+      "disabled": "Two-factor authentication is disabled",
+      "recoveryCodes": "Recovery codes",
+      "recoveryCodesWarning": "Save these codes somewhere safe. Each can be used only once.",
+      "useRecovery": "Use a recovery code instead",
+      "useCode": "Use an authenticator code",
+      "recoveryCode": "Recovery code",
+      "invalidCode": "Invalid code",
+      "tooManyAttempts": "Too many attempts. Please log in again.",
+      "loginStep": "Enter your two-factor code",
+      "loginRecoveryStep": "Enter a recovery code",
+      "continue": "Continue",
+      "backToLogin": "Back to login"
     }
   }
 }

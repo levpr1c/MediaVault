@@ -144,6 +144,7 @@ describe('SettingsApp', () => {
   it('(c) 403 on save shows error toast and keeps store state + UI value', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                                    // GET /api/settings
+      .mockResolvedValueOnce(okJson({ enabled: false }))                          // GET /api/auth/2fa/status
       .mockResolvedValueOnce(failJson(403, 'forbidden'))                          // POST /api/settings → 403
     vi.stubGlobal('fetch', fetchMock)
     const pinia = createPinia()
@@ -167,6 +168,7 @@ describe('SettingsApp', () => {
   it('(d) account tab password flow posts to /api/set_password', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                                    // GET /api/settings
+      .mockResolvedValueOnce(okJson({ enabled: false }))                          // GET /api/auth/2fa/status
       .mockResolvedValueOnce(okJson({ ok: true }))                                // POST /api/set_password
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
@@ -179,7 +181,7 @@ describe('SettingsApp', () => {
     await wrapper.find('.st-pw-submit').trigger('click')
     await flushPromises()
 
-    const postCall = fetchMock.mock.calls[1]!
+    const postCall = fetchMock.mock.calls[2]!
     expect(postCall[0]).toBe('/api/set_password')
     expect(postCall[1]).toMatchObject({ method: 'POST' })
     expect(JSON.parse(postCall[1]!.body as string)).toEqual({ current_password: 'oldpass', password: 'newpass123' })
@@ -246,5 +248,74 @@ describe('SettingsApp', () => {
     // username из seed показан в account-табе
     await wrapper.findAll('.st-tab')[1]!.trigger('click')
     expect(wrapper.find('.st-username').text()).toBe('bob')
+  })
+
+  it('2FA: enable flow fetches setup, shows QR, verifies code and shows recovery codes', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJson(settings))
+      .mockResolvedValueOnce(okJson({ enabled: false }))
+      .mockResolvedValueOnce(okJson({ secret: 'SECRET', qr_svg: '<svg>qr</svg>' }))
+      .mockResolvedValueOnce(okJson({ recovery_codes: ['CODE1', 'CODE2'] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountApp()
+    await flushPromises()
+
+    await wrapper.findAll('.st-tab')[1]!.trigger('click')
+    await flushPromises()
+
+    // Начальное состояние: 2FA отключена, кнопка Enable.
+    expect(wrapper.text()).toContain('Disabled')
+    await wrapper.find('.st-2fa-row .st-btn-primary').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/2fa/setup')
+    expect(wrapper.find('.st-2fa-qr').exists()).toBe(true)
+
+    await wrapper.find('#st-2fa-code').setValue('123456')
+    const verifyBtn = wrapper.findAll('.st-btn-primary').find((b) => b.text() === 'Verify')
+    expect(verifyBtn).toBeDefined()
+    await verifyBtn!.trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/2fa/enable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: '123456' }),
+    })
+    expect(wrapper.text()).toContain('CODE1')
+    expect(wrapper.text()).toContain('CODE2')
+  })
+
+  it('2FA: disable flow posts code to /api/auth/2fa/disable', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJson(settings))
+      .mockResolvedValueOnce(okJson({ enabled: true }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountApp()
+    await flushPromises()
+
+    await wrapper.findAll('.st-tab')[1]!.trigger('click')
+    await flushPromises()
+
+    // Статус вернул enabled:true → показываем состояние «Включена» + Disable.
+    expect(wrapper.text()).toContain('Enabled')
+    await wrapper.find('.st-2fa-row .st-btn-outline').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#st-2fa-disable-code').exists()).toBe(true)
+
+    await wrapper.find('#st-2fa-disable-code').setValue('654321')
+    const verifyBtn = wrapper.findAll('.st-btn-primary').find((b) => b.text() === 'Verify')
+    expect(verifyBtn).toBeDefined()
+    await verifyBtn!.trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/2fa/disable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: '654321' }),
+    })
   })
 })

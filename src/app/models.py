@@ -13,6 +13,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -278,6 +279,11 @@ class User(Base):
     created_at: Mapped[int | None] = mapped_column(
         Integer, server_default='(strftime(\'%s\', \'now\'))'
     )
+    # ── TOTP 2FA (Phase D) ──
+    totp_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
+    # JSON-список хэшей recovery-кодов (generate_password_hash)
+    recovery_codes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     def __repr__(self) -> str:
         return f'<User id={self.id} username={self.username!r} role={self.role!r}>'

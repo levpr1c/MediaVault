@@ -106,3 +106,10 @@ def spawn_task(name: str, coro) -> asyncio.Task:
 
 # ── Хранилище учётных данных (инициализируется в create_app()) ──
 credential_store = None  # type: ignore
+
+# ── Троттлинг логина (Phase D, D4) ──
+# Счётчик неудачных попыток входа: ключ = f'{username}|{ip}', значение =
+# (count, first_attempt_ts). TTL 15 минут — устаревшие записи вычищаются
+# при каждом обращении. Сбрасывается при успешном входе.
+LOGIN_FAIL_TTL = 900  # 15 минут
+login_failures: dict[str, tuple[int, float]] = {}

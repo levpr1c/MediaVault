@@ -53,6 +53,7 @@ watch(
 onMounted(() => {
   syncFromStore()
   void store.loadSettings()
+  void loadTwofaStatus()
 })
 
 // ─── Обработчики ─────────────────────────────────────────────────────────────
@@ -131,6 +132,86 @@ function onChangeUsername(): void {
     usernamePassword.value = ''
     notify(t('settings.account.usernameChanged'), 'success')
   }, '')
+}
+
+// ─── TOTP 2FA (Phase D) ──────────────────────────────────────────────────────
+const twofaEnabled = ref(false)
+const twofaDisabling = ref(false)
+const twofaSetupData = ref<{ secret: string; qr_svg: string } | null>(null)
+const twofaRecoveryCodes = ref<string[]>([])
+const twofaCode = ref('')
+const twofaBusy = ref(false)
+
+async function loadTwofaStatus(): Promise<void> {
+  try {
+    const status = await store.twofaStatus()
+    twofaEnabled.value = status.enabled
+  } catch {
+    // Статус недоступен (сеть/ошибка) — оставляем состояние «выключено».
+  }
+}
+
+async function onEnable2fa(): Promise<void> {
+  twofaBusy.value = true
+  try {
+    twofaSetupData.value = await store.twofaSetup()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    notify(msg, 'error')
+  } finally {
+    twofaBusy.value = false
+  }
+}
+
+async function onConfirmEnable2fa(): Promise<void> {
+  if (twofaBusy.value) return
+  twofaBusy.value = true
+  try {
+    const data = await store.twofaEnable(twofaCode.value.trim())
+    twofaRecoveryCodes.value = data.recovery_codes
+    twofaEnabled.value = true
+    twofaSetupData.value = null
+    twofaCode.value = ''
+    notify(t('settings.2fa.enabledSuccess'), 'success')
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    notify(msg, 'error')
+  } finally {
+    twofaBusy.value = false
+  }
+}
+
+async function onDisable2fa(): Promise<void> {
+  if (twofaBusy.value) return
+  twofaBusy.value = true
+  try {
+    await store.twofaDisable(twofaCode.value.trim())
+    twofaEnabled.value = false
+    twofaDisabling.value = false
+    twofaRecoveryCodes.value = []
+    twofaCode.value = ''
+    notify(t('settings.2fa.disabledSuccess'), 'success')
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    notify(msg, 'error')
+  } finally {
+    twofaBusy.value = false
+  }
+}
+
+function cancelEnable2fa(): void {
+  twofaSetupData.value = null
+  twofaCode.value = ''
+}
+
+function startDisable2fa(): void {
+  twofaDisabling.value = true
+  twofaCode.value = ''
+}
+
+function cancelDisable2fa(): void {
+  twofaDisabling.value = false
+  twofaCode.value = ''
 }
 </script>
 
@@ -252,6 +333,68 @@ function onChangeUsername(): void {
             {{ t('settings.account.changeUsername') }}
           </button>
         </div>
+      </div>
+
+      <div class="st-card">
+        <div class="st-card-title">{{ t('settings.2fa.title') }}</div>
+        <div class="st-hint">{{ t('settings.2fa.description') }}</div>
+
+        <template v-if="!twofaEnabled && !twofaSetupData && !twofaDisabling">
+          <div class="st-row st-row-end st-2fa-row">
+            <span class="st-2fa-status">{{ t('settings.2fa.disabled') }}</span>
+            <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onEnable2fa">
+              {{ t('settings.2fa.enable') }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else-if="twofaSetupData">
+          <div class="st-2fa-qr" v-html="twofaSetupData.qr_svg"></div>
+          <div class="st-hint">{{ t('settings.2fa.scanQr') }}</div>
+          <div class="st-field">
+            <label class="st-label" for="st-2fa-code">{{ t('settings.2fa.code') }}</label>
+            <input id="st-2fa-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
+          </div>
+          <div class="st-row st-row-end">
+            <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelEnable2fa">
+              {{ t('settings.2fa.disable') }}
+            </button>
+            <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onConfirmEnable2fa">
+              {{ t('settings.2fa.verify') }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else-if="twofaRecoveryCodes.length">
+          <div class="st-hint">{{ t('settings.2fa.recoveryCodesWarning') }}</div>
+          <div class="st-2fa-codes">
+            <code v-for="c in twofaRecoveryCodes" :key="c" class="st-2fa-code">{{ c }}</code>
+          </div>
+        </template>
+
+        <template v-else-if="twofaDisabling">
+          <div class="st-field">
+            <label class="st-label" for="st-2fa-disable-code">{{ t('settings.2fa.code') }}</label>
+            <input id="st-2fa-disable-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
+          </div>
+          <div class="st-row st-row-end">
+            <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelDisable2fa">
+              {{ t('settings.2fa.disable') }}
+            </button>
+            <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onDisable2fa">
+              {{ t('settings.2fa.verify') }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="st-row st-row-end st-2fa-row">
+            <span class="st-2fa-status">{{ t('settings.2fa.enabled') }}</span>
+            <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="startDisable2fa">
+              {{ t('settings.2fa.disable') }}
+            </button>
+          </div>
+        </template>
       </div>
     </section>
 
@@ -430,4 +573,29 @@ function onChangeUsername(): void {
 .st-seg-num { min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .st-username { font-size: 14px; font-weight: 600; }
+
+.st-2fa-row { margin-top: 10px; }
+.st-2fa-status { font-size: 13px; color: var(--st-text2); }
+.st-2fa-qr {
+  margin: 10px 0;
+  padding: 10px;
+  background: #fff;
+  border-radius: var(--radius, 8px);
+  display: inline-block;
+}
+.st-2fa-qr :deep(svg) { display: block; }
+.st-2fa-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.st-2fa-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  padding: 6px 10px;
+  background: var(--st-surface2);
+  border: 1px solid var(--st-border);
+  border-radius: var(--radius, 8px);
+}
 </style>

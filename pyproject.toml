@@ -28,6 +28,9 @@ dependencies = [
     "httpx",
     "pydantic",
     "prometheus-client",
+    # --- 2FA (Phase D) ---
+    "pyotp>=2.9,<3",
+    "qrcode>=7.4,<9",
 ]
 
 [project.optional-dependencies]

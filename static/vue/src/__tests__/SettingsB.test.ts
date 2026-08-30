@@ -80,6 +80,7 @@ describe('SettingsB (D6 — все роли)', () => {
   it('(b) theme change posts to /api/theme', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                              // GET /api/settings
+      .mockResolvedValueOnce(okJson({ enabled: false }))                    // GET /api/auth/2fa/status
       .mockResolvedValueOnce(okJson({ ok: true }))                          // POST /api/theme
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
@@ -89,7 +90,7 @@ describe('SettingsB (D6 — все роли)', () => {
     await themeBtns[3]!.trigger('click') // Light (после en/ru/dark)
     await flushPromises()
 
-    const postCall = fetchMock.mock.calls[1]!
+    const postCall = fetchMock.mock.calls[2]!
     expect(postCall[0]).toBe('/api/theme')
     expect(JSON.parse(postCall[1]!.body as string)).toEqual({ theme: 'light' })
   })
@@ -114,6 +115,7 @@ describe('SettingsB (D6 — все роли)', () => {
   it('(d) change username posts to /api/account/change_username', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(okJson(settings))                              // GET /api/settings
+      .mockResolvedValueOnce(okJson({ enabled: false }))                    // GET /api/auth/2fa/status
       .mockResolvedValueOnce(okJson({ ok: true }))                          // POST /api/account/change_username
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
@@ -127,7 +129,7 @@ describe('SettingsB (D6 — все роли)', () => {
     await btns[1]!.trigger('click')
     await flushPromises()
 
-    const postCall = fetchMock.mock.calls[1]!
+    const postCall = fetchMock.mock.calls[2]!
     expect(postCall[0]).toBe('/api/account/change_username')
     expect(JSON.parse(postCall[1]!.body as string)).toEqual({ username: 'bob2', password: 'oldpass' })
   })

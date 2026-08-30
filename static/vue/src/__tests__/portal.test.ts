@@ -52,6 +52,24 @@ function stubLocation(): { calls: string[] } {
   return { calls }
 }
 
+/* happy-dom 20 не предоставляет localStorage — инжектим минимальный
+ * Storage-stub, иначе темы (PortalToolbar currentTheme/toggleTheme) не
+ * запускаются в тестах вообще. */
+function stubLocalStorage(): void {
+  const store = new Map<string, string>()
+  const storage = {
+    get length(): number {
+      return store.size
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (i: number) => [...store.keys()][i] ?? null,
+    removeItem: (key: string) => store.delete(key),
+    setItem: (key: string, value: string) => store.set(key, String(value)),
+  }
+  vi.stubGlobal('localStorage', storage)
+}
+
 const originalLocation = window.location
 
 /* ───── CSS source contract (happy-dom не инжектит <style> из SFC; portal
@@ -70,18 +88,25 @@ beforeEach(() => {
   document.body.innerHTML = ''
   i18n.global.locale.value = 'en'
   document.documentElement.lang = 'en'
+  stubLocalStorage()
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  // localStorage-стаб ещё на месте — чистим ДО unstubAllGlobals.
+  localStorage.removeItem('mv-theme')
+  localStorage.removeItem('mediavault_lang')
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   document.body.innerHTML = ''
   document.documentElement.lang = 'en'
-  // Изоляция: cookie уровня эффектов + html-атрибуты не должны перетекать
-  // между тестами (initialEffectsLevel/threeBg читают их при монтировании).
+  // Изоляция: cookie уровня эффектов + html-атрибуты + localStorage темы
+  // не должны перетекать между тестами (initialEffectsLevel/threeBg/
+  // currentTheme читают их при монтировании).
   delete document.documentElement.dataset.effectsLevel
   delete document.documentElement.dataset.threeBg
   delete document.documentElement.dataset.noEffects
+  delete document.documentElement.dataset.theme
   document.cookie = 'mv-effects-level=;path=/;max-age=0'
   Object.defineProperty(window, 'location', {
     configurable: true,
@@ -118,6 +143,11 @@ describe('LoginApp (portal)', () => {
     vi.stubGlobal('fetch', fetchMock)
     const spy = stubLocation()
 
+    // Effects-level 0: the CSS kill block disables the crossfade →
+    // instant redirect. (The animated path — effects 1+ — is covered by
+    // the CSS-driven dedicated test below.)
+    document.documentElement.dataset.effectsLevel = '0'
+
     const wrapper = mountLogin()
     await wrapper.find('#mv-login-username').setValue('admin')
     await wrapper.find('#mv-login-password').setValue('admin123')
@@ -129,6 +159,25 @@ describe('LoginApp (portal)', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'admin', password: 'admin123' }),
     })
+    expect(spy.calls).toContain('/')
+  })
+
+  it('redirects immediately when effects are enabled (CSS-driven crossfade)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ ok: true })))
+    const spy = stubLocation()
+    document.documentElement.dataset.effectsLevel = '3'
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    // No JS choreography left: the cross-document View Transition is
+    // triggered by the browser via portal/style.css `navigation: auto`,
+    // so the redirect fires immediately after a successful login.
+    expect(wrapper.find('.m3p-bg-mirror').classes()).not.toContain('m3p-leaving')
+    expect(wrapper.find('.m3p-login-card').classes()).not.toContain('m3p-leaving')
     expect(spy.calls).toContain('/')
   })
 
@@ -169,6 +218,264 @@ describe('LoginApp (portal)', () => {
     expect(dispatched).toHaveBeenCalledTimes(1)
     expect(dispatched).toHaveBeenCalledWith(expect.objectContaining({ detail: { lang: 'ru' } }))
     document.removeEventListener('languageChanged', dispatched as EventListener)
+  })
+
+  /* C9: тема. (a) клик по кнопке темы → data-theme + localStorage mv-theme +
+   * POST /api/theme; (b) self-heal: сервер отрендерил data-theme (был пустым
+   * на home до фикса pages.py), а пользователь уже сохранил mv-theme —
+   * тулбар приводит DOM к сохранённой теме при монтировании (иначе первый
+   * клик на home — визуальный no-op, «переключает» в уже отображаемую тему). */
+  function stubMatchMedia(matches: boolean): void {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      () =>
+        ({
+          matches,
+          media: '',
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        }) as unknown as MediaQueryList,
+    )
+  }
+
+  it('theme toggle flips data-theme, persists mv-theme and posts /api/theme', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    stubMatchMedia(false)
+
+    const wrapper = mountLogin()
+    // useThemeWave биндит слушатель через watch(btnRef, {flush:'pre'}) —
+    // колбэк выполняется в микротаске ПОСЛЕ mount; до flushPromises кнопка
+    // ещё без слушателя (в браузере клик всегда позже маунта).
+    await flushPromises()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    const themeBtn = wrapper.findAll('.portal-toolbar button')[0]!
+    await themeBtn.trigger('click')
+
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(localStorage.getItem('mv-theme')).toBe('light')
+    expect(fetchMock).toHaveBeenCalledWith('/api/theme', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'light' }),
+    })
+  })
+
+  it('theme toggle back to dark posts /api/theme with theme=dark', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    stubMatchMedia(false)
+    localStorage.setItem('mv-theme', 'light')
+    delete document.documentElement.dataset.theme
+
+    const wrapper = mountLogin()
+    // Self-heal применил сохранённую тему к DOM при монтировании.
+    await flushPromises()
+    expect(document.documentElement.dataset.theme).toBe('light')
+    const themeBtn = wrapper.findAll('.portal-toolbar button')[0]!
+    await themeBtn.trigger('click')
+
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('mv-theme')).toBe('dark')
+    expect(fetchMock).toHaveBeenCalledWith('/api/theme', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: 'dark' }),
+    })
+  })
+
+  it('self-heals a stale server-rendered data-theme from localStorage on mount', async () => {
+    // Имитация home после фикса pages.py: сервер отрендерил data-theme="dark",
+    // но пользователь на login уже переключился на light (mv-theme=light в
+    // localStorage). До C9 первый клик был no-op — сходимость отсутствовала.
+    document.documentElement.dataset.theme = 'dark'
+    localStorage.setItem('mv-theme', 'light')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ ok: true })))
+
+    const wrapper = mountLogin()
+    // Слушатель useThemeWave привязывается в микротаске после mount —
+    // дожидаемся, прежде чем кликать.
+    await flushPromises()
+    expect(document.documentElement.dataset.theme).toBe('light')
+
+    const themeBtn = wrapper.findAll('.portal-toolbar button')[0]!
+    await themeBtn.trigger('click')
+    // Первый клик теперь реально переключает light → dark.
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('mv-theme')).toBe('dark')
+  })
+
+  it('shows the 2FA step when login returns twofa:true and verifies the code', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJson({ ok: true, twofa: true }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const spy = stubLocation()
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    // Первый шаг: логин вернул twofa → показываем поле кода, не редиректим.
+    expect(spy.calls).toHaveLength(0)
+    expect(wrapper.find('#mv-login-2fa-code').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Enter your two-factor code')
+
+    await wrapper.find('#mv-login-2fa-code').setValue('123456')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/2fa/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: '123456' }),
+    })
+    expect(spy.calls).toContain('/')
+  })
+
+  it('toggles to recovery code mode and posts to /api/auth/2fa/recovery', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJson({ ok: true, twofa: true }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const spy = stubLocation()
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    await wrapper.find('.portal-link').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Enter a recovery code')
+
+    await wrapper.find('#mv-login-2fa-code').setValue('ABCDEFGH12345678')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/2fa/recovery', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'ABCDEFGH12345678' }),
+    })
+    expect(spy.calls).toContain('/')
+  })
+
+  it('shows invalid code error on 401 from the 2FA verify step', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJson({ ok: true, twofa: true }))
+      .mockResolvedValueOnce(failJson(401, { error: 'invalid_code' }))
+    vi.stubGlobal('fetch', fetchMock)
+    const spy = stubLocation()
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    await wrapper.find('#mv-login-2fa-code').setValue('000000')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('.portal-error').text()).toContain('Invalid code')
+    expect(spy.calls).toHaveLength(0)
+  })
+
+  it('shows too-many-attempts error on 429 from the 2FA verify step', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okJson({ ok: true, twofa: true }))
+      .mockResolvedValueOnce(failJson(429, { error: 'too_many_attempts' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    await wrapper.find('#mv-login-2fa-code').setValue('000000')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('.portal-error').text()).toContain('Too many attempts')
+  })
+
+  it('back-to-login returns from the 2FA step to the credentials form', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, twofa: true }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountLogin()
+    await wrapper.find('#mv-login-username').setValue('admin')
+    await wrapper.find('#mv-login-password').setValue('admin123')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('#mv-login-2fa-code').exists()).toBe(true)
+
+    const links = wrapper.findAll('.portal-link')
+    await links[1]!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('#mv-login-2fa-code').exists()).toBe(false)
+    expect(wrapper.find('#mv-login-username').exists()).toBe(true)
+  })
+})
+
+describe('portal style.css — cross-document View Transition contract', () => {
+  it('opts into cross-document navigations with the H crossfade', () => {
+    expect(cssBlock('@view-transition')).toContain('navigation: auto')
+    expect(PORTAL_CSS_SOURCE).toMatch(/@keyframes mv-h-old\s*\{/)
+    expect(PORTAL_CSS_SOURCE).toMatch(/@keyframes mv-h-new\s*\{/)
+    expect(PORTAL_CSS_SOURCE).toContain('html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-old(root)')
+    expect(PORTAL_CSS_SOURCE).toContain('html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-new(root)')
+  })
+
+  it('scopes the theme-toggle wave to same-document inline --x', () => {
+    expect(PORTAL_CSS_SOURCE).toContain(':root[style*="--x:"]::view-transition-new(root)')
+    expect(PORTAL_CSS_SOURCE).toContain('@keyframes portal-theme-wave')
+  })
+
+  it('gates the crossfade for reduced-motion and effects-level 0', () => {
+    expect(PORTAL_CSS_SOURCE).toContain('html[data-effects-level="0"]:not([style*="--x:"])::view-transition-old(root)')
+    expect(PORTAL_CSS_SOURCE).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{/)
+  })
+
+  it('drops the JS-only m3p-leaving choreography from the handoff', () => {
+    expect(PORTAL_CSS_SOURCE).not.toContain('.m3p-leaving')
+  })
+})
+
+describe('portal style.css — toolbar cards + prism border (C9)', () => {
+  it('toolbar buttons are opaque Admin-style cards with radius 8px and a real border', () => {
+    const btn = cssBlock('.portal-toolbar button')
+    expect(btn).toContain('border-radius: 8px')
+    expect(btn).toContain('background: var(--toolbar-btn-bg)')
+    expect(btn).toContain('border: 1px solid var(--toolbar-btn-border)')
+    const hover = cssBlock('.portal-toolbar button:hover')
+    expect(hover).toContain('background: var(--toolbar-btn-bg-hover)')
+  })
+
+  it('dark and light themes define opaque toolbar button tokens (Admin card colors)', () => {
+    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-bg: #1e1e1e')
+    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-border: #333')
+    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-bg: #ffffff')
+    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-border: #ddd')
+  })
+
+  it('prismatic border on the login card is ~2px thicker and stays centered', () => {
+    const prism = cssBlock('.m3p-login-card::before')
+    expect(prism).toContain('padding: 3.5px')
+    expect(prism).toContain('inset: -1.75px')
   })
 })
 

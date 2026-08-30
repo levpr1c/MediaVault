@@ -1,19 +1,118 @@
-"""Auth routes: login, logout, set_password, change_username, auth_status.
+"""Auth routes: login, logout, set_password, change_username, auth_status, TOTP 2FA.
 
 Экспорт: auth_router
 """
 
+import asyncio
+import io
 import json
+import time
 
+import pyotp
+import qrcode
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from qrcode.constants import ERROR_CORRECT_M
+from qrcode.image.svg import SvgPathImage
 from sqlalchemy import text
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_async_session
+from ..state import LOGIN_FAIL_TTL, login_failures
 
 auth_router = APIRouter()
+
+# ── TOTP 2FA (Phase D) ──
+RECOVERY_CODE_COUNT = 10
+RECOVERY_CODE_LEN = 16
+VERIFY_MAX_ATTEMPTS = 10  # NIST 800-63B
+LOGIN_MAX_FAILURES = 5
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else 'unknown'
+
+
+def _throttle_key(username: str, ip: str) -> str:
+    return f'{username}|{ip}'
+
+
+def _prune_login_failures(now: float) -> None:
+    expired = [k for k, (_, ts) in login_failures.items() if now - ts > LOGIN_FAIL_TTL]
+    for k in expired:
+        login_failures.pop(k, None)
+
+
+def _record_login_failure(username: str, ip: str) -> int:
+    now = time.time()
+    _prune_login_failures(now)
+    key = _throttle_key(username, ip)
+    count, _ = login_failures.get(key, (0, now))
+    count += 1
+    login_failures[key] = (count, now)
+    return count
+
+
+def _reset_login_failures(username: str, ip: str) -> None:
+    login_failures.pop(_throttle_key(username, ip), None)
+
+
+def _generate_recovery_codes() -> list[str]:
+    import secrets
+
+    return [secrets.token_urlsafe(12).upper()[:RECOVERY_CODE_LEN] for _ in range(RECOVERY_CODE_COUNT)]
+
+
+def _hash_recovery_codes(codes: list[str]) -> str:
+    return json.dumps([generate_password_hash(c) for c in codes])
+
+
+def _check_recovery_code(stored_json: str | None, code: str) -> bool:
+    if not stored_json:
+        return False
+    try:
+        hashes = json.loads(stored_json)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return any(check_password_hash(h, code) for h in hashes)
+
+
+def _remove_recovery_code(stored_json: str | None, code: str) -> str | None:
+    """Удаляет использованный recovery-код из JSON-списка хэшей, возвращает новый JSON."""
+    if not stored_json:
+        return None
+    try:
+        hashes = json.loads(stored_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    remaining = [h for h in hashes if not check_password_hash(h, code)]
+    if len(remaining) == len(hashes):
+        return stored_json
+    return json.dumps(remaining) if remaining else None
+
+
+def _qr_svg(otpauth_url: str) -> str:
+    qr = qrcode.QRCode(error_correction=ERROR_CORRECT_M)
+    qr.add_data(otpauth_url)
+    qr.make(fit=True)
+    img = qr.make_image(image_factory=SvgPathImage)
+    buf = io.BytesIO()
+    img.save(buf)
+    return buf.getvalue().decode('utf-8')
+
+
+async def _complete_login(request: Request, user_id: int, username: str, role: str) -> None:
+    request.session['authenticated'] = True
+    request.session['user_id'] = user_id
+    request.session['username'] = username
+    request.session['role'] = role
+    from ..services import metrics
+
+    metrics.logins_total.labels(
+        device=metrics.classify_user_agent(request.headers.get('User-Agent', '')),
+        role=role,
+    ).inc()
 
 
 @auth_router.get('/api/auth_status')
@@ -62,27 +161,36 @@ async def api_login(request: Request):
         return JSONResponse(status_code=400, content={'error': 'no_users'})
     username = data.get('username', '').strip().lower()
     password = data.get('password', '')
+    ip = _client_ip(request)
+    # D4: троттлинг — ≥5 неудач на username+IP → 429 + задержка 1с
+    now = time.time()
+    _prune_login_failures(now)
+    count, _ = login_failures.get(_throttle_key(username, ip), (0, now))
+    if count >= LOGIN_MAX_FAILURES:
+        await asyncio.sleep(1)
+        return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
     try:
         async with get_async_session() as session:
             row = (
                 await session.execute(
-                    text('SELECT id, username, password_hash, role FROM users WHERE username = :username'),
+                    text(
+                        'SELECT id, username, password_hash, role, totp_secret, totp_enabled '
+                        'FROM users WHERE username = :username'
+                    ),
                     {'username': username},
                 )
             ).fetchone()
         if row and check_password_hash(row[2], password):
-            request.session['authenticated'] = True
-            request.session['user_id'] = row[0]
-            request.session['username'] = row[1]
-            request.session['role'] = row[3]
-            from ..services import metrics
-            metrics.logins_total.labels(
-                device=metrics.classify_user_agent(request.headers.get('User-Agent', '')),
-                role=row[3],
-            ).inc()
+            _reset_login_failures(username, ip)
+            if row[5]:  # totp_enabled
+                request.session['pending_2fa_user_id'] = row[0]
+                request.session['pending_2fa_attempts'] = 0
+                return {'ok': True, 'twofa': True}
+            await _complete_login(request, row[0], row[1], row[3])
             return {'ok': True}
     except Exception:
         pass
+    _record_login_failure(username, ip)
     return JSONResponse(status_code=401, content={'error': 'wrong_credentials'})
 
 
@@ -152,6 +260,214 @@ async def api_account_change_username(request: Request, user: dict = Depends(req
             )
             await session.commit()
         request.session['username'] = username
+        return {'ok': True}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+# ── TOTP 2FA endpoints (Phase D, D2) ──
+
+
+@auth_router.get('/api/auth/2fa/status')
+async def api_2fa_status(request: Request, user: dict = Depends(require_auth)):
+    user_id = request.session['user_id']
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT totp_enabled FROM users WHERE id = :id'),
+                    {'id': user_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            return {'enabled': bool(row[0])}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+@auth_router.get('/api/auth/2fa/setup')
+async def api_2fa_setup(request: Request, user: dict = Depends(require_auth)):
+    user_id = request.session['user_id']
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT totp_secret, totp_enabled FROM users WHERE id = :id'),
+                    {'id': user_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            secret = row[0]
+            if row[1]:
+                return JSONResponse(status_code=400, content={'error': 'already_enabled'})
+            if not secret:
+                secret = pyotp.random_base32()
+                await session.execute(
+                    text('UPDATE users SET totp_secret = :secret WHERE id = :id'),
+                    {'secret': secret, 'id': user_id},
+                )
+                await session.commit()
+        username = request.session.get('username', '')
+        otpauth_url = pyotp.totp.TOTP(secret).provisioning_uri(name=username, issuer_name='MediaVault')
+        return {
+            'secret': secret,
+            'otpauth_url': otpauth_url,
+            'qr_svg': _qr_svg(otpauth_url),
+        }
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+@auth_router.post('/api/auth/2fa/enable')
+async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    code = data.get('code', '')
+    user_id = request.session['user_id']
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT totp_secret, totp_enabled FROM users WHERE id = :id'),
+                    {'id': user_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if row[1]:
+                return JSONResponse(status_code=400, content={'error': 'already_enabled'})
+            secret = row[0]
+            if not secret:
+                return JSONResponse(status_code=400, content={'error': 'setup_required'})
+            if not pyotp.TOTP(secret).verify(code):
+                return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+            codes = _generate_recovery_codes()
+            await session.execute(
+                text(
+                    'UPDATE users SET totp_enabled = 1, recovery_codes = :codes WHERE id = :id'
+                ),
+                {'codes': _hash_recovery_codes(codes), 'id': user_id},
+            )
+            await session.commit()
+        return {'ok': True, 'recovery_codes': codes}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+@auth_router.post('/api/auth/2fa/verify')
+async def api_2fa_verify(request: Request):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    code = data.get('code', '')
+    user_id = request.session.get('pending_2fa_user_id')
+    if user_id is None:
+        return JSONResponse(status_code=401, content={'error': 'no_pending_login'})
+    attempts = request.session.get('pending_2fa_attempts', 0)
+    if attempts >= VERIFY_MAX_ATTEMPTS:
+        request.session.pop('pending_2fa_user_id', None)
+        request.session.pop('pending_2fa_attempts', None)
+        return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, username, role, totp_secret, totp_enabled FROM users WHERE id = :id'),
+                    {'id': user_id},
+                )
+            ).fetchone()
+            if not row or not row[4]:
+                request.session.pop('pending_2fa_user_id', None)
+                request.session.pop('pending_2fa_attempts', None)
+                return JSONResponse(status_code=401, content={'error': 'invalid_state'})
+            if not pyotp.TOTP(row[3]).verify(code):
+                request.session['pending_2fa_attempts'] = attempts + 1
+                return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+        request.session.pop('pending_2fa_user_id', None)
+        request.session.pop('pending_2fa_attempts', None)
+        await _complete_login(request, row[0], row[1], row[2])
+        return {'ok': True}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+@auth_router.post('/api/auth/2fa/recovery')
+async def api_2fa_recovery(request: Request):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    recovery_code = data.get('recovery_code', '').strip().upper()
+    user_id = request.session.get('pending_2fa_user_id')
+    if user_id is None:
+        return JSONResponse(status_code=401, content={'error': 'no_pending_login'})
+    attempts = request.session.get('pending_2fa_attempts', 0)
+    if attempts >= VERIFY_MAX_ATTEMPTS:
+        request.session.pop('pending_2fa_user_id', None)
+        request.session.pop('pending_2fa_attempts', None)
+        return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT id, username, role, recovery_codes FROM users WHERE id = :id'),
+                    {'id': user_id},
+                )
+            ).fetchone()
+            if not row:
+                request.session.pop('pending_2fa_user_id', None)
+                request.session.pop('pending_2fa_attempts', None)
+                return JSONResponse(status_code=401, content={'error': 'invalid_state'})
+            if not _check_recovery_code(row[3], recovery_code):
+                request.session['pending_2fa_attempts'] = attempts + 1
+                return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+            new_codes = _remove_recovery_code(row[3], recovery_code)
+            await session.execute(
+                text('UPDATE users SET recovery_codes = :codes WHERE id = :id'),
+                {'codes': new_codes, 'id': user_id},
+            )
+            await session.commit()
+        request.session.pop('pending_2fa_user_id', None)
+        request.session.pop('pending_2fa_attempts', None)
+        await _complete_login(request, row[0], row[1], row[2])
+        return {'ok': True}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+
+@auth_router.post('/api/auth/2fa/disable')
+async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+    code = data.get('code', '')
+    user_id = request.session['user_id']
+    try:
+        async with get_async_session() as session:
+            row = (
+                await session.execute(
+                    text('SELECT totp_secret, totp_enabled, recovery_codes FROM users WHERE id = :id'),
+                    {'id': user_id},
+                )
+            ).fetchone()
+            if not row:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if not row[1]:
+                return JSONResponse(status_code=400, content={'error': 'not_enabled'})
+            valid_totp = bool(row[0]) and pyotp.TOTP(row[0]).verify(code)
+            valid_recovery = _check_recovery_code(row[2], code.strip().upper())
+            if not valid_totp and not valid_recovery:
+                return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+            await session.execute(
+                text(
+                    'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL '
+                    'WHERE id = :id'
+                ),
+                {'id': user_id},
+            )
+            await session.commit()
         return {'ok': True}
     except Exception as e:
         return JSONResponse(status_code=500, content={'error': str(e)})

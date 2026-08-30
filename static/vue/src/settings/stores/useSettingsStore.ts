@@ -106,6 +106,37 @@ export const useSettingsStore = defineStore('settings', () => {
     })
   }
 
+  // ── TOTP 2FA (Phase D) ──
+  async function twofaStatus(): Promise<{ enabled: boolean }> {
+    const resp = await fetch('/api/auth/2fa/status')
+    if (!resp.ok) throw new Error(await errorMessage(resp))
+    return (await resp.json()) as { enabled: boolean }
+  }
+
+  async function twofaSetup(): Promise<{ secret: string; qr_svg: string }> {
+    const resp = await fetch('/api/auth/2fa/setup')
+    if (!resp.ok) throw new Error(await errorMessage(resp))
+    return (await resp.json()) as { secret: string; qr_svg: string }
+  }
+
+  async function twofaEnable(code: string): Promise<{ recovery_codes: string[] }> {
+    const resp = await fetch('/api/auth/2fa/enable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    if (!resp.ok) throw new Error(await errorMessage(resp))
+    return (await resp.json()) as { recovery_codes: string[] }
+  }
+
+  async function twofaDisable(code: string): Promise<void> {
+    await mutateJson('/api/auth/2fa/disable', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+  }
+
   return {
     settings,
     loading,
@@ -119,5 +150,9 @@ export const useSettingsStore = defineStore('settings', () => {
     setTheme,
     changePassword,
     changeUsername,
+    twofaStatus,
+    twofaSetup,
+    twofaEnable,
+    twofaDisable,
   }
 })

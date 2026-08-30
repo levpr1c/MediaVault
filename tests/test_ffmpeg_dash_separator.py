@@ -1,14 +1,20 @@
-"""F-18 (LOW): ffmpeg/ffprobe subprocess args must use ``--`` before the file path.
+"""F-18 (LOW): ffmpeg/ffprobe file paths must not be parsed as options.
 
 A filename beginning with ``-`` would otherwise be parsed as an option
-(option injection, defense-in-depth). Every media helper that shells out to
-ffmpeg/ffprobe must insert ``--`` immediately before the path argument.
+(option injection, defense-in-depth). The two tools differ:
+
+- **ffprobe** supports ``--`` as an option terminator → insert ``--``
+  immediately before the path.
+- **ffmpeg** has NO ``--`` terminator: ``-i`` consumes the next token as its
+  value, so ``--`` would become the filename. Dash-prefixed paths must instead
+  be made non-option via a ``./`` prefix (absolute paths already start with
+  ``/`` and are never parsed as options).
 
 Covers the 4 duplicated copies (anti-pattern F-29 dedups them later):
-- services/thumbnail.py   ``_make_thumbnail_bytes``    (ffmpeg)
-- services/workers.py     ``_generate_thumbnail_sync``  (ffmpeg)
-- tasks/scan.py           ``_video_has_audio_sync``     (ffprobe)
-- tasks/content_search.py ``_video_has_audio``          (ffprobe)
+- services/thumbnail.py   ``_make_thumbnail_bytes``    (ffmpeg → ./ prefix)
+- services/workers.py     ``_generate_thumbnail_sync``  (ffmpeg → ./ prefix)
+- tasks/scan.py           ``_video_has_audio_sync``     (ffprobe → --)
+- tasks/content_search.py ``_video_has_audio``          (ffprobe → --)
 """
 
 import subprocess
@@ -40,10 +46,16 @@ def _capture_run(monkeypatch):
     return captured
 
 
-def _assert_dash_before_path(args, path):
-    """The ``--`` separator must sit immediately before the path argument."""
+def _assert_ffprobe_dash_before_path(args, path):
+    """ffprobe: the ``--`` terminator must sit immediately before the path."""
     assert '--' in args
     assert args[args.index('--') + 1] == path
+
+
+def _assert_ffmpeg_prefixed_path(args, path):
+    """ffmpeg: the dash-prefixed path must be passed as ``./<path>`` (no ``--``)."""
+    assert '--' not in args
+    assert './' + path in args
 
 
 # ── ffmpeg (thumbnail.py) ────────────────────────────────────────────────
@@ -53,7 +65,7 @@ def test_thumbnail_ffmpeg_dash_before_input(monkeypatch):
     # Real mkstemp creates an empty tmp file; ffmpeg is mocked, so the helper
     # reads back empty bytes and returns None — we only assert the args.
     thumbnail_mod._make_thumbnail_bytes(DASH_PATH)
-    _assert_dash_before_path(captured['args'], DASH_PATH)
+    _assert_ffmpeg_prefixed_path(captured['args'], DASH_PATH)
 
 
 # ── ffmpeg (workers.py) ──────────────────────────────────────────────────
@@ -61,7 +73,7 @@ def test_thumbnail_ffmpeg_dash_before_input(monkeypatch):
 def test_workers_ffmpeg_dash_before_input(monkeypatch):
     captured = _capture_run(monkeypatch)
     workers_mod._generate_thumbnail_sync(DASH_PATH)
-    _assert_dash_before_path(captured['args'], DASH_PATH)
+    _assert_ffmpeg_prefixed_path(captured['args'], DASH_PATH)
 
 
 # ── ffprobe (scan.py) ────────────────────────────────────────────────────
@@ -73,7 +85,7 @@ def test_scan_ffprobe_dash_before_path(monkeypatch):
         assert scan_mod._video_has_audio_sync(DASH_PATH) is True
     finally:
         scan_mod._FFPROBE_AVAILABLE = None
-    _assert_dash_before_path(captured['args'], DASH_PATH)
+    _assert_ffprobe_dash_before_path(captured['args'], DASH_PATH)
 
 
 # ── ffprobe (content_search.py) ──────────────────────────────────────────
@@ -85,4 +97,4 @@ def test_content_search_ffprobe_dash_before_path(monkeypatch):
         assert content_search_mod._video_has_audio(DASH_PATH) is True
     finally:
         del content_search_mod.shutil.which
-    _assert_dash_before_path(captured['args'], DASH_PATH)
+    _assert_ffprobe_dash_before_path(captured['args'], DASH_PATH)

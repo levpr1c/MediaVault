@@ -61,8 +61,12 @@ def _generate_thumbnail_sync(filepath: str) -> bytes | None:
             fd, tmp = tempfile.mkstemp(suffix='.avif')
             os.close(fd)
             env = {**os.environ, 'FONTCONFIG_PATH': '/etc/fonts'}
+            # ffmpeg has no `--` option terminator: `-i` consumes the next token
+            # as its value, so a dash-prefixed filename must be made non-option
+            # via a `./` prefix (absolute paths already start with `/`).
+            input_arg = filepath if not filepath.startswith('-') else './' + filepath
             r = subprocess.run(
-                ['ffmpeg', '-y', '-i', '--', filepath, '-vframes', '1', '-vf',
+                ['ffmpeg', '-y', '-i', input_arg, '-vframes', '1', '-vf',
                  f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
                  '-preset', '10', '-crf', '30', tmp],
                 capture_output=True, timeout=30, env=env)

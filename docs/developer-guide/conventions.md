@@ -13,7 +13,7 @@
 | БД sync | `get_db()` → `sqlite3.Connection` (WAL + busy_timeout=30000) |
 | БД async | `async_engine` + `get_async_session()` → AsyncSession (aiosqlite) |
 | Логирование | `log_debug/info/error()` из `src/app/helpers.py` — **не** `print()`/`logging` |
-| Ошибки | `@api_error_handler` для API-роутов |
+| Ошибки | глобальные exception handlers в `create_app()` → JSON для `/api/` |
 | Пароли | Werkzeug `generate_password_hash` / `check_password_hash` |
 | Новые роуты | Только в `src/app/routes/` |
 

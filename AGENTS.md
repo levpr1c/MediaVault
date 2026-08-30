@@ -25,7 +25,7 @@ MediaVault/
 ├── templates/           # 14 Jinja2 files; base.html = master; admin/settings/content-mgmt/mediavault/home/login/setup are standalone
 ├── tests/               # 35 pytest files (~269 tests), flat → own AGENTS.md
 ├── docs/                # MkDocs Material site (RU), mkdocstrings → own AGENTS.md
-└── packaging/aur/       # PKGBUILD + .SRCINFO (mediavault-bin); STALE pkgver/license (see ANTI-PATTERNS)
+└── packaging/aur/       # PKGBUILD + .SRCINFO (mediavault-bin); STALE pkgver (see ANTI-PATTERNS)
 ```
 
 ## WHERE TO LOOK
@@ -76,7 +76,7 @@ MediaVault/
 - **pytest:** `asyncio_mode="auto"`; addopts force `--cov=src` (coverage always on).
 - **basedpyright:** basic mode; tests env has several reports downgraded to warning on purpose.
 - **Logging:** `log_debug/log_info/log_error` (+color variants) from helpers — NOT print/logging. Known violators: `app/plugins.py`, `src/plugins/*`, `credential_store.py`.
-- **API errors:** global http/general exception handlers in create_app → JSON for /api/. `@api_error_handler` (auth.py:136) is DEAD — never register/use it.
+- **API errors:** global http/general exception handlers in create_app → JSON for /api/. `@api_error_handler` is DEAD — never register/use it.
 - **DB:** never DROP TABLE — DELETE FROM + VACUUM only. Raw text() SQL coexists with ORM models.
 - **Auth dual idiom:** async routes use Depends; sync handlers (misc/tagfetch) call `_admin_required(request)` and check return value in body.
 - **Frontend:** TS strict + verbatimModuleSyntax (`import type` mandatory). Tailwind v4 plugin in lightbox (root) AND content-mgmt builds; admin/mediavault/settings/portal builds use manual CSS vars (style.css token blocks marked "Do not remove").
@@ -89,10 +89,10 @@ MediaVault/
 - **Per-source if/elif chains** — admin_vue `_step_details_{nhentai,ehentai,joyreactor}`; content_search 4 near-identical gallery fetchers; if/elif inside ApiRawBackend.
 - **Two parallel JoyReactor clients** (client.py 943 + graphql_no_login.py 589) — changes usually need both.
 - **Duplicated media helpers** (dhash/dimensions/aspect-ratio/ffprobe-audio) across tasks/scan.py, tasks/content_search.py, services/thumbnail.py, routes/media.py — edit ALL copies together.
-- **Oversized monoliths:** TagManagerView.vue now split (shell 282 + tabs/); ComicsEditorView.vue 1494, Lightbox.vue 1424 (split started: Shell/Panel/Toolbar/Gallery/Manga), tagfetch.py/content_search.py 1728 each, tasks/content_search.py 1052, comics.py 841.
+- **Oversized monoliths:** TagManagerView.vue now split (shell 282 + components/tabs/); ComicsEditorView.vue 1528, Lightbox.vue 1424 (split started: Shell/Panel/Toolbar/Gallery/Manga), tagfetch.py 1777 / content_search.py 1727, tasks/content_search.py 1052, comics.py 841.
 - **Vue tests assert raw CSS strings** (cssBlock()) — selector rename breaks tests without breaking UI.
 - **Untyped globals:** window.Lb / window.__lbState / Shared.* / _i18nData.
-- **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2; license triple mismatch (LICENSE=GPL-3.0, PKGBUILD=GPL-3.0-only, pyproject=MIT ← outlier). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).
+- **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2 — pinned: no v1.4.7.2 release tag exists (latest = v1.4.5), bumping would break the AUR source URL. License unified to MIT 2026-08-30 (LICENSE/PKGBUILD/pyproject). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).
 - **`/api/admin/backends/status` no-op** — ApiRawBackend has no is_available attr.
 - **credential_store wiring:** init_credential_store()/migrate_old_keys() run in create_app() when settings['credential_backend'] == 'KeyringStore' (Phase E); keyring also activates via misc.py:327 admin toggle. Failed init keeps credential_backend — migration retries next start.
 

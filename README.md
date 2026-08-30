@@ -73,11 +73,11 @@ Optional — `python3-keyring` for storing API keys in system keychain (GNOME Ke
 
 ## Architecture highlights
 
-- **Decorator order matters**: `@app.route` → `@admin_required` → `@api_error_handler` (wrong order breaks auth)
+- **Auth idiom**: async routes use `Depends(require_auth)`/`Depends(require_admin)`; sync handlers call `_admin_required(request)` and check the return value in the body
 - **User/admin separation**: templates use `{% if session.role == 'admin' %}`; backend enforces via `@admin_required` (70+ endpoints)
 - **Shared JS utilities**: `Shared.hexToRgba()`, `Shared.parseTags()`, `Shared.getColumnCount()`, `Shared.reorderGalleryDOM()`, `Shared.getVisualOrder()` — single source of truth
 - **Two-level logging**: `log_debug()`/`log_info()`/`log_error()` with ANSI colors + optional file in `--debug` mode
-- **@api_error_handler**: unified error handling on all 100+ API endpoints — consistent JSON responses
+- **API errors**: global exception handlers in `create_app()` return consistent JSON for `/api/` routes
 - **Content Search**: unified API (`/api/content-search`) with `tags_by_category` for color-coded tags in lightbox, AI filter for Rule34 only, download with tag indexing
 - **NHentai manga download**: `POST /api/content-search/download-manga` downloads all pages of a gallery into `Downloads/nhentai/{gid}/` with DB indexing and gallery tags
 - **Lightbox `downloadLabelFn` option**: dynamic download button text showing site name (e.g. "Download from Danbooru")

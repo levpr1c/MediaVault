@@ -31,13 +31,13 @@ src/app/
 
 ## CONVENTIONS
 - Роутер: `router = APIRouter()` (без tags) → экспорт `<имя>_router`; include только внутри create_app.
-- Ошибки API: только глобальные handler'ы create_app. `@api_error_handler` (auth.py:136) — МЁРТВЫЙ код, не использовать.
+- Ошибки API: только глобальные handler'ы create_app. `@api_error_handler` — МЁРТВЫЙ код, не использовать.
 - Логирование только log_* из helpers; известные нарушители: plugins.py, src/plugins/*.
 - SQLite без DROP TABLE — DELETE FROM + VACUUM. Alembic из cwd=src/, render_as_batch=True.
 - Настройки: читать state.settings / load_settings(), писать save_settings(); новые ключи добавлять в _DEFAULT_SETTINGS.
 
 ## ANTI-PATTERNS
-- Монолитные роутеры tagfetch/content_search (по 1728) — логика → services/, фон → tasks/.
+- Монолитные роутеры tagfetch 1777 / content_search 1727 — логика → services/, фон → tasks/.
 - tasks/content_search.py 1052 LOC — монолит.
 - Медиа-хелперы продублированы в 4 местах (services/thumbnail.py, tasks/scan.py, tasks/content_search.py, routes/media.py) — править синхронно.
 - Engine создаётся на импорте модуля (side effect) — поэтому conftest патчит пути ДО импорта app.

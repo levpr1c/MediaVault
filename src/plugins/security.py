@@ -122,9 +122,13 @@ def _collect_constants(tree: ast.Module) -> dict[str, str]:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 constants[node.targets[0].id] = node.value.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                constants[node.target.id] = node.value.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            constants[node.target.id] = node.value.value
     return constants
 
 
@@ -201,9 +205,7 @@ def _path_allowed(path: str, allowed_roots: list[Path]) -> bool:
 def _import_allowed(top: str, plugin_local_roots: frozenset[str]) -> bool:
     if top in _STDLIB_ALLOW or top in _THIRD_PARTY_ALLOW:
         return True
-    if top in plugin_local_roots or top == 'plugins':
-        return True
-    return False
+    return top in plugin_local_roots or top == 'plugins'
 
 
 def _check_imports(tree: ast.Module, plugin_local_roots: frozenset[str]) -> list[str]:

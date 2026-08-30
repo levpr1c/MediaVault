@@ -13,8 +13,19 @@ Shared.esc = function(s) {
   });
 };
 
-// Показ всплывающего уведомления (toast) с авто-скрытием через 3 сек
-Shared.notify = function(msg, type) {
+// Экранирование для значений HTML-атрибутов (в двойных кавычках).
+// Отличается от Shared.esc: НЕ экранирует одинарные кавычки (&#39;),
+// т.к. escAttr используется и в JS-строках внутри onclick/ondrop,
+// где HTML-сущность &#39; декодируется в ' ДО парсинга JS и ломает строку.
+Shared.escAttr = function(s) {
+  if (typeof s !== 'string') return s;
+  return s.replace(/[&"<>]/g, function(m) {
+    return {'&':'&amp;','"':'&quot;','<':'&lt;','>':'&gt;'}[m];
+  });
+};
+
+// Внутренний рендер toast. asHtml=true — ТОЛЬКО через sanitizeNotifyHtml.
+function _notifyToast(content, type, asHtml) {
   type = type || 'info';
   var container = document.getElementById('toastContainer');
   if (!container) {
@@ -26,7 +37,7 @@ Shared.notify = function(msg, type) {
   var toast = document.createElement('div');
   var bg = type === 'success' ? '#22c55e' : type === 'error' ? '#ef4444' : type === 'warn' ? '#f59e0b' : '#6366f1';
   toast.style.cssText = 'padding:10px 18px;border-radius:8px;background:'+bg+';color:#fff;font-size:13px;font-weight:500;box-shadow:0 4px 20px rgba(0,0,0,.25);animation:fadeSlide .2s ease;pointer-events:auto;max-width:360px';
-  if (msg.indexOf('<a ') !== -1) { toast.innerHTML = msg; } else { toast.textContent = msg; }
+  if (asHtml) { toast.innerHTML = content; } else { toast.textContent = content; }
   container.appendChild(toast);
   setTimeout(function() {
     toast.style.transition = 'opacity .3s,transform .3s';
@@ -34,6 +45,40 @@ Shared.notify = function(msg, type) {
     toast.style.transform = 'translateX(40px)';
     setTimeout(function() { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 5000);
   }, 5000);
+}
+
+// Показ всплывающего уведомления (toast) с авто-скрытием через 3 сек.
+// msg ВСЕГДА рендерится как текст — безопасно для имён файлов, тегов,
+// ошибок сервера. Для HTML-ссылок используйте Shared.notifyHtml.
+Shared.notify = function(msg, type) {
+  _notifyToast(msg, type, false);
+};
+
+// Санитизация HTML для уведомлений: разрешены ТОЛЬКО <a href="http(s)://...">.
+// Все остальные теги и атрибуты удаляются, их содержимое остаётся текстом.
+Shared.sanitizeNotifyHtml = function(html) {
+  if (typeof html !== 'string' || !html) return '';
+  var doc = new DOMParser().parseFromString(html, 'text/html');
+  var els = Array.prototype.slice.call(doc.body.querySelectorAll('*'));
+  els.forEach(function(el) {
+    if (el.tagName === 'A') {
+      var href = el.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(href)) el.removeAttribute('href');
+      Array.prototype.slice.call(el.attributes).forEach(function(a) {
+        if (a.name !== 'href') el.removeAttribute(a.name);
+      });
+    } else {
+      var txt = doc.createTextNode(el.textContent);
+      el.parentNode.replaceChild(txt, el);
+    }
+  });
+  return doc.body.innerHTML;
+};
+
+// Показ уведомления с HTML-ссылками — ТОЛЬКО через явный вызов,
+// контент проходит sanitizeNotifyHtml (whitelist http/https).
+Shared.notifyHtml = function(html, type) {
+  _notifyToast(Shared.sanitizeNotifyHtml(html), type, true);
 };
 
 // Переключение тёмной/светлой темы с анимацией кнопки

@@ -137,19 +137,19 @@ var ManualTagfetch = (function() {
       var acc = '';
       parts.forEach(function(p, i) {
         acc += '/' + p;
-        bcHtml += ' <span style="opacity:.5">›</span> <span onclick="ManualTagfetch.loadBrowser(\'' + acc.replace(/'/g, "\\'") + '\')">' + Shared.esc(p) + '</span>';
+        bcHtml += ' <span style="opacity:.5">›</span> <span onclick="ManualTagfetch.loadBrowser(\'' + Shared.escAttr(acc).replace(/'/g, "\\'") + '\')">' + Shared.esc(p) + '</span>';
       });
       breadcrumb.innerHTML = bcHtml;
 
       st.fileEntries = [];
       var html = '';
       if (data.parent) {
-        html += '<div class="path-item" onclick="ManualTagfetch.loadBrowser(\'' + data.parent.replace(/'/g, "\\'") + '\')"><span class="icon">📂</span><span class="pname">..</span></div>';
+        html += '<div class="path-item" onclick="ManualTagfetch.loadBrowser(\'' + Shared.escAttr(data.parent).replace(/'/g, "\\'") + '\')"><span class="icon">📂</span><span class="pname">..</span></div>';
       }
       var mediaPaths = [];
       data.entries.forEach(function(e) {
         if (e.is_dir) {
-          html += '<div class="path-item" onclick="ManualTagfetch.loadBrowser(\'' + e.path.replace(/'/g, "\\'") + '\')"><span class="icon">📁</span><span class="pname">' + Shared.esc(e.name) + '</span></div>';
+          html += '<div class="path-item" onclick="ManualTagfetch.loadBrowser(\'' + Shared.escAttr(e.path).replace(/'/g, "\\'") + '\')"><span class="icon">📁</span><span class="pname">' + Shared.esc(e.name) + '</span></div>';
         } else if (isMedia(e.name)) {
           var rp = e.rel_path || e.path;
           st.fileEntries.push(Object.assign(e, {rel_path: rp}));
@@ -159,8 +159,8 @@ var ManualTagfetch = (function() {
           html += '<div class="path-item' + sel + '" data-path="' + Shared.esc(rp) + '"' + mt + ' data-status=""' +
             ' ondragover="event.preventDefault();this.classList.add(\'drag-over\')"' +
             ' ondragleave="this.classList.remove(\'drag-over\')"' +
-            ' ondrop="ManualTagfetch.onTagDrop(event,\'' + rp.replace(/'/g, "\\'") + '\')"' +
-            ' onclick="ManualTagfetch.selectFile(\'' + e.path.replace(/'/g, "\\'") + '\',\'' + rp.replace(/'/g, "\\'") + '\',\'' + e.name.replace(/'/g, "\\'") + '\')">' +
+            ' ondrop="ManualTagfetch.onTagDrop(event,\'' + Shared.escAttr(rp).replace(/'/g, "\\'") + '\')"' +
+            ' onclick="ManualTagfetch.selectFile(\'' + Shared.escAttr(e.path).replace(/'/g, "\\'") + '\',\'' + Shared.escAttr(rp).replace(/'/g, "\\'") + '\',\'' + Shared.escAttr(e.name).replace(/'/g, "\\'") + '\')">' +
             '<span class="icon">' + getIcon(e.name) + '</span>' +
             '<span class="pname">' + Shared.esc(e.name) + '</span></div>';
         }

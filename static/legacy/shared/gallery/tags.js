@@ -62,7 +62,7 @@ var MediaVaultTags = (function() {
         var tag = item.name || item.tag || '';
         var cat = _catCache[tag] || '';
         var style = 'cursor:pointer;' + (cat ? 'color:' + cat + ';background:' + hexToRgba(cat, 0.12) + ';-webkit-text-stroke:0.5px ' + cat : '');
-        return '<span class="tag-chip popular-tag" data-tag="' + tag + '" style="' + style + '">' + Shared.esc(tag) + ' <span style="opacity:0.5">(' + item.count + ')</span></span>';
+        return '<span class="tag-chip popular-tag" data-tag="' + Shared.escAttr(tag) + '" style="' + style + '">' + Shared.esc(tag) + ' <span style="opacity:0.5">(' + item.count + ')</span></span>';
       }).join('');
     }).catch(function() { container.innerHTML = ''; });
   }
@@ -77,7 +77,7 @@ var MediaVaultTags = (function() {
         var tag = item.name || '';
         var cat = _catCache[tag] || '';
         var style = (cat ? 'color:' + cat + ';background:' + hexToRgba(cat, 0.12) + ';-webkit-text-stroke:0.5px ' + cat : '');
-        return '<span class="tag-chip popular-tag" data-tag="' + tag + '" style="cursor:pointer;' + style + '">' +
+        return '<span class="tag-chip popular-tag" data-tag="' + Shared.escAttr(tag) + '" style="cursor:pointer;' + style + '">' +
           Shared.esc(tag) + ' <span style="opacity:0.5">(' + item.count + ')</span></span>';
       }).join('');
     }).catch(function() { container.innerHTML = ''; });
@@ -103,7 +103,7 @@ var MediaVaultTags = (function() {
       var tag = item.name;
       var cat = _catCache[tag] || '';
       var style = (cat ? 'color:' + cat + ';background:' + hexToRgba(cat, 0.12) + ';-webkit-text-stroke:0.5px ' + cat : '');
-      return '<span class="tag-chip popular-tag" data-tag="' + tag + '" style="cursor:pointer;' + style + '">' +
+      return '<span class="tag-chip popular-tag" data-tag="' + Shared.escAttr(tag) + '" style="cursor:pointer;' + style + '">' +
         Shared.esc(tag) + ' <span style="opacity:0.5">(' + item.count + ')</span></span>';
     }).join('');
   }
@@ -166,7 +166,7 @@ var MediaVaultTags = (function() {
         '<div style="display:flex;flex-wrap:wrap;gap:4px">' +
         limited.map(function(item) {
           var style = 'color:' + displayColor + ';background:' + hexToRgba(displayColor, 0.12) + ';-webkit-text-stroke:0.5px ' + displayColor;
-          return '<span class="tag-chip" style="cursor:pointer;font-size:12px;padding:3px 7px;' + style + '" data-tag="' + item.name + '">' +
+          return '<span class="tag-chip" style="cursor:pointer;font-size:12px;padding:3px 7px;' + style + '" data-tag="' + Shared.escAttr(item.name) + '">' +
             Shared.esc(item.name) + ' <span style="opacity:0.5">(' + item.count + ')</span></span>';
         }).join('') + '</div>';
       if (group.tags.length > maxShow) {

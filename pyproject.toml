@@ -54,9 +54,6 @@ package = false
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-exclude = [
-    "test.py",       # legacy CLI tester — not migrated to pytest
-]
 
 [tool.ruff.lint]
 select = [

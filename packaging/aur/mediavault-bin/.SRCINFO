@@ -1,12 +1,14 @@
 pkgbase = mediavault-bin
 	pkgdesc = Self-hosted media vault — browse, tag, manage images and comics
 	pkgver = 1.4.5
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/levpr1c/MediaVault
 	arch = x86_64
 	license = GPL-3.0-only
 	depends = ffmpeg
-	optdepends = gnome-keyring: encrypt API keys in system keychain
+	optdepends = gnome-keyring: GNOME Keyring daemon (Secret Service)
+	optdepends = kwallet: KDE Wallet daemon
+	optdepends = ksecretsservice: KDE Secret Service bridge (org.freedesktop.secrets)
 	provides = mediavault
 	conflicts = mediavault
 	source = mediavault-v1.4.5-linux-amd64::https://github.com/levpr1c/MediaVault/releases/download/v1.4.5/mediavault-linux-amd64

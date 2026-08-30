@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """
-Credential store for API keys — GNOME Keyring backend only.
+Credential store for API keys — Secret Service (GNOME Keyring / KDE KWallet).
 Falls back to plain JSON in settings.json if keyring unavailable.
 """
 
 import contextlib
-import logging
 
-LOG = logging.getLogger('mediavault')
+from app.helpers import log_debug, log_error
 
 try:
     import keyring
@@ -17,7 +16,7 @@ except ImportError:
 
 
 class KeyringStore:
-    """Stores API keys in GNOME Keyring (libsecret)."""
+    """Stores API keys via Secret Service (GNOME Keyring / KDE KWallet)."""
 
     _SERVICE = 'mediavault'
 
@@ -28,7 +27,7 @@ class KeyringStore:
             keyring.get_keyring()
             return True
         except Exception as exc:
-            LOG.debug('KeyringStore not available: %s', exc)
+            log_debug('KeyringStore not available: %s', exc)
             return False
 
     def get(self, key: str) -> str | None:
@@ -41,7 +40,7 @@ class KeyringStore:
         try:
             keyring.set_password(self._SERVICE, key, value)
         except Exception as exc:
-            LOG.error('KeyringStore.set(%s) failed: %s', key, exc)
+            log_error('KeyringStore.set(%s) failed: %s', key, exc)
 
     def delete(self, key: str):
         with contextlib.suppress(Exception):
@@ -57,11 +56,11 @@ def init_credential_store() -> KeyringStore | None:
     try:
         ks = KeyringStore()
         if ks.is_available():
-            LOG.debug('Credential store: KeyringStore (GNOME Keyring)')
+            log_debug('Credential store: KeyringStore (Secret Service)')
             return ks
     except Exception as exc:
-        LOG.debug('KeyringStore init failed: %s', exc)
-    LOG.debug('Credential store: None (fallback to settings.json)')
+        log_debug('KeyringStore init failed: %s', exc)
+    log_debug('Credential store: None (fallback to settings.json)')
     return None
 
 _OLD_KEY_MAP = {

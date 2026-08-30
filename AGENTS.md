@@ -12,7 +12,7 @@ Local web tool (FastAPI + SQLAlchemy 2.x async + Granian; Vue 3 + TS + Vite; leg
 MediaVault/
 ├── src/                 # ⚠ NOT a package: no src/__init__.py, [tool.uv] package=false
 │   ├── run.py           # Granian entry: app:create_app; --port/--bind/--debug; workers FORCED=1 (:48-49)
-│   ├── credential_store.py  # keyring ↔ plaintext API keys; init/migrate NEVER called (see ANTI-PATTERNS)
+│   ├── credential_store.py  # keyring ↔ plaintext API keys; init/migrate wired in create_app()
 │   ├── alembic.ini + alembic/  # migrations INSIDE src/ → run from src/ cwd; 3 revisions
 │   ├── app/             # FastAPI pkg: create_app() + 15 routers + services/ + tasks/ (→ its AGENTS.md)
 │   ├── backends/        # external API clients: ApiRawBackend + 2 JoyReactor GraphQL clients (→ own AGENTS.md)
@@ -94,7 +94,7 @@ MediaVault/
 - **Untyped globals:** window.Lb / window.__lbState / Shared.* / _i18nData.
 - **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2; license triple mismatch (LICENSE=GPL-3.0, PKGBUILD=GPL-3.0-only, pyproject=MIT ← outlier). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).
 - **`/api/admin/backends/status` no-op** — ApiRawBackend has no is_available attr.
-- **credential_store wiring gap:** init_credential_store()/migrate_old_keys() have ZERO callers; state.py comment "initialized in create_app()" is FALSE — keyring activates only via misc.py:327 admin toggle.
+- **credential_store wiring:** init_credential_store()/migrate_old_keys() run in create_app() when settings['credential_backend'] == 'KeyringStore' (Phase E); keyring also activates via misc.py:327 admin toggle. Failed init keeps credential_backend — migration retries next start.
 
 ## COMMANDS
 ```bash

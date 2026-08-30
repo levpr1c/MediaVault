@@ -32,7 +32,7 @@ src/app/
 ## CONVENTIONS
 - Роутер: `router = APIRouter()` (без tags) → экспорт `<имя>_router`; include только внутри create_app.
 - Ошибки API: только глобальные handler'ы create_app. `@api_error_handler` (auth.py:136) — МЁРТВЫЙ код, не использовать.
-- Логирование только log_* из helpers; известные нарушители: plugins.py, src/plugins/*, credential_store.py.
+- Логирование только log_* из helpers; известные нарушители: plugins.py, src/plugins/*.
 - SQLite без DROP TABLE — DELETE FROM + VACUUM. Alembic из cwd=src/, render_as_batch=True.
 - Настройки: читать state.settings / load_settings(), писать save_settings(); новые ключи добавлять в _DEFAULT_SETTINGS.
 

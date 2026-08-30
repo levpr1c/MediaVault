@@ -40,7 +40,7 @@ uv run python src/run.py
 
 FFmpeg required for video thumbnails: `sudo apt install ffmpeg` (Linux) or `brew install ffmpeg` (macOS).
 
-Optional — `python3-keyring` for storing API keys in system keychain (GNOME Keyring / KDE KWallet in future): `sudo apt install python3-keyring` (Linux). Falls back to plain text in settings.json if unavailable.
+Optional — `python3-keyring` for storing API keys in system keychain (GNOME Keyring / KDE KWallet): `sudo apt install python3-keyring` (Linux). Falls back to plain text in settings.json if unavailable.
 
 ## Features
 

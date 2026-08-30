@@ -6,7 +6,7 @@
 
 - **Python 3.11+** (для запуска из исходников) или установленный пакет
 - **FFmpeg** — нужен для миниатюр видео: `sudo apt install ffmpeg` (Linux) / `brew install ffmpeg` (macOS)
-- **python3-keyring** *(опционально)* — хранение API-ключей в системной связке. Если не установлен — ключи хранятся в `settings.json`
+- **python3-keyring** *(опционально)* — хранение API-ключей в системной связке Secret Service (GNOME Keyring / KDE KWallet). Если не установлен — ключи хранятся в `settings.json`
 
 ## Способ 1: AUR (Arch Linux)
 
@@ -18,7 +18,7 @@ mediavault
 # → http://localhost:5050
 ```
 
-FFmpeg и GNOME Keyring ставятся автоматически зависимостями пакета.
+FFmpeg и Secret Service (GNOME Keyring / KDE KWallet) ставятся автоматически зависимостями пакета.
 
 ## Способ 2: запуск из исходников (uv)
 

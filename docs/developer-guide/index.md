@@ -22,7 +22,7 @@ MediaVault/
 │   ├── app/                     # FastAPI: create_app(), routes/, services/, tasks/
 │   ├── backends/                # API-клиенты: api_raw.py + joyreactor/
 │   ├── plugins/                 # BasePlugin + PluginManager
-│   ├── credential_store.py      # API-ключи: keyring / plain text
+│   ├── credential_store.py      # API-ключи: Secret Service (keyring) / plain text
 │   └── alembic/                 # Миграции БД
 ├── static/
 │   ├── vue/                     # Vue 3: Lightbox (split), ContentSearch, admin/

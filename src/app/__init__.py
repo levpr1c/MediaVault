@@ -262,6 +262,23 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from . import state as _app_state
     _app_state.settings = app.state.settings
 
+    # ── Credential store (Secret Service) ──
+    # Реальная инициализация keyring при старте (Phase E): если пользователь
+    # выбрал KeyringStore в админке, поднимаем хранилище и мигрируем старые
+    # плоские ключи. Неудачный init НЕ сбрасывает credential_backend — при
+    # следующем старте (с разблокированным wallet) миграция повторится.
+    import credential_store  # pattern misc.py:24
+    if s.get('credential_backend') == 'KeyringStore':
+        ks = credential_store.init_credential_store()
+        if ks:
+            _before = json.dumps(s, sort_keys=True, default=str)
+            s = credential_store.migrate_old_keys(ks, s)
+            _app_state.settings = s
+            app.state.settings = s              # reassign BOTH
+            if json.dumps(s, sort_keys=True, default=str) != _before:
+                save_settings(s)
+            _app_state.credential_store = ks
+
     # ── Session middleware ──
     app.add_middleware(
         SessionMiddleware,

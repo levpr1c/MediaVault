@@ -311,9 +311,15 @@ def create_app(settings: dict | None = None) -> FastAPI:
         )
 
     # ── Static files ──
+    # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
+    # (templates/legacy JS/css → /static/{css,dist,favicon,fonts,legacy}).
+    # NOT served: /static/vue (TS/Vue source — build once into dist/) and
+    # /static/lib (vendored three.module.js — dead, no runtime consumers).
     static_dir = os.path.join(_basedir, 'static')
-    if os.path.isdir(static_dir):
-        app.mount('/static', StaticFiles(directory=static_dir), name='static')
+    for sub in ('css', 'dist', 'favicon', 'fonts', 'legacy'):
+        sub_dir = os.path.join(static_dir, sub)
+        if os.path.isdir(sub_dir):
+            app.mount(f'/static/{sub}', StaticFiles(directory=sub_dir), name=f'static_{sub}')
 
     # ── Thumbs mount ──
     media_dir = app.state.settings.get('media_dir', '')

@@ -383,11 +383,32 @@ async function pickFolder(): Promise<void> {
       body: JSON.stringify({}),
     })
     if (!resp.ok) throw new Error(await readError(resp))
-    const data = (await resp.json()) as { path?: string }
-    if (data.path) folders.media_dir = data.path
+    const data = (await resp.json()) as { path?: string | null }
+    if (data.path) {
+      folders.media_dir = data.path
+    } else {
+      // GUI picker unavailable (headless host / no desktop / timeout) → manual input.
+      // The entered path is saved through the same POST /api/settings flow and
+      // validated server-side via _safe_media_path (F-7 hybrid fix).
+      manualDirValue.value = folders.media_dir
+      manualDirModal.value = true
+    }
   } catch (err) {
     notify(errorText(err), 'error')
   }
+}
+
+const manualDirModal = ref(false)
+const manualDirValue = ref('')
+
+function submitManualDir(): void {
+  const path = manualDirValue.value.trim()
+  if (path) folders.media_dir = path
+  manualDirModal.value = false
+}
+
+function cancelManualDir(): void {
+  manualDirModal.value = false
 }
 
 async function scanFolder(): Promise<void> {
@@ -663,6 +684,33 @@ onBeforeUnmount(() => {
           <button class="db-btn" @click="dupModal = false">{{ t('common.cancel') }}</button>
           <button class="db-btn db-btn-danger" @click="removeSelectedDup">
             {{ t('admin.database.removeSelected') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Manual media dir modal (GUI picker unavailable) -->
+    <div v-if="manualDirModal" class="db-modal">
+      <div class="db-modal-box">
+        <div class="db-modal-header">
+          <h3 class="db-modal-title">{{ t('admin.database.manualDirTitle') }}</h3>
+          <button class="db-modal-close" @click="cancelManualDir"><PhX /></button>
+        </div>
+        <div class="db-modal-body">
+          <p class="db-modal-text">{{ t('admin.database.manualDirHint') }}</p>
+          <input
+            v-model="manualDirValue"
+            class="db-input db-manual-input"
+            type="text"
+            :placeholder="t('admin.database.manualDirPlaceholder')"
+            @keyup.enter="submitManualDir"
+          />
+        </div>
+        <div class="db-modal-actions">
+          <button class="db-btn db-manual-cancel" @click="cancelManualDir">{{ t('common.cancel') }}</button>
+          <button class="db-btn db-btn-primary db-manual-apply" @click="submitManualDir">
+            <PhFolderOpen class="db-btn-icon" />
+            {{ t('admin.database.manualDirApply') }}
           </button>
         </div>
       </div>

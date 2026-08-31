@@ -60,10 +60,11 @@ function mountView() {
   })
 }
 
-function stubFetch(overrides?: { settings?: unknown; mount?: unknown }): ReturnType<typeof vi.fn> {
+function stubFetch(overrides?: { settings?: unknown; mount?: unknown; pickFolder?: unknown }): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn((url: string) => {
     if (url === '/api/settings') return Promise.resolve(okJson(overrides?.settings ?? settings))
     if (url === '/api/mount-check') return Promise.resolve(okJson(overrides?.mount ?? { mounted: true, empty: false }))
+    if (url === '/api/pick_folder') return Promise.resolve(okJson(overrides?.pickFolder ?? { path: null }))
     return Promise.resolve(okJson({ ok: true }))
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -175,5 +176,63 @@ describe('DatabaseView', () => {
     const bar = wrapper.find('.db-scan-bar')
     expect(bar.attributes('style')).toContain('50%')
     expect(wrapper.text()).toContain('Gallery')
+  })
+
+  it('(g) pick_folder success path sets media_dir directly (no modal)', async () => {
+    stubFetch({ pickFolder: { path: '/picked' } })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-field-row .db-btn').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.db-modal').exists()).toBe(false)
+    const input = wrapper.find('.db-field-row input')
+    expect((input.element as HTMLInputElement).value).toBe('/picked')
+  })
+
+  it('(h) pick_folder {path: null} opens manual input modal', async () => {
+    stubFetch({ pickFolder: { path: null } })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-field-row .db-btn').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.db-modal').exists()).toBe(true)
+    expect(wrapper.find('.db-manual-input').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Enter media directory')
+  })
+
+  it('(i) manual modal submit sets media_dir and closes', async () => {
+    stubFetch({ pickFolder: { path: null } })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-field-row .db-btn').trigger('click')
+    await flushPromises()
+    await wrapper.find('.db-manual-input').setValue('/manual/path')
+    await wrapper.find('.db-manual-apply').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.db-modal').exists()).toBe(false)
+    const input = wrapper.find('.db-field-row input')
+    expect((input.element as HTMLInputElement).value).toBe('/manual/path')
+  })
+
+  it('(j) manual modal cancel closes without mutation', async () => {
+    stubFetch({ pickFolder: { path: null } })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-field-row .db-btn').trigger('click')
+    await flushPromises()
+    await wrapper.find('.db-manual-input').setValue('/should/not/apply')
+    await wrapper.find('.db-manual-cancel').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.db-modal').exists()).toBe(false)
+    const input = wrapper.find('.db-field-row input')
+    expect((input.element as HTMLInputElement).value).toBe('/media')
   })
 })

@@ -16,6 +16,23 @@ class ApiRawBackend:
     def _creds(site, settings):
         return settings.get('credentials', {}).get(site, {})
 
+    def is_available(self, settings=None):
+        """Cheap, non-blocking availability probe (F-33).
+
+        True if at least one credential-requiring site (rule34/danbooru) has its
+        API credentials configured. Network-free — never blocks the status
+        endpoint. nhentai/ehentai need no credentials, so their reachability is
+        not part of this signal.
+        """
+        creds = (settings or {}).get('credentials', {})
+        r34 = creds.get('rule34', {})
+        if r34.get('uid') and r34.get('key'):
+            return True
+        db = creds.get('danbooru', {})
+        if db.get('login') and db.get('key'):
+            return True
+        return False
+
     async def fetch(self, site, md5, settings):
         if site == 'rule34':
             c = self._creds('rule34', settings)

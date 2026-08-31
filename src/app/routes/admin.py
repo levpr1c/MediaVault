@@ -254,7 +254,7 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
         return JSONResponse(status_code=400, content={'error': 'god_role_not_assignable'})
     if role not in ASSIGNABLE_ROLES:
         return JSONResponse(status_code=400, content={'error': 'invalid_role'})
-    if not username or len(password) < 4:
+    if not username or len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     if 'permissions' in data:
         permissions = normalize_permissions(data['permissions'])
@@ -338,7 +338,7 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
     password = data.get('password', '')
-    if len(password) < 4:
+    if len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     try:
         from werkzeug.security import generate_password_hash
@@ -520,12 +520,13 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
 @admin_router.get('/api/admin/backends/status')
 async def api_admin_backends_status(request: Request, user: dict = Depends(require_admin)):
     from backends import BACKENDS
+    settings = load_settings()
     result = {}
     for name, backend in BACKENDS.items():
         is_available = getattr(backend, 'is_available', None)
         if is_available is not None:
             try:
-                result[name] = is_available()
+                result[name] = is_available(settings)
             except Exception:
                 result[name] = False
         else:

@@ -86,7 +86,7 @@ async def setup_submit(request: Request):
 
     username = str(data.get('username', '')).strip().lower()
     password = str(data.get('password', ''))
-    if not username or len(password) < 4:
+    if not username or len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     deployment = data.get('deployment', 'personal')
     if deployment not in _SETUP_DEPLOYMENT_MODES:
@@ -142,7 +142,10 @@ async def setup_submit(request: Request):
     log_info_green('Setup complete: GOD account "%s" created (deployment=%s)', username, deployment)
     resp = JSONResponse({'ok': True, 'redirect': '/login'})
     if lang in ('en', 'ru'):
-        resp.set_cookie('mediavault_lang', lang, max_age=31536000, path='/')
+        # F-21: SameSite=Lax всегда; Secure — когда https или session_https_only.
+        secure = request.url.scheme == 'https' or bool(s.get('session_https_only', False))
+        resp.set_cookie('mediavault_lang', lang, max_age=31536000, path='/',
+                        samesite='lax', secure=secure)
     return resp
 
 
@@ -178,11 +181,18 @@ _USER_EDITABLE_SETTINGS_KEYS = frozenset({'theme', 'effects_level', 'effects', '
 
 @misc_router.get('/api/settings')
 async def api_settings_get(request: Request):
-    """GET — вернуть настройки (любому авторизованному; admin-гейт снят в D6)."""
+    """GET — вернуть настройки (любому авторизованному; admin-гейт снят в D6).
+
+    F-1: не-админ не получает секреты (secret_key/credentials/plugin_credentials);
+    админ видит полные настройки — панель API-ключей читает credentials отсюда.
+    """
     auth = _auth_required(request)
     if auth:
         return auth
-    return load_settings()
+    s = load_settings()
+    if request.session.get('role') not in ('admin', 'god'):
+        s = {k: v for k, v in s.items() if k not in ('secret_key', 'credentials', 'plugin_credentials')}
+    return s
 
 
 @misc_router.post('/api/settings')
@@ -265,7 +275,7 @@ async def api_settings_post(request: Request):
 
 
 @misc_router.get('/api/nhentai/search')
-async def api_nhentai_search(request: Request):
+async def api_nhentai_search(request: Request, user: dict = Depends(require_auth)):
     query = (request.query_params.get('q') or '').strip()
     page = int(request.query_params.get('page') or '1')
     if not query:
@@ -282,7 +292,7 @@ async def api_nhentai_search(request: Request):
 
 
 @misc_router.get('/api/ehentai/gallery')
-async def api_ehentai_gallery(request: Request):
+async def api_ehentai_gallery(request: Request, user: dict = Depends(require_auth)):
     """Get E-Hentai gallery metadata via official API (gdata method)."""
     gid = (request.query_params.get('gid') or '').strip()
     token = (request.query_params.get('token') or '').strip()
@@ -298,7 +308,7 @@ async def api_ehentai_gallery(request: Request):
 
 
 @misc_router.get('/api/credential_status')
-async def api_credential_status(request: Request):
+async def api_credential_status(request: Request, user: dict = Depends(require_auth)):
     """Вернуть текущий бэкенд хранения API-ключей."""
     active = _state.credential_store.name() if _state.credential_store else 'plain'
     available = ['KeyringStore', 'plain']
@@ -348,7 +358,7 @@ async def api_set_credential_backend(request: Request, user: dict = Depends(requ
 
 
 @misc_router.post('/api/theme')
-async def api_theme(request: Request):
+async def api_theme(request: Request, user: dict = Depends(require_auth)):
     """Переключение темы."""
     data = await request.json()
     if data and 'theme' in data:
@@ -360,7 +370,7 @@ async def api_theme(request: Request):
 
 
 @misc_router.post('/api/effects')
-async def api_effects(request: Request):
+async def api_effects(request: Request, user: dict = Depends(require_auth)):
     """Уровень визуальных эффектов 0..3; legacy {effects: bool} переводится в уровень."""
     data = await request.json()
     if data and ('effects_level' in data or 'effects' in data):

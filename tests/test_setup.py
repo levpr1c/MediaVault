@@ -76,7 +76,7 @@ def _setup(client, **overrides):
     follow = overrides.pop('follow_redirects', None)
     payload = {
         'username': 'god',
-        'password': 'godpass',
+        'password': 'godpass1',
         'deployment': 'personal',
         'media_dir': '',
         'credentials': {},
@@ -143,7 +143,7 @@ def test_setup_creates_god_and_closes_gate(client):
 
 def test_god_account_can_login_and_reach_admin_api(client):
     assert _setup(client).status_code == 200
-    resp = client.post('/api/login', json={'username': 'god', 'password': 'godpass'})
+    resp = client.post('/api/login', json={'username': 'god', 'password': 'godpass1'})
     assert resp.status_code == 200
     assert resp.json().get('ok') is True
     resp = client.get('/api/settings')

@@ -234,6 +234,44 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
         return await call_next(request)
 
+    # ── Security headers middleware (F-11) ──
+    # Pure ASGI so the headers land on EVERY response (HTML pages, /api/ JSON,
+    # static files, redirects, error responses) regardless of route/handler.
+    # Minimal safe set: nosniff + clickjacking + referrer + CSP frame-ancestors.
+    # A full CSP (default-src 'self') is DEFERRED — portal/login pages rely on
+    # inline scripts and a Three.js shader background; a strict CSP would break
+    # them (see learnings F-11).
+    _SECURITY_HEADERS = {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "frame-ancestors 'none'",
+    }
+
+    class _SecurityHeadersMiddleware:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope['type'] != 'http':
+                return await self.app(scope, receive, send)
+
+            async def send_wrapper(message):
+                if message['type'] == 'http.response.start':
+                    headers = message.get('headers', [])
+                    existing = {k.lower() for k, _ in headers}
+                    extra = [
+                        (k.encode('latin-1'), v.encode('latin-1'))
+                        for k, v in _SECURITY_HEADERS.items()
+                        if k.lower() not in existing
+                    ]
+                    message['headers'] = [*headers, *extra]
+                await send(message)
+
+            await self.app(scope, receive, send_wrapper)
+
+    app.add_middleware(_SecurityHeadersMiddleware)
+
     # ── HTTP метрики (Prometheus): middleware считает requests/duration/errors ──
     from .routes.metrics import register_metrics_middleware
     register_metrics_middleware(app)

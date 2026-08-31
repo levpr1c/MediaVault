@@ -1052,3 +1052,35 @@ def test_pick_folder_returns_null_when_gui_unavailable(auth_client, monkeypatch)
     resp = auth_client.post('/api/pick_folder', json={'type': 'folder'})
     assert resp.status_code == 200
     assert resp.json() == {'path': None}
+
+
+# ── F-11: global security headers middleware ─────────────────────────────
+
+
+def _assert_security_headers(resp):
+    """F-11: every response carries the minimal security-header set."""
+    assert resp.headers.get('x-content-type-options') == 'nosniff'
+    assert resp.headers.get('x-frame-options') == 'DENY'
+    assert resp.headers.get('referrer-policy') == 'no-referrer'
+    assert resp.headers.get('content-security-policy') == "frame-ancestors 'none'"
+
+
+def test_security_headers_on_page(client):
+    """F-11: rendered HTML page (GET /login) carries all security headers."""
+    resp = client.get('/login')
+    assert resp.status_code == 200
+    _assert_security_headers(resp)
+
+
+def test_security_headers_on_api(auth_client):
+    """F-11: /api/ JSON response carries all security headers."""
+    resp = auth_client.get('/api/settings')
+    assert resp.status_code == 200
+    _assert_security_headers(resp)
+
+
+def test_security_headers_on_static(client):
+    """F-11: static file response carries all security headers."""
+    resp = client.get('/static/css/base.css')
+    assert resp.status_code == 200
+    _assert_security_headers(resp)

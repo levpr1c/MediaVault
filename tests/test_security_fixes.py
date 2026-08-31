@@ -729,7 +729,13 @@ async def test_error_no_leak_info(app, monkeypatch):
 
 
 async def test_error_detail_debug(app, monkeypatch):
-    """R8: LOG_LEVEL == 'debug' → str(exc) preserved (monkeypatch auto-restores)."""
+    """R8/F-19: even in debug mode, /api/ handler never leaks str(exc).
+
+    F-19 remediation: the debug-mode leak was removed — the client always gets
+    the generic 'internal_error'; the real exception goes to the log only.
+    """
+    import json
+
     import app.helpers as helpers
 
     monkeypatch.setattr(helpers, 'LOG_LEVEL', 'debug')
@@ -738,7 +744,26 @@ async def test_error_detail_debug(app, monkeypatch):
     for handler in _exception_handlers(app):
         resp = await handler(request, ValueError('secret'))
         assert resp.status_code == 500
-        assert 'secret' in resp.body.decode()
+        body = json.loads(resp.body.decode())
+        assert body == {'error': 'internal_error'}
+        assert 'secret' not in resp.body.decode()
+
+
+async def test_error_traceback_logged(app, caplog):
+    """F-19: the real exception + traceback go to the log, never the client."""
+    import json
+
+    request = _make_request('/api/leak')
+    with caplog.at_level('ERROR', logger='mediavault'):
+        for handler in _exception_handlers(app):
+            resp = await handler(request, ValueError('secret'))
+            assert resp.status_code == 500
+            body = json.loads(resp.body.decode())
+            assert body == {'error': 'internal_error'}
+            assert 'secret' not in resp.body.decode()
+    assert any('secret' in r.message for r in caplog.records), (
+        'the exception detail must be present in the log'
+    )
 
 
 # ── R9 — non-constant-time token comparison in /metrics ──────────────────
@@ -861,6 +886,54 @@ def test_session_https_only_enabled(app):
             set_cookie = resp.headers.get('set-cookie', '').lower()
             assert 'session=' in set_cookie, 'login must persist a session cookie'
             assert 'secure' in set_cookie, 'https_only=True must mark the session cookie Secure over plain http'
+    finally:
+        _state.settings = original_settings
+
+
+def test_session_https_only_public_default(app):
+    """F-9: deployment=public (no explicit session_https_only) → https_only True."""
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        settings = dict(app.state.settings)
+        settings['deployment'] = 'public'
+        settings.pop('session_https_only', None)
+        public_app = create_app(settings=settings)
+        assert _session_https_only(public_app) is True
+    finally:
+        _state.settings = original_settings
+
+
+def test_session_https_only_personal_default(app):
+    """F-9: deployment=personal (no explicit session_https_only) → https_only False."""
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        settings = dict(app.state.settings)
+        settings['deployment'] = 'personal'
+        settings.pop('session_https_only', None)
+        personal_app = create_app(settings=settings)
+        assert _session_https_only(personal_app) is False
+    finally:
+        _state.settings = original_settings
+
+
+def test_session_https_only_explicit_overrides_public(app):
+    """F-9: explicit session_https_only=False wins over deployment=public."""
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        settings = dict(app.state.settings)
+        settings['deployment'] = 'public'
+        settings['session_https_only'] = False
+        app2 = create_app(settings=settings)
+        assert _session_https_only(app2) is False
     finally:
         _state.settings = original_settings
 

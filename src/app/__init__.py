@@ -280,13 +280,17 @@ def create_app(settings: dict | None = None) -> FastAPI:
             _app_state.credential_store = ks
 
     # ── Session middleware ──
+    # F-9: Secure cookie default True on public deployments (explicit setting wins).
+    _https_only = s.get('session_https_only')
+    if _https_only is None:
+        _https_only = s.get('deployment') == 'public'
     app.add_middleware(
         SessionMiddleware,
         secret_key=s.get('secret_key', secrets.token_hex(32)),
         session_cookie='session',
         max_age=86400,
         same_site='lax',
-        https_only=bool(s.get('session_https_only', False)),
+        https_only=bool(_https_only),
     )
 
     # ── Plugin state (used instead of app.extensions) ──
@@ -315,12 +319,13 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception):
-        from .helpers import LOG_LEVEL, log_error
-        log_error('Unhandled exception in %s: %s', request.url.path, exc)
+        from .helpers import log_error
+        # F-19: never leak str(exc) to /api/ clients — log the traceback instead.
+        log_error('Unhandled exception in %s: %s\n%s', request.url.path, exc, traceback.format_exc())
         if request.url.path.startswith('/api/'):
             return JSONResponse(
                 status_code=500,
-                content={'error': 'internal_error' if LOG_LEVEL != 'debug' else str(exc)},
+                content={'error': 'internal_error'},
             )
         return HTMLResponse(
             content='<h1>500</h1><p>Internal Server Error</p>',

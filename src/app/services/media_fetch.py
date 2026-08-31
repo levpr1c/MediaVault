@@ -1,0 +1,135 @@
+"""Media tag fetching: MD5 lookup against Rule34/Danbooru (api_fetch_file helper).
+
+Экспорт: _lock, fetch_file_tags
+"""
+
+import asyncio
+import contextlib
+import os
+from typing import cast
+
+from .. import state as _state
+from ..config import API_DELAY, _DB_PATH
+from ..database import _ensure_categories
+from ..helpers import (
+    log_debug,
+    log_debug_red,
+    log_info_green,
+    log_info_red,
+)
+from .media_helpers import (
+    _ensure_scan_results_table,
+    _get_tag_categories,
+    _mark_tags_found,
+    _mark_tags_not_found,
+    _md5_from_filename,
+    compute_md5,
+    find_file_in_db,
+)
+
+_lock = asyncio.Lock()
+
+
+async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
+    """Fetch tags by MD5 from Rule34 and Danbooru (api_fetch_file helper)."""
+    # Единый кеш API/MD5 живёт в state (state.api_cache/md5_cache) — тот же,
+    # что используют tagfetch и кнопки очистки. Рост dict не ограничен (L4, вне scope).
+    api_cache, md5_cache = _state.api_cache, _state.md5_cache
+    async with _lock:
+        fname_md5 = _md5_from_filename(os.path.basename(rel_path))
+        md5 = md5_cache.get(rel_path)
+        if not md5:
+            md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
+            md5_cache[rel_path] = md5
+        log_debug_red('[FetchFile] md5=%s (fname_md5=%s)', md5, fname_md5)
+        creds = settings.get('credentials', {})
+        log_debug('api_fetch_file API keys: rule34:uid=%s rule34:key=%s danbooru:login=%s danbooru:key=%s',
+                  'SET' if creds.get('rule34', {}).get('uid') else 'MISSING',
+                  'SET' if creds.get('rule34', {}).get('key') else 'MISSING',
+                  'SET' if creds.get('danbooru', {}).get('login') else 'MISSING',
+                  'SET' if creds.get('danbooru', {}).get('key') else 'MISSING')
+        r34_result = api_cache.get(f'{md5}_r34')
+        if r34_result is None:
+            from backends import fetch_tags
+            r34_result = await fetch_tags('rule34', md5, settings)
+            api_cache[f'{md5}_r34'] = r34_result
+            await asyncio.sleep(API_DELAY)
+        else:
+            log_debug_red('[FetchFile] r34 cache HIT')
+        dan_result = api_cache.get(f'{md5}_dan')
+        if dan_result is None:
+            from backends import fetch_tags
+            dan_result = await fetch_tags('danbooru', md5, settings)
+            api_cache[f'{md5}_dan'] = dan_result
+            await asyncio.sleep(API_DELAY)
+        else:
+            log_debug_red('[FetchFile] dan cache HIT')
+        # If MD5 came from filename and only one site found tags → try content MD5 for the other
+        r34_tags0 = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+        dan_tags0 = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+        if fname_md5 and md5 == fname_md5 and (bool(r34_tags0) != bool(dan_tags0)):
+            content_md5 = await asyncio.to_thread(compute_md5, filepath)
+            if content_md5 != fname_md5:
+                missing_r34 = not r34_tags0
+                log_debug('api_fetch_file filename MD5 only found %s, trying content MD5 %s for %s',
+                          'dan' if dan_tags0 else 'r34', content_md5, rel_path)
+                if missing_r34:
+                    r34_result = api_cache.get(f'{content_md5}_r34')
+                    if r34_result is None:
+                        from backends import fetch_tags
+                        r34_result = await fetch_tags('rule34', content_md5, settings)
+                        api_cache[f'{content_md5}_r34'] = r34_result
+                        await asyncio.sleep(API_DELAY)
+                else:
+                    dan_result = api_cache.get(f'{content_md5}_dan')
+                    if dan_result is None:
+                        from backends import fetch_tags
+                        dan_result = await fetch_tags('danbooru', content_md5, settings)
+                        api_cache[f'{content_md5}_dan'] = dan_result
+                        await asyncio.sleep(API_DELAY)
+    # Save Danbooru categories to DB on fetch
+    if isinstance(dan_result, dict) and dan_result.get('tags'):
+        with contextlib.suppress(Exception):
+            await _ensure_categories(dan_result)
+    tag_categories = {}
+    db_tags = ''
+    if os.path.exists(_DB_PATH):
+        row = await find_file_in_db(rel_path, settings)
+        if row:
+            db_tags = row['tags']
+        try:
+            tag_colors, _ = await _get_tag_categories()
+            tag_categories = tag_colors
+        except Exception:
+            pass
+    r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+    dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+    log_debug_red('[FetchFile] r34 tags=%d, dan tags=%d', len(r34_tags), len(dan_tags))
+    if r34_tags or dan_tags:
+        await _ensure_scan_results_table()
+        await _mark_tags_found(rel_path)
+    else:
+        await _ensure_scan_results_table()
+        await _mark_tags_not_found(rel_path)
+    if r34_tags or dan_tags:
+        log_info_green('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
+    else:
+        log_info_red('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
+    r34_map = cast(dict, r34_result)
+    dan_map = cast(dict, dan_result)
+    return {
+        'r34': r34_map.get('tags', []),
+        'r34_image': r34_map.get('file_url', ''),
+        'r34_preview': r34_map.get('preview_url', ''),
+        'dan': dan_map.get('tags', []),
+        'dan_general': dan_map.get('tag_general', []),
+        'dan_artist': dan_map.get('tag_artist', []),
+        'dan_character': dan_map.get('tag_character', []),
+        'dan_copyright': dan_map.get('tag_copyright', []),
+        'dan_meta': dan_map.get('tag_meta', []),
+        'dan_image': dan_map.get('large_file_url', '') or dan_map.get('file_url', ''),
+        'dan_preview': dan_map.get('large_file_url', '') or dan_map.get('preview_url', ''),
+        'db_tags': db_tags,
+        'tag_categories': tag_categories,
+        'md5': md5
+    }

@@ -1,0 +1,373 @@
+"""Media helpers: path normalization, DB lookups, tag categories, scan_results.
+
+Экспорт: _norm_path, _cache_control_header, _relocate_or_clean, _get_tag_categories,
+_folder_sql_clause, find_file_in_db, compute_md5, _md5_from_filename,
+_ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
+_UNTAGGED_SQL, _GALLERY_PER_PAGE_CAP, _GALLERY_SORT_ORDERS, file_info, pick_folder
+"""
+
+import asyncio
+import hashlib
+import os
+import re
+import subprocess
+import time
+
+from PIL import Image
+from sqlalchemy import text
+
+from ..config import _DB_PATH, _IMAGE_EXTS
+from ..database import get_async_session
+from ..helpers import (
+    _RESTRICTED_FOLDERS,
+    log_debug_green,
+    log_error,
+    log_info_green,
+    log_warning,
+)
+from ..plugins import get_plugin_site_folders
+
+
+def _norm_path(path: str) -> str:
+    """Resolve symlinks and normalize path components."""
+    return os.path.abspath(os.path.realpath(path))
+
+
+def _cache_control_header(settings: dict) -> str:
+    mode = settings.get('browser_cache', 'default')
+    if mode == 'nocache':
+        return 'no-cache'
+    if mode == 'reduced':
+        return 'public, max-age=3600'
+    return 'public, max-age=86400, immutable'
+
+
+# Negative-result memo: a missed full-tree walk is cached per (media_dir, basename) so
+# repeated misses (e.g. a comic cover whose file is gone) don't re-walk the whole tree
+# on every request — pathological on FUSE mounts, where one miss takes 12-20s.
+_relocate_negative_cache: dict[tuple[str, str], float] = {}
+_RELOCATE_NEGATIVE_TTL = 600.0
+
+
+async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
+    """Search for a file by basename in media_dir. Update DB or delete stale record."""
+    md = settings.get('media_dir', '')
+    if not md or not os.path.isdir(md):
+        return None
+    basename = os.path.basename(old_rel_path)
+    cache_key = (md, basename)
+    if time.monotonic() - _relocate_negative_cache.get(cache_key, 0.0) < _RELOCATE_NEGATIVE_TTL:
+        return None
+    found = None
+
+    def _walk_find():
+        for root, _, files in os.walk(md):
+            for f in files:
+                if f == basename:
+                    return os.path.join(root, f)
+        return None
+
+    found = await asyncio.to_thread(_walk_find)
+    if found:
+        _relocate_negative_cache.pop(cache_key, None)
+        new_rel = os.path.relpath(found, md)
+        if os.path.exists(_DB_PATH):
+            try:
+                async with get_async_session() as session:
+                    await session.execute(
+                        text('UPDATE files SET path = :new_path WHERE path = :old_path'),
+                        {'new_path': new_rel, 'old_path': old_rel_path},
+                    )
+                    await session.commit()
+                log_info_green('[Relocate] %s → %s', old_rel_path, new_rel)
+            except Exception as e:
+                log_error('[Relocate] DB update failed: %s', e)
+        return found
+    # Guard: if media_dir appears unmounted (empty), do NOT delete records
+    try:
+        entries = [e for e in os.listdir(md) if not e.startswith('.')]
+        if not entries:
+            log_warning('[Relocate] media_dir empty/unmounted, skip delete for %s', old_rel_path)
+            return None
+    except Exception:
+        return None
+    # Not found → delete stale record
+    if os.path.exists(_DB_PATH):
+        try:
+            async with get_async_session() as session:
+                await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': old_rel_path})
+                await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': old_rel_path})
+                await session.commit()
+            log_info_green('[Relocate] Deleted stale DB record: %s', old_rel_path)
+        except Exception as e:
+            log_error('[Relocate] DB delete failed: %s', e)
+    if len(_relocate_negative_cache) > 512:
+        _relocate_negative_cache.clear()
+    _relocate_negative_cache[cache_key] = time.monotonic()
+    return None
+
+
+async def _get_tag_categories() -> tuple[dict, dict]:
+    """Returns ({tag: color}, {tag: (category, color)}) dicts."""
+    try:
+        async with get_async_session() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        'SELECT m.tag_name, m.category, c.color FROM tag_category_members m '
+                        'JOIN tag_categories c ON m.category = c.name'
+                    )
+                )
+            ).fetchall()
+        tag_colors = {}
+        cat_map = {}
+        for tag_name, cat_name, color in rows:
+            tag_colors[tag_name] = color
+            cat_map[tag_name] = (cat_name, color)
+        return tag_colors, cat_map
+    except Exception:
+        return {}, {}
+
+
+def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple[str, dict]:
+    """Return (sql_fragment, named params) for a folder type filter.
+
+    Именованные параметры :<prefix>_likeN — SQLAlchemy text() не поддерживает
+    позиционные `?`; уникальный prefix на каждый вызов позволяет собрать
+    несколько OR-частей в одном WHERE без коллизий имён параметров.
+    SQL-семантика фрагментов идентична исходному sync-коду (только `?` → `:name`).
+    """
+    if ft == 'gallery':
+        return ("folder_type = 'gallery'", {})
+    if ft == 'comics':
+        fdir = settings.get('comics_dir', 'Comics')
+        dl_dir = settings.get('downloads_dir', 'Downloads')
+        return (
+            f'(path LIKE :{prefix}_like1 OR path LIKE :{prefix}_like2)',
+            {f'{prefix}_like1': fdir + '/%', f'{prefix}_like2': dl_dir + '/nhentai/%'},
+        )
+    if ft == 'downloads':
+        dl_dir = settings.get('downloads_dir', 'Downloads')
+        seen_folders = set()
+        like_patterns = []
+        for builtin in ('Rule34', 'Danbooru'):
+            like_patterns.append(f'{dl_dir}/{builtin}/%')
+            seen_folders.add(builtin)
+        plugin_site_folders = get_plugin_site_folders()
+        for _site_name, dl_folder in plugin_site_folders.items():
+            if dl_folder and dl_folder not in seen_folders:
+                like_patterns.append(f'{dl_dir}/{dl_folder}/%')
+                seen_folders.add(dl_folder)
+        placeholders = ' OR '.join(f'path LIKE :{prefix}_like{i}' for i in range(1, len(like_patterns) + 1))
+        params = {f'{prefix}_like{i}': pat for i, pat in enumerate(like_patterns, start=1)}
+        return (f"(folder_type = 'downloads' AND ({placeholders}))", params)
+    return ('1=0', {})
+
+
+async def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
+    """Ищет файл в БД по относительному пути."""
+    if not os.path.exists(_DB_PATH):
+        return None
+    try:
+        attempts = [
+            file_rel_path,
+            '/' + file_rel_path,
+            file_rel_path.lstrip('/'),
+        ]
+        if settings.get('media_dir'):
+            md = settings['media_dir'].rstrip('/')
+            child = os.path.basename(md)
+            if child:
+                attempts.append(child + '/' + file_rel_path.lstrip('/'))
+        attempts.append(os.path.basename(file_rel_path))
+        row = None
+        async with get_async_session() as session:
+            for a in attempts:
+                result = await session.execute(
+                    text('SELECT path, name, tags, type FROM files WHERE path = :path'),
+                    {'path': a},
+                )
+                row = result.fetchone()
+                if row:
+                    break
+        if row:
+            return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
+    except Exception:
+        pass
+    return None
+
+
+def compute_md5(filepath: str) -> str:
+    """CPU-bound MD5 (hashlib + file read). Остаётся sync — из async-роутов
+    вызывается через `asyncio.to_thread` (см. api_fetch_file)."""
+    h = hashlib.md5()
+    with open(filepath, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _md5_from_filename(filename: str) -> str | None:
+    """Extract MD5 hash from filename if it starts with a 32-char hex string.
+
+    Чистый sync-хелпер без I/O (regex) — оставлен sync, вызывается из
+    async-роутов напрямую (микросекунды, блокировать loop не может).
+    """
+    m = re.match(r'^([0-9a-fA-F]{32})', filename)
+    return m.group(1).lower() if m else None
+
+
+async def _ensure_scan_results_table() -> None:
+    """Create the scan_results table for persistent found status."""
+    if not os.path.exists(_DB_PATH):
+        return
+    try:
+        async with get_async_session() as session:
+            await session.execute(
+                text('CREATE TABLE IF NOT EXISTS scan_results (path TEXT PRIMARY KEY, tags_found INTEGER DEFAULT 1, found_at INTEGER NOT NULL)')
+            )
+            await session.commit()
+    except Exception:
+        pass
+
+
+async def _mark_tags_found(rel_path: str) -> None:
+    """Mark a file as having tags found."""
+    if not os.path.exists(_DB_PATH):
+        return
+    try:
+        async with get_async_session() as session:
+            await session.execute(
+                text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 1, :found_at)'),
+                {'path': rel_path, 'found_at': int(time.time())},
+            )
+            await session.commit()
+        log_debug_green('tags_found marked for %s', rel_path)
+    except Exception:
+        pass
+
+
+async def _mark_tags_not_found(rel_path: str) -> None:
+    """Mark a file as checked but no API tags found."""
+    if not os.path.exists(_DB_PATH):
+        return
+    try:
+        async with get_async_session() as session:
+            await session.execute(
+                text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 0, :found_at)'),
+                {'path': rel_path, 'found_at': int(time.time())},
+            )
+            await session.commit()
+        log_error('tags_not_found marked for %s', rel_path)
+    except Exception:
+        pass
+
+
+def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
+    entries = []
+    for name in sorted(os.listdir(safe_path), key=lambda n: (not os.path.isdir(os.path.join(safe_path, n)), n.lower())):
+        full = os.path.join(safe_path, name)
+        if name.lower() in _RESTRICTED_FOLDERS:
+            continue
+        try:
+            rel_path = ''
+            if media_dir:
+                rp = os.path.relpath(full, media_dir)
+                if not rp.startswith('..'):
+                    rel_path = rp
+            entries.append({'name': name, 'path': full, 'rel_path': rel_path, 'is_dir': os.path.isdir(full), 'mtime': int(os.path.getmtime(full)) if not os.path.isdir(full) else 0})
+        except OSError:
+            pass
+    return entries
+
+
+# NOT EXISTS поверх рекурсивного CSV-split колонки files.tags: строка «untagged»,
+# когда ни один токен не пережил trim, исключение мета-тегов
+# ({sound,animated,photo,video,gif}) и исключение аспект-тегов (^\d+:\d+$ —
+# в чистом SQLite: только цифры/двоеточия ∧ ровно одно двоеточие ∧ длина ≥ 3).
+# Семантика зеркалит фронтовый noTagsOnly → NOT _has_non_meta_tags(tags).
+_UNTAGGED_SQL = (
+    "NOT EXISTS ("
+    " WITH RECURSIVE _sp(_tok, _rest) AS ("
+    "   SELECT '', COALESCE(files.tags, '') || ','"
+    "   UNION ALL"
+    "   SELECT substr(_rest, 1, instr(_rest, ',') - 1), substr(_rest, instr(_rest, ',') + 1)"
+    "   FROM _sp WHERE _rest <> ''"
+    " )"
+    " SELECT 1 FROM _sp"
+    " WHERE TRIM(_sp._tok) <> ''"
+    " AND LOWER(TRIM(_sp._tok)) NOT IN ('sound', 'animated', 'photo', 'video', 'gif')"
+    " AND NOT (TRIM(_sp._tok) NOT GLOB '*[^0-9:]*'"
+    "   AND (LENGTH(TRIM(_sp._tok)) - LENGTH(REPLACE(TRIM(_sp._tok), ':', ''))) = 1"
+    "   AND LENGTH(TRIM(_sp._tok)) >= 3)"
+    ")"
+)
+
+# ── /api/gallery pagination + search contract (plan task 3, 7) ──
+_GALLERY_PER_PAGE_CAP = 200
+_GALLERY_SORT_ORDERS: dict[str, str] = {
+    'name': 'name COLLATE NOCASE ASC',
+    'newest': 'mtime DESC',
+    'oldest': 'mtime ASC',
+}
+
+
+async def file_info(raw_path: str, safe: str, settings: dict) -> dict:
+    """Build file info dict: size, dimensions, DB tags (api_fileinfo helper)."""
+    info = {}
+    stat = os.stat(safe)
+    size = stat.st_size
+    if size < 1024:
+        info['size'] = f'{size} B'
+    elif size < 1024 * 1024:
+        info['size'] = f'{size / 1024:.1f} KB'
+    else:
+        info['size'] = f'{size / 1024 / 1024:.1f} MB'
+    ext = os.path.splitext(raw_path)[1].lower()
+    if ext in _IMAGE_EXTS:
+        try:
+            def _open_image():
+                with Image.open(safe) as img:
+                    return f'{img.width}×{img.height}'
+            info['dimensions'] = await asyncio.to_thread(_open_image)
+        except Exception:
+            pass
+    if os.path.exists(_DB_PATH):
+        media_dir = settings.get('media_dir', '')
+        rel_for_db = raw_path
+        if media_dir and raw_path.startswith(media_dir):
+            rel_for_db = os.path.relpath(raw_path, media_dir)
+        row = await find_file_in_db(rel_for_db, settings)
+        if row:
+            info['db_tags'] = row['tags']
+            try:
+                tag_colors, _ = await _get_tag_categories()
+                info['tag_categories'] = tag_colors
+            except Exception:
+                info['tag_categories'] = {}
+        else:
+            info['db_tags'] = ''
+            info['tag_categories'] = {}
+    return info
+
+
+def pick_folder(pick_type: str) -> dict:
+    """Open system folder picker dialog (zenity → kdialog), None on failure.
+
+    Hybrid (F-7): try zenity → kdialog as before, but when neither is available
+    (FileNotFoundError, timeout, or empty stdout) return ``{'path': None}`` so the
+    frontend can fall back to a manual-input modal instead of failing with 400.
+    """
+    if pick_type == 'folder':
+        zenity_cmd = ['zenity', '--file-selection', '--directory', '--title=Select folder']
+        kdialog_cmd = ['kdialog', '--getexistingdirectory', '--title=Select folder']
+        for cmd in [zenity_cmd, kdialog_cmd]:
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                if r.returncode == 0 and r.stdout.strip():
+                    return {'path': r.stdout.strip()}
+            except FileNotFoundError:
+                continue
+            except subprocess.TimeoutExpired:
+                continue
+    return {'path': None}

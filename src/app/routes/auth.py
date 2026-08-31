@@ -254,6 +254,17 @@ async def api_account_change_username(request: Request, user: dict = Depends(req
                 return JSONResponse(status_code=404, content={'error': 'user_not_found'})
             if not check_password_hash(row[0], password):
                 return JSONResponse(status_code=403, content={'error': 'wrong_password'})
+            # F-16: UNIQUE-проверка ДО UPDATE — дубликат имени → 409 (account confusion).
+            # Сравнение в Python (.lower()) совпадает с семантикой api_login, который
+            # приводит username к нижнему регистру; SQLite LOWER() не покрывает Unicode.
+            taken = (
+                await session.execute(
+                    text('SELECT username FROM users WHERE id != :id'),
+                    {'id': request.session['user_id']},
+                )
+            ).fetchall()
+            if any(row[0].lower() == username.lower() for row in taken):
+                return JSONResponse(status_code=409, content={'error': 'username_taken'})
             await session.execute(
                 text('UPDATE users SET username = :username WHERE id = :id'),
                 {'username': username, 'id': request.session['user_id']},

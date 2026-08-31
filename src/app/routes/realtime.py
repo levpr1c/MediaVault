@@ -13,9 +13,10 @@ import contextlib
 import json
 from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
+from ..auth import _has_users, require_auth
 from ..helpers import log_error, log_info
 from ..state import spawn_task
 
@@ -146,8 +147,11 @@ async def _scan_progress_stream(request: Request) -> AsyncGenerator[str, None]:
 
 
 @realtime_router.get('/scan-progress')
-async def api_scan_progress_sse(request: Request):
+async def api_scan_progress_sse(request: Request, user: dict = Depends(require_auth)):
     """SSE endpoint: live scan progress stream.
+
+    Auth: Depends(require_auth) — анонимные запросы получают 401
+    (F-10: scan-activity disclosure + per-client asyncio.Queue surface).
 
     Response headers:
         Cache-Control: no-cache
@@ -177,6 +181,10 @@ async def api_scan_progress_sse(request: Request):
 async def websocket_scan_progress(websocket: WebSocket) -> None:
     """WebSocket endpoint: live scan progress stream.
 
+    Auth: проверка сессионной cookie ДО accept() — неаутентифицированные
+    подключения отклоняются (F-10). При отсутствии пользователей в БД —
+    open-access (как require_auth).
+
     Альтернатива SSE — отправляет тот же прогресс через WebSocket.
     Формат сообщений идентичен SSE: JSON dict.
 
@@ -184,6 +192,12 @@ async def websocket_scan_progress(websocket: WebSocket) -> None:
         const ws = new WebSocket(`ws://${location.host}/api/ws/scan`);
         ws.onmessage = (e) => { const data = JSON.parse(e.data); ... };
     """
+    # ── Auth gate (F-10): reject unauthenticated handshakes ─────────────
+    if await _has_users() and not websocket.session.get('authenticated'):
+        log_info('realtime: rejecting unauthenticated ws/scan connection')
+        await websocket.close(code=1008)  # policy violation — handshake denied
+        return
+
     await websocket.accept()
     q = await _broadcaster.subscribe()
     try:

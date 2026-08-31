@@ -1,6 +1,6 @@
 """Аутентификация для FastAPI: Depends-функции + exception handler.
 
-Экспорт: require_auth, require_admin, api_error_handler,
+Экспорт: require_auth, require_admin,
          _has_users, _has_users_sync, _invalidate_users_cache,
          _admin_required, _auth_required
 """
@@ -69,6 +69,12 @@ async def require_auth(request: Request) -> dict[str, str | bool]:
     Возвращает dict с user info или бросает HTTPException.
     """
     if not await _has_users():
+        # F-22 (INFO): zero-user open-access gate — synthetic admin until first /setup.
+        # ⚠ RISK: on a PUBLIC deployment before /setup completes, every unauthenticated
+        # request is auto-authed as admin (full access). Documented bootstrap: the
+        # auth_redirect_middleware 303s non-API paths to /setup while no users exist,
+        # so the exposure window is only between first boot and /setup completion.
+        # Do NOT remove this gate without replacing it with an explicit bootstrap flow.
         log_debug_red('[Auth] require_auth: path=%s, has_users=False (no users -> auto-auth as admin)', request.url.path)
         return {'authenticated': True, 'username': 'admin', 'role': 'admin'}
 
@@ -129,17 +135,3 @@ def _admin_required(request: Request) -> None | JSONResponse:
         return JSONResponse(status_code=403, content={'error': 'forbidden', 'message': 'Admin role required'})
     return None
 
-
-# ── Exception handler для API-роутов ──────────────────────
-
-
-async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Exception handler: ловит исключения в API-роутах, возвращает JSON."""
-    log_error('API error in %s: %s', request.url.path, exc)
-    if LOG_LEVEL == 'debug':
-        import traceback
-        log_debug('  Traceback:\n%s', traceback.format_exc())
-    return JSONResponse(
-        status_code=500,
-        content={'error': 'internal_error' if LOG_LEVEL != 'debug' else str(exc)},
-    )

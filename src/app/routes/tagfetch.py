@@ -13,13 +13,13 @@ import re
 import time
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 from typing import cast
 
-from ..auth import _admin_required
+from ..auth import _admin_required, require_auth
 from ..config import (
     API_DELAY,
     _DB_PATH,
@@ -870,7 +870,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
 
 # Статус автосканирования для списка файлов.
 @tagfetch_router.post('/api/auto_status')
-async def api_auto_status(request: Request):
+async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     paths = data.get('paths', []) if data else []
     if not paths:
@@ -912,7 +912,7 @@ async def api_auto_status(request: Request):
 
 # Статус проверки для списка файлов (ручной режим Tagfetch).
 @tagfetch_router.post('/api/check_status')
-async def api_check_status(request: Request):
+async def api_check_status(request: Request, user: dict = Depends(require_auth)):
     """Return per-file status (db/found/not_found/no_tags) for a list of file paths."""
     data = await request.json()
     paths = data.get('paths', []) if data else []
@@ -1038,7 +1038,7 @@ async def api_clear_cache(request: Request):
 
 # Популярные теги: GET — глобальная статистика.
 @tagfetch_router.get('/api/popular_tags')
-async def api_popular_tags_get(request: Request):
+async def api_popular_tags_get(request: Request, user: dict = Depends(require_auth)):
     """Return aggregated list of popular tags (global counts from all files)."""
     if not os.path.exists(_DB_PATH):
         return {'tags': []}
@@ -1065,7 +1065,7 @@ async def api_popular_tags_get(request: Request):
 
 # Популярные теги: POST — по конкретным путям.
 @tagfetch_router.post('/api/popular_tags')
-async def api_popular_tags_post(request: Request):
+async def api_popular_tags_post(request: Request, user: dict = Depends(require_auth)):
     """Return contextual tag counts for given paths."""
     if not os.path.exists(_DB_PATH):
         return {'tags': []}
@@ -1097,7 +1097,7 @@ async def api_popular_tags_post(request: Request):
 
 # ── Единый эндпоинт категорий (GET — чтение) ──
 @tagfetch_router.get('/api/categories')
-async def api_categories_get(request: Request):
+async def api_categories_get(request: Request, user: dict = Depends(require_auth)):
     """GET: return categories with tags/colors."""
     if not os.path.exists(_DB_PATH):
         return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}

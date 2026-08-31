@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from ..auth import require_admin
+from ..auth import require_admin, require_auth
 from ..config import (
     _CBZ_MAX_ENTRIES,
     _CBZ_MAX_ENTRY_BYTES,
@@ -52,7 +52,7 @@ def _safe_media_path(requested_path, allow_restricted=False):
 # ── Поиск комиксов по названию. ──
 
 @comics_router.get('/api/comics/search')
-async def api_comics_search(request: Request):
+async def api_comics_search(request: Request, user: dict = Depends(require_auth)):
     q = (request.query_params.get('q', '') or '').strip().lower()
     if not q:
         return []
@@ -82,7 +82,7 @@ async def api_comics_search(request: Request):
 # ── Список всех комиксов. ──
 
 @comics_router.get('/api/comics/list')
-async def api_comics_list(request: Request):
+async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
     try:
         async with get_async_session() as session:
             rows = (
@@ -166,7 +166,7 @@ async def api_comics_delete(request: Request, admin_user: dict = Depends(require
 # ── Данные комикса со страницами. ──
 
 @comics_router.post('/api/comics/get')
-async def api_comics_get(request: Request):
+async def api_comics_get(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})

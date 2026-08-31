@@ -1,6 +1,6 @@
 """Unit tests for nhentai gallery page building (page sizes for aspect pre-size)."""
 
-from src.app.routes.content_search import _build_nhentai_gallery_pages
+from app.services.content_search_gallery import _build_nhentai_gallery_pages
 
 
 def test_build_nhentai_gallery_pages_with_sizes():

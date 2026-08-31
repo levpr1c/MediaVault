@@ -1,0 +1,210 @@
+"""Tagfetch operations — business-logic bodies extracted from routes/tagfetch.py.
+
+Holds the heavy DB/SSE logic behind the tagfetch router handlers so the router
+stays thin. No route handlers here — only callable operations.
+"""
+
+import asyncio
+import os
+import time
+
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.engine import CursorResult
+from typing import cast
+
+from ..config import (
+    _DB_PATH,
+    _get_file_type,
+    _get_image_dimensions,
+    _safe_media_path,
+    compute_md5,
+)
+from ..database import (
+    _ensure_categories,
+    _ensure_r34_categories,
+    _has_non_meta_tags,
+    find_file_in_db,
+    get_async_session,
+)
+from ..helpers import log_debug, log_error, log_info
+from ..services.cache import invalidate_tag_read_caches, tag_read_cache
+from ..services.tagfetch_helpers import merge_tags
+from ..state import (
+    BROWSE_CACHE_TTL,
+    api_cache,
+    browse_status_cache,
+    md5_cache,
+    settings,
+)
+from ..tasks.scan import (
+    ensure_scan_results_table,
+    get_aspect_ratio_tag,
+    get_auto_tags,
+    mark_tags_found,
+    mark_tags_not_found,
+)
+
+
+async def check_status(paths: list[str]) -> dict:
+    """Return per-file status (db/found/not_found/no_tags) for a list of file paths."""
+    await ensure_scan_results_table()
+
+    now = time.time()
+    cached_folder = browse_status_cache.get('_current_folder', {})
+    uncached = []
+    result = {}
+    for p in paths:
+        entry = cached_folder.get(p)
+        if entry and (now - entry[1]) < BROWSE_CACHE_TTL:
+            result[p] = entry[0]
+        else:
+            uncached.append(p)
+
+    if not uncached:
+        return result
+
+    try:
+        _folder = paths[0].rsplit('/', 1)[0] if '/' in paths[0] else ''
+    except Exception:
+        _folder = ''
+
+    all_variants: list[str] = []
+    variant_map: dict[str, list[str]] = {}
+    for p in uncached:
+        variants = [p, '/' + p, p.lstrip('/')]
+        if settings.get('media_dir'):
+            md = str(settings['media_dir']).rstrip('/')
+            child = os.path.basename(md)
+            if child:
+                variants.append(child + '/' + p.lstrip('/'))
+        variants.append(os.path.basename(p))
+        variant_map[p] = variants
+        all_variants.extend(variants)
+
+    unique_variants = list(set(all_variants))
+    found_map: dict[str, dict] = {}
+    if unique_variants:
+        try:
+            async with get_async_session() as session:
+                placeholders = ', '.join(f':v{i}' for i in range(len(unique_variants)))
+                params = {f'v{i}': v for i, v in enumerate(unique_variants)}
+                result_q = await session.execute(
+                    text(f'SELECT path, name, tags, type FROM files WHERE path IN ({placeholders})'),
+                    params,
+                )
+                for row in result_q.fetchall():
+                    found_map[row[0]] = {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
+        except Exception:
+            pass
+
+    scan_found: set[str] = set()
+    scan_not_found: set[str] = set()
+    if uncached:
+        try:
+            async with get_async_session() as session:
+                placeholders = ', '.join(f':p{i}' for i in range(len(uncached)))
+                params = {f'p{i}': p for i, p in enumerate(uncached)}
+                sr = await session.execute(
+                    text(f'SELECT path, tags_found FROM scan_results WHERE path IN ({placeholders})'),
+                    params,
+                )
+                for row in sr.fetchall():
+                    if row[1]:
+                        scan_found.add(row[0])
+                    else:
+                        scan_not_found.add(row[0])
+        except Exception:
+            pass
+
+    for p in uncached:
+        status = 'no_tags'
+        has_db_tags = False
+        for v in variant_map[p]:
+            if v in found_map and _has_non_meta_tags(found_map[v]['tags']):
+                has_db_tags = True
+                break
+        if has_db_tags:
+            status = 'db'
+        elif p in scan_found or any(v in scan_found for v in variant_map[p]):
+            status = 'found'
+        elif p in scan_not_found or any(v in scan_not_found for v in variant_map[p]):
+            status = 'not_found'
+        else:
+            md5 = md5_cache.get(p, '')
+            if md5:
+                r34 = api_cache.get(f'{md5}_r34', {})
+                dan = api_cache.get(f'{md5}_dan', {})
+                if (isinstance(r34, dict) and r34.get('tags')) or (isinstance(dan, dict) and dan.get('tags')):
+                    status = 'found'
+        result[p] = status
+        if _folder:
+            browse_status_cache.setdefault('_current_folder', {})[p] = (status, now)
+
+    return result
+
+
+async def categories_post(data: dict) -> dict | JSONResponse:
+    """POST: mutate categories (admin only). Returns dict or JSONResponse."""
+    if not os.path.exists(_DB_PATH):
+        return JSONResponse(status_code=500, content={'error': 'no database'})
+    try:
+        if data is None:
+            return JSONResponse(status_code=400, content={'error': 'no data'})
+        action = data.get('action', '')
+        async with get_async_session() as session:
+            if action == 'add_category':
+                await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"), {'name': data['name'], 'color': data.get('color', '#888888')})
+            elif action == 'assign_tag':
+                existing = (await session.execute(text("SELECT source FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})).fetchone()
+                source = existing[0] if existing else data.get('source', 'manual')
+                await session.execute(text("INSERT OR IGNORE INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': data['tag'], 'cat': data['category'], 'source': source, 'ts': int(time.time())})
+            elif action == 'add_tag':
+                tag_name = data.get('tag_name') or data.get('tag')
+                cat_name = data.get('cat_name') or data.get('category')
+                log_debug('[Tagfetch] add_tag: tag=%s category=%s source=%s', tag_name, cat_name, data.get('source', 'manual'))
+                existing = (await session.execute(text("SELECT category, source FROM tag_category_members WHERE tag_name = :tag"), {'tag': tag_name})).fetchone()
+                if existing:
+                    existing_category = existing[0]
+                    source = existing[1]
+                    if existing_category != cat_name:
+                        log_debug('[Tagfetch] add_tag: tag=%s conflict — exists in category=%s, requested=%s', tag_name, existing_category, cat_name)
+                        return {'ok': True, 'conflict': True, 'existing_category': existing_category}
+                    else:
+                        log_debug('[Tagfetch] add_tag: tag=%s already exists in category=%s (source=%s, unchanged)', tag_name, existing_category, source)
+                        return {'ok': True, 'already_exists': True}
+                source = data.get('source', 'manual')
+                # Parent row must exist, else the member row is an orphan invisible
+                # on the Categories page (it reads strictly FROM tag_categories).
+                await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"), {'name': cat_name, 'color': '#999999'})
+                cur = await session.execute(text("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': tag_name, 'cat': cat_name, 'source': source, 'ts': int(time.time())})
+                if cast(CursorResult, cur).rowcount > 0:
+                    log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
+            elif action == 'remove_tag':
+                await session.execute(text("DELETE FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})
+            elif action == 'rename':
+                await session.execute(text("UPDATE tag_categories SET name = :new_name WHERE name = :old_name"), {'new_name': data['new_name'], 'old_name': data['old_name']})
+            elif action == 'rename_tag':
+                old = data['old_tag']
+                new = data['new_tag']
+                await session.execute(text("UPDATE tag_category_members SET tag_name = :new WHERE tag_name = :old"), {'new': new, 'old': old})
+                await session.execute(text("UPDATE files SET tags = REPLACE(tags, :old, :new) WHERE tags LIKE :like"), {'old': old, 'new': new, 'like': '%' + old + '%'})
+            elif action == 'delete_category':
+                name = data['name']
+                await session.execute(text("DELETE FROM tag_category_members WHERE category = :cat"), {'cat': name})
+                await session.execute(text("DELETE FROM tag_categories WHERE name = :name"), {'name': name})
+            elif action == 'update_color':
+                await session.execute(text("UPDATE tag_categories SET color = :color WHERE name = :name"), {'color': data['color'], 'name': data['name']})
+            elif action == 'delete_all':
+                await session.execute(text("DELETE FROM tag_category_members"))
+                await session.execute(text("DELETE FROM tag_categories"))
+            elif action == 'check_exists':
+                exists = (await session.execute(text("SELECT 1 FROM tag_categories WHERE name = :name"), {'name': data['name']})).fetchone() is not None
+                return {'exists': exists}
+            await session.commit()
+        invalidate_tag_read_caches(reason=f'categories:{action}')
+        return {'ok': True}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={'error': str(e)})
+
+

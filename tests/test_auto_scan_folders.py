@@ -21,7 +21,7 @@ import time
 import pytest
 
 from app.config import _DB_PATH
-from app.routes.tagfetch import _filter_paths_by_folders
+from app.services.tagfetch_helpers import _filter_paths_by_folders
 from app.state import settings
 
 # ── Pure function ────────────────────────────────────────────────────────

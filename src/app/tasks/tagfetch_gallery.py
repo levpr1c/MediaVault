@@ -1,0 +1,249 @@
+"""Gallery tagfetch background tasks — extracted from routes/tagfetch.py.
+
+Background coroutine for gallery auto-tagfetch and the HTTP lookup worker used
+by the SSE auto_scan stream. No route handlers here.
+"""
+
+import asyncio
+import os
+import time
+
+from sqlalchemy import text
+
+from backends import fetch_tags
+
+from ..config import (
+    API_DELAY,
+    _get_file_type,
+    _get_image_dimensions,
+    _md5_from_filename,
+    _safe_media_path,
+    compute_md5,
+)
+from ..database import (
+    _ensure_categories,
+    _ensure_r34_categories,
+    _has_non_meta_tags,
+    find_file_in_db,
+    get_async_session,
+)
+from ..helpers import log_debug, log_error, log_info
+from ..services.tagfetch_helpers import (
+    _content_md5_sync,
+    _walk_tree,
+    merge_tags,
+)
+from ..state import api_cache, md5_cache, scan_progress, scan_progress_lock, settings
+from ..tasks.scan import (
+    ensure_auto_scan_table,
+    ensure_scan_results_table,
+    get_auto_tags,
+    is_auto_scanned,
+    mark_auto_scanned,
+    mark_tags_found,
+    mark_tags_not_found,
+    was_tags_not_found,
+)
+
+
+async def _gallery_auto_tagfetch_bg(media_dir):
+    """Walk gallery files (non-Comics/nHentai), fetch tags via R34+Dan, save to DB."""
+    async with scan_progress_lock:
+        scan_progress['status'] = 'scanning'
+        scan_progress['type'] = 'gallery_tagfetch'
+        scan_progress['current_folder'] = 'tagfetch'
+        scan_progress['total_folders'] = 0
+        scan_progress['folders_done'] = 0
+        scan_progress['error'] = ''
+    log_info('gallery_auto_tagfetch: starting background task')
+
+    all_files = []
+    for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
+        for f in files:
+            if f.startswith('.'):
+                continue
+            rel = os.path.relpath(os.path.join(root, f), media_dir)
+            if rel.startswith('Comics/') or rel.startswith('Downloads/nHentai/'):
+                continue
+            all_files.append(rel)
+
+    total = len(all_files)
+    log_info('gallery_auto_tagfetch: found %d files', total)
+
+    await ensure_auto_scan_table()
+    await ensure_scan_results_table()
+
+    saved = errors = skipped = 0
+    for idx, rel_path in enumerate(all_files, 1):
+        try:
+            filepath = _safe_media_path(rel_path, settings)
+            if not filepath or not os.path.exists(filepath):
+                skipped += 1
+                continue
+
+            existing = await find_file_in_db(rel_path)
+            if existing and _has_non_meta_tags(existing['tags']):
+                skipped += 1
+                continue
+            if await was_tags_not_found(rel_path):
+                skipped += 1
+                continue
+            if await is_auto_scanned(rel_path):
+                skipped += 1
+                continue
+
+            fname_md5 = _md5_from_filename(os.path.basename(rel_path))
+            md5 = md5_cache.get(rel_path)
+            if not md5:
+                md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
+                md5_cache[rel_path] = md5
+
+            r34_result = await fetch_tags('rule34', md5, settings)
+            await asyncio.sleep(API_DELAY)
+            api_cache[f'{md5}_r34'] = r34_result
+            dan_result = await fetch_tags('danbooru', md5, settings)
+            await asyncio.sleep(API_DELAY)
+            api_cache[f'{md5}_dan'] = dan_result
+
+            r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+            dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+            if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
+                content_md5 = await asyncio.to_thread(compute_md5, filepath)
+                if content_md5 != fname_md5:
+                    if not r34_tags:
+                        r34_result = await fetch_tags('rule34', content_md5, settings)
+                        await asyncio.sleep(API_DELAY)
+                        api_cache[f'{content_md5}_r34'] = r34_result
+                    if not dan_tags:
+                        dan_result = await fetch_tags('danbooru', content_md5, settings)
+                        await asyncio.sleep(API_DELAY)
+                        api_cache[f'{content_md5}_dan'] = dan_result
+                    r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+                    dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+            if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
+                r34_result = await fetch_tags('rule34', fname_md5, settings)
+                await asyncio.sleep(API_DELAY)
+                api_cache[f'{fname_md5}_r34'] = r34_result
+                dan_result = await fetch_tags('danbooru', fname_md5, settings)
+                await asyncio.sleep(API_DELAY)
+                api_cache[f'{fname_md5}_dan'] = dan_result
+                r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+                dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+            all_tags = list(set(r34_tags + dan_tags))
+            has_tags = bool(all_tags)
+
+            await mark_auto_scanned(rel_path)
+            if has_tags:
+                await mark_tags_found(rel_path)
+            else:
+                await mark_tags_not_found(rel_path)
+
+            if has_tags:
+                async with get_async_session() as session:
+                    existing_tags = existing['tags'] if existing else ''
+                    auto_tags_str = await get_auto_tags(filepath)
+                    auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
+                    merged = merge_tags(existing_tags, all_tags + auto_tags_list)
+
+                    if existing:
+                        await session.execute(text('UPDATE files SET tags = :tags WHERE path = :path'), {'tags': merged, 'path': rel_path})
+                    else:
+                        fname = os.path.basename(rel_path)
+                        ext = os.path.splitext(fname)[1].lower()
+                        ftype = _get_file_type(ext)
+                        size = os.path.getsize(filepath)
+                        mtime = int(os.path.getmtime(filepath))
+                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype == 'image' else (0, 0)
+                        await session.execute(
+                            text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
+                                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
+                            {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time())}
+                        )
+                    await session.commit()
+
+                if dan_tags:
+                    await _ensure_categories(dan_result)
+                if r34_tags:
+                    await _ensure_r34_categories(r34_tags)
+
+            if total > 0 and idx % 10 == 0:
+                async with scan_progress_lock:
+                    scan_progress['folders_done'] = idx
+                    scan_progress['total_folders'] = total
+                    scan_progress['current_folder'] = rel_path
+
+            saved += 1
+            log_debug('gallery_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
+        except Exception as e:
+            log_error('gallery_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
+            errors += 1
+
+    async with scan_progress_lock:
+        scan_progress['status'] = 'done'
+        scan_progress['folders_done'] = total
+        scan_progress['total_folders'] = total
+        scan_progress['current_folder'] = ''
+    log_info('gallery_auto_tagfetch done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
+
+
+async def _do_lookup(item):
+    """Lookup worker: does ONLY HTTP lookups, returns result dict. NO DB access.
+
+    Async-версия (Todo 14): раньше была thread-worker'ом, теперь выполняется
+    как asyncio-задача (конкурентность — Semaphore(4) в api_auto_scan).
+    """
+    from backends import fetch_tags as _fetch_tags
+
+    rel_path = item['rel_path']
+    filepath = item['filepath']
+    md5 = item['md5']
+    fname_md5 = item.get('fname_md5')
+    settings = item['settings']
+
+    r34_result = await _fetch_tags('rule34', md5, settings)
+    await asyncio.sleep(API_DELAY)
+    dan_result = await _fetch_tags('danbooru', md5, settings)
+    await asyncio.sleep(API_DELAY)
+
+    r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+    dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+    # Content MD5 fallback if filename-MD5 only hit one site
+    if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
+        content_md5 = await asyncio.to_thread(_content_md5_sync, filepath)
+        if content_md5 and content_md5 != fname_md5:
+            log_debug('auto_scan filename MD5 only found %s, trying content MD5 %s for %s',
+                      'dan' if dan_tags else 'r34', content_md5, rel_path)
+            if not r34_tags:
+                r34_result = await _fetch_tags('rule34', content_md5, settings)
+                await asyncio.sleep(API_DELAY)
+            if not dan_tags:
+                dan_result = await _fetch_tags('danbooru', content_md5, settings)
+                await asyncio.sleep(API_DELAY)
+            r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+            dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+    # Filename MD5 fallback
+    if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
+        log_debug('auto_scan trying filename MD5 %s for %s', fname_md5, rel_path)
+        r34_result = await _fetch_tags('rule34', fname_md5, settings)
+        await asyncio.sleep(API_DELAY)
+        dan_result = await _fetch_tags('danbooru', fname_md5, settings)
+        await asyncio.sleep(API_DELAY)
+        r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
+        dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
+
+    all_tags = list(set(r34_tags + dan_tags))
+
+    return {
+        'rel_path': rel_path,
+        'r34_result': r34_result,
+        'dan_result': dan_result,
+        'r34_tags': r34_tags,
+        'dan_tags': dan_tags,
+        'all_tags': all_tags,
+        'has_tags': bool(all_tags),
+    }

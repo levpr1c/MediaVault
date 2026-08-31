@@ -373,7 +373,7 @@ class _FakeJRClient:
 def _patch_jr_gallery_deps(monkeypatch) -> None:
     monkeypatch.setattr("backends.joyreactor.client.GraphQLClient", _FakeJRClient)
     monkeypatch.setattr(
-        "app.routes.content_search.load_settings",
+        "app.services.content_search_gallery.load_settings",
         lambda: {
             "prefetch_jr_gallery": True,
             "credentials": {"joyreactor": {"username": "testuser", "password": "secret"}},
@@ -382,11 +382,8 @@ def _patch_jr_gallery_deps(monkeypatch) -> None:
 
 
 async def test_gallery_endpoint_writes_prefetch_cache(monkeypatch):
-    from app.routes.content_search import (
-        _jr_prefetch_cache,
-        _jr_prefetch_cache_ts,
-        api_content_search_joyreactor_gallery,
-    )
+    from app.routes.content_search import api_content_search_joyreactor_gallery
+    from app.services.content_search_gallery import _jr_prefetch_cache, _jr_prefetch_cache_ts
 
     _jr_prefetch_cache.clear()
     _jr_prefetch_cache_ts.clear()
@@ -403,11 +400,8 @@ async def test_gallery_endpoint_writes_prefetch_cache(monkeypatch):
 
 
 async def test_unified_gallery_writes_prefetch_cache(monkeypatch):
-    from app.routes.content_search import (
-        _jr_prefetch_cache,
-        _jr_prefetch_cache_ts,
-        api_content_search_gallery,
-    )
+    from app.routes.content_search import api_content_search_gallery
+    from app.services.content_search_gallery import _jr_prefetch_cache, _jr_prefetch_cache_ts
 
     _jr_prefetch_cache.clear()
     _jr_prefetch_cache_ts.clear()

@@ -2,12 +2,14 @@
 
 Экспорт: _norm_path, _cache_control_header, _relocate_or_clean, _get_tag_categories,
 _folder_sql_clause, find_file_in_db, compute_md5, _md5_from_filename,
+compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
 _ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
 _UNTAGGED_SQL, _GALLERY_PER_PAGE_CAP, _GALLERY_SORT_ORDERS, file_info, pick_folder
 """
 
 import asyncio
 import hashlib
+import math
 import os
 import re
 import subprocess
@@ -16,7 +18,7 @@ import time
 from PIL import Image
 from sqlalchemy import text
 
-from ..config import _DB_PATH, _IMAGE_EXTS
+from ..config import _AUDIO_EXTS, _AUTO_TAG_MAP, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS
 from ..database import get_async_session
 from ..helpers import (
     _RESTRICTED_FOLDERS,
@@ -43,14 +45,12 @@ def _cache_control_header(settings: dict) -> str:
 
 
 # Negative-result memo: a missed full-tree walk is cached per (media_dir, basename) so
-# repeated misses (e.g. a comic cover whose file is gone) don't re-walk the whole tree
-# on every request — pathological on FUSE mounts, where one miss takes 12-20s.
+# repeated misses don't re-walk the whole tree — pathological on FUSE mounts.
 _relocate_negative_cache: dict[tuple[str, str], float] = {}
 _RELOCATE_NEGATIVE_TTL = 600.0
 
 
 async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
-    """Search for a file by basename in media_dir. Update DB or delete stale record."""
     md = settings.get('media_dir', '')
     if not md or not os.path.isdir(md):
         return None
@@ -83,7 +83,6 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
             except Exception as e:
                 log_error('[Relocate] DB update failed: %s', e)
         return found
-    # Guard: if media_dir appears unmounted (empty), do NOT delete records
     try:
         entries = [e for e in os.listdir(md) if not e.startswith('.')]
         if not entries:
@@ -91,7 +90,6 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
             return None
     except Exception:
         return None
-    # Not found → delete stale record
     if os.path.exists(_DB_PATH):
         try:
             async with get_async_session() as session:
@@ -108,7 +106,6 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
 
 
 async def _get_tag_categories() -> tuple[dict, dict]:
-    """Returns ({tag: color}, {tag: (category, color)}) dicts."""
     try:
         async with get_async_session() as session:
             rows = (
@@ -130,13 +127,6 @@ async def _get_tag_categories() -> tuple[dict, dict]:
 
 
 def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple[str, dict]:
-    """Return (sql_fragment, named params) for a folder type filter.
-
-    Именованные параметры :<prefix>_likeN — SQLAlchemy text() не поддерживает
-    позиционные `?`; уникальный prefix на каждый вызов позволяет собрать
-    несколько OR-частей в одном WHERE без коллизий имён параметров.
-    SQL-семантика фрагментов идентична исходному sync-коду (только `?` → `:name`).
-    """
     if ft == 'gallery':
         return ("folder_type = 'gallery'", {})
     if ft == 'comics':
@@ -198,8 +188,7 @@ async def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
 
 
 def compute_md5(filepath: str) -> str:
-    """CPU-bound MD5 (hashlib + file read). Остаётся sync — из async-роутов
-    вызывается через `asyncio.to_thread` (см. api_fetch_file)."""
+    """CPU-bound MD5 (hashlib + file read); sync — вызывается через asyncio.to_thread."""
     h = hashlib.md5()
     with open(filepath, 'rb') as f:
         for chunk in iter(lambda: f.read(65536), b''):
@@ -208,13 +197,59 @@ def compute_md5(filepath: str) -> str:
 
 
 def _md5_from_filename(filename: str) -> str | None:
-    """Extract MD5 hash from filename if it starts with a 32-char hex string.
-
-    Чистый sync-хелпер без I/O (regex) — оставлен sync, вызывается из
-    async-роутов напрямую (микросекунды, блокировать loop не может).
-    """
+    """Extract MD5 hash from filename if it starts with a 32-char hex string."""
     m = re.match(r'^([0-9a-fA-F]{32})', filename)
     return m.group(1).lower() if m else None
+
+
+def compute_dhash(filepath: str) -> str:
+    """Compute difference hash (dHash) for an image file. Returns 16-char hex string or empty string on failure."""
+    try:
+        Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
+        with Image.open(filepath) as img:
+            gray = img.convert('L')
+            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
+            data = small.tobytes()
+            bits = []
+            for y in range(8):
+                row = y * 9
+                for x in range(8):
+                    bits.append('1' if data[row + x] > data[row + x + 1] else '0')
+            hex_str = hex(int(''.join(bits), 2))[2:]
+            return hex_str.zfill(16)
+    except Exception:
+        return ''
+
+
+def get_image_dimensions(filepath: str) -> tuple[int, int]:
+    """Returns (width, height) tuple or (0, 0) for non-image files."""
+    try:
+        with Image.open(filepath) as img:
+            return img.width, img.height
+    except Exception:
+        return 0, 0
+
+
+def get_file_type(ext: str) -> str:
+    """Returns 'image', 'video', 'audio', or 'other' based on file extension."""
+    if ext in _IMAGE_EXTS:
+        return 'image'
+    if ext in _VIDEO_EXTS:
+        return 'video'
+    if ext in _AUDIO_EXTS:
+        return 'audio'
+    return 'other'
+
+
+def get_aspect_ratio_tag(width: int, height: int) -> str:
+    """Return aspect ratio tag like '16:9', '4:3' from width/height."""
+    if not width or not height:
+        return ''
+    try:
+        g = math.gcd(width, height)
+        return f'{width // g}:{height // g}'
+    except Exception:
+        return ''
 
 
 async def _ensure_scan_results_table() -> None:
@@ -281,11 +316,8 @@ def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
     return entries
 
 
-# NOT EXISTS поверх рекурсивного CSV-split колонки files.tags: строка «untagged»,
-# когда ни один токен не пережил trim, исключение мета-тегов
-# ({sound,animated,photo,video,gif}) и исключение аспект-тегов (^\d+:\d+$ —
-# в чистом SQLite: только цифры/двоеточия ∧ ровно одно двоеточие ∧ длина ≥ 3).
-# Семантика зеркалит фронтовый noTagsOnly → NOT _has_non_meta_tags(tags).
+# NOT EXISTS поверх рекурсивного CSV-split files.tags: «untagged» когда ни один токен не пережил trim,
+# исключение мета-тегов и аспект-тегов (^\d+:\d+$). Зеркалит фронтовый noTagsOnly → NOT _has_non_meta_tags.
 _UNTAGGED_SQL = (
     "NOT EXISTS ("
     " WITH RECURSIVE _sp(_tok, _rest) AS ("
@@ -303,7 +335,7 @@ _UNTAGGED_SQL = (
     ")"
 )
 
-# ── /api/gallery pagination + search contract (plan task 3, 7) ──
+# ── /api/gallery pagination + search contract ──
 _GALLERY_PER_PAGE_CAP = 200
 _GALLERY_SORT_ORDERS: dict[str, str] = {
     'name': 'name COLLATE NOCASE ASC',
@@ -352,12 +384,7 @@ async def file_info(raw_path: str, safe: str, settings: dict) -> dict:
 
 
 def pick_folder(pick_type: str) -> dict:
-    """Open system folder picker dialog (zenity → kdialog), None on failure.
-
-    Hybrid (F-7): try zenity → kdialog as before, but when neither is available
-    (FileNotFoundError, timeout, or empty stdout) return ``{'path': None}`` so the
-    frontend can fall back to a manual-input modal instead of failing with 400.
-    """
+    """Open system folder picker dialog (zenity → kdialog); None on failure (F-7)."""
     if pick_type == 'folder':
         zenity_cmd = ['zenity', '--file-selection', '--directory', '--title=Select folder']
         kdialog_cmd = ['kdialog', '--getexistingdirectory', '--title=Select folder']

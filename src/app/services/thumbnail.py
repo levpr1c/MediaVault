@@ -26,6 +26,7 @@ from ..config import (
 )
 from ..database import get_async_session
 from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
+from .media_helpers import compute_dhash as _compute_dhash
 
 
 def _make_thumbnail_bytes(filepath: str) -> bytes | None:
@@ -99,25 +100,6 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
     except Exception as e:
         log_debug('_make_thumbnail IMAGE ERROR  path=%s: %s', filepath, e)
         return None
-
-
-def _compute_dhash(filepath: str) -> str:
-    """Compute difference hash (dHash) for an image file. Returns 16-char hex string or empty string on failure."""
-    try:
-        Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
-        with Image.open(filepath) as img:
-            gray = img.convert('L')
-            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
-            data = small.tobytes()
-            bits = []
-            for y in range(8):
-                row = y * 9
-                for x in range(8):
-                    bits.append('1' if data[row + x] > data[row + x + 1] else '0')
-            hex_str = hex(int(''.join(bits), 2))[2:]
-            return hex_str.zfill(16)
-    except Exception:
-        return ''
 
 
 def get_thumbnail(filepath: str) -> bytes | None:

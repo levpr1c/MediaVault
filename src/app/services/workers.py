@@ -10,6 +10,7 @@ import os
 from concurrent.futures import ProcessPoolExecutor
 
 from ..helpers import log_debug
+from .media_helpers import compute_dhash as _compute_phash_sync
 
 # ── Глобальный пул процессов ──
 
@@ -122,26 +123,6 @@ def _generate_thumbnail_sync(filepath: str) -> bytes | None:
     except Exception as e:
         log_debug('_gen_thumb IMAGE ERROR  path=%s: %s', filepath, e)
         return None
-
-
-def _compute_phash_sync(filepath: str) -> str:
-    """CPU-bound: вычисление dHash через Pillow (16-char hex)."""
-    try:
-        from PIL import Image
-        Image.MAX_IMAGE_PIXELS = None
-        with Image.open(filepath) as img:
-            gray = img.convert('L')
-            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
-            data = small.tobytes()
-            bits = []
-            for y in range(8):
-                row = y * 9
-                for x in range(8):
-                    bits.append('1' if data[row + x] > data[row + x + 1] else '0')
-            hex_str = hex(int(''.join(bits), 2))[2:]
-            return hex_str.zfill(16)
-    except Exception:
-        return ''
 
 
 def _scan_directory_sync(media_dir: str) -> set[str]:

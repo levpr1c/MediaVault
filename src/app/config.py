@@ -9,13 +9,10 @@
 """
 
 import contextlib
-import hashlib
 import json
 import os
 import re
 import sys
-
-from PIL import Image
 
 # ── Основная директория проекта ──
 
@@ -253,35 +250,24 @@ def _safe_media_path(requested_path: str, settings: dict | None = None, allow_re
 
 def _get_file_type(ext: str) -> str:
     """Returns 'image', 'video', 'audio', or 'other' based on file extension."""
-    if ext in _IMAGE_EXTS:
-        return 'image'
-    if ext in _VIDEO_EXTS:
-        return 'video'
-    if ext in _AUDIO_EXTS:
-        return 'audio'
-    return 'other'
+    from .services.media_helpers import get_file_type
+    return get_file_type(ext)
 
 
 def _get_image_dimensions(filepath: str) -> tuple[int, int]:
     """Returns (width, height) tuple or (0, 0) for non-image files."""
-    try:
-        with Image.open(filepath) as img:
-            return img.width, img.height
-    except Exception:
-        return 0, 0
+    from .services.media_helpers import get_image_dimensions
+    return get_image_dimensions(filepath)
 
 
 # ── Хеширование ──
 
 def compute_md5(filepath: str) -> str:
-    h = hashlib.md5()
-    with open(filepath, 'rb') as f:
-        for chunk in iter(lambda: f.read(65536), b''):
-            h.update(chunk)
-    return h.hexdigest()
+    from .services.media_helpers import compute_md5 as _compute_md5
+    return _compute_md5(filepath)
 
 
 def _md5_from_filename(filename: str) -> str | None:
     """Extract MD5 hash from filename if it starts with a 32-char hex string."""
-    m = re.match(r'^([0-9a-fA-F]{32})', filename)
-    return m.group(1).lower() if m else None
+    from .services.media_helpers import _md5_from_filename as _extract
+    return _extract(filename)

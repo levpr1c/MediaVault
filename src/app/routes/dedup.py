@@ -21,13 +21,9 @@ from ..helpers import (
     log_warning,
 )
 from ..state import settings as _settings, rehash_progress, spawn_task
+from ..services.media_helpers import compute_dhash as _compute_dhash
 
 dedup_router = APIRouter()
-
-
-def _compute_dhash(filepath):
-    from ..services.workers import _compute_phash_sync
-    return _compute_phash_sync(filepath)
 
 
 # ── Локальные хелперы ──

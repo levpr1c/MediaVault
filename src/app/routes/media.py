@@ -114,12 +114,22 @@ def _cache_control_header(settings: dict) -> str:
     return 'public, max-age=86400, immutable'
 
 
+# Negative-result memo: a missed full-tree walk is cached per (media_dir, basename) so
+# repeated misses (e.g. a comic cover whose file is gone) don't re-walk the whole tree
+# on every request — pathological on FUSE mounts, where one miss takes 12-20s.
+_relocate_negative_cache: dict[tuple[str, str], float] = {}
+_RELOCATE_NEGATIVE_TTL = 600.0
+
+
 async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
     """Search for a file by basename in media_dir. Update DB or delete stale record."""
     md = settings.get('media_dir', '')
     if not md or not os.path.isdir(md):
         return None
     basename = os.path.basename(old_rel_path)
+    cache_key = (md, basename)
+    if time.monotonic() - _relocate_negative_cache.get(cache_key, 0.0) < _RELOCATE_NEGATIVE_TTL:
+        return None
     found = None
 
     def _walk_find():
@@ -131,6 +141,7 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
 
     found = await asyncio.to_thread(_walk_find)
     if found:
+        _relocate_negative_cache.pop(cache_key, None)
         new_rel = os.path.relpath(found, md)
         if os.path.exists(_DB_PATH):
             try:
@@ -162,6 +173,9 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
             log_info_green('[Relocate] Deleted stale DB record: %s', old_rel_path)
         except Exception as e:
             log_error('[Relocate] DB delete failed: %s', e)
+    if len(_relocate_negative_cache) > 512:
+        _relocate_negative_cache.clear()
+    _relocate_negative_cache[cache_key] = time.monotonic()
     return None
 
 
@@ -358,7 +372,7 @@ _UNTAGGED_SQL = (
 
 
 @media_router.get('/api/gallery')
-async def api_gallery(request: Request):
+async def api_gallery(request: Request, user: dict = Depends(require_auth)):
     """Return files from DB with pagination for MediaVault gallery.
 
     Query params:
@@ -509,7 +523,12 @@ async def api_gallery(request: Request):
 
 @media_router.post('/api/pick_folder')
 async def api_pick_folder(request: Request, user: dict = Depends(require_admin)):
-    """Open system folder picker dialog."""
+    """Open system folder picker dialog.
+
+    Hybrid (F-7): try zenity → kdialog as before, but when neither is available
+    (FileNotFoundError, timeout, or empty stdout) return ``{'path': None}`` so the
+    frontend can fall back to a manual-input modal instead of failing with 400.
+    """
     import subprocess
     try:
         data = await request.json()
@@ -528,21 +547,42 @@ async def api_pick_folder(request: Request, user: dict = Depends(require_admin))
                 continue
             except subprocess.TimeoutExpired:
                 continue
-    return JSONResponse(status_code=400, content={'error': 'no file picker available (install zenity or kdialog)'})
+    return {'path': None}
 
 
 @media_router.get('/api/browse')
 async def api_browse(request: Request, user: dict = Depends(require_admin)):
-    """Browse filesystem directories."""
+    """Browse filesystem directories, confined to the media_dir root (F-2).
+
+    Browse works ONLY inside ``settings['media_dir']`` (the root chosen in the
+    admin DatabaseView). Any requested path that resolves outside that root —
+    e.g. ``/etc``, ``/home``, ``/`` — is rejected with 403. The resolved path is
+    also run through ``_safe_media_path()`` (the SSRF containment contour).
+    """
     settings = _get_settings()
-    path = request.query_params.get('path', '/')
-    safe_path = _norm_path(path)
-    if not os.path.exists(safe_path):
-        safe_path = '/'
     media_dir = settings.get('media_dir', '')
+    if not media_dir:
+        # No media_dir configured → nothing to browse.
+        return {'path': None, 'parent': None, 'entries': []}
+    root = _norm_path(media_dir)
+    path = request.query_params.get('path', '')
+    if not path:
+        safe_path = root
+    else:
+        requested = _norm_path(path)
+        if requested == root:
+            # The root itself is not "inside" itself for _safe_media_path, so
+            # allow it explicitly.
+            safe_path = root
+        else:
+            # Resolve through the SSRF containment contour, then enforce strict
+            # media_dir-root containment (browse must not escape media_dir).
+            safe_path = _safe_media_path(path, settings, allow_restricted=True)
+            if safe_path is None or not safe_path.startswith(root.rstrip('/') + '/'):
+                return JSONResponse(status_code=403, content={'error': 'forbidden'})
     try:
         entries = await asyncio.to_thread(_list_dir_sync, safe_path, media_dir)
-        parent = os.path.dirname(safe_path) if safe_path != '/' else None
+        parent = os.path.dirname(safe_path) if safe_path != root else None
         return {'path': safe_path, 'parent': parent, 'entries': entries}
     except OSError as e:
         return JSONResponse(status_code=400, content={'error': str(e)})
@@ -905,7 +945,7 @@ async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
 
 
 @media_router.get('/api/similar')
-async def api_similar(request: Request):
+async def api_similar(request: Request, user: dict = Depends(require_auth)):
     """Find similar images by tag intersection."""
     path = request.query_params.get('path', '')
     if not path:

@@ -164,6 +164,83 @@ async def test_relocate_or_clean_does_not_block_event_loop(
     )
 
 
+async def test_relocate_negative_cache_skips_repeated_walk(
+    async_client, monkeypatch, tmp_path
+):
+    """_relocate_or_clean must memoize a missed os.walk per (media_dir, basename).
+
+    Given: monkeypatched os.walk counting calls
+    When:  api_media is called twice with the same missing path
+    Then:  the second call must not walk the tree again
+    """
+    import os as _os
+
+    media_dir = str(tmp_path / 'media')
+    _os.makedirs(_os.path.join(media_dir, 'thumbs'), exist_ok=True)
+
+    from app.config import load_settings as _load
+
+    def _patched_settings():
+        s = _load()
+        s['media_dir'] = media_dir
+        return s
+
+    monkeypatch.setattr('app.routes.media._get_settings', _patched_settings)
+
+    calls = {'n': 0}
+
+    def _counting_walk(path, *args, **kwargs):  # noqa: ARG001
+        calls['n'] += 1
+        return []
+
+    monkeypatch.setattr(_os, 'walk', _counting_walk)
+
+    for _ in range(2):
+        with contextlib.suppress(Exception):
+            await async_client.get('/api/media?path=ghost-negative-cache.jpg')
+
+    assert calls['n'] == 1, f'os.walk called {calls["n"]} times, expected 1 (negative cache)'
+
+
+async def test_relocate_negative_cache_keyed_by_media_dir(
+    async_client, monkeypatch, tmp_path
+):
+    """Negative-cache keys must include media_dir, not just basename.
+
+    Given: two different media dirs, same missing basename
+    When:  api_media is called with that basename in both dirs
+    Then:  both requests walk the tree (cache is not shared across dirs)
+    """
+    import os as _os
+
+    from app.config import load_settings as _load
+
+    calls = {'n': 0, 'dirs': []}
+
+    def _counting_walk(path, *args, **kwargs):  # noqa: ARG001
+        calls['n'] += 1
+        calls['dirs'].append(path)
+        return []
+
+    monkeypatch.setattr(_os, 'walk', _counting_walk)
+
+    for i in range(2):
+        media_dir = str(tmp_path / f'media{i}')
+        _os.makedirs(_os.path.join(media_dir, 'thumbs'), exist_ok=True)
+
+        def _patched_settings(_md=media_dir):
+            s = _load()
+            s['media_dir'] = _md
+            return s
+
+        monkeypatch.setattr('app.routes.media._get_settings', _patched_settings)
+
+        with contextlib.suppress(Exception):
+            await async_client.get('/api/media?path=same-name-missing.jpg')
+
+    assert calls['n'] == 2, f'os.walk called {calls["n"]} times, expected 2 (distinct media dirs)'
+
+
 async def test_fileinfo_image_dimensions_do_not_block_event_loop(
     async_client, monkeypatch, tmp_path
 ):

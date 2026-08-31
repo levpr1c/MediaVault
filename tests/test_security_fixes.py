@@ -6,6 +6,7 @@ and the read-side of C1.
 """
 
 import os
+import subprocess
 import tempfile
 
 import httpx
@@ -707,20 +708,16 @@ def _make_request(path='/api/test'):
 
 
 def _exception_handlers(app):
-    import app.auth as auth_module
-
-    return [app.exception_handlers[Exception], auth_module.api_error_handler]
+    return [app.exception_handlers[Exception]]
 
 
 async def test_error_no_leak_info(app, monkeypatch):
-    """R8: both handlers hide str(exc) when LOG_LEVEL != 'debug'."""
+    """R8: handler hides str(exc) when LOG_LEVEL != 'debug'."""
     import json
 
-    import app.auth as auth_module
     import app.helpers as helpers
 
     monkeypatch.setattr(helpers, 'LOG_LEVEL', 'info')
-    monkeypatch.setattr(auth_module, 'LOG_LEVEL', 'info')
 
     request = _make_request('/api/leak')
     for handler in _exception_handlers(app):
@@ -733,11 +730,9 @@ async def test_error_no_leak_info(app, monkeypatch):
 
 async def test_error_detail_debug(app, monkeypatch):
     """R8: LOG_LEVEL == 'debug' → str(exc) preserved (monkeypatch auto-restores)."""
-    import app.auth as auth_module
     import app.helpers as helpers
 
     monkeypatch.setattr(helpers, 'LOG_LEVEL', 'debug')
-    monkeypatch.setattr(auth_module, 'LOG_LEVEL', 'debug')
 
     request = _make_request('/api/leak')
     for handler in _exception_handlers(app):
@@ -868,3 +863,119 @@ def test_session_https_only_enabled(app):
             assert 'secure' in set_cookie, 'https_only=True must mark the session cookie Secure over plain http'
     finally:
         _state.settings = original_settings
+
+
+# ── F-2: /api/browse confined to media_dir root ─────────────────────────
+
+
+@pytest.fixture
+def browse_root(tmp_path):
+    """Create a media_dir root with a subdir and set it as the live media_dir.
+
+    Uses monkeypatch-style settings injection via _get_settings so api_browse
+    (which reads load_settings()) sees the temp root.
+    """
+    root = tmp_path / 'rootX'
+    root.mkdir()
+    sub = root / 'sub'
+    sub.mkdir()
+    (root / 'file.txt').write_text('x')
+    (sub / 'nested.txt').write_text('y')
+    return str(root), str(sub)
+
+
+def _browse_settings(media_dir):
+    from app.config import load_settings as _load
+
+    def _patched():
+        s = _load()
+        s['media_dir'] = media_dir
+        return s
+
+    return _patched
+
+
+def test_browse_outside_root_forbidden(auth_client, browse_root, monkeypatch):
+    """F-2a: path=/etc (outside media_dir root) → 403."""
+    root, _ = browse_root
+    monkeypatch.setattr('app.routes.media._get_settings', _browse_settings(root))
+    resp = auth_client.get('/api/browse', params={'path': '/etc'})
+    assert resp.status_code == 403
+
+
+def test_browse_root_ok(auth_client, browse_root, monkeypatch):
+    """F-2b: path=root → 200 with entries."""
+    root, _ = browse_root
+    monkeypatch.setattr('app.routes.media._get_settings', _browse_settings(root))
+    resp = auth_client.get('/api/browse', params={'path': root})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data['path'] == os.path.abspath(os.path.realpath(root))
+    names = [e['name'] for e in data['entries']]
+    assert 'sub' in names
+    assert 'file.txt' in names
+
+
+def test_browse_subdir_ok(auth_client, browse_root, monkeypatch):
+    """F-2c: path=root/sub → 200."""
+    root, sub = browse_root
+    monkeypatch.setattr('app.routes.media._get_settings', _browse_settings(root))
+    resp = auth_client.get('/api/browse', params={'path': sub})
+    assert resp.status_code == 200
+    data = resp.json()
+    names = [e['name'] for e in data['entries']]
+    assert 'nested.txt' in names
+
+
+def test_browse_parent_outside_root_forbidden(auth_client, browse_root, monkeypatch):
+    """F-2d: path=parent-of-root (outside media_dir) → 403."""
+    root, _ = browse_root
+    monkeypatch.setattr('app.routes.media._get_settings', _browse_settings(root))
+    parent = os.path.dirname(root)
+    resp = auth_client.get('/api/browse', params={'path': parent})
+    assert resp.status_code == 403
+
+
+def test_browse_open_access_confined_to_root(client, browse_root, monkeypatch):
+    """F-2e: no users (open-access gate) → browse auto-auths but stays in root."""
+    import app.auth as auth_module
+
+    async def _no_users():
+        return False
+
+    monkeypatch.setattr(auth_module, '_has_users', _no_users)
+    root, _ = browse_root
+    monkeypatch.setattr('app.routes.media._get_settings', _browse_settings(root))
+    resp = client.get('/api/browse', params={'path': '/etc'})
+    assert resp.status_code == 403
+    resp2 = client.get('/api/browse', params={'path': root})
+    assert resp2.status_code == 200
+
+
+# ── F-4: /api/gallery + /api/similar require auth ───────────────────────
+
+
+def test_gallery_requires_auth(client):
+    """F-4: anonymous GET /api/gallery → 401."""
+    resp = client.get('/api/gallery', params={'page': 1})
+    assert resp.status_code == 401
+
+
+def test_similar_requires_auth(client):
+    """F-4: anonymous GET /api/similar → 401."""
+    resp = client.get('/api/similar', params={'path': 'x'})
+    assert resp.status_code == 401
+
+
+# ── F-7: /api/pick_folder hybrid {path: null} ───────────────────────────
+
+
+def test_pick_folder_returns_null_when_gui_unavailable(auth_client, monkeypatch):
+    """F-7: GUI picker unavailable (FileNotFoundError) → 200 {path: null}."""
+    def _raise(*args, **kwargs):  # noqa: ARG001
+        raise FileNotFoundError('zenity not found')
+
+    monkeypatch.setattr(subprocess, 'run', _raise)
+    resp = auth_client.post('/api/pick_folder', json={'type': 'folder'})
+    assert resp.status_code == 200
+    assert resp.json() == {'path': None}

@@ -27,7 +27,7 @@ src/app/
 - **auth.py:** require_auth при отсутствии юзеров возвращает синтетический admin-dict (open-access); sync `_admin_required(request)` возвращает None=OK или JSONResponse — проверять в теле хендлера.
 - **config.py:** grab-bag — помимо конфига несёт PIL-размеры, MD5-утилиты; `_safe_media_path()` + `_RESTRICTED_FOLDERS=['nhentai','comics']`.
 - **state.py:** НЕ app.state: settings, scan_*/thumb_regen/rehash/find_originals прогресс, api_cache/md5_cache, download_tasks, spawn_task (fire-and-forget c strong refs от GC).
-- **plugins.py:** грузит из `{DB_DIR}/plugins`, `enabled_map.get(name, True)` — плагины ВКЛЮЧЕНЫ по умолчанию.
+- **plugins.py:** грузит из `{DB_DIR}/plugins`, `enabled_map.get(name, False)` — плагины ВЫКЛЮЧЕНЫ по умолчанию (opt-in).
 
 ## CONVENTIONS
 - Роутер: `router = APIRouter()` (без tags) → экспорт `<имя>_router`; include только внутри create_app.

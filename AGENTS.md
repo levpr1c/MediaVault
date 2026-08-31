@@ -18,10 +18,11 @@ MediaVault/
 │   ├── backends/        # external API clients: ApiRawBackend + 2 JoyReactor GraphQL clients (→ own AGENTS.md)
 │   └── plugins/         # BasePlugin ABC + PluginManager (mechanism only)
 ├── static/
-│   ├── vue/             # Vue 3 source: SIX independent Vite builds (lightbox/admin/mediavault/content-mgmt/settings/portal) → own AGENTS.md
+│   ├── vue/             # Vue 3 source: SIX independent Vite builds (lightbox/admin/mediavault/content-mgmt/settings/portal) → own AGENTS.md; ⚠ НЕ монтируется — см. MOUNTING ниже
 │   ├── legacy/          # vanilla JS UI, no bundler → own AGENTS.md; load order = base.html contract
-│   ├── css/ fonts/ favicon/ lib/   # vendored three.module.js etc.
-│   └── dist/            # ⚠ BUILD OUTPUT, gitignored — build on demand
+│   ├── css/ fonts/ favicon/   # served at /static/{css,fonts,favicon}
+│   ├── lib/             # ⚠ DEAD: vendored three.module.js (1.27MB), ноль runtime-ссылок — НЕ монтируется
+│   └── dist/            # ⚠ BUILD OUTPUT, gitignored — build on demand; served at /static/dist
 ├── templates/           # 14 Jinja2 files; base.html = master; admin/settings/content-mgmt/mediavault/home/login/setup are standalone
 ├── tests/               # 35 pytest files (~269 tests), flat → own AGENTS.md
 ├── docs/                # MkDocs Material site (RU), mkdocstrings → own AGENTS.md
@@ -69,6 +70,13 @@ MediaVault/
 | `require_auth/require_admin` | Depends | `src/app/auth.py` | open-access gate when no users |
 | `LOCALE/_t/inject_i18n` | dict/fns | `src/app/i18n.py` | LOCALE_JSON injected WHOLE into every page |
 
+## STATIC MOUNTING (allow-list)
+- **Whole-tree mount removed 2026-08-30** (security fix): `app.mount('/static', ...)` replaced by per-subdir mounts in `src/app/__init__.py` (static-files block).
+- **Served** (`/static/{sub}` → `static/{sub}/`): **css, dist, favicon, fonts, legacy** — the only subdirs with runtime references (templates/legacy JS/css). `dist` is the built Vue output; `legacy` is vanilla JS.
+- **NOT served:** `static/vue/` (TS/Vue source — build once into `dist/`; do NOT mount) and `static/lib/` (dead vendored three.module.js, zero runtime consumers).
+- **Adding a new static asset dir:** add it to the mount loop explicitly (same pattern); NEVER revert to a whole-tree `/static` mount — that re-opens F-C4-07 (unauthenticated frontend source disclosure).
+- **Auth:** `auth_redirect_middleware` allowlist keeps `/static/` prefix (src/app/__init__.py) — subdir mounts need no per-route auth.
+
 ## CONVENTIONS
 - **Import model:** `sys.path.insert(0, src/)` (run.py) + pytest `pythonpath=["src"]` → imports are `from app import ...` / `from backends...` — NEVER `src.`-prefixed.
 - **Alembic:** run from `src/` cwd; URL built from `config._DB_PATH`; `render_as_batch=True`. Lifespan tolerates failed migration.
@@ -89,7 +97,7 @@ MediaVault/
 - **Per-source if/elif chains** — admin_vue `_step_details_{nhentai,ehentai,joyreactor}`; content_search 4 near-identical gallery fetchers; if/elif inside ApiRawBackend.
 - **Two parallel JoyReactor clients** (client.py 943 + graphql_no_login.py 589) — changes usually need both.
 - **Duplicated media helpers** (dhash/dimensions/aspect-ratio/ffprobe-audio) across tasks/scan.py, tasks/content_search.py, services/thumbnail.py, routes/media.py — edit ALL copies together.
-- **Oversized monoliths:** TagManagerView.vue now split (shell 282 + components/tabs/); ComicsEditorView.vue 1528, Lightbox.vue 1424 (split started: Shell/Panel/Toolbar/Gallery/Manga), tagfetch.py 1777 / content_search.py 1727, tasks/content_search.py 1052, comics.py 841.
+- **Oversized monoliths:** TagManagerView.vue now split (shell 282 + components/tabs/); ComicsEditorView.vue 1528, Lightbox.vue 1424 (split started: Shell/Panel/Toolbar/Gallery/Manga), tagfetch.py 1777 / content_search.py 1727, tasks/content_search.py 1052, comics.py 841, media.py 1093, admin_vue.py 737, misc.py 593, tasks/scan.py 661, backends/joyreactor/client.py 943, backends/joyreactor/graphql_no_login.py 589.
 - **Vue tests assert raw CSS strings** (cssBlock()) — selector rename breaks tests without breaking UI.
 - **Untyped globals:** window.Lb / window.__lbState / Shared.* / _i18nData.
 - **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2 — pinned: no v1.4.7.2 release tag exists (latest = v1.4.5), bumping would break the AUR source URL. License unified to MIT 2026-08-30 (LICENSE/PKGBUILD/pyproject). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).

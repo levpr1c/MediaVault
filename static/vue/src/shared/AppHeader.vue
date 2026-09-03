@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhHouse, PhMoonStars, PhSunDim } from '@phosphor-icons/vue'
 import { useThemeWave } from './fx/themeWave'
+import BrandWordmark from './BrandWordmark.vue'
 
 /* ─────────────────────────────────────────────────────────────
  * Общий хедер MV + CM (C2).
@@ -27,12 +28,6 @@ const BRAND_COLORS: Record<AppId, string> = {
   cm: 'var(--accent)',
 }
 
-/** Ключи заголовка бренда в локалях. */
-const TITLE_KEYS: Record<AppId, string> = {
-  mv: 'mv.title',
-  cm: 'cm.title',
-}
-
 const props = withDefaults(defineProps<{ app: AppId; brand?: string }>(), {
   brand: undefined,
 })
@@ -40,7 +35,6 @@ const props = withDefaults(defineProps<{ app: AppId; brand?: string }>(), {
 const { t, locale } = useI18n()
 
 const brand = computed(() => props.brand ?? BRAND_COLORS[props.app])
-const title = computed(() => t(TITLE_KEYS[props.app]))
 
 /* ── Тема: голый toggle внутри onWavePeak (колбэк startViewTransition).
    Состояние читается с documentElement, сохраняется через POST /api/theme. ── */
@@ -118,7 +112,7 @@ onUnmounted(() => {
           d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"
         />
       </svg>
-      <span class="app-brand-text">{{ title }}</span>
+      <BrandWordmark />
     </div>
 
     <nav v-if="$slots.nav" class="app-nav">
@@ -177,13 +171,6 @@ onUnmounted(() => {
   color: var(--brand);
   flex-shrink: 0;
   transition: transform var(--transition);
-}
-
-.app-brand-text {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text);
-  white-space: nowrap;
 }
 
 /* ── Пасхалка: вращение (клики 2–4) ── */
@@ -265,9 +252,4 @@ onUnmounted(() => {
   }
 }
 
-@media (max-width: 640px) {
-  .app-brand-text {
-    display: none;
-  }
-}
 </style>

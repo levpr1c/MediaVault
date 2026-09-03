@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { motion } from 'motion-v'
 import AppHeader from '../shared/AppHeader.vue'
+import SettingsDropdown from './SettingsDropdown.vue'
 import { useSettingsStore } from './stores/useSettingsStore'
 import { useNotify, NotifyHost } from '../shared/notify'
 
@@ -217,276 +219,469 @@ function cancelDisable2fa(): void {
 
 <template>
   <div class="st-shell">
-    <!-- Общий хедер (D2): единый AppHeader как в Admin/MV/CM — brand mv
-         #6366f1 (тот же цвет, что у админки), справа стандартные 3 кнопки
-         (язык/тема/home). Навигация разделов — табы st-tabs ниже. -->
+    <!-- Общий хедер (D2): единый AppHeader как в Admin/MV/CM -->
     <AppHeader app="mv" brand="#6366f1" />
 
     <div class="st-settings">
-      <nav class="st-tabs" role="tablist">
-      <button type="button" class="st-tab" :class="{ active: activeTab === 'appearance' }" @click="activeTab = 'appearance'">
-        {{ t('settings.tabs.appearance') }}
-      </button>
-      <button type="button" class="st-tab" :class="{ active: activeTab === 'account' }" @click="activeTab = 'account'">
-        {{ t('settings.tabs.account') }}
-      </button>
-    </nav>
+      <!-- Blob atmospheric background -->
+      <div class="st-bg" aria-hidden="true">
+        <div class="st-blob st-blob--a" />
+        <div class="st-blob st-blob--b" />
+      </div>
 
-    <!-- ─── APPEARANCE ─── -->
-    <section v-show="activeTab === 'appearance'" class="st-pane">
-      <div class="st-card">
-        <div class="st-card-title">{{ t('settings.language.label') }}</div>
-        <div class="st-row st-row-wrap">
-          <button
-            v-for="lg in ['en', 'ru']" :key="lg" type="button"
-            class="st-btn st-btn-outline st-lang-btn"
-            :class="{ 'st-btn-active': languageChoice === lg }"
-            @click="onLanguageChange(lg)"
+      <!-- ─── APPEARANCE SECTION ─── -->
+      <motion.section
+        class="st-section"
+        :style="{ '--sec-accent': 'var(--accent-settings, #38bdf8)' }"
+        :initial="{ opacity: 0, y: 20 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
+      >
+        <div class="st-section-head">
+          <span class="st-section-dot" />
+          <h2 class="st-section-title">{{ t('settings.tabs.appearance') }}</h2>
+        </div>
+
+        <motion.div
+          class="st-card"
+          :initial="{ opacity: 0, y: 14 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.05 }"
+        >
+          <div class="st-card-title">{{ t('settings.language.label') }}</div>
+          <div class="st-row st-row-wrap">
+            <button
+              v-for="lg in ['en', 'ru']" :key="lg" type="button"
+              class="st-btn st-btn-outline st-lang-btn"
+              :class="{ 'st-btn-active': languageChoice === lg }"
+              @click="onLanguageChange(lg)"
+            >
+              {{ t(`settings.language.${lg}`) }}
+            </button>
+          </div>
+        </motion.div>
+
+        <motion.div
+          class="st-card"
+          :initial="{ opacity: 0, y: 14 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.10 }"
+        >
+          <div class="st-card-title">{{ t('settings.theme.label') }}</div>
+          <div class="st-row st-row-wrap">
+            <button
+              v-for="th in ['dark', 'light']" :key="th" type="button"
+              class="st-btn st-btn-outline"
+              :class="{ 'st-btn-active': themeChoice === th }"
+              @click="onThemeChange(th)"
+            >
+              {{ t(`settings.theme.${th}`) }}
+            </button>
+          </div>
+        </motion.div>
+
+        <motion.div
+          class="st-card"
+          :initial="{ opacity: 0, y: 14 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.15 }"
+        >
+          <div class="st-label">{{ t('settings.effects.label') }}</div>
+          <div class="st-hint">{{ t('settings.effects.description') }}</div>
+          <div class="st-seg" role="group" aria-label="Effects level">
+            <button
+              v-for="n in [3, 2, 1, 0]" :key="n" type="button"
+              class="st-seg-btn"
+              :class="{ 'st-seg-active': effectsLevelChoice === n }"
+              :data-effects-level="n"
+              @click="onLevelChange(n)"
+            >
+              <span class="st-seg-num">{{ n }}</span>
+              <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
+            </button>
+          </div>
+        </motion.div>
+
+        <motion.div
+          class="st-card"
+          :initial="{ opacity: 0, y: 14 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.20 }"
+        >
+          <label class="st-label" for="st-browser-cache">{{ t('settings.browserCache.label') }}</label>
+          <SettingsDropdown
+            id="st-browser-cache"
+            v-model="browserCache"
+            :label="t('settings.browserCache.label')"
+            :options="[
+              { value: 'default', label: t('settings.browserCache.default') },
+              { value: 'nocache', label: t('settings.browserCache.nocache') },
+            ]"
+            @change="onBrowserCacheChange"
+          />
+        </motion.div>
+      </motion.section>
+
+      <!-- ─── ACCOUNT SECTION ─── -->
+      <motion.section
+        class="st-section"
+        :style="{ '--sec-accent': 'var(--accent-account, #6366f1)' }"
+        :initial="{ opacity: 0, y: 20 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ type: 'spring', stiffness: 240, damping: 24, delay: 0.12 }"
+      >
+        <div class="st-section-head">
+          <span class="st-section-dot" />
+          <h2 class="st-section-title">{{ t('settings.tabs.account') }}</h2>
+        </div>
+
+        <motion.div
+          class="st-card"
+          :initial="{ opacity: 0, y: 14 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.18 }"
+        >
+          <div class="st-card-title">{{ t('settings.account.usernameLabel') }}</div>
+          <div class="st-row st-row-between">
+            <span class="st-username">{{ store.username }}</span>
+          </div>
+        </motion.div>
+
+        <div class="st-grid-2">
+          <motion.div
+            class="st-card"
+            :initial="{ opacity: 0, y: 14 }"
+            :animate="{ opacity: 1, y: 0 }"
+            :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.23 }"
           >
-            {{ t(`settings.language.${lg}`) }}
-          </button>
-        </div>
-      </div>
+            <div class="st-card-title">{{ t('settings.account.passwordTitle') }}</div>
+            <div class="st-field">
+              <label class="st-label" for="st-pw-current">{{ t('settings.account.currentPassword') }}</label>
+              <input id="st-pw-current" v-model="pwCurrent" type="password" autocomplete="current-password" class="st-input">
+            </div>
+            <div class="st-field">
+              <label class="st-label" for="st-pw-new">{{ t('settings.account.newPassword') }}</label>
+              <input id="st-pw-new" v-model="pwNew" type="password" autocomplete="new-password" class="st-input">
+            </div>
+            <div class="st-field">
+              <label class="st-label" for="st-pw-confirm">{{ t('settings.account.confirmPassword') }}</label>
+              <input id="st-pw-confirm" v-model="pwConfirm" type="password" autocomplete="new-password" class="st-input">
+            </div>
+            <div class="st-row st-row-end">
+              <button type="button" class="st-btn st-btn-primary st-pw-submit" @click="onChangePassword">
+                {{ t('settings.account.changePassword') }}
+              </button>
+            </div>
+          </motion.div>
 
-      <div class="st-card">
-        <div class="st-card-title">{{ t('settings.theme.label') }}</div>
-        <div class="st-row st-row-wrap">
-          <button
-            v-for="th in ['dark', 'light']" :key="th" type="button"
-            class="st-btn st-btn-outline"
-            :class="{ 'st-btn-active': themeChoice === th }"
-            @click="onThemeChange(th)"
+          <motion.div
+            class="st-card"
+            :initial="{ opacity: 0, y: 14 }"
+            :animate="{ opacity: 1, y: 0 }"
+            :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.28 }"
           >
-            {{ t(`settings.theme.${th}`) }}
-          </button>
+            <div class="st-card-title">{{ t('settings.account.usernameTitle') }}</div>
+            <div class="st-field">
+              <label class="st-label" for="st-username-new">{{ t('settings.account.newUsername') }}</label>
+              <input id="st-username-new" v-model="usernameNew" type="text" class="st-input">
+            </div>
+            <div class="st-field">
+              <label class="st-label" for="st-username-password">{{ t('settings.account.usernamePassword') }}</label>
+              <input id="st-username-password" v-model="usernamePassword" type="password" autocomplete="current-password" class="st-input">
+            </div>
+            <div class="st-row st-row-end">
+              <button type="button" class="st-btn st-btn-primary" @click="onChangeUsername">
+                {{ t('settings.account.changeUsername') }}
+              </button>
+            </div>
+          </motion.div>
         </div>
-      </div>
 
-      <div class="st-card">
-        <div class="st-label">{{ t('settings.effects.label') }}</div>
-        <div class="st-hint">{{ t('settings.effects.description') }}</div>
-        <div class="st-seg" role="group" aria-label="Effects level">
-          <button
-            v-for="n in [3, 2, 1, 0]" :key="n" type="button"
-            class="st-seg-btn"
-            :class="{ 'st-seg-active': effectsLevelChoice === n }"
-            :data-effects-level="n"
-            @click="onLevelChange(n)"
-          >
-            <span class="st-seg-num">{{ n }}</span>
-            <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
-          </button>
-        </div>
-      </div>
+        <motion.div
+          class="st-card"
+          :initial="{ opacity: 0, y: 14 }"
+          :animate="{ opacity: 1, y: 0 }"
+          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.33 }"
+        >
+          <div class="st-card-title">{{ t('settings.2fa.title') }}</div>
+          <div class="st-hint">{{ t('settings.2fa.description') }}</div>
 
-      <div class="st-card">
-        <label class="st-label" for="st-browser-cache">{{ t('settings.browserCache.label') }}</label>
-        <select id="st-browser-cache" v-model="browserCache" class="st-input st-select" @change="onBrowserCacheChange">
-          <option value="default">{{ t('settings.browserCache.default') }}</option>
-          <option value="nocache">{{ t('settings.browserCache.nocache') }}</option>
-        </select>
-      </div>
-    </section>
+          <template v-if="!twofaEnabled && !twofaSetupData && !twofaDisabling">
+            <div class="st-row st-row-end st-2fa-row">
+              <span class="st-2fa-status">{{ t('settings.2fa.disabled') }}</span>
+              <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onEnable2fa">
+                {{ t('settings.2fa.enable') }}
+              </button>
+            </div>
+          </template>
 
-    <!-- ─── ACCOUNT ─── -->
-    <section v-show="activeTab === 'account'" class="st-pane">
-      <div class="st-card">
-        <div class="st-card-title">{{ t('settings.account.usernameLabel') }}</div>
-        <div class="st-row st-row-between">
-          <span class="st-username">{{ store.username }}</span>
-        </div>
-      </div>
+          <template v-else-if="twofaSetupData">
+            <div class="st-2fa-qr" v-html="twofaSetupData.qr_svg"></div>
+            <div class="st-hint">{{ t('settings.2fa.scanQr') }}</div>
+            <div class="st-field">
+              <label class="st-label" for="st-2fa-code">{{ t('settings.2fa.code') }}</label>
+              <input id="st-2fa-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
+            </div>
+            <div class="st-row st-row-end">
+              <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelEnable2fa">
+                {{ t('settings.2fa.disable') }}
+              </button>
+              <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onConfirmEnable2fa">
+                {{ t('settings.2fa.verify') }}
+              </button>
+            </div>
+          </template>
 
-      <div class="st-card">
-        <div class="st-card-title">{{ t('settings.account.passwordTitle') }}</div>
-        <div class="st-field">
-          <label class="st-label" for="st-pw-current">{{ t('settings.account.currentPassword') }}</label>
-          <input id="st-pw-current" v-model="pwCurrent" type="password" autocomplete="current-password" class="st-input">
-        </div>
-        <div class="st-field">
-          <label class="st-label" for="st-pw-new">{{ t('settings.account.newPassword') }}</label>
-          <input id="st-pw-new" v-model="pwNew" type="password" autocomplete="new-password" class="st-input">
-        </div>
-        <div class="st-field">
-          <label class="st-label" for="st-pw-confirm">{{ t('settings.account.confirmPassword') }}</label>
-          <input id="st-pw-confirm" v-model="pwConfirm" type="password" autocomplete="new-password" class="st-input">
-        </div>
-        <div class="st-row st-row-end">
-          <button type="button" class="st-btn st-btn-primary st-pw-submit" @click="onChangePassword">
-            {{ t('settings.account.changePassword') }}
-          </button>
-        </div>
-      </div>
+          <template v-else-if="twofaRecoveryCodes.length">
+            <div class="st-hint">{{ t('settings.2fa.recoveryCodesWarning') }}</div>
+            <div class="st-2fa-codes">
+              <code v-for="c in twofaRecoveryCodes" :key="c" class="st-2fa-code">{{ c }}</code>
+            </div>
+          </template>
 
-      <div class="st-card">
-        <div class="st-card-title">{{ t('settings.account.usernameTitle') }}</div>
-        <div class="st-field">
-          <label class="st-label" for="st-username-new">{{ t('settings.account.newUsername') }}</label>
-          <input id="st-username-new" v-model="usernameNew" type="text" class="st-input">
-        </div>
-        <div class="st-field">
-          <label class="st-label" for="st-username-password">{{ t('settings.account.usernamePassword') }}</label>
-          <input id="st-username-password" v-model="usernamePassword" type="password" autocomplete="current-password" class="st-input">
-        </div>
-        <div class="st-row st-row-end">
-          <button type="button" class="st-btn st-btn-primary" @click="onChangeUsername">
-            {{ t('settings.account.changeUsername') }}
-          </button>
-        </div>
-      </div>
+          <template v-else-if="twofaDisabling">
+            <div class="st-field">
+              <label class="st-label" for="st-2fa-disable-code">{{ t('settings.2fa.code') }}</label>
+              <input id="st-2fa-disable-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
+            </div>
+            <div class="st-row st-row-end">
+              <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelDisable2fa">
+                {{ t('settings.2fa.disable') }}
+              </button>
+              <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onDisable2fa">
+                {{ t('settings.2fa.verify') }}
+              </button>
+            </div>
+          </template>
 
-      <div class="st-card">
-        <div class="st-card-title">{{ t('settings.2fa.title') }}</div>
-        <div class="st-hint">{{ t('settings.2fa.description') }}</div>
+          <template v-else>
+            <div class="st-row st-row-end st-2fa-row">
+              <span class="st-2fa-status">{{ t('settings.2fa.enabled') }}</span>
+              <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="startDisable2fa">
+                {{ t('settings.2fa.disable') }}
+              </button>
+            </div>
+          </template>
+        </motion.div>
+      </motion.section>
 
-        <template v-if="!twofaEnabled && !twofaSetupData && !twofaDisabling">
-          <div class="st-row st-row-end st-2fa-row">
-            <span class="st-2fa-status">{{ t('settings.2fa.disabled') }}</span>
-            <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onEnable2fa">
-              {{ t('settings.2fa.enable') }}
-            </button>
-          </div>
-        </template>
-
-        <template v-else-if="twofaSetupData">
-          <div class="st-2fa-qr" v-html="twofaSetupData.qr_svg"></div>
-          <div class="st-hint">{{ t('settings.2fa.scanQr') }}</div>
-          <div class="st-field">
-            <label class="st-label" for="st-2fa-code">{{ t('settings.2fa.code') }}</label>
-            <input id="st-2fa-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
-          </div>
-          <div class="st-row st-row-end">
-            <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelEnable2fa">
-              {{ t('settings.2fa.disable') }}
-            </button>
-            <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onConfirmEnable2fa">
-              {{ t('settings.2fa.verify') }}
-            </button>
-          </div>
-        </template>
-
-        <template v-else-if="twofaRecoveryCodes.length">
-          <div class="st-hint">{{ t('settings.2fa.recoveryCodesWarning') }}</div>
-          <div class="st-2fa-codes">
-            <code v-for="c in twofaRecoveryCodes" :key="c" class="st-2fa-code">{{ c }}</code>
-          </div>
-        </template>
-
-        <template v-else-if="twofaDisabling">
-          <div class="st-field">
-            <label class="st-label" for="st-2fa-disable-code">{{ t('settings.2fa.code') }}</label>
-            <input id="st-2fa-disable-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
-          </div>
-          <div class="st-row st-row-end">
-            <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelDisable2fa">
-              {{ t('settings.2fa.disable') }}
-            </button>
-            <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onDisable2fa">
-              {{ t('settings.2fa.verify') }}
-            </button>
-          </div>
-        </template>
-
-        <template v-else>
-          <div class="st-row st-row-end st-2fa-row">
-            <span class="st-2fa-status">{{ t('settings.2fa.enabled') }}</span>
-            <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="startDisable2fa">
-              {{ t('settings.2fa.disable') }}
-            </button>
-          </div>
-        </template>
-      </div>
-    </section>
-
-    <NotifyHost />
+      <NotifyHost />
+    </div>
   </div>
-</div>
 </template>
 
 <style scoped>
-/* Оболочка под общий AppHeader (D2): колонка на весь вьюпорт, как
-   .mv-shell/.cm-shell у MV/CM. Токены (--bg, --surface…) — из style.css. */
-.st-shell {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-  background: var(--bg, #121212);
-}
+/* ============================================================================
+   Settings — M3 Prismatic Restyle
+   Two-column color-accented sections (Appearance sky on the left,
+   Account indigo on the right; collapses to one column on narrow screens),
+   blob atmosphere anchoring the whole content block, M3 tonal cards,
+   spring motion-v animations. All .st-* selectors preserved for tests.
+   ========================================================================== */
 
+/* ---------- M3 color tokens ---------- */
 .st-settings {
   --st-bg: var(--bg, #121212);
   --st-surface: var(--surface, #1e1e1e);
   --st-surface2: var(--surface2, #2a2a2a);
+  --st-surface-high: var(--surface3, #383838);
   --st-text: var(--text, #e0e0e0);
   --st-text2: var(--text2, #999);
   --st-accent: var(--accent, #64b5f6);
   --st-border: var(--border, #333);
   --st-danger: var(--danger, #ef5350);
   --st-success: var(--success, #66bb6a);
+  --st-accent-glow: var(--accent-glow, rgba(100, 181, 246, 0.12));
+  /* M3 Prismatic — per-section accents */
+  --accent-settings: #38bdf8;
+  --accent-settings-container: rgba(56, 189, 248, 0.14);
+  --accent-account: #6366f1;
+  --accent-account-container: rgba(99, 102, 241, 0.14);
   font-family: var(--font, 'IBM Plex Sans', sans-serif);
   color: var(--st-text);
-  max-width: 860px;
+  max-width: 1080px;
   margin: 0 auto;
   padding: 20px 16px 48px;
+  position: relative;
+  /* Two-column: Appearance (left) | Account (right), collapses to one column */
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 28px;
+  align-items: start;
 }
 
-.st-tabs {
+@media (max-width: 920px) {
+  .st-settings {
+    grid-template-columns: 1fr;
+  }
+}
+
+[data-theme="light"] .st-settings {
+  --accent-settings: #0284c7;
+  --accent-settings-container: rgba(2, 132, 199, 0.10);
+  --accent-account: #5558e0;
+  --accent-account-container: rgba(85, 88, 224, 0.10);
+}
+
+/* ---------- shell ---------- */
+.st-shell {
   display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--st-border);
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-}
-.st-tab {
-  appearance: none;
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--st-text2);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  padding: 10px 16px;
-  cursor: pointer;
-  transition: color var(--transition, 0.2s), border-color var(--transition, 0.2s);
-}
-.st-tab:hover { color: var(--st-text); }
-.st-tab.active {
-  color: var(--st-accent);
-  border-bottom-color: var(--st-accent);
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--st-bg);
 }
 
-.st-pane { display: block; }
-.st-card {
-  background: var(--st-surface);
-  border: 1px solid var(--st-border);
-  border-radius: var(--radius, 8px);
-  padding: 16px;
-  margin-bottom: 14px;
+/* Regression fix (S1 follow-up): .st-bg is position:fixed + opaque and paints
+   over the static AppHeader (positioned z-index:0 wins over normal flow).
+   Lift the shared header above the bg layer — same layer as .st-section (2). */
+.st-shell > .app-header {
+  position: relative;
+  z-index: 2;
 }
-.st-card-title {
-  font-weight: 600;
-  font-size: 14px;
-  margin-bottom: 12px;
+
+/* ---------- atmospheric background: blobs (frame the whole content block) ---------- */
+.st-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0; /* above shell flat bg, below .st-section (z-index:2) content */
+  overflow: hidden;
+  background: var(--st-bg);
+  transition: background-color 0.35s;
+  pointer-events: none;
+}
+.st-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(96px);
+  will-change: transform;
+}
+.st-blob--a {
+  width: 520px;
+  height: 520px;
+  left: -160px;
+  top: -40px;
+  opacity: 0.38;
+  background: radial-gradient(circle at 35% 35%, var(--accent-settings, #38bdf8), transparent 70%);
+  animation: stDriftA 18s ease-in-out infinite alternate;
+}
+.st-blob--b {
+  width: 480px;
+  height: 480px;
+  right: -140px;
+  bottom: -120px;
+  opacity: 0.28;
+  background: radial-gradient(circle at 60% 40%, var(--accent-account, #6366f1), transparent 70%);
+  animation: stDriftB 22s ease-in-out infinite alternate;
+}
+@keyframes stDriftA {
+  to { transform: translate(80px, 50px) scale(1.1); }
+}
+@keyframes stDriftB {
+  to { transform: translate(-70px, -60px) scale(1.08); }
+}
+[data-theme="light"] .st-blob {
+  opacity: 0.20;
+}
+
+/* ---------- section (replaces tab pane) ---------- */
+.st-section {
+  margin-bottom: 32px;
+  position: relative;
+  z-index: 2;
+}
+.st-section-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.st-section-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--sec-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sec-accent, #38bdf8) 14%, transparent);
+}
+.st-section-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--sec-accent);
+  white-space: nowrap;
 }
 
-.st-row { display: flex; align-items: center; gap: 10px; }
+/* ---------- card: M3 tonal surface ---------- */
+.st-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--st-surface);
+  border: 1px solid var(--st-border);
+  border-radius: 20px;
+  padding: 18px 20px;
+  margin-bottom: 14px;
+  transition: border-color 0.3s var(--ease-out, cubic-bezier(0.22,1,0.36,1)),
+              box-shadow 0.3s var(--ease-out, cubic-bezier(0.22,1,0.36,1));
+}
+.st-card:hover {
+  border-color: color-mix(in srgb, var(--sec-accent, #38bdf8) 18%, transparent);
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--sec-accent, #38bdf8) 10%, transparent);
+}
+/* corner highlight on hover */
+.st-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 120px 80px at 8% 8%, color-mix(in srgb, var(--sec-accent, #38bdf8) 16%, transparent), transparent 70%),
+    radial-gradient(ellipse 90px 70px at 92% 92%, color-mix(in srgb, var(--sec-accent, #38bdf8) 10%, transparent), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.35s;
+  z-index: 1;
+}
+.st-card:hover::before {
+  opacity: 1;
+}
+
+.st-card-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  margin-bottom: 12px;
+  display: block;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  z-index: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- layout helpers ---------- */
+.st-row { display: flex; align-items: center; gap: 10px; position: relative; z-index: 2; }
 .st-row-wrap { flex-wrap: wrap; }
 .st-row-between { justify-content: space-between; }
 .st-row-end { justify-content: flex-end; margin-top: 4px; }
 
+/* ---------- labels & hints ---------- */
 .st-label {
   display: block;
   font-size: 13px;
   font-weight: 600;
   margin-bottom: 6px;
   color: var(--st-text);
+  position: relative;
+  z-index: 2;
+  white-space: nowrap;
 }
-.st-hint { font-size: 12px; color: var(--st-text2); margin-top: 2px; }
+.st-hint { font-size: 12px; color: var(--st-text2); margin-top: 2px; position: relative; z-index: 2; }
 
+/* ---------- inputs ---------- */
 .st-input {
   width: 100%;
   background: var(--st-bg);
@@ -496,17 +691,20 @@ function cancelDisable2fa(): void {
   font: inherit;
   font-size: 13px;
   padding: 8px 10px;
-  transition: border-color var(--transition, 0.2s), box-shadow var(--transition, 0.2s);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  position: relative;
+  z-index: 2;
 }
 .st-input:focus-visible {
   outline: none;
-  border-color: var(--st-accent);
-  box-shadow: 0 0 0 3px var(--accent-glow, rgba(100, 181, 246, 0.12));
+  border-color: var(--sec-accent, var(--st-accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sec-accent, var(--st-accent, #38bdf8)) 18%, transparent);
 }
 .st-input:disabled { opacity: 0.6; cursor: not-allowed; }
 .st-select { width: 100%; }
-.st-field { margin-bottom: 12px; }
+.st-field { margin-bottom: 12px; position: relative; z-index: 2; }
 
+/* ---------- buttons ---------- */
 .st-btn {
   appearance: none;
   border-radius: var(--radius, 8px);
@@ -519,26 +717,32 @@ function cancelDisable2fa(): void {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background var(--transition, 0.2s), border-color var(--transition, 0.2s), color var(--transition, 0.2s);
+  position: relative;
+  z-index: 2;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
 }
 .st-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .st-btn-primary {
-  background: var(--st-accent);
+  background: var(--sec-accent, var(--st-accent));
   color: #0a0a0a;
 }
-.st-btn-primary:hover:not(:disabled) { background: var(--accent-hover, #42a5f5); }
+.st-btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
 .st-btn-outline {
   background: transparent;
   border-color: var(--st-border);
   color: var(--st-text);
 }
-.st-btn-outline:hover:not(:disabled) { border-color: var(--st-accent); color: var(--st-accent); }
+.st-btn-outline:hover:not(:disabled) {
+  border-color: var(--sec-accent, var(--st-accent));
+  color: var(--sec-accent, var(--st-accent));
+}
 .st-btn-outline.st-btn-active {
-  border-color: var(--st-accent);
-  color: var(--st-accent);
-  background: var(--accent-glow, rgba(100, 181, 246, 0.12));
+  border-color: var(--sec-accent, var(--st-accent));
+  color: var(--sec-accent, var(--st-accent));
+  background: color-mix(in srgb, var(--sec-accent, var(--st-accent, #38bdf8)) 14%, transparent);
 }
 
+/* ---------- segmented control (effects level) ---------- */
 .st-seg {
   display: inline-flex;
   gap: 2px;
@@ -547,6 +751,8 @@ function cancelDisable2fa(): void {
   background: var(--st-surface2);
   border: 1px solid var(--st-border);
   border-radius: var(--radius, 8px);
+  position: relative;
+  z-index: 2;
 }
 .st-seg-btn {
   appearance: none;
@@ -562,18 +768,20 @@ function cancelDisable2fa(): void {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background var(--transition, 0.2s), color var(--transition, 0.2s), border-color var(--transition, 0.2s);
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
 }
 .st-seg-btn:hover:not(.st-seg-active) { color: var(--st-text); }
 .st-seg-btn.st-seg-active {
-  background: var(--accent-glow, rgba(100, 181, 246, 0.12));
-  border-color: var(--st-accent);
-  color: var(--st-accent);
+  background: color-mix(in srgb, var(--sec-accent, var(--st-accent, #38bdf8)) 14%, transparent);
+  border-color: var(--sec-accent, var(--st-accent));
+  color: var(--sec-accent, var(--st-accent));
 }
 .st-seg-num { min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
-.st-username { font-size: 14px; font-weight: 600; }
+/* ---------- account-specific ---------- */
+.st-username { font-size: 14px; font-weight: 600; position: relative; z-index: 2; }
 
+/* ---------- 2FA ---------- */
 .st-2fa-row { margin-top: 10px; }
 .st-2fa-status { font-size: 13px; color: var(--st-text2); }
 .st-2fa-qr {
@@ -582,6 +790,8 @@ function cancelDisable2fa(): void {
   background: #fff;
   border-radius: var(--radius, 8px);
   display: inline-block;
+  position: relative;
+  z-index: 2;
 }
 .st-2fa-qr :deep(svg) { display: block; }
 .st-2fa-codes {
@@ -597,5 +807,42 @@ function cancelDisable2fa(): void {
   background: var(--st-surface2);
   border: 1px solid var(--st-border);
   border-radius: var(--radius, 8px);
+}
+
+/* ---------- 2-column sub-grid (account password + username) ---------- */
+.st-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 560px) {
+  .st-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .st-blob { animation: none; }
+  .st-card { transition: none; }
+  .st-btn { transition: none; }
+  .st-seg-btn { transition: none; }
+  .st-input { transition: none; }
+}
+</style>
+
+<style>
+/* Regression fix (dropdown clipping): .st-card keeps overflow:hidden for
+   rounded corners, but that clips the open SettingsDropdown listbox
+   (.st-dd-menu lives inside the child component, so this block is
+   intentionally unscoped). While the menu is in the DOM, :has() lifts the
+   clipping and raises card + section above neighbours so the menu paints
+   fully and stays clickable. Closed state is untouched. */
+.st-card:has(.st-dd-menu) {
+  overflow: visible;
+  z-index: 5;
+}
+.st-section:has(.st-dd-menu) {
+  z-index: 5;
 }
 </style>

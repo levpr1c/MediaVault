@@ -6,6 +6,7 @@
 import json
 import os
 import time
+import traceback
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +14,7 @@ from sqlalchemy import text
 
 from ...auth import require_admin
 from ...database import get_async_session
+from ...helpers import log_error
 from .common import _settings
 
 router = APIRouter()
@@ -81,7 +83,8 @@ async def api_comics_metadata_export(request: Request, admin_user: dict = Depend
             return {'ok': True, 'path': meta_path}
         return {'ok': True, 'metadata': metadata}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/metadata.py api_comics_metadata_export: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Metadata import ──
@@ -148,4 +151,5 @@ async def api_comics_metadata_import(request: Request, admin_user: dict = Depend
             await session.commit()
         return {'ok': True, 'message': 'Metadata imported', 'title': title}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/metadata.py api_comics_metadata_import: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})

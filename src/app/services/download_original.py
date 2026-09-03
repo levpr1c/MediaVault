@@ -4,8 +4,12 @@ Business logic extracted from routes/misc.py api_download_original
 as part of F-28 monolith split.
 """
 
+import asyncio
+import ipaddress
 import os
+import socket
 import time
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import text
@@ -13,7 +17,51 @@ from sqlalchemy import text
 from .. import state as _state
 from ..config import HTTP_TIMEOUT_MEDIUM, UA
 from ..database import get_async_session
-from ..helpers import log_info_green, log_warning
+from ..helpers import log_error, log_info_green, log_warning
+
+
+def _is_private_ip(ip: str) -> bool:
+    """True if IP is private/loopback/link-local/unspecified/multicast. ValueError → True (fail closed).
+
+    Same semantics as the guard in routes/media.py (SSRF hardening).
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return bool(
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_unspecified
+        or addr.is_multicast
+    )
+
+
+def _is_public_url(url: str) -> bool:
+    """Only http/https URLs whose host resolves to public IPs pass; else False (fail closed)."""
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https'):
+            return False
+        hostname = parsed.hostname
+        if not hostname:
+            return False
+        results = socket.getaddrinfo(hostname, None)
+        resolved = {str(r[4][0]) for r in results}
+        if not resolved or any(_is_private_ip(ip) for ip in resolved):
+            return False
+    except (socket.gaierror, OSError, ValueError):
+        return False
+    return True
+
+
+def _validate_download_url(url: str) -> bool:
+    """SSRF gate for download-original: *url* must resolve to a public address."""
+    if _is_public_url(url):
+        return True
+    log_error('download-original: blocked non-public URL (SSRF guard): %s', url)
+    return False
 
 
 async def download_and_store_original(
@@ -27,10 +75,15 @@ async def download_and_store_original(
     media_dir = _state.settings.get('media_dir', '')
     if not media_dir:
         return {'error': 'media_dir not set'}
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM) as client:
+    if not await asyncio.to_thread(_validate_download_url, file_url):
+        return {'error': 'blocked_url'}
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM, follow_redirects=False) as client:
         r = await client.get(file_url, headers={'User-Agent': UA})
     if r.status_code != 200:
         return {'error': f'HTTP {r.status_code}'}
+    # SSRF defense-in-depth: re-check r.url in case follow_redirects is enabled later.
+    if not await asyncio.to_thread(_validate_download_url, str(r.url)):
+        return {'error': 'blocked_url'}
     ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'
     filename = f'{md5}{ext}'
 

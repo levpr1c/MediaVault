@@ -59,6 +59,10 @@
   --transition: 0.2s ease;
   --surface2: rgba(255, 255, 255, 0.055);
   --surface3: rgba(255, 255, 255, 0.1);
+  /* C9: тулбар-кнопки как карточки Admin — непрозрачные (#1e1e1e/#2a2a2a/#333) */
+  --toolbar-btn-bg: #1e1e1e;
+  --toolbar-btn-bg-hover: #2a2a2a;
+  --toolbar-btn-border: #333;
   --theme-transition: 0.3s ease;
 }
 
@@ -95,6 +99,9 @@ html[data-theme="light"] {
   --danger-border: rgba(214, 69, 69, 0.35);
   --surface2: rgba(18, 18, 36, 0.06);
   --surface3: rgba(18, 18, 36, 0.10);
+  --toolbar-btn-bg: #ffffff;
+  --toolbar-btn-bg-hover: #e8e8e8;
+  --toolbar-btn-border: #ddd;
 }
 
 html, body {
@@ -871,19 +878,21 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   height: 32px;
   min-width: 32px;
   padding: 0 12px;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
-  background: var(--surface2);
+  border: 1px solid var(--toolbar-btn-border);
+  border-radius: 8px;
+  background: var(--toolbar-btn-bg);
   color: var(--fg);
   font-family: var(--font);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  position: relative;
+  overflow: hidden;
   transition: background var(--transition), color var(--transition), border-color var(--transition), transform 0.15s;
 }
 
 .portal-toolbar button:hover {
-  background: var(--surface3);
+  background: var(--toolbar-btn-bg-hover);
   border-color: var(--accent);
   transform: translateY(-1px);
 }
@@ -1143,8 +1152,8 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 }
 
 .v2c-acct-btn {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -1742,9 +1751,9 @@ html[data-theme="light"] .m3p-scope {
 .m3p-login-card::before {
   content: '';
   position: absolute;
-  inset: -1px;
+  inset: -1.75px;
   border-radius: inherit;
-  padding: 1.5px;
+  padding: 3.5px;
   background: var(--m3p-prism);
   background-size: 300% 300%;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -1796,60 +1805,82 @@ html[data-theme="light"] .m3p-scope {
   }
 }
 
-/* ── Login atmosphere: soft blobs (fuller atmosphere OK on auth pages) ──── */
+/* ── Login atmosphere: HOME scene, mirrored (top-right / bottom-left) ──────
+   Reuses .v2c-bg / .blob--a / .blob--b from the HOME-FREEZE region so the
+   GPU/effects gates (levels 0-2, data-no-effects, touch, page-hidden, perf
+   patch) apply to the login scene automatically. Mirroring = scaleX(-1) on
+   the wrapper (indigo top-right, fuchsia bottom-left). Blobs sit in the
+   identical HOME positions on both pages, so the cross-document View
+   Transition below hands off seamlessly (no JS choreography needed). ── */
 
-.m3p-atmo {
-  position: fixed;
-  inset: 0;
+.m3p-scope {
+  --v2c-bg: #0f1119;       /* = .v2c token (HOME-FREEZE 973), scoped copy */
+  --v2c-primary: #6366f1;  /* = .v2c token (HOME-FREEZE 979), scoped copy */
+}
+
+html[data-theme="light"] .m3p-scope {
+  --v2c-bg: #f5f5fa;
+  --v2c-primary: #5558e0;
+}
+
+.m3p-bg-mirror {
+  transform: scaleX(-1);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PORTAL CROSS-DOCUMENT VIEW TRANSITION (variant H — crossfade)
+   Login → home handoff after POST /api/login. portal.css is loaded by
+   login.html AND home.html (and setup.html), so a single `navigation: auto`
+   opt-in makes the browser animate ANY same-origin portal navigation
+   (login→home, home→setup, setup→login, back/forward). Since blobs sit in
+   the identical HOME positions on both pages (mirrored login == home), the
+   old page fades out directly over the new one with a subtle zoom-in of the
+   destination — the exact H timing from the 12-variant demo:
+   old 0.3s ease-out, new 0.45s ease-out with 0.14s delay and 1.015→1 scale.
+   The redirect itself is a plain location.href — never blocked by JS.
+   Gated: prefers-reduced-motion and data-effects-level="0" get an instant
+   swap (animation: none; the kill selectors below match the H rule
+   specificity so source order decides). The same-doc theme-toggle wave
+   reuses the same ::view-transition pseudos; it is scoped to
+   :root[style*="--x:"] (inline custom properties set by useThemeWave before
+   startViewTransition), so the two features can never collide.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@view-transition {
+  navigation: auto;
+}
+
+html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-old(root) {
+  animation: mv-h-old 0.3s ease-out both;
+  mix-blend-mode: normal;
   z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
 }
 
-.m3p-blob {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(70px);
+html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-new(root) {
+  z-index: 1;
+  animation: mv-h-new 0.45s ease-out 0.14s both;
 }
 
-.m3p-blob--a {
-  width: 420px;
-  height: 420px;
-  top: -12%;
-  left: -8%;
-  background: radial-gradient(circle at 35% 35%, rgba(245, 158, 11, 0.20), transparent 65%);
-  animation: m3pDriftA 26s ease-in-out infinite alternate;
+@keyframes mv-h-old {
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
 
-.m3p-blob--b {
-  width: 360px;
-  height: 360px;
-  bottom: -16%;
-  right: -6%;
-  background: radial-gradient(circle at 60% 60%, rgba(99, 102, 241, 0.18), transparent 65%);
-  animation: m3pDriftB 32s ease-in-out infinite alternate;
+@keyframes mv-h-new {
+  from { opacity: 0; transform: scale(1.015); }
+  to   { opacity: 1; transform: scale(1); }
 }
 
-@keyframes m3pDriftA {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  to { transform: translate3d(6%, 8%, 0) scale(1.12); }
-}
-
-@keyframes m3pDriftB {
-  from { transform: translate3d(0, 0, 0) scale(1.08); }
-  to { transform: translate3d(-7%, -6%, 0) scale(1); }
+html[data-effects-level="0"]:not([style*="--x:"])::view-transition-old(root),
+html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .m3p-blob--a,
-  .m3p-blob--b {
+  html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-old(root),
+  html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-new(root) {
     animation: none;
   }
-}
-
-html[data-no-effects] .m3p-blob--a,
-html[data-no-effects] .m3p-blob--b {
-  display: none;
 }
 
 /* ── Login fields / buttons (amber focus ring, radii scale) ─────────────── */
@@ -2003,6 +2034,45 @@ html[data-no-effects] .m3p-blob--b {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
+   THEME WAVE — View Transitions API (portal toolbar toggle)
+   Circular clip-path animation from click point, matching admin pattern.
+   --x/--y set by useThemeWave composable before startViewTransition.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root[style*="--x:"]::view-transition-group(root) {
+  animation: none;
+}
+
+:root[style*="--x:"]::view-transition-old(root),
+:root[style*="--x:"]::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+
+:root[style*="--x:"]::view-transition-old(root) {
+  animation: none;
+}
+
+:root[style*="--x:"]::view-transition-new(root) {
+  animation: portal-theme-wave 0.6s ease-out both;
+}
+
+@keyframes portal-theme-wave {
+  from {
+    clip-path: circle(0 at var(--x) var(--y));
+  }
+  to {
+    clip-path: circle(150% at var(--x) var(--y));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[style*="--x:"]::view-transition-old(root),
+  :root[style*="--x:"]::view-transition-new(root) {
+    animation: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
    GPU PERFORMANCE PATCH (user-provided optimisation, applied verbatim)
    Reduces: blur radii, concurrent animations, will-change pinning,
    backdrop-filter cost, SVG feTurbulence grain, layer sizes.
@@ -2070,7 +2140,6 @@ html[data-no-effects] .m3p-blob--b {
 }
 
 /* Анимации не должны перерисовываться слишком активно */
-.v2c-glow-crt,
 .v2c-pill-label,
 .m3p-wordmark-prism,
 .m3p-login-card::before {
@@ -2094,8 +2163,7 @@ html[data-no-effects] .m3p-blob--b {
 }
 
 .v2c-bg .blob--b,
-.m3p-blob--b,
-.v2c-glow-crt {
+.m3p-blob--b {
   animation: none !important;
 }
 

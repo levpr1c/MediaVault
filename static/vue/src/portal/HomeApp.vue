@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'motion-v'
 import { PhArrowRight, PhLock } from '@phosphor-icons/vue'
 import PortalToolbar from './PortalToolbar.vue'
 import WarningBanner from './WarningBanner.vue'
+import BrandWordmark from '../shared/BrandWordmark.vue'
 import { SECTIONS, visibleRoutes, sectionVisible, type Section, type AppRoute } from './routes'
 import { initPortalStore, store } from './store'
 
@@ -140,7 +141,7 @@ function containerToken(s: Section): string {
       :animate="{ opacity: 1, y: 0 }"
       :transition="{ type: 'spring', stiffness: 220, damping: 22 }"
     >
-      <span class="v2c-wordmark">Media<b>Vault</b></span>
+      <span class="v2c-wordmark"><BrandWordmark /></span>
       <span class="v2c-portal-badge">{{ t('portal.title') }}</span>
     </motion.header>
 
@@ -284,10 +285,6 @@ function containerToken(s: Section): string {
           :exit="{ opacity: 0, y: -12 }"
           :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
         >
-          <div class="v2c-panel-head">
-            <h4 class="v2c-panel-title">{{ t('portal.allApps') }}</h4>
-          </div>
-
           <div class="v2c-groups">
             <AnimatePresence>
               <div

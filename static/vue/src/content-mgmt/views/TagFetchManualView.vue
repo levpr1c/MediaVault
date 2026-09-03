@@ -8,7 +8,7 @@
  * CENTER          : selected file card (thumb + meta + action buttons row
  *                   inside), Rule34/Danbooru site previews (2-col grid),
  *                   Database Tags panel directly under the previews.
- * HEADER          : Save All button.
+ * HEADER          : filter chips + sort + Save All button.
  *
  * API: GET /api/settings, GET /api/fetch_file?path=, POST /api/save_file,
  *      POST /api/clear_cache, POST /api/save_all_fetched
@@ -25,7 +25,6 @@ import {
   PhFileVideo,
   PhImage,
   PhMagnifyingGlass,
-  PhSlidersHorizontal,
   PhTag,
   PhTrash,
 } from '@phosphor-icons/vue'
@@ -77,8 +76,6 @@ const FILTER_CYCLE: FilterMode[] = ['all', 'no_tags', 'not_found', 'found', 'db'
 
 const sortMode = ref<SortMode>('name')
 const filterMode = ref<FilterMode>('all')
-/** Expandable "settings before content" row (filter chips + sort dropdown). */
-const showSettings = ref(false)
 
 function filterLabel(mode: FilterMode): string {
   switch (mode) {
@@ -506,18 +503,37 @@ onUnmounted(() => {
 
 <template>
   <div class="tfm-page fx-stagger">
-    <!-- ── Header: settings (filter/sort) + actions ── -->
+    <!-- ── Header: filter chips + sort + Save All button ── -->
     <div class="tfm-header">
-      <button
-        type="button"
-        class="action-btn tfm-settings-toggle"
-        :class="{ active: showSettings }"
-        :aria-expanded="showSettings"
-        @click="showSettings = !showSettings"
-      >
-        <PhSlidersHorizontal :size="14" />
-        {{ t('cm.tagfetch.settings') }}
-      </button>
+      <div class="tfm-header-group tfm-header-filters">
+        <span class="tfm-settings-label">{{ t('cm.tagfetch.filterLabel') }}</span>
+        <div class="tfm-filter-chips">
+          <button
+            v-for="fm in FILTER_CYCLE"
+            :key="fm"
+            type="button"
+            class="tfm-filter-chip"
+            :class="{ active: filterMode === fm }"
+            @click="filterMode = fm"
+          >
+            {{ filterLabel(fm) }}
+          </button>
+        </div>
+
+        <span class="tfm-settings-label">{{ t('cm.tagfetch.sortLabel') }}</span>
+        <div class="tfm-sort">
+          <select
+            v-model="sortMode"
+            class="tfm-sort-select"
+            :aria-label="t('cm.tagfetch.sortLabel')"
+          >
+            <option v-for="sm in SORT_CYCLE" :key="sm" :value="sm">
+              {{ sortLabel(sm) }}
+            </option>
+          </select>
+          <PhCaretDown :size="12" class="tfm-sort-caret" />
+        </div>
+      </div>
 
       <button
         type="button"
@@ -529,49 +545,6 @@ onUnmounted(() => {
         {{ savingAll ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveAll') }}
       </button>
     </div>
-
-    <!-- Expandable "settings before content" row: filter chips + sort dropdown -->
-    <AnimatePresence>
-      <motion.div
-        v-if="showSettings"
-        key="tfm-settings"
-        class="tfm-settings"
-        :initial="reduceMotion ? false : { opacity: 0, height: 0 }"
-        :animate="{ opacity: 1, height: 'auto' }"
-        :exit="reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }"
-        :transition="reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 320, damping: 28 }"
-      >
-        <div class="tfm-settings-inner">
-          <span class="tfm-settings-label">{{ t('cm.tagfetch.filterLabel') }}</span>
-          <div class="tfm-filter-chips">
-            <button
-              v-for="fm in FILTER_CYCLE"
-              :key="fm"
-              type="button"
-              class="tfm-filter-chip"
-              :class="{ active: filterMode === fm }"
-              @click="filterMode = fm"
-            >
-              {{ filterLabel(fm) }}
-            </button>
-          </div>
-
-          <span class="tfm-settings-label">{{ t('cm.tagfetch.sortLabel') }}</span>
-          <div class="tfm-sort">
-            <select
-              v-model="sortMode"
-              class="tfm-sort-select"
-              :aria-label="t('cm.tagfetch.sortLabel')"
-            >
-              <option v-for="sm in SORT_CYCLE" :key="sm" :value="sm">
-                {{ sortLabel(sm) }}
-              </option>
-            </select>
-            <PhCaretDown :size="12" class="tfm-sort-caret" />
-          </div>
-        </div>
-      </motion.div>
-    </AnimatePresence>
 
     <!-- ── Settings warnings ── -->
     <div v-if="settingsError" class="tfm-warning">
@@ -851,33 +824,15 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
-/* Settings toggle (filter/sort reveal) — tonal button, active = accent */
-.tfm-settings-toggle {
-  color: var(--text2);
-}
-
-.tfm-settings-toggle.active {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: var(--accent-glow);
-}
-
-/* ── Expandable "settings before content" row ── */
-.tfm-settings {
-  overflow: hidden;
-}
-
-.tfm-settings-inner {
+/* Left group: filter chips + sort controls, inline in toolbar */
+.tfm-header-group {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px; /* panel tier */
-  background: var(--surface);
+  flex-wrap: wrap;
 }
 
 .tfm-settings-label {

@@ -49,7 +49,7 @@ class _ScanProgressBroadcaster:
                 return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
         except Exception as e:
             log_error('realtime: failed to read scan progress: %s', e)
-            return {'status': 'error', 'error': str(e)}
+            return {'status': 'error', 'error': 'internal_error'}
 
     async def _broadcast_loop(self) -> None:
         """Фоновая петля: опрашивает прогресс и шлёт всем клиентам."""
@@ -141,7 +141,7 @@ async def _scan_progress_stream(request: Request) -> AsyncGenerator[str, None]:
         pass
     except Exception as e:
         log_error('realtime: stream error: %s', e)
-        yield _format_sse({'status': 'error', 'error': str(e)})
+        yield _format_sse({'status': 'error', 'error': 'internal_error'})
     finally:
         await _broadcaster.unsubscribe(q)
 

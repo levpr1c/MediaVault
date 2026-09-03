@@ -3,6 +3,7 @@
 Экспорт: router
 """
 
+import traceback
 from typing import cast
 
 from fastapi import APIRouter, Depends, Request
@@ -12,7 +13,7 @@ from sqlalchemy.engine import CursorResult
 
 from ...auth import require_admin, require_auth
 from ...database import get_async_session
-from ...helpers import log_info
+from ...helpers import log_error, log_info
 from ..admin import require_permission
 from .common import _settings
 
@@ -46,7 +47,8 @@ async def api_comics_search(request: Request, user: dict = Depends(require_auth)
             'created_at': r[3]
         } for r in rows]
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_search: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Список всех комиксов. ──
@@ -73,7 +75,8 @@ async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
             'page_count': r[6]
         } for r in rows]
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_list: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Создание нового комикса из списка файлов. ──
@@ -110,7 +113,8 @@ async def api_comics_add(request: Request, admin_user: dict = Depends(require_ad
             await session.commit()
         return {'id': comic_id, 'title': title}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_add: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Удаление комикса и всех его страниц. ──
@@ -130,7 +134,8 @@ async def api_comics_delete(request: Request, admin_user: dict = Depends(require
             await session.commit()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_delete: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Данные комикса со страницами. ──
@@ -166,7 +171,8 @@ async def api_comics_get(request: Request, user: dict = Depends(require_auth)):
             'pages': [{'page_number': p[0], 'path': p[1]} for p in pages]
         }
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_get: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Обновление комикса (название, страницы, обложка). ──
@@ -221,7 +227,8 @@ async def api_comics_update(request: Request, admin_user: dict = Depends(require
             await session.commit()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_update: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Split comic BEFORE at_page: pages ≥ at_page move to a new '{title} (II)' comic. ──
@@ -280,7 +287,8 @@ async def api_comics_split(comic_id: int, request: Request, user: dict = Depends
         return {'ok': True, 'first_id': comic_id, 'second_id': second_id,
                 'title': second_title, 'moved': len(tail)}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_split: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Merge ids=[a, b]: b's pages appended after a's (renumbered), b deleted. ──
@@ -338,4 +346,5 @@ async def api_comics_merge(request: Request, user: dict = Depends(require_permis
         log_info('[Comics] merge #%s ← #%s (%d pages)', id_a, id_b, len(pages_b))
         return {'ok': True, 'id': id_a, 'title': ra[0], 'page_count': offset + len(pages_b)}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/crud.py api_comics_merge: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})

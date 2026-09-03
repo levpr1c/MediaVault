@@ -7,6 +7,7 @@ import asyncio
 import io
 import json
 import time
+import traceback
 
 import pyotp
 import qrcode
@@ -19,6 +20,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_async_session
+from ..helpers import log_error
 from ..state import LOGIN_FAIL_TTL, login_failures
 
 auth_router = APIRouter()
@@ -28,6 +30,10 @@ RECOVERY_CODE_COUNT = 10
 RECOVERY_CODE_LEN = 16
 VERIFY_MAX_ATTEMPTS = 10  # NIST 800-63B
 LOGIN_MAX_FAILURES = 5
+TOTP_MAX_FAILURES = 20
+TOTP_FAIL_TTL = 900  # 15 минут, same as LOGIN_FAIL_TTL
+totp_failures: dict[str, tuple[int, float]] = {}
+_DUMMY_HASH = generate_password_hash('mediavault-dummy-timing-equalizer')
 
 
 def _client_ip(request: Request) -> str:
@@ -56,6 +62,25 @@ def _record_login_failure(username: str, ip: str) -> int:
 
 def _reset_login_failures(username: str, ip: str) -> None:
     login_failures.pop(_throttle_key(username, ip), None)
+
+
+def _prune_totp_failures(now: float) -> None:
+    expired = [k for k, (_, ts) in totp_failures.items() if now - ts > TOTP_FAIL_TTL]
+    for k in expired:
+        totp_failures.pop(k, None)
+
+
+def _record_totp_failure(ip: str) -> int:
+    now = time.time()
+    _prune_totp_failures(now)
+    count, _ = totp_failures.get(ip, (0, now))
+    count += 1
+    totp_failures[ip] = (count, now)
+    return count
+
+
+def _reset_totp_failures(ip: str) -> None:
+    totp_failures.pop(ip, None)
 
 
 def _generate_recovery_codes() -> list[str]:
@@ -188,6 +213,8 @@ async def api_login(request: Request):
                 return {'ok': True, 'twofa': True}
             await _complete_login(request, row[0], row[1], row[3])
             return {'ok': True}
+        elif not row:
+            check_password_hash(_DUMMY_HASH, password)
     except Exception:
         pass
     _record_login_failure(username, ip)
@@ -230,7 +257,8 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
             await session.commit()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_set_password: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @auth_router.post('/api/account/change_username')
@@ -273,7 +301,8 @@ async def api_account_change_username(request: Request, user: dict = Depends(req
         request.session['username'] = username
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_account_change_username: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── TOTP 2FA endpoints (Phase D, D2) ──
@@ -294,7 +323,8 @@ async def api_2fa_status(request: Request, user: dict = Depends(require_auth)):
                 return JSONResponse(status_code=404, content={'error': 'user_not_found'})
             return {'enabled': bool(row[0])}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_2fa_status: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @auth_router.get('/api/auth/2fa/setup')
@@ -328,7 +358,8 @@ async def api_2fa_setup(request: Request, user: dict = Depends(require_auth)):
             'qr_svg': _qr_svg(otpauth_url),
         }
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_2fa_setup: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @auth_router.post('/api/auth/2fa/enable')
@@ -353,7 +384,7 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
             secret = row[0]
             if not secret:
                 return JSONResponse(status_code=400, content={'error': 'setup_required'})
-            if not pyotp.TOTP(secret).verify(code):
+            if not pyotp.TOTP(secret).verify(code, valid_window=1):
                 return JSONResponse(status_code=401, content={'error': 'invalid_code'})
             codes = _generate_recovery_codes()
             await session.execute(
@@ -365,7 +396,8 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
             await session.commit()
         return {'ok': True, 'recovery_codes': codes}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_2fa_enable: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @auth_router.post('/api/auth/2fa/verify')
@@ -377,6 +409,13 @@ async def api_2fa_verify(request: Request):
     user_id = request.session.get('pending_2fa_user_id')
     if user_id is None:
         return JSONResponse(status_code=401, content={'error': 'no_pending_login'})
+    ip = _client_ip(request)
+    now = time.time()
+    _prune_totp_failures(now)
+    totp_count, _ = totp_failures.get(ip, (0, now))
+    if totp_count >= TOTP_MAX_FAILURES:
+        await asyncio.sleep(1)
+        return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
     attempts = request.session.get('pending_2fa_attempts', 0)
     if attempts >= VERIFY_MAX_ATTEMPTS:
         request.session.pop('pending_2fa_user_id', None)
@@ -394,15 +433,18 @@ async def api_2fa_verify(request: Request):
                 request.session.pop('pending_2fa_user_id', None)
                 request.session.pop('pending_2fa_attempts', None)
                 return JSONResponse(status_code=401, content={'error': 'invalid_state'})
-            if not pyotp.TOTP(row[3]).verify(code):
+            if not pyotp.TOTP(row[3]).verify(code, valid_window=1):
                 request.session['pending_2fa_attempts'] = attempts + 1
+                _record_totp_failure(ip)
                 return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+        _reset_totp_failures(ip)
         request.session.pop('pending_2fa_user_id', None)
         request.session.pop('pending_2fa_attempts', None)
         await _complete_login(request, row[0], row[1], row[2])
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_2fa_verify: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @auth_router.post('/api/auth/2fa/recovery')
@@ -445,7 +487,8 @@ async def api_2fa_recovery(request: Request):
         await _complete_login(request, row[0], row[1], row[2])
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_2fa_recovery: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @auth_router.post('/api/auth/2fa/disable')
@@ -481,4 +524,5 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
             await session.commit()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('auth.py api_2fa_disable: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})

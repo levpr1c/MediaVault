@@ -8,12 +8,12 @@ import asyncio
 import os
 import re
 import time
+from typing import cast
 
 import httpx
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
-from typing import cast
 
 from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, load_settings
 from ..database import (
@@ -66,7 +66,8 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': 'Cannot create directory: ' + str(e)})
+        log_error('[ContentSearch] download: mkdir failed for target=%s: %s', target_dir, e)
+        return JSONResponse(status_code=500, content={'error': 'download_failed'})
 
     from urllib.parse import urlparse
     parsed = urlparse(url)
@@ -91,7 +92,7 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
             was_downloaded = True
         except Exception as e:
             log_debug_red('[ContentSearch] download: fetch ERROR url="%s" error=%s', url[:80], e)
-            return JSONResponse(status_code=500, content={'error': 'Download failed: ' + str(e)})
+            return JSONResponse(status_code=500, content={'error': 'download_failed'})
     else:
         log_debug_red('[ContentSearch] download: file already exists: "%s"', target_path)
 
@@ -181,7 +182,8 @@ async def download_manga(gid, media_id, num_pages: int, title: str, tags_str: st
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': 'Cannot create directory: ' + str(e)})
+        log_error('[ContentSearch] download-manga: mkdir failed for target=%s: %s', target_dir, e)
+        return JSONResponse(status_code=500, content={'error': 'download_failed'})
 
     gd = settings.get('gallery_dir', 'Gallery')
     cd = settings.get('comics_dir', 'Comics')

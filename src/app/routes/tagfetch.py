@@ -8,6 +8,7 @@ Export: tagfetch_router
 
 import asyncio
 import os
+import traceback
 from typing import cast
 
 from fastapi import APIRouter, Depends, Request
@@ -21,7 +22,7 @@ from ..database import (
     find_file_in_db,
     get_async_session,
 )
-from ..helpers import log_debug, log_info
+from ..helpers import log_debug, log_error, log_info
 from ..services.cache import tag_read_cache
 from ..services.tagfetch_helpers import (
     _check_internet,
@@ -150,7 +151,8 @@ async def api_popular_tags_get(request: Request, user: dict = Depends(require_au
         tag_read_cache['popular_tags'] = payload
         return payload
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('tagfetch.py api_popular_tags_get: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # Популярные теги: POST — по конкретным путям.
@@ -182,7 +184,8 @@ async def api_popular_tags_post(request: Request, user: dict = Depends(require_a
         sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
         return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('tagfetch.py api_popular_tags_post: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Единый эндпоинт категорий (GET — чтение) ──
@@ -237,7 +240,8 @@ async def api_categories_get(request: Request, user: dict = Depends(require_auth
         tag_read_cache[cache_key] = payload
         return payload
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('tagfetch.py api_categories_get: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Единый эндпоинт категорий (POST — мутации, admin only) ──

@@ -1,8 +1,20 @@
-/* ─── Settings Standalone Global Styles ─── */
+/* ─── Settings Standalone Global Styles (M3 Prismatic) ─── */
 
-/* Шрифт IBM Plex Sans: зеркало строк 17-28 static/css/base.css. Страница
-   настроек грузит ТОЛЬКО свой собранный settings.css (не base.css) — без этого
-   блока браузер рендерит системный fallback. Файлы уже на месте в /static/fonts/. */
+/* ─── Unbounded display font (latin / cyrillic / cyrillic-ext) ─── */
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/Unbounded-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:500;font-display:swap;src:url('/static/fonts/Unbounded-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:600;font-display:swap;src:url('/static/fonts/Unbounded-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/Unbounded-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:500;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:600;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:500;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:600;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+@font-face{font-family:'Unbounded';font-style:normal;font-weight:700;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+
+/* ─── IBM Plex Sans (existing, mirrored from base.css) ─── */
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
 @font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
@@ -27,7 +39,7 @@
 /* ─── Design tokens (dark + light; mirrors static/css/base.css blocks) ───
    Settings standalone page loads ONLY its own built settings.css, never
    base.css. SettingsApp.vue uses `var(--x, fallback)` self-references —
-   without :root definitions each one cycles → guaranteed-invalid → var()
+   without :root definitions each one cycles -> guaranteed-invalid -> var()
    resolves to initial (transparent bg, 0px border). These anchors fix that.
    Do not remove. */
 :root {
@@ -52,6 +64,14 @@
   --font-btn:'IBM Plex Sans',sans-serif;
   --radius:8px;
   --z-toast:10000;
+}
+
+/* ─── M3 Prismatic tokens ─── */
+:root {
+  --font-display:'Unbounded','IBM Plex Sans',sans-serif;
+  --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
+  --ease-out:cubic-bezier(0.22,1,0.36,1);
+  --ease-pop:cubic-bezier(0.34,1.56,0.64,1);
 }
 
 /* ─── Светлая тема (зеркало base.css light) ───

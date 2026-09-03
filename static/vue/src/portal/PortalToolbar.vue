@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhSun, PhMoon } from '@phosphor-icons/vue'
+import { useThemeWave } from '../shared/fx/themeWave'
 import AccountDropdown from './AccountDropdown.vue'
 
 /**
@@ -33,12 +34,29 @@ function currentTheme(): 'dark' | 'light' {
 }
 
 const theme = ref<'dark' | 'light'>(currentTheme())
+const themeBtnRef = ref<HTMLElement | null>(null)
+
+// Самолечение (C9): data-theme на <html> и сохранённый выбор должны
+// сходиться. На home сервер рендерит data-theme из settings.json, но
+// fire-and-forget POST /api/theme мог не успеть до навигации (или юзер
+// переключал тему на login и ушёл раньше) — localStorage помнит выбор,
+// а DOM-атрибут ещё старый. Без этой синхронизации первый клик на home
+// «переключает» тему в то же состояние, что уже отображается (визуальный
+// no-op), и только второй клик даёт эффект. Применяем сохранённую тему
+// к DOM сразу.
+if (document.documentElement.dataset.theme !== theme.value) {
+  document.documentElement.dataset.theme = theme.value
+}
 
 function toggleTheme(): void {
   const next = theme.value === 'dark' ? 'light' : 'dark'
   theme.value = next
   document.documentElement.dataset.theme = next
-  localStorage.setItem(THEME_KEY, next)
+  try {
+    localStorage.setItem(THEME_KEY, next)
+  } catch {
+    // localStorage недоступен (приватный режим) — data-theme уже применяется
+  }
   void fetch('/api/theme', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -47,6 +65,8 @@ function toggleTheme(): void {
     /* fire-and-forget: сбой сохранения темы не блокирует переключение */
   })
 }
+
+useThemeWave(themeBtnRef, () => toggleTheme())
 
 function toggleLocale(): void {
   const next = locale.value === 'en' ? 'ru' : 'en'
@@ -64,7 +84,7 @@ function toggleLocale(): void {
 
 <template>
   <div class="portal-toolbar">
-    <button type="button" :title="t('portal.themeBtn')" @click="toggleTheme">
+    <button type="button" ref="themeBtnRef" :title="t('portal.themeBtn')">
       <component :is="theme === 'dark' ? PhSun : PhMoon" :size="20" :weight="'duotone'" />
     </button>
     <button type="button" :title="t('portal.langBtn')" @click="toggleLocale">

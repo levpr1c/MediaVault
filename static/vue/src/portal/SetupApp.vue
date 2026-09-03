@@ -10,6 +10,7 @@ import {
   PhEyeSlash,
 } from '@phosphor-icons/vue'
 import PortalBackground from './PortalBackground.vue'
+import BrandWordmark from '../shared/BrandWordmark.vue'
 
 /**
  * SetupApp — мастер первого запуска (portal bundle, 3 шага).
@@ -363,7 +364,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
     <div class="portal-card portal-card--setup m3p-setup-card" @focusin="onFocusIn" @focusout="onFocusOut">
       <header class="setup-header">
         <div class="setup-header-title-row">
-          <h1>MediaVault</h1>
+          <h1><BrandWordmark /></h1>
           <p class="sub">{{ subByStep }}</p>
         </div>
         <!-- Инфо-зона «зачем и почему»: пустая по умолчанию, наполняется при

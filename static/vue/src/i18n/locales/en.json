@@ -444,6 +444,10 @@
       "next": "Next",
       "pagesCount": "{n} pages",
       "pickCover": "Click a thumbnail to set the cover",
+      "sortAsc": "Ascending",
+      "sortDate": "By date",
+      "sortDesc": "Descending",
+      "sortName": "By name",
       "srcCbz": "CBZ archive",
       "srcCbzDesc": "Import a .cbz archive as pages",
       "srcFolder": "Folder",
@@ -477,6 +481,9 @@
       "empty": "No tags",
       "loadError": "Load error:",
       "noCategories": "No categories found",
+      "presetAll": "All",
+      "presetComics": "Comics",
+      "presetFiles": "Files",
       "removeFailed": "Failed to remove tag:",
       "searchPlaceholder": "Search tag…",
       "tagRemoved": "Tag \"{tag}\" removed from all categories",
@@ -639,7 +646,9 @@
     },
     "quickAccess": "Quick access",
     "allApps": "All apps",
-    "count": { "available": "{n} available" },
+    "count": {
+      "available": "{n} available"
+    },
     "items": {
       "gallery": "Gallery",
       "search": "Search",

@@ -17,8 +17,10 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
+  PhArrowDown,
   PhArrowLeft,
   PhArrowRight,
+  PhArrowUp,
   PhBookOpen,
   PhCheck,
   PhCircleNotch,
@@ -137,6 +139,8 @@ function goForward(): void {
 interface GalleryFile {
   path: string
   name: string
+  /** Unix seconds from the gallery API — used for client-side date sorting. */
+  mtime: number | null
 }
 
 interface GalleryResponse {
@@ -148,12 +152,14 @@ const libraryLoading = ref(false)
 const libraryLoaded = ref(false)
 const libraryFiles = ref<GalleryFile[]>([])
 const libraryQuery = ref('')
+const sortKey = ref<'name' | 'date'>('name')
+const sortAsc = ref(true)
 
 async function ensureLibrary(): Promise<void> {
   if (libraryLoaded.value || libraryLoading.value) return
   libraryLoading.value = true
   try {
-    const resp = await fetch('/api/gallery?per_page=2000')
+    const resp = await fetch('/api/gallery?per_page=0')
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const data = (await resp.json()) as GalleryResponse
     // Comic pages must be images — videos are not usable here.
@@ -170,6 +176,28 @@ const filteredLibrary = computed<GalleryFile[]>(() => {
   const q = libraryQuery.value.trim().toLowerCase()
   if (!q) return libraryFiles.value
   return libraryFiles.value.filter((f) => f.name.toLowerCase().includes(q))
+})
+
+/** Toggle sort key; re-clicking the active key flips the direction. */
+function setSort(key: 'name' | 'date'): void {
+  if (sortKey.value === key) {
+    sortAsc.value = !sortAsc.value
+    return
+  }
+  sortKey.value = key
+  // Defaults: name → ascending, date → newest first.
+  sortAsc.value = key === 'name'
+}
+
+/** Search first (filteredLibrary), then sort on top. */
+const sortedLibrary = computed<GalleryFile[]>(() => {
+  const dir = sortAsc.value ? 1 : -1
+  return [...filteredLibrary.value].sort((a, b) => {
+    const cmp = sortKey.value === 'name'
+      ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
+      : (a.mtime ?? 0) - (b.mtime ?? 0)
+    return cmp * dir
+  })
 })
 
 const pickedPaths = computed(() => new Set(pages.value.map((it) => it.path)))
@@ -440,13 +468,61 @@ function stepVariants() {
                   :placeholder="t('cm.comics.searchFiles')"
                 >
               </div>
+              <div class="cwiz-sort" role="group" :aria-label="t('cm.wizard.sortName')">
+                <button
+                  type="button"
+                  class="cwiz-sort-btn"
+                  :class="{ 'cwiz-sort-btn--active': sortKey === 'name' }"
+                  :aria-pressed="sortKey === 'name'"
+                  @click="setSort('name')"
+                >
+                  {{ t('cm.wizard.sortName') }}
+                  <PhArrowUp
+                    v-if="sortKey === 'name' && sortAsc"
+                    :size="12"
+                    weight="bold"
+                    :title="t('cm.wizard.sortAsc')"
+                    :aria-hidden="true"
+                  />
+                  <PhArrowDown
+                    v-else-if="sortKey === 'name'"
+                    :size="12"
+                    weight="bold"
+                    :title="t('cm.wizard.sortDesc')"
+                    :aria-hidden="true"
+                  />
+                </button>
+                <button
+                  type="button"
+                  class="cwiz-sort-btn"
+                  :class="{ 'cwiz-sort-btn--active': sortKey === 'date' }"
+                  :aria-pressed="sortKey === 'date'"
+                  @click="setSort('date')"
+                >
+                  {{ t('cm.wizard.sortDate') }}
+                  <PhArrowUp
+                    v-if="sortKey === 'date' && sortAsc"
+                    :size="12"
+                    weight="bold"
+                    :title="t('cm.wizard.sortAsc')"
+                    :aria-hidden="true"
+                  />
+                  <PhArrowDown
+                    v-else-if="sortKey === 'date'"
+                    :size="12"
+                    weight="bold"
+                    :title="t('cm.wizard.sortDesc')"
+                    :aria-hidden="true"
+                  />
+                </button>
+              </div>
               <div v-if="libraryLoading" class="cwiz-empty">{{ t('cm.common.loading') }}</div>
               <div v-else-if="filteredLibrary.length === 0" class="cwiz-empty">
                 {{ t('cm.comics.noFiles') }}
               </div>
               <div v-else class="cwiz-grid">
                 <button
-                  v-for="file in filteredLibrary"
+                  v-for="file in sortedLibrary"
                   :key="file.path"
                   class="cwiz-cell"
                   :class="{ 'cwiz-cell--picked': pickedPaths.has(normPath(file.path)) }"
@@ -638,7 +714,7 @@ function stepVariants() {
   padding: 20px;
   max-width: 980px;
   margin: 0 auto;
-  min-height: 0;
+  min-height: fit-content;
   flex: 1;
 }
 
@@ -737,7 +813,7 @@ function stepVariants() {
 
 .cwiz-pane {
   flex: 1;
-  min-height: 0;
+  min-height: min-content;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -863,6 +939,45 @@ function stepVariants() {
 
 .cwiz-search-input::placeholder {
   color: var(--text2);
+}
+
+/* Sort segmented control (mirrors .tc-presets: subtle border, accent-glow pill). */
+.cwiz-sort {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+}
+.cwiz-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.cwiz-sort-btn:hover:not(.cwiz-sort-btn--active) {
+  color: var(--text);
+  background: var(--surface);
+}
+.cwiz-sort-btn--active {
+  background: var(--accent-glow);
+  color: var(--accent);
+}
+.cwiz-sort-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* Library grid */
@@ -1097,7 +1212,8 @@ function stepVariants() {
   .cwiz-cell,
   .cwiz-dropzone,
   .cwiz-input,
-  .cwiz-search {
+  .cwiz-search,
+  .cwiz-sort-btn {
     animation: none !important;
     transition: none !important;
   }

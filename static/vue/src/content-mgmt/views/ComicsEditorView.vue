@@ -1009,11 +1009,11 @@ defineExpose({ openPageViewer, comicThumb })
     var(--surface2);
 }
 
-/* Source badge (top-left corner) */
+/* Source badge (bottom-right corner) */
 .cm-comic-source {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  bottom: 8px;
+  right: 8px;
   z-index: 2;
   padding: 2px 8px;
   border-radius: 6px;
@@ -1025,10 +1025,10 @@ defineExpose({ openPageViewer, comicThumb })
   pointer-events: none;
 }
 
-/* Merge-selection circle (below the source badge) */
+/* Merge-selection circle (top-left corner) */
 .cm-comic-mergesel {
   position: absolute;
-  top: 36px;
+  top: 8px;
   left: 8px;
   z-index: 3;
   display: flex;

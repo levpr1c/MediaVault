@@ -472,7 +472,6 @@ onMounted(() => {
   color: #fff;
   font-size: 11px;
   font-weight: 600;
-  backdrop-filter: blur(4px);
 }
 
 .cc-card-body {

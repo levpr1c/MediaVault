@@ -15,7 +15,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import text
 
 from .. import render_template
-from ..auth import require_admin
 from ..config import SETTINGS_FILE
 from ..database import get_async_session
 from .admin import require_any_permission, require_permission
@@ -134,7 +133,9 @@ async def index(request: Request, user: dict = Depends(require_permission('view'
         import os
         media_dir_empty = not (os.path.isdir(media_dir) and os.listdir(media_dir))
     mv_home_config = {'media_dir': media_dir, 'media_dir_empty': media_dir_empty}
-    return render_template(request, 'home.html', page='home', s=s, mv_home_config=mv_home_config)
+    return render_template(
+        request, 'home.html', page='home', s=s, mv_home_config=mv_home_config, theme=s.get('theme', 'dark')
+    )
 
 
 # ───────────────────────────────────────────────────────

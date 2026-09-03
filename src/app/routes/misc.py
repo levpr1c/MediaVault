@@ -8,6 +8,7 @@ services/download_original.py; background coroutine in tasks/find_originals.py.
 
 import json
 import os
+import traceback
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -186,7 +187,7 @@ async def api_settings_get(request: Request):
         return auth
     s = load_settings()
     if request.session.get('role') not in ('admin', 'god'):
-        s = {k: v for k, v in s.items() if k not in ('secret_key', 'credentials', 'plugin_credentials')}
+        s = {k: v for k, v in s.items() if k not in ('secret_key', 'credentials', 'plugin_credentials', 'metrics_token')}
     return s
 
 
@@ -332,8 +333,8 @@ async def api_files_without_tags(request: Request, user: dict = Depends(require_
                     result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
             return {'ok': True, 'files': result}
     except Exception as e:
-        log_error('files-without-tags error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('files-without-tags error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Find Originals (sample_XXX → MD5 → booru API) ──
@@ -349,8 +350,8 @@ async def api_find_originals(request: Request, user: dict = Depends(require_admi
         _state.spawn_task('find-originals', find_sample_originals_task(task_id))
         return {'ok': True, 'task_id': task_id}
     except Exception as e:
-        log_error('find-originals error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('find-originals error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @misc_router.get('/api/find-originals-progress/{task_id}')
@@ -393,5 +394,5 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
             return JSONResponse(status_code=400, content={'error': result['error']})
         return result
     except Exception as e:
-        log_error('download-original error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('download-original error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})

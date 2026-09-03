@@ -101,7 +101,6 @@ describe('SettingsB (D6 — все роли)', () => {
     const wrapper = mountApp()
     await flushPromises()
 
-    await wrapper.findAll('.st-tab')[1]!.trigger('click') // account
     await wrapper.find('#st-pw-new').setValue('newpass123')
     await wrapper.find('#st-pw-confirm').setValue('otherpass')
     await wrapper.find('.st-pw-submit').trigger('click')
@@ -121,7 +120,6 @@ describe('SettingsB (D6 — все роли)', () => {
     const wrapper = mountApp()
     await flushPromises()
 
-    await wrapper.findAll('.st-tab')[1]!.trigger('click') // account
     await wrapper.find('#st-username-new').setValue('bob2')
     await wrapper.find('#st-username-password').setValue('oldpass')
     // кнопка смены имени — вторая .st-btn-primary

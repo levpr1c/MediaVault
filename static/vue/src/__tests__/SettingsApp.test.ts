@@ -74,15 +74,13 @@ afterEach(() => {
 })
 
 describe('SettingsApp', () => {
-  it('(a) renders 2 tabs (appearance / account), no database tab', async () => {
+  it('(a) renders both sections (appearance / account), no database section', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
     const wrapper = mountApp()
     await flushPromises()
 
-    const tabs = wrapper.findAll('.st-tab')
-    expect(tabs).toHaveLength(2)
-    expect(tabs[0]!.text()).toContain('Appearance')
-    expect(tabs[1]!.text()).toContain('Account')
+    expect(wrapper.text()).toContain('Appearance')
+    expect(wrapper.text()).toContain('Account')
     expect(wrapper.text()).not.toContain('Database')
   })
 
@@ -154,15 +152,18 @@ describe('SettingsApp', () => {
     const store = useSettingsStore(pinia)
     expect(store.settings.browser_cache).toBe('default')
 
-    // select сохраняется по @change → POST /api/settings
-    await wrapper.find('#st-browser-cache').setValue('nocache')
+    // кастомный dropdown сохраняется по выбору опции → POST /api/settings
+    await wrapper.find('#st-browser-cache').trigger('click') // открыть список
+    const options = wrapper.findAll('li[role="option"]')
+    expect(options.length).toBe(2) // default + nocache
+    await options[1].trigger('click') // выбрать «Без кэша» (nocache)
     await flushPromises()
 
     expect(wrapper.find('.mv-toast-error').exists()).toBe(true)
     expect(wrapper.find('.mv-toast-error').text()).toContain('forbidden')
     // состояние не изменилось: ни в сторе, ни в UI
     expect(store.settings.browser_cache).toBe('default')
-    expect((wrapper.find('#st-browser-cache').element as HTMLSelectElement).value).toBe('default')
+    expect(wrapper.find('#st-browser-cache .st-dd-value').text()).toBe('Default')
   })
 
   it('(d) account tab password flow posts to /api/set_password', async () => {
@@ -174,7 +175,6 @@ describe('SettingsApp', () => {
     const wrapper = mountApp()
     await flushPromises()
 
-    await wrapper.findAll('.st-tab')[1]!.trigger('click') // account tab
     await wrapper.find('#st-pw-current').setValue('oldpass')
     await wrapper.find('#st-pw-new').setValue('newpass123')
     await wrapper.find('#st-pw-confirm').setValue('newpass123')
@@ -195,7 +195,7 @@ describe('SettingsApp', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(el.querySelector('.st-tab')).not.toBeNull()
+    expect(el.querySelector('.st-section')).not.toBeNull()
     expect(el.textContent).toContain('Appearance')
   })
 
@@ -220,7 +220,7 @@ describe('SettingsApp', () => {
     const header = wrapper.get('.app-header')
     expect(header.attributes('style')).toContain('--brand: #6366f1')
     expect(header.find('.app-brand').exists()).toBe(true)
-    expect(header.find('.app-brand-text').text()).toBe('MediaVault')
+    expect(header.find('.app-brand .brand-wordmark').text()).toBe('MediaVault')
 
     const actions = header.get('.app-actions')
     expect(actions.findAll('button').length).toBe(2)
@@ -230,7 +230,7 @@ describe('SettingsApp', () => {
     expect(i18n.global.locale.value).toBe('ru')
     expect(document.documentElement.lang).toBe('ru')
 
-    expect(wrapper.findAll('.st-tab')).toHaveLength(2)
+    expect(wrapper.findAll('.st-section')).toHaveLength(2)
   })
 
   it('non-admin sees no readonly note, controls are enabled, seed username shown', async () => {
@@ -246,7 +246,6 @@ describe('SettingsApp', () => {
     const darkBtn = wrapper.findAll('.st-btn-outline')[2]!
     expect((darkBtn.element as HTMLButtonElement).disabled).toBe(false)
     // username из seed показан в account-табе
-    await wrapper.findAll('.st-tab')[1]!.trigger('click')
     expect(wrapper.find('.st-username').text()).toBe('bob')
   })
 
@@ -259,9 +258,6 @@ describe('SettingsApp', () => {
       .mockResolvedValueOnce(okJson({ recovery_codes: ['CODE1', 'CODE2'] }))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
-    await flushPromises()
-
-    await wrapper.findAll('.st-tab')[1]!.trigger('click')
     await flushPromises()
 
     // Начальное состояние: 2FA отключена, кнопка Enable.
@@ -295,9 +291,6 @@ describe('SettingsApp', () => {
       .mockResolvedValueOnce(okJson({ ok: true }))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = mountApp()
-    await flushPromises()
-
-    await wrapper.findAll('.st-tab')[1]!.trigger('click')
     await flushPromises()
 
     // Статус вернул enabled:true → показываем состояние «Включена» + Disable.

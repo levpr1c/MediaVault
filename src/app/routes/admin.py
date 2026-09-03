@@ -6,6 +6,7 @@
 import datetime as _dt
 import json
 import os
+import traceback
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -14,7 +15,7 @@ from sqlalchemy import text
 from ..auth import _invalidate_users_cache, require_admin, require_auth
 from ..config import DEFAULT_ROLE_PRESETS, _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
-from ..helpers import log_debug_red
+from ..helpers import log_debug_red, log_error
 
 admin_router = APIRouter()
 
@@ -238,7 +239,8 @@ async def api_admin_users(request: Request, user: dict = Depends(require_admin))
         } for r in rows]
         return {'users': users}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('admin.py api_admin_users: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @admin_router.post('/api/admin/access')
@@ -329,7 +331,8 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('admin.py api_admin_set_role: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @admin_router.post('/api/admin/access/{user_id}/password')
@@ -343,13 +346,20 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
     try:
         from werkzeug.security import generate_password_hash
         async with get_async_session() as session:
+            row = (await session.execute(
+                text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
+            if row is None:
+                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if row[0] == 'god':
+                return JSONResponse(status_code=400, content={'error': 'cannot_modify_god_account'})
             await session.execute(text('UPDATE users SET password_hash = :phash WHERE id = :uid'),
                                   {'phash': generate_password_hash(password), 'uid': user_id})
             await session.commit()
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('admin.py api_admin_set_password: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @admin_router.post('/api/admin/users/{user_id}/reset-2fa')
@@ -359,11 +369,13 @@ async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depen
         async with get_async_session() as session:
             row = (
                 await session.execute(
-                    text('SELECT id FROM users WHERE id = :uid'), {'uid': user_id}
+                    text('SELECT id, role FROM users WHERE id = :uid'), {'uid': user_id}
                 )
             ).fetchone()
             if row is None:
                 return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+            if row[1] == 'god':
+                return JSONResponse(status_code=400, content={'error': 'cannot_modify_god_account'})
             await session.execute(
                 text(
                     'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL '
@@ -374,7 +386,8 @@ async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depen
             await session.commit()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('admin.py api_admin_reset_2fa: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @admin_router.post('/api/rescan/full')

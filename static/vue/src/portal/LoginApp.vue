@@ -2,8 +2,8 @@
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhEye, PhEyeSlash } from '@phosphor-icons/vue'
-import PortalBackground from './PortalBackground.vue'
 import PortalToolbar from './PortalToolbar.vue'
+import BrandWordmark from '../shared/BrandWordmark.vue'
 
 /**
  * LoginApp — glass-карточка входа (portal bundle).
@@ -13,9 +13,6 @@ import PortalToolbar from './PortalToolbar.vue'
  * шаг POST /api/auth/2fa/verify {code} или /api/auth/2fa/recovery {code}.
  */
 const { t } = useI18n()
-
-/** Фон рендерится только когда three_bg включён на <html> (data-three-bg="1"). */
-const threeBg = document.documentElement.dataset.threeBg === '1'
 
 const form = reactive({
   username: '',
@@ -48,6 +45,8 @@ async function submit(): Promise<void> {
         return
       }
       if (data.ok) {
+        // Cross-document View Transition is auto-triggered by the browser:
+        // portal/style.css opts into it via `@view-transition { navigation: auto; }`.
         window.location.href = '/'
         return
       }
@@ -101,17 +100,14 @@ function backToLogin(): void {
 </script>
 
 <template>
-  <PortalBackground v-if="threeBg" />
   <PortalToolbar :show-account="false" />
+  <div class="v2c-bg m3p-bg-mirror" aria-hidden="true">
+    <div class="blob blob--a"></div>
+    <div class="blob blob--b"></div>
+  </div>
   <div class="portal-shell">
-    <!-- Атмосфера логина: два мягких блоба (янтарный + индиго). Полная
-         атмосфера разрешена на auth-страницах; гасится data-no-effects. -->
-    <div class="m3p-atmo" aria-hidden="true">
-      <div class="m3p-blob m3p-blob--a"></div>
-      <div class="m3p-blob m3p-blob--b"></div>
-    </div>
     <div class="portal-card portal-card--login m3p-login-card">
-      <h1>Media<span class="m3p-wordmark-prism">Vault</span></h1>
+      <h1><BrandWordmark /></h1>
       <p class="sub">{{ t('portal.login.desc') }}</p>
 
       <form v-if="!twofa" @submit.prevent="submit">

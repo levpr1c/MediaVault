@@ -65,6 +65,20 @@ _BLOCKED_ATTRS = frozenset({
     '__subclasses__', '__globals__', '__bases__', '__mro__', '__builtins__',
 })
 
+# Dangerous target names for getattr-second-argument: if the 2nd arg resolves
+# to one of these at runtime, it could lead to RCE or destructive file ops.
+_BLOCKED_GETATTR_VALUES = frozenset({
+    'system', 'popen', 'startfile',
+    'spawnl', 'spawnle', 'spawnlp', 'spawnlpe',
+    'spawnv', 'spawnve', 'spawnvp', 'spawnvpe',
+    'execl', 'execle', 'execlp', 'execlpe',
+    'execv', 'execve', 'execvp', 'execvpe',
+    '__import__', 'eval', 'exec', 'compile',
+    'rmtree', 'copytree', 'remove', 'unlink', 'chmod', 'chown', 'symlink',
+    'Popen', 'run', 'call', 'check_call', 'check_output',
+    'getoutput', 'getstatusoutput',
+})
+
 # File-op call targets → path-containment check (literal paths only).
 _FILE_OP_CALLS = frozenset({
     'open', 'os.open', 'os.remove', 'os.unlink', 'os.makedirs', 'os.rmdir',
@@ -256,8 +270,15 @@ def _check_calls(
             continue
         if target == 'getattr' and len(node.args) >= 2:
             arg = node.args[1]
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value in _BLOCKED_ATTRS:
-                hard.append(f'getattr({arg.value!r}) запрещён (getattr-escape)')
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                if arg.value in _BLOCKED_ATTRS:
+                    hard.append(f'getattr({arg.value!r}) запрещён (getattr-escape)')
+                    continue
+                if arg.value in _BLOCKED_GETATTR_VALUES:
+                    hard.append(f'getattr({arg.value!r}) запрещён (dangerous target)')
+                    continue
+            else:
+                warnings.append('getattr() с динамическим 2-м аргументом — статически не проверена безопасность')
                 continue
         if target in _FILE_OP_CALLS:
             path = _file_op_path(node, constants, aliases)

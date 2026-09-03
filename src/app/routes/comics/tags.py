@@ -5,6 +5,7 @@
 
 import os
 import time
+import traceback
 from typing import cast
 
 from fastapi import APIRouter, Depends, Request
@@ -15,6 +16,7 @@ from sqlalchemy.engine import CursorResult
 from ...auth import require_admin
 from ...config import _get_file_type, _get_image_dimensions
 from ...database import _categorize_r34_tag, get_async_session
+from ...helpers import log_error
 from ...services.media_helpers import _ensure_scan_results_table, _mark_tags_found
 from .common import _safe_media_path, _settings
 
@@ -109,7 +111,8 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
             await session.commit()
         return {'ok': True, 'tag': tag}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/tags.py api_comics_pages_tag: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Удаление тега у страницы комикса (пишет в files.tags). ──
@@ -154,7 +157,8 @@ async def api_comics_pages_untag(request: Request, admin_user: dict = Depends(re
             await session.commit()
         return {'ok': True, 'tag': tag}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/tags.py api_comics_pages_untag: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Установка тегов комикса (comics.tags). ──
@@ -178,7 +182,8 @@ async def api_comics_set_tags(comic_id: int, request: Request, admin_user: dict 
             await session.commit()
         return {'ok': True, 'tags': tags}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/tags.py api_comics_set_tags: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Перестановка страниц комикса (page_number = index). ──
@@ -220,4 +225,5 @@ async def api_comics_pages_reorder(comic_id: int, request: Request, admin_user: 
             await session.commit()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('comics/tags.py api_comics_pages_reorder: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})

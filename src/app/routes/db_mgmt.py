@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import time
+import traceback
 from typing import cast
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
@@ -197,8 +198,8 @@ async def api_import_db(file: UploadFile = File(...), user: dict = Depends(requi
         log_error('import_db rejected: %s', e)
         return JSONResponse(status_code=400, content={'error': str(e)})
     except Exception as e:
-        log_error('import_db error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('import_db error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
     finally:
         _state.db_import_in_progress = False
         if tmp and os.path.exists(tmp):
@@ -219,8 +220,8 @@ async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_a
                 await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('clear_thumb_cache removed %d entries + checkpoint', count)
         except Exception as e:
-            log_error('clear_thumb_cache error: %s', e)
-            return JSONResponse(status_code=500, content={'error': str(e)})
+            log_error('clear_thumb_cache error: %s\n%s', e, traceback.format_exc())
+            return JSONResponse(status_code=500, content={'error': 'internal_error'})
     return {'ok': True}
 
 
@@ -403,8 +404,8 @@ async def api_clear_tag_cache(request: Request, user: dict = Depends(require_adm
                 await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('clear_tag_cache: cleared scan_results + checkpoint')
         except Exception as e:
-            log_error('clear_tag_cache error: %s', e)
-            return JSONResponse(status_code=500, content={'error': str(e)})
+            log_error('clear_tag_cache error: %s\n%s', e, traceback.format_exc())
+            return JSONResponse(status_code=500, content={'error': 'internal_error'})
     return {'ok': True}
 
 
@@ -431,8 +432,8 @@ async def api_clear_database(request: Request, user: dict = Depends(require_admi
         log_info('clear_database: cleared files, thumb_cache, scan_results, auto_scan + checkpoint')
         return {'ok': True}
     except Exception as e:
-        log_error('clear_database error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('clear_database error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @db_mgmt_router.post('/api/clear_all')
@@ -501,8 +502,8 @@ async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
                 await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('clear_tags: cleared tag_category_members, scan_results, auto_scan + checkpoint')
         except Exception as e:
-            log_error('clear_tags db error: %s', e)
-            return JSONResponse(status_code=500, content={'error': str(e)})
+            log_error('clear_tags db error: %s\n%s', e, traceback.format_exc())
+            return JSONResponse(status_code=500, content={'error': 'internal_error'})
     return {'ok': True}
 
 
@@ -527,8 +528,8 @@ async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
                 await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
             log_info('delete_all: cleared files, categories, scan data, thumbs + checkpoint')
         except Exception as e:
-            log_error('delete_all db error: %s', e)
-            return JSONResponse(status_code=500, content={'error': str(e)})
+            log_error('delete_all db error: %s\n%s', e, traceback.format_exc())
+            return JSONResponse(status_code=500, content={'error': 'internal_error'})
     s = _load_settings()
     s['startup_scan_count'] = 0
     _save_settings(s)

@@ -14,10 +14,18 @@ interface CategoryVm {
   members: string[]
 }
 
+/** Preset → allowed category columns. 'all' = no preset filtering. */
+const PRESETS = {
+  comics: ['translator', 'general', 'copyright', 'character'],
+  files: ['artist', 'general', 'character', 'copyright', 'meta', 'uncategorized'],
+} as const
+type PresetKey = 'all' | keyof typeof PRESETS
+
 const categories = ref<CategoryVm[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const query = ref('')
+const activePreset = ref<PresetKey>('all')
 
 async function load(): Promise<void> {
   loading.value = true
@@ -66,9 +74,15 @@ async function load(): Promise<void> {
 onMounted(() => { void load() })
 
 const filtered = computed<CategoryVm[]>(() => {
+  // Preset filter FIRST: narrow to the preset's columns, then apply the
+  // query inside those columns. 'all' keeps the current behavior.
+  const presetList: readonly string[] | null = activePreset.value === 'all' ? null : PRESETS[activePreset.value]
+  const base = presetList === null
+    ? categories.value
+    : categories.value.filter((c) => presetList.includes(c.name))
   const q = query.value.trim().toLowerCase()
-  if (!q) return categories.value
-  return categories.value
+  if (!q) return base
+  return base
     .map((c) => ({ ...c, members: c.members.filter((m) => m.toLowerCase().includes(q)) }))
     .filter((c) => c.members.length > 0 || c.name.toLowerCase().includes(q))
 })
@@ -149,9 +163,35 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 
 <template>
   <div class="tc-page fx-stagger">
-    <div class="tc-search">
-      <PhMagnifyingGlass class="tc-search-icon" :aria-hidden="true" />
-      <input v-model="query" type="search" :placeholder="t('cm.tagCategories.searchPlaceholder')">
+    <div class="tc-toolbar">
+      <div class="tc-search">
+        <PhMagnifyingGlass class="tc-search-icon" :aria-hidden="true" />
+        <input v-model="query" type="search" :placeholder="t('cm.tagCategories.searchPlaceholder')">
+      </div>
+
+      <div class="tc-presets" role="group" :aria-label="t('cm.tagCategories.title')">
+        <button
+          type="button"
+          class="tc-preset"
+          :class="{ 'tc-preset--active': activePreset === 'all' }"
+          :aria-pressed="activePreset === 'all'"
+          @click="activePreset = 'all'"
+        >{{ t('cm.tagCategories.presetAll') }}</button>
+        <button
+          type="button"
+          class="tc-preset"
+          :class="{ 'tc-preset--active': activePreset === 'comics' }"
+          :aria-pressed="activePreset === 'comics'"
+          @click="activePreset = 'comics'"
+        >{{ t('cm.tagCategories.presetComics') }}</button>
+        <button
+          type="button"
+          class="tc-preset"
+          :class="{ 'tc-preset--active': activePreset === 'files' }"
+          :aria-pressed="activePreset === 'files'"
+          @click="activePreset = 'files'"
+        >{{ t('cm.tagCategories.presetFiles') }}</button>
+      </div>
     </div>
 
     <div v-if="loadError" class="tc-error">{{ t('cm.tagCategories.loadError') }} {{ loadError }}</div>
@@ -192,12 +232,19 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 <style scoped>
 .tc-page { padding: 20px; }
 
+.tc-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
 .tc-search {
   display: flex;
   align-items: center;
   gap: 8px;
   max-width: 360px;
-  margin-bottom: 16px;
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -215,7 +262,38 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 }
 .tc-search-icon { width: 16px; height: 16px; color: var(--text2); flex-shrink: 0; }
 
-.tc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+/* Preset segmented control (M3 pattern, mirrors TabSwitcher). */
+.tc-presets {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.tc-preset {
+  padding: 5px 12px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text2);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.tc-preset:hover:not(.tc-preset--active) { color: var(--text); background: var(--surface2); }
+.tc-preset--active { background: var(--accent); color: #fff; }
+.tc-preset:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Reduced motion: preset highlight appears instantly (idiom B). */
+@media (prefers-reduced-motion: reduce) {
+  .tc-preset { transition: none !important; }
+}
+
+.tc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; overflow-x: auto; }
 
 /* fx-corner host: position:relative + border + radius required (utility
    ::before is inset:0 absolute). */
@@ -235,7 +313,7 @@ async function removeFromAllCategories(tag: string): Promise<void> {
 }
 
 .tc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.tc-chip { padding: 2px 9px; border: 1px solid transparent; border-radius: 6px; font-size: 12px; color: var(--text); cursor: grab; }
+.tc-chip { padding: 2px 9px; border: 1px solid transparent; border-radius: 6px; font-size: 12px; color: var(--text); cursor: grab; overflow-wrap: anywhere; }
 .tc-chip:active { cursor: grabbing; }
 
 /* Drop hint on the Uncategorized card only. */

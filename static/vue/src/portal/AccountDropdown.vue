@@ -49,7 +49,7 @@ async function onLogout(): Promise<void> {
       :aria-expanded="open"
       @click.stop="toggle"
     >
-      <PhUserCircle :size="28" :weight="'duotone'" />
+      <PhUserCircle :size="24" :weight="'duotone'" />
     </button>
 
     <AnimatePresence>

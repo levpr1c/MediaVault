@@ -6,6 +6,7 @@ import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, 
 import { useRipple } from './composables/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 import { NotifyHost } from '../shared/notify'
+import BrandWordmark from '../shared/BrandWordmark.vue'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -76,7 +77,7 @@ function toggleLocale() {
         <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/>
         </svg>
-        <span class="admin-brand-text">MediaVault</span>
+        <BrandWordmark />
       </div>
 
       <nav class="admin-nav">
@@ -123,7 +124,7 @@ function toggleLocale() {
         <svg class="admin-brand-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/>
         </svg>
-        <span class="admin-brand-text">MediaVault</span>
+        <BrandWordmark />
       </div>
 
       <nav class="admin-nav">

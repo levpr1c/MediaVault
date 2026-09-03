@@ -5,6 +5,7 @@
 
 import asyncio
 import os
+import traceback
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -80,8 +81,8 @@ async def api_deduplicate(request: Request, admin_user: dict = Depends(require_a
         log_info('dedup: removed %d duplicates', len(remove))
         return {'ok': True, 'removed': len(remove)}
     except Exception as e:
-        log_error('deduplicate error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('deduplicate error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 # ── Perceptual hash rehash (compute missing) ──
@@ -132,8 +133,8 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
         spawn_task('rehash', _run())
         return {'ok': True, 'total': total}
     except Exception as e:
-        log_error('rehash error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('rehash error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @dedup_router.get('/api/rehash-progress')
@@ -216,8 +217,8 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
                 groups.append({'key': 'phash:' + phash[:8], 'files': flist, 'type': 'phash'})
         return {'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count}
     except Exception as e:
-        log_error('find-duplicates error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('find-duplicates error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})
 
 
 @dedup_router.post('/api/remove-duplicates')
@@ -255,5 +256,5 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
         log_info('remove-duplicates: removed %d files from DB + disk', deleted)
         return {'ok': True, 'removed': deleted}
     except Exception as e:
-        log_error('remove-duplicates error: %s', e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+        log_error('remove-duplicates error: %s\n%s', e, traceback.format_exc())
+        return JSONResponse(status_code=500, content={'error': 'internal_error'})

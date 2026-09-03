@@ -178,8 +178,9 @@ describe('HomeApp', () => {
     const wrapper = mountHome(adminAuth)
     await flushPromises()
 
-    // Default: all-apps panel shown
-    expect(wrapper.find('.v2c-panel-head').text()).toContain('All apps')
+    // Default: all-apps panel shown (headless — no "All apps" heading)
+    expect(wrapper.find('.v2c-groups').exists()).toBe(true)
+    expect(wrapper.find('.v2c-panel-head').exists()).toBe(false)
 
     // Click mediavault tile (index 0)
     await wrapper.findAll('.v2c-tile')[0].trigger('click')
@@ -266,8 +267,9 @@ describe('HomeApp', () => {
     await wrapper.findAll('.v2c-tile')[0].trigger('click')
     await nextTick()
 
-    // All-apps panel shown
-    expect(wrapper.find('.v2c-panel-head').text()).toContain('All apps')
+    // All-apps panel shown (headless)
+    expect(wrapper.find('.v2c-groups').exists()).toBe(true)
+    expect(wrapper.find('.v2c-panel-head').exists()).toBe(false)
   })
 
   it('(e2) clicking different tile switches quick-access to new section', async () => {

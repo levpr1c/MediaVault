@@ -42,10 +42,13 @@ def _alembic_config() -> Config:
     return cfg
 
 
-def test_get_categories_includes_meta_after_startup(client):
+def test_get_categories_includes_meta_after_startup(auth_client):
     """Given the suite's fresh temp DB, When GET /api/categories after lifespan,
-    Then 'meta' is listed with color #999999."""
-    resp = client.get('/api/categories')
+    Then 'meta' is listed with color #999999.
+
+    GET /api/categories требует auth со времён F-14 (e67cfe5 закрыл открытые
+    /api/* гейты), поэтому используем auth_client как соседние тесты."""
+    resp = auth_client.get('/api/categories')
     assert resp.status_code == 200
     data = resp.json()
     names = {c['name'] for c in data['categories']}

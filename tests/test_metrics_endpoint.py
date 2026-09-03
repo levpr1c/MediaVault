@@ -82,14 +82,30 @@ def test_404_increments_http_errors_and_requests(client):
 
 
 def test_path_normalization_for_digit_segments(client):
-    """(f) /api/admin/access/5 и /api/admin/access/7 → один path-лейбл {id}."""
+    """(f) /api/admin/access/5 и /api/admin/access/7 → один path-лейбл {id}.
+
+    REGISTRY глобален на всю pytest-сессию, а _app общий для всех файлов,
+    поэтому сэмплы /api/admin/access/* от других файлов (напр. POST
+    /api/admin/access/{uid}/password из test_audit_remediation_f15_f33.py)
+    тоже попадают в фильтр по префиксу. Сравниваем только ДЕЛЬТУ,
+    добавленную двумя запросами ниже, — тест независим от порядка файлов.
+    """
+    def _access_counters():
+        return {
+            s.labels['path']: s.value
+            for s in _metric_samples('http_requests_total')
+            if s.labels.get('path', '').startswith('/api/admin/access/')
+        }
+
+    before = _access_counters()
     assert client.get('/api/admin/access/5').status_code == 405
     assert client.get('/api/admin/access/7').status_code == 405
 
-    users_samples = [
-        s for s in _metric_samples('http_requests_total') if s.labels.get('path', '').startswith('/api/admin/access/')
-    ]
-    assert users_samples, 'no http_requests_total samples for /api/admin/access*'
-    paths = {s.labels['path'] for s in users_samples}
-    assert paths == {'/api/admin/access/{id}'}
-    assert sum(s.value for s in users_samples) == 2.0
+    after = _access_counters()
+    delta = {
+        path: after[path] - before.get(path, 0.0)
+        for path in after
+        if after[path] - before.get(path, 0.0) > 0
+    }
+    assert delta, 'no new http_requests_total samples for /api/admin/access*'
+    assert delta == {'/api/admin/access/{id}': 2.0}

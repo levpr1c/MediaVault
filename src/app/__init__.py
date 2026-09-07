@@ -185,7 +185,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     _app_state.spawn_task('metrics-snapshot', metrics_snapshot_loop())
 
-    yield
+    yield  # ── shutdown below ──
+
+    from .database import async_engine
+
+    bg = list(_app_state._bg_tasks)
+    for t in bg:
+        t.cancel()
+    if bg:
+        log_info('shutting down %d background task(s)', len(bg))
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*bg, return_exceptions=True),
+                timeout=5,
+            )
+        except asyncio.TimeoutError:
+            log_error('shutdown timed out after 5 s — %d task(s) still running', len(bg))
+
+    await async_engine.dispose()
+    log_info('async engine disposed')
 
 
 def create_app(settings: dict | None = None) -> FastAPI:

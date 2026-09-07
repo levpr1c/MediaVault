@@ -14,11 +14,7 @@ from backends import fetch_tags
 
 from ..config import (
     API_DELAY,
-    _get_file_type,
-    _get_image_dimensions,
-    _md5_from_filename,
     _safe_media_path,
-    compute_md5,
 )
 from ..database import (
     _ensure_categories,
@@ -28,6 +24,12 @@ from ..database import (
     get_async_session,
 )
 from ..helpers import log_debug, log_error, log_info
+from ..services.media_helpers import (
+    _md5_from_filename,
+    compute_md5,
+    get_file_type as _get_file_type,
+    get_image_dimensions as _get_image_dimensions,
+)
 from ..services.tagfetch_helpers import (
     _content_md5_sync,
     _walk_tree,

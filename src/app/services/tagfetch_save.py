@@ -13,10 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from ..config import (
-    _get_file_type,
-    _get_image_dimensions,
     _safe_media_path,
-    compute_md5,
 )
 from ..database import (
     _ensure_categories,
@@ -26,6 +23,11 @@ from ..database import (
     get_async_session,
 )
 from ..helpers import log_error, log_info
+from ..services.media_helpers import (
+    compute_md5,
+    get_file_type as _get_file_type,
+    get_image_dimensions as _get_image_dimensions,
+)
 from ..services.tagfetch_helpers import merge_tags
 from ..state import api_cache, browse_status_cache, md5_cache, settings
 from ..tasks.scan import (

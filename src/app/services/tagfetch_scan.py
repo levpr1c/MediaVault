@@ -12,10 +12,7 @@ import os
 
 from ..config import (
     API_DELAY,
-    _get_image_dimensions,
-    _md5_from_filename,
     _safe_media_path,
-    compute_md5,
 )
 from ..database import (
     _ensure_categories,
@@ -30,6 +27,11 @@ from ..helpers import (
     log_debug_red,
     log_error,
     log_info,
+)
+from ..services.media_helpers import (
+    _md5_from_filename,
+    compute_md5,
+    get_image_dimensions as _get_image_dimensions,
 )
 from ..state import md5_cache, settings
 from ..tasks.scan import (

@@ -15,10 +15,7 @@ from typing import cast
 
 from ..config import (
     _DB_PATH,
-    _get_file_type,
-    _get_image_dimensions,
     _safe_media_path,
-    compute_md5,
 )
 from ..database import (
     _ensure_categories,

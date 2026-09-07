@@ -20,12 +20,8 @@ from backends import fetch_tags
 from ..config import (
     API_DELAY,
     _MEDIA_EXTS,
-    _get_file_type,
-    _get_image_dimensions,
-    _md5_from_filename,
     _safe_media_path,
     HTTP_TIMEOUT_MEDIUM,
-    compute_md5,
 )
 from ..database import (
     _NHENTAI_TYPE_MAP,
@@ -37,6 +33,12 @@ from ..database import (
 )
 from ..helpers import log_debug, log_error, log_info
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
+from ..services.media_helpers import (
+    _md5_from_filename,
+    compute_md5,
+    get_file_type as _get_file_type,
+    get_image_dimensions as _get_image_dimensions,
+)
 from ..services.tagfetch_helpers import (
     _natural_sort_key,
     _walk_tree,

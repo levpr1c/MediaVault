@@ -14,10 +14,14 @@ from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
 from ...auth import require_admin
-from ...config import _get_file_type, _get_image_dimensions
 from ...database import _categorize_r34_tag, get_async_session
 from ...helpers import log_error
-from ...services.media_helpers import _ensure_scan_results_table, _mark_tags_found
+from ...services.media_helpers import (
+    _ensure_scan_results_table,
+    _mark_tags_found,
+    get_file_type,
+    get_image_dimensions,
+)
 from .common import _safe_media_path, _settings
 
 router = APIRouter()
@@ -71,11 +75,11 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
                 if not filepath or not os.path.exists(filepath):
                     return JSONResponse(status_code=404, content={'error': 'file not found'})
                 ext = os.path.splitext(filepath)[1].lower()
-                ftype = _get_file_type(ext)
+                ftype = get_file_type(ext)
                 stat = os.stat(filepath)
                 width, height = 0, 0
                 if ftype == 'image':
-                    width, height = _get_image_dimensions(filepath)
+                    width, height = get_image_dimensions(filepath)
                 await session.execute(
                     text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
                          'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),

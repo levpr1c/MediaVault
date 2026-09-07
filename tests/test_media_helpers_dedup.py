@@ -115,17 +115,3 @@ def test_content_search_helpers_reexports():
     assert content_search_helpers._get_image_dimensions is media_helpers.get_image_dimensions
     assert content_search_helpers._get_file_type is media_helpers.get_file_type
     assert content_search_helpers._get_aspect_ratio_tag is media_helpers.get_aspect_ratio_tag
-
-
-def test_config_reexports(tmp_path):
-    """config.py delegates to media_helpers via lazy imports (avoids circular import).
-
-    config.py is imported by media_helpers at module level, so it cannot re-export
-    at module level (would create a cycle). Verify functional equivalence instead.
-    """
-    from app import config
-    path = _make_image(tmp_path)
-    assert config.compute_md5(path) == compute_md5(path)
-    assert config._md5_from_filename('d41d8cd98f00b204e9800998ecf8427e.png') == 'd41d8cd98f00b204e9800998ecf8427e'
-    assert config._get_file_type('.jpg') == 'image'
-    assert config._get_image_dimensions(path) == get_image_dimensions(path)

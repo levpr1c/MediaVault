@@ -5,6 +5,7 @@
          _AUTO_TAG_MAP, _THUMB_LARGE, _THUMB_XL, _THUMB_RATIO_LIMIT,
          META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA,
          DEFAULT_ROLE_PRESETS,
+         is_restricted_path,
          load_settings, save_settings
 """
 
@@ -178,7 +179,7 @@ def _norm_path(path: str) -> str:
 _RESTRICTED_FOLDERS = ['nhentai', 'comics']
 
 
-def _is_restricted_path(path: str) -> bool:
+def is_restricted_path(path: str) -> bool:
     parts = path.replace('\\', '/').lower().split('/')
     return any(folder in parts for folder in _RESTRICTED_FOLDERS)
 
@@ -241,33 +242,6 @@ def _safe_media_path(requested_path: str, settings: dict | None = None, allow_re
             if result:
                 break
 
-    if result and not allow_restricted and _is_restricted_path(result):
+    if result and not allow_restricted and is_restricted_path(result):
         return None
     return result
-
-
-# ── Типы файлов и размеры ──
-
-def _get_file_type(ext: str) -> str:
-    """Returns 'image', 'video', 'audio', or 'other' based on file extension."""
-    from .services.media_helpers import get_file_type
-    return get_file_type(ext)
-
-
-def _get_image_dimensions(filepath: str) -> tuple[int, int]:
-    """Returns (width, height) tuple or (0, 0) for non-image files."""
-    from .services.media_helpers import get_image_dimensions
-    return get_image_dimensions(filepath)
-
-
-# ── Хеширование ──
-
-def compute_md5(filepath: str) -> str:
-    from .services.media_helpers import compute_md5 as _compute_md5
-    return _compute_md5(filepath)
-
-
-def _md5_from_filename(filename: str) -> str | None:
-    """Extract MD5 hash from filename if it starts with a 32-char hex string."""
-    from .services.media_helpers import _md5_from_filename as _extract
-    return _extract(filename)

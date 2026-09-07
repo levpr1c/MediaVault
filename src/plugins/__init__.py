@@ -7,18 +7,15 @@ MediaVault core содержит только PluginManager.
 import contextlib
 import importlib.util
 import json
-import logging
 import sys
 from pathlib import Path
 
 from fastapi import FastAPI
 
-from app.helpers import log_error, log_warning
+from app.helpers import log_error, log_info, log_warning
 
 from .interface import BasePlugin
 from .security import scan_plugin_source
-
-logger = logging.getLogger(__name__)
 
 
 class PluginManager:
@@ -45,7 +42,7 @@ class PluginManager:
         """
         discovered = []
         if not self.plugins_dir.exists():
-            logger.warning("Папка плагинов не найдена: %s", self.plugins_dir)
+            log_warning("Папка плагинов не найдена: %s", self.plugins_dir)
             return discovered
 
         for entry in sorted(self.plugins_dir.iterdir()):
@@ -61,7 +58,7 @@ class PluginManager:
                 meta["_path"] = str(entry)
                 discovered.append(meta)
             except (json.JSONDecodeError, OSError) as e:
-                logger.error("Ошибка чтения %s: %s", meta_file, e)
+                log_error("Ошибка чтения %s: %s", meta_file, e)
 
         return discovered
 
@@ -79,19 +76,19 @@ class PluginManager:
         """
         plugin_dir = self.plugins_dir / plugin_name
         if not plugin_dir.is_dir():
-            logger.error("Папка плагина не найдена: %s", plugin_dir)
+            log_error("Папка плагина не найдена: %s", plugin_dir)
             return None
 
         plugin_file = plugin_dir / "plugin.py"
         if not plugin_file.exists():
-            logger.error("plugin.py не найден в %s", plugin_dir)
+            log_error("plugin.py не найден в %s", plugin_dir)
             return None
 
         spec = importlib.util.spec_from_file_location(
             f"plugins.{plugin_name}", plugin_file
         )
         if not spec or not spec.loader:
-            logger.error("Не удалось загрузить spec для %s", plugin_name)
+            log_error("Не удалось загрузить spec для %s", plugin_name)
             return None
 
         # F-3: AST-guard — отказываемся от очевидно-вредоносного кода ДО exec.
@@ -109,7 +106,7 @@ class PluginManager:
             try:
                 source = py_file.read_text(encoding="utf-8")
             except OSError as e:
-                logger.error("Не удалось прочитать %s: %s", py_file, e)
+                log_error("Не удалось прочитать %s: %s", py_file, e)
                 return None
             file_hard, file_warnings = scan_plugin_source(
                 source, py_file, guard_roots, local_roots
@@ -154,14 +151,14 @@ class PluginManager:
                 break
 
         if not plugin_class:
-            logger.error(
+            log_error(
                 "В %s не найден класс-наследник BasePlugin", plugin_file
             )
             return None
 
         instance = plugin_class()
         self._plugins[plugin_name] = instance
-        logger.info("Плагин '%s' загружен: %s", plugin_name, type(instance).__name__)
+        log_info("Плагин '%s' загружен: %s", plugin_name, type(instance).__name__)
 
         meta_file = plugin_dir / "plugin.json"
         if meta_file.exists():
@@ -195,7 +192,7 @@ class PluginManager:
                     instance.initialize(app)
                     loaded[name] = instance
                 except Exception as e:
-                    logger.error(
+                    log_error(
                         "Ошибка инициализации плагина '%s': %s", name, e
                     )
 
@@ -236,4 +233,4 @@ class PluginManager:
         """Выгрузить все плагины."""
         self._plugins.clear()
         self._metadata.clear()
-        logger.info("Все плагины выгружены")
+        log_info("Все плагины выгружены")

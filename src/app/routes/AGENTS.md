@@ -15,7 +15,7 @@
 | media.py | 968 | 8 | /api/gallery, browse, thumbnail, fileinfo, similar, fetch_file; api_route /api/media (GET+HEAD); SSRF-защита, SafeFileResponse. **SECURITY BOUNDARY ↔ tests/test_security_fixes.py (42 теста)** |
 | admin_vue.py | 737 | 5 | GET /admin + /api/admin-vue/*; SSE `_source_test_stream`; `_step_details_{nhentai,ehentai,joyreactor}` |
 | misc.py | 583 | 17 (sync-heavy) | /api/settings, nhentai/search, ehentai/gallery, theme, set_credential_backend (ЛАТИВНО включает keyring :327), find-originals* |
-| admin.py | 567 | 17 | /api/admin/users (+role, password), dashboard, plugins, scan_*; /api/admin/backends/status — no-op |
+| admin.py | 567 | 17 | /api/admin/users (+role, password), dashboard, plugins, scan_*; /api/admin/backends/status — LIVE (возвращает реальный `ApiRawBackend.is_available`, см. src/backends/api_raw.py:19; 4 теста в test_audit_remediation_f15_f33.py) |
 | comics.py | 555 | 12 | /api/comics/list, search, add, delete, update, pages/tag, metadata-export/import |
 | db_mgmt.py | 538 | 14 | export/import_db, clear_*, regenerate_thumbnails(+stream), cancel_regen |
 | pages.py | 295 | 21 | HTML: /, /login, /mediavault/*, /content-mgmt/*, /comics*, /popular-tags; catchall CM — белый список SPA-роутов, остальное 404 |

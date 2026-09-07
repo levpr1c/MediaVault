@@ -12,6 +12,7 @@ from sqlalchemy import text
 from ..config import HTTP_TIMEOUT_MEDIUM, load_settings
 from ..database import find_file_in_db, get_async_session
 from ..helpers import log_debug, log_error, log_info
+from backends.joyreactor.factory import get_joyreactor_client
 from .content_search_helpers import (
     _compute_dhash,
     _get_aspect_ratio_tag,
@@ -61,17 +62,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
         raise ValueError('storage_empty')
 
     # ── Fetch post details via GraphQL ──
-    credentials = settings.get('credentials', {}).get('joyreactor', {})
-    username = credentials.get('username', '')
-    password = credentials.get('password', '')
-
-    if username and password:
-        from backends.joyreactor.client import GraphQLClient
-        client = GraphQLClient(username=username, password=password)
-        await client.login()
-    else:
-        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
-        client = JoyReactorGraphQLNoLogin()
+    client = await get_joyreactor_client(settings)
 
     details = await client.get_post(post_id)
     if not details or not details.post:

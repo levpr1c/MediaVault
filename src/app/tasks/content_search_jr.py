@@ -13,6 +13,7 @@ from ..services.content_search_gallery import (
     _jr_prefetch_cache_ts,
     _JR_PREFETCH_TTL,
 )
+from backends.joyreactor.factory import get_joyreactor_client
 
 
 async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
@@ -22,17 +23,7 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
     fetch_joyreactor_gallery can return data instantly.
     """
     log_debug_red('[JR Prefetch] starting prefetch for %d posts', len(post_ids))
-    credentials = settings.get('credentials', {}).get('joyreactor', {})
-    username = credentials.get('username', '')
-    password = credentials.get('password', '')
-
-    if username and password:
-        from backends.joyreactor.client import GraphQLClient
-        client = GraphQLClient(username=username, password=password)
-        await client.login()
-    else:
-        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
-        client = JoyReactorGraphQLNoLogin()
+    client = await get_joyreactor_client(settings)
 
     now = time.time()
     for post_id in post_ids:

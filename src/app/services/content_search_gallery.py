@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from ..config import load_settings
 from ..helpers import log_debug_red, log_error
 from ..plugins import get_plugin_for_site
+from backends.joyreactor.factory import get_joyreactor_client
 
 # Hosts requiring proxy routing for hotlink prevention (e.g. NHentai blocks hotlinks)
 NEEDS_PROXY: set[str] = {'nhentai.net'}
@@ -146,19 +147,7 @@ _jr_prefetch_cache_ts: dict[str, float] = {}
 _JR_PREFETCH_TTL = 300  # 5 minutes
 
 
-async def _get_joyreactor_client(settings: dict):
-    """Build a JoyReactor GraphQL client (authenticated or anonymous)."""
-    credentials = settings.get('credentials', {}).get('joyreactor', {})
-    username = credentials.get('username', '')
-    password = credentials.get('password', '')
-    if username and password:
-        from backends.joyreactor.client import GraphQLClient
-        client = GraphQLClient(username=username, password=password)
-        await client.login()
-    else:
-        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
-        client = JoyReactorGraphQLNoLogin()
-    return client
+
 
 
 async def fetch_nhentai_gallery(gid: str) -> dict | JSONResponse:
@@ -209,7 +198,7 @@ async def fetch_joyreactor_gallery(post_id: str) -> dict | JSONResponse:
         if cached and time.time() - _jr_prefetch_cache_ts.get(post_id, 0) < _JR_PREFETCH_TTL:
             return cached
 
-    client = await _get_joyreactor_client(settings)
+    client = await get_joyreactor_client(settings)
 
     try:
         details = await client.get_post(post_id)

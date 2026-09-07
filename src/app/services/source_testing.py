@@ -157,20 +157,12 @@ async def _step_search(src_id: str, settings: dict, plugin_names: list[str] | No
 async def _step_search_joyreactor(settings: dict, custom_tag: str = '') -> tuple[dict, dict]:
     import time as _time
 
-    from backends.joyreactor.client import GraphQLClient
-    from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
+    from backends.joyreactor.factory import get_joyreactor_client
 
     tag = custom_tag or _FALLBACK_TAGS.get('joyreactor', 'cat')
-    credentials = settings.get('credentials', {}).get('joyreactor', {})
-    username = credentials.get('username', '')
-    password = credentials.get('password', '')
 
     t0 = _time.monotonic()
-    if username and password:
-        client = GraphQLClient(username=username, password=password)
-        await client.login()
-    else:
-        client = JoyReactorGraphQLNoLogin()
+    client = await get_joyreactor_client(settings)
 
     result = await client.search(query=tag, page=1)
     posts = []
@@ -317,19 +309,10 @@ async def _step_details_ehentai(settings: dict, search_cache: dict | None = None
 async def _step_details_joyreactor(settings: dict, search_cache: dict | None = None) -> dict:
     import time as _time
 
-    from backends.joyreactor.client import GraphQLClient
-    from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
-
-    credentials = settings.get('credentials', {}).get('joyreactor', {})
-    username = credentials.get('username', '')
-    password = credentials.get('password', '')
+    from backends.joyreactor.factory import get_joyreactor_client
 
     t0 = _time.monotonic()
-    if username and password:
-        client = GraphQLClient(username=username, password=password)
-        await client.login()
-    else:
-        client = JoyReactorGraphQLNoLogin()
+    client = await get_joyreactor_client(settings)
 
     post_id = '7325783'  # fallback
     if search_cache and search_cache.get('results'):

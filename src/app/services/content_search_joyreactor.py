@@ -4,6 +4,7 @@ Search via the JoyReactor GraphQL API (authenticated or anonymous).
 """
 
 from ..helpers import log_debug_red
+from backends.joyreactor.factory import get_joyreactor_client
 
 
 async def search_joyreactor(query, page=1, settings=None):
@@ -12,16 +13,9 @@ async def search_joyreactor(query, page=1, settings=None):
 
     credentials = (settings or {}).get('credentials', {}).get('joyreactor', {})
     username = credentials.get('username', '')
-    password = credentials.get('password', '')
     log_debug_red('[ContentSearch] search_joyreactor: auth=%s', 'credentials' if username else 'anonymous')
 
-    if username and password:
-        from backends.joyreactor.client import GraphQLClient
-        client = GraphQLClient(username=username, password=password)
-        await client.login()
-    else:
-        from backends.joyreactor.graphql_no_login import JoyReactorGraphQLNoLogin
-        client = JoyReactorGraphQLNoLogin()
+    client = await get_joyreactor_client(settings or {})
 
     result = await client.search(query=query, page=page)
 

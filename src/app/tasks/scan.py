@@ -37,8 +37,6 @@ _scan_progress = {
     'error': ''
 }
 
-_FFPROBE_AVAILABLE = None
-
 from .scan_helpers import (  # noqa: E402
     _compute_dhash_sync,
     _count_media_files_sync,
@@ -73,7 +71,6 @@ from .scan_full import full_scan  # noqa: E402
 __all__ = [
     'IMAGE_EXTS', 'VIDEO_EXTS', 'AUDIO_EXTS', 'MEDIA_EXTS', 'AUTO_TAG_MAP',
     '_scan_lock', '_scan_in_progress', '_scan_progress_lock', '_scan_progress',
-    '_FFPROBE_AVAILABLE',
     '_walk_media_tree',
     'ensure_auto_scan_table', 'ensure_scan_results_table',
     'get_auto_tags', '_video_has_audio_sync', 'video_has_audio',

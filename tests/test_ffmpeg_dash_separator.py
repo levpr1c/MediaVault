@@ -13,12 +13,12 @@ A filename beginning with ``-`` would otherwise be parsed as an option
 Covers the 4 duplicated copies (anti-pattern F-29 dedups them later):
 - services/thumbnail.py   ``_make_thumbnail_bytes``    (ffmpeg → ./ prefix)
 - services/workers.py     ``_generate_thumbnail_sync``  (ffmpeg → ./ prefix)
-- tasks/scan.py           ``_video_has_audio_sync``     (ffprobe → --)
-- tasks/content_search.py ``_video_has_audio``          (ffprobe → --)
+- services/media_helpers.py ``_video_has_audio_sync``   (ffprobe → --)
 """
 
 import subprocess
 
+from app.services import media_helpers as media_helpers_mod
 from app.services import thumbnail as thumbnail_mod
 from app.services import workers as workers_mod
 from app.tasks import content_search as content_search_mod
@@ -76,25 +76,25 @@ def test_workers_ffmpeg_dash_before_input(monkeypatch):
     _assert_ffmpeg_prefixed_path(captured['args'], DASH_PATH)
 
 
-# ── ffprobe (scan.py) ────────────────────────────────────────────────────
+# ── ffprobe (media_helpers.py canonical, scan.py re-export) ──────────────
 
 def test_scan_ffprobe_dash_before_path(monkeypatch):
     captured = _capture_run(monkeypatch)
-    scan_mod._FFPROBE_AVAILABLE = True
+    media_helpers_mod._FFPROBE_AVAILABLE = True
     try:
         assert scan_mod._video_has_audio_sync(DASH_PATH) is True
     finally:
-        scan_mod._FFPROBE_AVAILABLE = None
+        media_helpers_mod._FFPROBE_AVAILABLE = None
     _assert_ffprobe_dash_before_path(captured['args'], DASH_PATH)
 
 
-# ── ffprobe (content_search.py) ──────────────────────────────────────────
+# ── ffprobe (media_helpers.py canonical, content_search.py re-export) ────
 
 def test_content_search_ffprobe_dash_before_path(monkeypatch):
     captured = _capture_run(monkeypatch)
-    content_search_mod.shutil.which = lambda name: '/usr/bin/ffprobe'
+    media_helpers_mod._FFPROBE_AVAILABLE = True
     try:
         assert content_search_mod._video_has_audio(DASH_PATH) is True
     finally:
-        del content_search_mod.shutil.which
+        media_helpers_mod._FFPROBE_AVAILABLE = None
     _assert_ffprobe_dash_before_path(captured['args'], DASH_PATH)

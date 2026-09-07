@@ -1,14 +1,11 @@
 """Медиа-хелперы сканирования: авто-теги, размеры, dhash, ffprobe-audio.
 
 CPU-bound функции имеют _*_sync пару, вызываемую через asyncio.to_thread.
-_FFPROBE_AVAILABLE живёт в scan.py (обёртке) — тесты патчат
-scan_mod._FFPROBE_AVAILABLE и ожидают, что _video_has_audio_sync его видит.
+_video_has_audio_sync/video_has_audio — канонические из services/media_helpers.
 """
 
 import asyncio
 import os
-import shutil
-import subprocess
 
 from ..config import (
     _AUTO_TAG_MAP,
@@ -16,8 +13,10 @@ from ..config import (
     _VIDEO_EXTS,
 )
 from ..services.media_helpers import (
+    _video_has_audio_sync,  # noqa: F401 — re-export: scan.py imports it from here
     compute_dhash as _compute_dhash_sync,
     get_image_dimensions as _get_image_dimensions_sync,
+    video_has_audio,
 )
 
 
@@ -39,29 +38,6 @@ async def get_auto_tags(filepath):
     if ext in _VIDEO_EXTS and tags and await video_has_audio(filepath):
         tags += ',sound'
     return tags
-
-
-def _video_has_audio_sync(filepath):
-    from . import scan as _scan_mod
-    if _scan_mod._FFPROBE_AVAILABLE is None:
-        _scan_mod._FFPROBE_AVAILABLE = shutil.which('ffprobe') is not None
-    if not _scan_mod._FFPROBE_AVAILABLE:
-        return False
-    try:
-        result = subprocess.run(
-            ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
-             '-show_entries', 'stream=codec_type', '-of', 'csv=p=0',
-             '--', filepath],
-            capture_output=True, text=True, timeout=5
-        )
-        return result.returncode == 0 and result.stdout.strip() == 'audio'
-    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
-        return False
-
-
-async def video_has_audio(filepath):
-    """CPU-bound (subprocess ffprobe): выполняется в отдельном потоке."""
-    return await asyncio.to_thread(_video_has_audio_sync, filepath)
 
 
 async def get_aspect_ratio_tag(width, height):

@@ -5,33 +5,15 @@
 """
 
 import os
-import shutil
-import subprocess
 
 from ..config import _AUTO_TAG_MAP, _VIDEO_EXTS
 from ..services.media_helpers import (
+    _video_has_audio_sync as _video_has_audio,
     compute_dhash as _compute_dhash,
     get_aspect_ratio_tag as _get_aspect_ratio_tag,
     get_file_type as _get_file_type,
     get_image_dimensions as _get_image_dimensions,
 )
-
-
-def _video_has_audio(filepath):
-    """Проверяет наличие аудиодорожки через ffprobe."""
-    ffprobe = shutil.which('ffprobe')
-    if not ffprobe:
-        return False
-    try:
-        result = subprocess.run(
-            ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
-             '-show_entries', 'stream=codec_type', '-of', 'csv=p=0',
-             '--', filepath],
-            capture_output=True, text=True, timeout=5
-        )
-        return result.returncode == 0 and result.stdout.strip() == 'audio'
-    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
-        return False
 
 
 def _get_auto_tags(filepath):

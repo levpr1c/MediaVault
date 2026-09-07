@@ -10,7 +10,6 @@ content_search_dl_plugin.
 """
 
 import httpx  # noqa: F401 — monkeypatch contract: tests patch app.tasks.content_search.httpx.AsyncClient
-import shutil  # noqa: F401 — monkeypatch contract: tests patch app.tasks.content_search.shutil.which
 
 from .content_search_dl_file import bg_download_file
 from .content_search_dl_joyreactor import _joyreactor_slug, bg_download_joyreactor

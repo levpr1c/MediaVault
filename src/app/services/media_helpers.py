@@ -3,6 +3,7 @@
 Экспорт: _cache_control_header, _relocate_or_clean, _get_tag_categories,
 _folder_sql_clause, find_file_in_db, compute_md5, _md5_from_filename,
 compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
+_video_has_audio_sync, video_has_audio,
 _ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
 _UNTAGGED_SQL, _GALLERY_PER_PAGE_CAP, _GALLERY_SORT_ORDERS, file_info, pick_folder
 """
@@ -12,6 +13,7 @@ import hashlib
 import math
 import os
 import re
+import shutil
 import subprocess
 import time
 
@@ -251,6 +253,35 @@ def get_aspect_ratio_tag(width: int, height: int) -> str:
         return f'{width // g}:{height // g}'
     except Exception:
         return ''
+
+
+# Cached ffprobe availability: detected once, reused across calls (no per-call
+# shutil.which). Tests patch this directly to force the probe path.
+_FFPROBE_AVAILABLE = None
+
+
+def _video_has_audio_sync(filepath: str) -> bool:
+    """Проверяет наличие аудиодорожки через ffprobe (sync, через to_thread)."""
+    global _FFPROBE_AVAILABLE
+    if _FFPROBE_AVAILABLE is None:
+        _FFPROBE_AVAILABLE = shutil.which('ffprobe') is not None
+    if not _FFPROBE_AVAILABLE:
+        return False
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+             '-show_entries', 'stream=codec_type', '-of', 'csv=p=0',
+             '--', filepath],
+            capture_output=True, text=True, timeout=5
+        )
+        return result.returncode == 0 and result.stdout.strip() == 'audio'
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        return False
+
+
+async def video_has_audio(filepath: str) -> bool:
+    """CPU-bound (subprocess ffprobe): выполняется в отдельном потоке."""
+    return await asyncio.to_thread(_video_has_audio_sync, filepath)
 
 
 async def _ensure_scan_results_table() -> None:

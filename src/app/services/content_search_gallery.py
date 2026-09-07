@@ -147,9 +147,6 @@ _jr_prefetch_cache_ts: dict[str, float] = {}
 _JR_PREFETCH_TTL = 300  # 5 minutes
 
 
-
-
-
 async def fetch_nhentai_gallery(gid: str) -> dict | JSONResponse:
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
     if not gid or not gid.isdigit():

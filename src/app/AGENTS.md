@@ -1,43 +1,54 @@
-# AGENTS.md — src/app (FastAPI-бэкенд)
+# src/app — FastAPI app assembly
 
 ## OVERVIEW
-Пакет FastAPI-приложения: `create_app()`-фабрика, 15 роутеров, ORM-модели, auth, БД, i18n, плагины. Вход — src/run.py → `app:create_app` (Granian).
+App factory + lifespan + singletons + ORM; routes live in `routes/`, schema changes via Alembic only.
 
-## STRUCTURE
-```
-src/app/
-├── __init__.py   # create_app(settings=None) ~363 LOC + lifespan
-├── auth.py       # Depends require_auth/require_admin + sync _auth_required/_admin_required
-├── database.py   # sync get_db() DEPRECATED + async engine/session + _DBGate + теговая категоризация
-├── models.py     # 11 ORM-моделей (SQLAlchemy 2.x Mapped)
-├── config.py     # пути, ext-сеты, _DEFAULT_SETTINGS, _safe_media_path()
-├── helpers.py    # ANSI-логирование log_debug/info/warning/error (+цвета)
-├── i18n.py       # LOCALE 340 ключей × EN/RU (симметрично), _t(), inject_i18n()
-├── state.py      # mutable singletons + spawn_task()
-├── plugins.py    # мостик init_plugins(app)
-├── routes/       # 15 роутеров → AGENTS.md там
-├── services/     # бизнес-логика → AGENTS.md там
-└── tasks/        # фоновые задачи → AGENTS.md там
-```
+## WHERE TO LOOK
 
-## KEY MODULES
-- **__init__.py:** порядок сборки: FastAPI (docs/redoc/openapi = None) → auth_redirect_middleware (allowlist /api/, /static/, /favicon.ico, /metrics, /thumbs/; open-access gate: нет юзеров → 303 на /setup) → metrics middleware → app.state.config/settings (+ secret_key ПИШЕТСЯ в settings.json) → SessionMiddleware → exception handlers (JSON для /api/, {code}.html для страниц) → mounts (/static StaticFiles; /thumbs — РОУТ с containment+auth, не mount!) → init_plugins → 15 include_router ВНУТРИ фабрики. Lifespan: _ensure_db_dir → backup (нефатально) → alembic upgrade head в to_thread (**падение миграции НЕВАЖНО**) → spawn_task('metrics-snapshot').
-- **models.py:** File, FileTag, TagCategory, TagCategoryMember, AutoScan, ScanResult, ThumbnailCache, Comic, ComicPage, User, TagAlias. Схема = Alembic ONLY (3 ревизии).
-- **database.py:** async primary (`get_async_session()`, WAL через event listener); sync `get_db()` — deprecated re-export для плагинов. `_DBGate` — кастомный readers-writer замок (DB-import ждёт читателей). Здесь же бизнес-логика категоризации (_ensure_categories, _categorize_r34_tag) и обслуживания записей (_relocate_or_clean). Raw text() SQL рядом с ORM.
-- **auth.py:** require_auth при отсутствии юзеров возвращает синтетический admin-dict (open-access); sync `_admin_required(request)` возвращает None=OK или JSONResponse — проверять в теле хендлера.
-- **config.py:** grab-bag — помимо конфига несёт PIL-размеры, MD5-утилиты; `_safe_media_path()` + `_RESTRICTED_FOLDERS=['nhentai','comics']`.
-- **state.py:** НЕ app.state: settings, scan_*/thumb_regen/rehash/find_originals прогресс, api_cache/md5_cache, download_tasks, spawn_task (fire-and-forget c strong refs от GC).
-- **plugins.py:** грузит из `{DB_DIR}/plugins`, `enabled_map.get(name, False)` — плагины ВЫКЛЮЧЕНЫ по умолчанию (opt-in).
+| Want | File:line |
+|---|---|
+| App factory, middleware, router mounting, exception handlers | `__init__.py:191` |
+| Startup sequence (backup, migrate, seed, metrics) | `__init__.py:112` |
+| Global singletons, fire-and-forget tasks | `state.py` |
+| Paths, settings defaults, SSRF boundary | `config.py:186` |
+| Engine, session, DB gate, file lookup helpers | `database.py` |
+| ORM models (11 tables) | `models.py` |
+| Auth idioms, open-access gate | `auth.py` |
+| Logging helpers | `helpers.py` |
+| EN/RU strings | `i18n.py` |
+| Plugin wiring | `plugins.py` |
+| HTTP endpoints | `routes/` |
 
 ## CONVENTIONS
-- Роутер: `router = APIRouter()` (без tags) → экспорт `<имя>_router`; include только внутри create_app.
-- Ошибки API: только глобальные handler'ы create_app. `@api_error_handler` — МЁРТВЫЙ код, не использовать.
-- Логирование только log_* из helpers; известные нарушители: plugins.py, src/plugins/*.
-- SQLite без DROP TABLE — DELETE FROM + VACUUM. Alembic из cwd=src/, render_as_batch=True.
-- Настройки: читать state.settings / load_settings(), писать save_settings(); новые ключи добавлять в _DEFAULT_SETTINGS.
+
+- `create_app()` in `__init__.py:191`: sole entry point. 15 routers imported INSIDE factory to dodge circular imports.
+- Middleware order fixed: auth-redirect, security-headers, metrics. Do not reorder; redirect must run first.
+- Static mounts allow-list only: `css/dist/favicon/fonts/legacy` at `:379`, plugins at `:408`. No new mount without allow-list entry.
+- Exception handlers return JSON for `/api/*`, HTML/templates elsewhere. Per-route errors shape `{'error': snake_string}`; global handlers only, no per-route try/except to HTML.
+- Lifespan `:112`: backup, alembic upgrade (non-fatal, logs + continues), seed, metrics snapshot. No code after `yield` by design, see anti-patterns.
+- `state.py`: all singletons here. `spawn_task()` is fire-and-forget with `_bg_tasks` set as GC guard; keep a ref or coroutine gets collected.
+- `config.py`: canonical home for `META_TAGS`, `_norm_path`, `is_restricted_path`, `_DB_PATH`, `SETTINGS_FILE`, `_DEFAULT_SETTINGS`. `_safe_media_path()` at `:186` is the SSRF boundary, all media paths go through it.
+- `database.py`: engine created at import. `_DBGate` serializes SQLite writes. Async session via `get_async_session()`; sync `get_db()` is DEPRECATED, do not use in new code.
+- `models.py`: 11 ORM models. Never `metadata.create_all()` here; schema changes via `alembic/` migrations only.
+- `auth.py`: dual idiom, async `Depends` for routes, sync `_check_*` inside service body. No-users state means open access, gate on `users` table empty, not on config flag.
+- `helpers.py`: `log_*()` only. Sole logging facade for this package.
+- `i18n.py`: 814-line `LOCALE` dict, EN/RU. Data/logic split is the target, keep new strings as flat keys, no nested logic.
+- `plugins.py`: wiring only. `@api_error_handler` there is dead, real handlers live in `__init__.py`.
 
 ## ANTI-PATTERNS
-- Монолитные роутеры tagfetch 1777 / content_search 1727 — логика → services/, фон → tasks/.
-- tasks/content_search.py 1052 LOC — монолит.
-- Медиа-хелперы продублированы в 4 местах (services/thumbnail.py, tasks/scan.py, tasks/content_search.py, routes/media.py) — править синхронно.
-- Engine создаётся на импорте модуля (side effect) — поэтому conftest патчит пути ДО импорта app.
+
+- Shutdown section after lifespan `yield` (`__init__.py:188`): cancels `_bg_tasks`, awaits gather with 5s timeout, disposes `async_engine`. Vault teardown (SIGINT to cryptomator-cli + fusermount -u) lands here later. Keep order cancel→gather→dispose.
+- Never import routers at module top in `__init__.py`: reintroduces circular imports. Keep inside `create_app()`.
+- Never add static mounts outside allow-list: breaks path traversal guard in `_safe_media_path()`.
+- Never use `print()` or stdlib `logging`/`logger.` in `src/app` (existing `plugins.py` violator is grandfathered, do not copy).
+- Never duplicate `META_TAGS` / `_norm_path` / `is_restricted_path`: canonical home is `config.py`, import from there.
+- Never duplicate `find_file_in_db` / `_relocate_or_clean` / `_get_tag_categories`: copies exist in `database.py` (older, no cache) — canonical is `services/media_helpers.py` (negative-cache + settings param). Fix at media_helpers, delete others.
+- Never return `{'detail': ...}` from routes: contract is `{'error': snake_string}`.
+- Never put schema DDL in `models.py`: Alembic owns schema.
+
+## Commands
+
+```bash
+uv run python src/run.py
+uv run pytest tests/
+```

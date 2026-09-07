@@ -1,6 +1,6 @@
 """Media helpers: path normalization, DB lookups, tag categories, scan_results.
 
-Экспорт: _norm_path, _cache_control_header, _relocate_or_clean, _get_tag_categories,
+Экспорт: _cache_control_header, _relocate_or_clean, _get_tag_categories,
 _folder_sql_clause, find_file_in_db, compute_md5, _md5_from_filename,
 compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
 _ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
@@ -18,21 +18,22 @@ import time
 from PIL import Image
 from sqlalchemy import text
 
-from ..config import _AUDIO_EXTS, _AUTO_TAG_MAP, _DB_PATH, _IMAGE_EXTS, _VIDEO_EXTS
+from ..config import (
+    _AUDIO_EXTS,
+    _AUTO_TAG_MAP,
+    _DB_PATH,
+    _IMAGE_EXTS,
+    _RESTRICTED_FOLDERS,
+    _VIDEO_EXTS,
+)
 from ..database import get_async_session
 from ..helpers import (
-    _RESTRICTED_FOLDERS,
     log_debug_green,
     log_error,
     log_info_green,
     log_warning,
 )
 from ..plugins import get_plugin_site_folders
-
-
-def _norm_path(path: str) -> str:
-    """Resolve symlinks and normalize path components."""
-    return os.path.abspath(os.path.realpath(path))
 
 
 def _cache_control_header(settings: dict) -> str:

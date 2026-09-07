@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from .config import _DB_PATH, _ensure_db_dir
+from .config import _DB_PATH, META_TAGS, _ensure_db_dir
 from .helpers import log_error, log_info, log_info_yellow, log_warning
 from .services.cache import tag_read_cache
 from .state import settings
@@ -152,14 +152,13 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
 
 # ── Проверка мета-тегов ──
 
-_META_TAGS = {'sound', 'animated', 'photo', 'video', 'gif'}
 _ASPECT_RATIO_RE = __import__('re').compile(r'^\d+:\d+$')
 
 
 def _has_non_meta_tags(tag_str: str) -> bool:
     """Return True if tag_str contains any tag not in META_TAGS and not an aspect-ratio auto-tag."""
     return any(
-        t.strip() and t.strip() not in _META_TAGS and not _ASPECT_RATIO_RE.match(t.strip())
+        t.strip() and t.strip() not in META_TAGS and not _ASPECT_RATIO_RE.match(t.strip())
         for t in tag_str.split(',')
     )
 

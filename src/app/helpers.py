@@ -1,9 +1,9 @@
-"""Мелкие утилиты: логирование, безопасность путей.
+"""Мелкие утилиты: логирование.
 
 Экспорт: log_debug, log_info, log_error, log_warning,
          log_debug_green, log_debug_red, log_debug_cyan, log_debug_yellow,
          log_info_green, log_info_red, log_info_cyan, log_info_yellow,
-         log_request, _set_log_level, LOG, LOG_LEVEL, path_safety
+         log_request, _set_log_level, LOG, LOG_LEVEL
 """
 
 import logging
@@ -119,19 +119,3 @@ def log_request(method: str, path: str, query: str, status: int) -> None:
         log_debug_yellow('%s %s → %d', method, full, status)
     else:
         log_debug_red('%s %s → %d', method, full, status)
-
-
-# ── Безопасность путей ──
-
-_RESTRICTED_FOLDERS = ['nhentai', 'comics']
-
-
-def path_safety(path: str) -> str:
-    """Нормализует путь: разрешает симлинки, приводит к абсолютному."""
-    return os.path.abspath(os.path.realpath(path))
-
-
-def is_restricted_path(path: str) -> bool:
-    """Проверяет, не попадает ли путь в ограниченные папки (nhentai, comics)."""
-    parts = path.replace('\\', '/').lower().split('/')
-    return any(folder in parts for folder in _RESTRICTED_FOLDERS)

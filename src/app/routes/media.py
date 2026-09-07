@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..auth import require_admin, require_auth
-from ..config import UA, _VIDEO_EXTS, _safe_media_path
+from ..config import UA, _VIDEO_EXTS, _norm_path, _safe_media_path
 from ..config import load_settings as _get_settings
 from ..helpers import (
     log_debug,
@@ -28,7 +28,6 @@ from ..services.media_gallery import find_similar, query_gallery
 from ..services.media_helpers import (
     _cache_control_header,
     _list_dir_sync,
-    _norm_path,
     _relocate_or_clean,
     file_info,
     pick_folder,

@@ -1,36 +1,19 @@
 /**
  * Общие утилиты content-mgmt SPA.
- * Не являются общим shared-модулем между mediavault и content-mgmt —
- * это локальные хелперы только для этого под-приложения.
+ * P6: hexToRgba/esc/parseTags живут в static/vue/src/shared/ — здесь реэкспорт.
+ * Остальное — локальные хелперы только для этого под-приложения.
  */
+
+export { hexToRgba } from '../shared/color'
+export { esc, parseTags } from '../shared/tags'
 
 // ── Цвета ────────────────────────────────────────────────────────────────────
 
 /** HEX (#rrggbb) → rgba() строка. Зеркало Shared.hexToRgba (legacy/shared/utils.js). */
-export function hexToRgba(hex: string, alpha: number): string {
-  let h = hex.replace('#', '')
-  if (h.length === 3) {
-    h = h.split('').map(c => c + c).join('')
-  }
-  if (!/^[0-9a-fA-F]{6}$/.test(h)) return `rgba(128,128,128,${alpha})`
-  const num = parseInt(h, 16)
-  const r = (num >> 16) & 255
-  const g = (num >> 8) & 255
-  const b = num & 255
-  return `rgba(${r},${g},${b},${alpha})`
-}
 
 // ── HTML-экранирование ───────────────────────────────────────────────────────
 
 /** Экранирование HTML-спецсимволов для вставки в v-html (паттерн легаси). */
-export function esc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
 
 // ── Уведомления ───────────────────────────────────────────────────────────────
 
@@ -57,9 +40,6 @@ export function notify(msg: string, type: NotifyType = 'info'): void {
 // ── Теги ─────────────────────────────────────────────────────────────────────
 
 /** "a,b,c" → ['a','b','c'] (trimmed, empty dropped). Используется FilesTab и ComicsTaggerTab. */
-export function parseTags(tags: string): string[] {
-  return tags.split(',').map(s => s.trim()).filter(Boolean)
-}
 
 // ── Ошибки ────────────────────────────────────────────────────────────────────
 

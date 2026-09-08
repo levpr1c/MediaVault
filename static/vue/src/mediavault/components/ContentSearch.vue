@@ -10,11 +10,11 @@ import { useNotify, NotifyHost } from '../../shared/notify'
 
 import {
   STATIC_SOURCES,
-  FALLBACK_CAT_COLORS,
   CARD_WIDTHS,
   type CardSize,
   type JrDownloadMode,
 } from '../views/search/ContentSearchShared'
+import { FALLBACK_CAT_COLORS } from '../../shared/color'
 import ContentSearchSearchBar from './ContentSearchSearchBar.vue'
 import ContentSearchSourceBar from './ContentSearchSourceBar.vue'
 import ContentSearchResults from './ContentSearchResults.vue'

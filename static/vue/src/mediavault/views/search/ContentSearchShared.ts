@@ -43,16 +43,7 @@ export const STATIC_SOURCES: CsSourceDef[] = [
   { id: 'jr', label: 'JoyReactor', checked: false, icon: PhGlobe },
 ]
 
-export const FALLBACK_CAT_COLORS: Record<string, string> = {
-  artist: '#ff4444',
-  character: '#44cc44',
-  copyright: '#4488ff',
-  general: '#cccccc',
-  meta: '#999999',
-  language: '#aa66cc',
-  category: '#ffaa00',
-  uncategorized: '#666666',
-}
+export { FALLBACK_CAT_COLORS } from '../../../shared/color'
 
 export function getSourceIcon(id: string): typeof PhGlobe {
   const found = STATIC_SOURCES.find(s => s.id === id)

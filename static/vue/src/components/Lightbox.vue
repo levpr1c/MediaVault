@@ -4,6 +4,8 @@ import { PhX } from '@phosphor-icons/vue'
 import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { useViewportSize } from '../composables/useViewportSize'
+import { hexToRgba } from '../shared/color'
+import { esc, parseTags } from '../shared/tags'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
 
@@ -87,12 +89,7 @@ const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
 })
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
-const _hexToRgba = props.hexToRgba || ((hex: string, a: number) => {
-  const r = parseInt(hex.slice(1, 3), 16)
-  const g = parseInt(hex.slice(3, 5), 16)
-  const b = parseInt(hex.slice(5, 7), 16)
-  return `rgba(${r},${g},${b},${a})`
-})
+const _hexToRgba = props.hexToRgba || hexToRgba
 const _getVisualOrderFn = props.getVisualOrderFn || (() => [] as string[])
 const _getFilteredDataFn = props.getFilteredDataFn || (() => [] as LightboxFile[])
 const _getCatListFn = props.getCatListFn || (() => [] as CatItem[])
@@ -306,16 +303,9 @@ const currentSpreadPages = computed(() => {
 /* ───────── Helpers ───────── */
 function _id(name: string) { return p.value + name.charAt(0).toUpperCase() + name.slice(1) }
 
-function parseTags(str: string): string[] {
-  if (!str || !str.trim()) return []
-  return str.split(',').map(t => t.trim()).filter(Boolean)
-}
 
-function esc(str: string): string {
-  if (!str) return ''
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#039;')
-}
+
+
 
 /* ───────── Toolbar auto-hide ───────── */
 function resetHideTimer() {

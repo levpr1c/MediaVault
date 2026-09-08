@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { CsResultWithSource } from '../hooks/useSearch'
-import { FALLBACK_CAT_COLORS } from '../views/search/ContentSearchShared'
+import { FALLBACK_CAT_COLORS, hexToRgba as _hexToRgba } from '../../shared/color'
 
 /* ───────── Props / Emits ─────────
  * Pure presentational card: renders one search result inside the masonry grid.
@@ -50,14 +50,6 @@ function getTruncatedTags(r: CsResultWithSource): string {
 /* ── Colored tag chips ────────────────────────────────────────── */
 
 /** hex (#rrggbb / #rgb) → rgba string, рецепт LightboxPanel.vue:50-55 + поддержка 3-значного hex */
-function _hexToRgba(hex: string, a: number): string {
-  let h = hex.replace('#', '')
-  if (h.length === 3) h = h.split('').map(c => c + c).join('')
-  const r = parseInt(h.slice(0, 2), 16)
-  const g = parseInt(h.slice(2, 4), 16)
-  const b = parseInt(h.slice(4, 6), 16)
-  return `rgba(${r},${g},${b},${a})`
-}
 
 /**
  * Inline-стиль цветного чипа категории (Б7а): background rgba(color, 0.08) +

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { inject, ref, computed } from 'vue'
 import { MANGA_MODE_KEY } from '../composables/useMediaUrl'
+import { FALLBACK_CAT_COLORS, hexToRgba } from '../shared/color'
+import { esc, parseTags } from '../shared/tags'
 import { PhDownload } from '@phosphor-icons/vue'
 import type { LightboxFile, CatItem } from './Lightbox.vue'
 
@@ -49,12 +51,7 @@ const mangaMode = inject(MANGA_MODE_KEY, ref(false))
 
 /* ───── Default helpers ───── */
 
-const _hexToRgba = props.hexToRgba || ((hex: string, a: number) => {
-  const r = parseInt(hex.slice(1, 3), 16)
-  const g = parseInt(hex.slice(3, 5), 16)
-  const b = parseInt(hex.slice(5, 7), 16)
-  return `rgba(${r},${g},${b},${a})`
-})
+const _hexToRgba = props.hexToRgba || hexToRgba
 
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
 
@@ -66,24 +63,10 @@ const p = computed(() => props.prefix || 'lb')
 
 /* ───── Tag parsing ───── */
 
-function parseTags(str: string): string[] {
-  if (!str || !str.trim()) return []
-  return str.split(',').map(t => t.trim()).filter(Boolean)
-}
+
 
 /* ───── Grouped tags (computed from file + category data) ───── */
 
-const FALLBACK_CAT_COLORS: Record<string, string> = {
-  artist: '#ff4444',
-  character: '#44cc44',
-  copyright: '#4488ff',
-  translator: '#ff8800',
-  general: '#cccccc',
-  meta: '#999999',
-  language: '#aa66cc',
-  category: '#ffaa00',
-  uncategorized: '#666666',
-}
 
 const groupedTags = computed<GroupedTags>(() => {
   if (!props.file) return { groups: [], noCat: [] }
@@ -258,15 +241,6 @@ function formatDate(date: string): string {
 
 /* ───── Escape helper ───── */
 
-function esc(str: string): string {
-  if (!str) return ''
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;')
-}
 </script>
 
 <template>

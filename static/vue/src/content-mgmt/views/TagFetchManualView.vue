@@ -33,28 +33,14 @@ import FileBrowser, { type FilterMode, type SortMode } from '../components/tagfe
 import { CATEGORY_COLORS, CATEGORY_LABELS, chipBg } from '../components/tagfetch/categoryColors'
 import type { BrowseEntry } from '../components/tagfetch/auto-types'
 import { esc, notify, errorText, readApiError } from '../utils'
+import { useHoverPopup } from '../composables/useHoverPopup'
+import { useManualSave, type FetchFileResponse } from '../composables/useManualSave'
 
 const { t } = useI18n()
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
 /** Response of GET /api/fetch_file (see routes/media.py api_fetch_file). */
-interface FetchFileResponse {
-  r34: string[]
-  r34_image: string
-  r34_preview: string
-  dan: string[]
-  dan_general: string[]
-  dan_artist: string[]
-  dan_character: string[]
-  dan_copyright: string[]
-  dan_meta: string[]
-  dan_image: string
-  dan_preview: string
-  db_tags: string
-  tag_categories: Record<string, string>
-  md5: string
-}
 
 type SaveSource = 'r34' | 'dan' | 'both'
 
@@ -144,13 +130,12 @@ watch(selected, () => {
 // ── Hover preview popup ─────────────────────────────────────────────────────
 
 const leftRef = ref<HTMLElement | null>(null)
-const hoverName = ref('')
-const hoverPath = ref('')
-/** Popup top (px) inside .tfm-left — aligned to hovered row, clamped to panel. */
-const hoverTop = ref(8)
-
-const POPUP_H = 165
-const POPUP_MARGIN = 8
+const { hoverName, hoverPath, hoverTop, hideHover, onHover, onDocScroll } = useHoverPopup(leftRef)
+const {
+  fetching, savingSource, savingAll, clearing,
+  fetchedData, dbTags, tagColors, r34ImgBroken, danImgBroken,
+  resetFetchState, saveTo, clearCache, saveAll, refreshDbTags,
+} = useManualSave({ selected, t, notify, errorText, readApiError })
 
 /** Spring by default; instant when the user prefers reduced motion. */
 const popTransition = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -193,52 +178,9 @@ function onSelect(file: BrowseEntry): void {
   void loadDims(file.rel_path)
 }
 
-function hideHover(): void {
-  hoverPath.value = ''
-  hoverName.value = ''
-}
-
-function onHover(path: string, name: string, rowEl?: HTMLElement): void {
-  if (!path) {
-    hideHover()
-    return
-  }
-  hoverPath.value = path
-  hoverName.value = name
-  const host = leftRef.value
-  if (rowEl && host) {
-    // Visual position of the row within .tfm-left (accounts for list scroll).
-    const rowTop = rowEl.getBoundingClientRect().top - host.getBoundingClientRect().top
-    const maxTop = Math.max(POPUP_MARGIN, host.clientHeight - POPUP_H - POPUP_MARGIN)
-    hoverTop.value = Math.min(Math.max(rowTop, POPUP_MARGIN), maxTop)
-  }
-}
-
-/** Scroll does not bubble — capture-phase listener catches inner list scrolls. */
-function onDocScroll(ev: Event): void {
-  if (ev.target instanceof Node && leftRef.value?.contains(ev.target)) hideHover()
-}
 
 // ── Fetch / save state ───────────────────────────────────────────────────────
 
-const fetching = ref(false)
-const savingSource = ref<SaveSource | null>(null)
-const savingAll = ref(false)
-const clearing = ref(false)
-
-const fetchedData = ref<FetchFileResponse | null>(null)
-const dbTags = ref('')
-const tagColors = ref<Record<string, string>>({})
-const r34ImgBroken = ref(false)
-const danImgBroken = ref(false)
-
-function resetFetchState(): void {
-  fetchedData.value = null
-  dbTags.value = ''
-  tagColors.value = {}
-  r34ImgBroken.value = false
-  danImgBroken.value = false
-}
 
 /**
  * DB tags panel re-keys when a fetch completes → its slide-up entrance plays
@@ -400,92 +342,6 @@ async function fetchTags(): Promise<void> {
 }
 
 /** POST /api/save_file — merge cached API tags into DB for the current file. */
-async function saveTo(source: SaveSource): Promise<void> {
-  if (!selected.value || savingSource.value) return
-  savingSource.value = source
-  try {
-    const resp = await fetch('/api/save_file', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: selected.value.rel_path, source }),
-    })
-    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
-    const data = (await resp.json()) as { ok?: boolean; tags?: string }
-    if (data.ok) {
-      if (typeof data.tags === 'string') dbTags.value = data.tags
-      notify(t('cm.tagfetch.saved'), 'success')
-    }
-  } catch (err) {
-    notify(errorText(err), 'error')
-  } finally {
-    savingSource.value = null
-  }
-}
-
-/** POST /api/clear_cache — drop cached API/MD5 results for the current file. */
-async function clearCache(): Promise<void> {
-  if (!selected.value || clearing.value) return
-  clearing.value = true
-  try {
-    const resp = await fetch('/api/clear_cache', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: selected.value.rel_path }),
-    })
-    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
-    const data = (await resp.json()) as { ok?: boolean }
-    if (data.ok) {
-      resetFetchState()
-      notify(t('cm.tagfetch.clearCache'), 'success')
-    }
-  } catch (err) {
-    notify(errorText(err), 'error')
-  } finally {
-    clearing.value = false
-  }
-}
-
-/** POST /api/save_all_fetched — save all cached tags for the current file. */
-async function saveAll(): Promise<void> {
-  if (!selected.value || savingAll.value) return
-  savingAll.value = true
-  try {
-    const resp = await fetch('/api/save_all_fetched', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: [selected.value.rel_path] }),
-    })
-    if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
-    const data = (await resp.json()) as {
-      saved?: number
-      total?: number
-      results?: Array<{ saved?: boolean }>
-    }
-    if (data.results?.[0]?.saved && typeof data.results[0].saved === 'boolean') {
-      // refresh DB tags panel from the authoritative save result
-      await refreshDbTags()
-    }
-    notify(`${t('cm.tagfetch.saveAll')}: ${data.saved ?? 0}/${data.total ?? 1}`, 'success')
-  } catch (err) {
-    notify(errorText(err), 'error')
-  } finally {
-    savingAll.value = false
-  }
-}
-
-/** Re-fetch DB tags for the current file via /api/fetch_file cache hit. */
-async function refreshDbTags(): Promise<void> {
-  if (!selected.value) return
-  try {
-    const resp = await fetch(`/api/fetch_file?path=${encodeURIComponent(selected.value.rel_path)}`)
-    if (!resp.ok) return
-    const data = (await resp.json()) as FetchFileResponse
-    dbTags.value = data.db_tags ?? ''
-    tagColors.value = data.tag_categories ?? {}
-  } catch {
-    // keep previous db tags on failure
-  }
-}
 
 onMounted(() => {
   void loadSettings()

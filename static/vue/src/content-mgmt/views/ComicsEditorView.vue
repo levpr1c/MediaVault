@@ -47,10 +47,13 @@ import type { FilmstripItem } from '../components/comics/PageFilmstrip.vue'
 import { getComic } from '../api/comics'
 import type { ComicDetail, ComicListItem } from '../api/comics'
 import { useComicsStore } from '../stores/useComicsStore'
+import { useComicsJob } from '../composables/useComicsJob'
 import { errorText, notify, readApiError } from '../utils'
 
 const { t } = useI18n()
 const store = useComicsStore()
+const { jobRunning, jobProgress, startJob, stopJob } =
+  useComicsJob({ t, notify, errorText, readApiError, reloadStore: () => { void store.load() } })
 
 // ── Source badges ────────────────────────────────────────────────────────────
 // Badge colors fixed by spec: R34=#4488ff, Dan=#44cc44, NH=#ff8800.
@@ -104,85 +107,6 @@ function closeViewer(): void {
 
 // ── Background jobs: auto-fetch / enrich ─────────────────────────────────────
 
-type JobKind = 'autoFetch' | 'enrich'
-
-const JOB_ENDPOINTS: Record<JobKind, string> = {
-  autoFetch: '/api/comics/auto-fetch',
-  enrich: '/api/comics/enrich-metadata',
-}
-
-const POLL_INTERVAL_MS = 2000
-/** Hard cap: ~30 minutes of polling before giving up. */
-const MAX_POLLS = 900
-
-const jobRunning = ref(false)
-const jobProgress = ref({ done: 0, total: 0, current: '' })
-
-let pollTimer: ReturnType<typeof setTimeout> | undefined
-let pollCount = 0
-
-async function startJob(kind: JobKind): Promise<void> {
-  if (jobRunning.value) return
-  try {
-    const resp = await fetch(JOB_ENDPOINTS[kind], {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    })
-    if (!resp.ok) throw new Error(await readApiError(resp, String(resp.status)))
-    const data = (await resp.json()) as { ok?: boolean; skipped?: string }
-    if (data.skipped) return // another scan owns the lock — nothing to poll
-    jobRunning.value = true
-    jobProgress.value = { done: 0, total: 0, current: '' }
-    pollCount = 0
-    schedulePoll()
-  } catch (err) {
-    notify(errorText(err), 'error')
-  }
-}
-
-function schedulePoll(): void {
-  clearTimeout(pollTimer)
-  pollTimer = setTimeout(() => { void pollJob() }, POLL_INTERVAL_MS)
-}
-
-async function pollJob(): Promise<void> {
-  if (!jobRunning.value) return
-  pollCount++
-  if (pollCount > MAX_POLLS) {
-    stopJob()
-    return
-  }
-  try {
-    const resp = await fetch('/api/admin/scan-progress')
-    if (!resp.ok) throw new Error(String(resp.status))
-    const data = (await resp.json()) as {
-      status?: string
-      folders_done?: number
-      total_folders?: number
-      current_folder?: string
-    }
-    jobProgress.value = {
-      done: data.folders_done ?? 0,
-      total: data.total_folders ?? 0,
-      current: data.current_folder ?? '',
-    }
-    if (data.status && data.status !== 'scanning') {
-      stopJob()
-      return
-    }
-  } catch {
-    // transient network hiccup — keep polling until the cap
-  }
-  schedulePoll()
-}
-
-function stopJob(): void {
-  clearTimeout(pollTimer)
-  pollTimer = undefined
-  jobRunning.value = false
-  void store.load()
-}
 
 // ── Per-card actions ─────────────────────────────────────────────────────────
 
@@ -548,7 +472,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
-  clearTimeout(pollTimer)
+  stopJob()
   document.body.style.overflow = ''
 })
 

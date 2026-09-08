@@ -19,6 +19,7 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import { useAdminStore, type AdminUser } from '../stores/useAdminStore'
+import UserAddModal from '../components/UserAddModal.vue'
 import {
   ASSIGNABLE_ROLES,
   KNOWN_PERMS,
@@ -89,7 +90,6 @@ function formatCreated(value: string | number | null): string {
 
 // ── Модалки ──
 const showAdd = ref(false)
-const addForm = reactive({ username: '', password: '', role: 'user' })
 
 const showPassword = ref(false)
 const passwordTarget = ref<AdminUser | null>(null)
@@ -131,21 +131,9 @@ async function saveDeployment(): Promise<void> {
 }
 
 function openAdd(): void {
-  addForm.username = ''
-  addForm.password = ''
-  addForm.role = 'user'
   showAdd.value = true
 }
 
-async function submitAdd(): Promise<void> {
-  try {
-    await store.addUser(addForm.username.trim(), addForm.password, addForm.role)
-    notify(t('admin.access.userAdded'), 'success')
-    showAdd.value = false
-  } catch (err) {
-    notify(errorText(err), 'error')
-  }
-}
 
 function openDelete(u: AdminUser): void {
   deleteTarget.value = u
@@ -514,38 +502,8 @@ async function savePresets(): Promise<void> {
     </div>
 
     <!-- Add user modal -->
-    <div v-if="showAdd" class="uv-modal">
-      <div class="uv-modal-box uv-modal-add">
-        <div class="uv-modal-header">
-          <h3 class="uv-modal-title">{{ t('admin.access.add') }}</h3>
-          <button class="uv-modal-close" @click="showAdd = false"><PhX /></button>
-        </div>
-        <div class="uv-modal-body">
-          <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.access.username') }}</span>
-            <input id="uv-add-username" v-model="addForm.username" class="uv-input" type="text" />
-          </label>
-          <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.access.password') }}</span>
-            <input id="uv-add-password" v-model="addForm.password" class="uv-input" type="password" />
-          </label>
-          <label class="uv-field">
-            <span class="uv-field-label">{{ t('admin.access.role') }}</span>
-            <select id="uv-add-role" v-model="addForm.role" class="uv-input">
-              <option value="user">{{ t('admin.access.roleUser') }}</option>
-              <option value="admin">{{ t('admin.access.roleAdmin') }}</option>
-            </select>
-          </label>
-        </div>
-        <div class="uv-modal-actions">
-          <button class="uv-btn uv-modal-cancel" @click="showAdd = false">{{ t('common.cancel') }}</button>
-          <button class="uv-btn uv-btn-primary uv-add-submit" @click="submitAdd">
-            <PhCheck class="uv-btn-icon" />
-            {{ t('admin.access.add') }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <UserAddModal v-if="showAdd" @close="showAdd = false" />
+
 
     <!-- Delete confirm modal -->
     <div v-if="showDelete && deleteTarget" class="uv-modal">

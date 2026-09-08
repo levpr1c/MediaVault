@@ -4,6 +4,7 @@ import { PhX } from '@phosphor-icons/vue'
 import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { useViewportSize } from '../composables/useViewportSize'
+import { useLightboxZoom } from '../composables/useLightboxZoom'
 
 import LightboxShell from './LightboxShell.vue'
 import LightboxManga from './LightboxManga.vue'
@@ -157,11 +158,6 @@ provideShellState(p.value, mangaModeRef, setContainerSize, isFullscreen)
 watch(mode, (m) => { mangaModeRef.value = m !== 'default' })
 
 /* ───────── Internal state ───────── */
-const isZoomed = ref(false)
-const overlayScale = ref(1)
-const overlayX = ref(0)
-const overlayY = ref(0)
-const isDragging = ref(false)
 let dragStartX = 0
 let dragStartY = 0
 let dragStarted = false
@@ -171,20 +167,12 @@ const mediaLoaded = ref(false)
 const imgLoadedSet = reactive(new Set<number>())
 const isOpenReady = ref(false)
 const navFading = ref(false)
-const pulseActive = ref(false)
 const slideDirection = ref(0)
 const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
 let slideshowTimer: ReturnType<typeof setTimeout> | null = null
-const toolbarPos = ref<Record<string, string>>({ bottom: '8px', left: '50%', transform: 'translateX(-50%)' })
 let contentRO: ResizeObserver | null = null
 
-/* ─── FLIP zoom state ─── */
-const flipActive = ref(false)
-const flipNoTransition = ref(false)
-const flipSourceRect = ref<DOMRect | null>(null)
-const flipTargetRect = ref<DOMRect | null>(null)
-const overlayExiting = ref(false)
 
 /* ─── Refs ─── */
 const contentRef = ref<HTMLElement | null>(null)
@@ -202,7 +190,6 @@ const videoElement = ref<HTMLVideoElement | null>(null)
 const isVideoFullscreen = ref(false)
 
 /* ─── Drag state (zoom overlay) ─── */
-let dragState: { startX: number; startY: number; scrollLeft: number; scrollTop: number; startPanX: number; startPanY: number; grabbed: boolean } | null = null
 let lastDragTime = 0
 
 /* ─── Touch state ─── */
@@ -225,10 +212,6 @@ let hideTimer: ReturnType<typeof setTimeout> | null = null
 let resizeRAF: number | null = null
 
 /* ───────── Computed ───────── */
-const zoomPercent = computed(() => {
-  if (isZoomed.value) return Math.round(overlayScale.value * 100) + '%'
-  return '100%'
-})
 const isAdmin = computed(() => window.CONFIG?.isAdmin === true)
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
 const hasVideoExt = (path: string) => {
@@ -237,6 +220,14 @@ const hasVideoExt = (path: string) => {
 }
 const mediaUrl = computed(() => currentFile.value ? _mediaUrlFn(currentFile.value.path) : '')
 const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value.path) : false)
+
+/* ───────── Zoom state + methods (useLightboxZoom) ───────── */
+const {
+  isZoomed, overlayScale, overlayX, overlayY, isDragging,
+  flipActive, flipNoTransition, flipSourceRect, flipTargetRect, overlayExiting,
+  toolbarPos, pulseActive, zoomPercent, overlayTransform,
+  resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal, triggerPulse,
+} = useLightboxZoom({ mediaRef, isVideo, sizeLb, scheduleToolbarPos })
 /* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
    показываем, пока битый file_url грузится/падает до фолбэка joyreactor-gallery).
    LightboxFile имеет index signature [key: string]: unknown → _poster это unknown,
@@ -336,133 +327,10 @@ function cancelHideTimer() {
   if (hideTimer !== null) { clearTimeout(hideTimer); hideTimer = null }
 }
 
-/* ───────── Zoom methods (overlay zoom for non-manga/gallery) ───────── */
-function resetZoom() {
-  isZoomed.value = false
-  overlayScale.value = 1
-  dragState = null
-}
 
-const overlayTransform = computed(() => {
-  let tx = overlayX.value
-  let ty = overlayY.value
-  let sc = overlayScale.value
-  if (flipActive.value && flipSourceRect.value && flipTargetRect.value) {
-    const s = flipSourceRect.value
-    const t = flipTargetRect.value
-    const scaleX = s.width / t.width
-    const scaleY = s.height / t.height
-    const scl = Math.max(scaleX, scaleY)
-    const srcCX = s.left + s.width / 2
-    const srcCY = s.top + s.height / 2
-    const dstCX = t.left + t.width / 2
-    const dstCY = t.top + t.height / 2
-    tx = (srcCX - dstCX) / scl
-    ty = (srcCY - dstCY) / scl
-    sc = scl
-  }
-  return `translate(calc(-50% + ${tx}px), calc(-50% + ${ty}px)) scale(${sc})`
-})
 
-function exitZoom() {
-  if (overlayExiting.value) return
-  overlayExiting.value = true
-  flipActive.value = false
-  flipNoTransition.value = false
-  setTimeout(() => {
-    overlayExiting.value = false
-    isZoomed.value = false
-    flipSourceRect.value = null
-    flipTargetRect.value = null
-    overlayScale.value = 1
-    overlayX.value = 0
-    overlayY.value = 0
-    isDragging.value = false
-    document.body.style.overflow = ''
-  }, 200)
-}
 
-function toggleZoom() {
-  if (isVideo.value) return
-  if (isZoomed.value) { exitZoom(); return }
-  const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-  if (img) flipSourceRect.value = img.getBoundingClientRect()
-  else flipSourceRect.value = null
-  isZoomed.value = true
-  overlayScale.value = 1
-  overlayX.value = 0
-  overlayY.value = 0
-  document.body.style.overflow = 'hidden'
-  toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
-  nextTick(() => {
-    if (!flipSourceRect.value) return
-    const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
-    if (canvasEl) {
-      flipTargetRect.value = canvasEl.getBoundingClientRect()
-      flipActive.value = true
-      flipNoTransition.value = true
-      requestAnimationFrame(() => {
-        flipNoTransition.value = false
-        void document.body.offsetHeight
-        flipActive.value = false
-      })
-    }
-  })
-}
 
-function zoomIn() {
-  if (isZoomed.value) {
-    overlayScale.value = Math.min(10, overlayScale.value * 1.4)
-    triggerPulse()
-  } else {
-    toggleZoom()
-  }
-}
-function zoomOut() {
-  if (isZoomed.value) {
-    overlayScale.value = Math.max(0.3, overlayScale.value / 1.4)
-    if (overlayScale.value <= 0.3) exitZoom()
-  } else {
-    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-    if (img) flipSourceRect.value = img.getBoundingClientRect()
-    else flipSourceRect.value = null
-    isZoomed.value = true
-    overlayScale.value = 0.7
-    overlayX.value = 0
-    overlayY.value = 0
-    document.body.style.overflow = 'hidden'
-    toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
-    nextTick(() => {
-      if (!flipSourceRect.value) return
-      const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
-      if (canvasEl) {
-        flipTargetRect.value = canvasEl.getBoundingClientRect()
-        flipActive.value = true
-        flipNoTransition.value = true
-        requestAnimationFrame(() => {
-          flipNoTransition.value = false
-          void document.body.offsetHeight
-          flipActive.value = false
-        })
-      }
-    })
-  }
-}
-function resetZoomToOriginal() {
-  if (isZoomed.value) {
-    overlayScale.value = 1
-    overlayX.value = 0
-    overlayY.value = 0
-  } else {
-    const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
-    if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
-    nextTick(scheduleToolbarPos)
-  }
-}
-function triggerPulse() {
-  pulseActive.value = true
-  setTimeout(() => { pulseActive.value = false }, 250)
-}
 
 /* ───────── Sizing ───────── */
 function initSizeBox() {

@@ -21,6 +21,7 @@ from ..auth import require_admin
 from ..config import load_settings
 from ..database import get_async_session
 from ..helpers import log_error
+from ..schemas import PointsResponse
 from ..services import metrics
 
 metrics_router = APIRouter()
@@ -99,7 +100,7 @@ async def metrics_endpoint(request: Request):
     )
 
 
-@metrics_router.get('/api/admin/metrics')
+@metrics_router.get('/api/admin/metrics', response_model=dict)
 async def admin_metrics_endpoint(_: dict = Depends(require_admin)):
     """JSON-снапшот метрик для Vue-дашборда (admin-only).
 
@@ -114,7 +115,7 @@ async def admin_metrics_endpoint(_: dict = Depends(require_admin)):
     return snap
 
 
-@metrics_router.get('/api/admin/metrics/history')
+@metrics_router.get('/api/admin/metrics/history', response_model=PointsResponse)
 async def admin_metrics_history_endpoint(
     request: Request,
     hours: int = 24,

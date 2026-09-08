@@ -20,6 +20,7 @@ from ..helpers import (
     log_info,
     log_warning,
 )
+from ..schemas import (DeduplicateResult, FindDuplicatesResult, RehashResult, RemoveDuplicatesResult)
 from ..state import settings as _settings, rehash_progress, spawn_task
 from ..services.media_helpers import compute_dhash as _compute_dhash
 
@@ -40,7 +41,7 @@ def _has_real_tags(tags_str):
 
 # ── Удаление дубликатов по имени+размеру. Теги дубля объединяются с оригиналом. ──
 
-@dedup_router.post('/api/deduplicate')
+@dedup_router.post('/api/deduplicate', response_model=DeduplicateResult)
 async def api_deduplicate(request: Request, admin_user: dict = Depends(require_admin)):
     if not os.path.exists(_DB_PATH):
         return JSONResponse(status_code=400, content={'error': 'db not found'})
@@ -82,7 +83,7 @@ async def api_deduplicate(request: Request, admin_user: dict = Depends(require_a
 
 # ── Perceptual hash rehash (compute missing) ──
 
-@dedup_router.post('/api/rehash')
+@dedup_router.post('/api/rehash', response_model=RehashResult)
 async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)):
     if rehash_progress['status'] == 'running':
         return JSONResponse(status_code=400, content={'error': 'rehash already running'})
@@ -128,14 +129,14 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
     return {'ok': True, 'total': total}
 
 
-@dedup_router.get('/api/rehash-progress')
+@dedup_router.get('/api/rehash-progress', response_model=dict)
 async def api_rehash_progress(request: Request, admin_user: dict = Depends(require_admin)):
     return rehash_progress
 
 
 # ── Smart duplicate detection (phash + cross-folder + sample_XXX) ──
 
-@dedup_router.post('/api/find-duplicates')
+@dedup_router.post('/api/find-duplicates', response_model=FindDuplicatesResult)
 async def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     async with get_async_session() as session:
         media_dir = _settings.get('media_dir', '')
@@ -208,7 +209,7 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
     return {'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count}
 
 
-@dedup_router.post('/api/remove-duplicates')
+@dedup_router.post('/api/remove-duplicates', response_model=RemoveDuplicatesResult)
 async def api_remove_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:

@@ -28,6 +28,8 @@ from ..helpers import (
     log_info_green,
 )
 from ..i18n import LOCALE
+from ..schemas import (CredentialBackendResponse, CredentialStatusResponse, FilesWithoutTagsResponse,
+                       FindOriginalsResponse, OkResult, SettingsUpdateResult)
 from ..services.download_original import download_and_store_original
 from ..services.settings_ops import (
     _SETUP_DEPLOYMENT_MODES,
@@ -174,7 +176,7 @@ async def settings_page(request: Request, user: dict = Depends(require_permissio
 # ─── API: Settings ───────────────────────────
 
 
-@misc_router.get('/api/settings')
+@misc_router.get('/api/settings', response_model=dict)
 async def api_settings_get(request: Request):
     """GET — вернуть настройки (любому авторизованному; admin-гейт снят в D6).
 
@@ -190,7 +192,7 @@ async def api_settings_get(request: Request):
     return s
 
 
-@misc_router.post('/api/settings')
+@misc_router.post('/api/settings', response_model=SettingsUpdateResult)
 async def api_settings_post(request: Request):
     """POST — обновить указанные поля настроек.
 
@@ -211,7 +213,7 @@ async def api_settings_post(request: Request):
 # ─── NHentai / E-Hentai ──────────────────────
 
 
-@misc_router.get('/api/nhentai/search')
+@misc_router.get('/api/nhentai/search', response_model=dict)
 async def api_nhentai_search(request: Request, user: dict = Depends(require_auth)):
     query = (request.query_params.get('q') or '').strip()
     page = int(request.query_params.get('page') or '1')
@@ -228,7 +230,7 @@ async def api_nhentai_search(request: Request, user: dict = Depends(require_auth
     return result
 
 
-@misc_router.get('/api/ehentai/gallery')
+@misc_router.get('/api/ehentai/gallery', response_model=dict)
 async def api_ehentai_gallery(request: Request, user: dict = Depends(require_auth)):
     """Get E-Hentai gallery metadata via official API (gdata method)."""
     gid = (request.query_params.get('gid') or '').strip()
@@ -244,7 +246,7 @@ async def api_ehentai_gallery(request: Request, user: dict = Depends(require_aut
 # ── API: Credentials ─────────────────────────
 
 
-@misc_router.get('/api/credential_status')
+@misc_router.get('/api/credential_status', response_model=CredentialStatusResponse)
 async def api_credential_status(request: Request, user: dict = Depends(require_auth)):
     """Вернуть текущий бэкенд хранения API-ключей."""
     active = _state.credential_store.name() if _state.credential_store else 'plain'
@@ -252,7 +254,7 @@ async def api_credential_status(request: Request, user: dict = Depends(require_a
     return {'active': active, 'available': available}
 
 
-@misc_router.post('/api/set_credential_backend')
+@misc_router.post('/api/set_credential_backend', response_model=CredentialBackendResponse)
 async def api_set_credential_backend(request: Request, user: dict = Depends(require_admin)):
     """Сменить бэкенд хранения ключей."""
     data = await request.json()
@@ -294,7 +296,7 @@ async def api_set_credential_backend(request: Request, user: dict = Depends(requ
 # ── API: Theme / Effects ─────────────────────
 
 
-@misc_router.post('/api/theme')
+@misc_router.post('/api/theme', response_model=OkResult)
 async def api_theme(request: Request, user: dict = Depends(require_auth)):
     """Переключение темы."""
     data = await request.json()
@@ -306,7 +308,7 @@ async def api_theme(request: Request, user: dict = Depends(require_auth)):
     return {'ok': True}
 
 
-@misc_router.post('/api/effects')
+@misc_router.post('/api/effects', response_model=OkResult)
 async def api_effects(request: Request, user: dict = Depends(require_auth)):
     """Уровень визуальных эффектов 0..3; legacy {effects: bool} переводится в уровень."""
     data = await request.json()
@@ -321,7 +323,7 @@ async def api_effects(request: Request, user: dict = Depends(require_auth)):
 # ── Files Without Real Tags ──
 
 
-@misc_router.get('/api/content-mgmt/files-without-tags')
+@misc_router.get('/api/content-mgmt/files-without-tags', response_model=FilesWithoutTagsResponse)
 async def api_files_without_tags(request: Request, user: dict = Depends(require_auth)):
     async with get_async_session() as session:
         rows = (await session.execute(text("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC"))).fetchall()
@@ -335,7 +337,7 @@ async def api_files_without_tags(request: Request, user: dict = Depends(require_
 # ── Find Originals (sample_XXX → MD5 → booru API) ──
 
 
-@misc_router.post('/api/find-originals')
+@misc_router.post('/api/find-originals', response_model=FindOriginalsResponse)
 async def api_find_originals(request: Request, user: dict = Depends(require_admin)):
     async with _state.find_originals_lock:
         _state.find_originals_task_counter += 1
@@ -345,7 +347,7 @@ async def api_find_originals(request: Request, user: dict = Depends(require_admi
     return {'ok': True, 'task_id': task_id}
 
 
-@misc_router.get('/api/find-originals-progress/{task_id}')
+@misc_router.get('/api/find-originals-progress/{task_id}', response_model=dict)
 async def api_find_originals_progress(task_id: str, request: Request, user: dict = Depends(require_admin)):
     async with _state.find_originals_lock:
         p = _state.find_originals_progress.get(task_id)

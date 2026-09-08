@@ -13,6 +13,8 @@ from sqlalchemy.engine import CursorResult
 from ...auth import require_admin, require_auth
 from ...database import get_async_session
 from ...helpers import log_error, log_info
+from ...schemas import (ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult,
+                        ComicSearchHit, ComicSplitResult, OkResult)
 from ..admin import require_permission
 from .common import _settings
 
@@ -21,7 +23,7 @@ router = APIRouter()
 
 # ── Поиск комиксов по названию. ──
 
-@router.get('/api/comics/search')
+@router.get('/api/comics/search', response_model=list[ComicSearchHit])
 async def api_comics_search(request: Request, user: dict = Depends(require_auth)):
     q = (request.query_params.get('q', '') or '').strip().lower()
     if not q:
@@ -48,7 +50,7 @@ async def api_comics_search(request: Request, user: dict = Depends(require_auth)
 
 # ── Список всех комиксов. ──
 
-@router.get('/api/comics/list')
+@router.get('/api/comics/list', response_model=list[ComicListItem])
 async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
     async with get_async_session() as session:
         rows = (
@@ -72,7 +74,7 @@ async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
 
 # ── Создание нового комикса из списка файлов. ──
 
-@router.post('/api/comics/add')
+@router.post('/api/comics/add', response_model=ComicAddResult)
 async def api_comics_add(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -106,7 +108,7 @@ async def api_comics_add(request: Request, admin_user: dict = Depends(require_ad
 
 # ── Удаление комикса и всех его страниц. ──
 
-@router.post('/api/comics/delete')
+@router.post('/api/comics/delete', response_model=OkResult)
 async def api_comics_delete(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -123,7 +125,7 @@ async def api_comics_delete(request: Request, admin_user: dict = Depends(require
 
 # ── Данные комикса со страницами. ──
 
-@router.post('/api/comics/get')
+@router.post('/api/comics/get', response_model=ComicGetResult)
 async def api_comics_get(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     if data is None:
@@ -156,7 +158,7 @@ async def api_comics_get(request: Request, user: dict = Depends(require_auth)):
 
 # ── Обновление комикса (название, страницы, обложка). ──
 
-@router.post('/api/comics/update')
+@router.post('/api/comics/update', response_model=OkResult)
 async def api_comics_update(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -208,7 +210,7 @@ async def api_comics_update(request: Request, admin_user: dict = Depends(require
 
 # ── Split comic BEFORE at_page: pages ≥ at_page move to a new '{title} (II)' comic. ──
 
-@router.post('/api/comics/{comic_id}/split')
+@router.post('/api/comics/{comic_id}/split', response_model=ComicSplitResult)
 async def api_comics_split(comic_id: int, request: Request, user: dict = Depends(require_permission('comics-edit'))):
     """Split comic BEFORE at_page: pages ≥ at_page move to a new '{title} (II)' comic.
 
@@ -264,7 +266,7 @@ async def api_comics_split(comic_id: int, request: Request, user: dict = Depends
 
 # ── Merge ids=[a, b]: b's pages appended after a's (renumbered), b deleted. ──
 
-@router.post('/api/comics/merge')
+@router.post('/api/comics/merge', response_model=ComicMergeResult)
 async def api_comics_merge(request: Request, user: dict = Depends(require_permission('comics-edit'))):
     """Merge ids=[a, b]: b's pages appended after a's (renumbered), b deleted."""
     data = await request.json()

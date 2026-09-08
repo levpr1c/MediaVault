@@ -16,6 +16,8 @@ from ..config import load_settings
 from ..helpers import log_debug_red, log_info
 from ..i18n import _t
 from ..plugins import get_plugin_for_site
+from ..schemas import (CheckMangaDirResponse, DownloadContentResult, DownloadMangaResult,
+                       MountCheckResponse, PluginSourcesResponse, TaskIdResponse, TaskStatusResponse)
 from ..services.content_search_download import _download_content, download_manga
 from ..services.content_search_manga import check_manga_dir
 from ..services.content_search_gallery import (
@@ -40,7 +42,7 @@ from .admin import require_permission
 content_search_router = APIRouter()
 
 
-@content_search_router.get('/api/content-mgmt/search')
+@content_search_router.get('/api/content-mgmt/search', response_model=dict)
 async def api_content_search(request: Request, user: dict = Depends(require_permission('search'))):
     """API: parallel search across selected sites."""
     q = (request.query_params.get('q') or '').strip()
@@ -52,7 +54,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
     return await search_content(q, page, sites_param, filter_ai, request)
 
 
-@content_search_router.get('/api/content-mgmt/plugin-sources')
+@content_search_router.get('/api/content-mgmt/plugin-sources', response_model=PluginSourcesResponse)
 async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_permission('search'))):
     """Return search sources from loaded plugins that have search() capability."""
     log_debug_red('[ContentSearch] plugin_sources: user=%s', user.get('username', ''))
@@ -87,7 +89,7 @@ async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends
     return {'sources': sources}
 
 
-@content_search_router.get('/api/content-mgmt/search/nhentai-gallery')
+@content_search_router.get('/api/content-mgmt/search/nhentai-gallery', response_model=dict)
 async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
     gid = (request.query_params.get('gid') or '').strip()
@@ -95,7 +97,7 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
     return await fetch_nhentai_gallery(gid)
 
 
-@content_search_router.get('/api/content-mgmt/search/joyreactor-gallery')
+@content_search_router.get('/api/content-mgmt/search/joyreactor-gallery', response_model=dict)
 async def api_content_search_joyreactor_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch JoyReactor post gallery pages."""
     post_id = (request.query_params.get('id') or '').strip()
@@ -103,7 +105,7 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     return await fetch_joyreactor_gallery(post_id)
 
 
-@content_search_router.get('/api/content-mgmt/search/plugin-gallery')
+@content_search_router.get('/api/content-mgmt/search/plugin-gallery', response_model=dict)
 async def api_content_search_plugin_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch manga gallery pages via plugin scraper."""
     site = (request.query_params.get('site') or request.query_params.get('source') or '')
@@ -112,7 +114,7 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
     return await fetch_plugin_gallery(site, manga_url)
 
 
-@content_search_router.get('/api/content-mgmt/search/gallery')
+@content_search_router.get('/api/content-mgmt/search/gallery', response_model=dict)
 async def api_content_search_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Unified gallery endpoint dispatching to nhentai/joyreactor/plugin sources.
 
@@ -135,7 +137,7 @@ async def api_content_search_gallery(request: Request, user: dict = Depends(requ
     return await fetch_gallery(source, gallery_id, gallery_url, site)
 
 
-@content_search_router.get('/api/content-mgmt/search/download')
+@content_search_router.get('/api/content-mgmt/search/download', response_model=DownloadContentResult)
 async def api_content_search_download_get(request: Request, user: dict = Depends(require_permission('download'))):
     """Download a remote file (GET version)."""
     url = (request.query_params.get('url') or '').strip()
@@ -146,7 +148,7 @@ async def api_content_search_download_get(request: Request, user: dict = Depends
     return await _download_content(url, source, tags_str, tags_by_category)
 
 
-@content_search_router.post('/api/content-mgmt/search/download')
+@content_search_router.post('/api/content-mgmt/search/download', response_model=DownloadContentResult)
 async def api_content_search_download_post(request: Request, user: dict = Depends(require_permission('download'))):
     """Download a remote file (POST version)."""
     data = await request.json()
@@ -162,7 +164,7 @@ async def api_content_search_download_post(request: Request, user: dict = Depend
     return await _download_content(url, source, tags_str, tags_by_category)
 
 
-@content_search_router.get('/api/content-mgmt/search/check-manga-dir')
+@content_search_router.get('/api/content-mgmt/search/check-manga-dir', response_model=CheckMangaDirResponse)
 async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_permission('download'))):
     """Check if a manga folder already exists for this gid."""
     gid = (request.query_params.get('gid') or '').strip()
@@ -172,7 +174,7 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
     return await check_manga_dir(gid, title)
 
 
-@content_search_router.post('/api/content-mgmt/search/download-manga')
+@content_search_router.post('/api/content-mgmt/search/download-manga', response_model=DownloadMangaResult)
 async def api_content_search_download_manga(request: Request, user: dict = Depends(require_permission('download'))):
     """Download all pages of an NHentai gallery into a subfolder."""
     data = await request.json()
@@ -190,7 +192,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
     return await download_manga(gid, media_id, num_pages, title, tags_str)
 
 
-@content_search_router.post('/api/content-mgmt/search/download-async')
+@content_search_router.post('/api/content-mgmt/search/download-async', response_model=TaskIdResponse)
 async def api_content_search_download_async(request: Request, user: dict = Depends(require_permission('download'))):
     """Start a single-file download in background. Returns task_id immediately."""
     data = await request.json()
@@ -212,7 +214,7 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
     return {'task_id': task_id}
 
 
-@content_search_router.post('/api/content-mgmt/search/download-manga-async')
+@content_search_router.post('/api/content-mgmt/search/download-manga-async', response_model=TaskIdResponse)
 async def api_content_search_download_manga_async(request: Request, user: dict = Depends(require_permission('download'))):
     """Start a manga download in background. Returns task_id immediately."""
     data = await request.json()
@@ -237,7 +239,7 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
     return {'task_id': task_id}
 
 
-@content_search_router.post('/api/content-mgmt/search/download-joyreactor')
+@content_search_router.post('/api/content-mgmt/search/download-joyreactor', response_model=TaskIdResponse)
 async def api_content_search_download_joyreactor(request: Request, user: dict = Depends(require_permission('download'))):
     """Start a JoyReactor post download in background. Returns task_id immediately."""
     data = await request.json()
@@ -274,7 +276,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     return {'task_id': task_id}
 
 
-@content_search_router.post('/api/content-mgmt/search/download-plugin-async')
+@content_search_router.post('/api/content-mgmt/search/download-plugin-async', response_model=TaskIdResponse)
 async def api_content_search_download_plugin_async(request: Request, user: dict = Depends(require_permission('download'))):
     """Start async download of plugin manga pages. Returns task_id."""
     data = await request.json()
@@ -304,7 +306,7 @@ async def api_content_search_download_plugin_async(request: Request, user: dict 
     return {'task_id': task_id}
 
 
-@content_search_router.get('/api/content-mgmt/search/task/{task_id}')
+@content_search_router.get('/api/content-mgmt/search/task/{task_id}', response_model=TaskStatusResponse)
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
     log_debug_red('[ContentSearch] task_status: task_id="%s" user=%s', task_id, user.get('username', ''))
@@ -323,7 +325,7 @@ async def api_content_search_task_status(task_id: str, request: Request, user: d
         }
 
 
-@content_search_router.get('/api/mount-check')
+@content_search_router.get('/api/mount-check', response_model=MountCheckResponse)
 async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
     """Check if media_dir is mounted (has files)."""
     settings = load_settings()

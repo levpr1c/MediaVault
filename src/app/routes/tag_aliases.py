@@ -27,6 +27,7 @@ from ..auth import require_admin
 from ..config import HTTP_TIMEOUT_MEDIUM
 from ..database import get_async_session
 from ..helpers import log_error, log_info
+from ..schemas import FetchAliasesResult, OkResult, TagAlias
 from ..services.cache import invalidate_tag_read_caches
 
 tag_aliases_router = APIRouter()
@@ -57,7 +58,7 @@ def _now_sql() -> str:
 # ── CRUD ────────────────────────────────────────────────────────────────
 
 
-@tag_aliases_router.get('/api/tag-aliases')
+@tag_aliases_router.get('/api/tag-aliases', response_model=list[TagAlias])
 async def api_tag_aliases_list(request: Request, admin_user: dict = Depends(require_admin)):
     """Список алиасов. ?q= — LIKE-фильтр по alias ИЛИ tag (case-insensitive)."""
     q = (request.query_params.get('q', '') or '').strip()
@@ -85,7 +86,7 @@ async def api_tag_aliases_list(request: Request, admin_user: dict = Depends(requ
     return [{'alias': r[0], 'tag': r[1], 'source': r[2]} for r in rows]
 
 
-@tag_aliases_router.post('/api/tag-aliases')
+@tag_aliases_router.post('/api/tag-aliases', response_model=OkResult)
 async def api_tag_aliases_upsert(request: Request, admin_user: dict = Depends(require_admin)):
     """Upsert ручного алиаса: delete-then-insert, source='manual'."""
     try:
@@ -117,7 +118,7 @@ async def api_tag_aliases_upsert(request: Request, admin_user: dict = Depends(re
     return {'ok': True}
 
 
-@tag_aliases_router.delete('/api/tag-aliases/{alias}')
+@tag_aliases_router.delete('/api/tag-aliases/{alias}', response_model=OkResult)
 async def api_tag_aliases_delete(
     alias: str, request: Request, admin_user: dict = Depends(require_admin)
 ):
@@ -134,7 +135,7 @@ async def api_tag_aliases_delete(
 # ── Fetch ───────────────────────────────────────────────────────────────
 
 
-@tag_aliases_router.post('/api/tag-aliases/fetch')
+@tag_aliases_router.post('/api/tag-aliases/fetch', response_model=FetchAliasesResult)
 async def api_tag_aliases_fetch(request: Request, admin_user: dict = Depends(require_admin)):
     """Тянет алиасы из Danbooru: delete-then-insert для source='danbooru'.
 

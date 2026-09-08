@@ -27,6 +27,7 @@ from ...config import (
 )
 from ...helpers import log_info
 from ..admin import require_permission
+from ...schemas import ImportCbzResult, UploadResult
 from .common import (
     _COMICS_IMAGE_EXTS,
     _natural_key,
@@ -70,7 +71,7 @@ def _secure_write_bytes(rel_path: str, data: bytes) -> str | None:
     return target
 
 
-@comics_router.post('/api/comics/upload-file')
+@comics_router.post('/api/comics/upload-file', response_model=UploadResult)
 async def api_comics_upload_file(
     file: UploadFile = File(...),
     user: dict = Depends(require_permission('comics-edit')),
@@ -98,7 +99,7 @@ async def api_comics_upload_file(
     return {'path': rel.replace(os.sep, '/'), 'name': safe_name}
 
 
-@comics_router.post('/api/comics/import-cbz')
+@comics_router.post('/api/comics/import-cbz', response_model=ImportCbzResult)
 async def api_comics_import_cbz(
     file: UploadFile = File(...),
     user: dict = Depends(require_permission('comics-edit')),

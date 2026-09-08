@@ -13,6 +13,7 @@ from ..auth import require_admin
 from ..database import get_async_session
 from ..services.cache import invalidate_tag_read_caches
 from ..services.tag_resolver import TagAliasResolver
+from ..schemas import OkResult, TagsMutateResult, TagsResolveResult
 from ..state import settings
 
 tags_router = APIRouter()
@@ -21,7 +22,7 @@ tags_router = APIRouter()
 # ── Routes ──────────────────────────────────────────────────────────────
 
 
-@tags_router.get('/api/tags/autocomplete')
+@tags_router.get('/api/tags/autocomplete', response_model=list[str])
 async def api_tags_autocomplete(request: Request, admin_user: dict = Depends(require_admin)):
     """Autocomplete: search tags in local DB."""
     q = (request.query_params.get('q', '') or '').strip()
@@ -44,7 +45,7 @@ async def api_tags_autocomplete(request: Request, admin_user: dict = Depends(req
 
 
 # Добавление/удаление тегов у файла.
-@tags_router.post('/api/tags')
+@tags_router.post('/api/tags', response_model=TagsMutateResult)
 async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -82,7 +83,7 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
 
 
 # Массовое добавление/удаление тега для всех файлов.
-@tags_router.post('/api/tags/bulk')
+@tags_router.post('/api/tags/bulk', response_model=OkResult)
 async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -122,7 +123,7 @@ def _get_resolver() -> TagAliasResolver:
     return _resolver_cache
 
 
-@tags_router.post('/api/tags/resolve')
+@tags_router.post('/api/tags/resolve', response_model=TagsResolveResult)
 async def api_tags_resolve(request: Request, admin_user: dict = Depends(require_admin)):
     """Resolve tag alias → canonical + все связанные aliases.
 

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from ..auth import _admin_required
 from ..helpers import log_debug
+from ..schemas import ScanLaunchResponse
 from ..services.tagfetch_helpers import _check_internet
 from ..state import settings, spawn_task
 from ..tasks.scan import _scan_in_progress, _scan_lock
@@ -22,7 +23,8 @@ tagfetch_comics_router = APIRouter()
 
 
 # Запуск comics auto-tagfetch (POST).
-@tagfetch_comics_router.post('/api/comics/auto-tagfetch')
+@tagfetch_comics_router.post('/api/comics/auto-tagfetch', response_model=ScanLaunchResponse,
+                                  response_model_exclude_unset=True)
 async def api_comics_auto_tagfetch(request: Request):
     auth = _admin_required(request)
     if auth:
@@ -41,7 +43,8 @@ async def api_comics_auto_tagfetch(request: Request):
     return {'ok': True, 'async': True}
 
 
-@tagfetch_comics_router.post('/api/comics/enrich-metadata')
+@tagfetch_comics_router.post('/api/comics/enrich-metadata', response_model=ScanLaunchResponse,
+                                  response_model_exclude_unset=True)
 async def api_comics_enrich_metadata(request: Request):
     """Start background task to enrich existing comics: metadata.json + NHentai tag fetch."""
     auth = _admin_required(request)
@@ -57,7 +60,8 @@ async def api_comics_enrich_metadata(request: Request):
     return {'ok': True, 'async': True}
 
 
-@tagfetch_comics_router.post('/api/comics/auto-fetch')
+@tagfetch_comics_router.post('/api/comics/auto-fetch', response_model=ScanLaunchResponse,
+                                  response_model_exclude_unset=True)
 async def api_comics_auto_fetch(request: Request):
     """Start background task to auto-create comics from folders in Comics/ and Downloads/nHentai/."""
     auth = _admin_required(request)
@@ -73,7 +77,8 @@ async def api_comics_auto_fetch(request: Request):
     return {'ok': True, 'async': True}
 
 
-@tagfetch_comics_router.post('/api/auto-fetch-gallery')
+@tagfetch_comics_router.post('/api/auto-fetch-gallery', response_model=ScanLaunchResponse,
+                                  response_model_exclude_unset=True)
 async def api_auto_fetch_gallery(request: Request):
     """Start background task to auto-fetch tags for gallery files."""
     auth = _admin_required(request)
@@ -91,7 +96,8 @@ async def api_auto_fetch_gallery(request: Request):
     return {'ok': True, 'async': True}
 
 
-@tagfetch_comics_router.post('/api/auto-fetch-all')
+@tagfetch_comics_router.post('/api/auto-fetch-all', response_model=ScanLaunchResponse,
+                                  response_model_exclude_unset=True)
 async def api_auto_fetch_all(request: Request):
     """Start both gallery tag-fetch and comics auto-create in sequence."""
     auth = _admin_required(request)

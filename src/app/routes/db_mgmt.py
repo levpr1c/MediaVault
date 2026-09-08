@@ -31,6 +31,7 @@ from ..helpers import (
     log_error,
     log_info,
 )
+from ..schemas import CacheBusterResult, ImportDbResult, OkResult
 from ..services.backup import create_import_backup
 from ..services.thumbnail import _get_thumbnail, _regen_all_thumbnails
 from ..tasks.scan import quick_scan as _quick_scan
@@ -153,7 +154,7 @@ async def _swap_db_file(tmp: str, backup_path: str) -> None:
             raise
 
 
-@db_mgmt_router.post('/api/import_db')
+@db_mgmt_router.post('/api/import_db', response_model=ImportDbResult)
 async def api_import_db(file: UploadFile = File(...), user: dict = Depends(require_admin)):
     """Replace the DB with an uploaded file (validated, backed up, swap-safe)."""
     if not file.filename:
@@ -209,7 +210,7 @@ async def api_import_db(file: UploadFile = File(...), user: dict = Depends(requi
                 os.remove(tmp)
 
 
-@db_mgmt_router.post('/api/clear_thumb_cache')
+@db_mgmt_router.post('/api/clear_thumb_cache', response_model=OkResult)
 async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_admin)):
     log_debug('clear_thumb_cache')
     if os.path.exists(_DB_PATH):
@@ -223,7 +224,7 @@ async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_a
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/regenerate_thumbnails')
+@db_mgmt_router.post('/api/regenerate_thumbnails', response_model=OkResult)
 async def api_regenerate_thumbnails(request: Request, user: dict = Depends(require_admin)):
     """Regenerate all thumbnails in background thread."""
     log_info('regenerate_thumbnails')
@@ -241,7 +242,7 @@ async def api_regenerate_thumbnails(request: Request, user: dict = Depends(requi
     return {'ok': True}
 
 
-@db_mgmt_router.get('/api/regenerate_thumbnails_status')
+@db_mgmt_router.get('/api/regenerate_thumbnails_status', response_model=dict)
 async def api_regenerate_thumbnails_status(request: Request):
     return _state.thumb_regen_progress
 
@@ -278,7 +279,7 @@ async def _regen_missing_thumbnails():
         _state.thumb_regen_progress['running'] = False
 
 
-@db_mgmt_router.post('/api/generate_missing_thumbnails')
+@db_mgmt_router.post('/api/generate_missing_thumbnails', response_model=OkResult)
 async def api_generate_missing_thumbnails(request: Request, user: dict = Depends(require_admin)):
     """Generate thumbnails for files that don't have one yet (async)."""
     log_info('generate_missing_thumbnails')
@@ -368,7 +369,7 @@ async def api_regen_thumbnails_stream(request: Request, user: dict = Depends(req
     return StreamingResponse(generate(), media_type='text/event-stream')
 
 
-@db_mgmt_router.post('/api/cancel_regen')
+@db_mgmt_router.post('/api/cancel_regen', response_model=OkResult)
 async def api_cancel_regen(request: Request, user: dict = Depends(require_admin)):
     """Cancel ongoing thumbnail regeneration."""
     if not _state.thumb_regen_progress['running']:
@@ -378,7 +379,7 @@ async def api_cancel_regen(request: Request, user: dict = Depends(require_admin)
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/clear_browser_cache')
+@db_mgmt_router.post('/api/clear_browser_cache', response_model=CacheBusterResult)
 async def api_clear_browser_cache(request: Request, user: dict = Depends(require_admin)):
     s = _load_settings()
     s['cache_buster'] = s.get('cache_buster', 0) + 1
@@ -387,7 +388,7 @@ async def api_clear_browser_cache(request: Request, user: dict = Depends(require
     return {'ok': True, 'cache_buster': s['cache_buster']}
 
 
-@db_mgmt_router.post('/api/clear_tag_cache')
+@db_mgmt_router.post('/api/clear_tag_cache', response_model=OkResult)
 async def api_clear_tag_cache(request: Request, user: dict = Depends(require_admin)):
     """Clear API cache, MD5 cache, and scan_results table."""
     log_info('clear_tag_cache')
@@ -403,7 +404,7 @@ async def api_clear_tag_cache(request: Request, user: dict = Depends(require_adm
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/clear_database')
+@db_mgmt_router.post('/api/clear_database', response_model=OkResult)
 async def api_clear_database(request: Request, user: dict = Depends(require_admin)):
     """Clear files, thumb_cache, scan_results, auto_scan. Start fresh scan."""
     log_info('clear_database')
@@ -426,7 +427,7 @@ async def api_clear_database(request: Request, user: dict = Depends(require_admi
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/clear_all')
+@db_mgmt_router.post('/api/clear_all', response_model=OkResult)
 async def api_clear_all(request: Request, user: dict = Depends(require_admin)):
     """Clear everything: tag cache, thumb cache, database — then rescan in background."""
     log_info('clear_all: starting')
@@ -475,7 +476,7 @@ async def api_clear_all(request: Request, user: dict = Depends(require_admin)):
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/clear_tags')
+@db_mgmt_router.post('/api/clear_tags', response_model=OkResult)
 async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
     """Clear tags tables, API cache, MD5 cache, scan_results, auto_scan. Keep categories."""
     log_info('clear_tags: starting')
@@ -493,7 +494,7 @@ async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/delete_all')
+@db_mgmt_router.post('/api/delete_all', response_model=OkResult)
 async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
     """Delete everything except users, comics, comic_pages. Rescan in background."""
     log_info('delete_all: starting')

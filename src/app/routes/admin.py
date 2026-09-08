@@ -15,6 +15,9 @@ from ..auth import _invalidate_users_cache, require_admin, require_auth
 from ..config import DEFAULT_ROLE_PRESETS, _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
 from ..helpers import log_debug_red, log_error
+from ..schemas import (AdminUsersResponse, DashboardResponse, OkResult, PluginCredentialsResponse,
+                       PluginToggleResponse, PluginsResponse, RolePresetsResponse, ScanLaunchResponse,
+                       ScanStatusResponse)
 
 admin_router = APIRouter()
 
@@ -167,13 +170,13 @@ def require_any_permission(*perms: str):
 # ── Role presets API ───────────────────────────────────────────────────────
 
 
-@admin_router.get('/api/admin/role-presets')
+@admin_router.get('/api/admin/role-presets', response_model=RolePresetsResponse)
 async def api_admin_role_presets_get(request: Request, user: dict = Depends(require_admin)):
     """Return effective role presets (merged settings + defaults, god forced)."""
     return {'presets': _effective_role_presets()}
 
 
-@admin_router.post('/api/admin/role-presets')
+@admin_router.post('/api/admin/role-presets', response_model=RolePresetsResponse)
 async def api_admin_role_presets_set(request: Request, user: dict = Depends(require_admin)):
     """Save role presets with validation.
 
@@ -223,7 +226,7 @@ async def content_page_legacy(request: Request):
     return RedirectResponse('/content-mgmt/tags-manage', status_code=303)
 
 
-@admin_router.get('/api/admin/access')
+@admin_router.get('/api/admin/access', response_model=AdminUsersResponse)
 async def api_admin_users(request: Request, user: dict = Depends(require_admin)):
     async with get_async_session() as session:
         rows = (await session.execute(
@@ -238,7 +241,7 @@ async def api_admin_users(request: Request, user: dict = Depends(require_admin))
     return {'users': users}
 
 
-@admin_router.post('/api/admin/access')
+@admin_router.post('/api/admin/access', response_model=OkResult)
 async def api_admin_add_user(request: Request, user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -274,7 +277,7 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@admin_router.delete('/api/admin/access/{user_id}')
+@admin_router.delete('/api/admin/access/{user_id}', response_model=OkResult)
 async def api_admin_delete_user(user_id: int, request: Request, user: dict = Depends(require_admin)):
     try:
         async with get_async_session() as session:
@@ -293,7 +296,7 @@ async def api_admin_delete_user(user_id: int, request: Request, user: dict = Dep
         return JSONResponse(status_code=400, content={'error': str(e)})
 
 
-@admin_router.post('/api/admin/access/{user_id}/role')
+@admin_router.post('/api/admin/access/{user_id}/role', response_model=OkResult)
 async def api_admin_set_role(user_id: int, request: Request, user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -326,7 +329,7 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
     return {'ok': True}
 
 
-@admin_router.post('/api/admin/access/{user_id}/password')
+@admin_router.post('/api/admin/access/{user_id}/password', response_model=OkResult)
 async def api_admin_set_password(user_id: int, request: Request, user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -349,7 +352,7 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
     return {'ok': True}
 
 
-@admin_router.post('/api/admin/users/{user_id}/reset-2fa')
+@admin_router.post('/api/admin/users/{user_id}/reset-2fa', response_model=OkResult)
 async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depends(require_admin)):
     """Эскап-хатч lockout (Phase D): сброс 2FA юзера, потерявшего авторизатор и recovery-коды."""
     async with get_async_session() as session:
@@ -373,7 +376,8 @@ async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depen
     return {'ok': True}
 
 
-@admin_router.post('/api/rescan/full')
+@admin_router.post('/api/rescan/full', response_model=ScanLaunchResponse,
+                        response_model_exclude_unset=True)
 async def api_rescan_full(request: Request, user: dict = Depends(require_admin)):
     from ..helpers import log_debug
     from ..tasks import scan as scan_module
@@ -391,7 +395,8 @@ async def api_rescan_full(request: Request, user: dict = Depends(require_admin))
     return {'ok': True, 'async': True}
 
 
-@admin_router.post('/api/scan_folder')
+@admin_router.post('/api/scan_folder', response_model=ScanLaunchResponse,
+                        response_model_exclude_unset=True)
 async def api_scan_folder(request: Request, user: dict = Depends(require_admin)):
     from ..helpers import log_debug
     from ..tasks import scan as scan_module
@@ -410,20 +415,20 @@ async def api_scan_folder(request: Request, user: dict = Depends(require_admin))
     return {'ok': True, 'async': True}
 
 
-@admin_router.get('/api/scan_status')
+@admin_router.get('/api/scan_status', response_model=ScanStatusResponse)
 async def api_scan_status(request: Request, user: dict = Depends(require_admin)):
     from ..tasks import scan as scan_module
     return {'scan_in_progress': scan_module._scan_in_progress}
 
 
-@admin_router.get('/api/admin/scan-progress')
+@admin_router.get('/api/admin/scan-progress', response_model=dict)
 async def api_admin_scan_progress(request: Request, user: dict = Depends(require_admin)):
     from ..tasks import scan as scan_module
     async with scan_module._scan_progress_lock:
         return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
 
 
-@admin_router.get('/api/admin/dashboard')
+@admin_router.get('/api/admin/dashboard', response_model=DashboardResponse)
 async def api_admin_dashboard(request: Request, user: dict = Depends(require_admin)):
     async with get_async_session() as session:
         total = (await session.execute(text('SELECT COUNT(*) FROM files'))).scalar_one()
@@ -513,7 +518,7 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
         }
 
 
-@admin_router.get('/api/admin/backends/status')
+@admin_router.get('/api/admin/backends/status', response_model=dict[str, bool])
 async def api_admin_backends_status(request: Request, user: dict = Depends(require_admin)):
     from backends import BACKENDS
     settings = load_settings()
@@ -530,7 +535,7 @@ async def api_admin_backends_status(request: Request, user: dict = Depends(requi
     return result
 
 
-@admin_router.get('/api/admin/plugin-credentials')
+@admin_router.get('/api/admin/plugin-credentials', response_model=PluginCredentialsResponse)
 async def api_admin_plugin_credentials(request: Request, user: dict = Depends(require_admin)):
     pm = getattr(request.app.state, 'plugin_manager', None)
     if not pm:
@@ -545,7 +550,7 @@ async def api_admin_plugin_credentials(request: Request, user: dict = Depends(re
     return {'credentials': schemas}
 
 
-@admin_router.get('/api/admin/plugins')
+@admin_router.get('/api/admin/plugins', response_model=PluginsResponse)
 async def api_admin_plugins(request: Request, user: dict = Depends(require_admin)):
     """List discovered plugins with enabled/disabled status."""
     pm = getattr(request.app.state, 'plugin_manager', None)
@@ -570,7 +575,7 @@ async def api_admin_plugins(request: Request, user: dict = Depends(require_admin
     return {'plugins': result}
 
 
-@admin_router.post('/api/admin/plugins/{name}/toggle')
+@admin_router.post('/api/admin/plugins/{name}/toggle', response_model=PluginToggleResponse)
 async def api_admin_plugins_toggle(name: str, request: Request, user: dict = Depends(require_admin)):
     """Toggle plugin enabled/disabled state."""
     import re

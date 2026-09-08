@@ -22,6 +22,8 @@ from ..database import (
     get_async_session,
 )
 from ..helpers import log_debug, log_error, log_info
+from ..schemas import (AutoStatusEntry, CategoriesResponse, OkResult, PopularTagsResponse,
+                       SaveAllResult, SaveFileResult)
 from ..services.cache import tag_read_cache
 from ..services.tagfetch_helpers import (
     _check_internet,
@@ -53,7 +55,7 @@ _db_lock = asyncio.Lock()
 
 
 # Статус проверки для списка файлов (авто-режим Tagfetch).
-@tagfetch_router.post('/api/auto_status')
+@tagfetch_router.post('/api/auto_status', response_model=dict[str, AutoStatusEntry])
 async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     paths = data.get('paths', []) if data else []
@@ -95,7 +97,7 @@ async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
 
 
 # Статус проверки для списка файлов (ручной режим Tagfetch).
-@tagfetch_router.post('/api/check_status')
+@tagfetch_router.post('/api/check_status', response_model=dict)
 async def api_check_status(request: Request, user: dict = Depends(require_auth)):
     """Return per-file status (db/found/not_found/no_tags) for a list of file paths."""
     data = await request.json()
@@ -106,7 +108,7 @@ async def api_check_status(request: Request, user: dict = Depends(require_auth))
 
 
 # Очистка кэша API/MD5 для одного файла.
-@tagfetch_router.post('/api/clear_cache')
+@tagfetch_router.post('/api/clear_cache', response_model=OkResult)
 async def api_clear_cache(request: Request):
     """Clear API/MD5 cache for a single file (Tagfetch manual view)."""
     auth = _admin_required(request)
@@ -127,7 +129,7 @@ async def api_clear_cache(request: Request):
 
 
 # Популярные теги: GET — глобальная статистика.
-@tagfetch_router.get('/api/popular_tags')
+@tagfetch_router.get('/api/popular_tags', response_model=PopularTagsResponse)
 async def api_popular_tags_get(request: Request, user: dict = Depends(require_auth)):
     """Return aggregated list of popular tags (global counts from all files)."""
     if not os.path.exists(_DB_PATH):
@@ -151,7 +153,7 @@ async def api_popular_tags_get(request: Request, user: dict = Depends(require_au
 
 
 # Популярные теги: POST — по конкретным путям.
-@tagfetch_router.post('/api/popular_tags')
+@tagfetch_router.post('/api/popular_tags', response_model=PopularTagsResponse)
 async def api_popular_tags_post(request: Request, user: dict = Depends(require_auth)):
     """Return contextual tag counts for given paths."""
     if not os.path.exists(_DB_PATH):
@@ -180,7 +182,7 @@ async def api_popular_tags_post(request: Request, user: dict = Depends(require_a
 
 
 # ── Единый эндпоинт категорий (GET — чтение) ──
-@tagfetch_router.get('/api/categories')
+@tagfetch_router.get('/api/categories', response_model=CategoriesResponse)
 async def api_categories_get(request: Request, user: dict = Depends(require_auth)):
     """GET: return categories with tags/colors."""
     if not os.path.exists(_DB_PATH):
@@ -232,7 +234,7 @@ async def api_categories_get(request: Request, user: dict = Depends(require_auth
 
 
 # ── Единый эндпоинт категорий (POST — мутации, admin only) ──
-@tagfetch_router.post('/api/categories')
+@tagfetch_router.post('/api/categories', response_model=dict)
 async def api_categories_post(request: Request):
     """POST: mutate categories (admin only)."""
     auth = _admin_required(request)
@@ -243,7 +245,7 @@ async def api_categories_post(request: Request):
 
 
 # Сохранение тегов для одного файла (r34/dan/both/tag_editor).
-@tagfetch_router.post('/api/save_file')
+@tagfetch_router.post('/api/save_file', response_model=SaveFileResult)
 async def api_save_file(request: Request):
     auth = _admin_required(request)
     if auth:
@@ -260,7 +262,7 @@ async def api_save_file(request: Request):
 
 
 # Массовое сохранение тегов для списка файлов (ручной режим Tagfetch).
-@tagfetch_router.post('/api/save_all_fetched')
+@tagfetch_router.post('/api/save_all_fetched', response_model=SaveAllResult)
 async def api_save_all_fetched(request: Request):
     """Save all fetched tags (Tagfetch auto view). Returns per-file results."""
     auth = _admin_required(request)

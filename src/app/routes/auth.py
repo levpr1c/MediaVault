@@ -20,6 +20,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_async_session
 from ..helpers import log_error
+from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
+                       TwoFASetupResponse, TwoFAStatusResponse)
 from ..state import LOGIN_FAIL_TTL, login_failures
 
 auth_router = APIRouter()
@@ -139,7 +141,8 @@ async def _complete_login(request: Request, user_id: int, username: str, role: s
     ).inc()
 
 
-@auth_router.get('/api/auth_status')
+@auth_router.get('/api/auth_status', response_model=AuthStatusResponse,
+                      response_model_exclude_unset=True)
 async def api_auth_status(request: Request):
     if not _has_users_sync():
         return {'authenticated': True, 'password_set': False}
@@ -176,7 +179,8 @@ async def api_auth_status(request: Request):
     }
 
 
-@auth_router.post('/api/login')
+@auth_router.post('/api/login', response_model=LoginResponse,
+                      response_model_exclude_unset=True)
 async def api_login(request: Request):
     data = await request.json()
     if data is None:
@@ -220,13 +224,13 @@ async def api_login(request: Request):
     return JSONResponse(status_code=401, content={'error': 'wrong_credentials'})
 
 
-@auth_router.post('/api/logout')
+@auth_router.post('/api/logout', response_model=OkResult)
 def api_logout(request: Request):
     request.session.clear()
     return {'ok': True}
 
 
-@auth_router.post('/api/set_password')
+@auth_router.post('/api/set_password', response_model=OkResult)
 async def api_set_password(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     if data is None:
@@ -256,7 +260,7 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
     return {'ok': True}
 
 
-@auth_router.post('/api/account/change_username')
+@auth_router.post('/api/account/change_username', response_model=OkResult)
 async def api_account_change_username(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     if data is None:
@@ -299,7 +303,7 @@ async def api_account_change_username(request: Request, user: dict = Depends(req
 # ── TOTP 2FA endpoints (Phase D, D2) ──
 
 
-@auth_router.get('/api/auth/2fa/status')
+@auth_router.get('/api/auth/2fa/status', response_model=TwoFAStatusResponse)
 async def api_2fa_status(request: Request, user: dict = Depends(require_auth)):
     user_id = request.session['user_id']
     async with get_async_session() as session:
@@ -314,7 +318,7 @@ async def api_2fa_status(request: Request, user: dict = Depends(require_auth)):
         return {'enabled': bool(row[0])}
 
 
-@auth_router.get('/api/auth/2fa/setup')
+@auth_router.get('/api/auth/2fa/setup', response_model=TwoFASetupResponse)
 async def api_2fa_setup(request: Request, user: dict = Depends(require_auth)):
     user_id = request.session['user_id']
     async with get_async_session() as session:
@@ -345,7 +349,7 @@ async def api_2fa_setup(request: Request, user: dict = Depends(require_auth)):
     }
 
 
-@auth_router.post('/api/auth/2fa/enable')
+@auth_router.post('/api/auth/2fa/enable', response_model=RecoveryCodesResponse)
 async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     if data is None:
@@ -379,7 +383,7 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
     return {'ok': True, 'recovery_codes': codes}
 
 
-@auth_router.post('/api/auth/2fa/verify')
+@auth_router.post('/api/auth/2fa/verify', response_model=OkResult)
 async def api_2fa_verify(request: Request):
     data = await request.json()
     if data is None:
@@ -422,7 +426,7 @@ async def api_2fa_verify(request: Request):
     return {'ok': True}
 
 
-@auth_router.post('/api/auth/2fa/recovery')
+@auth_router.post('/api/auth/2fa/recovery', response_model=OkResult)
 async def api_2fa_recovery(request: Request):
     data = await request.json()
     if data is None:
@@ -462,7 +466,7 @@ async def api_2fa_recovery(request: Request):
     return {'ok': True}
 
 
-@auth_router.post('/api/auth/2fa/disable')
+@auth_router.post('/api/auth/2fa/disable', response_model=OkResult)
 async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
     data = await request.json()
     if data is None:

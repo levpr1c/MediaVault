@@ -17,6 +17,7 @@ from .. import render_template
 from ..auth import require_admin
 from ..config import load_settings
 from ..database import get_async_session
+from ..schemas import SourcesResponse
 from ..services.source_testing import (
     _EXTRA_SOURCES,
     _SOURCE_BASE_URLS,
@@ -64,7 +65,7 @@ async def _current_user_id(request: Request) -> int:
     return row[0] if row else 0
 
 
-@admin_vue_router.get('/api/admin-vue/sources')
+@admin_vue_router.get('/api/admin-vue/sources', response_model=SourcesResponse)
 async def api_admin_vue_sources(request: Request, user: dict = Depends(require_admin)):
     """Return list of available sources (built-in + plugins)."""
     from backends import _DEFAULT_BACKEND

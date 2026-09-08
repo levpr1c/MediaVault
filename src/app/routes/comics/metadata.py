@@ -14,6 +14,7 @@ from sqlalchemy import text
 from ...auth import require_admin
 from ...database import get_async_session
 from ...helpers import log_error
+from ...schemas import MetadataExportResult, MetadataImportResult
 from .common import _settings
 
 router = APIRouter()
@@ -21,7 +22,8 @@ router = APIRouter()
 
 # ── Metadata export ──
 
-@router.get('/api/comics/metadata-export')
+@router.get('/api/comics/metadata-export', response_model=MetadataExportResult,
+                response_model_exclude_unset=True)
 async def api_comics_metadata_export(request: Request, admin_user: dict = Depends(require_admin)):
     comic_id_raw = request.query_params.get('comic_id')
     comic_id = int(comic_id_raw) if comic_id_raw else None
@@ -84,7 +86,7 @@ async def api_comics_metadata_export(request: Request, admin_user: dict = Depend
 
 # ── Metadata import ──
 
-@router.post('/api/comics/metadata-import')
+@router.post('/api/comics/metadata-import', response_model=MetadataImportResult)
 async def api_comics_metadata_import(request: Request, admin_user: dict = Depends(require_admin)):
     comic_id_raw = request.query_params.get('comic_id')
     comic_id = int(comic_id_raw) if comic_id_raw else None

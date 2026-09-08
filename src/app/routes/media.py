@@ -16,6 +16,8 @@ from fastapi.responses import JSONResponse, Response
 from ..auth import require_admin, require_auth
 from ..config import UA, _VIDEO_EXTS, _norm_path, _safe_media_path
 from ..config import load_settings as _get_settings
+from ..schemas import (BrowseResponse, FetchFileResponse, FileInfoResponse, GalleryResponse,
+                       PickFolderResponse, SimilarResponse)
 from ..helpers import (
     log_debug,
     log_debug_green,
@@ -191,7 +193,7 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
 # ══════════════════════════════════════════════════════════════
 
 
-@media_router.get('/api/gallery')
+@media_router.get('/api/gallery', response_model=GalleryResponse)
 async def api_gallery(request: Request, user: dict = Depends(require_auth)):
     """Return files from DB with pagination for MediaVault gallery.
 
@@ -215,7 +217,7 @@ async def api_gallery(request: Request, user: dict = Depends(require_auth)):
     return await query_gallery(request, settings)
 
 
-@media_router.post('/api/pick_folder')
+@media_router.post('/api/pick_folder', response_model=PickFolderResponse)
 async def api_pick_folder(request: Request, user: dict = Depends(require_admin)):
     """Open system folder picker dialog.
 
@@ -230,7 +232,7 @@ async def api_pick_folder(request: Request, user: dict = Depends(require_admin))
     return pick_folder(data.get('type', 'folder'))
 
 
-@media_router.get('/api/browse')
+@media_router.get('/api/browse', response_model=BrowseResponse)
 async def api_browse(request: Request, user: dict = Depends(require_admin)):
     """Browse filesystem directories, confined to the media_dir root (F-2).
 
@@ -335,7 +337,7 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
     )
 
 
-@media_router.get('/api/fileinfo')
+@media_router.get('/api/fileinfo', response_model=FileInfoResponse)
 async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
     """File info: size, dimensions, DB tags."""
     settings = _get_settings()
@@ -349,7 +351,7 @@ async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
     return await file_info(raw_path, safe, settings)
 
 
-@media_router.get('/api/similar')
+@media_router.get('/api/similar', response_model=SimilarResponse)
 async def api_similar(request: Request, user: dict = Depends(require_auth)):
     """Find similar images by tag intersection."""
     path = request.query_params.get('path', '')
@@ -358,7 +360,7 @@ async def api_similar(request: Request, user: dict = Depends(require_auth)):
     return await find_similar(path)
 
 
-@media_router.get('/api/fetch_file')
+@media_router.get('/api/fetch_file', response_model=FetchFileResponse)
 async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     """Fetch tags by MD5 from Rule34 and Danbooru."""
     settings = _get_settings()

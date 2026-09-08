@@ -15,6 +15,7 @@ from sqlalchemy.engine import CursorResult
 from ...auth import require_admin
 from ...database import _categorize_r34_tag, get_async_session
 from ...helpers import log_error
+from ...schemas import OkResult, SetTagsResult, TagUntagResult
 from ...services.media_helpers import (
     _ensure_scan_results_table,
     _mark_tags_found,
@@ -28,7 +29,7 @@ router = APIRouter()
 
 # ── Добавление тега к странице комикса с указанием source (r34/dan/nhentai). ──
 
-@router.post('/api/comics/pages/tag')
+@router.post('/api/comics/pages/tag', response_model=TagUntagResult)
 async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -116,7 +117,7 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
 
 # ── Удаление тега у страницы комикса (пишет в files.tags). ──
 
-@router.post('/api/comics/pages/untag')
+@router.post('/api/comics/pages/untag', response_model=TagUntagResult)
 async def api_comics_pages_untag(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -158,7 +159,7 @@ async def api_comics_pages_untag(request: Request, admin_user: dict = Depends(re
 
 # ── Установка тегов комикса (comics.tags). ──
 
-@router.post('/api/comics/{comic_id}/tags')
+@router.post('/api/comics/{comic_id}/tags', response_model=SetTagsResult)
 async def api_comics_set_tags(comic_id: int, request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:
@@ -179,7 +180,7 @@ async def api_comics_set_tags(comic_id: int, request: Request, admin_user: dict 
 
 # ── Перестановка страниц комикса (page_number = index). ──
 
-@router.post('/api/comics/{comic_id}/pages/reorder')
+@router.post('/api/comics/{comic_id}/pages/reorder', response_model=OkResult)
 async def api_comics_pages_reorder(comic_id: int, request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()
     if data is None:

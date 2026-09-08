@@ -5,6 +5,7 @@ import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { useViewportSize } from '../composables/useViewportSize'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
+import { useSlideshow } from '../composables/useSlideshow'
 
 import LightboxShell from './LightboxShell.vue'
 import LightboxManga from './LightboxManga.vue'
@@ -168,9 +169,7 @@ const imgLoadedSet = reactive(new Set<number>())
 const isOpenReady = ref(false)
 const navFading = ref(false)
 const slideDirection = ref(0)
-const slideshowActive = ref(false)
 const showShortcutsHelp = ref(false)
-let slideshowTimer: ReturnType<typeof setTimeout> | null = null
 let contentRO: ResizeObserver | null = null
 
 
@@ -228,6 +227,8 @@ const {
   toolbarPos, pulseActive, zoomPercent, overlayTransform,
   resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal, triggerPulse,
 } = useLightboxZoom({ mediaRef, isVideo, sizeLb, scheduleToolbarPos })
+const { slideshowActive, startSlideshow, stopSlideshow, toggleSlideshow, scheduleSlideshowNext } =
+  useSlideshow({ isOpen: () => props.isOpen, navigateNext, intervalMs: props.slideshowInterval || 3000 })
 /* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
    показываем, пока битый file_url грузится/падает до фолбэка joyreactor-gallery).
    LightboxFile имеет index signature [key: string]: unknown → _poster это unknown,
@@ -259,7 +260,6 @@ const toolbarZoomClass = computed(() => ({
   'lb-video-toolbar': isVideo.value,
   'lb-zoom-toolbar': isZoomed.value
 }))
-const _slideshowInterval = computed(() => props.slideshowInterval || 3000)
 const currentTagsByCategory = computed<Record<string, string[]> | undefined>(() => {
   const f = currentFile.value as (LightboxFile & { _tagsByCategory?: Record<string, string[]> }) | null
   return f?._tagsByCategory
@@ -526,22 +526,6 @@ function goLast() {
 }
 
 /* ───────── Slideshow ───────── */
-function startSlideshow() { slideshowActive.value = true; scheduleSlideshowNext() }
-function stopSlideshow() {
-  slideshowActive.value = false
-  if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
-}
-function toggleSlideshow() {
-  if (slideshowActive.value) stopSlideshow(); else startSlideshow()
-}
-function scheduleSlideshowNext() {
-  if (slideshowTimer) clearTimeout(slideshowTimer)
-  slideshowTimer = setTimeout(() => {
-    if (!props.isOpen || !slideshowActive.value) return
-    navigateNext()
-    scheduleSlideshowNext()
-  }, _slideshowInterval.value)
-}
 
 /* ───────── Tag operations ───────── */
 function addTag(tag: string) {
@@ -895,7 +879,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
   cancelHideTimer()
-  if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null }
+  stopSlideshow()
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   contentRO?.disconnect()
   contentRO = null

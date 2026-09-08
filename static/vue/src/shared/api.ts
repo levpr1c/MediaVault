@@ -30,7 +30,10 @@ export async function requestJson<T>(
   init?: RequestInit,
   ErrorCls: ApiErrorClass = ApiError,
 ): Promise<T> {
-  const resp = await fetch(url, init)
+  // Preserve each caller's exact fetch arity (some suites assert mock args):
+  // omitted init -> fetch(url), explicit init (even undefined) -> fetch(url, init).
+  // eslint-disable-next-line prefer-rest-params
+  const resp = arguments.length < 2 ? await fetch(url) : await fetch(url, init)
   if (!resp.ok) throw new ErrorCls(resp.status, await errorMessage(resp))
   return (await resp.json()) as T
 }
@@ -63,6 +66,7 @@ export async function mutateJson(
   init?: RequestInit,
   ErrorCls: ApiErrorClass = ApiError,
 ): Promise<void> {
-  const resp = await fetch(url, init)
+  // eslint-disable-next-line prefer-rest-params
+  const resp = arguments.length < 2 ? await fetch(url) : await fetch(url, init)
   if (!resp.ok) throw new ErrorCls(resp.status, await errorMessage(resp))
 }

@@ -28,7 +28,7 @@
  * POST /api/comics/get как [{page_number, path}], а сами файлы сервит
  * GET /api/media?path=… (SSRF-защищённый SafeFileResponse).
  */
-import { computed, reactive, ref, watch, onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhBookOpen,
@@ -41,8 +41,9 @@ import {
   PhMagnifyingGlassPlus,
   PhX,
 } from '@phosphor-icons/vue'
-import { buildSpreadLayout } from './spreadLayout'
 import type { ComicPage } from './types'
+import { useReaderMode, type ReaderMode } from '../../composables/useReaderMode'
+import { useReaderZoom } from '../../composables/useReaderZoom'
 
 const props = defineProps<{
   /** Страницы комикса (уже смапленные из ответа /api/comics/get). */
@@ -59,348 +60,27 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-type ReaderMode = 'lightbox' | 'spread' | 'scroll'
-
-// ─── Видео-страницы (F1) ───
-// В ответе /api/comics/get НЕТ type/mime — только [{page_number, path}],
-// поэтому видео определяется по расширению path (config.py _VIDEO_EXTS).
-const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.avi', '.mkv'])
-
-function isVideoPath(path: string): boolean {
-  const dot = path.lastIndexOf('.')
-  return dot !== -1 && VIDEO_EXTS.has(path.slice(dot).toLowerCase())
-}
-
-function isVideoPage(page: ComicPage | null | undefined): boolean {
-  return page != null && isVideoPath(page.file_path)
-}
-
-// ─── Состояние ───
-const mode = ref<ReaderMode>('lightbox')
-const currentPage = ref(1)
-const pageLoading = ref(false)
-
-const totalPages = computed(() => props.pages.length)
-const currentPageData = computed(() => props.pages[currentPage.value - 1] ?? null)
-
-// ─── Spread: раскладка разворотов + текущая группа ───
-// Видео-страницы передаются предикатом isSingle → никогда не в паре (F1).
-const spreadGroups = computed(() =>
-  buildSpreadLayout(totalPages.value, (i) => isVideoPage(props.pages[i])),
-)
-
-/** Индекс группы, в которой лежит текущая страница (0-based). */
-const spreadIndex = computed(() => {
-  const idx = currentPage.value - 1
-  const found = spreadGroups.value.findIndex((g) => g.includes(idx))
-  return found === -1 ? 0 : found
+const {
+  mode, currentPage, pageLoading, totalPages, currentPageData,
+  spreadGroups, spreadIndex, currentSpread, canGoPrev, canGoNext,
+  clampPage, pageUrl, isVideoPage, isSettled, preloadNeighbours,
+  goToPage, nextPage, prevPage, syncSpreadLoading,
+  goToSpread, nextSpread, prevSpread,
+  onPageImgLoad, onSpreadPageLoad,
+  loadedScroll, onScrollImgLoad, onStageScroll, setMode,
+} = useReaderMode({
+  pages: () => props.pages,
+  initialPage: props.initialPage,
+  onPageChange: (n: number) => emit('page-change', n),
 })
+const {
+  zoomOpen, zoomScale, zoomX, zoomY, dragging, zoomTarget,
+  zoomStyle, zoomImgSrc,
+  openZoom, openZoomFor, closeZoom, zoomIn, zoomOut,
+  onZoomDown, onZoomMove, onZoomUp, onZoomWheel,
+} = useReaderZoom({ currentPageData, isVideoPage, pageUrl })
 
-/** Текущий разворот (0-based индексы страниц). */
-const currentSpread = computed(() => spreadGroups.value[spreadIndex.value] ?? [])
 
-const canGoPrev = computed(() =>
-  mode.value === 'spread' ? spreadIndex.value > 0 : currentPage.value > 1,
-)
-const canGoNext = computed(() =>
-  mode.value === 'spread' ? spreadIndex.value < spreadGroups.value.length - 1 : currentPage.value < totalPages.value,
-)
-
-function clampPage(n: number): number {
-  const total = Math.max(1, props.pages.length)
-  if (n < 1) return 1
-  if (n > total) return total
-  return n
-}
-
-function pageUrl(page: ComicPage): string {
-  return `/api/media?path=${encodeURIComponent(page.file_path)}`
-}
-
-// ─── Preload соседей (паттерн Б1 LightboxManga) ───
-// settledUrls: url'ы, чей onload/onerror уже отработал. Навигация к готовой
-// странице мгновенная; шиммер показывается только для ещё не готовой.
-// Видео-страницы считаются settled сразу (F1): их загрузку ведёт нативный
-// <video preload="metadata">, а предзагрузка соседних видео через new Image()
-// тянула бы целые файлы.
-const settledUrls = new Set<string>()
-
-function isSettled(page: ComicPage | null | undefined): boolean {
-  return page == null || isVideoPage(page) || settledUrls.has(pageUrl(page))
-}
-
-function preloadUrl(url: string): void {
-  if (settledUrls.has(url)) return
-  const img = new Image()
-  img.onload = () => settledUrls.add(url)
-  img.onerror = () => settledUrls.add(url)
-  img.src = url
-}
-
-function preloadNeighbours(): void {
-  if (mode.value === 'scroll') return
-  if (mode.value === 'spread') {
-    // Предзагрузка соседних разворотов (текущий ± 1) целиком.
-    const from = Math.max(0, spreadIndex.value - 1)
-    const to = Math.min(spreadGroups.value.length - 1, spreadIndex.value + 1)
-    for (let g = from; g <= to; g++) {
-      for (const pageIdx of spreadGroups.value[g]) {
-        const page = props.pages[pageIdx]
-        if (page && !isVideoPage(page)) preloadUrl(pageUrl(page))
-      }
-    }
-    return
-  }
-  for (let n = currentPage.value - 1; n <= currentPage.value + 2; n++) {
-    const page = props.pages[n - 1]
-    if (page && !isVideoPage(page)) preloadUrl(pageUrl(page))
-  }
-}
-
-watch(
-  () => props.pages,
-  (pages) => {
-    currentPage.value = clampPage(props.initialPage ?? 1)
-    const page = pages[currentPage.value - 1]
-    pageLoading.value = page ? !isSettled(page) : false
-    emit('page-change', currentPage.value)
-    preloadNeighbours()
-  },
-  { immediate: true },
-)
-
-watch([currentPage, () => props.pages], preloadNeighbours)
-
-// ─── Навигация (lightbox + spread) ───
-function goToPage(n: number): void {
-  const target = clampPage(n)
-  if (target === currentPage.value) return
-  currentPage.value = target
-  emit('page-change', target)
-  const page = props.pages[target - 1]
-  pageLoading.value = page ? !isSettled(page) : false
-}
-
-function nextPage(): void {
-  if (currentPage.value >= totalPages.value) return
-  goToPage(currentPage.value + 1)
-}
-
-function prevPage(): void {
-  if (currentPage.value <= 1) return
-  goToPage(currentPage.value - 1)
-}
-
-// ─── Навигация по разворотам (spread): page-change = первая страница разворота ───
-function syncSpreadLoading(): void {
-  pageLoading.value = currentSpread.value.some((i) => {
-    const page = props.pages[i]
-    return page ? !isSettled(page) : false
-  })
-}
-
-function goToSpread(spreadIdx: number): void {
-  const groups = spreadGroups.value
-  if (groups.length === 0) return
-  const target = groups[Math.max(0, Math.min(spreadIdx, groups.length - 1))][0] + 1
-  if (target === currentPage.value) return
-  currentPage.value = target
-  emit('page-change', target)
-  syncSpreadLoading()
-}
-
-function nextSpread(): void {
-  if (spreadIndex.value >= spreadGroups.value.length - 1) return
-  goToSpread(spreadIndex.value + 1)
-}
-
-function prevSpread(): void {
-  if (spreadIndex.value <= 0) return
-  goToSpread(spreadIndex.value - 1)
-}
-
-function onPageImgLoad(): void {
-  const page = currentPageData.value
-  if (page) settledUrls.add(pageUrl(page))
-  pageLoading.value = false
-}
-
-/** Загрузка страницы разворота: шиммер уходит, когда все страницы группы готовы. */
-function onSpreadPageLoad(page: ComicPage): void {
-  settledUrls.add(pageUrl(page))
-  pageLoading.value = currentSpread.value.some((i) => {
-    const p = props.pages[i]
-    return p ? !settledUrls.has(pageUrl(p)) : false
-  })
-}
-
-// ─── Скорролл (webtoon): счётчик = самая видимая страница ───
-const loadedScroll = reactive(new Set<string>())
-
-function onScrollImgLoad(path: string): void {
-  loadedScroll.add(path)
-}
-
-function onStageScroll(e: Event): void {
-  if (mode.value !== 'scroll') return
-  const el = e.currentTarget as HTMLElement
-  const items = el.querySelectorAll<HTMLElement>('.cv-scroll-item')
-  const center = el.scrollTop + el.clientHeight / 2
-  let n = 1
-  items.forEach((item, i) => {
-    if (item.offsetTop <= center) n = i + 1
-  })
-  if (n !== currentPage.value) {
-    currentPage.value = n
-    emit('page-change', n)
-  }
-}
-
-function setMode(m: ReaderMode): void {
-  if (mode.value === m) return
-  mode.value = m
-  if (m === 'scroll') {
-    pageLoading.value = false
-  } else if (m === 'spread') {
-    // currentPage сбрасываем на первую страницу текущего разворота, чтобы
-    // счётчик и page-change всегда указывали на начало разворота.
-    const group = spreadGroups.value[spreadIndex.value]
-    if (group && group[0] + 1 !== currentPage.value) {
-      currentPage.value = group[0] + 1
-      emit('page-change', currentPage.value)
-    }
-    syncSpreadLoading()
-  } else {
-    // lightbox: одна страница на экран
-    const page = props.pages[currentPage.value - 1]
-    pageLoading.value = page ? !isSettled(page) : false
-  }
-}
-
-// ─── Зум-оверлей (lightbox + spread; паттерн Lightbox.vue: overlay drag + wheel) ───
-const zoomOpen = ref(false)
-const zoomScale = ref(1)
-const zoomX = ref(0)
-const zoomY = ref(0)
-const dragging = ref(false)
-/** Страница, открытая в зум из разворота (в lightbox — null → текущая страница). */
-const zoomTarget = ref<ComicPage | null>(null)
-
-// Центрирование обеспечивает flex-оверлей (.cv-zoom-overlay), поэтому
-// translate содержит ТОЛЬКО drag-смещение (zoomX/zoomY). Старый
-// translate(-50%, -50%) конфликтовал с flex-центром → картинка уезжала
-// в левый верхний угол (C4).
-const zoomStyle = computed(() => ({
-  transform: `translate(${zoomX.value}px, ${zoomY.value}px) scale(${zoomScale.value})`,
-}))
-
-function openZoom(): void {
-  // Видео зум не открывает (F1): у него нативные controls, оверлей бесполезен.
-  if (isVideoPage(currentPageData.value)) return
-  zoomTarget.value = null
-  zoomScale.value = 1
-  zoomX.value = 0
-  zoomY.value = 0
-  zoomOpen.value = true
-}
-
-/** Зум конкретной страницы (клик по картинке в развороте). */
-function openZoomFor(page: ComicPage): void {
-  if (isVideoPage(page)) return
-  zoomTarget.value = page
-  zoomScale.value = 1
-  zoomX.value = 0
-  zoomY.value = 0
-  zoomOpen.value = true
-}
-
-const zoomImgSrc = computed(() => {
-  const target = zoomTarget.value ?? currentPageData.value
-  return target ? pageUrl(target) : ''
-})
-
-function closeZoom(): void {
-  zoomOpen.value = false
-}
-
-function zoomIn(): void {
-  if (!zoomOpen.value) {
-    openZoom()
-    return
-  }
-  zoomScale.value = Math.min(10, zoomScale.value * 1.4)
-}
-
-function zoomOut(): void {
-  if (!zoomOpen.value) return
-  const next = Math.max(0.3, zoomScale.value / 1.4)
-  if (next <= 0.3) {
-    closeZoom()
-    return
-  }
-  zoomScale.value = next
-}
-
-let dragActive = false
-let dragMoved = false
-let dragStartX = 0
-let dragStartY = 0
-
-function onZoomDown(e: MouseEvent): void {
-  if (e.button !== 0) return
-  dragActive = true
-  dragMoved = false
-  dragStartX = e.clientX
-  dragStartY = e.clientY
-  dragging.value = true
-  e.preventDefault()
-}
-
-function onZoomMove(e: MouseEvent): void {
-  if (!dragActive) return
-  const dx = e.clientX - dragStartX
-  const dy = e.clientY - dragStartY
-  if (!dragMoved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) dragMoved = true
-  if (dragMoved) {
-    zoomX.value += dx / zoomScale.value
-    zoomY.value += dy / zoomScale.value
-    dragStartX = e.clientX
-    dragStartY = e.clientY
-  }
-}
-
-function onZoomUp(): void {
-  if (dragActive && !dragMoved) closeZoom()
-  dragActive = false
-  dragMoved = false
-  dragging.value = false
-}
-
-function onZoomWheel(e: WheelEvent): void {
-  e.preventDefault()
-  const factor = e.deltaY > 0 ? 0.9 : 1.1
-  const next = Math.max(0.3, Math.min(10, zoomScale.value * factor))
-  if (next <= 0.3) {
-    closeZoom()
-    return
-  }
-  const img = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.cv-zoom-img')
-  if (img && Number.isFinite(e.clientX)) {
-    const rect = img.getBoundingClientRect()
-    // Зум к курсору: координаты могут быть недоступны в headless/тестах.
-    if (Number.isFinite(rect.width) && rect.width > 0) {
-      const mx = e.clientX - rect.left - rect.width / 2
-      const my = e.clientY - rect.top - rect.height / 2
-      zoomX.value = mx - (mx - zoomX.value) * (next / zoomScale.value)
-      zoomY.value = my - (my - zoomY.value) * (next / zoomScale.value)
-    }
-  }
-  zoomScale.value = next
-}
-
-watch(zoomOpen, (open) => {
-  document.body.style.overflow = open ? 'hidden' : ''
-})
 
 // ─── Клавиатура ───
 function onKeydown(e: KeyboardEvent): void {

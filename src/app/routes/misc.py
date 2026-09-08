@@ -8,7 +8,6 @@ services/download_original.py; background coroutine in tasks/find_originals.py.
 
 import json
 import os
-import traceback
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -324,17 +323,13 @@ async def api_effects(request: Request, user: dict = Depends(require_auth)):
 
 @misc_router.get('/api/content-mgmt/files-without-tags')
 async def api_files_without_tags(request: Request, user: dict = Depends(require_auth)):
-    try:
-        async with get_async_session() as session:
-            rows = (await session.execute(text("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC"))).fetchall()
-            result = []
-            for path, name, ftype, tags, width, height, mtime in rows:
-                if not _has_non_meta_tags(tags):
-                    result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
-            return {'ok': True, 'files': result}
-    except Exception as e:
-        log_error('files-without-tags error: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    async with get_async_session() as session:
+        rows = (await session.execute(text("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC"))).fetchall()
+        result = []
+        for path, name, ftype, tags, width, height, mtime in rows:
+            if not _has_non_meta_tags(tags):
+                result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
+        return {'ok': True, 'files': result}
 
 
 # ── Find Originals (sample_XXX → MD5 → booru API) ──
@@ -342,16 +337,12 @@ async def api_files_without_tags(request: Request, user: dict = Depends(require_
 
 @misc_router.post('/api/find-originals')
 async def api_find_originals(request: Request, user: dict = Depends(require_admin)):
-    try:
-        async with _state.find_originals_lock:
-            _state.find_originals_task_counter += 1
-            task_id = str(_state.find_originals_task_counter)
-        log_info('find-originals: starting background task %s', task_id)
-        _state.spawn_task('find-originals', find_sample_originals_task(task_id))
-        return {'ok': True, 'task_id': task_id}
-    except Exception as e:
-        log_error('find-originals error: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    async with _state.find_originals_lock:
+        _state.find_originals_task_counter += 1
+        task_id = str(_state.find_originals_task_counter)
+    log_info('find-originals: starting background task %s', task_id)
+    _state.spawn_task('find-originals', find_sample_originals_task(task_id))
+    return {'ok': True, 'task_id': task_id}
 
 
 @misc_router.get('/api/find-originals-progress/{task_id}')
@@ -388,11 +379,7 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
     tags = data.get('tags', [])
     if not md5 or not file_url:
         return JSONResponse(status_code=400, content={'error': 'md5 and file_url required'})
-    try:
-        result = await download_and_store_original(md5, file_url, source, tags)
-        if 'error' in result:
-            return JSONResponse(status_code=400, content={'error': result['error']})
-        return result
-    except Exception as e:
-        log_error('download-original error: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    result = await download_and_store_original(md5, file_url, source, tags)
+    if 'error' in result:
+        return JSONResponse(status_code=400, content={'error': result['error']})
+    return result

@@ -185,8 +185,8 @@ async def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
                     break
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_error('find_file_in_db suppressed Exception: %s', _exc)
     return None
 
 
@@ -208,7 +208,8 @@ def _md5_from_filename(filename: str) -> str | None:
 def compute_dhash(filepath: str) -> str:
     """Compute difference hash (dHash) for an image file. Returns 16-char hex string or empty string on failure."""
     try:
-        Image.MAX_IMAGE_PIXELS = None  # disable decompression bomb check
+        _prev_max_pixels = Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS = 100_000_000  # cap (~10k x 10k), bombs still rejected
         with Image.open(filepath) as img:
             gray = img.convert('L')
             small = gray.resize((9, 8), Image.Resampling.LANCZOS)
@@ -222,6 +223,8 @@ def compute_dhash(filepath: str) -> str:
             return hex_str.zfill(16)
     except Exception:
         return ''
+    finally:
+        Image.MAX_IMAGE_PIXELS = _prev_max_pixels
 
 
 def get_image_dimensions(filepath: str) -> tuple[int, int]:
@@ -294,8 +297,8 @@ async def _ensure_scan_results_table() -> None:
                 text('CREATE TABLE IF NOT EXISTS scan_results (path TEXT PRIMARY KEY, tags_found INTEGER DEFAULT 1, found_at INTEGER NOT NULL)')
             )
             await session.commit()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_error('_ensure_scan_results_table suppressed Exception: %s', _exc)
 
 
 async def _mark_tags_found(rel_path: str) -> None:
@@ -310,8 +313,8 @@ async def _mark_tags_found(rel_path: str) -> None:
             )
             await session.commit()
         log_debug_green('tags_found marked for %s', rel_path)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_error('_mark_tags_found suppressed Exception: %s', _exc)
 
 
 async def _mark_tags_not_found(rel_path: str) -> None:
@@ -326,8 +329,8 @@ async def _mark_tags_not_found(rel_path: str) -> None:
             )
             await session.commit()
         log_error('tags_not_found marked for %s', rel_path)
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_error('_mark_tags_not_found suppressed Exception: %s', _exc)
 
 
 def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
@@ -343,8 +346,8 @@ def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
                 if not rp.startswith('..'):
                     rel_path = rp
             entries.append({'name': name, 'path': full, 'rel_path': rel_path, 'is_dir': os.path.isdir(full), 'mtime': int(os.path.getmtime(full)) if not os.path.isdir(full) else 0})
-        except OSError:
-            pass
+        except OSError as _exc:
+            log_error('_list_dir_sync suppressed OSError: %s', _exc)
     return entries
 
 
@@ -394,8 +397,8 @@ async def file_info(raw_path: str, safe: str, settings: dict) -> dict:
                 with Image.open(safe) as img:
                     return f'{img.width}×{img.height}'
             info['dimensions'] = await asyncio.to_thread(_open_image)
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_error('file_info suppressed Exception: %s', _exc)
     if os.path.exists(_DB_PATH):
         media_dir = settings.get('media_dir', '')
         rel_for_db = raw_path

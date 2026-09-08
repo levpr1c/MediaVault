@@ -92,8 +92,8 @@ async def check_status(paths: list[str]) -> dict:
                 )
                 for row in result_q.fetchall():
                     found_map[row[0]] = {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_error('check_status suppressed Exception: %s', _exc)
 
     scan_found: set[str] = set()
     scan_not_found: set[str] = set()
@@ -111,8 +111,8 @@ async def check_status(paths: list[str]) -> dict:
                         scan_found.add(row[0])
                     else:
                         scan_not_found.add(row[0])
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_error('check_status suppressed Exception: %s', _exc)
 
     for p in uncached:
         status = 'no_tags'

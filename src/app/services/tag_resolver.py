@@ -276,8 +276,8 @@ class TagAliasResolver:
                 canonical = row[antecedent_idx].strip().lower()
                 if alias and canonical and alias != canonical:
                     self._aliases[alias] = canonical
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_error('_parse_deepghs_csv suppressed Exception: %s', _exc)
 
     def _parse_deepghs_json(self, text: str) -> None:
         """Parse DeepGHS JSON: dict or list of {name, antecedent_name}."""
@@ -301,8 +301,8 @@ class TagAliasResolver:
                     ).strip().lower()
                     if alias and canonical and alias != canonical:
                         self._aliases[alias] = canonical
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_error('_parse_deepghs_json suppressed Exception: %s', _exc)
 
     # ── Info ──────────────────────────────────────────────────────────
 

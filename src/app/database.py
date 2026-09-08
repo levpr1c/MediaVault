@@ -273,8 +273,8 @@ async def _categorize_r34_tag(tag: str) -> str:
                 ).fetchone()
             if row:
                 return row[0]
-        except Exception:
-            pass
+        except Exception as _exc:
+            log_error('_categorize_r34_tag suppressed Exception: %s', _exc)
     if ':' in tag:
         prefix = tag.split(':', 1)[0].lower()
         if prefix in _R34_CAT_PREFIXES:
@@ -314,8 +314,8 @@ async def _ensure_r34_categories(r34_tags):
                     {'tag': tag, 'cat': cat, 'ts': int(time.time())},
                 )
             await session.commit()
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_error('_ensure_r34_categories suppressed Exception: %s', _exc)
 
 
 # ── Поиск и очистка записей ──
@@ -347,8 +347,8 @@ async def find_file_in_db(file_rel_path):
                     break
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
-    except Exception:
-        pass
+    except Exception as _exc:
+        log_error('find_file_in_db suppressed Exception: %s', _exc)
     return None
 
 

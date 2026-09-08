@@ -6,7 +6,6 @@
 import datetime as _dt
 import json
 import os
-import traceback
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -226,21 +225,17 @@ async def content_page_legacy(request: Request):
 
 @admin_router.get('/api/admin/access')
 async def api_admin_users(request: Request, user: dict = Depends(require_admin)):
-    try:
-        async with get_async_session() as session:
-            rows = (await session.execute(
-                text('SELECT id, username, role, permissions, created_at FROM users ORDER BY id'))).fetchall()
-        users = [{
-            'id': r[0],
-            'username': r[1],
-            'role': r[2],
-            'permissions': r[3],
-            'created_at': _dt.datetime.fromtimestamp(r[4]).strftime('%Y-%m-%d %H:%M') if r[4] and r[4] > 0 else '',
-        } for r in rows]
-        return {'users': users}
-    except Exception as e:
-        log_error('admin.py api_admin_users: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    async with get_async_session() as session:
+        rows = (await session.execute(
+            text('SELECT id, username, role, permissions, created_at FROM users ORDER BY id'))).fetchall()
+    users = [{
+        'id': r[0],
+        'username': r[1],
+        'role': r[2],
+        'permissions': r[3],
+        'created_at': _dt.datetime.fromtimestamp(r[4]).strftime('%Y-%m-%d %H:%M') if r[4] and r[4] > 0 else '',
+    } for r in rows]
+    return {'users': users}
 
 
 @admin_router.post('/api/admin/access')
@@ -308,31 +303,27 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
         return JSONResponse(status_code=400, content={'error': 'god_role_not_assignable'})
     if role not in ASSIGNABLE_ROLES:
         return JSONResponse(status_code=400, content={'error': 'invalid_role'})
-    try:
-        async with get_async_session() as session:
-            current = (await session.execute(
-                text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
-            if current is None:
-                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
-            if current[0] == 'god':
-                # Роль god нельзя снять (D7)
-                return JSONResponse(status_code=400, content={'error': 'cannot_change_god_role'})
-            if 'permissions' in data:
-                permissions = normalize_permissions(data['permissions'])
-                if permissions is None:
-                    return JSONResponse(status_code=400, content={'error': 'invalid_permissions'})
-            else:
-                # permissions не передан → пресет по роли (D4)
-                permissions = preset_permissions(role)
-            await session.execute(
-                text('UPDATE users SET role = :role, permissions = :permissions WHERE id = :uid'),
-                {'role': role, 'permissions': permissions, 'uid': user_id})
-            await session.commit()
-        _invalidate_users_cache()
-        return {'ok': True}
-    except Exception as e:
-        log_error('admin.py api_admin_set_role: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    async with get_async_session() as session:
+        current = (await session.execute(
+            text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
+        if current is None:
+            return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+        if current[0] == 'god':
+            # Роль god нельзя снять (D7)
+            return JSONResponse(status_code=400, content={'error': 'cannot_change_god_role'})
+        if 'permissions' in data:
+            permissions = normalize_permissions(data['permissions'])
+            if permissions is None:
+                return JSONResponse(status_code=400, content={'error': 'invalid_permissions'})
+        else:
+            # permissions не передан → пресет по роли (D4)
+            permissions = preset_permissions(role)
+        await session.execute(
+            text('UPDATE users SET role = :role, permissions = :permissions WHERE id = :uid'),
+            {'role': role, 'permissions': permissions, 'uid': user_id})
+        await session.commit()
+    _invalidate_users_cache()
+    return {'ok': True}
 
 
 @admin_router.post('/api/admin/access/{user_id}/password')
@@ -343,51 +334,43 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
     password = data.get('password', '')
     if len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
-    try:
-        from werkzeug.security import generate_password_hash
-        async with get_async_session() as session:
-            row = (await session.execute(
-                text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
-            if row is None:
-                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
-            if row[0] == 'god':
-                return JSONResponse(status_code=400, content={'error': 'cannot_modify_god_account'})
-            await session.execute(text('UPDATE users SET password_hash = :phash WHERE id = :uid'),
-                                  {'phash': generate_password_hash(password), 'uid': user_id})
-            await session.commit()
-        _invalidate_users_cache()
-        return {'ok': True}
-    except Exception as e:
-        log_error('admin.py api_admin_set_password: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    from werkzeug.security import generate_password_hash
+    async with get_async_session() as session:
+        row = (await session.execute(
+            text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
+        if row is None:
+            return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+        if row[0] == 'god':
+            return JSONResponse(status_code=400, content={'error': 'cannot_modify_god_account'})
+        await session.execute(text('UPDATE users SET password_hash = :phash WHERE id = :uid'),
+                              {'phash': generate_password_hash(password), 'uid': user_id})
+        await session.commit()
+    _invalidate_users_cache()
+    return {'ok': True}
 
 
 @admin_router.post('/api/admin/users/{user_id}/reset-2fa')
 async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depends(require_admin)):
     """Эскап-хатч lockout (Phase D): сброс 2FA юзера, потерявшего авторизатор и recovery-коды."""
-    try:
-        async with get_async_session() as session:
-            row = (
-                await session.execute(
-                    text('SELECT id, role FROM users WHERE id = :uid'), {'uid': user_id}
-                )
-            ).fetchone()
-            if row is None:
-                return JSONResponse(status_code=404, content={'error': 'user_not_found'})
-            if row[1] == 'god':
-                return JSONResponse(status_code=400, content={'error': 'cannot_modify_god_account'})
+    async with get_async_session() as session:
+        row = (
             await session.execute(
-                text(
-                    'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL '
-                    'WHERE id = :uid'
-                ),
-                {'uid': user_id},
+                text('SELECT id, role FROM users WHERE id = :uid'), {'uid': user_id}
             )
-            await session.commit()
-        return {'ok': True}
-    except Exception as e:
-        log_error('admin.py api_admin_reset_2fa: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+        ).fetchone()
+        if row is None:
+            return JSONResponse(status_code=404, content={'error': 'user_not_found'})
+        if row[1] == 'god':
+            return JSONResponse(status_code=400, content={'error': 'cannot_modify_god_account'})
+        await session.execute(
+            text(
+                'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL '
+                'WHERE id = :uid'
+            ),
+            {'uid': user_id},
+        )
+        await session.commit()
+    return {'ok': True}
 
 
 @admin_router.post('/api/rescan/full')

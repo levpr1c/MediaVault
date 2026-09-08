@@ -8,7 +8,6 @@ Export: tagfetch_router
 
 import asyncio
 import os
-import traceback
 from typing import cast
 
 from fastapi import APIRouter, Depends, Request
@@ -136,23 +135,19 @@ async def api_popular_tags_get(request: Request, user: dict = Depends(require_au
     cached = tag_read_cache.get('popular_tags')
     if cached is not None:
         return cached
-    try:
-        async with get_async_session() as session:
-            rows = (await session.execute(text('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""'))).fetchall()
-        counter = {}
-        for r in rows:
-            tag_str = r[0]
-            for t in tag_str.split(','):
-                t = t.strip()
-                if t:
-                    counter[t] = counter.get(t, 0) + 1
-        sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
-        payload = {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
-        tag_read_cache['popular_tags'] = payload
-        return payload
-    except Exception as e:
-        log_error('tagfetch.py api_popular_tags_get: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    async with get_async_session() as session:
+        rows = (await session.execute(text('SELECT tags FROM files WHERE tags IS NOT NULL AND tags != ""'))).fetchall()
+    counter = {}
+    for r in rows:
+        tag_str = r[0]
+        for t in tag_str.split(','):
+            t = t.strip()
+            if t:
+                counter[t] = counter.get(t, 0) + 1
+    sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
+    payload = {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
+    tag_read_cache['popular_tags'] = payload
+    return payload
 
 
 # Популярные теги: POST — по конкретным путям.
@@ -161,31 +156,27 @@ async def api_popular_tags_post(request: Request, user: dict = Depends(require_a
     """Return contextual tag counts for given paths."""
     if not os.path.exists(_DB_PATH):
         return {'tags': []}
-    try:
-        data = await request.json()
-        paths = data.get('paths', []) if data else []
-        async with get_async_session() as session:
-            if paths:
-                placeholders = ', '.join(f':p{i}' for i in range(len(paths)))
-                params = {f'p{i}': p for i, p in enumerate(paths)}
-                rows = (await session.execute(
-                    text(f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""'),
-                    params
-                )).fetchall()
-            else:
-                rows = []
-        counter = {}
-        for r in rows:
-            tag_str = r[0]
-            for t in tag_str.split(','):
-                t = t.strip()
-                if t:
-                    counter[t] = counter.get(t, 0) + 1
-        sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
-        return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
-    except Exception as e:
-        log_error('tagfetch.py api_popular_tags_post: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    data = await request.json()
+    paths = data.get('paths', []) if data else []
+    async with get_async_session() as session:
+        if paths:
+            placeholders = ', '.join(f':p{i}' for i in range(len(paths)))
+            params = {f'p{i}': p for i, p in enumerate(paths)}
+            rows = (await session.execute(
+                text(f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""'),
+                params
+            )).fetchall()
+        else:
+            rows = []
+    counter = {}
+    for r in rows:
+        tag_str = r[0]
+        for t in tag_str.split(','):
+            t = t.strip()
+            if t:
+                counter[t] = counter.get(t, 0) + 1
+    sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
+    return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
 
 
 # ── Единый эндпоинт категорий (GET — чтение) ──
@@ -194,54 +185,50 @@ async def api_categories_get(request: Request, user: dict = Depends(require_auth
     """GET: return categories with tags/colors."""
     if not os.path.exists(_DB_PATH):
         return {'categories': [], 'members': {}, 'cat_colors': {}, 'cat_map': {}}
-    try:
-        sources_param = request.query_params.get('sources', '')
-        cache_key = f'categories:{sources_param}'
-        cached = tag_read_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        async with get_async_session() as session:
-            if sources_param:
-                sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
-                placeholders = ', '.join(f':s{i}' for i in range(len(sources_list)))
-                params = {f's{i}': s for i, s in enumerate(sources_list)}
-                rows = (await session.execute(text(f'''
-                    SELECT c.name, c.color, m.tag_name
-                    FROM tag_categories c
-                    LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
-                    ORDER BY c.name, m.tag_name
-                '''), params)).fetchall()
-            else:
-                rows = (await session.execute(text('''
-                    SELECT c.name, c.color, m.tag_name
-                    FROM tag_categories c
-                    LEFT JOIN tag_category_members m ON c.name = m.category
-                    ORDER BY c.name, m.tag_name
-                '''))).fetchall()
-        cat_names = []
-        cat_colors = {}
-        members_full = {}
-        cat_map = {}
-        for cat_name, color, tag_name in rows:
-            if cat_name not in cat_colors:
-                cat_names.append(cat_name)
-                cat_colors[cat_name] = color
-                members_full[cat_name] = []
-            if tag_name:
-                members_full[cat_name].append(tag_name)
-                cat_map[tag_name] = cat_name
-        categories = [{'name': n, 'color': cat_colors[n]} for n in cat_names]
-        payload = {
-            'categories': categories,
-            'members': members_full,
-            'cat_colors': cat_colors,
-            'cat_map': cat_map,
-        }
-        tag_read_cache[cache_key] = payload
-        return payload
-    except Exception as e:
-        log_error('tagfetch.py api_categories_get: %s\n%s', e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': 'internal_error'})
+    sources_param = request.query_params.get('sources', '')
+    cache_key = f'categories:{sources_param}'
+    cached = tag_read_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    async with get_async_session() as session:
+        if sources_param:
+            sources_list = [s.strip().lower() for s in sources_param.split(',') if s.strip()]
+            placeholders = ', '.join(f':s{i}' for i in range(len(sources_list)))
+            params = {f's{i}': s for i, s in enumerate(sources_list)}
+            rows = (await session.execute(text(f'''
+                SELECT c.name, c.color, m.tag_name
+                FROM tag_categories c
+                LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
+                ORDER BY c.name, m.tag_name
+            '''), params)).fetchall()
+        else:
+            rows = (await session.execute(text('''
+                SELECT c.name, c.color, m.tag_name
+                FROM tag_categories c
+                LEFT JOIN tag_category_members m ON c.name = m.category
+                ORDER BY c.name, m.tag_name
+            '''))).fetchall()
+    cat_names = []
+    cat_colors = {}
+    members_full = {}
+    cat_map = {}
+    for cat_name, color, tag_name in rows:
+        if cat_name not in cat_colors:
+            cat_names.append(cat_name)
+            cat_colors[cat_name] = color
+            members_full[cat_name] = []
+        if tag_name:
+            members_full[cat_name].append(tag_name)
+            cat_map[tag_name] = cat_name
+    categories = [{'name': n, 'color': cat_colors[n]} for n in cat_names]
+    payload = {
+        'categories': categories,
+        'members': members_full,
+        'cat_colors': cat_colors,
+        'cat_map': cat_map,
+    }
+    tag_read_cache[cache_key] = payload
+    return payload
 
 
 # ── Единый эндпоинт категорий (POST — мутации, admin only) ──

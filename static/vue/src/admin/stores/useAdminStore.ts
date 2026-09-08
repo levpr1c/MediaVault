@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { mutateJson, requestJson as fetchJson } from '../../shared/api'
 
 // ─── Типы данных API ─────────────────────────────────────────────────────────
 
@@ -45,25 +46,6 @@ interface DashboardResponse {
 // Единственное место, где ходим в сеть: общие обработка !ok и парсинг JSON.
 // Ошибки пробрасываются в action, который складывает их в state.error.
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const resp = await fetch(url)
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-  return (await resp.json()) as T
-}
-
-async function errorMessage(resp: Response): Promise<string> {
-  try {
-    const data = (await resp.json()) as { error?: string }
-    return data.error || `HTTP ${resp.status}`
-  } catch {
-    return `HTTP ${resp.status}`
-  }
-}
-
-async function mutateJson(url: string, init?: RequestInit): Promise<void> {
-  const resp = await fetch(url, init)
-  if (!resp.ok) throw new Error(await errorMessage(resp))
-}
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 

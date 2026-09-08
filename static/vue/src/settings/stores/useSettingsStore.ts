@@ -1,22 +1,10 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { errorMessage, mutateJson } from '../../shared/api'
 
 // ─── Тонкая fetch-обёртка ────────────────────────────────────────────────────
 // Тот же паттерн, что в useAdminStore: !ok → Error с сообщением из backend.
 
-async function errorMessage(resp: Response): Promise<string> {
-  try {
-    const data = (await resp.json()) as { error?: string }
-    return data.error || `HTTP ${resp.status}`
-  } catch {
-    return `HTTP ${resp.status}`
-  }
-}
-
-async function mutateJson(url: string, init?: RequestInit): Promise<void> {
-  const resp = await fetch(url, init)
-  if (!resp.ok) throw new Error(await errorMessage(resp))
-}
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 // D6: settings-страница доступна всем ролям. Database-настройки (paths, backend,

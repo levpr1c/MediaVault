@@ -109,43 +109,30 @@ export type PageTagSource = 'r34' | 'dan' | 'nhentai' | 'manual'
 
 // ─── Fetch plumbing ──────────────────────────────────────────────────────────
 
-export class ComicsApiError extends Error {
-  readonly status: number
+import {
+  ApiError,
+  postJson as sharedPostJson,
+  postMultipart as sharedPostMultipart,
+  requestJson as sharedRequestJson,
+} from '../../shared/api'
 
+export class ComicsApiError extends ApiError {
   constructor(status: number, message: string) {
-    super(message)
+    super(status, message)
     this.name = 'ComicsApiError'
-    this.status = status
-  }
-}
-
-async function errorMessage(resp: Response): Promise<string> {
-  try {
-    const data = (await resp.json()) as { error?: string; message?: string }
-    return data.error || data.message || `HTTP ${resp.status}`
-  } catch {
-    return `HTTP ${resp.status}`
   }
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, init)
-  if (!resp.ok) throw new ComicsApiError(resp.status, await errorMessage(resp))
-  return (await resp.json()) as T
+  return sharedRequestJson<T>(url, init, ComicsApiError)
 }
 
 function postJson<T>(url: string, body: unknown): Promise<T> {
-  return requestJson<T>(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  return sharedPostJson<T>(url, body, ComicsApiError)
 }
 
 function postMultipart<T>(url: string, file: File, field = 'file'): Promise<T> {
-  const form = new FormData()
-  form.append(field, file)
-  return requestJson<T>(url, { method: 'POST', body: form })
+  return sharedPostMultipart<T>(url, file, field, ComicsApiError)
 }
 
 // ─── Endpoints ───────────────────────────────────────────────────────────────

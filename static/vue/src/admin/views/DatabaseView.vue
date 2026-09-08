@@ -21,11 +21,17 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import { useSSE } from '../composables/useSSE'
+import { useRegenThumbnails } from '../composables/useRegenThumbnails'
+import { useRehash } from '../composables/useRehash'
 import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
 const sse = useSSE()
 const { notify } = useNotify()
+const { regenActive, regenBar, regenText, regenError, startRegen, handleRegenEvent, cancelRegen } =
+  useRegenThumbnails({ t, notify, readError, errorText, sse })
+const { rehashActive, rehashBar, rehashText, startRehash, pollRehash, stopRehashPoll } =
+  useRehash({ t, notify, readError, errorText })
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -138,132 +144,7 @@ async function importDb(): Promise<void> {
   }
 }
 
-// ─── Regen SSE ───
-interface RegenEvent {
-  type: string
-  current?: number
-  total?: number
-  generated?: number
-  skipped?: number
-  failed?: number
-  message?: string
-}
 
-const regenActive = ref(false)
-const regenBar = ref(0)
-const regenText = ref('')
-const regenError = ref('')
-
-function startRegen(): void {
-  void (async () => {
-    try {
-      const resp = await fetch('/api/regenerate_thumbnails', { method: 'POST' })
-      if (!resp.ok) throw new Error(await readError(resp))
-      regenActive.value = true
-      regenError.value = ''
-      regenBar.value = 0
-      regenText.value = t('admin.database.running')
-      sse.connect('/api/regenerate_thumbnails/stream', {
-        onMessage: (d) => handleRegenEvent(d as RegenEvent),
-        onError: () => {
-          regenActive.value = false
-          regenError.value = t('admin.database.connectionLost')
-        },
-      })
-    } catch (err) {
-      notify(errorText(err), 'error')
-    }
-  })()
-}
-
-function handleRegenEvent(d: RegenEvent): void {
-  if (d.type === 'start') {
-    regenBar.value = 0
-    regenText.value = `0 / ${d.total ?? 0}`
-  } else if (d.type === 'progress') {
-    regenBar.value = d.total && d.total > 0 ? Math.round(((d.current ?? 0) / d.total) * 100) : 0
-    regenText.value = `${d.current ?? 0} / ${d.total ?? 0}`
-  } else if (d.type === 'done') {
-    regenBar.value = 100
-    regenText.value = `${d.total ?? 0} ${t('admin.database.processed')}`
-    regenActive.value = false
-    sse.close()
-    notify(t('admin.database.done'), 'success')
-  } else if (d.type === 'cancelled') {
-    regenActive.value = false
-    sse.close()
-    notify(t('admin.database.cancelled'), 'success')
-  } else if (d.type === 'error') {
-    regenActive.value = false
-    regenError.value = d.message || t('admin.database.error')
-    sse.close()
-  }
-}
-
-function cancelRegen(): void {
-  void runPost('/api/cancel_regen')
-}
-
-// ─── Rehash poll ───
-const rehashActive = ref(false)
-const rehashBar = ref(0)
-const rehashText = ref('')
-let rehashTimer: ReturnType<typeof setInterval> | null = null
-
-function startRehash(): void {
-  void (async () => {
-    try {
-      const resp = await fetch('/api/rehash', { method: 'POST' })
-      if (!resp.ok) throw new Error(await readError(resp))
-      const data = (await resp.json()) as { total?: number }
-      if ((data.total ?? 0) === 0) {
-        notify(t('admin.database.noDuplicates'), 'success')
-        return
-      }
-      rehashActive.value = true
-      rehashBar.value = 0
-      rehashText.value = t('admin.database.rehashRunning')
-      pollRehash()
-    } catch (err) {
-      notify(errorText(err), 'error')
-    }
-  })()
-}
-
-function pollRehash(): void {
-  if (rehashTimer) clearInterval(rehashTimer)
-  rehashTimer = setInterval(() => {
-    void (async () => {
-      try {
-        const resp = await fetch('/api/rehash-progress')
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-        const data = (await resp.json()) as { status?: string; done?: number; total?: number; error?: string }
-        if (data.status === 'done') {
-          stopRehashPoll()
-          rehashActive.value = false
-          notify(t('admin.database.rehashDone'), 'success')
-        } else if (data.status === 'error') {
-          stopRehashPoll()
-          rehashActive.value = false
-          notify(data.error || t('admin.database.error'), 'error')
-        } else {
-          rehashBar.value = data.total && data.total > 0 ? Math.round(((data.done ?? 0) / data.total) * 100) : 0
-          rehashText.value = `${data.done ?? 0} / ${data.total ?? 0}`
-        }
-      } catch {
-        stopRehashPoll()
-        rehashActive.value = false
-      }
-    })()
-  }, 1000)
-}
-
-function stopRehashPoll(): void {
-  if (rehashTimer) {
-    clearInterval(rehashTimer)
-    rehashTimer = null
-  }
-}
 
 // ─── Find duplicates modal ───
 interface DupFile {

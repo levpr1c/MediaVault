@@ -120,6 +120,7 @@ async def download_and_store_original(
         await session.execute(text('DELETE FROM files WHERE name LIKE :pattern'), {'pattern': f'sample_{md5}%'})
         # Insert new file
         await session.execute(
+            # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
             text('INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags) VALUES (:path, :name, :type, :size, :mtime, :tags)'),
             {'path': rel_path, 'name': filename, 'type': ftype, 'size': len(r.content), 'mtime': mtime, 'tags': tags_str},
         )

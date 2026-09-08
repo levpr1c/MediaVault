@@ -25,13 +25,8 @@ from ..database import (
 from ..helpers import log_debug, log_debug_red, log_error, log_info
 from ..i18n import _t
 from ..plugins import get_plugin_download_folder
-from ..tasks.content_search import (
-    _compute_dhash,
-    _get_aspect_ratio_tag,
-    _get_auto_tags,
-    _get_file_type,
-    _get_image_dimensions,
-)
+from .db_index import index_downloaded_file
+from .media_helpers import get_file_type
 
 _SOURCE_FOLDER = {
     'r34': 'Rule34', 'dan': 'Danbooru',
@@ -101,50 +96,18 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
     if tags_str:
         existing = await find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
-        ftype = _get_file_type(ext)
-        auto_tags = _get_auto_tags(target_path)
-        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
-        for t in tags_str.split(','):
-            t = t.strip()
-            if t:
-                auto_set.add(t)
-        stat = os.stat(target_path)
-        name = os.path.basename(rel_path)
-        width = height = 0
-        if ftype == 'image':
-            width, height = _get_image_dimensions(target_path)
-        ar_tag = _get_aspect_ratio_tag(width, height) if width and height else ''
-        if ar_tag:
-            auto_set.add(ar_tag)
-        merged = ','.join(sorted(auto_set))
-        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
+        ftype = get_file_type(ext)
         gd = settings.get('gallery_dir', 'Gallery')
         cd = settings.get('comics_dir', 'Comics')
         dd = settings.get('downloads_dir', 'Downloads')
-        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
         async with get_async_session() as session:
-            if existing:
-                existing_tags = existing['tags'] or ''
-                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-                existing_set.update(auto_set)
-                merged = ','.join(sorted(existing_set))
-                await session.execute(
-                    text('UPDATE files SET tags=:tags, width=:width, height=:height, mtime=:mtime WHERE path=:path'),
-                    {'tags': merged, 'width': width or existing.get('width', 0),
-                     'height': height or existing.get('height', 0),
-                     'mtime': int(os.path.getmtime(target_path)), 'path': rel_path}
-                )
-            else:
-                phash = _compute_dhash(target_path) if ftype == 'image' else ''
-                await session.execute(
-                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
-                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
-                    {'path': rel_path, 'name': name, 'type': ftype, 'size': stat.st_size,
-                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height,
-                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
-                )
+            res = await index_downloaded_file(
+                session, rel_path=rel_path, target_path=target_path, ftype=ftype,
+                existing=existing, extra_tags=tags_str,
+                folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
+                include_mtime=True)
             await session.commit()
-        log_info('[ContentSearch] Saved tags for %s: %d tags', rel_path, len(auto_set))
+        log_info('[ContentSearch] Saved tags for %s: %d tags', rel_path, res['added'])
 
     if tags_by_category and source.lower() in ('danbooru', 'dan'):
         dan_result = {}
@@ -264,53 +227,17 @@ async def download_manga(gid, media_id, num_pages: int, title: str, tags_str: st
         target_path, filename, ext = downloaded[n]
         rel_path = os.path.relpath(target_path, media_dir)
         ftype = 'image'
-        auto_tags = _get_auto_tags(target_path)
-        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
-        for t in tags_str.split(','):
-            t = t.strip()
-            if t:
-                auto_set.add(t)
-        stat = os.stat(target_path)
-        w, h = _get_image_dimensions(target_path)
-
-        ar_tag = _get_aspect_ratio_tag(w, h) if w and h else ''
-        if ar_tag:
-            auto_set.add(ar_tag)
-        merged = ','.join(sorted(auto_set))
-        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
-        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
-
-        log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
-                 n, len(page_urls), w, h, stat.st_size / 1024, len(auto_set))
-
         existing = await find_file_in_db(rel_path)
         async with get_async_session() as session:
-            if existing:
-                existing_tags = existing['tags'] or ''
-                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-                existing_set.update(auto_set)
-                merged = ','.join(sorted(existing_set))
-                await session.execute(
-                    text('UPDATE files SET tags=:tags, width=:width, height=:height WHERE path=:path'),
-                    {'tags': merged, 'width': w or existing.get('width', 0),
-                     'height': h or existing.get('height', 0), 'path': rel_path}
-                )
-            else:
-                phash = _compute_dhash(target_path) if ftype == 'image' else ''
-                await session.execute(
-                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
-                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
-                    {'path': rel_path, 'name': filename, 'type': ftype, 'size': stat.st_size,
-                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
-                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
-                )
-            if api_tags:
-                for tag in api_tags:
-                    await session.execute(
-                        text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
-                        {'path': rel_path, 'tag': tag, 'source': 'nhentai'},
-                    )
+            res = await index_downloaded_file(
+                session, rel_path=rel_path, target_path=target_path, ftype=ftype,
+                existing=existing, extra_tags=tags_str,
+                file_tags=[(tag, 'nhentai') for tag in api_tags] if api_tags else None,
+                folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
+                include_mtime=False, dims_always=True)
             await session.commit()
+        log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
+                 n, len(page_urls), res['width'], res['height'], res['size'] / 1024, res['added'])
         count += 1
 
     log_info('[ContentSearch] Manga downloaded: gid=%s, %d pages, %d errors', gid, count, errors)

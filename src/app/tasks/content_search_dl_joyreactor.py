@@ -7,19 +7,12 @@ import re
 import time
 
 import httpx
-from sqlalchemy import text
-
 from ..config import HTTP_TIMEOUT_MEDIUM, load_settings
 from ..database import find_file_in_db, get_async_session
 from ..helpers import log_debug, log_error, log_info
+from ..services.db_index import index_downloaded_file
+from ..services.media_helpers import get_file_type
 from backends.joyreactor.factory import get_joyreactor_client
-from .content_search_helpers import (
-    _compute_dhash,
-    _get_aspect_ratio_tag,
-    _get_auto_tags,
-    _get_file_type,
-    _get_image_dimensions,
-)
 
 
 def _joyreactor_slug(client, post, title=''):
@@ -164,47 +157,15 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     for n in sorted(downloaded):
         target_path, filename, ext = downloaded[n]
         rel_path = os.path.relpath(target_path, media_dir)
-        ftype = _get_file_type(ext)
-        auto_tags = _get_auto_tags(target_path)
-        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
-        for t in all_tags:
-            auto_set.add(t)
-        stat = os.stat(target_path)
-        w, h = _get_image_dimensions(target_path) if ftype == 'image' else (0, 0)
-        ar_tag = _get_aspect_ratio_tag(w, h) if w and h else ''
-        if ar_tag:
-            auto_set.add(ar_tag)
-        merged = ','.join(sorted(auto_set))
-        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
-        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
+        ftype = get_file_type(ext)
         existing = await find_file_in_db(rel_path)
         async with get_async_session() as session:
-            if existing:
-                existing_tags = existing['tags'] or ''
-                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-                existing_set.update(auto_set)
-                merged = ','.join(sorted(existing_set))
-                await session.execute(
-                    text('UPDATE files SET tags=:tags, width=:width, height=:height WHERE path=:path'),
-                    {'tags': merged, 'width': w or existing.get('width', 0),
-                     'height': h or existing.get('height', 0), 'path': rel_path}
-                )
-            else:
-                phash = _compute_dhash(target_path) if ftype == 'image' else ''
-                await session.execute(
-                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
-                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
-                    {'path': rel_path, 'name': filename, 'type': ftype, 'size': stat.st_size,
-                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
-                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
-                )
-            # Save individual tags to file_tags table
-            if all_tags:
-                for tag in all_tags:
-                    await session.execute(
-                        text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
-                        {'path': rel_path, 'tag': tag, 'source': 'joyreactor'}
-                    )
+            await index_downloaded_file(
+                session, rel_path=rel_path, target_path=target_path, ftype=ftype,
+                existing=existing, extra_tags=all_tags,
+                file_tags=[(tag, 'joyreactor') for tag in all_tags] if all_tags else None,
+                folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
+                include_mtime=False)
             await session.commit()
         count += 1
 

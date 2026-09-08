@@ -160,6 +160,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
                         mtime = int(os.path.getmtime(filepath))
                         w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype == 'image' else (0, 0)
                         await session.execute(
+                            # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
                             text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
                                  'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
                             {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time())}

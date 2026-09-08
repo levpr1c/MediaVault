@@ -2,21 +2,14 @@
 
 import os
 import re
-import time
 from urllib.parse import urlparse
 
 import httpx
-from sqlalchemy import text
 
 from ..config import HTTP_TIMEOUT_LONG, load_settings
 from ..database import _ensure_categories, find_file_in_db, get_async_session
-from .content_search_helpers import (
-    _compute_dhash,
-    _get_aspect_ratio_tag,
-    _get_auto_tags,
-    _get_file_type,
-    _get_image_dimensions,
-)
+from ..services.db_index import index_downloaded_file
+from ..services.media_helpers import get_file_type
 
 
 async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict):
@@ -57,47 +50,16 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
         rel_path = os.path.relpath(target_path, media_dir)
         existing = await find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
-        ftype = _get_file_type(ext)
-        auto_tags = _get_auto_tags(target_path)
-        auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
-        for t in tags_str.split(','):
-            t = t.strip()
-            if t:
-                auto_set.add(t)
-        stat = os.stat(target_path)
-        width = height = 0
-        if ftype == 'image':
-            width, height = _get_image_dimensions(target_path)
-        ar_tag = _get_aspect_ratio_tag(width, height) if width and height else ''
-        if ar_tag:
-            auto_set.add(ar_tag)
-        merged = ','.join(sorted(auto_set))
+        ftype = get_file_type(ext)
         gd = s.get('gallery_dir', 'Gallery')
         cd = s.get('comics_dir', 'Comics')
         dd = s.get('downloads_dir', 'Downloads')
-        first_dir = rel_path.split('/')[0] if '/' in rel_path else ''
-        folder_type = {gd: 'gallery', cd: 'comics', dd: 'downloads'}.get(first_dir, 'gallery')
         async with get_async_session() as session:
-            if existing:
-                existing_tags = existing['tags'] or ''
-                existing_set = set(t.strip() for t in existing_tags.split(',') if t.strip())
-                existing_set.update(auto_set)
-                merged = ','.join(sorted(existing_set))
-                await session.execute(
-                    text('UPDATE files SET tags=:tags, width=:width, height=:height, mtime=:mtime WHERE path=:path'),
-                    {'tags': merged, 'width': width or existing.get('width', 0),
-                     'height': height or existing.get('height', 0),
-                     'mtime': int(os.path.getmtime(target_path)), 'path': rel_path}
-                )
-            else:
-                phash = _compute_dhash(target_path) if ftype == 'image' else ''
-                await session.execute(
-                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash) '
-                         'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash)'),
-                    {'path': rel_path, 'name': os.path.basename(rel_path), 'type': ftype, 'size': stat.st_size,
-                     'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height,
-                     'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash}
-                )
+            await index_downloaded_file(
+                session, rel_path=rel_path, target_path=target_path, ftype=ftype,
+                existing=existing, extra_tags=tags_str,
+                folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
+                include_mtime=True)
             await session.commit()
 
     if tags_by_category and source.lower() in ('danbooru', 'dan'):

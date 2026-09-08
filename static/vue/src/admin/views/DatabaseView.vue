@@ -23,6 +23,7 @@ import {
 import { useSSE } from '../composables/useSSE'
 import { useRegenThumbnails } from '../composables/useRegenThumbnails'
 import { useRehash } from '../composables/useRehash'
+import DuplicatesModal from '../components/DuplicatesModal.vue'
 import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
@@ -32,6 +33,7 @@ const { regenActive, regenBar, regenText, regenError, startRegen, handleRegenEve
   useRegenThumbnails({ t, notify, readError, errorText, sse })
 const { rehashActive, rehashBar, rehashText, startRehash, pollRehash, stopRehashPoll } =
   useRehash({ t, notify, readError, errorText })
+const dupModalRef = ref<InstanceType<typeof DuplicatesModal> | null>(null)
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -99,7 +101,7 @@ function executeTool(tool: DbTool): void {
       startRehash()
       break
     case 'findDup':
-      openFindDuplicates()
+      dupModalRef.value?.open()
       break
     default:
       if (tool.endpoint) void runPost(tool.endpoint)
@@ -146,73 +148,6 @@ async function importDb(): Promise<void> {
 
 
 
-// ─── Find duplicates modal ───
-interface DupFile {
-  path: string
-  name: string
-  size: number
-  type: string
-  folder_type: string
-  tags: string
-  is_sample?: boolean
-  keeper?: boolean
-  remove?: boolean
-}
-interface DupGroup {
-  key: string
-  files: DupFile[]
-}
-
-const dupModal = ref(false)
-const dupLoading = ref(false)
-const dupGroups = ref<DupGroup[]>([])
-
-function openFindDuplicates(): void {
-  dupModal.value = true
-  dupLoading.value = true
-  dupGroups.value = []
-  void (async () => {
-    try {
-      const resp = await fetch('/api/find-duplicates', { method: 'POST' })
-      if (!resp.ok) throw new Error(await readError(resp))
-      const data = (await resp.json()) as { groups?: DupGroup[] }
-      dupGroups.value = data.groups ?? []
-      if (dupGroups.value.length === 0) {
-        dupModal.value = false
-        notify(t('admin.database.noDuplicates'), 'success')
-      }
-    } catch (err) {
-      dupModal.value = false
-      notify(errorText(err), 'error')
-    } finally {
-      dupLoading.value = false
-    }
-  })()
-}
-
-function toggleDup(f: DupFile): void {
-  f.remove = !f.remove
-}
-
-async function removeSelectedDup(): Promise<void> {
-  const paths = dupGroups.value.flatMap((g) => g.files.filter((f) => f.remove).map((f) => f.path))
-  if (paths.length === 0) {
-    notify(t('admin.database.noSelection'), 'error')
-    return
-  }
-  try {
-    const resp = await fetch('/api/remove-duplicates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths }),
-    })
-    if (!resp.ok) throw new Error(await readError(resp))
-    dupModal.value = false
-    notify(t('admin.database.done'), 'success')
-  } catch (err) {
-    notify(errorText(err), 'error')
-  }
-}
 
 // ─── Folders ───
 const folders = reactive({ media_dir: '', gallery_dir: '', comics_dir: '', downloads_dir: '' })
@@ -542,33 +477,8 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Find duplicates modal -->
-    <div v-if="dupModal" class="db-modal">
-      <div class="db-modal-box db-modal-wide">
-        <div class="db-modal-header">
-          <h3 class="db-modal-title">{{ t('admin.database.findDuplicates') }}</h3>
-          <button class="db-modal-close" @click="dupModal = false"><PhX /></button>
-        </div>
-        <div class="db-modal-body">
-          <div v-if="dupLoading" class="db-empty">{{ t('common.loading') }}</div>
-          <div v-else-if="dupGroups.length === 0" class="db-empty">{{ t('admin.database.noDuplicates') }}</div>
-          <div v-else class="db-dup-groups">
-            <div v-for="g in dupGroups" :key="g.key" class="db-dup-group">
-              <div class="db-dup-key">{{ g.key }} ({{ g.files.length }})</div>
-              <div v-for="f in g.files" :key="f.path" class="db-dup-file" @click="toggleDup(f)">
-                <input type="checkbox" class="db-dup-cb" :checked="!!f.remove" @click.stop="toggleDup(f)" />
-                <span class="db-dup-name">{{ f.name }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="db-modal-actions">
-          <button class="db-btn" @click="dupModal = false">{{ t('common.cancel') }}</button>
-          <button class="db-btn db-btn-danger" @click="removeSelectedDup">
-            {{ t('admin.database.removeSelected') }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <DuplicatesModal ref="dupModalRef" />
+
 
     <!-- Manual media dir modal (GUI picker unavailable) -->
     <div v-if="manualDirModal" class="db-modal">

@@ -38,6 +38,7 @@ import type { FilmstripItem } from '../components/comics/PageFilmstrip.vue'
 import { setComicTags } from '../api/comics'
 import { useComicsStore } from '../stores/useComicsStore'
 import { errorText, notify } from '../utils'
+import { useWizardSteps } from '../composables/useWizardSteps'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -46,19 +47,14 @@ const reduceMotion = useReducedMotion()
 
 // ── Wizard state ─────────────────────────────────────────────────────────────
 
-type StepIndex = 1 | 2 | 3
 type SourceKind = 'library' | 'upload' | 'folder' | 'cbz'
 
-const step = ref<StepIndex>(1)
-/** +1 forward / −1 back — drives the slide direction of step transitions. */
-const direction = ref<1 | -1>(1)
 
 const sourceKind = ref<SourceKind>('library')
 const pages = ref<FilmstripItem[]>([])
 const coverPath = ref('')
 const formTitle = ref('')
 const tagsInput = ref('')
-const stepError = ref('')
 const creating = ref(false)
 
 let pageIdSeq = 1
@@ -105,34 +101,14 @@ function pickCover(item: FilmstripItem): void {
 
 // ── Stepper ──────────────────────────────────────────────────────────────────
 
-const STEPS: Array<{ index: StepIndex; labelKey: string }> = [
-  { index: 1, labelKey: 'cm.wizard.stepSource' },
-  { index: 2, labelKey: 'cm.wizard.stepPreview' },
-  { index: 3, labelKey: 'cm.wizard.stepMeta' },
-]
+
+const {
+  step, direction, stepError, STEPS, goTo, goBack, goForward,
+} = useWizardSteps({ t, canNext: () => canNext.value, onLastNext: () => { void createComic() } })
 
 const canNext = computed(() =>
   step.value === 3 ? formTitle.value.trim().length > 0 : pages.value.length > 0,
 )
-
-function goTo(next: StepIndex): void {
-  direction.value = next > step.value ? 1 : -1
-  stepError.value = ''
-  step.value = next
-}
-
-function goBack(): void {
-  if (step.value > 1) goTo((step.value - 1) as StepIndex)
-}
-
-function goForward(): void {
-  if (!canNext.value) {
-    stepError.value = step.value === 3 ? t('cm.wizard.needTitle') : t('cm.wizard.needPages')
-    return
-  }
-  if (step.value < 3) goTo((step.value + 1) as StepIndex)
-  else void createComic()
-}
 
 // ── Source 1: Library picker ─────────────────────────────────────────────────
 

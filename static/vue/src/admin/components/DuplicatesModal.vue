@@ -7,6 +7,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import { useNotify } from '../../shared/notify'
+import ModalShell from '../../shared/modal/ModalShell.vue'
 
 const { t } = useI18n()
 const { notify } = useNotify()
@@ -95,8 +96,7 @@ defineExpose({ open: openFindDuplicates })
 </script>
 
 <template>
-  <div v-if="dupModal" class="db-modal">
-    <div class="db-modal-box db-modal-wide">
+  <ModalShell v-if="dupModal" overlay-class="db-modal" panel-class="db-modal-box db-modal-wide" @close="dupModal = false">
       <div class="db-modal-header">
         <h3 class="db-modal-title">{{ t('admin.database.findDuplicates') }}</h3>
         <button class="db-modal-close" @click="dupModal = false"><PhX /></button>
@@ -120,6 +120,5 @@ defineExpose({ open: openFindDuplicates })
           {{ t('admin.database.removeSelected') }}
         </button>
       </div>
-    </div>
-  </div>
+  </ModalShell>
 </template>

@@ -7,6 +7,7 @@ import { reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhCheck, PhX } from '@phosphor-icons/vue'
 import { useNotify } from '../../shared/notify'
+import ModalShell from '../../shared/modal/ModalShell.vue'
 import { useAdminStore } from '../stores/useAdminStore'
 
 const emit = defineEmits<{
@@ -35,8 +36,7 @@ async function submitAdd(): Promise<void> {
 </script>
 
 <template>
-  <div class="uv-modal">
-    <div class="uv-modal-box uv-modal-add">
+  <ModalShell overlay-class="uv-modal" panel-class="uv-modal-box uv-modal-add" @close="$emit('close')">
       <div class="uv-modal-header">
         <h3 class="uv-modal-title">{{ t('admin.access.add') }}</h3>
         <button class="uv-modal-close" @click="$emit('close')"><PhX /></button>
@@ -65,6 +65,5 @@ async function submitAdd(): Promise<void> {
           {{ t('admin.access.add') }}
         </button>
       </div>
-    </div>
-  </div>
+  </ModalShell>
 </template>

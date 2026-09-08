@@ -462,3 +462,21 @@ class SourceInfo(BaseModel):
 
 class SourcesResponse(BaseModel):
     sources: list[SourceInfo] = []
+
+
+class VaultStatusResponse(BaseModel):
+    state: str = 'locked'
+    mounted: bool = False
+    cli_available: bool = False
+    vault_configured: bool = False
+    idle_seconds_left: int | None = None
+
+
+class VaultUnlockResult(BaseModel):
+    ok: bool = True
+    state: str = ''
+
+
+class VaultLockResult(BaseModel):
+    ok: bool = True
+    state: str = ''

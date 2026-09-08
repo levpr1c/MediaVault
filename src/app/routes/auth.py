@@ -19,10 +19,11 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_async_session
-from ..helpers import log_error
+from ..helpers import log_debug, log_error
 from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
                        TwoFASetupResponse, TwoFAStatusResponse)
-from ..state import LOGIN_FAIL_TTL, login_failures
+from .. import state as _state
+from ..state import LOGIN_FAIL_TTL, login_failures, spawn_task
 
 auth_router = APIRouter()
 
@@ -140,6 +141,21 @@ async def _complete_login(request: Request, user_id: int, username: str, role: s
         role=role,
     ).inc()
 
+    # Vault: unlock on full auth (post-password and post-2FA both land here).
+    # Best-effort background attempt — login never waits for the mount.
+    _state.active_users.add(user_id)
+    vm = _state.vault_manager
+    if vm is not None:
+        async def _auto_unlock():
+            try:
+                await vm.unlock()
+            except Exception as e:
+                log_debug('vault auto-unlock skipped: %s', e)
+        try:
+            spawn_task('vault-auto-unlock', _auto_unlock())
+        except RuntimeError:
+            pass
+
 
 @auth_router.get('/api/auth_status', response_model=AuthStatusResponse,
                       response_model_exclude_unset=True)
@@ -225,8 +241,23 @@ async def api_login(request: Request):
 
 
 @auth_router.post('/api/logout', response_model=OkResult)
-def api_logout(request: Request):
+async def api_logout(request: Request):
+    user_id = request.session.get('user_id')
     request.session.clear()
+    if user_id is not None:
+        _state.active_users.discard(user_id)
+        if not _state.active_users:
+            vm = _state.vault_manager
+            if vm is not None:
+                async def _auto_lock():
+                    try:
+                        await vm.lock()
+                    except Exception:
+                        pass
+                try:
+                    spawn_task('vault-auto-lock', _auto_lock())
+                except RuntimeError:
+                    pass
     return {'ok': True}
 
 

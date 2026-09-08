@@ -106,6 +106,8 @@ def spawn_task(name: str, coro) -> asyncio.Task:
 
 # ── Хранилище учётных данных (инициализируется в create_app()) ──
 credential_store = None  # type: ignore
+vault_manager = None  # type: ignore  # VaultManager, set in create_app()
+active_users: set = set()  # user_ids with live sessions (approx; idle timer covers strays)
 
 # ── Троттлинг логина (Phase D, D4) ──
 # Счётчик неудачных попыток входа: ключ = f'{username}|{ip}', значение =

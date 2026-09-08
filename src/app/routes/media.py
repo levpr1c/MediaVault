@@ -273,6 +273,12 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
 @media_router.api_route('/api/media', methods=['GET', 'HEAD'])
 async def api_media(request: Request, user: dict = Depends(require_auth)):
     """Serve media file with Range support for video."""
+    from .. import state as _state
+    _vm = _state.vault_manager
+    if _vm is not None:
+        _gate = await _vm.gate()
+        if _gate is not None:
+            return _gate
     is_head = request.method == 'HEAD'
     filepath = request.query_params.get('path', '')
     if not filepath:
@@ -297,6 +303,12 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
 @media_router.get('/api/thumbnail')
 async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
     """Serve thumbnail. If no thumbnail exists, serve original for images."""
+    from .. import state as _state
+    _vm = _state.vault_manager
+    if _vm is not None:
+        _gate = await _vm.gate()
+        if _gate is not None:
+            return _gate
     filepath = request.query_params.get('path', '')
     if not filepath:
         log_debug_yellow('api_thumbnail: missing path')

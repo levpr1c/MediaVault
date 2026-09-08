@@ -341,7 +341,10 @@ async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
         entries = os.listdir(media_dir)
         has_content = any(not e.startswith('.') for e in entries)
         if not has_content:
-            if 'Cryptomator' in media_dir:
+            from .. import state as _state
+            _vm = _state.vault_manager
+            _vst = _vm.status() if _vm is not None else {}
+            if (_vst.get('vault_configured') and _vst.get('state') != 'ready') or 'Cryptomator' in media_dir:
                 msg = _t('storageEmptyVaultLocked')
             else:
                 msg = _t('contentSearchStorageEmpty')

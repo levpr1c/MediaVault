@@ -23,7 +23,8 @@ _OLD_FLAT_KEYS = [
     ('nh_key', 'nhentai', 'key'), ('eh_key', 'ehentai', 'key'),
 ]
 
-_SETTINGS_DIRECT_KEYS = ('media_dir', 'theme', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir')
+_SETTINGS_DIRECT_KEYS = ('media_dir', 'theme', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir',
+                         'vault_path', 'vault_mountpoint', 'cryptomator_cli_path', 'vault_idle_minutes', 'vault_grace_seconds')
 
 
 def normalize_effects_level(data: dict[str, Any], s: dict[str, Any]) -> int:

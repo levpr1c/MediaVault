@@ -187,6 +187,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     yield  # ── shutdown below ──
 
+    if _app_state.vault_manager is not None:
+        try:
+            await _app_state.vault_manager.teardown()
+        except Exception as e:
+            log_error('vault teardown failed: %s', e)
+
     from .database import async_engine
 
     bg = list(_app_state._bg_tasks)
@@ -334,6 +340,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
             if json.dumps(s, sort_keys=True, default=str) != _before:
                 save_settings(s)
             _app_state.credential_store = ks
+    from .services.vault_manager import VaultManager
+    import os as _os
+    _ks = _app_state.credential_store
+    _app_state.vault_manager = VaultManager(
+        lambda: _app_state.settings,
+        lambda: (_ks.get('vault_password') if _ks is not None else None)
+        or _os.environ.get('VAULT_PASSWORD') or None,
+    )
 
     # ── Session middleware ──
     # F-9: Secure cookie default True on public deployments (explicit setting wins).
@@ -459,5 +473,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(realtime_router, prefix='/api')
     app.include_router(tag_aliases_router)
+    from .routes.vault import vault_router
+    app.include_router(vault_router)
 
     return app

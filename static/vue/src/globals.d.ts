@@ -367,3 +367,25 @@ declare global {
 }
 
 export {}
+
+declare module '@vue/runtime-dom' {
+  interface HTMLAttributes {
+    [key: `data-${string}`]: unknown
+  }
+}
+
+/**
+ * Template attribute shims: Vue 3.5 types + strictTemplates reject
+ * data-* attributes on elements and aria attributes + title on third-party
+ * components, although all three are valid HTML that fall through to the
+ * DOM at runtime (e2e and cssBlock tests depend on data-*). Scoped strictly
+ * by prefix — any other unknown prop still errors.
+ */
+declare module '@vue/runtime-core' {
+  interface ComponentCustomProps {
+    [key: `data-${string}`]: unknown
+    [key: `data${string}`]: unknown
+    [key: `aria-${string}`]: unknown
+    title?: string
+  }
+}

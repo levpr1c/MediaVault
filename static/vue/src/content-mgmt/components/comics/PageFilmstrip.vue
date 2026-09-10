@@ -93,12 +93,13 @@ function onImgLoad(event: Event, id: number): void {
 
 <template>
   <Reorder.Group
-    tag="ol"
+    as="ol"
     class="pfs"
     axis="y"
     :values="items"
     @update:values="onReorder"
   >
+    <!-- @vue-expect-error: native click via fallthrough (Reorder.Item has no click prop) -->
     <Reorder.Item
       v-for="(item, idx) in items"
       :key="item.id"

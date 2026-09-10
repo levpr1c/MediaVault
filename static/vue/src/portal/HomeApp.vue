@@ -181,7 +181,7 @@ function containerToken(s: Section): string {
             :exit="{ opacity: 0, scale: 0.9, y: 12 }"
             :transition="{ type: 'spring', stiffness: 210, damping: 21, delay: 0.08 + i * 0.09 }"
             :while-hover="{ scale: 1.03, y: -5 }"
-            :while-tap="{ scale: 0.96 }"
+            :while-press="{ scale: 0.96 }"
             @click="toggle(section.id)"
           >
             <div class="v2c-icon-box">

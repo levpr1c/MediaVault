@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AnimatePresence, motion } from 'motion-v'
+import { AnimatePresence, motion, MotionConfig } from 'motion-v'
 import {
   PhArrowLeft,
   PhArrowRight,
@@ -402,6 +402,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
 
         <!-- Направленный слайд+фейд между шагами (AnimatePresence mode=wait
              ждёт exit старого шага, затем монтирует новый с initial) -->
+        <MotionConfig reduced-motion="user">
         <AnimatePresence mode="wait">
           <motion.div
             :key="step"
@@ -409,7 +410,6 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
             :animate="stepMotion.animate"
             :exit="stepMotion.exit"
             :transition="{ duration: 0.24, ease: 'easeOut' }"
-            :reduced-motion="'user'"
           >
             <!-- Шаг 1: аккаунт -->
             <form v-if="step === 'account'" @submit.prevent="nextStep">
@@ -684,6 +684,7 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
             </form>
           </motion.div>
         </AnimatePresence>
+        </MotionConfig>
 
         <!-- Нижняя навигация: степпер по центру, кнопки по бокам карточки -->
         <div class="setup-footer">

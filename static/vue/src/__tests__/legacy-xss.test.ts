@@ -46,7 +46,14 @@ let ManualTagfetch: any
 beforeEach(() => {
   // happy-dom exposes window/document/DOMParser; utils.js also touches bare
   // `CSS` (polyfill) — expose it on window so the eval doesn't throw.
-  ;(window as any).CSS = (window as any).CSS || {}
+  // vitest 5 + happy-dom: window.CSS is getter-only, assign via defineProperty.
+  try {
+    if (!(window as any).CSS) {
+      Object.defineProperty(window, 'CSS', { value: {}, configurable: true })
+    }
+  } catch {
+    /* CSS global already locked — legacy code guards its own access */
+  }
   document.body.innerHTML = ''
   const existing = document.getElementById('toastContainer')
   if (existing) existing.remove()

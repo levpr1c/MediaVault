@@ -25,6 +25,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { PhArrowUpRight, PhCircleNotch, PhWarning, PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
+import ModalShell from '../../shared/modal/ModalShell.vue'
 import type { Comic, ComicPage } from '../stores/useMediaVaultStore'
 
 const props = defineProps<{
@@ -137,13 +138,10 @@ watch(
 <template>
   <Teleport to="body">
     <Transition name="cmv-modal">
-      <div v-if="comic" class="cmv-backdrop" @click.self="close">
-        <div
-          class="cmv-panel"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="displayTitle"
-        >
+      <ModalShell
+        v-if="comic" overlay-class="cmv-backdrop" panel-class="cmv-panel"
+        :close-on-backdrop="true" :dialog-label="displayTitle" @close="close"
+      >
           <!-- ── Шапка: заголовок + «open as page» + закрыть ── -->
           <header class="cmv-header">
             <span class="cmv-title" :title="displayTitle">{{ displayTitle }}</span>
@@ -191,8 +189,7 @@ watch(
               @page-change="onPageChange"
             />
           </div>
-        </div>
-      </div>
+      </ModalShell>
     </Transition>
   </Teleport>
 </template>

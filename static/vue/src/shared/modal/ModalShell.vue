@@ -13,6 +13,7 @@ const props = withDefaults(
     closeOnBackdrop?: boolean
     closeOnEsc?: boolean
     lockScroll?: boolean
+    dialogLabel?: string | null
   }>(),
   {
     overlayClass: '',
@@ -20,6 +21,7 @@ const props = withDefaults(
     closeOnBackdrop: false,
     closeOnEsc: false,
     lockScroll: false,
+    dialogLabel: null,
   },
 )
 
@@ -47,7 +49,12 @@ onUnmounted(() => {
 
 <template>
   <div class="mv-modal-overlay" :class="overlayClass" @click="onBackdrop">
-    <div class="mv-modal-panel" :class="panelClass">
+    <div
+      class="mv-modal-panel" :class="panelClass"
+      :role="dialogLabel !== null ? 'dialog' : undefined"
+      :aria-modal="dialogLabel !== null ? 'true' : undefined"
+      :aria-label="dialogLabel ?? undefined"
+    >
       <slot />
     </div>
   </div>

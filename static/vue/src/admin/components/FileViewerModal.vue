@@ -20,6 +20,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
+import ModalShell from '../../shared/modal/ModalShell.vue'
 import type { ComicPage } from '../../shared/viewer/types'
 
 /** Файл из recent-активности: путь + имя (для шапки и alt-текста). */
@@ -108,8 +109,10 @@ watch(
 <template>
   <Teleport to="body">
     <Transition name="fvm-modal">
-      <div v-if="currentFile" class="fvm-backdrop" @click.self="close">
-        <div class="fvm-panel" role="dialog" aria-modal="true" :aria-label="currentFile.filename">
+      <ModalShell
+        v-if="currentFile" overlay-class="fvm-backdrop" panel-class="fvm-panel"
+        :close-on-backdrop="true" :dialog-label="currentFile.filename" @close="close"
+      >
           <!-- ── Шапка: имя файла + закрыть ── -->
           <header class="fvm-header">
             <span class="fvm-title" :title="currentFile.filename">{{ currentFile.filename }}</span>
@@ -128,8 +131,7 @@ watch(
           <div class="fvm-body">
             <ComicViewer :pages="pages" :title="currentFile.filename" />
           </div>
-        </div>
-      </div>
+      </ModalShell>
     </Transition>
   </Teleport>
 </template>

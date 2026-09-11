@@ -19,6 +19,10 @@
     "dashboard": {
       "refresh": "Обновить",
       "updated": "Обновлено",
+      "vault_open": "Vault открыт",
+      "vault_locked": "Vault закрыт",
+      "vault_off": "Vault выкл",
+      "vaultGo": "К настройкам vault",
       "noData": "Данных пока нет",
       "kpiFiles": "Файлы",
       "kpiComics": "Комиксы",

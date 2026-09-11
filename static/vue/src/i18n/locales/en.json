@@ -19,6 +19,10 @@
     "dashboard": {
       "refresh": "Refresh",
       "updated": "Updated",
+      "vault_open": "Vault open",
+      "vault_locked": "Vault closed",
+      "vault_off": "Vault off",
+      "vaultGo": "Open vault settings",
       "noData": "No data yet",
       "kpiFiles": "Files",
       "kpiComics": "Comics",

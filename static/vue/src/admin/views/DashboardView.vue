@@ -28,6 +28,7 @@ import { useECharts } from '../composables/useECharts'
 import { useTilt } from '../composables/fx/tilt'
 import { useCountUp } from '../composables/fx/countUp'
 import FileViewerModal, { type ViewerFile } from '../components/FileViewerModal.vue'
+import VaultBadge from '../components/VaultBadge.vue'
 
 const { t, locale } = useI18n()
 const store = useAdminStore()
@@ -481,6 +482,7 @@ onUnmounted(() => {
     <div class="dash-header">
       <h1 class="dash-title">{{ t('admin.title.dashboard') }}</h1>
       <div class="dash-header-right">
+        <VaultBadge />
         <span v-if="updatedAt" class="dash-updated">{{ t('admin.dashboard.updated') }}: {{ updatedAt }}</span>
         <button class="dash-btn" :disabled="loading" data-ripple @click="refresh">
           <PhArrowClockwise class="dash-btn-icon" :class="{ 'dash-spin': loading }" />

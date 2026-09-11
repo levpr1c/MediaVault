@@ -116,6 +116,31 @@ def test_settings_post_still_writes_full_settings(auth_client):
         _state.settings = original
 
 
+def test_settings_post_keeps_fromimport_references_live(auth_client):
+    """Rebind-регрессия: POST /api/settings обновляет state.settings in-place.
+
+    admin/dedup/tags/scan держат `from ..state import settings` — старое
+    `_state.settings = load_settings()` оставляло их со старым dict.
+    Симптом: 'no media_dir' в rescan сразу после setup/сохранения настроек
+    без рестарта сервера.
+    """
+    import app.state as _state
+
+    ref = _state.settings  # симулирует admin._settings (связано при импорте)
+    with open(SETTINGS_FILE, 'rb') as f:
+        file_snapshot = f.read()
+    try:
+        resp = auth_client.post('/api/settings', json={'media_dir': '/tmp/mv-reg-test'})
+        assert resp.status_code == 200, resp.text
+        assert _state.settings is ref, 'settings rebound — from-import holders go stale'
+        assert ref.get('media_dir') == '/tmp/mv-reg-test'
+    finally:
+        with open(SETTINGS_FILE, 'wb') as f:
+            f.write(file_snapshot)
+        ref.clear()
+        ref.update(load_settings())
+
+
 # ── F-4: nhentai/ehentai endpoints require auth ─────────────────────────────
 
 

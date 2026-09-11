@@ -136,7 +136,16 @@ async def setup_submit(request: Request):
                 if val:
                     s['credentials'].setdefault(site, {})[f] = val
     save_settings(s)
-    _state.settings = load_settings()
+    # In-place sync ОБОИХ словарей (см. settings_ops): rebind роняет
+    # from-import ссылки в admin/dedup/tags/scan (симптом: 'no media_dir'
+    # сразу после setup без рестарта сервера).
+    fresh = load_settings()
+    _state.settings.clear()
+    _state.settings.update(fresh)
+    app_settings = request.app.state.settings
+    if isinstance(app_settings, dict):
+        app_settings.clear()
+        app_settings.update(fresh)
 
     _invalidate_users_cache()
     log_info_green('Setup complete: GOD account "%s" created (deployment=%s)', username, deployment)

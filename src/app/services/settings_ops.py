@@ -89,7 +89,11 @@ def apply_settings_update(data: dict[str, Any], *, is_admin: bool) -> dict[str, 
     if 'metrics_token' in data:
         s['metrics_token'] = str(data['metrics_token']).strip()
     save_settings(s)
-    _state.settings = load_settings()
+    # In-place, НЕ переприсваивание: admin/dedup/tags/scan держат
+    # `from ..state import settings` — rebind оставляет их со старым dict
+    # (симптом: 'no media_dir' после сохранения настроек без рестарта).
+    _state.settings.clear()
+    _state.settings.update(load_settings())
     # .clear(), а не переприсваивание: tagfetch/media держат ссылки на эти dict
     # (from ..state import api_cache, md5_cache) — переприсваивание их не очистило бы.
     _state.api_cache.clear()

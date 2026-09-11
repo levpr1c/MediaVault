@@ -649,6 +649,16 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   background: var(--input-bg);
 }
 
+.portal-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.portal-hint-bad {
+  color: var(--danger);
+}
+
 .portal-error {
   margin: 14px 0 0;
   padding: 10px 14px;

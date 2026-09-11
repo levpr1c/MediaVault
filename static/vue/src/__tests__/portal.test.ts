@@ -489,8 +489,8 @@ describe('SetupApp (portal)', () => {
     opts: { username?: string; password?: string; confirm?: string } = {},
   ): Promise<void> {
     await wrapper.find('#mv-setup-username').setValue(opts.username ?? 'god')
-    await wrapper.find('#mv-setup-password').setValue(opts.password ?? 'godpass')
-    await wrapper.find('#mv-setup-confirm').setValue(opts.confirm ?? opts.password ?? 'godpass')
+    await wrapper.find('#mv-setup-password').setValue(opts.password ?? 'godpass1')
+    await wrapper.find('#mv-setup-confirm').setValue(opts.confirm ?? opts.password ?? 'godpass1')
   }
 
   async function submitStep(wrapper: VueWrapper): Promise<void> {
@@ -531,7 +531,7 @@ describe('SetupApp (portal)', () => {
 
   it('validates: empty username blocks next', async () => {
     const wrapper = mountSetup()
-    await fillAccount(wrapper, { username: '', password: 'godpass', confirm: 'godpass' })
+    await fillAccount(wrapper, { username: '', password: 'godpass1', confirm: 'godpass1' })
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('.portal-error').text()).toContain('Username is required')
@@ -543,12 +543,22 @@ describe('SetupApp (portal)', () => {
     await fillAccount(wrapper, { password: 'abc', confirm: 'abc' })
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-    expect(wrapper.find('.portal-error').text()).toContain('at least 4 characters')
+    expect(wrapper.find('.portal-error').text()).toContain('at least 8 characters')
+  })
+
+  it('shows password hint and keeps next disabled with 7-char password', async () => {
+    const wrapper = mountSetup()
+    // Подсказка видна сразу, до ввода (8 есть и в en, и в ru текстах)
+    expect(wrapper.find('.portal-hint').text()).toContain('8')
+    await fillAccount(wrapper, { password: '1234567', confirm: '1234567' })
+    await flushPromises()
+    expect(wrapper.find('.portal-hint').classes()).toContain('portal-hint-bad')
+    expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeDefined()
   })
 
   it('validates: password mismatch blocks next', async () => {
     const wrapper = mountSetup()
-    await fillAccount(wrapper, { password: 'godpass', confirm: 'otherpass' })
+    await fillAccount(wrapper, { password: 'godpass1', confirm: 'otherpass' })
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('.portal-error').text()).toContain('do not match')
@@ -652,7 +662,7 @@ describe('SetupApp (portal)', () => {
     })
     const body = JSON.parse((init as RequestInit).body as string) as Record<string, unknown>
     expect(body.username).toBe('god')
-    expect(body.password).toBe('godpass')
+    expect(body.password).toBe('godpass1')
     expect(body.deployment).toBe('public')
     expect(body.media_dir).toBe('~/media')
     expect(['dark', 'light']).toContain(body.theme)
@@ -846,8 +856,8 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeDefined()
 
     await wrapper.find('#mv-setup-username').setValue('god')
-    await wrapper.find('#mv-setup-password').setValue('godpass')
-    await wrapper.find('#mv-setup-confirm').setValue('godpass')
+    await wrapper.find('#mv-setup-password').setValue('godpass1')
+    await wrapper.find('#mv-setup-confirm').setValue('godpass1')
     await flushPromises()
     expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeUndefined()
   })

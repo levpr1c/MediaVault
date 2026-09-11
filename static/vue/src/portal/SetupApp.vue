@@ -17,7 +17,7 @@ import BrandWordmark from '../shared/BrandWordmark.vue'
  * Контракт POST /setup (misc.py): {username, password, deployment, media_dir?,
  * theme?, effects_level?, lang?, credentials?} → {ok:true, redirect:'/login'}
  * | 400 {error: invalid_input | username_taken} | 404 {error: already_setup}.
- * Валидация сервера: username непустой (strip().lower()), password ≥ 4,
+ * Валидация сервера: username непустой (strip().lower()), password ≥ 8,
  * deployment default 'personal'. Схема credentials (misc.py): rule34 [uid,key] ·
  * danbooru [login,key] · nhentai [key] · ehentai [key] · joyreactor
  * [username,password].
@@ -113,7 +113,9 @@ const OTHER_SOURCES = ['nhentai', 'ehentai', 'joyreactor'] as const
 const LEVELS = [3, 2, 1, 0] as const
 
 const usernameValid = computed(() => form.username.trim().length > 0)
-const passwordValid = computed(() => form.password.length >= 4)
+/** Минимальная длина пароля: контракт misc.py — len(password) < 8 → 400 invalid_input. */
+const MIN_PASSWORD_LENGTH = 8
+const passwordValid = computed(() => form.password.length >= MIN_PASSWORD_LENGTH)
 const passwordMatches = computed(() => form.confirmPassword === form.password)
 const accountValid = computed(() => usernameValid.value && passwordValid.value && passwordMatches.value)
 
@@ -457,6 +459,12 @@ const threeBg = document.documentElement.dataset.threeBg === '1'
                     <PhEyeSlash v-else :size="17" weight="bold" />
                   </button>
                 </div>
+                <p
+                  class="portal-hint"
+                  :class="{ 'portal-hint-bad': form.password.length > 0 && !passwordValid }"
+                >
+                  {{ t('portal.setup.passwordHint') }}
+                </p>
               </div>
 
               <div class="portal-field">

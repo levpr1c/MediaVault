@@ -2,20 +2,13 @@
 import { onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  PhArrowsClockwise,
-  PhCopy,
   PhDownload,
-  PhFingerprint,
   PhFloppyDisk,
   PhFolderOpen,
-  PhGlobe,
   PhImage,
-  PhMagnifyingGlass,
-  PhDatabase,
   PhPlay,
   PhTag,
   PhTrash,
-  PhTrashSimple,
   PhUpload,
   PhWarning,
   PhX,
@@ -23,6 +16,7 @@ import {
 import { useSSE } from '../composables/useSSE'
 import { useRegenThumbnails } from '../composables/useRegenThumbnails'
 import { useRehash } from '../composables/useRehash'
+import { useDbTools } from '../composables/useDbTools'
 import DuplicatesModal from '../components/DuplicatesModal.vue'
 import { useNotify } from '../../shared/notify'
 
@@ -33,6 +27,15 @@ const { regenActive, regenBar, regenText, regenError, startRegen, handleRegenEve
   useRegenThumbnails({ t, notify, readError, errorText, sse })
 const { rehashActive, rehashBar, rehashText, startRehash, pollRehash, stopRehashPoll } =
   useRehash({ t, notify, readError, errorText })
+const {
+  tools, confirmTarget, onToolClick, confirmAction, executeTool, runPost,
+  exportDb, importFile, onImportFile, importDb,
+} = useDbTools({
+  t, notify, errorText, readError,
+  onStartRegen: () => startRegen(),
+  onStartRehash: () => startRehash(),
+  onOpenDuplicates: () => dupModalRef.value?.open(),
+})
 const dupModalRef = ref<InstanceType<typeof DuplicatesModal> | null>(null)
 
 function errorText(err: unknown): string {
@@ -49,105 +52,6 @@ async function readError(resp: Response): Promise<string> {
 }
 
 // ─── Tools grid (13 tools) ───
-interface DbTool {
-  id: string
-  labelKey: string
-  icon: Component
-  danger?: boolean
-  confirmKey?: string
-  kind: 'post' | 'sse' | 'rehash' | 'findDup'
-  endpoint?: string
-}
-
-const tools: DbTool[] = [
-  { id: 'clear_thumb_cache', labelKey: 'admin.database.clearThumbCache', icon: PhImage, danger: true, confirmKey: 'admin.database.confirmClearThumbCache', kind: 'post', endpoint: '/api/clear_thumb_cache' },
-  { id: 'regenerate_thumbnails', labelKey: 'admin.database.regenerateThumbnails', icon: PhArrowsClockwise, danger: true, confirmKey: 'admin.database.confirmRegenerateThumbnails', kind: 'sse' },
-  { id: 'generate_missing_thumbnails', labelKey: 'admin.database.generateMissingThumbnails', icon: PhImage, kind: 'post', endpoint: '/api/generate_missing_thumbnails' },
-  { id: 'clear_browser_cache', labelKey: 'admin.database.clearBrowserCache', icon: PhGlobe, danger: true, confirmKey: 'admin.database.confirmClearBrowserCache', kind: 'post', endpoint: '/api/clear_browser_cache' },
-  { id: 'clear_tag_cache', labelKey: 'admin.database.clearTagCache', icon: PhTag, danger: true, confirmKey: 'admin.database.confirmClearTagCache', kind: 'post', endpoint: '/api/clear_tag_cache' },
-  { id: 'clear_database', labelKey: 'admin.database.clearDatabase', icon: PhDatabase, danger: true, confirmKey: 'admin.database.confirmClearDatabase', kind: 'post', endpoint: '/api/clear_database' },
-  { id: 'clear_all', labelKey: 'admin.database.clearAll', icon: PhTrash, danger: true, confirmKey: 'admin.database.confirmClearAll', kind: 'post', endpoint: '/api/clear_all' },
-  { id: 'clear_tags', labelKey: 'admin.database.clearTags', icon: PhTag, danger: true, confirmKey: 'admin.database.confirmClearTags', kind: 'post', endpoint: '/api/clear_tags' },
-  { id: 'delete_all', labelKey: 'admin.database.deleteAll', icon: PhTrashSimple, danger: true, confirmKey: 'admin.database.confirmDeleteAll', kind: 'post', endpoint: '/api/delete_all' },
-  { id: 'deduplicate', labelKey: 'admin.database.deduplicate', icon: PhCopy, danger: true, confirmKey: 'admin.database.confirmDeduplicate', kind: 'post', endpoint: '/api/deduplicate' },
-  { id: 'rehash', labelKey: 'admin.database.rehash', icon: PhFingerprint, kind: 'rehash' },
-  { id: 'find_duplicates', labelKey: 'admin.database.findDuplicates', icon: PhMagnifyingGlass, kind: 'findDup' },
-  { id: 'remove_duplicates', labelKey: 'admin.database.removeDuplicates', icon: PhX, danger: true, kind: 'findDup' },
-]
-
-const confirmTarget = ref<DbTool | null>(null)
-
-function onToolClick(tool: DbTool): void {
-  if (tool.confirmKey) {
-    confirmTarget.value = tool
-    return
-  }
-  executeTool(tool)
-}
-
-function confirmAction(): void {
-  const tool = confirmTarget.value
-  if (!tool) return
-  confirmTarget.value = null
-  executeTool(tool)
-}
-
-function executeTool(tool: DbTool): void {
-  switch (tool.kind) {
-    case 'sse':
-      startRegen()
-      break
-    case 'rehash':
-      startRehash()
-      break
-    case 'findDup':
-      dupModalRef.value?.open()
-      break
-    default:
-      if (tool.endpoint) void runPost(tool.endpoint)
-  }
-}
-
-async function runPost(endpoint: string): Promise<void> {
-  try {
-    const resp = await fetch(endpoint, { method: 'POST' })
-    if (!resp.ok) throw new Error(await readError(resp))
-    notify(t('admin.database.done'), 'success')
-  } catch (err) {
-    notify(errorText(err), 'error')
-  }
-}
-
-// ─── Export / Import (вне сетки 13) ───
-function exportDb(): void {
-  window.open('/api/export_db', '_blank')
-}
-
-const importFile = ref<File | null>(null)
-
-function onImportFile(e: Event): void {
-  const input = e.target as HTMLInputElement
-  importFile.value = input.files?.[0] ?? null
-}
-
-async function importDb(): Promise<void> {
-  if (!importFile.value) {
-    notify(t('admin.database.chooseFile'), 'error')
-    return
-  }
-  const fd = new FormData()
-  fd.append('file', importFile.value)
-  try {
-    const resp = await fetch('/api/import_db', { method: 'POST', body: fd })
-    if (!resp.ok) throw new Error(await readError(resp))
-    notify(t('admin.database.importOk'), 'success')
-  } catch (err) {
-    notify(errorText(err), 'error')
-  }
-}
-
-
-
 
 // ─── Folders ───
 const folders = reactive({ media_dir: '', gallery_dir: '', comics_dir: '', downloads_dir: '' })
@@ -478,7 +382,6 @@ onBeforeUnmount(() => {
 
     <!-- Find duplicates modal -->
     <DuplicatesModal ref="dupModalRef" />
-
 
     <!-- Manual media dir modal (GUI picker unavailable) -->
     <div v-if="manualDirModal" class="db-modal">

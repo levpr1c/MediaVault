@@ -87,6 +87,7 @@ const filtered = computed<CategoryVm[]>(() => {
     .filter((c) => c.members.length > 0 || c.name.toLowerCase().includes(q))
 })
 
+// Intentional variant: no text color (colored bg keeps default text). Do not unify with shared chipStyle.
 function chipStyle(color: string): Record<string, string> {
   return { background: chipBg(color, 0.15), borderColor: chipBg(color, 0.35) }
 }

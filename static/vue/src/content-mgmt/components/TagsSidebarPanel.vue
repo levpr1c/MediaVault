@@ -17,7 +17,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
-import { chipBg } from './tagfetch/categoryColors'
+import { chipStyle } from './tagfetch/categoryColors'
 
 /** One category with resolved color + member tags (TagManagerView CategoryVm). */
 interface SidebarCategory {
@@ -49,9 +49,7 @@ const searchValue = computed<string>({
 })
 
 /** Inline style for a colored chip (text color + translucent bg/border). */
-function chipStyle(color: string): Record<string, string> {
-  return { color, background: chipBg(color, 0.15), borderColor: chipBg(color, 0.35) }
-}
+
 </script>
 
 <template>

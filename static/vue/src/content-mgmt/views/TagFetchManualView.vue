@@ -303,6 +303,7 @@ async function loadDims(relPath: string): Promise<void> {
 }
 
 /** Inline style for a colored chip (color + translucent bg). */
+// Intentional variant: no borderColor (CSS owns the border). Do not unify with shared chipStyle.
 function chipStyle(color: string): Record<string, string> {
   return { color, background: chipBg(color, 0.15) }
 }

@@ -18,6 +18,7 @@ import { useRegenThumbnails } from '../composables/useRegenThumbnails'
 import { useRehash } from '../composables/useRehash'
 import { useDbTools } from '../composables/useDbTools'
 import DuplicatesModal from '../components/DuplicatesModal.vue'
+import VaultCard from '../components/VaultCard.vue'
 import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
@@ -379,6 +380,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <VaultCard />
 
     <!-- Find duplicates modal -->
     <DuplicatesModal ref="dupModalRef" />

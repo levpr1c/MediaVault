@@ -8,7 +8,8 @@ arch=('x86_64')
 url='https://github.com/levpr1c/MediaVault'
 license=('MIT')
 depends=('ffmpeg')
-optdepends=('gnome-keyring: GNOME Keyring daemon (Secret Service)', 'kwallet: KDE Wallet daemon', 'ksecretsservice: KDE Secret Service bridge (org.freedesktop.secrets)')
+optdepends=('gnome-keyring: GNOME Keyring daemon (Secret Service)', 'kwallet: KDE Wallet daemon', 'ksecretsservice: KDE Secret Service bridge (org.freedesktop.secrets)',
+            'fuse3: FUSE mounts for Cryptomator vault support', 'cryptomator-cli: CLI unlock for Cryptomator vaults (or upstream 0.7.0 release zip)')
 provides=('mediavault')
 conflicts=('mediavault')
 # NOTE: pkgver pinned to 1.4.5 — no v1.4.7.2 release tag exists upstream

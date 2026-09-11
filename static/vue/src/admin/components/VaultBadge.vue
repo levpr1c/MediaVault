@@ -8,31 +8,35 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { PhLockKey, PhLockKeyOpen } from '@phosphor-icons/vue'
+import { requestJson } from '../../shared/api'
 
 const { t } = useI18n()
 const router = useRouter()
 
-interface VaultStatus {
+export interface VaultStatus {
   state: string
   mounted: boolean
   cli_available: boolean
   vault_configured: boolean
+  idle_seconds_left: number | null
 }
+
+type BadgeMode = 'open' | 'locked' | 'off'
+
+const POLL_MS = 30000
 
 const status = ref<VaultStatus | null>(null)
 let timer: ReturnType<typeof setInterval> | null = null
 
 async function refresh(): Promise<void> {
   try {
-    const resp = await fetch('/api/vault/status')
-    if (!resp.ok) return
-    status.value = (await resp.json()) as VaultStatus
+    status.value = await requestJson<VaultStatus>('/api/vault/status')
   } catch {
     // бейдж показывает последнее состояние, ошибками не мигаем
   }
 }
 
-const mode = computed<'open' | 'locked' | 'off'>(() => {
+const mode = computed<BadgeMode>(() => {
   if (!status.value || !status.value.cli_available || !status.value.vault_configured) return 'off'
   return status.value.state === 'ready' ? 'open' : 'locked'
 })
@@ -44,12 +48,12 @@ function goToDatabase(): void {
 onMounted(() => {
   void refresh()
   timer = setInterval(() => {
-    void refresh()
-  }, 30000)
+    if (!document.hidden) void refresh()
+  }, POLL_MS)
 })
 
 onUnmounted(() => {
-  if (timer) clearInterval(timer)
+  if (timer !== null) { clearInterval(timer); timer = null }
 })
 </script>
 
@@ -106,4 +110,6 @@ onUnmounted(() => {
 @keyframes vb-blink {
   50% { opacity: 0.35; }
 }
+
+@media (prefers-reduced-motion: reduce) { .vb-locked .vb-dot { animation: none; } }
 </style>

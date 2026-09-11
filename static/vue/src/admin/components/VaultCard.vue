@@ -8,17 +8,10 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhArrowsClockwise, PhLockKey, PhLockKeyOpen } from '@phosphor-icons/vue'
 import { useNotify } from '../../shared/notify'
+import type { VaultStatus } from './VaultBadge.vue'
 
 const { t } = useI18n()
 const { notify } = useNotify()
-
-interface VaultStatus {
-  state: string
-  mounted: boolean
-  cli_available: boolean
-  vault_configured: boolean
-  idle_seconds_left: number | null
-}
 
 const vpath = ref('')
 const mountpoint = ref('')

@@ -48,10 +48,13 @@ import { getComic } from '../api/comics'
 import type { ComicDetail, ComicListItem } from '../api/comics'
 import { useComicsStore } from '../stores/useComicsStore'
 import { useComicsJob } from '../composables/useComicsJob'
+import { useMergeSelection } from '../composables/useMergeSelection'
 import { errorText, notify, readApiError } from '../utils'
 
 const { t } = useI18n()
 const store = useComicsStore()
+const { mergeSel, toggleMergeSel, isMergeSel, merging, mergeSelected } =
+  useMergeSelection({ t, notify, errorText, mergeComics: (ids) => store.merge(ids) })
 const { jobRunning, jobProgress, startJob, stopJob } =
   useComicsJob({ t, notify, errorText, readApiError, reloadStore: () => { void store.load() } })
 
@@ -144,42 +147,6 @@ async function importMetadata(comic: ComicListItem): Promise<void> {
   }
 }
 
-// ── Merge selection (exactly two comics, order matters) ──────────────────────
-
-/** Ordered selection: first pick = target, second = appended comic. */
-const mergeSel = ref<ComicListItem[]>([])
-
-function toggleMergeSel(comic: ComicListItem): void {
-  const idx = mergeSel.value.findIndex((c) => c.id === comic.id)
-  if (idx >= 0) {
-    mergeSel.value = mergeSel.value.filter((c) => c.id !== comic.id)
-    return
-  }
-  if (mergeSel.value.length >= 2) mergeSel.value = [mergeSel.value[1] as ComicListItem]
-  mergeSel.value = [...mergeSel.value, comic]
-}
-
-function isMergeSel(comic: ComicListItem): boolean {
-  return mergeSel.value.some((c) => c.id === comic.id)
-}
-
-const merging = ref(false)
-
-async function mergeSelected(): Promise<void> {
-  const [a, b] = mergeSel.value
-  if (!a || !b) return
-  if (!window.confirm(t('cm.editor.mergeConfirm', { a: a.title, b: b.title }))) return
-  merging.value = true
-  try {
-    await store.merge([a.id, b.id])
-    notify(t('cm.editor.merged'), 'success')
-    mergeSel.value = []
-  } catch (err) {
-    notify(errorText(err), 'error')
-  } finally {
-    merging.value = false
-  }
-}
 
 // ── Edit modal ───────────────────────────────────────────────────────────────
 

@@ -30,6 +30,7 @@ import {
   type UserRole,
 } from '../utils/hasPerm'
 import { useUserPerms } from '../composables/useUserPerms'
+import { useRolePresets } from '../composables/useRolePresets'
 import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
@@ -143,6 +144,10 @@ const {
   isExpanded, isGodUser, canEditRole, canEditPerms, canSave,
   initPerms, draftFor, toggleExpand, onRoleChange, savePermissions,
 } = useUserPerms({ store, notify, t, errorText, isSelf, isLastAdmin })
+const {
+  PRESET_ROLES, presetsExpanded, presetsLoading, presetsSaving, presetsDraft,
+  initPresetDraft, loadPresets, togglePresets, isAdminPermForcedChecked, savePresets,
+} = useRolePresets({ store, notify, t, errorText })
 
 function openPassword(u: AdminUser): void {
   passwordTarget.value = u
@@ -164,63 +169,6 @@ async function confirmPassword(): Promise<void> {
 }
 
 // ── Role presets ──
-const PRESET_ROLES = ['user', 'moderator', 'admin'] as const
-type PresetRole = (typeof PRESET_ROLES)[number]
-
-const presetsExpanded = ref(false)
-const presetsLoading = ref(false)
-const presetsSaving = ref(false)
-const presetsDraft = reactive<Record<PresetRole, Record<Perm, boolean>>>({
-  user: {} as Record<Perm, boolean>,
-  moderator: {} as Record<Perm, boolean>,
-  admin: {} as Record<Perm, boolean>,
-})
-
-function initPresetDraft(data: Record<string, string[]>): void {
-  for (const role of PRESET_ROLES) {
-    const perms = data[role] ?? []
-    const map = {} as Record<Perm, boolean>
-    for (const p of KNOWN_PERMS) map[p] = perms.includes(p)
-    presetsDraft[role] = map
-  }
-  presetsDraft.admin.admin = true
-}
-
-async function loadPresets(): Promise<void> {
-  presetsLoading.value = true
-  try {
-    const data = await store.fetchRolePresets()
-    initPresetDraft(data)
-  } catch (err) {
-    notify(errorText(err), 'error')
-  } finally {
-    presetsLoading.value = false
-  }
-}
-
-function togglePresets(): void {
-  presetsExpanded.value = !presetsExpanded.value
-}
-
-function isAdminPermForcedChecked(role: PresetRole, perm: Perm): boolean {
-  return role === 'admin' && perm === 'admin'
-}
-
-async function savePresets(): Promise<void> {
-  presetsSaving.value = true
-  try {
-    const out: Record<string, string[]> = {}
-    for (const role of PRESET_ROLES) {
-      out[role] = KNOWN_PERMS.filter((p) => presetsDraft[role][p])
-    }
-    await store.saveRolePresets(out)
-    notify(t('admin.access.presetsSaved'), 'success')
-  } catch (err) {
-    notify(`${t('admin.access.presetsSaveFailed')}: ${errorText(err)}`, 'error')
-  } finally {
-    presetsSaving.value = false
-  }
-}
 </script>
 
 <template>

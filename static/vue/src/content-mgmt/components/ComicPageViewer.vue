@@ -17,6 +17,7 @@ import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
+import ModalShell from '../../shared/modal/ModalShell.vue'
 import { chipStyle } from './tagfetch/categoryColors'
 import type { ComicPage } from '../../shared/viewer/types'
 
@@ -129,7 +130,10 @@ watch(() => props.show, (open) => {
 <template>
   <Teleport to="body">
     <Transition name="cpv-modal">
-      <div v-if="show" class="cpv-backdrop" @click.self="emit('close')">
+      <ModalShell
+        v-if="show" overlay-class="cpv-backdrop" panel-class="cpv-panel-host"
+        :close-on-backdrop="true" @close="emit('close')"
+      >
         <!-- ═══ Preview mode ═══ -->
         <div v-if="!taggerMode" class="cpv-panel" role="dialog" aria-modal="true">
           <header class="cpv-header">
@@ -240,7 +244,7 @@ watch(() => props.show, (open) => {
             </div>
           </div>
         </div>
-      </div>
+      </ModalShell>
     </Transition>
   </Teleport>
 </template>

@@ -15,10 +15,10 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"],
     "paths": {
       "@/*": ["./src/*"]
     },
-    "baseUrl": "."
   },
   "vueCompilerOptions": {
     "strictTemplates": true

@@ -1,131 +1,95 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-08-22
-**Commit:** df8f1ae
+**Generated:** 2026-09-07
+**Commit:** 5062201
 **Branch:** v1.4.7.2-vue-ts
 
 ## OVERVIEW
-Local web tool (FastAPI + SQLAlchemy 2.x async + Granian; Vue 3 + TS + Vite; legacy vanilla JS) for collecting, tagging and viewing media with Rule34/Danbooru tag support, comics reader, gallery lightbox, plugin system. User-facing subapps: **MediaVault** (gallery/comics), **Content Management** (tagging/tagfetch/content-search), **Admin Panel** (access/DB/API-keys/plugins/metrics) — plus portal (login/home/setup).
+Local web tool (FastAPI + SQLAlchemy 2.x async + Granian; Vue 3 + TS + Vite ×6; legacy vanilla JS) for collecting, tagging and viewing media with Rule34/Danbooru tags, comics reader, gallery lightbox, plugin system. Subapps: **MediaVault** (gallery/comics/search), **Content Mgmt** (tags/tagfetch/content-search), **Admin** (access/DB/keys/plugins/metrics), portal (login/home/setup), settings.
 
 ## STRUCTURE
 ```
 MediaVault/
 ├── src/                 # ⚠ NOT a package: no src/__init__.py, [tool.uv] package=false
-│   ├── run.py           # Granian entry: app:create_app; --port/--bind/--debug; workers FORCED=1 (:48-49)
-│   ├── credential_store.py  # keyring ↔ plaintext API keys; init/migrate wired in create_app()
-│   ├── alembic.ini + alembic/  # migrations INSIDE src/ → run from src/ cwd; 3 revisions
-│   ├── app/             # FastAPI pkg: create_app() + 15 routers + services/ + tasks/ (→ its AGENTS.md)
-│   ├── backends/        # external API clients: ApiRawBackend + 2 JoyReactor GraphQL clients (→ own AGENTS.md)
-│   └── plugins/         # BasePlugin ABC + PluginManager (mechanism only)
+│   ├── run.py           # Granian entry: app:create_app; workers FORCED=1 (:48-49, --workers ignored)
+│   ├── credential_store.py  # KeyringStore (get/set/delete/is_available) + env fallback
+│   ├── alembic.ini + alembic/  # 5 revisions, INSIDE src/ → run from src/ cwd
+│   ├── app/             # create_app() + 15 routers + services/ + tasks/ (→ its AGENTS.md)
+│   ├── backends/        # ApiRawBackend + 2 JoyReactor clients sharing transport.py (→ own AGENTS.md)
+│   └── plugins/         # BasePlugin ABC + PluginManager + AST-guard (mechanism only)
 ├── static/
-│   ├── vue/             # Vue 3 source: SIX independent Vite builds (lightbox/admin/mediavault/content-mgmt/settings/portal) → own AGENTS.md; ⚠ НЕ монтируется — см. MOUNTING ниже
-│   ├── legacy/          # vanilla JS UI, no bundler → own AGENTS.md; load order = base.html contract
-│   ├── css/ fonts/ favicon/   # served at /static/{css,fonts,favicon}
-│   ├── lib/             # ⚠ DEAD: vendored three.module.js (1.27MB), ноль runtime-ссылок — НЕ монтируется
-│   └── dist/            # ⚠ BUILD OUTPUT, gitignored — build on demand; served at /static/dist
-├── templates/           # 14 Jinja2 files; base.html = master; admin/settings/content-mgmt/mediavault/home/login/setup are standalone
-├── tests/               # 35 pytest files (~269 tests), flat → own AGENTS.md
-├── docs/                # MkDocs Material site (RU), mkdocstrings → own AGENTS.md
-└── packaging/aur/       # PKGBUILD + .SRCINFO (mediavault-bin); STALE pkgver (see ANTI-PATTERNS)
+│   ├── vue/             # 6 independent Vite builds → dist/ (→ own AGENTS.md); src/vue/ NOT mounted
+│   ├── legacy/          # vanilla JS, load order = base.html contract (→ own AGENTS.md)
+│   ├── css/ fonts/ favicon/   # served at /static/{css,fonts,favicon} (allow-list!)
+│   ├── lib/             # ⚠ DEAD: three.module.js, zero refs
+│   └── dist/            # ⚠ BUILD OUTPUT, gitignored — npm run build first
+├── templates/           # base.html = legacy master; *_SPA shells standalone; gallery = legacy full-reload island
+├── tests/               # pytest, sacred conftest order, admin/admin123 (→ own AGENTS.md)
+├── docs/                # MkDocs RU, same-commit rule (→ own AGENTS.md)
+└── packaging/aur/       # mediavault-bin; STALE pkgver 1.4.5 (no release workflow)
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| App bootstrap | `src/app/__init__.py` | create_app(): middleware→mounts→plugins→15 include_router inside fn |
-| HTTP endpoints | `src/app/routes/` | 15 routers incl NEW tag_aliases.py |
-| ORM models | `src/app/models.py` | 11 models; schema = Alembic ONLY |
-| DB access | `src/app/database.py` | async get_async_session() primary; sync get_db() DEPRECATED (plugin re-export) |
-| Auth | `src/app/auth.py` | Depends(require_auth/require_admin) + sync _auth_required/_admin_required |
-| External APIs | `src/backends/` | fetch_tags/search_tags dispatch |
-| Plugins | `src/plugins/` + `src/app/plugins.py` | mechanism vs wiring; enabled by default |
-| Background work | `src/app/tasks/` | scan, content_search downloads, metrics snapshot |
-| Business logic | `src/app/services/` | booru_client, thumbnail, tag_resolver, metrics |
-| App state | `src/app/state.py` | settings, scan_progress, caches, spawn_task() |
-| Config/paths | `src/app/config.py` | _DB_PATH, SETTINGS_FILE, _safe_media_path() (SSRF contour) |
-| i18n backend | `src/app/i18n.py` | LOCALE 340 keys × EN/RU, symmetric |
-| Lightbox | `static/vue/src/lightbox/mount.ts` + components/Lightbox* | window.Lb API singleton |
-| Mediavault SPA | `static/vue/src/mediavault/` | router/store/hooks/views; template mediavault.html |
-| Content-mgmt SPA | `static/vue/src/content-mgmt/` | → its AGENTS.md |
-| Portal (login/home/setup) | `static/vue/src/portal/` | mounted by 3 templates; SetupApp wizard |
-| Admin SPA | `static/vue/src/admin/` | → its AGENTS.md |
-| Settings page | `static/vue/src/settings/` | standalone build, does NOT extend base.html |
-| Legacy UI | `static/legacy/` | load order in templates/base.html |
-| Tests (pytest) | `tests/` | conftest patches paths BEFORE importing app |
-| Tests (Vue) | `static/vue/src/__tests__/` + `static/vue/tests/e2e/` | vitest unit + playwright e2e |
-| Docs | `docs/` | RU; update in same commit as feature |
+| App bootstrap | `src/app/__init__.py` | create_app(): middleware→mounts→plugins→15 routers INSIDE fn; lifespan has NO shutdown section (port-hang) |
+| HTTP endpoints | `src/app/routes/` | 15 routers; comics = SUBPACKAGE (crud/tags/metadata/common) |
+| ORM models | `src/app/models.py` | 11 models; schema = Alembic ONLY, never raw DDL |
+| DB access | `src/app/database.py` | engine created AT IMPORT; async session primary; sync get_db() DEPRECATED |
+| Auth | `src/app/auth.py` | Depends() async / _check sync; session cookie; god/admin/moderator/user + TOTP |
+| Settings | `POST /api/settings` → `services/settings_ops.py` | ~/.config/MediaVault/settings.json, 5s TTL |
+| Vault hook (existing) | `routes/content_search.py:342` | `'Cryptomator' in media_dir` mount-check branch |
+| Unmount guards (existing) | `tasks/scan_quick.py` stale-skip, `database.py` relocate-guard | empty media_dir ⇒ preserve DB rows |
+| Media serving | `routes/media.py` → `services/media_serve.py` | SafeFileResponse + Range; ↔ test_security_fixes.py (42 tests) |
+| Downloads | `services/download_original.py` | writes media_dir/Downloads (inside vault when mounted) |
+| Realtime | `routes/realtime.py` | SSE scan-progress broadcast (vault state can ride it) |
+| Lightbox | `static/vue/src/lightbox/mount.ts` | window.Lb singleton, double-mount guard |
+| Gallery (legacy!) | `templates/shared/gallery.html` + `static/legacy/.../gallery.js` | ONLY major plain-JS component; full-reload island |
+| Tests | `tests/` + `static/vue/src/__tests__/` + `static/vue/tests/e2e/` | pytest / vitest / playwright; e2e creds admin/admin (live DB) |
 
 ## CODE MAP
-> Centrality unmeasured: LSP/codegraph unavailable at generation; ground truth from source.
+> Centrality unmeasured (no py/vue LSP server); grounded in source reads + 8 explore agents.
 
 | Symbol | Type | Location | Role |
 |--------|------|----------|------|
-| `create_app` | factory | `src/app/__init__.py` | whole bootstrap; routers imported inside fn |
-| `lifespan` | async ctx | `src/app/__init__.py` | backup → alembic upgrade (non-fatal) → metrics-snapshot task |
-| `fetch_tags/search_tags` | dispatch | `src/backends/__init__.py` | BACKENDS registry; joyreactor NOT in registry |
-| `PluginManager` / `BasePlugin` | class/ABC | `src/plugins/` | mechanism; wiring in `app/plugins.py` |
-| `mountLightbox` | fn | `static/vue/src/lightbox/mount.ts` | window.Lb.open/close + __lbState; double-mount guard |
-| `spawn_task` | fn | `src/app/state.py` | fire-and-forget, GC-safe strong refs |
-| `_safe_media_path` | fn | `src/app/config.py` | containment resolver; pairs with test_security_fixes |
-| `require_auth/require_admin` | Depends | `src/app/auth.py` | open-access gate when no users |
-| `LOCALE/_t/inject_i18n` | dict/fns | `src/app/i18n.py` | LOCALE_JSON injected WHOLE into every page |
-
-## STATIC MOUNTING (allow-list)
-- **Whole-tree mount removed 2026-08-30** (security fix): `app.mount('/static', ...)` replaced by per-subdir mounts in `src/app/__init__.py` (static-files block).
-- **Served** (`/static/{sub}` → `static/{sub}/`): **css, dist, favicon, fonts, legacy** — the only subdirs with runtime references (templates/legacy JS/css). `dist` is the built Vue output; `legacy` is vanilla JS.
-- **NOT served:** `static/vue/` (TS/Vue source — build once into `dist/`; do NOT mount) and `static/lib/` (dead vendored three.module.js, zero runtime consumers).
-- **Adding a new static asset dir:** add it to the mount loop explicitly (same pattern); NEVER revert to a whole-tree `/static` mount — that re-opens F-C4-07 (unauthenticated frontend source disclosure).
-- **Auth:** `auth_redirect_middleware` allowlist keeps `/static/` prefix (src/app/__init__.py) — subdir mounts need no per-route auth.
+| `create_app` | factory | src/app/__init__.py:191 | bootstrap |
+| `lifespan` | asyncctx | src/app/__init__.py:112 | backup→alembic→seed→metrics task |
+| `spawn_task` | func | src/app/state.py | fire-and-forget + _bg_tasks guard |
+| `require_permission` | dep | src/app/routes/admin.py | security gate, 6-router blast radius |
+| `_safe_media_path` | func | src/app/config.py:186 | SSRF containment boundary |
+| `query_gallery` | func | services/media_gallery.py:24 | server pagination (page/per_page≤200) |
+| `mountLightbox` | func | static/vue/src/lightbox/mount.ts | window.Lb singleton |
+| `ComicViewer` | SFC | static/vue/src/shared/viewer/ComicViewer.vue | cross-build reader (5+ importers) |
 
 ## CONVENTIONS
-- **Import model:** `sys.path.insert(0, src/)` (run.py) + pytest `pythonpath=["src"]` → imports are `from app import ...` / `from backends...` — NEVER `src.`-prefixed.
-- **Alembic:** run from `src/` cwd; URL built from `config._DB_PATH`; `render_as_batch=True`. Lifespan tolerates failed migration.
-- **Ruff:** line-length 120 but E501 ignored; single quotes; B008/SIM108 ignored; E402 only in tests/conftest. CI lints **tests/ ONLY**.
-- **pytest:** `asyncio_mode="auto"`; addopts force `--cov=src` (coverage always on).
-- **basedpyright:** basic mode; tests env has several reports downgraded to warning on purpose.
-- **Logging:** `log_debug/log_info/log_error` (+color variants) from helpers — NOT print/logging. Known violators: `app/plugins.py`, `src/plugins/*`, `credential_store.py`.
-- **API errors:** global http/general exception handlers in create_app → JSON for /api/. `@api_error_handler` is DEAD — never register/use it.
-- **DB:** never DROP TABLE — DELETE FROM + VACUUM only. Raw text() SQL coexists with ORM models.
-- **Auth dual idiom:** async routes use Depends; sync handlers (misc/tagfetch) call `_admin_required(request)` and check return value in body.
-- **Frontend:** TS strict + verbatimModuleSyntax (`import type` mandatory). Tailwind v4 plugin in lightbox (root) AND content-mgmt builds; admin/mediavault/settings/portal builds use manual CSS vars (style.css token blocks marked "Do not remove").
-- **CM restyle tokens:** content-mgmt accent = orange family (`#ff9800`/`#fb8c00` dark, `#ef6c00`/`#e65100` light); radii scale panels 12 / cards 10 / buttons 8 / chips 6, pills 999px reserved for count badges; animations via motion-v (^2.3.0), every one gated by prefers-reduced-motion.
-- **Two i18n systems:** backend LOCALE vs frontend vue-i18n — keep in sync manually.
-- **Docs:** any feature/code change → docs updated same commit.
+- Ruff CI = `tests/` ONLY; single quotes; line 120 (E501 off); B008 off (Depends pattern)
+- pytest: `asyncio_mode=auto`, `pythonpath=["src"]`, coverage ALWAYS on, `from app import`
+- Logging ONLY `log_*` (helpers.py); API errors `{'error': snake}` via global handlers; NEVER leak str(exc)
+- DB: NEVER DROP TABLE (DELETE+VACUUM); raw text() + ORM coexist; tags dual-stored (files.tags CSV + tag_category_members)
+- TS strict + verbatimModuleSyntax (`import type`); 6 builds (Tailwind ONLY lightbox+content-mgmt); motion-v + reduced-motion gate; phosphor icons
+- Mobile: NO window.innerWidth (CSS/.desktop-only or composables)
+- Docs updated SAME COMMIT; commit messages Russian; i18n dual-system (backend LOCALE ↔ vue-i18n) synced manually
 
 ## ANTI-PATTERNS (THIS PROJECT)
-- **Routers hosting business logic + bg coroutines** — tagfetch.py ~700 LOC of `_*_bg`; new async work → tasks/.
-- **Per-source if/elif chains** — admin_vue `_step_details_{nhentai,ehentai,joyreactor}`; content_search 4 near-identical gallery fetchers; if/elif inside ApiRawBackend.
-- **Two parallel JoyReactor clients** (client.py 943 + graphql_no_login.py 589) — changes usually need both.
-- **Duplicated media helpers** (dhash/dimensions/aspect-ratio/ffprobe-audio) across tasks/scan.py, tasks/content_search.py, services/thumbnail.py, routes/media.py — edit ALL copies together.
-- **Oversized monoliths:** TagManagerView.vue now split (shell 282 + components/tabs/); ComicsEditorView.vue 1528, Lightbox.vue 1424 (split started: Shell/Panel/Toolbar/Gallery/Manga), tagfetch.py 1777 / content_search.py 1727, tasks/content_search.py 1052, comics.py 841, media.py 1093, admin_vue.py 737, misc.py 593, tasks/scan.py 661, backends/joyreactor/client.py 943, backends/joyreactor/graphql_no_login.py 589.
-- **Vue tests assert raw CSS strings** (cssBlock()) — selector rename breaks tests without breaking UI.
-- **Untyped globals:** window.Lb / window.__lbState / Shared.* / _i18nData.
-- **Stale packaging:** PKGBUILD pkgver 1.4.5 vs pyproject 1.4.7.2 — pinned: no v1.4.7.2 release tag exists (latest = v1.4.5), bumping would break the AUR source URL. License unified to MIT 2026-08-30 (LICENSE/PKGBUILD/pyproject). Legacy PyInstaller path removed 2026-08-24 (mediavault.spec + requirements.txt deleted).
-- **`/api/admin/backends/status` no-op** — ApiRawBackend has no is_available attr.
-- **credential_store wiring:** init_credential_store()/migrate_old_keys() run in create_app() when settings['credential_backend'] == 'KeyringStore' (Phase E); keyring also activates via misc.py:327 admin toggle. Failed init keeps credential_backend — migration retries next start.
+- Revert allow-list static mounts → re-opens source disclosure; `static/vue/`, `static/lib/` NEVER served
+- Reorder conftest.py imports (engine-at-import breaks); confuse admin/admin123 (pytest) with admin/admin (e2e live)
+- Touch `get_db()` (deprecated), `@api_error_handler` (dead), `backends/status` no-op, `static/lib/` corpse
+- Rename CSS selectors freely (vitest cssBlock() asserts raw strings)
+- `Image.MAX_IMAGE_PIXELS = None` (media_helpers.py:208) — decompression-bomb risk
+- `except BaseException` (db_mgmt.py:142); 47× swallowed `except:pass` (scan_markers/media_helpers/tag_resolver)
+- AUR pkgver bump without release tag (breaks source URL)
 
 ## COMMANDS
 ```bash
-uv run python src/run.py            # dev server → http://127.0.0.1:5050 (workers always 1)
-uv run python src/run.py --debug    # debug logs
-uv run pytest tests/ -v             # coverage ALWAYS on (addopts)
-cd static/vue && npm run build      # vue-tsc && vite (lightbox) then 5 sub-builds parallel
-cd static/vue && npm run test       # vitest run (34 files)
-cd static/vue && npm run test:e2e   # playwright; needs live server :5050
-cd src && uv run alembic upgrade head  # migrations (cwd MUST be src/)
-uv run ruff check tests/            # CI lint scope = tests/ only
-uv run basedpyright                 # basic mode, src/ + tests/
-uv run mkdocs serve -f docs/mkdocs.yml
+uv run python src/run.py                    # :5050 (workers=1 forced)
+uv run pytest tests/ -v                     # backend, coverage always on
+uv run ruff check tests/                    # lint scope = tests/ only
+cd static/vue && npm run build              # vue-tsc + 6 Vite builds → ../dist/
+cd static/vue && npm run test / test:e2e    # vitest / playwright (needs live :5050)
+uv run mkdocs serve -f docs/mkdocs.yml      # docs preview (from root)
 ```
 
 ## NOTES
-- **AGENTS.md policy:** `.gitignore` blocks exact paths `src/AGENTS.md` and `templates/AGENTS.md` — do NOT create there; subdir docs like `src/app/AGENTS.md` are fine.
-- **`static/dist/` gitignored** — absent on fresh clone; `npm run build` on demand.
-- **Open access rule:** no users in DB → auth_redirect_middleware sends everything to `/setup` (god-account creation); after setup, login required.
-- **Creds differ:** e2e uses live-DB `admin`/`admin`; pytest uses temp-DB `admin`/`admin123`.
-- **JoyReactor video URLs:** GraphQL does not expose them — HTML scrape of joyreactor.cc/post/{id} regex `data-src` (.webm|.mp4) is authoritative; slug-based video URL → 404.
-- **Security boundary:** routes/media.py (SSRF guards, SafeFileResponse) ↔ tests/test_security_fixes.py (42 tests) — changes must be paired.
-- **Coverage reality:** ~37% total; worst core gaps: routes/tagfetch.py 10%, services/workers.py + tag_extractor.py 0%, plugin manager 18%.
-- **⚠ Pre-existing failures:** 4 failing tests in tests/test_tagfetch_check_status.py at generation time.
-- **3 Alembic revisions:** baseline `61d7cb7f61ee`, `8ab4e405b4a9_add_user_roles_permissions`, `9129b98e22d4_add_metrics_history`.
-- **CI:** Gitea Actions, branch-pinned to v1.4.7.2-vue-ts; NO release workflow; docs.yml force-pushes orphan `pages` branch. `uv.lock` is tracked.
+- Gotchas: SECRET `secret_key` persists in settings; `uv lock --check` gates CI; 4 pre-existing failures (test_tagfetch_check_status); e2e self-skip without server; `_LIVE_CM_SPA_PATHS` ↔ content-mgmt/router.ts sync; `src/`+`templates/` AGENTS.md gitignored (root-level only).
+- Cleanup backlog (verified): config re-export shims; media-helper dupes (→media_helpers); DB-index block ×6 (→db_index); JR client-selection factory; shared Vue modules (color/tags/api/modal) under src/shared/; i18n LOCALE split; admin.py permissions.py extraction.
+- Subdocs: src/app, routes, services, tasks, backends, static/vue (+admin, +content-mgmt), static/legacy, tests, docs.

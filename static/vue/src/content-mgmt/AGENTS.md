@@ -1,37 +1,38 @@
-# AGENTS.md — Vue Content Management SPA (static/vue/src/content-mgmt/)
-
-Дочерний документ static/vue/AGENTS.md. SPA тегирования на `/content-mgmt`: tag manager, категории/алиасы тегов, редактор комиксов, tagfetch manual/auto.
+# content-mgmt: Content-Mgmt Vue SPA
 
 ## OVERVIEW
-Своя Vite-сборка (vite.content-mgmt.config.ts, es, **Tailwind v4 plugin** + шрифты через npm `@ibm/plex-sans`; в style.css сохранён блок :root токенов «Do not remove»), template content-mgmt.html, entry `content-mgmt.ts` (18): createApp(ContentMgmtApp) + Pinia + i18n + router + MotionPlugin + mountLightbox() → #app. Активная зона разработки (HEAD = glass-morphism redesign в стиле admin).
+- Entry `content-mgmt.ts` mounts `ContentMgmtApp.vue`: glass shell, sidebar + topbar + `<router-view/>`.
+- `router.ts`: 8 routes: `tags`, `tag-categories`, `tag-aliases`, `comics`, `comics-wizard`, `tagfetch`, `tagfetch-manual`, `tagfetch-auto`.
+- New route must sync to `_LIVE_CM_SPA_PATHS` in `pages.py`; catchall at `pages.py:285` 404s unknown paths.
+- Backend pairing: `routes/tagfetch.py` + `routes/comics/` + `tagfetch_comics.py`.
+- Tailwind v4 here (only CM + lightbox builds); orange tokens; radii panels 12 / cards 10 / buttons 8 / chips 6.
 
-## ROUTER (7 маршрутов)
-| Route | View | LOC |
-|-------|------|-----|
-| `/` | TagManagerView | 2084 ⚠ монолит |
-| /tag-categories | TagCategoriesView | 141 |
-| /tag-aliases | TagAliasesView | 244 (пара с routes/tag_aliases.py) |
-| /comics-editor | ComicsEditorView | 1475 ⚠ |
-| /tagfetch | TagFetchView | 128 (обёртка) |
-| /tagfetch/manual | TagFetchManualView | 966 |
-| /tagfetch/auto | TagFetchAutoView | 264 |
+## WHERE TO LOOK
+| Task | Location |
+|---|---|
+| Tags table + tabs | `views/TagManagerView.vue` (282) + `components/tabs/` |
+| Categories CRUD | `views/TagCategoriesView.vue` |
+| Aliases merge | `views/TagAliasesView.vue` |
+| Comics grid + editor | `views/ComicsEditorView.vue` (1528) + `components/comics/` |
+| Comics ingest wizard | `views/ComicsWizardView.vue` (1221) |
+| Tagfetch queue | `views/TagFetchView.vue` |
+| Manual fetch + browser | `views/TagFetchManualView.vue` (1292) + `components/tagfetch/FileBrowser.vue` (444) |
+| Auto batch + SSE | `views/TagFetchAutoView.vue` |
+| Fetch wrapper | `api/comics.ts`: `requestJson` / `postJson` / `postMultipart` + `ComicsApiError` |
+| Chip colors | `utils/categoryColors.ts`: `chipBg` / `chipStyle` (7+ importers) |
 
-## SUBTREE
-```
-content-mgmt/
-├── components/
-│   ├── ComicPageViewer.vue 196
-│   └── tagfetch/   # FileBrowser 477 · AutoFolderPicker 348 · AutoResultsGrid 317 ·
-│                   # AutoScanProgress 228 · FolderPicker 233 · auto-types.ts 75 · categoryColors.ts 42
-├── composables/    # useAutoScan 250 · useFolderTree 156 · fx/ripple 69
-├── utils.ts 75 · style.css · ContentMgmtApp.vue 357
-```
-
-## BACKEND PAIRING
-- TagFetch* views ↔ routes/tagfetch.py (/api/auto_*, check_status, popular_tags).
-- TagAliasesView ↔ routes/tag_aliases.py ↔ tests/test_tag_aliases.py.
-- ComicsEditorView ↔ routes/comics.py.
+## CONVENTIONS
+- All Vue server calls go through `api/comics.ts`; no raw `fetch` in views.
+- Chips always via `chipBg` / `chipStyle`; never hardcode category colors.
+- Split oversized views by seam: polling into `composables/useComicsJob`, modals into `components/comics/`, wizard steps into per-source components.
+- Preserve `defineExpose` API on split: `openPageViewer`, `comicThumb` (ComicsEditor).
+- `FileBrowser.vue` stays standalone; TagFetchManual splits only at hover-popup / save seams.
+- Wizard split keeps 3-step flow: `useWizardSteps` composable + one component per source.
 
 ## ANTI-PATTERNS
-- TagManagerView.vue 2084 и ComicsEditorView.vue 1475 — крупнейшие монолиты фронтенда; при правках дробить по секциям.
-- Glass-morphism дизайн-язык копирует админку — держать токены в style.css синхронно с admin/style.css.
+- Re-splitting `TagManagerView`: already split into `components/tabs/`, leave it.
+- Raw `fetch` / axios in views; use `requestJson` / `postJson` / `postMultipart`.
+- Hardcoded chip colors or radii; use `categoryColors.ts` + orange tokens + radii scale.
+- Router path without `_LIVE_CM_SPA_PATHS` sync; page 404s via catchall.
+- Renaming `defineExpose` names or modal props when extracting ComicsEditor parts.
+- Importing Tailwind v4 into other Vue builds; scoped to CM + lightbox only.

@@ -1,21 +1,41 @@
-# AGENTS.md — src/app/tasks (фоновые задачи)
+# src/app/tasks — FastAPI background work
 
 ## OVERVIEW
-Изолированный слой фоновой работы: сканирование медиа, загрузка контента, снапшот метрик. Вся НОВАЯ async-работа живёт здесь, а не в роутерах.
 
-## MODULE INDEX
-| Файл | LOC | Экспорт | Роль |
-|------|-----|---------|------|
-| content_search.py | 1052 | bg_download_file/manga/joyreactor/plugin, dl_plugin_page, start_background_task, download_tasks(+lock) | Загрузка контента контент-поиска |
-| scan.py | 661 | quick_scan, full_scan, compute_dhash, get_image_dimensions, video_has_audio, count_media_files, is_dir_empty, маркеры auto_scan/scan_results | Сканирование папок: авто-теги, прогресс |
-| metrics_snapshot.py | 177 | metrics_snapshot_loop, stop | Снапшоты в metrics_history + retention |
+- 19 modules: scan_*, content_search_*, tagfetch_*, metrics_snapshot, find_originals.
+- All tasks run via `spawn_task(name, coro)` from `state.py`, tracked in `_bg_tasks` GC guard.
+- `CancelledError` swallowed silently; other exceptions caught + logged per task.
+- ZERO unit tests for individual task fns; only indirect route-level coverage.
 
-## KEY MECHANISMS
-- **scan.py:** мелкие `_*_sync` обёртки (to_thread) + async-фасады; оркестраторы `quick_scan` и `full_scan`; `_scan_lock` + `_scan_progress`; ensure_*_table создают таблицы маркеров.
-- **content_search.py:** реестр `start_background_task` поверх `spawn_task` (из ..state); загрузчики по источникам: `bg_download_file`, `bg_download_manga` (nhentai), `bg_download_joyreactor`, `bg_download_plugin`. Глобальные `download_tasks` + lock в модуле.
-- **metrics_snapshot.py:** цикл пишет `_write_snapshot` в metrics_history (интервал ≥30 c через `_clamp_interval`), retention-prune, `_check_source_availability`; стартует из lifespan create_app; связан с routes/metrics.py + services/metrics.py.
+## WHERE TO LOOK
+
+| File | Covers |
+|------|--------|
+| `scan.py` (89-line facade) | re-exports over `scan_{helpers,markers,quick,full}` |
+| `scan_quick.py` / `scan_full.py` | quick reconcile vs full hash walk |
+| `scan_helpers.py` / `scan_markers.py` | FS walk + sidecar/marker utils |
+| `content_search.py` (40-line facade) | re-exports over `content_search_dl_*` |
+| `content_search_dl_file/manga/joyreactor/plugin.py` | 4 near-identical downloaders, DB-index block x6 |
+| `content_search_helpers/jr/manager.py` | shared fetch + JR adapter + progress manager |
+| `tagfetch_gallery.py` / `tagfetch_comics.py` / `tagfetch_comics_enrich.py` | hash lookup + batch SSE jobs |
+| `metrics_snapshot.py` | infinite loop, shutdown-cancel target |
+| `find_originals.py` | original-file resolution job |
+
+## CONVENTIONS
+
+- Facades stay thin: `scan.py`, `content_search.py` re-export only, no logic.
+- Entry via `spawn_task(name, coro)`; never bare `asyncio.create_task`.
+- Task body: `try/except CancelledError: pass`, `except Exception: log_error`.
+- Progress jobs report via `content_search_manager`, tagfetch via SSE.
+- DB-index-after-download lives in downloader, duplicated x6 pending merge.
+- `scan_quick.py` stale-guard first: skip deletion when `media_dir` empty/unmounted.
+- Tests first: no task fn has direct coverage, add unit test before touching logic.
 
 ## ANTI-PATTERNS
-- **content_search.py = монолит ~1050 LOC** — кандидат на разбиение по источникам.
-- **Дублирование медиа-хелперов:** dhash/размеры/aspect-ratio/ffprobe-audio продублированы в scan.py, content_search.py, services/thumbnail.py, routes/media.py — править ВСЕ копии синхронно или выносить в общий модуль.
-- **Правило направления:** routes/tagfetch.py держит ~700 строк `_*_bg` — так делать НЕЛЬЗЯ; новый async-код → только сюда.
+
+- Do NOT re-split `scan.py` / `content_search.py` facades; split already done.
+- Never remove `scan_quick.py` stale-guard; empty dir = unmounted vault, not deletions.
+- Don't dedupe `content_search_dl_*` ad hoc; shared DB-index block merges with services twins as one target.
+- Don't convert `metrics_snapshot` loop to one-shot; needs shutdown-cancel handling instead.
+- Don't cargo-cult task logic from route tests; route coverage hides task-branch gaps.
+- Don't drop `_bg_tasks` reference; GC kills unguarded coros mid-run.

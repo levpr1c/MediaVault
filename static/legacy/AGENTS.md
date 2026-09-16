@@ -1,32 +1,45 @@
-# static/legacy — Vanilla JS UI
+# static/legacy AGENTS.md
+
+Vanilla JS, no bundler, no imports. Globals via `<script>` tags only.
 
 ## OVERVIEW
-Легаси-интерфейс на чистом JS (~4900 LOC, 30 файлов), без бандлера: галерея, tagfetch, mediavault, find-originals, home-bg (three.js). Вытесняется Vue; comics/tags-manage/tagfetch-view/ContentSearch уже мигрированы. Подключается порядком скриптов из templates/base.html.
 
-## STRUCTURE
-```
-static/legacy/
-├── shared/
-│   ├── logger.js            # __MV_LOG_LEVEL из window/localStorage
-│   ├── utils.js             # Shared.*: hexToRgba/parseTags/getColumnCount/reorderGalleryDOM (1075)
-│   ├── api.js · icons.js (SiteIcons inline SVG) · mobile-search.js · init.js (бутстрап, грузится ПОСЛЕДНИМ)
-│   ├── grid/shared-grid.js 143          # masonry-рендер
-│   ├── gallery/gallery.js 908 · tags.js 224 · lightbox.ts 125 (ЗАМЕНЁН Vue — не развивать)
-│   ├── find-originals.ts 464           # unbundled .ts
-│   └── home-bg.js 145                  # three.js canvas
-├── mediavault/   # mediavault.js 288 + api.js + db.js
-└── tagfetch/     # auto/auto.ts 410 · manual/manual-v2.js 676 · api.js · tagfetch.js
-```
+Legacy UI world. Frozen except gallery/tags/mediavault/tagfetch fixes.
+Load order contract owned by `templates/base.html` script stack.
+`init.js` always LAST, dispatches by `CONFIG.page`.
+`Shared.*` namespace is CANONICAL here. Vue mirrors are separate, do not sync.
+
+## WHERE TO LOOK
+
+| Task | File |
+|---|---|
+| Boot / page dispatch | `init.js` (LAST script, reads `CONFIG.page`) |
+| Canonical helpers | `Shared utils` (`Shared.hexToRgba/parseTags/esc/getColumnCount/reorderGalleryDOM`) |
+| Fetch wrapper | `SharedAPI` (all legacy fetch goes here) |
+| Grid helpers | `SharedGrid` |
+| Main gallery UI | `gallery.js` (908 LAST legacy UI: masonry/grid/list, pagination, bulk) |
+| Tag chips | `tags.js` |
+| Sidebar / search / modal | `mediavault.js` in `db/` |
+| Lightbox bundle | `lightbox bundle` (legacy only) |
+| Manual tagfetch | `tagfetch/manual-v2.js` + `tagfetch/api.js` (`TagfetchAPI`) |
+| Mobile search | `mobile-search` (loaded early, before SharedAPI) |
+| Vue bridge only | `find-originals.ts`, `tagfetch/auto/auto.ts` (imported by Vue `main.ts`) |
+| Dead, ignore | `gallery/lightbox.ts` (replaced by Vue), `static/lib/three.module.js` (zero refs) |
 
 ## CONVENTIONS
-- **LOAD ORDER = контракт** (base.html): logger(head) → utils → mobile-search → api → shared-grid → [body:] tagfetch(api→manual→tagfetch) → mediavault/api → gallery(tags→gallery) → **dist/lightbox.js (Vue, середина стека)** → mediavault/db → mediavault.js → init.js LAST. Новый скрипт вставлять в правильное место.
-- i18n: глобальный `_i18nData`, ключи живут в src/app/i18n.py.
-- Иконки только SiteIcons.getIcon; утилиты только Shared.* — не дублировать локально.
-- Мобильная детекция: CSS-классы .desktop-only, не window.innerWidth.
-- Свободные .ts (lightbox.ts, auto.ts, find-originals.ts) поставляются без сборки; TS проверяется только vue-сборкой (`cd static/vue && npm run build`).
+
+- Keep script order: logger, Shared utils, mobile-search, SharedAPI, SharedGrid, gallery/tags, lightbox bundle, db/mediavault, init.js LAST.
+- Use `Shared.esc()` for all HTML injection, `Shared.parseTags()` for tag strings.
+- Use `Shared.getColumnCount()` / `Shared.reorderGalleryDOM()` for layout, no local clones.
+- `TagfetchAPI` delegates to `SharedAPI`, never raw `fetch()`.
+- `CONFIG.page` values drive `init.js` dispatch, add new page branch there.
+- `.ts` files here are UNBUNDLED, no build step, Vue imports two bridge files directly.
 
 ## ANTI-PATTERNS
-- window.innerWidth в gallery/gallery.js и home-bg.js — не мигрировать до замены легаси; НОВЫЙ Vue-код обязан использовать useMediaQuery/useViewportSize.
-- MobileSearch.register() бросает "is not a function" — обёрнуто try-catch, так оставить.
-- lightbox.ts заменён Vue-компонентом — легаси-путь не развивать.
-- Нетипизированные глобалы: window.Lb, window.Shared, _i18nData.
+
+- NEVER add bundler imports, modules, or build tooling in legacy.
+- NEVER develop `gallery/lightbox.ts`, replaced by Vue.
+- NEVER re-implement fetch in tagfetch, use `SharedAPI` via `TagfetchAPI`.
+- FORBIDDEN `window.innerWidth` for mobile logic, CSS `.desktop-only` only.
+- NEVER touch `static/lib/three.module.js`, DEAD code, zero refs.
+- NEVER reorder `base.html` script stack without updating `init.js` assumptions.

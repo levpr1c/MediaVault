@@ -646,35 +646,6 @@
     "modal": {
       "close": "Закрыть",
       "openPage": "Открыть на странице"
-    },
-    "galleryV4": {
-      "title": "Галерея v4",
-      "densityLabel": "Размер превью",
-      "densitySmall": "Мелкие",
-      "densityMedium": "Средние",
-      "densityLarge": "Крупные",
-      "pageSizeLabel": "На странице",
-      "pageSizeAll": "Все",
-      "sortLabel": "Сортировка",
-      "sortName": "По имени",
-      "sortNewest": "Новые",
-      "sortOldest": "Старые",
-      "folderLabel": "Папка",
-      "folderAll": "Все",
-      "folderGallery": "Галерея",
-      "folderComics": "Комиксы",
-      "folderDownloads": "Загрузки",
-      "sideSearchPlaceholder": "Фильтр тегов…",
-      "sideHide": "Скрыть теги",
-      "sideShow": "Показать теги",
-      "sideTagsLabel": "Теги",
-      "status": "Показано {shown} из {total} · {size} · {folder} · {sort}{query}",
-      "statusQuery": " · {query}",
-      "gridEmpty": "Файлы не найдены",
-      "gridEmptyCta": "Открыть TagFetch",
-      "gridLoading": "Загрузка…",
-      "gridRetry": "Повторить",
-      "reload": "Обновить"
     }
   },
   "portal": {

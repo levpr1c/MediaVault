@@ -177,17 +177,6 @@ async def mediavault_search_route(request: Request, user: dict = Depends(require
     )
 
 
-@pages_router.get('/mediavault/gallery-v4')
-async def mediavault_gallery_v4_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """MV Gallery-V4 SPA shell (design-doc v2 layer; same perm as v2)."""
-    s = _get_settings()
-    mv_role, mv_permissions = await _mv_shell_auth(request)
-    return render_template(
-        request, 'mediavault.html', page='mediavault', subview='gallery-v4', s=s,
-        mv_role=mv_role, mv_permissions=mv_permissions,
-    )
-
-
 @pages_router.get('/mediavault/comics')
 async def mediavault_comics_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """Comics SPA base. Redirect to trailing-slash URL (createWebHistory)."""

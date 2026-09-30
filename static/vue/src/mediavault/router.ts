@@ -6,8 +6,7 @@ import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
  * createWebHistory('/mediavault/') — SPA живёт на /mediavault/ (D1:
  * поиск переехал из CM на /mediavault/search).
  *
- * Роуты: '/' → каталог, 'search' → поиск (SearchView), 'comics/:id' → ридер,
- * 'gallery-v4' → галерея v4.
+ * Роуты: '/' → каталог, 'search' → поиск (SearchView), 'comics/:id' → ридер.
  * 'comics/' → каталог (глубокий deep-link /mediavault/comics/ стабилен:
  * URL не переписывается на '/'). Имя роуту НЕ даём — 'catalog' занято '/' (vue-router 4
  * запрещает дубликаты name).
@@ -36,11 +35,6 @@ export function createMediaVaultRouter(history: RouterHistory = createWebHistory
         path: '/search',
         name: 'search',
         component: () => import('./views/search/SearchView.vue'),
-      },
-      {
-        path: '/gallery-v4',
-        name: 'gallery-v4',
-        component: () => import('./views/gallery-v4/GalleryV4View.vue'),
       },
     ],
   })

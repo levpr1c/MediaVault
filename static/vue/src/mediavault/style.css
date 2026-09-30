@@ -71,6 +71,39 @@
   --glass-border:rgba(255,255,255,0.12);
   --input-bg:rgba(255,255,255,0.06);
   --input-border:rgba(255,255,255,0.14);
+  /* ─── Gallery-v4 token layer (desing-v2.md §4) ───────────────────────────
+     ADDITIVE ONLY: the declarations above are consumed by comics/search and
+     the --v2c-*/--glass-*/--input-*/--font-display layer by the gallery
+     generations — none may be removed or renamed. GalleryV4View.test.ts pins
+     every pre-existing name byte-identically and rejects any added name that
+     is not --gv4-*. Every v4 token is namespaced --gv4- so it cannot collide
+     with the --v2c- scale; the indigo accent arrives here instead of mutating
+     the frozen --accent. Rule §8.1: a token is defined in :root BEFORE its
+     first use — a :root-level var(--x, fallback) self-reference is the
+     portal:655 cyclic-var bug. */
+  --gv4-bg:#121212;
+  --gv4-bg-decor:linear-gradient(160deg,#0b0b18 0%,#101029 100%);
+  --gv4-surface:#1a1c26;
+  --gv4-surface-2:#1e2030;
+  --gv4-surface-3:#262836;
+  --gv4-text:#e0e0e0;
+  --gv4-text-2:#999;
+  --gv4-border:#333;
+  --gv4-border-light:#555;
+  --gv4-accent:#6366f1;
+  --gv4-accent-hover:#8b5cf6;
+  --gv4-danger:#ef5350;
+  --gv4-radius-tile:20px;
+  --gv4-radius-control:8px;
+  --gv4-radius-chip:12px;
+  --gv4-shadow-color:rgba(0,0,0,0.3);
+  --gv4-shadow-sm:0 1px 2px var(--gv4-shadow-color);
+  --gv4-shadow-md:0 4px 12px var(--gv4-shadow-color);
+  --gv4-shadow-lg:0 12px 32px var(--gv4-shadow-color);
+  --gv4-ease-out:cubic-bezier(0.22,1,0.36,1);
+  --gv4-ease-pop:cubic-bezier(0.34,1.56,0.64,1);
+  --gv4-transition:0.2s ease;
+  --gv4-theme-transition:0.3s ease;
 }
 
 /* ─── Светлая тема (зеркало base.css light) ───
@@ -104,6 +137,24 @@
   --glass-border:rgba(255,255,255,0.75);
   --input-bg:rgba(30,30,60,0.05);
   --input-border:rgba(30,30,60,0.12);
+  /* ─── Gallery-v4: СВЕТЛАЯ ТЕМА (desing-v2.md §5) ──────────────────────────
+     ТОЛЬКО ЦВЕТ. Радиусы/тени/кривые/длительности одинаково читаются на
+     обоих фонах, поэтому здесь их нет (desing-v2.md §5 «Сознательно НЕ
+     переопределяются»). Блок объявлен ПОСЛЕ :root — специфичность равная
+     (0,1,0), решает порядок в исходнике. */
+  --gv4-bg:#f5f5f5;
+  --gv4-bg-decor:linear-gradient(160deg,#eef1fb 0%,#dde2f4 100%);
+  --gv4-surface:#ffffff;
+  --gv4-surface-2:#eef0fa;
+  --gv4-surface-3:#e2e5f5;
+  --gv4-text:#1a1a1a;
+  --gv4-text-2:#666;
+  --gv4-border:#ddd;
+  --gv4-border-light:#eee;
+  --gv4-accent:#4f46e5;
+  --gv4-accent-hover:#7c3aed;
+  --gv4-danger:#c62828;
+  --gv4-shadow-color:rgba(0,0,0,0.1);
 }
 
 html, body {

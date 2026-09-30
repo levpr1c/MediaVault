@@ -646,6 +646,35 @@
     "modal": {
       "close": "Close",
       "openPage": "Open as page"
+    },
+    "galleryV4": {
+      "title": "Gallery v4",
+      "densityLabel": "Preview size",
+      "densitySmall": "Small",
+      "densityMedium": "Medium",
+      "densityLarge": "Large",
+      "pageSizeLabel": "Per page",
+      "pageSizeAll": "All",
+      "sortLabel": "Sort",
+      "sortName": "By name",
+      "sortNewest": "Newest",
+      "sortOldest": "Oldest",
+      "folderLabel": "Folder",
+      "folderAll": "All",
+      "folderGallery": "Gallery",
+      "folderComics": "Comics",
+      "folderDownloads": "Downloads",
+      "sideSearchPlaceholder": "Filter tags…",
+      "sideHide": "Hide tags",
+      "sideShow": "Show tags",
+      "sideTagsLabel": "Tags",
+      "status": "Shown {shown} of {total} · {size} · {folder} · {sort}{query}",
+      "statusQuery": " · {query}",
+      "gridEmpty": "No files found",
+      "gridEmptyCta": "Open TagFetch",
+      "gridLoading": "Loading…",
+      "gridRetry": "Retry",
+      "reload": "Reload"
     }
   },
   "portal": {

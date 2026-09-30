@@ -663,6 +663,38 @@ html[data-effects-level="2"] .grain {
 слой поверх токальной поверхности иначе даёт разный результат на разных
 фонах.
 
+**Правила полей, которые нельзя забыть:**
+
+| Правило | Почему |
+|---|---|
+| `autocomplete` на каждом поле | Браузер и менеджер паролей подставляют значение сами. Без него пользователь вводит пароль руками каждый раз |
+| `autofocus` только на одном поле страницы | Два автофокуса — браузер выберет первый, второй потеряет смысл |
+| `inputmode="numeric"` на коде и PIN | Мобильная клавиатура открывает цифры, а не буквы |
+| `autocomplete="one-time-code"` на коде 2FA | iOS/Android подставят код из SMS. Плейсхолдер `•×6` (короткий код) или `•×16` (длинный) |
+| `spellcheck="false"` на коде и PIN | Иначе почта-клик мешает вводу цифр |
+| Глаз-показ пароля | Поле пароля без toggle — самая частая жалоба. Иконка 17px, в hover — акцент |
+
+**Загрузка в кнопке, а не только скелетоны.** `loading` из таблицы
+состояний — это про списки. У кнопки отправки своё состояние:
+
+```css
+.ds-btn[aria-busy="true"] { pointer-events: none; color: transparent; }
+.ds-btn[aria-busy="true"]::after {
+  content: ''; position: absolute; inset: 0; margin: auto;
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / .35);
+  border-top-color: #fff;
+  animation: ds-spin .7s linear infinite;
+}
+.ds-btn { position: relative; }
+@keyframes ds-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ds-btn[aria-busy="true"]::after { animation: none; } }
+```
+
+Подпись прячется через `color: transparent`, а не удалением из DOM:
+иначе ширина кнопки скачет. `aria-busy` обязателен — экранный ридер
+скажет «занято».
+
 ### 7.4 Состояния
 
 | Состояние | Правило |
@@ -674,6 +706,8 @@ html[data-effects-level="2"] .grain {
 | `loading` | скелетон поверх сетки, не вместо неё |
 | `empty` | иконка 28, заголовок, пояснение, одно основное действие |
 | `error` | текст + действие повтора, `aria-live="polite"` |
+| `выбрано` | заливка акцентом + потемнение icon-box; иконка переходит в `fill` (§8.13) |
+| `закрыто правами` | `aria-disabled="true"` **+ видимая причина** (замок), не только приглушение |
 
 **Кольцо фокуса — сплошной токен, не разбавленный.** `color-mix` акцента
 с прозрачностью даёт 1.77 в тёмной теме: кольцо не видно. Если визуально
@@ -745,7 +779,7 @@ html[data-effects-level="2"] .grain {
 ┌─────────────────────────────┐
 │  ▢ 56×56 icon-box           │  фон = акцент 12%, иконка = акцент
 │                             │  radius 12px, hover: rotate -8deg scale 1.07
-│  Название            15.5px │  гротеск 600
+│  Название            17px │  гротеск 600
 │  Описание            12.5px │  текст-2
 │  ● 128                    11px │  чип: accent-on-container на контейнере
 └─────────────────────────────┘
@@ -764,7 +798,7 @@ html[data-effects-level="2"] .grain {
 .ds-tile { position: relative; transition: transform var(--ds-transition), box-shadow var(--ds-transition); }
 .ds-tile:hover  { transform: scale(1.03) translateY(-5px); box-shadow: var(--ds-shadow-md); }
 .ds-tile:active { transform: scale(.96); }
-.ds-tile[aria-disabled="true"] { opacity: .45; filter: saturate(.5); pointer-events: none; }
+/* приглушение и замок — в блоке «Закрыто правами» ниже */
 ```
 
 Угловые блики:
@@ -779,6 +813,73 @@ html[data-effects-level="2"] .grain {
 }
 .ds-tile:hover::before { opacity: 1; }
 ```
+
+
+**Выбрано.** Заливка акцентом, вход CRT-эффектом, иконка темнеет:
+
+```css
+.ds-tile[aria-selected="true"] { background: var(--ds-surface-3); border-color: var(--ds-accent); }
+.ds-tile[aria-selected="true"] .ds-tile__icon { background: color-mix(in srgb, #000 55%, transparent); }
+.ds-tile[aria-selected="true"] .ds-tile__icon svg { fill: currentColor; }   /* §8.13: fill только здесь */
+.ds-tile[aria-selected="true"]::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; mix-blend-mode: soft-light; opacity: .5;
+  background: linear-gradient(115deg,
+    var(--ds-accent), #a855f7 20%, #40e0d0 40%, var(--ds-accent) 60%, #ff0080 80%, var(--ds-accent));
+  background-size: 300% 300%;
+  animation: ds-crt .6s cubic-bezier(.16, 1, .3, 1), ds-drift 4s ease-in-out infinite alternate;
+}
+@keyframes ds-crt  { from { transform: scaleY(0) scaleX(1.4); } }
+@keyframes ds-drift { to { background-position: 100% 100%; } }
+@media (prefers-reduced-motion: reduce) { .ds-tile[aria-selected="true"]::after { animation: none; } }
+```
+
+**Закрыто правами.** Приглушения мало — нужна видимая причина:
+
+```css
+.ds-tile[aria-disabled="true"] { opacity: .45; filter: saturate(.5); pointer-events: none; }
+.ds-tile[aria-disabled="true"]::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ds-danger) 18%, transparent);
+  filter: blur(9px);
+}
+.ds-tile__lock {
+  position: absolute; inset: 0; display: grid; place-content: center; gap: 4px;
+  justify-items: center;
+  background: color-mix(in srgb, var(--ds-bg) 65%, transparent);
+  border-radius: inherit;
+  font: 600 12px/1 var(--ds-font); color: var(--ds-text);
+}
+.ds-tile__lock svg { width: 18px; height: 18px; }
+```
+
+Подпись «нет доступа» обязательна: замок без текста читается как «сломалось».
+На узких экранах (§4.4, ≤560px) скрывайте подпись, оставляя иконку.
+
+**Prism-рамка.** Рамка-градиент по контуру элемента — через дырку
+в маске. Работает в Chrome и Firefox, в Safari требует `-webkit-`:
+
+```css
+.ds-prism { position: relative; }
+.ds-prism::before {
+  content: ''; position: absolute; inset: -1.75px;
+  padding: 3.5px; border-radius: inherit; pointer-events: none;
+  opacity: 0; transition: opacity var(--ds-transition);
+  background: linear-gradient(115deg, #ff0080, #ff8c00, #40e0d0, var(--ds-accent), #a855f7, #ff0080);
+  background-size: 300% 300%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;          /* обязательная пара для Safari */
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask-composite: exclude;
+  animation: ds-drift 10s linear infinite;
+}
+.ds-prism:hover::before, .ds-prism:focus-within::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .ds-prism::before { animation: none; } }
+```
+
+`focus-within`, а не `focus-visible`: рамка должна гореть, пока фокус
+внутри карточки, — иначе при переходе Tab по полям карточки рамка мигает.
 
 ### 8.2 Панель и чипы
 
@@ -832,6 +933,61 @@ html[data-effects-level="2"] .grain {
 }
 ```
 
+**Анатомия чипа.** Четыре части, порядок не менять: точка группы,
+иконка, подпись, стрелка. Стрелка появляется только на наведении.
+
+```css
+.ds-chip__dot {
+  width: 7px; height: 7px; border-radius: min(var(--ds-radius-pill), 50%);
+  background: var(--ds-accent);          /* цвет группы, не обязательно акцент */
+}
+.ds-chip__icon { width: 16px; height: 16px; flex: none; }   /* §8.13: duotone */
+.ds-chip__arrow { width: 14px; height: 14px; flex: none; }   /* без веса */
+```
+
+```html
+<a class="ds-chip" href="…">
+  <span class="ds-chip__dot" aria-hidden="true"></span>
+  <svg class="ds-chip__icon" aria-hidden="true">…</svg>
+  <span>Подпись</span>
+  <svg class="ds-chip__arrow" aria-hidden="true">…</svg>
+</a>
+```
+
+Всё, кроме подписи, — `aria-hidden`. Смысл несёт текст.
+
+**Подпись группы** — отдельная роль, не путать с заголовком панели:
+10px/700, трекинг `.2em`, uppercase, цвет акцента группы.
+
+```css
+.ds-group {
+  font: 700 10px/1 var(--ds-font);
+  letter-spacing: .2em; text-transform: uppercase;
+  color: var(--ds-accent);
+  opacity: .85;                  /* 0.85 на 10px безопасно: 5.02 на --ds-surface */
+  margin-bottom: 9px;
+}
+```
+
+**Бейдж** — короткая метка рядом с названием. Отличается от чипа
+(`--ds-tag`) тем, что стоит **на своём** акцентном контейнере, а не
+на поверхности, и всегда uppercase.
+
+```css
+.ds-badge {
+  padding: 3px 10px;
+  border-radius: min(var(--ds-radius-pill), 50%);
+  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
+  color: var(--ds-accent-on-container);
+  font: 600 10px/1 var(--ds-font);
+  letter-spacing: .1em; text-transform: uppercase;
+}
+```
+
+На ≤560px (§4.4) бейдж **прячется**: он не критичен, а на узком экране
+налезает на кнопки шапки — см. §13.
+
+**Ссылка в тексте:**
 Ссылка в тексте:
 
 ```css
@@ -992,7 +1148,7 @@ html[data-effects-level="2"] .grain {
 
 ---
 
-## 8.15 Выпадающее меню
+### 8.11 Выпадающее меню
 
 Аккаунт-меню и выпадающий список — один и тот же паттерн.
 
@@ -1029,7 +1185,7 @@ html[data-effects-level="2"] .grain {
 **Опасный пункт — в самом низу, под разделителем**, красный: так его
 не нажимают случайно.
 
-## 8.11 Изображения и превью
+### 8.12 Изображения и превью
 
 ```css
 .ds-thumb {
@@ -1056,7 +1212,7 @@ html[data-effects-level="2"] .grain {
 - Видео-превью не запускается, если `matchMedia('(prefers-reduced-motion: reduce)').matches`.
 - Сетка: `min-width: 0` на grid-элементе, иначе длинное имя распирает колонку.
 
-## 8.12 Иконки
+### 8.13 Иконки
 
 Система не поставляет иконки — она задаёт правила.
 
@@ -1075,7 +1231,7 @@ html[data-effects-level="2"] .grain {
 - Иконка не является единственным носителем смысла: состояние
   подтверждайте текстом или `aria-*`, а не только формой иконки.
 
-## 8.13 Тултип
+### 8.14 Тултип
 
 ```css
 .ds-tip { position: relative; }
@@ -1097,8 +1253,7 @@ html[data-effects-level="2"] .grain {
 Тултип — **не единственный** способ показать подсказку: он недоступен
 с клавиатуры на тач-устройствах и нечитаем на 200% зуме. Критичные
 подсказки давайте текстом рядом с полем.
-
-## 8.14 Пагинация и состояние списка
+### 8.15 Пагинация и состояние списка
 
 ```css
 .ds-status { font: 400 13px/1 var(--ds-font); color: var(--ds-text-2); }
@@ -1198,19 +1353,24 @@ html[data-effects-level="2"] .grain {
 
 ### 10.3 Таблица движения
 
-| Элемент | Появление | Наведение / нажатие |
-|---|---|---|
-| Шапка, тулбар | `spring-sm`, `y −14`, без задержек | — |
-| Плитка | `spring-sm`, `y 34 scale .9`, `delay .08 + i × .09` | `scale 1.03 y −5`; press `.96`; icon-box `rotate(−8deg) scale 1.07` |
-| Icon-box | — | `rotate(−8deg) scale 1.07`, `0.5s` |
-| Чип-счётчик | `pop 0.35s` | — |
-| Панель | `spring-md`, `y 20` | — |
-| Пилюля | `spring-lg`, `scale .82 y 12`, `delay .05` на штуку | стрелка `−5px → 0`; иконка светлеет |
-| Баннер | `spring-md`, `y −48` | — |
-| Меню | `spring-menu`, `scale .92 y −8` | — |
-| Секция / карточка | `spring-md` `y 20` / `spring-sm` `y 14`, `delay .05` | карточка: тень `md` |
-| Кнопка | — | `translateY(−1px)`; press `scale(.96)` |
-| Фокус | — | `outline 2px` + ореол, `0.2s` |
+| Элемент | Появление | Наведение / нажатие | Выход |
+|---|---|---|---|
+| Шапка, тулбар | `spring-sm`, `y −14`, без задержек | — | — |
+| Плитка | `spring-sm`, `y 34 scale .9`, `delay .08 + i × .09` | `scale 1.03 y −5`; press `.96`; icon-box `rotate(−8deg) scale 1.07` | `scale .9, y 12` |
+| Icon-box | — | `rotate(−8deg) scale 1.07`, `0.5s` | `rotate(0) scale 1` |
+| Чип-счётчик | `pop 0.35s` | — | — |
+| Панель | `spring-md`, `y 20` | — | `y −12` |
+| Пилюля | `spring-lg`, `scale .82 y 12`, `delay .05` на штуку | стрелка `−5px → 0`; иконка светлеет | `scale .86, y 6` |
+| Баннер | `spring-md`, `y −48` | — | `y −48` вверх |
+| Меню | `spring-menu`, `scale .92 y −8` | — | `scale .94, y −6` |
+| Секция / карточка | `spring-md` `y 20` / `spring-sm` `y 14`, `delay .05` | карточка: тень `md` | — |
+| Кнопка | — | `translateY(−1px)`; press `scale(.96)` | — |
+| Оверлей модалки | `opacity 0→1`, `0.2s` | — | `opacity 1→0`, `0.15s` |
+| Фокус | — | `outline 2px` + ореол, `0.2s` | `opacity 0` за `.1s` |
+
+Выход короче входа: элемент, который уже уехал, не должен задерживать
+следующий. Исключение — панель: при смене содержимого ждите окончания
+выхода (`mode: "wait"`), иначе два состояния наложатся.
 
 **Одна длительность на смысл.** Не назначайте разные длительности
 одному смыслу: если стрелка едет `.2s`, то и подчёркивание едет `.2s`.
@@ -1280,6 +1440,37 @@ function wave(theme) {
 
 Координаты — вьюпортные, ставятся **до** `startViewTransition`, чистятся
 после `finished`. Браузеры без поддертки применяют тему мгновенно, без волны.
+
+#### Два механизма не должны делить один `::view-transition`
+
+Кросс-документный переход и волна темы работают через **один и тот же**
+псевдоэлемент `::view-transition-new(root)`. Если оба включены
+одновременно, анимации складываются и переход ломается. Разводить
+селектором:
+
+```css
+/* кросс-документный переход — только навигация */
+@view-transition { navigation: auto; }
+::view-transition-old(root) { animation: ds-fade-out .3s ease-out both; }
+::view-transition-new(root) { animation: ds-fade-in .45s ease-out .14s both; }
+@keyframes ds-fade-out { to { opacity: 0; } }
+@keyframes ds-fade-in { from { opacity: 0; transform: scale(1.015); } }
+
+/* волна темы — только пока на :root висят координаты */
+html:not([style*="--wx"])::view-transition-new(root) { animation: ds-fade-in .45s ease-out .14s both; }
+html[style*="--wx"]::view-transition-new(root) { animation: ds-wave .6s ease-out forwards; }
+```
+
+Селектор волны — именно `[style*="--wx:"]`, потому что координаты
+ставятся на `<html>` только на время волны. Проверяйте обе ветки: без
+разведения на медленных машинах переход залипает.
+
+#### Не перехватывайте то, что браузер делает сам
+
+Редирект после действия — обычный `location.href`, а не
+`startViewTransition` и не ручная анимация: кросс-документный переход
+браузер анимирует сам, и вмешательство только ломает его. Пружины
+нужны для переходов **внутри** страницы, cross-document — зона браузера.
 
 ---
 
@@ -1363,6 +1554,20 @@ function wave(theme) {
     вьюпорта. Проверять на целевой странице.
 14. **Смещение теней складывают** — не складывайте `sm` и `md`.
 15. **Граница-tint по tint-плашке** — `color-mix(success 45%, transparent)`
+16. **Компонент красит себя напрямую, без светлой ветки** — компонент
+   с собственным фоном или тенью, объявленными литералом, а не токеном,
+   не светлеет вместе с темой: в тёмной он выглядит правильно, в светлой
+   остаётся тёмным пятном. Симптом ловится только переключением темы.
+   Поэтому **любой** цвет и любая тень внутри компонента — только через
+   токен (§5.1). Это же касается `rgb(0 0 0 / .6)` у оверлея и
+   `0 8px 24px -8px` у баннера: литерал допустим, только если он
+   одинаков в обеих темах, и тогда он должен быть токеном.
+17. **Налезание фиксированных элементов на узком экране** — бейдж
+   рядом с вордмарком при 390px заезжает на кнопки тулбара, а баннер
+   с однострочным `ellipsis` обрезается без переноса. Фиксированные
+   элементы (§8.3, §8.9) обязаны иметь `max-width` с `100vw` минус
+   отступы, а на ≤560px бейдж скрывается целиком. Проверяйте на 390px
+   в обеих темах — на 1440px это не воспроизводится.
     на плашке `color-mix(success 14%, surface)` даёт 1.5–1.9:1 и граница
     не видна. Либо граница чистым токеном, либо её нет.
 

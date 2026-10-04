@@ -565,10 +565,14 @@ describe('V3Tile — бейджи формата', () => {
   })
 
   it('бейдж читает и расширение, и item.type (fallback)', async () => {
-    /* gallery.js:383-385: ext — основной источник, item.type — запасной. */
+    /* gallery.js:383-385: ext — основной источник, item.type — запасной.
+       Имя без расширения проверяет именно запасной путь через item.type.
+       Второй случай обязан сохранять какой-то сигнал: без него (ни расширения,
+       ни type, ни тега) GIF неотличим от обычного изображения, и ассерт
+       потребовал бы от реализации угадать конкретный файл. */
     for (const item of [
       { ...VIDEO_ITEM, name: 'movie.bin', path: 'gallery/movie.bin' },
-      { ...GIF_ITEM, name: 'anim2', path: 'gallery/anim2' },
+      { ...GIF_ITEM, name: 'anim2', path: 'gallery/anim2', type: 'gif' },
     ]) {
       const w = mountTile(item)
       await nextTick()

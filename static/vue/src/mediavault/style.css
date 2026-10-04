@@ -71,6 +71,13 @@
   --glass-border:rgba(255,255,255,0.12);
   --input-bg:rgba(255,255,255,0.06);
   --input-border:rgba(255,255,255,0.14);
+  /* ─── Тени плитки D (макет d-portal-cm-airy-glass) ───
+     НЕ заменяй литерал #64b5f6 на var(--accent): тене нужна своя
+     альфа (.35), а GalleryV3Tile.test.ts:413 парсит цвет тени ЧИСЛАМИ
+     rgb и не понимает var(). Та же геометрия в обеих темах — ниже
+     переопределяются только цвета. */
+  --gv3-shadow-rest:0 12px 40px rgba(0,0,0,.5);
+  --gv3-shadow-hover:0 12px 40px rgba(100,181,246,.35), 0 0 0 1px var(--accent);
 }
 
 /* ─── Светлая тема (зеркало base.css light) ───
@@ -104,6 +111,10 @@
   --glass-border:rgba(255,255,255,0.75);
   --input-bg:rgba(30,30,60,0.05);
   --input-border:rgba(30,30,60,0.12);
+  /* Светлая тень наведения — акцент этого блока (#4a90d9 = --accent ниже).
+     Тот же литерал, не var(): причина в комментарии тёмного блока. */
+  --gv3-shadow-rest:0 12px 40px rgba(15,17,25,.18);
+  --gv3-shadow-hover:0 12px 40px rgba(74,144,217,.30), 0 0 0 1px var(--accent);
 }
 
 html, body {

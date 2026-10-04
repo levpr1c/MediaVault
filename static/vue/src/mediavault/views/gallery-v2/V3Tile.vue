@@ -117,7 +117,11 @@ const fullUrl = computed<string>(
 const boxStyle = computed((): Record<string, string> => {
   const w = props.item.width
   const h = props.item.height
-  if (w && h && w > 0 && h > 0) return { 'aspect-ratio': `${w} / ${h}` }
+  // aspect-ratio из payload здесь больше НЕ задаётся: он конфликтовал с
+  // размером бокса, который вычислил пакер, и плитка показывала картинку
+  // natural-размера пустым низом. Бокс задаёт packRows/packGrid, а разница
+  // пропорций снимается object-fit: cover. 0/2x0 (норма для видео) — фолбэк.
+  if (w && h && w > 0 && h > 0) return {}
   return { 'min-height': '120px' }
 })
 
@@ -147,6 +151,9 @@ function onHoverOut(): void {
     100% calc(100% - var(--gv3-chamfer)), calc(100% - var(--gv3-chamfer)) 100%, 0 100%);
   display: flex;
   flex-direction: column;
+  /* Плитка обязана занять всю высоту ячейки: ячейку sizing задаёт пакер, и без
+     этого плитка схлопывалась до содержимого, оставляя пустое место снизу. */
+  height: 100%;
   min-width: 0;
   overflow: hidden;
   overflow-anchor: none;
@@ -167,13 +174,23 @@ function onHoverOut(): void {
   position: relative;
   display: block;
   width: 100%;
+  /* Зона превью забирает всю высоту плитки минус мета-строка. Раньше здесь
+     стояло соотношение сторон из payload, и оно ПЕРЕБИВАЛО размер бокса, который
+     задал пакер: при fixed-клетке 275x393 картинка 360x217 занимала 271x163,
+     и две трети клетки оставались пустыми. Размер бокса решает пакер
+     (rows/packRows, rows/packGrid), плитка его только исполняет. */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
   background: var(--v2c-surface-container, #1e2030);
 }
 .gv3-thumb {
   display: block;
   width: 100%;
-  height: auto;
+  /* Высотаauto здесь была визуальным дефектом: бокс картинки выводился из
+     natural aspect, и object-fit: cover на боксе неверного размера не
+     срабатывал — cover работает только когда бокс ЗАДАПАН. */
+  height: 100%;
   /* Превью режется по 21:9 вне [0.4286, 2.3333] (config.py:148), поэтому
      отданный кадр может отличаться от пропорций payload — cover обязателен. */
   object-fit: cover;

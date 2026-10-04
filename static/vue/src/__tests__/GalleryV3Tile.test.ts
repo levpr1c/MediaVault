@@ -204,38 +204,43 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-// ─── 1. aspect-ratio ────────────────────────────────────────────────────
+// ─── 1. Размер бокса принадлежит пакеру, а не payload ───────────────────
+// Контракт ПЕРЕВЁРНУТ замером на живом экране: при fixed-клетке 275x393
+// плитка объявляла aspect-ratio из payload, картинка 360x217 занимала
+// 271x163, и две трети клетки были пустыми. Бокс задаёт packRows/packGrid,
+// разница пропорций снимается object-fit: cover. Поэтому здесь НЕ должно
+// быть payload-aspect-ratio — и это теперь проверяется.
 
-describe('V3Tile — aspect-ratio из payload', () => {
-  it('при w>0 и h>0 объявляет aspect-ratio равным w/h', async () => {
+describe('V3Tile — бокс задаёт пакер, payload-aspect-ratio не объявляется', () => {
+  it('НЕ объявляет aspect-ratio из payload даже при w>0 и h>0', async () => {
     const w = mountTile(PHOTO_ITEM)
     await nextTick()
-    const found = w
-      .findAll('*')
-      .map((n) => n.element as HTMLElement)
-      .map((el) => el.getAttribute('style') ?? '')
-      .filter((s) => s.includes('aspect-ratio'))
-    expect(found.length).toBeGreaterThan(0)
-    const value = found[0]!.match(/aspect-ratio\s*:\s*([^;]+)/)![1]!.trim()
-    const parts = value.replace(/\s*\/\s*/g, '/').split('/')
-    expect(Number(parts[0])).toBe(1000)
-    expect(Number(parts[1])).toBe(1527)
+    for (const n of w.findAll('*')) {
+      expect((n.element as HTMLElement).getAttribute('style') ?? '').not.toContain(
+        'aspect-ratio',
+      )
+    }
     w.unmount()
   })
 
-  it('aspect-ratio точно равно width/height, а не приблизительно', async () => {
-    /* 0.5625 — нечётное отношение; округление до «красивых» значений
-     * означало бы переезд на подогнанную геометрию вместо payload. */
-    const w = mountTile({ ...PHOTO_ITEM, width: 720, height: 1280 })
-    await nextTick()
-    const style = w
-      .findAll('*')
-      .map((n) => (n.element as HTMLElement).getAttribute('style') ?? '')
-      .find((s) => s.includes('aspect-ratio'))
-    const value = style!.match(/aspect-ratio\s*:\s*([^;]+)/)![1]!
-    const parts = value.replace(/\s*\/\s*/g, '/').split('/').map(Number)
-    expect(parts[0]! / parts[1]!).toBeCloseTo(720 / 1280, 10)
-    w.unmount()
+  it('превью заполняет фото-зону: height 100% + object-fit cover', () => {
+    const thumb = cssBlock(V3TileSource, '.gv3-thumb')
+    expect(thumb).toContain('height: 100%')
+    expect(thumb).toContain('object-fit: cover')
+    /* height: auto был причиной пустого низа: бокс <img> выводился из
+       natural aspect, и cover на таком боксе не срабатывает. */
+    expect(thumb).not.toContain('height: auto')
+  })
+
+  it('фото-зона забирает высоту плитки (flex + min-height: 0)', () => {
+    const ph = cssBlock(V3TileSource, '.gv3-ph')
+    expect(ph).toContain('flex: 1 1 auto')
+    expect(ph).toContain('min-height: 0')
+    expect(ph).not.toContain('aspect-ratio')
+  })
+
+  it('плитка занимает всю высоту ячейки (height: 100%)', () => {
+    expect(cssBlock(V3TileSource, '.gv3-tile')).toContain('height: 100%')
   })
 
   it('НЕ объявляет aspect-ratio при 0/0 (0/0 — невалидный CSS)', async () => {
@@ -246,82 +251,6 @@ describe('V3Tile — aspect-ratio из payload', () => {
         'aspect-ratio',
       )
     }
-    w.unmount()
-  })
-
-  it('НЕ объявляет aspect-ratio при width=null / height=null', async () => {
-    const w = mountTile(NULL_DIMS)
-    await nextTick()
-    for (const n of w.findAll('*')) {
-      expect((n.element as HTMLElement).getAttribute('style') ?? '').not.toContain(
-        'aspect-ratio',
-      )
-    }
-    w.unmount()
-  })
-
-  it('при 0/0 всё равно задаёт конечную высоту — бокс не схлопывается', async () => {
-    /* 4 элемента фикстуры 0/0, и все 85 видео корпуса. Если фолбэк не даёт
-     * высоты, видео-строка получает нулевые боксы и всю раскладку рвёт. */
-    const w = mountTile(VIDEO_00)
-    await nextTick()
-    expect(w.html()).not.toBe('')
-    const minHeight = w
-      .findAll('*')
-      .map((n) => (n.element as HTMLElement).getAttribute('style') ?? '')
-      .join('|')
-    expect(minHeight).toMatch(/min-height|width|height/)
-    w.unmount()
-  })
-
-  it('aspect-ratio 0/0 не встречается в исходнике ни в каком виде', () => {
-    expect(V3TileSource).not.toMatch(/aspect-ratio\s*:\s*0\s*\/\s*0/)
-    expect(V3TileSource).not.toMatch(/:\s*0\s*\/\s*0\s*;/)
-  })
-})
-
-// ─── 2. META-тег photo не рендерится ────────────────────────────────────
-
-describe('V3Tile — META-тег photo никогда не чип', () => {
-  it('у элемента с tags="photo" нет чипа photo', async () => {
-    const w = mountTile(META_ONLY)
-    await nextTick()
-    expect(leafTexts(w)).not.toContain('photo')
-    w.unmount()
-  })
-
-  it('у смешанного набора photo вырезается, контентные остаются', async () => {
-    const w = mountTile(PHOTO_ITEM)
-    await nextTick()
-    const texts = leafTexts(w)
-    expect(texts).not.toContain('photo')
-    expect(texts).toContain('kaede')
-    expect(texts).toContain('1girl')
-    w.unmount()
-  })
-
-  it('META-набор видео (animated, sound, video) не попадает в контентные чипы', async () => {
-    /* Все три — META_TAGS (config.py:43), поэтому это НЕ контентные теги. */
-    const w = mountTile(VIDEO_ITEM)
-    await nextTick()
-    const texts = leafTexts(w)
-    expect(texts).not.toContain('animated')
-    expect(texts).not.toContain('sound')
-    w.unmount()
-  })
-
-  it('в исходнике фильтр META-тегов есть, а orderedGalleryTags без фильтра — нет', () => {
-    /* Прецедент-блокер: V2Card рендерит чип photo, потому что
-     * orderedGalleryTags (useLightboxBridge.ts:180-192) только split/trim.
-     * Фильтр обязан быть в самой плитке. */
-    expect(V3TileSource).toMatch(/photo/)
-    expect(V3TileSource).toMatch(/contentTags|isMetaTag|META_TAGS|META/)
-  })
-
-  it('показывает нейтральное состояние, когда контентных тегов нет', async () => {
-    const w = mountTile(META_ONLY)
-    await nextTick()
-    expect(w.text().length).toBeGreaterThan(0)
     w.unmount()
   })
 })

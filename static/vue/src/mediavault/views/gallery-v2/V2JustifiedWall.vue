@@ -5,6 +5,7 @@
     role="grid"
     data-wall="justified"
     :data-density="density"
+    :data-sizing="sizing"
     :data-state="state"
     :aria-busy="loading || undefined"
     :aria-rowcount="rows.length"
@@ -35,6 +36,7 @@ import type { CSSProperties } from 'vue'
 import V2JustifiedRow from './V2JustifiedRow.vue'
 import type { JustifiedCell, JustifiedRowView } from './V2JustifiedRow.vue'
 import { GAP, packRows } from './rows/packRows'
+import { planGrid } from './rows/packGrid'
 import { targetHeightFor } from './rows/constants'
 import { isSliver } from './rows/aspect'
 import type { PackItem } from './rows/types'
@@ -68,6 +70,10 @@ const props = withDefaults(
     items: readonly PackItem[]
     /** Шаг плотности -> высота ряда (density.ts / rows/constants.ts). */
     density?: Density
+    /** Модель размера плитки. `fixed` — одинаковая ширина И высота у всех
+     *  (решение пользователя 2026-10-04, «система фиксированной длины»);
+     *  `rows` — выровненные ряды, где высота ряда выводится из суммы AR. */
+    sizing?: 'fixed' | 'rows'
     /** Состояние объявляется, а не рисуется: дети role=grid — только ряды. */
     loading?: boolean
     error?: string | null
@@ -76,6 +82,7 @@ const props = withDefaults(
   }>(),
   {
     density: 'M',
+    sizing: 'fixed',
     loading: false,
     error: null,
   },
@@ -94,7 +101,9 @@ const wallStyle = computed<CSSProperties>(() => ({ gap: `${GAP}px` }))
 /** Раскладка целиком. Чистая функция: (вход, ширина, шаг плотности) -> ряды.
  *  Никакой мутации items: пакер возвращает новые объекты. */
 const pack = computed(() =>
-  packRows(props.items, width.value, undefined, targetHeightFor(props.density)),
+  props.sizing === 'fixed'
+    ? planGrid(props.items, { containerWidth: width.value, density: props.density })
+    : packRows(props.items, width.value, undefined, targetHeightFor(props.density)),
 )
 
 const totalTiles = computed(() =>

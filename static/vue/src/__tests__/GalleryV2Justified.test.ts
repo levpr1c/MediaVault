@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import V2JustifiedWall from '../mediavault/views/gallery-v2/V2JustifiedWall.vue'
 import V2JustifiedWallSource from '../mediavault/views/gallery-v2/V2JustifiedWall.vue?raw'
+import { GRID_ROW_AR } from '../mediavault/views/gallery-v2/rows/constants'
+import { cellWidthFor, columnsFor } from '../mediavault/views/gallery-v2/rows/packGrid'
 
 /* ─── Контракт стены выровненных рядов (порт b1).
  *
@@ -138,9 +140,12 @@ class ControllableResizeObserver implements FakeObserver {
   }
 }
 
+/** По умолчанию здесь — ИМЕННО выровненные ряды, хотя компонент по умолчанию
+ *  фиксированную клетку: этот файл контракта про geometry рядов, и молча
+ *  переключать его модель через дефолт компонента нельзя. */
 function mountWall(props: Record<string, unknown> = {}): VueWrapper {
   return mount(V2JustifiedWall, {
-    props: { items: ITEMS, containerWidth: W_BASE, ...props },
+    props: { items: ITEMS, containerWidth: W_BASE, sizing: 'rows', ...props },
     attachTo: document.body,
   })
 }
@@ -587,5 +592,83 @@ describe('V2JustifiedWall — ResizeObserver репакует, порядок н
     w.unmount()
     await settle()
     expect(observers.reduce((a, o) => a + o.targets.size, 0)).toBe(0)
+  })
+})
+// ─── Фиксированная клетка (sizing=fixed) ──────────────────────────────────
+// Решение пользователя 2026-10-04: «вернуться к системе фиксированной длины».
+// Отличие не в раскладке, а в размере: у КАЖДОЙ плитки одинаковая ширина И
+// высота, площадь не зависит от payload-AR. Поэтому тест фиксирует инвариант
+// РАВЕНСТВА размеров, а не преимущество портрета над горизонталью: в одной
+// клетке оба крупнее одновременно быть не могут.
+//
+// Геометрия читается из inline-стиля (widthOf/heightOf), а не через
+// getBoundingClientRect: happy-dom не выполняет layout и отдаёт нули.
+
+describe('V2JustifiedWall — фиксированная клетка (sizing=fixed)', () => {
+  it('по умолчанию компонент выбирает фиксированную клетку', () => {
+    const w = mount(V2JustifiedWall, {
+      props: { items: ITEMS, containerWidth: W_BASE },
+      attachTo: document.body,
+    })
+    expect(w.find('[role="grid"]').attributes('data-sizing')).toBe('fixed')
+    w.unmount()
+  })
+
+  it('у всех плиток одинаковая ширина И одинаковая высота', async () => {
+    const w = mountWall({ sizing: 'fixed' })
+    await settle()
+    const cells = w.findAll('[role="gridcell"]')
+    expect(cells.length).toBe(ITEMS.length)
+    expect(new Set(cells.map((c) => widthOf(c.element))).size).toBe(1)
+    expect(new Set(cells.map((c) => heightOf(c.element))).size).toBe(1)
+    w.unmount()
+  })
+
+  it('сумма ширин ряда + промежутки === ширине контейнера (флаш)', async () => {
+    const w = mountWall({ sizing: 'fixed' })
+    await settle()
+    for (const row of rowsOf(w)) {
+      const tiles = cellsOf(row)
+      const sum = tiles.reduce((a, c) => a + widthOf(c.element), 0) + (tiles.length - 1) * GAP
+      expect(Math.abs(sum - W_BASE)).toBeLessThanOrEqual(0.5)
+    }
+    w.unmount()
+  })
+
+  it('высота клетки = ширина / GRID_ROW_AR (заданный размер карточки)', async () => {
+    const w = mountWall({ sizing: 'fixed' })
+    await settle()
+    const cell = cellsOf(rowsOf(w)[0]!)[0]!.element
+    const expected = widthOf(cell) / GRID_ROW_AR
+    expect(Math.abs(heightOf(cell) - expected)).toBeLessThanOrEqual(0.5)
+    w.unmount()
+  })
+
+  it('число колонок = columnsFor(W, ширина клетки плотности)', async () => {
+    const w = mountWall({ sizing: 'fixed', density: 'M' })
+    await settle()
+    const expected = columnsFor(W_BASE, cellWidthFor('M'))
+    expect(expected).toBeGreaterThan(1)
+    expect(cellsOf(rowsOf(w)[0]!).length).toBe(expected)
+    w.unmount()
+  })
+
+  it('плотность S < M < L меняет размер клетки монотонно', async () => {
+    const size = async (density: string): Promise<number> => {
+      const w = mountWall({ sizing: 'fixed', density })
+      await settle()
+      const box = widthOf(cellsOf(rowsOf(w)[0]!)[0]!.element)
+      w.unmount()
+      return box
+    }
+    expect(await size('S')).toBeLessThan(await size('M'))
+    expect(await size('M')).toBeLessThan(await size('L'))
+  })
+
+  it('DOM-порядок остаётся порядком фикстуры (ROW-MAJOR не сломан сменой модели)', async () => {
+    const w = mountWall({ sizing: 'fixed' })
+    await settle()
+    expect(pathsInDomOrder(w)).toEqual(ITEMS.map((f) => f.path))
+    w.unmount()
   })
 })

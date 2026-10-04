@@ -1,7 +1,7 @@
 <template>
   <article
     class="gv3-tile" data-testid="gv3-tile" :data-path="item.path"
-    :data-tags="tagsOnHover ? 'hover' : 'always'" tabindex="0"
+    :data-tags="tagsOnHover ? 'hover' : 'always'"
     @click="emit('open', item)" @mouseenter="onHoverIn" @mouseleave="onHoverOut"
   >
     <div class="gv3-ph" :style="boxStyle">
@@ -58,7 +58,16 @@ import { contentTags } from '../../components/gallery/galleryTags'
 
 /* Плитка варианта D (макет d-portal-cm-airy-glass): скос углов, тень покоя и
  * ЦВЕТОВОЙ переход тени в акцент при наведении. Геометрия приходит не отсюда,
- * а из rows/packRows.ts — здесь только бокс и содержимое. */
+ * а из rows/packRows.ts — здесь только бокс и содержимое.
+ *
+ * tabindex на корне НЕ ставится намеренно: фокус принадлежит СЕТКЕ-ХОЗЯИНУ
+ * (стена выровненных рядов носит roving на .gv3-hit внутри ячейки, старые
+ * гриды — на .gv2-card). Зашитый tabindex="0" сделал бы каждую плитку
+ * ОТДЕЛЬНОЙ остановкой Tab, то есть на 2832 карточках обход Tab перестал бы
+ * доходить до конца — ровно та регрессия, которую стена и чинит.
+ * Клавиатурная доступность сохраняется: .gv3-tile:focus-within ловит фокус
+ * внутри (хит лежит ниже корня), поэтому тень наведения и возврат тегов
+ * по фокусу работают как прежде. */
 
 const props = withDefaults(
   defineProps<{

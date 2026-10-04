@@ -143,12 +143,14 @@ function edgeOfRow(rowIndex: number, edge: 'first' | 'last'): number {
 function setFocus(flat: number): void {
   if (flat < 0 || flat >= totalTiles.value) return
   focusIndex.value = flat
-  // Реальный браузер должен и ФОКУС переставить, а не только tabindex:
-  // ищем по порядку в DOM, чтобы не экранировать путь в селекторе.
+  // Фокусировать надо НОСИТЕЛЯ tabindex (хит внутри ячейки), а не саму ячейку
+  // сетки: tabindex живёт на .gv3-hit (V2JustifiedRow), у [role=gridcell] его
+  // нет, а div.focus() в реальном браузере — no-op, то есть roving-индекс бы
+  // двигался, а настоящий фокус остался бы на первом хите. Селектор привязан к
+  // СЛОЮ-НОСИТЕЛЮ, а не к «любому tabindex=0»: содержимое ячейки (плитка) не
+  // имеет права завести собственный фокус, иначе он первым попадёт в выборку.
   void nextTick(() => {
-    const host = wallRef.value
-    if (!host) return
-    host.querySelectorAll<HTMLElement>('[role="gridcell"]')[flat]?.focus()
+    wallRef.value?.querySelector<HTMLElement>('.gv3-hit[tabindex="0"]')?.focus()
   })
 }
 

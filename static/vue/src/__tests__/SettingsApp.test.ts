@@ -3,13 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, type Pinia } from 'pinia'
 import i18n from '../i18n'
 import SettingsApp from '../settings/SettingsApp.vue'
-import { useSettingsStore, DEFAULT_SHOW_GALLERY_TAGS } from '../settings/stores/useSettingsStore'
-import {
-  useGalleryTags,
-  useTagsOnHover,
-  resetGalleryTags,
-  SHOW_GALLERY_TAGS_KEY,
-} from '../mediavault/composables/useGalleryTags'
+import { useSettingsStore } from '../settings/stores/useSettingsStore'
 import { useNotify } from '../shared/notify'
 
 /* ═══════════════════════════════════════════════════════════
@@ -49,8 +43,6 @@ const settings = {
   metrics_retention_days: 7,
   metrics_token: '',
 }
-
-const SWITCH_ID = '#st-show-gallery-tags'
 
 function mountApp(pinia?: Pinia) {
   return mount(SettingsApp, {
@@ -321,191 +313,21 @@ describe('SettingsApp', () => {
   })
 })
 
-/* ═══════════════════════════════════════════════════════════
- * show_gallery_tags — переключатель «теги на карточках галереи».
- * (a) рендер с i18n-подписью (en + ru, т.е. НЕ хардкод);
- * (b) клик → POST /api/settings с ключом show_gallery_tags (существующий путь
- *     store.save, не отдельный fetch);
- * (c) дефолт true — ключа нет ни в seed, ни в ответе;
- * (c2) show_gallery_tags:false из ответа едет в стор и в UI;
- * (e) ошибка сохранения → переключатель возвращается к сохранённому значению;
- * (d) composable useGalleryTags: реактивное чтение, фолбэк true, инверсия
- *     useTagsOnHover, один запрос на SPA.
- * ═══════════════════════════════════════════════════════════ */
-describe('SettingsApp — show_gallery_tags', () => {
-  it('(a) renders a role=switch card labelled from i18n (en and ru, no hardcode)', async () => {
+/* Режим тегов переехал в тулбар галереи (seg-группа TAGS), поэтому на
+ * странице настроек переключателя быть не должно — та же отрицательная
+ * проверка, что и у st-chrome-* ниже. */
+describe('SettingsApp — tag mode is not a setting here', () => {
+  it('renders no gallery-tag switch (the toolbar owns that choice)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
     const wrapper = mountApp()
-    await flushPromises()
-
-    const sw = wrapper.get(SWITCH_ID)
-    expect(sw.attributes('role')).toBe('switch')
-    expect(sw.attributes('aria-checked')).toBe('true')
-
-    // Подпись/описание берутся из i18n-ключей, а не из строк в разметке.
-    expect(wrapper.text()).toContain(i18n.global.t('settings.showGalleryTags.label'))
-    expect(wrapper.text()).toContain(i18n.global.t('settings.showGalleryTags.description'))
-    expect(wrapper.text()).toContain('Show tags on gallery cards')
-
-    // label связан с кнопкой (`for` == id) — имя переключателя доступно скринридеру.
-    expect(wrapper.get(`label[for="st-show-gallery-tags"]`).text())
-      .toBe('Show tags on gallery cards')
-
-    // Карточка — корень дочернего компонента, поэтому Vue вешает на неё scope-id
-    // ОБОИХ компонентов: без родительского M3-карточка (.st-card из SettingsApp)
-    // не применилась бы. Это опора на неявное поведение scoped-CSS.
-    const card = wrapper.get(SWITCH_ID).element.closest('.st-card') as HTMLElement
-    expect(card.getAttributeNames().filter((n) => n.startsWith('data-v-')).length)
-      .toBeGreaterThanOrEqual(2)
-
-    // Тот же переключатель на ru — доказательство, что текст не зашит.
-    i18n.global.locale.value = 'ru'
-    await flushPromises()
-    expect(wrapper.text()).toContain('Показывать теги на карточках галереи')
-    expect(wrapper.text()).not.toContain('Show tags on gallery cards')
-  })
-
-  it('(b) click sends show_gallery_tags through the existing save path (POST /api/settings)', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(okJson(settings))                                  // GET /api/settings
-      .mockResolvedValueOnce(okJson({ enabled: false }))                        // GET /api/auth/2fa/status
-      .mockResolvedValueOnce(okJson({ ok: true }))                              // POST /api/settings
-    vi.stubGlobal('fetch', fetchMock)
-    const pinia = createPinia()
-    const wrapper = mountApp(pinia)
-    await flushPromises()
-
-    await wrapper.get(SWITCH_ID).trigger('click')
-    await flushPromises()
-
-    // Ровно тот же путь, что у browser_cache: store.save → mutateJson('/api/settings')
-    const postCall = fetchMock.mock.calls.find(
-      (c) => c[0] === '/api/settings' && c[1]?.method === 'POST',
-    )
-    expect(postCall).toBeDefined()
-    expect(JSON.parse(postCall![1]!.body as string)).toEqual({ show_gallery_tags: false })
-    expect((postCall![1]!.headers as Record<string, string>)['Content-Type'])
-      .toBe('application/json')
-
-    // Стор обновился, UI остался выключенным (оптимистичный ref подтверждён)
-    expect(useSettingsStore(pinia).settings.show_gallery_tags).toBe(false)
-    expect(useSettingsStore(pinia).showGalleryTags).toBe(false)
-    expect(wrapper.get(SWITCH_ID).attributes('aria-checked')).toBe('false')
-
-    // Повторный клик возвращает true тем же путём
-    fetchMock.mockResolvedValueOnce(okJson({ ok: true }))
-    await wrapper.get(SWITCH_ID).trigger('click')
-    await flushPromises()
-    const posts = (fetchMock.mock.calls as Array<[string, RequestInit?]>).filter(
-      (c) => c[0] === '/api/settings' && c[1]?.method === 'POST',
-    )
-    expect(posts).toHaveLength(2)
-    expect(JSON.parse(posts[1]![1]!.body as string)).toEqual({ show_gallery_tags: true })
-  })
-
-  it('(c) defaults to true — the key is absent from seed and from GET /api/settings', async () => {
-    expect('show_gallery_tags' in settings).toBe(false)
-    expect(DEFAULT_SHOW_GALLERY_TAGS).toBe(true)
-    expect(SHOW_GALLERY_TAGS_KEY).toBe('show_gallery_tags')
-
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
-    const pinia = createPinia()
-    const wrapper = mountApp(pinia)
-    await flushPromises()
-
-    expect(useSettingsStore(pinia).showGalleryTags).toBe(true)
-    expect(wrapper.get(SWITCH_ID).classes()).toContain('st-switch-on')
-    expect(wrapper.get(SWITCH_ID).attributes('aria-checked')).toBe('true')
-  })
-
-  it('(c2) show_gallery_tags:false from the server reaches the store and the UI', async () => {
-    const pinia = createPinia()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn()
-        .mockResolvedValueOnce(okJson({ ...settings, show_gallery_tags: false }))
-        .mockResolvedValueOnce(okJson({ enabled: false })),
-    )
-    const wrapper = mountApp(pinia)
-    await flushPromises()
-
-    expect(useSettingsStore(pinia).showGalleryTags).toBe(false)
-    expect(wrapper.get(SWITCH_ID).attributes('aria-checked')).toBe('false')
-    expect(wrapper.get(SWITCH_ID).classes()).not.toContain('st-switch-on')
-  })
-
-  it('(e) failed save reverts the switch to the stored value', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(okJson(settings))                                  // GET /api/settings
-      .mockResolvedValueOnce(okJson({ enabled: false }))                        // GET /api/auth/2fa/status
-      .mockResolvedValueOnce(failJson(403, 'forbidden'))                        // POST /api/settings → 403
-    vi.stubGlobal('fetch', fetchMock)
-    const pinia = createPinia()
-    const wrapper = mountApp(pinia)
-    await flushPromises()
-
-    await wrapper.get(SWITCH_ID).trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.mv-toast-error').exists()).toBe(true)
-    expect(useSettingsStore(pinia).showGalleryTags).toBe(true)
-    expect(wrapper.get(SWITCH_ID).attributes('aria-checked')).toBe('true')
-  })
-})
-
-/* Контракт чтения для галереи (другой SPA-билд): дефолт ВСЕГДА true —
- * отсутствующий ключ, 401 и сетевая ошибка не имеют права спрятать теги. */
-describe('useGalleryTags — composable', () => {
-  beforeEach(() => resetGalleryTags())
-  afterEach(() => {
-    resetGalleryTags()
-    vi.unstubAllGlobals()
-  })
-
-  it('(d1) defaults to true and keeps it when the key is missing from the response', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson({ effects_level: 3 }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const showTags = useGalleryTags()
-    expect(showTags.value).toBe(true) // первая отрисовка — default-ON
-
-    await flushPromises()
-    expect(showTags.value).toBe(true)
-    expect(fetchMock.mock.calls.filter((c) => c[0] === '/api/settings')).toHaveLength(1)
-  })
-
-  it('(d2) reactive update from false, inverted useTagsOnHover, one request per SPA', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson({ show_gallery_tags: false }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const showTags = useGalleryTags()
-    const tagsOnHover = useTagsOnHover()
-    expect(showTags.value).toBe(true) // до ответа
-    expect(tagsOnHover.value).toBe(false)
-
-    await flushPromises()
-    expect(showTags.value).toBe(false)
-    expect(tagsOnHover.value).toBe(true)
-
-    // Второй/третий вызовы не плодят запросы — состояние общее на модуль.
-    void useGalleryTags()
-    void useTagsOnHover()
-    await flushPromises()
-    expect(fetchMock.mock.calls.filter((c) => c[0] === '/api/settings')).toHaveLength(1)
-  })
-
-  it('(d3) non-ok response and network failure both leave the default true', async () => {
-    const failMock = vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({}) })
-    vi.stubGlobal('fetch', failMock)
-    const onUnauth = useGalleryTags()
-    await flushPromises()
-    expect(onUnauth.value).toBe(true)
-    resetGalleryTags()
-
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
-    const offline = useGalleryTags()
-    await flushPromises()
-    expect(offline.value).toBe(true)
+    try {
+      await flushPromises()
+      expect(wrapper.find('#st-show-gallery-tags').exists()).toBe(false)
+      expect(wrapper.find('.st-switch').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('Show tags on gallery cards')
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
 

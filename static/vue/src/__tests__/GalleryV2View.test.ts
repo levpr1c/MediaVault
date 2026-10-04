@@ -10,6 +10,7 @@ import i18n from '../i18n'
 import { useGallery, GALLERY_QUERY_DEBOUNCE_MS, type GalleryItem } from '../mediavault/stores/useGallery'
 import { DENSITY_STORAGE_KEY, DENSITY_TARGET_H, targetHeightFor } from '../mediavault/components/gallery/density'
 import { normalizeDensity as densityTargetHeightFor } from '../mediavault/components/gallery/density'
+import { resetGalleryTags } from '../mediavault/composables/useGalleryTags'
 
 /* Правила оболочки вынесены в gv2Shell.css и подключены нативным
  * <style scoped src>, поэтому cssBlock()-проверки смотрят туда, а отрицательные
@@ -85,6 +86,9 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/')
   localStorage.clear()
   document.body.innerHTML = ''
+  /* Кэш режима тегов модульный и живёт один GET на SPA — без сброса первый
+   * кейс задал бы значение для всех остальных. */
+  resetGalleryTags()
   mockFetch.mockReset()
   stubFetch()
   vi.stubGlobal('fetch', mockFetch)
@@ -332,10 +336,11 @@ describe('GalleryV2View (W1-2) — density single source reactivity', () => {
   })
 })
 
-describe('GalleryV2View — show_gallery_tags (defensive read, default = tags VISIBLE)', () => {
-  /** Ключа на фронтовой стороне ещё нет: бэкенд отдаёт его из settings.json
-   *  (config.py:184, дефолт True). Отсутствие/мусор ключа обязано давать
-   *  «теги видны», иначе первая сборка молча спрятала бы их у всех. */
+describe('GalleryV2View — show_gallery_tags (default = tags on HOVER, chosen in the toolbar)', () => {
+  /** Бэкенд отдаёт ключ из settings.json (config.py:184, дефолт False). Пользователь
+   *  выбрал «теги по наведению», и переключателя в настройках больше нет: режим
+   *  выбирается seg-группой TAGS в тулбаре, поэтому отсутствие/мусор ключа обязано
+   *  давать hover, а не «всегда видно». */
   function stubSettings(payload: unknown): void {
     mockFetch.mockImplementation(async (url: string) => {
       const u = String(url)
@@ -365,17 +370,17 @@ describe('GalleryV2View — show_gallery_tags (defensive read, default = tags VI
     }
   }
 
-  it('defaults to VISIBLE when the key is absent / false-y garbage', async () => {
-    expect(await tagsModeAfterSettings({})).toBe('always')
-    expect(await tagsModeAfterSettings({ show_gallery_tags: null })).toBe('always')
-    expect(await tagsModeAfterSettings({ show_gallery_tags: true })).toBe('always')
-  })
-
-  it('show_gallery_tags:false switches the tile to hover-only mode', async () => {
+  it('defaults to HOVER when the key is absent / non-boolean garbage', async () => {
+    expect(await tagsModeAfterSettings({})).toBe('hover')
+    expect(await tagsModeAfterSettings({ show_gallery_tags: null })).toBe('hover')
     expect(await tagsModeAfterSettings({ show_gallery_tags: false })).toBe('hover')
   })
 
-  it('a failed /api/settings does not hide tags either (fail-open to visible)', async () => {
+  it('show_gallery_tags:true switches the tile to always-visible chips', async () => {
+    expect(await tagsModeAfterSettings({ show_gallery_tags: true })).toBe('always')
+  })
+
+  it('a failed /api/settings falls back to HOVER, never to always-visible', async () => {
     mockFetch.mockImplementation(async (url: string) => {
       const u = String(url)
       if (u.includes('/api/settings')) throw new Error('offline')
@@ -392,7 +397,48 @@ describe('GalleryV2View — show_gallery_tags (defensive read, default = tags VI
       store.items = [{ ...ITEM_A, tags: 'cat, photo' }]
       store.total = 1
       await settle()
-      expect(w.findAll('[data-testid="gv3-tile"]')[0]?.attributes('data-tags')).toBe('always')
+      expect(w.findAll('[data-testid="gv3-tile"]')[0]?.attributes('data-tags')).toBe('hover')
+      w.unmount()
+    } finally {
+      restoreLayoutWidth()
+    }
+  })
+
+  it('the toolbar seg flips the chips on the live page and persists the choice', async () => {
+    /* Сквозной контракт пользователя: выбор в тулбаре переключает чипы на плитках
+     * и переживает перезагрузку (значение уходит в settings.json). */
+    stubSettings({})
+    stubLayoutWidth(1200)
+    try {
+      const w = mountView()
+      await flushPromises()
+      const store = useGallery()
+      store.items = [{ ...ITEM_A, tags: 'cat, photo' }]
+      store.total = 1
+      await settle()
+      const chipMode = (): string | undefined =>
+        w.findAll('[data-testid="gv3-tile"]')[0]?.attributes('data-tags')
+      const segBtn = (id: string) => w.find(`[data-testid="gv2-toolbar"] [data-tagmode="${id}"]`)
+      expect(chipMode()).toBe('hover')
+      expect(segBtn('hover').attributes('aria-pressed')).toBe('true')
+
+      await segBtn('tile').trigger('click')
+      await flushPromises()
+      await settle()
+      expect(chipMode()).toBe('always')
+      expect(segBtn('tile').attributes('aria-pressed')).toBe('true')
+
+      const post = mockFetch.mock.calls.find(
+        (c) => c[0] === '/api/settings' && (c[1] as { method?: string } | undefined)?.method === 'POST',
+      )
+      expect(post, 'режим тегов обязан уйти в settings.json').toBeDefined()
+      expect(JSON.parse((post![1] as { body: string }).body))
+        .toEqual({ show_gallery_tags: true })
+
+      await segBtn('hover').trigger('click')
+      await flushPromises()
+      await settle()
+      expect(chipMode()).toBe('hover')
       w.unmount()
     } finally {
       restoreLayoutWidth()

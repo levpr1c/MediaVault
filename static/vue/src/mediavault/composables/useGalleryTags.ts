@@ -1,33 +1,35 @@
 /**
- * useGalleryTags — реактивное чтение косметического ключа `show_gallery_tags`.
+ * useGalleryTags — ЕДИНСТВЕННЫЙ владелец ключа `show_gallery_tags`.
  *
  * КОНТРАКТ ДЛЯ ГАЛЕРЕИ:
- *   const showTags = useGalleryTags()   // Ref<boolean>, true = теги видны всегда
- *   <V3Tile :tags-on-hover="!showTags" />   // или useTagsOnHover() — уже инверсия
+ *   const showTags = useGalleryTags()          // Ref<boolean>, true = теги видны всегда
+ *   <V3Tile :tags-on-hover="!showTags" />      // или useTagsOnHover() — уже инверсия
+ *   void setShowGalleryTags(true)              // запись из тулбара (POST /api/settings)
  *
- * Настройка живёт в settings.json и меняется на странице настроек (store
- * useSettingsStore → POST /api/settings), а читает её галерея — другой SPA-билд,
- * поэтому ключ дублируется здесь константой, а НЕ импортом из settings/:
- * mediavault-чанк не должен тянуть pinia-стор страницы настроек. Дублирование
- * закреплено тестом (SettingsApp.test.ts, группа «useGalleryTags»).
+ * Настройка живёт в settings.json, но переключателя в НАСТРОЙКАХ больше нет
+ * (пользовательское решение): режим выбирается seg-группой TAGS в тулбаре
+ * галереи, поэтому пишет его сам вид. Ключ дублируется здесь константой, а НЕ
+ * импортом из settings/: mediavault-чанк не должен тянуть pinia-стор страницы
+ * настроек.
  *
  * Чтение — тем же путём, что матрица загрузок (utils/shellAuth.ts
  * useDownloadGates): ОДИН GET /api/settings на SPA, реактивный ref по умолчанию
- * в дефолтном состоянии (default-ON первая отрисовка, без «мигания» тегов).
+ * в дефолтном состоянии (default-HOVER первая отрисовка, без «мигания» чипов).
  *
- * ФОЛБЭК ВСЕГДА `true`: ключ может отсутствовать (старый settings.json, ответ без
- * него, 401, сетевая ошибка), и молча спрятать теги у всех нельзя — при
- * неопределённости показываем то же, что показывали раньше. Не-boolean значение
- * (строка/число) тоже трактуется как «неизвестно»: backend уже приводит ключ к
- * bool (services/settings_ops.py), строки — легаси.
+ * ФОЛБЭК ВСЕГДА `false` (дефолт пользователя — теги по наведению): ключ может
+ * отсутствовать (старый settings.json, ответ без него, 401, сетевая ошибка), и
+ * показывать чипы всем без спроса нельзя. Не-boolean значение (строка/число)
+ * тоже трактуется как «неизвестно»: backend уже приводит ключ к bool
+ * (services/settings_ops.py), строки — легаси.
  */
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { postJson } from '../../shared/api'
 
 /** Ключ в settings.json и в ответе GET /api/settings (см. settings_ops.py). */
 export const SHOW_GALLERY_TAGS_KEY = 'show_gallery_tags'
 
-/** Совпадает с бэкенд-дефолтом (config.py DEFAULT_SETTINGS: 'show_gallery_tags': True). */
-export const DEFAULT_SHOW_GALLERY_TAGS = true
+/** Совпадает с бэкенд-дефолтом (config.py _DEFAULT_SETTINGS: 'show_gallery_tags': False). */
+export const DEFAULT_SHOW_GALLERY_TAGS = false
 
 const state = ref<boolean>(DEFAULT_SHOW_GALLERY_TAGS)
 let loading = false
@@ -52,11 +54,29 @@ export function useGalleryTags(): Readonly<Ref<boolean>> {
           state.value = typeof raw === 'boolean' ? raw : DEFAULT_SHOW_GALLERY_TAGS
         }
       } catch {
-        // Сеть/парсинг — остаётся дефолт (теги видны).
+        // Сеть/парсинг — остаётся дефолт (теги по наведению).
       }
     })()
   }
   return state
+}
+
+/**
+ * Запись режима из тулбара: тот же путь, что у store.save на странице настроек
+ * (postJson → POST /api/settings), плюс оптимистичное обновление — чипы
+ * переключаются в ту же секунду, без ожидания ответа. Отказ бэкенда откатывает
+ * значение на последнее сохранённое, и об ошибке сообщает вызывающий.
+ */
+export async function setShowGalleryTags(next: boolean): Promise<void> {
+  const previous = state.value
+  if (previous === next) return
+  state.value = next
+  try {
+    await postJson('/api/settings', { [SHOW_GALLERY_TAGS_KEY]: next })
+  } catch (err) {
+    state.value = previous
+    throw err
+  }
 }
 
 /**

@@ -292,65 +292,106 @@ describe('GalleryV2Toolbar — six mockup groups', () => {
   })
 })
 
-/* W5-7 download matrix group (demo 4 truth table): pure visibility props
- * in, emits out (W1-2 precedent — gates live in the view). user+presetON
- * shows device only; moderator/admin/god add server; presetOFF shows hint. */
-describe('GalleryV2Toolbar — W5-7 download group', () => {
-  async function mountDl(
-    props: Record<string, boolean> = {},
-  ): Promise<VueWrapper> {
-    const w = mount(V2Toolbar, {
-      props: { density: 'M', ...props },
-      attachTo: document.body,
-    })
+/* Скачиваний в галерее нет (пользовательское решение: «Скачиваний нет нигде в
+ * галерее, только в лайтбоксе»). Группа W5-7 вырезана из тулбара вместе с
+ * useV2Downloads; лайтбокс и ContentSearch скачивание сохраняют. */
+describe('GalleryV2Toolbar — no downloads anywhere', () => {
+  it('renders no download group, button or hint', async () => {
+    const w = mountBar()
+    await flushPromises()
+    for (const id of [
+      'gv2-group-download',
+      'gv2-dl-device',
+      'gv2-dl-server',
+      'gv2-dl-hint',
+    ]) {
+      expect(w.find(`[data-testid="${id}"]`).exists(), id).toBe(false)
+    }
+    expect(V2ToolbarSource).not.toContain('download-device')
+    expect(V2ToolbarSource).not.toContain('download-server')
+    w.unmount()
+  })
+})
+
+/* Режим тегов: выбор внутри тулбара вместо переключателя в настройках. Тулбар
+ * показывает и эмитит (идиома update:density), запись — в composable
+ * useGalleryTags, поэтому здесь нет ни fetch, ни store. */
+describe('GalleryV2Toolbar — tag display mode seg', () => {
+  async function mountTags(props: Record<string, boolean> = {}): Promise<VueWrapper> {
+    const w = mount(V2Toolbar, { props: { density: 'M', ...props }, attachTo: document.body })
     await flushPromises()
     return w
   }
 
-  it('defaults (user + presetON): device visible, server + hint hidden', async () => {
-    const w = await mountDl()
-    expect(w.find('[data-testid="gv2-group-download"]').exists()).toBe(true)
-    expect(w.find('[data-testid="gv2-dl-device"]').exists()).toBe(true)
-    expect(w.find('[data-testid="gv2-dl-server"]').exists()).toBe(false)
-    expect(w.find('[data-testid="gv2-dl-hint"]').exists()).toBe(false)
+  it('defaults to «On hover» when the prop is absent', async () => {
+    const w = await mountTags()
+    const bar = w.find('[data-testid="gv2-toolbar"]')
+    expect(bar.find('[data-testid="gv2-group-tagmode"]').exists()).toBe(true)
+    expect(bar.findAll('[data-testid="gv2-tagmode"]').map((b) => b.attributes('data-tagmode')))
+      .toEqual(['tile', 'hover'])
+    expect(bar.find('[data-tagmode="hover"]').attributes('aria-pressed')).toBe('true')
+    expect(bar.find('[data-tagmode="tile"]').attributes('aria-pressed')).toBe('false')
     w.unmount()
   })
 
-  it('moderator: device + server visible, server disabled until a remote item exists', async () => {
-    const w = await mountDl({ deviceVisible: true, serverVisible: true })
-    expect(w.find('[data-testid="gv2-dl-device"]').exists()).toBe(true)
-    const server = w.find('[data-testid="gv2-dl-server"]')
-    expect(server.exists()).toBe(true)
-    expect(server.attributes('disabled')).toBeDefined()
-    expect(w.find('[data-testid="gv2-dl-hint"]').exists()).toBe(false)
-    w.unmount()
-  })
-
-  it('server enables when actionable + both buttons emit (no store writes)', async () => {
-    const w = await mountDl({ deviceVisible: true, serverVisible: true, serverActionable: true })
-    expect(w.find('[data-testid="gv2-dl-server"]').attributes('disabled')).toBeUndefined()
-    await w.find('[data-testid="gv2-dl-device"]').trigger('click')
-    await w.find('[data-testid="gv2-dl-server"]').trigger('click')
+  it('labels are i18n, unambiguous in both locales, never hardcoded', async () => {
+    const w = await mountTags()
+    const seg = w.find('[data-testid="gv2-group-tagmode"]')
+    expect(seg.find('.gv2-tlabel').text()).toBe(i18n.global.t('mv.galleryV2.tagModeLabel'))
+    expect(seg.find('[data-tagmode="tile"]').text())
+      .toBe(i18n.global.t('mv.galleryV2.tagModeTile'))
+    expect(seg.find('[data-tagmode="hover"]').text())
+      .toBe(i18n.global.t('mv.galleryV2.tagModeHover'))
+    /* Подписи обязаны читаться без словаря: полные слова, не «Фото»/«Ховер». */
+    expect(i18n.global.t('mv.galleryV2.tagModeTile')).toBe('On tile')
+    expect(i18n.global.t('mv.galleryV2.tagModeHover')).toBe('On hover')
+    expect(i18n.global.t('mv.galleryV2.tagModeLabel')).toBe('Tags')
+    i18n.global.locale.value = 'ru'
     await nextTick()
-    expect(w.emitted('download-device')).toHaveLength(1)
-    expect(w.emitted('download-server')).toHaveLength(1)
+    expect(seg.find('[data-tagmode="tile"]').text()).toBe('На плитке')
+    expect(seg.find('[data-tagmode="hover"]').text()).toBe('По наведении')
+    i18n.global.locale.value = 'en'
     w.unmount()
   })
 
-  it('presetOFF user: device + server hidden, hint visible', async () => {
-    const w = await mountDl({ deviceVisible: false, serverVisible: false, hintVisible: true })
-    expect(w.find('[data-testid="gv2-dl-device"]').exists()).toBe(false)
-    expect(w.find('[data-testid="gv2-dl-server"]').exists()).toBe(false)
-    expect(w.find('[data-testid="gv2-dl-hint"]').exists()).toBe(true)
-    expect(w.find('[data-testid="gv2-dl-hint"]').text()).toContain('preset')
+  it('both options emit update:tags-visible; pressed state follows the prop', async () => {
+    const w = await mountTags({ tagsVisible: true })
+    const bar = w.find('[data-testid="gv2-toolbar"]')
+    expect(bar.find('[data-tagmode="tile"]').attributes('aria-pressed')).toBe('true')
+    expect(bar.find('[data-tagmode="hover"]').attributes('aria-pressed')).toBe('false')
+
+    await bar.find('[data-tagmode="hover"]').trigger('click')
+    await nextTick()
+    expect(w.emitted('update:tags-visible')).toEqual([[false]])
+    await w.setProps({ tagsVisible: false })
+    await nextTick()
+    expect(bar.find('[data-tagmode="hover"]').attributes('aria-pressed')).toBe('true')
+    expect(bar.find('[data-tagmode="tile"]').attributes('aria-pressed')).toBe('false')
+
+    await bar.find('[data-tagmode="tile"]').trigger('click')
+    await nextTick()
+    expect(w.emitted('update:tags-visible')).toEqual([[false], [true]])
+    /* Повтор по активной кнопке молчит — но только когда родитель уже отдал
+     * новое значение пропом: тулбар emit-only и сверяется с props, как
+     * density и папки (иначе он не знает, что запись доехала). */
+    await w.setProps({ tagsVisible: true })
+    await nextTick()
+    await bar.find('[data-tagmode="tile"]').trigger('click')
+    await nextTick()
+    expect(w.emitted('update:tags-visible')).toHaveLength(2)
     w.unmount()
   })
 
-  it('god + presetOFF: server only, no device, no hint', async () => {
-    const w = await mountDl({ deviceVisible: false, serverVisible: true })
-    expect(w.find('[data-testid="gv2-dl-device"]').exists()).toBe(false)
-    expect(w.find('[data-testid="gv2-dl-server"]').exists()).toBe(true)
-    expect(w.find('[data-testid="gv2-dl-hint"]').exists()).toBe(false)
-    w.unmount()
+  it('the seg reuses the shared .gv2-seg strip (same visual language as S/M/L)', () => {
+    const start = V2ToolbarSource.indexOf('gv2-group-tagmode')
+    const end = V2ToolbarSource.indexOf('gv2-group-folder')
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const block = V2ToolbarSource.slice(start, end)
+    expect(block).toContain('class="gv2-seg"')
+    expect(block).toContain('role="group"')
+    expect(block).toContain('gv2-tlabel')
+    /* Позже по файлу, чем SORT, — рядом с существующими группами выбора. */
+    expect(V2ToolbarSource.indexOf('gv2-group-sort')).toBeLessThan(start)
   })
 })

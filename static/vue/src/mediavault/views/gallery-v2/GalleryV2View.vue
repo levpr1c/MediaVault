@@ -5,10 +5,9 @@
       <slot name="toolbar">
         <V2Toolbar
           :density="density" :sidebar-hidden="sidebarHidden"
-          :device-visible="dlDeviceVisible" :server-visible="dlServerVisible"
-          :hint-visible="dlHintVisible" :server-actionable="dlServerActionable"
+          :tags-visible="showTags"
           @update:density="setDensity" @show-sidebar="showSidebar"
-          @download-device="downloadLoadedToDevice" @download-server="downloadLoadedToServer"
+          @update:tags-visible="onTagsVisible"
         />
       </slot>
     </div>
@@ -57,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhImageBroken } from '@phosphor-icons/vue'
 import { hasPerm } from '@/shared/perms'
@@ -66,9 +65,12 @@ import type { GalleryItem } from '../../stores/useGallery'
 import { useV2Gallery } from './useV2Gallery'
 import { useV2Chrome } from './useV2Chrome'
 import { useV2Paging } from './useV2Paging'
-import { useV2Downloads } from './useV2Downloads'
 import { useV2Status } from './useV2Status'
-import { useV2TagMode } from './useV2TagMode'
+import {
+  setShowGalleryTags,
+  useGalleryTags,
+  useTagsOnHover,
+} from '../../composables/useGalleryTags'
 import { bootGalleryView } from './useV2Lifecycle'
 import { createTileFocusSync, focusWallRoving, isTypingTarget, itemByPath, tileFrom, tilesIn,
   wallRovingPath } from './v2Focus'
@@ -88,7 +90,8 @@ import V2Pagination from './V2Pagination.vue'
  * пользователь объявил row-major священным (2026-09-19, «Не колонками») —
  * визуальный порядок обязан совпасть с DOM, иначе ломается и Tab, и j/k.
  * Всё, что не про оболочку, вынесено в композаблы рядом; здесь остаётся то,
- * чем владеет вид: корневой узел, окно-клавиатура и мост лайтбокса.
+ * чем владеет вид: корневой узел, окно-клавиатура, мост лайтбокса и запись
+ * режима тегов (ключ show_gallery_tags — его выбирает тулбар, а не настройки).
  * Правила оболочки — в gv2Shell.css (<style scoped src> в конце файла). */
 
 const { t } = useI18n()
@@ -97,13 +100,17 @@ const { density, setDensity } = useV2Gallery()
 const { sidebarHidden, hideSidebar, showSidebar } = useV2Chrome()
 const { isAllMode, loadingMore, resolvePerPage, onPagerPage, appendPage, loadMore, onLoadMore } =
   useV2Paging(gallery)
-const { dlDeviceVisible, dlServerVisible, dlHintVisible, dlServerActionable,
-  downloadLoadedToDevice, downloadLoadedToServer } = useV2Downloads(gallery)
 const { statusText } = useV2Status(gallery, density, isAllMode)
-/* show_gallery_tags читается ЗАЩИТНО (фронтовый стор ключа ещё не добавлен):
- * undefined -> true, то есть теги по умолчанию ВИДНЫ, как их и ждёт бэкенд. */
-const showTags = useV2TagMode()
-const tagsOnHover = computed<boolean>(() => !showTags.value)
+/* Режим тегов выбирается В ТУЛБАРЕ (группа TAGS), а хранится тем же ключом
+ * show_gallery_tags, что и раньше: true = чипы на плитке видны всегда,
+ * false = только по наведению. Переключателя в настройках больше нет —
+ * пишет ключ сам вид, одним POST /api/settings. */
+const showTags = useGalleryTags()
+const tagsOnHover = useTagsOnHover()
+/** Запись режима из тулбара: оптимистично, с откатом при отказе бэкенда. */
+function onTagsVisible(next: boolean): void {
+  void setShowGalleryTags(next)
+}
 /* Cross-app CTA target (content-mgmt is a separate SPA build, so a plain
  * anchor with a path constant — never an in-SPA router-link). */
 const V2_TAGFETCH_PATH = '/content-mgmt/tagfetch'

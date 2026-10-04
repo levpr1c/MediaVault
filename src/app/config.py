@@ -44,13 +44,86 @@ META_TAGS = {'sound', 'animated', 'photo', 'video', 'gif'}
 ASPECT_RATIO_RE = re.compile(r'^\d+:\d+$')
 
 API_DELAY = 1.0
-UA = 'curl/8.20.0'
+
+
+def _read_app_version() -> str:
+    """Repo version for the outbound bot UA. Single source: pyproject [project] version."""
+    try:
+        import tomllib
+
+        with open(os.path.join(_basedir, 'pyproject.toml'), 'rb') as f:
+            v = tomllib.load(f).get('project', {}).get('version', '')
+        return str(v) if v else 'dev'
+    except Exception:
+        return 'dev'
+
+
+APP_VERSION = _read_app_version()
+# Danbooru help:api: bot UA with app name, never impersonate another client.
+UA = f'MediaVault/{APP_VERSION}'
 
 # ── HTTP timeouts (seconds) ──
 HTTP_TIMEOUT_SHORT = 10
 HTTP_TIMEOUT_MEDIUM = 30
 HTTP_TIMEOUT_LONG = 120
 BACKEND_REQUEST_TIMEOUT = 15
+
+# ── Outbound HTTP proxy (single global, transport-only) ──
+# Booru traffic can go through the user's local proxy (e.g. Throne TUN mode
+# SOCKS at 127.0.0.1:2080; Danbooru is IP-blocked without it). Resolution:
+# settings `proxy_url` → env ALL_PROXY → HTTPS_PROXY → HTTP_PROXY (any case).
+# Empty = direct. Localhost is always bypassed (see _ensure_no_proxy_default).
+PROXY_NO_PROXY_DEFAULT = 'localhost,127.0.0.1'
+_PROXY_ENV_KEYS = ('ALL_PROXY', 'HTTPS_PROXY', 'HTTP_PROXY')
+
+
+def _get_env_proxy() -> str:
+    """First set value of ALL_PROXY → HTTPS_PROXY → HTTP_PROXY (any case)."""
+    env_lower = {k.lower(): v for k, v in os.environ.items()}
+    for key in _PROXY_ENV_KEYS:
+        val = (env_lower.get(key.lower()) or '').strip()
+        if val:
+            return val
+    return ''
+
+
+def _ensure_no_proxy_default() -> None:
+    """Ensure loopback bypass while a proxy is active (called only then).
+
+    httpx honors NO_PROXY/no_proxy from the environment (trust_env). Without
+    an entry, localhost traffic would be pushed into the proxy and fail.
+    An explicit user value in either case is respected; values never logged.
+    """
+    if os.environ.get('NO_PROXY') is None and os.environ.get('no_proxy') is None:
+        os.environ['NO_PROXY'] = PROXY_NO_PROXY_DEFAULT
+        os.environ['no_proxy'] = PROXY_NO_PROXY_DEFAULT
+
+
+def resolve_proxy_url(settings: dict | None = None) -> str:
+    """Resolve the outbound proxy URL: settings `proxy_url` → env → '' (direct).
+
+    settings=None falls back to load_settings() so backend call sites without
+    a settings dict stay transport-only one-liners. The URL value is never
+    logged (may embed credentials) — presence-logging only at call sites.
+    """
+    s = settings if isinstance(settings, dict) else load_settings()
+    url = str(s.get('proxy_url') or '').strip()
+    if not url:
+        url = _get_env_proxy()
+    if url:
+        _ensure_no_proxy_default()
+    return url
+
+
+def proxy_client_kwargs(settings: dict | None = None) -> dict:
+    """httpx client kwargs carrying the resolved proxy explicitly.
+
+    Always passes `proxy=` (+ trust_env default) so behavior never depends on
+    ambient env alone. Empty config → {'proxy': None, 'trust_env': True},
+    byte-identical to a bare httpx.AsyncClient().
+    """
+    url = resolve_proxy_url(settings)
+    return {'proxy': url or None, 'trust_env': True}
 
 # ── Расширения файлов ──
 
@@ -84,20 +157,33 @@ _CBZ_MAX_ENTRY_BYTES = 20 * 1024 * 1024       # uncompressed-размер одн
 
 # ── Настройки (load/save) ──
 
+# W5-7 presets live here (not with the role presets below): _DEFAULT_SETTINGS copies them at import.
+DEFAULT_DEVICE_DOWNLOAD_PRESET: dict[str, bool] = {
+    'user': True, 'moderator': True, 'admin': True, 'god': True,
+}
+
+DEFAULT_SERVER_DOWNLOAD_ROLES: list[str] = ['moderator', 'admin', 'god']
+
 _DEFAULT_SETTINGS = {
     'media_dir': '', 'theme': 'dark', 'effects': True, 'three_bg': True,
     'effects_level': 3,
     'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '',
     'fetch_backend': {}, 'browser_cache': 'default',
-    'show_gallery_tags': True,
     'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
     'downloads_dir': 'Downloads', 'log_level': 'info',
     'prefetch_jr_gallery': True,
     'metrics_snapshot_interval_sec': 300, 'metrics_retention_days': 7,
     'metrics_token': '',
+    'proxy_url': '',
     'session_https_only': False,
     # Режим развёртывания (выбирается на /setup): 'personal' | 'public' (binding run.py не меняет)
     'deployment': 'personal',
+    'download_device_preset': dict(DEFAULT_DEVICE_DOWNLOAD_PRESET),
+    'download_server_roles': list(DEFAULT_SERVER_DOWNLOAD_ROLES),
+    # Карточка галереи по умолча БЕЗ тегов: чипы и имя видны только по наведению
+    # (пользовательское решение). Ключ выбирается в тулбаре галереи, а не в
+    # настройках; True = «на плитке» (видны всегда).
+    'show_gallery_tags': False,
 }
 
 # ── Пресеты ролей по умолчанию ─────────────────────────────────────────
@@ -138,7 +224,6 @@ def load_settings() -> dict:
         s = dict(_DEFAULT_SETTINGS)
     s.setdefault('fetch_backend', {})
     s.setdefault('browser_cache', 'default')
-    s.setdefault('show_gallery_tags', True)
     s.setdefault('three_bg', True)
     s.setdefault('gallery_dir', 'Gallery')
     s.setdefault('comics_dir', 'Comics')
@@ -148,8 +233,12 @@ def load_settings() -> dict:
     s.setdefault('metrics_snapshot_interval_sec', 300)
     s.setdefault('metrics_retention_days', 7)
     s.setdefault('metrics_token', '')
+    s.setdefault('proxy_url', '')
     s.setdefault('session_https_only', False)
     s.setdefault('deployment', 'personal')
+    s.setdefault('download_device_preset', dict(DEFAULT_DEVICE_DOWNLOAD_PRESET))
+    s.setdefault('download_server_roles', list(DEFAULT_SERVER_DOWNLOAD_ROLES))
+    s.setdefault('show_gallery_tags', False)
     s.setdefault('effects_level',
                  1 if s.get('effects') is False
                  else 2 if s.get('three_bg') is False

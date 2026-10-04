@@ -42,12 +42,12 @@ const EXPECTED_KEYS = [
   'sidebarHide',
   /* Sidebar chip expander collapse label (expand reuses mv.gallery.tagsMore). */
   'tagsLess',
-  /* W5-7 downloads: device + server search-row labels, preset-OFF hint,
-   * disabled-server title. */
-  'downloadDevice',
-  'downloadServer',
-  'downloadHint',
-  'downloadServerIdle',
+  /* Tag display mode seg in the toolbar (replaced the settings switch): label
+   * + the two options. W5-7 download labels were deleted en+ru after grep
+   * proved zero remaining consumers — downloads live in the lightbox only. */
+  'tagModeLabel',
+  'tagModeTile',
+  'tagModeHover',
 ] as const
 
 function galleryV2(locale: unknown): unknown {
@@ -86,6 +86,8 @@ describe('galleryV2 i18n parity', () => {
       'tagsPillOnly',
       'sortLabel',
       'gridEmpty',
+      'tagModeLabel',
+      'tagModeTile',
     ]
     for (const key of mustDiffer) {
       expect(ruV2[key], `ru galleryV2.${key} must not equal en`).not.toBe(enV2[key])

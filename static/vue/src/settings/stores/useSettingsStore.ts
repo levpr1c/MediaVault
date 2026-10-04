@@ -13,26 +13,12 @@ import { errorMessage, mutateJson } from '../../shared/api'
 // в src/app/routes/misc.py).
 
 // Имя ключа обязано совпадать с бэкенд-именем в settings.json
-// (settings_ops.py: _SETTINGS_DIRECT_KEYS + bool-нормализация, дефолт True в
-// config.py DEFAULT_SETTINGS). Префикс gallery_ уже занят gallery_dir — см. там же.
-
-/** Ключ настройки в settings.json и в теле POST /api/settings. */
-export const SHOW_GALLERY_TAGS_KEY = 'show_gallery_tags'
-
-/**
- * Карточки галереи показывают теги ВСЕГДА. Отсутствие ключа (старый
- * settings.json, ответ без него, сетевая ошибка) не должно молча прятать
- * теги — фолбэк совпадает с бэкенд-дефолтом True.
- */
-export const DEFAULT_SHOW_GALLERY_TAGS = true
-
-/** Backend уже приводит значение к bool; строки/числа — легаси и ответов. */
-function asBool(raw: unknown, fallback: boolean): boolean {
-  if (typeof raw === 'boolean') return raw
-  if (raw === 'true' || raw === 1) return true
-  if (raw === 'false' || raw === 0 || raw === '') return false
-  return fallback
-}
+// (settings_ops.py: _SETTINGS_DIRECT_KEYS + bool-нормализация). Префикс
+// gallery_ уже занят gallery_dir — см. там же.
+//
+// show_gallery_tags в этот стор НЕ входит: режим тегов выбирается seg-группой
+// TAGS в тулбаре галереи (mediavault/composables/useGalleryTags.ts), поэтому
+// переключателя на странице настроек нет.
 
 export const useSettingsStore = defineStore('settings', () => {
   // State. settings — Record, чтобы принимать любые ключи из backend.
@@ -61,10 +47,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const browserCache = computed(() => (settings.value.browser_cache as string) ?? 'default')
   // Уровень эффектов 0–3 (3 = максимум, 2 = статичный фон, 1 = экономия, 0 = плоский).
   const effectsLevel = computed(() => (settings.value.effects_level as number) ?? 3)
-  // Теги на карточках галереи: true = видны всегда, false = только по наведению.
-  const showGalleryTags = computed<boolean>(() =>
-    asBool(settings.value[SHOW_GALLERY_TAGS_KEY], DEFAULT_SHOW_GALLERY_TAGS),
-  )
 
   // ── Actions ──
 
@@ -159,7 +141,6 @@ export const useSettingsStore = defineStore('settings', () => {
     username,
     browserCache,
     effectsLevel,
-    showGalleryTags,
     loadSettings,
     save,
     setTheme,

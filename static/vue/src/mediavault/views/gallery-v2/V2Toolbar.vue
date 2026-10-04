@@ -102,6 +102,27 @@
         </button>
       </div>
     </div>
+    <!-- Режим тегов выбирается ЗДЕСЬ, а не в настройках (пользовательское
+      решение): два варианта seg-группы, тот же визуальный язык, что S/M/L и
+      By name/Newest. Подписи обязаны читаться без словаря, поэтому «На плитке»
+      (чипы видны всегда) и «По наведению» (чипы только под курсором). -->
+    <div class="gv2-tgroup" data-testid="gv2-group-tagmode">
+      <span class="gv2-tlabel" aria-hidden="true">{{ t('mv.galleryV2.tagModeLabel') }}</span>
+      <div class="gv2-seg" role="group" :aria-label="t('mv.galleryV2.tagModeLabel')">
+        <button
+          v-for="row in tagModes"
+          :key="row.id"
+          type="button"
+          :class="{ on: tagsVisible === row.value }"
+          :aria-pressed="tagsVisible === row.value"
+          :data-tagmode="row.id"
+          data-testid="gv2-tagmode"
+          @click="selectTagMode(row.value)"
+        >
+          {{ row.label }}
+        </button>
+      </div>
+    </div>
     <div class="gv2-tgroup" data-testid="gv2-group-folder">
       <!-- D-FOLDER-ICON: real phosphor glyph on the GROUP label only, never per-pill. -->
       <span class="gv2-tlabel gv2-tlabel-ico" aria-hidden="true"><PhFolder :size="14" aria-hidden="true" />{{ t('mv.galleryV2.folderLabel') }}</span>
@@ -138,41 +159,15 @@
         </button>
       </div>
     </div>
-    <!-- W5-7 (D-DL) download matrix over loaded items: device iff preset
-      ON, server iff role listed (disabled until a remote item exists —
-      vault files are already on the server); hint iff neither visible. -->
-    <div class="gv2-tgroup" data-testid="gv2-group-download">
-      <button
-        v-if="deviceVisible"
-        type="button"
-        class="gv2-dl-btn"
-        data-testid="gv2-dl-device"
-        @click="emit('download-device')"
-      >
-        <PhDownloadSimple :size="14" aria-hidden="true" />{{ t('mv.galleryV2.downloadDevice') }}
-      </button>
-      <button
-        v-if="serverVisible"
-        type="button"
-        class="gv2-dl-btn gv2-dl-server"
-        data-testid="gv2-dl-server"
-        :disabled="!serverActionable"
-        :title="t('mv.galleryV2.downloadServerIdle')"
-        @click="emit('download-server')"
-      >
-        <PhDatabase :size="14" aria-hidden="true" />{{ t('mv.galleryV2.downloadServer') }}
-      </button>
-      <span v-if="hintVisible" class="gv2-dl-hint" data-testid="gv2-dl-hint">{{
-        t('mv.galleryV2.downloadHint')
-      }}</span>
-    </div>
+    <!-- Скачиваний в галерее нет (пользовательское решение): остаётся только
+      лайтбокс. -->
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhDatabase, PhDownloadSimple, PhFolder, PhList } from '@phosphor-icons/vue'
+import { PhFolder, PhList } from '@phosphor-icons/vue'
 import { GALLERY_SORT_CYCLE, useGallery } from '../../stores/useGallery'
 import type { GallerySort } from '../../stores/useGallery'
 import type { Density } from '../../components/gallery/density'
@@ -183,29 +178,22 @@ const props = withDefaults(
     /* Panels are permanently docked: no pin/unpin toggle exists anywhere
      * in the app. Only sidebar visibility renders here. */
     sidebarHidden?: boolean
-    /* W5-7 download matrix: pure visibility props (view owns gates);
-     * serverActionable flips the server button enabled once a remote
-     * item exists. Emits only, like density (W1-2 precedent). */
-    deviceVisible?: boolean
-    serverVisible?: boolean
-    hintVisible?: boolean
-    serverActionable?: boolean
+    /* Режим тегов: true = чипы на плитке видны всегда, false = по наведению.
+     * Тулбар только показывает и эмитит — сохранение делает вид (идиома
+     * update:density, W1-2). Дефолт false = «По наведению». */
+    tagsVisible?: boolean
   }>(),
   {
     density: 'M',
     sidebarHidden: false,
-    deviceVisible: true,
-    serverVisible: false,
-    hintVisible: false,
-    serverActionable: false,
+    tagsVisible: false,
   },
 )
 
 const emit = defineEmits<{
   'update:density': [density: Density]
   'show-sidebar': []
-  'download-device': []
-  'download-server': []
+  'update:tags-visible': [tagsVisible: boolean]
 }>()
 
 const gallery = useGallery()
@@ -281,6 +269,18 @@ function setToolbarSort(s: GallerySort): void {
   if (gallery.sort === s) return
   gallery.setSort(s)
   void gallery.fetchPage()
+}
+
+/* Режим тегов: та же форма, что у папок и досок, — одна активная кнопка из
+ * двух, без refetch (сетка не меняется, меняется только её чип-слой). */
+const tagModes = computed(() => [
+  { id: 'tile', value: true, label: t('mv.galleryV2.tagModeTile') },
+  { id: 'hover', value: false, label: t('mv.galleryV2.tagModeHover') },
+] as const)
+
+function selectTagMode(visible: boolean): void {
+  if (props.tagsVisible === visible) return
+  emit('update:tags-visible', visible)
 }
 
 const isToolbarFolderActive = (id: ToolbarFolderId): boolean => gallery.folders.includes(id)
@@ -436,54 +436,13 @@ function selectToolbarBoard(id: string): void {
   cursor: pointer;
   white-space: nowrap;
 }
-/* W5-7 download buttons: pill recipe + primary server variant + dim
- * hint. Static hover only (no transition or animation — T9 sweep). */
-.gv2-dl-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 13px;
-  border-radius: 10px;
-  background: var(--v2c-surface-container);
-  border: 1px solid transparent;
-  color: var(--v2c-on-surface-variant);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.gv2-dl-btn:hover {
-  color: var(--v2c-on-surface);
-  background: var(--v2c-surface-container-high);
-}
-.gv2-dl-server {
-  background: var(--v2c-primary);
-  color: #fff;
-}
-.gv2-dl-server:hover {
-  color: #fff;
-  background: var(--v2c-primary);
-  opacity: 0.88;
-}
-.gv2-dl-server:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.gv2-dl-hint {
-  font-size: 12px;
-  color: var(--v2c-on-surface-variant);
-  white-space: nowrap;
-}
 /* No transitions or animations anywhere above, so there is nothing
  * that could move for a reduced-motion user to suppress. */
 @media (prefers-reduced-motion: reduce) {
   .gv2-toolbar-groups,
   .gv2-seg,
   .gv2-seg .gv2-cnt,
-  .gv2-pill,
-  .gv2-dl-btn,
-  .gv2-dl-hint {
+  .gv2-pill {
     animation: none;
     transition: none;
   }

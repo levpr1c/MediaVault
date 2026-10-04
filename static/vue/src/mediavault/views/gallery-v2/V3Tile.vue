@@ -281,6 +281,10 @@ function onHoverOut(): void {
     background: linear-gradient(to top, rgb(0 0 0 / 0.75), rgb(0 0 0 / 0));
   }
   .gv3-tile[data-tags='hover'] .gv3-name { color: #fff; }
+  /* .gv3-notags — последний потомок, то есть стоит на самом тёмном краю
+     скрима. Его собственный тёмно-серый (rgb(98,98,127) при opacity 0.7) на
+     почти чёрном не читался — это видно только на скриншоте. */
+  .gv3-tile[data-tags='hover'] .gv3-notags { color: rgb(255 255 255 / 0.75); }
 }
 /* Без курсора наведения чипы недостижимы: показываем всегда. */
 @media (hover: none) {

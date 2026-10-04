@@ -66,3 +66,12 @@ export function storeDensity(density: Density): void {
     /* storage unavailable (private mode) — density still applies live */
   }
 }
+
+// ─── Реэкспорт карты высот ряда (аддитивно, ничего выше не меняется) ──────────
+// DENSITY_TARGET_H/targetHeightFor ОБЪЯВЛЕНЫ в rows/constants.ts, потому что
+// density.ts — COMMITTED и общий с gen1: его ширины и ключ legacy-паритета
+// менять нельзя, а карта «шаг плотности -> высота ряда» относится к новой
+// раскладке выровненных рядов и живёт рядом с её константами. Реэкспорт
+// нужен потому, что шаг плотности — это ровно то, чем выбирается высота ряда,
+// то есть обе карты должны читаться из одного места выбора.
+export { DENSITY_TARGET_H, targetHeightFor } from '../../views/gallery-v2/rows/constants'

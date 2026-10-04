@@ -1,0 +1,92 @@
+.gv2-tgroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gv2-tlabel {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--v2c-on-surface-variant);
+}
+/* Folder label icon row (D-FOLDER-ICON): static alignment only, no motion. */
+.gv2-tlabel-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+/* Segmented strip: pill container, buttons wrap as wholes. */
+.gv2-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--v2c-on-surface-variant);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gv2-seg button.on {
+  background: var(--v2c-primary);
+  color: #fff;
+}
+.gv2-seg button:not(.on):hover {
+  color: var(--v2c-on-surface);
+}
+/* Count chip inside board seg buttons (v1 .cnt values on v2 tokens). */
+.gv2-seg .gv2-cnt {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 10px;
+  background: var(--v2c-primary-container);
+  color: var(--v2c-on-primary-container);
+}
+.gv2-seg button.on .gv2-cnt {
+  background: rgb(255 255 255 / 0.22);
+  color: #fff;
+}
+/* Pill: tags toggle. */
+.gv2-pill:hover {
+  color: var(--v2c-on-surface);
+  background: var(--v2c-surface-container-high);
+}
+.gv2-pill.on {
+  border-color: var(--v2c-primary);
+  color: var(--v2c-on-surface);
+}
+.gv2-pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2c-primary);
+  flex: none;
+}
+.gv2-seg button:focus-visible,
+.gv2-pill:focus-visible,
+.gv2-reopen:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--v2c-primary-container);
+}
+/* Reopen restores a hidden sidebar — it unpins nothing: the panels are
+ * permanently docked and no pin/unpin toggle exists anywhere. Static
+ * hover only (T9 sweep must see zero live motion decls here). */
+.gv2-reopen {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  background: var(--v2c-primary);
+  border: 0;
+  color: #fff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}

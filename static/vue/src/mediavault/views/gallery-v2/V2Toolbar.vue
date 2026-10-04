@@ -165,22 +165,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { PhFolder, PhList } from '@phosphor-icons/vue'
-import { GALLERY_SORT_CYCLE, useGallery } from '../../stores/useGallery'
-import type { GallerySort } from '../../stores/useGallery'
+import { GALLERY_SORT_CYCLE } from '../../stores/useGallery'
 import type { Density } from '../../components/gallery/density'
+import { useV2Toolbar } from './useV2Toolbar'
 
 const props = withDefaults(
   defineProps<{
     density?: Density
-    /* Panels are permanently docked: no pin/unpin toggle exists anywhere
-     * in the app. Only sidebar visibility renders here. */
+    /* Panels are permanently docked: no pin/unpin toggle exists anywhere. */
     sidebarHidden?: boolean
-    /* Режим тегов: true = чипы на плитке видны всегда, false = по наведению.
-     * Тулбар только показывает и эмитит — сохранение делает вид (идиома
-     * update:density, W1-2). Дефолт false = «По наведению». */
+    /* Режим тегов: true = чипы видны всегда, false (дефолт) = по наведению. */
     tagsVisible?: boolean
   }>(),
   {
@@ -196,151 +191,26 @@ const emit = defineEmits<{
   'update:tags-visible': [tagsVisible: boolean]
 }>()
 
-const gallery = useGallery()
-const { t } = useI18n()
-
-/* Page sizes mirror the v1 toolbar (D2: All = 200, the paged-API max). */
-const TOOLBAR_PAGE_SIZES = [
-  { id: '30', value: 30 },
-  { id: '60', value: 60 },
-  { id: '90', value: 90 },
-  { id: 'all', value: 200 },
-] as const
-
-const TOOLBAR_DENSITIES: Density[] = ['S', 'M', 'L']
-
-/* Folder-only seg: four folder ids. Boards live in their own seg below
- * (W2-2 overrides the old folder-only rule per Q1=B). */
-
-interface ToolbarBoardPill {
-  id: string
-  label: string
-  count: number
-}
-type ToolbarFolderId = 'all' | 'gallery' | 'comics' | 'downloads'
-
-const TOOLBAR_FOLDERS = computed(
-  () =>
-    [
-      { id: 'all', label: t('mv.galleryV2.folderAll') },
-      { id: 'gallery', label: t('mv.galleryV2.folderGallery') },
-      { id: 'comics', label: t('mv.galleryV2.folderComics') },
-      { id: 'downloads', label: t('mv.galleryV2.folderDownloadsShort') },
-    ] as const,
-)
-
-const TOOLBAR_SORTS = computed<Record<GallerySort, string>>(() => ({
-  name: t('mv.galleryV2.sortName'),
-  newest: t('mv.galleryV2.sortNewest'),
-  oldest: t('mv.galleryV2.sortOldest'),
-}))
-
-/* Preview letter: owned by the v2-local wrapper (useV2Gallery), this
- * seg renders props.density and emits update:density only. */
-const density = computed<Density>(() => props.density)
-
-/* Layout flip: same shape as the v1 flow-variant switch (mode guard +
- * setLayout, which writes layout= in the URL), plus a refetch so the
- * grid slot re-renders from the server on every toolbar action. */
-function setFlowVariant(l: string): void {
-  if (gallery.mode !== 'flow') gallery.setMode('flow')
-  if (gallery.layout !== l) gallery.setLayout(l)
-  void gallery.fetchPage()
-}
-
-function toggleToolbarFetched(): void {
-  gallery.setFetched(!gallery.fetchedOnly)
-  void gallery.fetchPage()
-}
-
-function setToolbarPageSize(value: number): void {
-  if (gallery.perPage === value) return
-  gallery.setPerPage(value)
-  void gallery.fetchPage()
-}
-
-/* Preview is an owner-held pref: emit only, the wrapper persists. */
-function selectToolbarDensity(d: Density): void {
-  if (density.value === d) return
-  emit('update:density', d)
-}
-
-function setToolbarSort(s: GallerySort): void {
-  if (gallery.sort === s) return
-  gallery.setSort(s)
-  void gallery.fetchPage()
-}
-
-/* Режим тегов: та же форма, что у папок и досок, — одна активная кнопка из
- * двух, без refetch (сетка не меняется, меняется только её чип-слой). */
-const tagModes = computed(() => [
-  { id: 'tile', value: true, label: t('mv.galleryV2.tagModeTile') },
-  { id: 'hover', value: false, label: t('mv.galleryV2.tagModeHover') },
-] as const)
-
-function selectTagMode(visible: boolean): void {
-  if (props.tagsVisible === visible) return
-  emit('update:tags-visible', visible)
-}
-
-const isToolbarFolderActive = (id: ToolbarFolderId): boolean => gallery.folders.includes(id)
-
-/* Single-select seg: exactly one folder id in the store. */
-function selectToolbarFolder(id: ToolbarFolderId): void {
-  if (gallery.folders.length === 1 && gallery.folders[0] === id) return
-  gallery.setFolders([id])
-  void gallery.fetchPage()
-}
-
-/* Board pills mirror the v1 derivation verbatim: All+total first, then live
- * sites alphabetical; zero-count sites never render. The counts object is
- * defensive ({} until the backend serves site_counts). */
-const boardPills = computed<ToolbarBoardPill[]>(() => {
-  const counts = gallery.siteCounts ?? {}
-  const live: ToolbarBoardPill[] = Object.keys(counts)
-    .filter((site) => (counts[site] ?? 0) > 0)
-    .sort((a, b) => a.localeCompare(b))
-    .map((site) => ({ id: site, label: site, count: counts[site] ?? 0 }))
-  return [{ id: 'all', label: t('mv.gallery.boardsAll'), count: gallery.total }, ...live]
+const {
+  t, gallery, density, TOOLBAR_PAGE_SIZES, TOOLBAR_DENSITIES, TOOLBAR_FOLDERS, TOOLBAR_SORTS,
+  tagModes, boardPills, isToolbarFolderActive, setFlowVariant, toggleToolbarFetched,
+  setToolbarPageSize, selectToolbarDensity, setToolbarSort, selectTagMode, selectToolbarFolder,
+  selectToolbarBoard,
+} = useV2Toolbar(props, {
+  onDensity: (d) => emit('update:density', d),
+  onTagsVisible: (v) => emit('update:tags-visible', v),
 })
-
-/* Click: setBoard (resets page, writes board= in the URL, omitted when all)
- * + fetchPage (sends site=<board>, 'all' = no key). Store already does both. */
-function selectToolbarBoard(id: string): void {
-  if (id === gallery.board) return
-  gallery.setBoard(id)
-  void gallery.fetchPage()
-}
 </script>
 
 <style scoped>
-/* Toolbar groups row: wraps onto new lines, never scrolls. */
+/* Пин-контракт: .gv2-toolbar-groups/.gv2-seg/.gv2-pill и reduce-гейт читают
+ * тесты сырым текстом — остальные правила в gv2Toolbar.css. */
 .gv2-toolbar-groups {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 18px;
   align-items: center;
 }
-.gv2-tgroup {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.gv2-tlabel {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--v2c-on-surface-variant);
-}
-/* Folder label icon row (D-FOLDER-ICON): static alignment only, no motion. */
-.gv2-tlabel-ico {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-/* Segmented strip: pill container, buttons wrap as wholes. */
 .gv2-seg {
   display: inline-flex;
   flex-wrap: wrap;
@@ -349,38 +219,6 @@ function selectToolbarBoard(id: string): void {
   padding: 3px;
   gap: 2px;
   min-width: 0;
-}
-.gv2-seg button {
-  border: 0;
-  background: transparent;
-  color: var(--v2c-on-surface-variant);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 6px 14px;
-  border-radius: 10px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.gv2-seg button.on {
-  background: var(--v2c-primary);
-  color: #fff;
-}
-.gv2-seg button:not(.on):hover {
-  color: var(--v2c-on-surface);
-}
-/* Count chip inside board seg buttons (v1 .cnt values on v2 tokens). */
-.gv2-seg .gv2-cnt {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 10px;
-  background: var(--v2c-primary-container);
-  color: var(--v2c-on-primary-container);
-}
-.gv2-seg button.on .gv2-cnt {
-  background: rgb(255 255 255 / 0.22);
-  color: #fff;
 }
 /* Pill: tags toggle. */
 .gv2-pill {
@@ -397,47 +235,7 @@ function selectToolbarBoard(id: string): void {
   cursor: pointer;
   font-family: inherit;
 }
-.gv2-pill:hover {
-  color: var(--v2c-on-surface);
-  background: var(--v2c-surface-container-high);
-}
-.gv2-pill.on {
-  border-color: var(--v2c-primary);
-  color: var(--v2c-on-surface);
-}
-.gv2-pill .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--v2c-primary);
-  flex: none;
-}
-.gv2-seg button:focus-visible,
-.gv2-pill:focus-visible,
-.gv2-reopen:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--v2c-primary-container);
-}
-/* Reopen restores a hidden sidebar — it unpins nothing: the panels are
- * permanently docked and no pin/unpin toggle exists anywhere. Static
- * hover only (T9 sweep must see zero live motion decls here). */
-.gv2-reopen {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 13px;
-  border-radius: 10px;
-  background: var(--v2c-primary);
-  border: 0;
-  color: #fff;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-/* No transitions or animations anywhere above, so there is nothing
- * that could move for a reduced-motion user to suppress. */
+/* No motion above, so there is nothing a reduced-motion user could need. */
 @media (prefers-reduced-motion: reduce) {
   .gv2-toolbar-groups,
   .gv2-seg,
@@ -448,3 +246,4 @@ function selectToolbarBoard(id: string): void {
   }
 }
 </style>
+<style scoped src="./gv2Toolbar.css"></style>

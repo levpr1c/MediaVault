@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { motion } from 'motion-v'
 import AppHeader from '../shared/AppHeader.vue'
 import SettingsDropdown from './SettingsDropdown.vue'
+import SettingSwitch from './components/SettingSwitch.vue'
 import { useSettingsStore } from './stores/useSettingsStore'
 import { useNotify, NotifyHost } from '../shared/notify'
 
@@ -19,6 +20,7 @@ const activeTab = ref<TabId>('appearance')
 const browserCache = ref('default')
 const themeChoice = ref('dark')
 const languageChoice = ref<string>(locale.value)
+const showGalleryTagsChoice = ref(store.showGalleryTags)
 
 // ─── Уровень эффектов: per-device cookie (T0-скрипт в шаблонах читает
 // mv-effects-level при каждой загрузке). Cookie приоритетнее стора. ─────────
@@ -39,6 +41,7 @@ const usernamePassword = ref('')
 // ─── Синхронизация формы со стором ──────────────────────────────────────────
 function syncFromStore(): void {
   browserCache.value = store.browserCache
+  showGalleryTagsChoice.value = store.showGalleryTags
   // Cookie отсутствует → активная кнопка едет за стором (иначе после async
   // loadSettings она «застряла» бы на seed-значении). Cookie есть → cookie wins.
   if (readCookieLevel() === null) {
@@ -91,6 +94,13 @@ function onBrowserCacheChange(): void {
   void run(() => store.save({ browser_cache: next }), t('settings.saved')).finally(() => {
     // на ошибке стор не изменился → вернуть select к сохранённому значению
     browserCache.value = store.browserCache
+  })
+}
+
+function onShowGalleryTagsChange(next: boolean): void {
+  showGalleryTagsChoice.value = next
+  void run(() => store.save({ show_gallery_tags: next }), t('settings.saved')).finally(() => {
+    showGalleryTagsChoice.value = store.showGalleryTags
   })
 }
 
@@ -320,6 +330,17 @@ function cancelDisable2fa(): void {
             @change="onBrowserCacheChange"
           />
         </motion.div>
+
+        <!-- Теги на карточках галереи: выключено = чипы и имя только по наведению -->
+        <SettingSwitch
+          :model-value="showGalleryTagsChoice"
+          switch-id="st-show-gallery-tags"
+          :delay="0.25"
+          @change="onShowGalleryTagsChange"
+        >
+          <label class="st-label" for="st-show-gallery-tags">{{ t('settings.showGalleryTags.label') }}</label>
+          <div class="st-hint">{{ t('settings.showGalleryTags.description') }}</div>
+        </SettingSwitch>
       </motion.section>
 
       <!-- ─── ACCOUNT SECTION ─── -->

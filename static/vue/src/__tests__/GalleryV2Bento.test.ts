@@ -220,13 +220,24 @@ describe('GalleryV2Bento (T5) — fixed tile height + cover, blur deleted', () =
 })
 
 describe('GalleryV2Bento (T5) — pill-cut (W4-5, D-PILL-CUT)', () => {
-  it('btags renders the FULL item tag list as chips with no +N and no taglist node', async () => {
+  it('btags renders every CONTENT tag as chips, META excluded, no +N and no taglist node', async () => {
+    /* META-теги (`photo`, `3:4`) в чипы не идут: 2728 из 2832 строк живого
+     корпуса не содержат содержательных тегов, поэтому пилюль `photo` висел
+     бы под именем почти у каждой карточки. Порядок и группировка по
+     категориям при этом сохраняются. */
     const w = mountGrid([MANY_TAGS])
     await flushPromises()
     const chips = w.findAll('[data-testid="gv2-bento-btags"] .gv2-bento-chip')
-    expect(chips.map((c) => c.text())).toEqual(['cat', 'dog', 'bird', 'fish', 'tree', 'photo', '3:4'])
+    expect(chips.map((c) => c.text())).toEqual(['cat', 'dog', 'bird', 'fish', 'tree'])
     expect(w.find('[data-testid="gv2-bento-btags"]').text()).not.toContain('+')
     expect(w.find('[data-testid="gv2-bento-taglist"]').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('карточка, у которой все теги META, не рисует строку чипов вовсе', async () => {
+    const w = mountGrid([{ ...FEW_TAGS, tags: 'photo,3:4' }])
+    await flushPromises()
+    expect(w.find('[data-testid="gv2-bento-btags"]').exists()).toBe(false)
     w.unmount()
   })
 

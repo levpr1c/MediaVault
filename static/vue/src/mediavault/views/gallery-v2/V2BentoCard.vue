@@ -93,6 +93,7 @@ import {
   galleryTagChipStyle,
   orderedGalleryTags,
 } from '../../components/gallery/useLightboxBridge'
+import { isMetaTag } from '../../components/gallery/galleryTags'
 
 /* Bento tile: ФИКСИРОВАННАЯ высота + один превью-слой с cover + meta-колонка.
  * Размытый bg-fill удалён: при фиксированной высоте плитки единственный
@@ -117,7 +118,15 @@ const gates = useDownloadGates()
 const shellRole = readShellAuth().role
 const deviceOn = computed<boolean>(() => deviceDownloadEnabled(shellRole, gates.value.devicePreset))
 
-const displayTags = computed(() => orderedGalleryTags(props.item.tags ?? ''))
+/* META-теги (`photo`, `animated`, `video`…) в чипы не идут: в живом корпусе
+   2728 из 2832 строк не имеют содержательных тегов, то есть чип `photo`
+   висел бы под именем почти у каждой карточки. То же, что делает
+   contentTags() для плитки V3Tile; здесь фильтруем результат
+   orderedGalleryTags, а НЕ подменяем функцию — подмена потеряла бы
+   группировку по категориям и порядок вывода. */
+const displayTags = computed(() =>
+  orderedGalleryTags(props.item.tags ?? '').filter((t) => !isMetaTag(t.tag)),
+)
 
 /* W1-6 (D-B08): один /api/thumbnail <img> для КАЖДОГО типа, видео включительно.
  * Раньше превью дублировалось (bg + main на одном URL) — второй слой жил

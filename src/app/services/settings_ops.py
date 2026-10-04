@@ -14,7 +14,11 @@ from ..helpers import _set_log_level
 _SETUP_DEPLOYMENT_MODES = frozenset({'personal', 'public'})
 
 # Пути/бэкенды/метрики/креды меняет только admin; это косметика (D6).
-_USER_EDITABLE_SETTINGS_KEYS = frozenset({'theme', 'effects_level', 'effects', 'three_bg', 'browser_cache'})
+# show_gallery_tags — переключатель «теги по наведению» в галерее.
+# Имя без префикса gallery_ уже занят подпапкой gallery_dir.
+_USER_EDITABLE_SETTINGS_KEYS = frozenset({
+    'theme', 'effects_level', 'effects', 'three_bg', 'browser_cache', 'show_gallery_tags',
+})
 
 # backward compat: accept old flat keys, convert to per-site
 _OLD_FLAT_KEYS = [
@@ -75,6 +79,8 @@ def apply_settings_update(data: dict[str, Any], *, is_admin: bool) -> dict[str, 
     for k in _SETTINGS_DIRECT_KEYS:
         if k in data:
             s[k] = os.path.expanduser(data[k]) if k == 'media_dir' else data[k]
+    if 'show_gallery_tags' in data:
+        s['show_gallery_tags'] = bool(data['show_gallery_tags'])
     if 'deployment' in data:
         s['deployment'] = data['deployment'] if data['deployment'] in _SETUP_DEPLOYMENT_MODES else 'personal'
     if 'effects_level' in data or 'effects' in data or 'three_bg' in data:

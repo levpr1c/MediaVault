@@ -290,6 +290,10 @@
       "default": "Default",
       "nocache": "No cache"
     },
+    "showGalleryTags": {
+      "label": "Show tags on gallery cards",
+      "description": "Off — tags appear only while hovering a card"
+    },
     "paths": {
       "title": "Library paths"
     },

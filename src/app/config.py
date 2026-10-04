@@ -89,6 +89,7 @@ _DEFAULT_SETTINGS = {
     'effects_level': 3,
     'cache_buster': 0, 'startup_scan_count': 0, 'startup_scan_dir': '',
     'fetch_backend': {}, 'browser_cache': 'default',
+    'show_gallery_tags': True,
     'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
     'downloads_dir': 'Downloads', 'log_level': 'info',
     'prefetch_jr_gallery': True,
@@ -137,6 +138,7 @@ def load_settings() -> dict:
         s = dict(_DEFAULT_SETTINGS)
     s.setdefault('fetch_backend', {})
     s.setdefault('browser_cache', 'default')
+    s.setdefault('show_gallery_tags', True)
     s.setdefault('three_bg', True)
     s.setdefault('gallery_dir', 'Gallery')
     s.setdefault('comics_dir', 'Comics')

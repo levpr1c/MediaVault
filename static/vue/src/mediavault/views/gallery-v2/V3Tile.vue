@@ -154,6 +154,8 @@ function onHoverOut(): void {
   /* Плитка обязана занять всю высоту ячейки: ячейку sizing задаёт пакер, и без
      этого плитка схлопывалась до содержимого, оставляя пустое место снизу. */
   height: 100%;
+  /* Якорь для мета-строки, которая в режиме «по наведению» лежит поверх кадра. */
+  position: relative;
   min-width: 0;
   overflow: hidden;
   overflow-anchor: none;
@@ -263,6 +265,22 @@ function onHoverOut(): void {
 .gv3-tile[data-tags='hover']:hover .gv3-meta,
 .gv3-tile[data-tags='hover']:focus-within .gv3-meta {
   opacity: 1 !important;
+}
+/* Режим «по наведению»: мета-строка не должна резервировать высоту.
+   Замер: .gv3-meta = 67px при opacity 0, поэтому фото получало 322 из 391 —
+   в светлой теме это белая полоса во всю ширину клетки. Выходим из потока и
+   кладём мета поверх кадра; по наведению она проявляется (правило выше).
+   Только при hover: hover — на тач-устройствах мета видна всегда, и если бы
+   она лежала поверх фото, то навсегда закрыла бы нижний край кадра. */
+@media (hover: hover) {
+  .gv3-tile[data-tags='hover'] .gv3-meta {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 3;
+    padding: 24px 12px 10px;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.75), rgb(0 0 0 / 0));
+  }
+  .gv3-tile[data-tags='hover'] .gv3-name { color: #fff; }
 }
 /* Без курсора наведения чипы недостижимы: показываем всегда. */
 @media (hover: none) {

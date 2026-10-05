@@ -1,7 +1,6 @@
-"""Настройка show_gallery_tags — переключатель «теги по наведению».
+"""Настройка show_gallery_tags — режим тегов галереи.
 
-Красный контракт (RED). Ключа `show_gallery_tags` нет ни в одном из четырёх
-мест, которые обязаны его знать:
+Ключа `show_gallery_tags` нет ни в одном из четырёх мест, которые обязаны его знать:
 
   1. src/app/services/settings_ops.py:22  _USER_EDITABLE_SETTINGS_KEYS — иначе
      не-админский POST будет отфильтрован целиком (misc.py → apply_settings_update,
@@ -25,11 +24,13 @@ tests/test_settings_metrics.py:48-61. Поэтому `ok: true` НЕ являе�
 import contextlib
 import json
 import os
+import re
+from pathlib import Path
 
 import pytest
 
 import app.state as _app_state
-from app.config import SETTINGS_FILE, load_settings
+from app.config import _DEFAULT_SETTINGS, SETTINGS_FILE, load_settings
 
 
 @pytest.fixture(autouse=True)
@@ -77,43 +78,47 @@ def _read_settings() -> dict:
 def test_show_gallery_tags_non_admin_can_toggle(user_client):
     """(a) user POST {show_gallery_tags: False} → 200, значение применено и лежит в файле.
 
-    И обратно: True → False → True. Требование S2 плана — «после перезагрузки
-    страницы карточки чистые. И обратно».
+    И обратно: False → True → False: значение обязано переживать перезагрузку
+    страницы (его выбирает тулбар, «На плитке» / «По наведению»).
     """
-    _write_settings({'show_gallery_tags': True})
+    _write_settings({'show_gallery_tags': False})
 
-    resp = user_client.post('/api/settings', json={'show_gallery_tags': False})
+    resp = user_client.post('/api/settings', json={'show_gallery_tags': True})
     assert resp.status_code == 200, resp.text
     assert resp.json() == {'ok': True, 'scan_needed': False}
 
     # Значение применено — а не просто принято хендлером без записи.
-    assert user_client.get('/api/settings').json()['show_gallery_tags'] is False
-    assert _read_settings()['show_gallery_tags'] is False
-
-    back = user_client.post('/api/settings', json={'show_gallery_tags': True})
-    assert back.status_code == 200, back.text
     assert user_client.get('/api/settings').json()['show_gallery_tags'] is True
     assert _read_settings()['show_gallery_tags'] is True
 
+    back = user_client.post('/api/settings', json={'show_gallery_tags': False})
+    assert back.status_code == 200, back.text
+    assert user_client.get('/api/settings').json()['show_gallery_tags'] is False
+    assert _read_settings()['show_gallery_tags'] is False
 
-# ── (b) дефолт при отсутствии ключа в settings.json = True ───────────────
-def test_show_gallery_tags_defaults_true_when_key_absent(auth_client):
-    """(b) отсутствие ключа → show_gallery_tags == True. Два случая: файла нет и файл есть.
 
-    Второй случай важен отдельно: при существующем settings.json дефолт даёт
-    ТОЛЬКО setdefault-блок load_settings (config.py:221-240), потому что
-    `_DEFAULT_SETTINGS` там не участвует. Запись только в _DEFAULT_SETTINGS
-    этот тест не пройдёт.
+# ── (b) дефолт при отсутствии ключа в settings.json = False ──────────────
+def test_show_gallery_tags_defaults_false_when_key_absent(auth_client):
+    """(b) отсутствие ключа → show_gallery_tags == False (режим «по наведению»).
+
+    Два случая: файла нет и файл есть. Второй важен отдельно — при
+    существующем settings.json дефолт даёт ТОЛЬКО setdefault-блок load_settings
+    (config.py:221-240), потому что `_DEFAULT_SETTINGS` там не участвует, так
+    что запись только в _DEFAULT_SETTINGS этот тест не пройдёт.
+
+    Переключателя на странице настроек больше нет: режим выбирается
+    seg-группой TAGS в тулбаре галереи, поэтому дефолт обязан совпадать с
+    фронтовым DEFAULT_SHOW_GALLERY_TAGS (mediavault/composables/useGalleryTags).
     """
     with contextlib.suppress(FileNotFoundError):
         os.unlink(SETTINGS_FILE)
-    assert load_settings()['show_gallery_tags'] is True
-    assert auth_client.get('/api/settings').json()['show_gallery_tags'] is True
+    assert load_settings()['show_gallery_tags'] is False
+    assert auth_client.get('/api/settings').json()['show_gallery_tags'] is False
 
     # settings.json существует, ключа в нём нет.
     _write_settings({'theme': 'dark'})
-    assert load_settings()['show_gallery_tags'] is True
-    assert auth_client.get('/api/settings').json()['show_gallery_tags'] is True
+    assert load_settings()['show_gallery_tags'] is False
+    assert auth_client.get('/api/settings').json()['show_gallery_tags'] is False
 
 
 # ── (c) admin-only ключи для не-админа по-прежнему отбрасываются ──────────
@@ -149,3 +154,20 @@ def test_show_gallery_tags_does_not_open_admin_only_keys(user_client):
     # metrics_token не-админу и в GET не отдаётся (misc.py:196-197 стрипает 4 ключа),
     # поэтому проверить его можно только файлом — что выше и сделано.
     assert 'metrics_token' not in user_client.get('/api/settings').json()
+
+
+# ── (d) фронтовый дефолт обязан совпадать с бэкенд-дефолтом ──────────────
+def test_frontend_default_matches_backend_default():
+    """(d) DEFAULT_SHOW_GALLERY_TAGS в mediavault/composables/useGalleryTags.ts == бэкенд-дефолту.
+
+    Дефолт продублирован в двух языках намеренно (mediavault-чанк не тянет стор
+    настроек), и разъехаться они могут молча: бэкенд отдаст False, фронт
+    нарисует дефолт-True на первом кадре, и чипы мигнут. Ключ читает только
+    тулбар (seg-группа TAGS), поэтому проверяем константу, а не UI.
+    """
+    ts = Path(__file__).resolve().parents[1] / 'static/vue/src/mediavault/composables/useGalleryTags.ts'
+    m = re.search(r'export const DEFAULT_SHOW_GALLERY_TAGS\s*=\s*(\w+)', ts.read_text(encoding='utf-8'))
+    assert m, f'не найдена DEFAULT_SHOW_GALLERY_TAGS в {ts}'
+    frontend = m.group(1)
+    assert frontend == 'false', f'фронт ждёт {frontend}, бэкенд отдаёт {_DEFAULT_SETTINGS["show_gallery_tags"]}'
+    assert _DEFAULT_SETTINGS['show_gallery_tags'] is False

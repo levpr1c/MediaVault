@@ -1,8 +1,9 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useGallery } from '../../stores/useGallery'
-import type { GallerySort } from '../../stores/useGallery'
+import type { GalleryLayout, GallerySort } from '../../stores/useGallery'
 import type { Density } from '../../components/gallery/density'
+import type { WallSizing } from './v2WallSizing'
 
 /* Списки выбора и действия тулбара (D-STORE: общий useGallery.ts только на
  * чтение). Плоский инструментарий стенда — ни вью, ни этот файл ничего не
@@ -13,22 +14,36 @@ import type { Density } from '../../components/gallery/density'
  * (props/emit) остался в .vue. */
 
 /* Плотность принадлежит виду (useV2Gallery), поэтому приходит пропом, а
- * тулбар только показывает и эмитит (идиома update:density). */
+ * тулбар только показывает и эмитит (идиома update:density). Модель размера
+ * стены — такой же преф вида, поэтому едет тем же маршрутом (update:sizing). */
 export interface ToolbarProps {
   density: Density
   tagsVisible: boolean
+  /** 'fixed' = одинаковая клетка, 'rows' = выровненные ряды. */
+  sizing: WallSizing
 }
 
 /* Колбэки вместо emit: типы остаются явными, и .vue не тащит типы эмитов. */
 export interface ToolbarEmits {
   onDensity: (density: Density) => void
   onTagsVisible: (tagsVisible: boolean) => void
+  onSizing: (sizing: WallSizing) => void
 }
 
 export interface ToolbarBoardPill {
   id: string
   label: string
   count: number
+}
+
+/** Строка seg-группы LAYOUT: кнопка = выбор модели раскладки. */
+export interface LayoutModeRow {
+  id: 'masonry' | 'rows' | 'bento'
+  testid: string
+  label: string
+  /** Что получит стена при выборе; null = bento не стена и размера не имеет. */
+  sizing: WallSizing | null
+  on: boolean
 }
 
 export type ToolbarFolderId = 'all' | 'gallery' | 'comics' | 'downloads'
@@ -89,12 +104,54 @@ export function useV2Toolbar(props: ToolbarProps, emit: ToolbarEmits) {
     return [{ id: 'all', label: t('mv.gallery.boardsAll'), count: gallery.total }, ...live]
   })
 
-  /* Layout flip: same shape as the v1 flow-variant switch (mode guard +
-   * setLayout, which writes layout= in the URL), plus a refetch so the
-   * grid slot re-renders from the server on every toolbar action. */
-  function setFlowVariant(l: string): void {
+  /* LAYOUT seg: три модели. Первые две — стена (одинаковая клетка против
+   * выровненных рядов переменной ширины), третья — bento, у которой модели
+   * размера нет. Активна ровно одна: bento владеет веткой стора сам, а внутри
+   * masonry ветки выбор размера принадлежит префу вида (props.sizing) — и
+   * поэтому РАЗНЫЕ режимы могут прийти одновременно (например layout=bento в
+   * URL поверх сохранённого sizing=rows): тогда активен bento, а не ряды. */
+  const layoutModes = computed<LayoutModeRow[]>(() => {
+    const bento = gallery.layout === 'bento'
+    const rows = props.sizing === 'rows'
+    return [
+      {
+        id: 'masonry',
+        testid: 'gv2-mode-masonry',
+        label: t('mv.galleryV2.layoutMasonry'),
+        sizing: 'fixed',
+        on: !bento && !rows,
+      },
+      {
+        id: 'rows',
+        testid: 'gv2-mode-rows',
+        label: t('mv.galleryV2.layoutRows'),
+        sizing: 'rows',
+        on: !bento && rows,
+      },
+      {
+        id: 'bento',
+        testid: 'gv2-mode-bento',
+        label: t('mv.galleryV2.layoutBento'),
+        sizing: null,
+        on: bento,
+      },
+    ]
+  })
+
+  /* Клик по LAYOUT: две вещи с разными последствиями.
+   *
+   *  1. Модель размера — ПРЕФ ВИДА: emit, без записи в стор и без перезапроса,
+   *     потому что набор плиток не меняется, меняется только их раскладка.
+   *  2. Раскладка — СТОР: setLayout пишет layout= в URL, а перезапрос страницы
+   *     нужен, чтобы сцена перерисовала сетку из сервера (идиома в1 переключателя
+   *     потока: mode-guard + setLayout + fetchPage). Повтор по активной строке
+   *     молчит, как и во всех остальных сегментах. */
+  function selectLayoutMode(row: LayoutModeRow): void {
+    if (row.sizing !== null && props.sizing !== row.sizing) emit.onSizing(row.sizing)
+    const want: GalleryLayout = row.id === 'bento' ? 'bento' : 'masonry'
+    if (gallery.layout === want) return
     if (gallery.mode !== 'flow') gallery.setMode('flow')
-    if (gallery.layout !== l) gallery.setLayout(l)
+    gallery.setLayout(want)
     void gallery.fetchPage()
   }
 
@@ -147,6 +204,7 @@ export function useV2Toolbar(props: ToolbarProps, emit: ToolbarEmits) {
     t,
     gallery,
     density,
+    layoutModes,
     TOOLBAR_PAGE_SIZES,
     TOOLBAR_DENSITIES,
     TOOLBAR_FOLDERS,
@@ -154,7 +212,7 @@ export function useV2Toolbar(props: ToolbarProps, emit: ToolbarEmits) {
     tagModes,
     boardPills,
     isToolbarFolderActive,
-    setFlowVariant,
+    selectLayoutMode,
     toggleToolbarFetched,
     setToolbarPageSize,
     selectToolbarDensity,

@@ -18,22 +18,16 @@
       <span class="gv2-tlabel" aria-hidden="true">{{ t('mv.galleryV2.layoutLabel') }}</span>
       <div class="gv2-seg" role="group" :aria-label="t('mv.galleryV2.layoutLabel')">
         <button
+          v-for="row in layoutModes"
+          :key="row.id"
           type="button"
-          :class="{ on: gallery.layout === 'masonry' }"
-          :aria-pressed="gallery.layout === 'masonry'"
-          data-testid="gv2-mode-masonry"
-          @click="setFlowVariant('masonry')"
+          :class="{ on: row.on }"
+          :aria-pressed="row.on"
+          :data-layout="row.id"
+          :data-testid="row.testid"
+          @click="selectLayoutMode(row)"
         >
-          {{ t('mv.galleryV2.layoutMasonry') }}
-        </button>
-        <button
-          type="button"
-          :class="{ on: gallery.layout === 'bento' }"
-          :aria-pressed="gallery.layout === 'bento'"
-          data-testid="gv2-mode-bento"
-          @click="setFlowVariant('bento')"
-        >
-          {{ t('mv.galleryV2.layoutBento') }}
+          {{ row.label }}
         </button>
       </div>
     </div>
@@ -168,6 +162,7 @@
 import { PhFolder, PhList } from '@phosphor-icons/vue'
 import { GALLERY_SORT_CYCLE } from '../../stores/useGallery'
 import type { Density } from '../../components/gallery/density'
+import type { WallSizing } from './v2WallSizing'
 import { useV2Toolbar } from './useV2Toolbar'
 
 const props = withDefaults(
@@ -177,11 +172,14 @@ const props = withDefaults(
     sidebarHidden?: boolean
     /* Режим тегов: true = чипы видны всегда, false (дефолт) = по наведению. */
     tagsVisible?: boolean
+    /* Модель размера стены: 'rows' (выровненные ряды) или 'fixed' (клетка). */
+    sizing?: WallSizing
   }>(),
   {
     density: 'M',
     sidebarHidden: false,
     tagsVisible: false,
+    sizing: 'fixed',
   },
 )
 
@@ -189,16 +187,18 @@ const emit = defineEmits<{
   'update:density': [density: Density]
   'show-sidebar': []
   'update:tags-visible': [tagsVisible: boolean]
+  'update:sizing': [sizing: WallSizing]
 }>()
 
 const {
-  t, gallery, density, TOOLBAR_PAGE_SIZES, TOOLBAR_DENSITIES, TOOLBAR_FOLDERS, TOOLBAR_SORTS,
-  tagModes, boardPills, isToolbarFolderActive, setFlowVariant, toggleToolbarFetched,
-  setToolbarPageSize, selectToolbarDensity, setToolbarSort, selectTagMode, selectToolbarFolder,
-  selectToolbarBoard,
+  t, gallery, density, layoutModes, TOOLBAR_PAGE_SIZES, TOOLBAR_DENSITIES, TOOLBAR_FOLDERS,
+  TOOLBAR_SORTS, tagModes, boardPills, isToolbarFolderActive, selectLayoutMode,
+  toggleToolbarFetched, setToolbarPageSize, selectToolbarDensity, setToolbarSort, selectTagMode,
+  selectToolbarFolder, selectToolbarBoard,
 } = useV2Toolbar(props, {
   onDensity: (d) => emit('update:density', d),
   onTagsVisible: (v) => emit('update:tags-visible', v),
+  onSizing: (s) => emit('update:sizing', s),
 })
 </script>
 

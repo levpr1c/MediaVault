@@ -6,6 +6,7 @@ const EXPECTED_KEYS = [
   'title',
   'layoutLabel',
   'layoutMasonry',
+  'layoutRows',
   'layoutBento',
   'tagsPillAll',
   'tagsPillOnly',

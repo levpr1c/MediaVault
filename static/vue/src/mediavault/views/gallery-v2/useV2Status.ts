@@ -2,17 +2,28 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useGallery } from '../../stores/useGallery'
 import type { Density } from '../../components/gallery/density'
+import type { WallSizing } from './v2WallSizing'
 import type { Ref } from 'vue'
 
 /* Формула статусной строки (D12). Текст только — кнопок здесь нет.
  *
  * Диапазон X–Y из Z: постраничные режимы читают правду URL
  * (page/perPage/total), All читает загруженный префикс (1–items.length), чтобы
- * частичные чанки по 200 честно показывали, что видно на самом деле. */
+ * частичные чанки по 200 честно показывали, что видно на самом деле.
+ *
+ * {layout} показывает МОДЕЛЬ, а не имя ветки стора: у стены их две (fixed /
+ * rows), и слово «masonry» в статусе вводило бы в заблуждение ровно в том
+ * режиме, который пользователь только что выбрал. Ветка bento модели размера не
+ * имеет и остаётся именем ветки. */
 
 type GalleryStore = ReturnType<typeof useGallery>
 
-export function useV2Status(gallery: GalleryStore, density: Readonly<Ref<Density>>, isAllMode: Readonly<Ref<boolean>>) {
+export function useV2Status(
+  gallery: GalleryStore,
+  density: Readonly<Ref<Density>>,
+  isAllMode: Readonly<Ref<boolean>>,
+  wallSizing: Readonly<Ref<WallSizing>>,
+) {
   const { t } = useI18n()
 
   /* Буква плотности для статуса: тот же ref, что у сегмента тулбара и у обоих
@@ -42,7 +53,7 @@ export function useV2Status(gallery: GalleryStore, density: Readonly<Ref<Density
     t('mv.galleryV2.status', {
       shown: `${rangeFirst.value}–${rangeLast.value}`,
       total: gallery.total,
-      layout: gallery.layout,
+      layout: gallery.layout === 'bento' ? 'bento' : wallSizing.value,
       size: previewSize(),
       folder: folderLabel(),
       sort: gallery.sort,

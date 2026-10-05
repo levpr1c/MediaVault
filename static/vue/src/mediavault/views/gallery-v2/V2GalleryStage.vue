@@ -34,6 +34,7 @@
       v-else
       :items="items"
       :density="density"
+      :sizing="sizing"
       :loading="loading"
       :error="error"
     >
@@ -54,6 +55,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GalleryItem, GalleryLayout } from '../../stores/useGallery'
 import type { Density } from '../../components/gallery/density'
+import type { WallSizing } from './v2WallSizing'
 import { targetHeightFor } from '../../components/gallery/density'
 import V2JustifiedWall from './V2JustifiedWall.vue'
 import V2BentoGrid from './V2BentoGrid.vue'
@@ -81,10 +83,18 @@ const props = withDefaults(
     loading?: boolean
     error?: string | null
     layout?: GalleryLayout
+    /** Модель размера стены: 'fixed' = одинаковая клетка, 'rows' = ряды. */
+    sizing?: WallSizing
     /** true = чипы и имя только по наведению (ключ show_gallery_tags). */
     tagsOnHover?: boolean
   }>(),
-  { loading: false, error: null, layout: 'masonry', tagsOnHover: false },
+  {
+    loading: false,
+    error: null,
+    layout: 'masonry',
+    sizing: 'fixed',
+    tagsOnHover: false,
+  },
 )
 
 const emit = defineEmits<{

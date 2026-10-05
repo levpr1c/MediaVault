@@ -5,9 +5,9 @@
       <slot name="toolbar">
         <V2Toolbar
           :density="density" :sidebar-hidden="sidebarHidden"
-          :tags-visible="showTags"
+          :tags-visible="showTags" :sizing="wallSizing"
           @update:density="setDensity" @show-sidebar="showSidebar"
-          @update:tags-visible="onTagsVisible"
+          @update:tags-visible="onTagsVisible" @update:sizing="setWallSizing"
         />
       </slot>
     </div>
@@ -21,7 +21,7 @@
           <slot name="grid">
             <V2GalleryStage
               :items="gallery.items" :density="density" :layout="gallery.layout"
-              :loading="gallery.loading" :error="gallery.error"
+              :loading="gallery.loading" :error="gallery.error" :sizing="wallSizing"
               :tags-on-hover="tagsOnHover" @open="onOpen" @retry="onRetry"
             />
           </slot>
@@ -96,11 +96,11 @@ import V2Pagination from './V2Pagination.vue'
 
 const { t } = useI18n()
 const gallery = useGallery()
-const { density, setDensity } = useV2Gallery()
+const { density, setDensity, wallSizing, setWallSizing } = useV2Gallery()
 const { sidebarHidden, hideSidebar, showSidebar } = useV2Chrome()
 const { isAllMode, loadingMore, resolvePerPage, onPagerPage, appendPage, loadMore, onLoadMore } =
   useV2Paging(gallery)
-const { statusText } = useV2Status(gallery, density, isAllMode)
+const { statusText } = useV2Status(gallery, density, isAllMode, wallSizing)
 /* Режим тегов выбирается В ТУЛБАРЕ (группа TAGS), а хранится тем же ключом
  * show_gallery_tags, что и раньше: true = чипы на плитке видны всегда,
  * false = только по наведению. Переключателя в настройках больше нет —

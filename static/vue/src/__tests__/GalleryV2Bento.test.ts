@@ -376,27 +376,24 @@ describe('GalleryV2Bento (T5) — badges, no overlay (D-OVERLAY-CUT — pure vie
   })
 
   /* D-OVERLAY-CUT + D-PILL-CUT regression guard: pure viewer — badges +
-   * fname + thumb stay, overlay/open/pill nodes must NOT exist under any
-   * perm. W5-7 adds ONE minimal corner device icon (gv2-download): not an
-   * overlay resurrection (no Open, no panel, no focus layer). */
+   * fname + thumb stay, download/overlay/open/pill nodes must NOT exist under
+   * any perm. Скачивание в галерее отменено решением пользователя, поэтому
+   * бывший угловой значок gv2-download тоже удалён. */
 
-  it('card renders badges + fname + thumb + device icon AND has no overlay/open/pill nodes', async () => {
+  it('card renders badges + fname + thumb AND has no download/overlay/open/pill nodes', async () => {
     const w = mountGrid([FEW_TAGS])
     await flushPromises()
     const card = w.find('[data-testid="gv2-bento-card"]')
     expect(card.find('[data-testid="gv2-bento-overlay"]').exists()).toBe(false)
     expect(card.find('[data-testid="gv2-bento-open"]').exists()).toBe(false)
     expect(card.find('[data-testid="gv2-bento-download"]').exists()).toBe(false)
-    expect(card.find('[data-testid="gv2-download"]').exists()).toBe(true)
-    expect(card.find('[data-testid="gv2-download"]').attributes('href')).toBe(
-      '/api/media?path=' + encodeURIComponent(FEW_TAGS.path),
-    )
+    expect(card.find('[data-testid="gv2-download"]').exists()).toBe(false)
     expect(card.find('[data-testid="gv2-bento-retag"]').exists()).toBe(false)
     expect(card.find('[data-testid="gv2-bento-has-tags"]').exists()).toBe(false)
     expect(V2BentoCardSource).not.toContain('gv2-bento-overlay')
     expect(V2BentoCardSource).not.toContain('gv2-bento-open')
     expect(V2BentoCardSource).not.toContain('gv2-bento-download')
-    expect(V2BentoCardSource).toContain('gv2-download')
+    expect(V2BentoCardSource).not.toContain('gv2-download')
     expect(V2BentoCardSource).not.toMatch(/retag/i)
     expect(card.find('[data-testid="gv2-bento-main"]').exists()).toBe(true)
     expect(card.find('[data-testid="gv2-bento-fname"]').exists()).toBe(true)
@@ -412,24 +409,20 @@ describe('GalleryV2Bento (T5) — badges, no overlay (D-OVERLAY-CUT — pure vie
     w.unmount()
   })
 
-  it('device icon present when the download perm is granted (preset ON)', async () => {
-    setShellApp('user', '{"view":true,"download":true}')
-    const w = mountGrid([FEW_TAGS])
-    await flushPromises()
-    expect(w.find('[data-testid="gv2-download"]').exists()).toBe(true)
-    expect(w.find('[data-testid="gv2-bento-overlay"]').exists()).toBe(false)
-    w.unmount()
-    setShellApp(null, null)
-  })
-
-  it('device icon present when the download perm is denied (preset governs, not the perm)', async () => {
-    setShellApp('user', '{"view":true,"download":false}')
-    const w = mountGrid([FEW_TAGS])
-    await flushPromises()
-    expect(w.find('[data-testid="gv2-bento-overlay"]').exists()).toBe(false)
-    expect(w.find('[data-testid="gv2-bento-open"]').exists()).toBe(false)
-    expect(w.find('[data-testid="gv2-download"]').exists()).toBe(true)
-    w.unmount()
+  /* Пользователь решил: «скачиваний нет нигде в галерее, только в лайтбоксе».
+   * Раньше здесь стояла поштучная кнопка data-testid="gv2-download", и в Bento
+   * их было 60 — по одной на карточку. Теперь узла нет НЕЗАВИСИМО от прав и
+   * пресета, поэтому обе ветви прежних тестов склеены в одну отрицательную. */
+  it('поштучного скачивания на карточке нет ни при каком пресете', async () => {
+    for (const perms of ['{"view":true,"download":true}', '{"view":true,"download":false}']) {
+      setShellApp('user', perms)
+      const w = mountGrid([FEW_TAGS])
+      await flushPromises()
+      expect(w.find('[data-testid="gv2-download"]').exists()).toBe(false)
+      expect(w.find('[data-testid="gv2-bento-overlay"]').exists()).toBe(false)
+      expect(w.find('[data-testid="gv2-bento-open"]').exists()).toBe(false)
+      w.unmount()
+    }
     setShellApp(null, null)
   })
 

@@ -35,18 +35,6 @@
       <span v-else-if="isGif" class="gv2-bento-badge-gif" data-testid="gv2-bento-badge-gif">
         GIF
       </span>
-      <a
-        v-if="deviceOn"
-        :href="fullUrl"
-        download
-        tabindex="-1"
-        class="gv2-dl"
-        data-testid="gv2-download"
-        :aria-label="t('mv.gallery.tileDownload')"
-        @click.stop
-      >
-        <PhDownloadSimple :size="14" aria-hidden="true" />
-      </a>
       <span
         v-if="photoFull"
         class="gv-photo-preview"
@@ -86,9 +74,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhDownloadSimple, PhImageBroken, PhPlay } from '@phosphor-icons/vue'
+import { PhImageBroken, PhPlay } from '@phosphor-icons/vue'
+
 import type { GalleryItem } from '../../stores/useGallery'
-import { deviceDownloadEnabled, readShellAuth, useDownloadGates } from '../../utils/shellAuth'
 import {
   galleryTagChipStyle,
   orderedGalleryTags,
@@ -113,10 +101,11 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-/* W5-7 device corner icon (V2Card twin: top-left, z4, preset-gated, tabindex -1). */
-const gates = useDownloadGates()
-const shellRole = readShellAuth().role
-const deviceOn = computed<boolean>(() => deviceDownloadEnabled(shellRole, gates.value.devicePreset))
+/* Поштучного скачивания на карточке нет: пользователь решил «скачиваний нет
+ * нигде в галерее, только в лайтбоксе». Раньше здесь стояла угловая кнопка
+ * (идентификатор видел тест на сырой исходник) — в Bento их было 60, по одной
+ * на карточку. На её месте ничего не добавлено. */
+
 
 /* META-теги (`photo`, `animated`, `video`…) в чипы не идут: в живом корпусе
    2728 из 2832 строк не имеют содержательных тегов, то есть чип `photo`
@@ -277,24 +266,6 @@ onBeforeUnmount(() => {
   color: #fff;
   font-size: 11px;
   font-weight: 600;
-}
-/* W5-7 device corner icon (V2Card twin: top-left, z4, preset-gated). Static only. */
-.gv2-dl {
-  position: absolute;
-  z-index: 4;
-  top: 6px;
-  left: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
-}
-.gv2-dl:hover {
-  background: var(--v2c-primary);
 }
 /* Единственный превью-слой: cover ОБЯЗАТЕЛЕН, contain здесь был дефектом.
  * /api/thumbnail цент-кропит всё, что вне AR [9/21, 21/9]

@@ -20,6 +20,24 @@ function uvCssBlock(selector: string): string {
   return m ? m[1]! : ''
 }
 
+/* Shared shine/spring живут глобально в admin/style.css (групповые селекторы
+   через запятую — ищем чанк правила, содержащий точный селектор). */
+const SHARED_CSS = readFileSync(join(process.cwd(), 'src/admin/style.css'), 'utf8').replace(
+  /\/\*[\s\S]*?\*\//g,
+  '',
+)
+
+function sharedCssBlock(selector: string): string {
+  for (const chunk of SHARED_CSS.split('}')) {
+    const brace = chunk.indexOf('{')
+    if (brace === -1) continue
+    if (chunk.slice(0, brace).split(',').some((s) => s.trim() === selector)) {
+      return chunk.slice(brace + 1)
+    }
+  }
+  return ''
+}
+
 
 interface MockResponse {
   ok: boolean
@@ -507,22 +525,22 @@ describe('hasPerm', () => {
 /* ─── CSS-контракт эффектов (паттерн .db-tool: shine + spring) на ВСЕХ кнопках ─── */
 describe('uv-btn animation contract', () => {
   it('.uv-btn::after имеет shine-трансформацию translateX(-120%)', () => {
-    const block = uvCssBlock('.uv-btn::after')
+    const block = sharedCssBlock('.uv-btn::after')
     expect(block).toContain('transform: translateX(-120%)')
     expect(block).toContain('linear-gradient(105deg')
     expect(block).toContain('transition: transform 0.5s ease')
   })
 
   it('.uv-btn:hover:not(:disabled)::after смещает блик в translateX(280%)', () => {
-    const block = uvCssBlock('.uv-btn:hover:not(:disabled)::after')
+    const block = sharedCssBlock('.uv-btn:hover:not(:disabled)::after')
     expect(block).toContain('transform: translateX(280%)')
   })
 
   it('.uv-btn svg имеет spring-переход + hover/active scale', () => {
-    const block = uvCssBlock('.uv-btn svg')
+    const block = sharedCssBlock('.uv-btn svg')
     expect(block).toContain('transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)')
-    expect(uvCssBlock('.uv-btn:hover:not(:disabled) svg')).toContain('transform: scale(1.15)')
-    expect(uvCssBlock('.uv-btn:active:not(:disabled) svg')).toContain('transform: scale(0.9)')
+    expect(sharedCssBlock('.uv-btn:hover:not(:disabled) svg')).toContain('transform: scale(1.15)')
+    expect(sharedCssBlock('.uv-btn:active:not(:disabled) svg')).toContain('transform: scale(0.9)')
   })
 
   it('.uv-perm-collapse анимирует grid-template-rows 0fr↔1fr (выезжающее меню)', () => {

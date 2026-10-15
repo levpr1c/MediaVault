@@ -20,7 +20,7 @@ export interface DbTool {
   icon: Component
   danger?: boolean
   confirmKey?: string
-  kind: 'post' | 'sse' | 'rehash' | 'findDup'
+  kind: 'post' | 'sse' | 'rehash' | 'findDup' | 'saveFetched'
   endpoint?: string
 }
 
@@ -53,6 +53,7 @@ export function useDbTools(deps: {
     { id: 'rehash', labelKey: 'admin.database.rehash', icon: PhFingerprint, kind: 'rehash' },
     { id: 'find_duplicates', labelKey: 'admin.database.findDuplicates', icon: PhMagnifyingGlass, kind: 'findDup' },
     { id: 'remove_duplicates', labelKey: 'admin.database.removeDuplicates', icon: PhX, danger: true, kind: 'findDup' },
+    { id: 'save_fetched_tags', labelKey: 'admin.database.saveFetchedTags', icon: PhTag, kind: 'saveFetched' },
   ]
 
   const confirmTarget = ref<DbTool | null>(null)
@@ -83,8 +84,43 @@ export function useDbTools(deps: {
       case 'findDup':
         onOpenDuplicates()
         break
+      case 'saveFetched':
+        void saveFetchedTags()
+        break
       default:
         if (tool.endpoint) void runPost(tool.endpoint)
+    }
+  }
+
+  /**
+   * Save cached tags for every auto-scanned file — admin-side entry point for
+   * the auto-mode "save all from cache" button.
+   *
+   * Two steps because the write endpoint takes the scope as its argument: the
+   * auto_scan marker table supplies it, so files scanned in earlier sessions
+   * are covered too. Tags themselves come from the backend's in-process
+   * api_cache, which a restart empties — paths still resolve but carry none,
+   * so the 0/N reported below can be legitimately zero.
+   */
+  async function saveFetchedTags(): Promise<void> {
+    try {
+      const listResp = await fetch('/api/auto_scanned_paths')
+      if (!listResp.ok) throw new Error(await readError(listResp))
+      const { paths } = (await listResp.json()) as { paths?: string[] }
+      if (!paths || paths.length === 0) {
+        notify(t('admin.database.noScannedPaths'), 'info')
+        return
+      }
+      const resp = await fetch('/api/save_all_fetched', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths }),
+      })
+      if (!resp.ok) throw new Error(await readError(resp))
+      const data = (await resp.json()) as { saved?: number; total?: number }
+      notify(`${t('admin.database.savedFetchedTags')}: ${data.saved ?? 0}/${data.total ?? paths.length}`, 'success')
+    } catch (err) {
+      notify(errorText(err), 'error')
     }
   }
 

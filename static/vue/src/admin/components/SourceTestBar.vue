@@ -133,3 +133,82 @@ const geometry = computed<BarGeometry>(() =>
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Single-use: прогресс-бар только здесь (из PingTest удалён). */
+.pt-progress-bar-wrap {
+  width: 100%;
+  height: 20px;
+  background: var(--pt-track);
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
+}
+
+.pt-progress-bar {
+  height: 100%;
+  transition: width 0.3s ease;
+  /* Клип по ширине заполнения: SVG отрисован на всю ширину трека (деления
+     зафиксированы), а растущий бар просто «открывает» сегменты слева направо. */
+  overflow: hidden;
+}
+
+.pt-progress-bar--running {
+  background: linear-gradient(90deg, var(--surface2) 25%, var(--surface3) 50%, var(--surface2) 75%);
+  background-size: 200% 100%;
+  animation: lbShimmer 1.5s infinite;
+}
+
+.pt-progress-bar--done {
+  background: transparent;
+}
+
+.pt-progress-svg {
+  display: block;
+  height: 100%;
+  shape-rendering: geometricPrecision;
+}
+
+.pt-progress-svg polygon {
+  shape-rendering: geometricPrecision;
+}
+
+.pt-progress-seg--ok {
+  fill: var(--pt-ok);
+}
+
+.pt-progress-seg--error {
+  fill: var(--pt-err);
+}
+
+.pt-progress-seg--running {
+  fill: var(--pt-run);
+  animation: seg-pulse 1.2s ease-in-out infinite;
+}
+
+.pt-progress-seg--idle {
+  fill: var(--pt-idle);
+}
+
+.pt-progress-seam {
+  stroke: rgba(0, 0, 0, 0.55);
+  stroke-width: 1;
+}
+
+@keyframes lbShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes seg-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-progress-bar--running,
+  .pt-progress-seg--running {
+    animation: none !important;
+  }
+}
+</style>

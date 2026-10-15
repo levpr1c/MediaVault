@@ -4,16 +4,13 @@ import { useI18n } from 'vue-i18n'
 import { motion } from 'motion-v'
 import AppHeader from '../shared/AppHeader.vue'
 import SettingsDropdown from './SettingsDropdown.vue'
+import GalleryCardStyleToggle from './components/GalleryCardStyleToggle.vue'
 import { useSettingsStore } from './stores/useSettingsStore'
 import { useNotify, NotifyHost } from '../shared/notify'
 
 const { t, locale } = useI18n()
 const store = useSettingsStore()
 const { notify } = useNotify()
-
-// ─── Табы (D6: database-настройки переехали в админку) ──────────────────────
-type TabId = 'appearance' | 'account'
-const activeTab = ref<TabId>('appearance')
 
 // ─── Локальное состояние формы (синхронизируется со стором) ────────────────
 const browserCache = ref('default')
@@ -321,6 +318,21 @@ function cancelDisable2fa(): void {
           />
         </motion.div>
       </motion.section>
+
+      <!-- ─── GALLERY CARD STYLE (Todo 25) ─── -->
+      <!-- Owns the pre-existing `show_gallery_tags` key (config.py:186). It is a
+           CHILD, not another inline card body: this file is already 848 lines and
+           the control owns its own wrapping, its own labels and its own write
+           path. Deliberately NOT in the gallery toolbar — the toolbar's "card
+           style" is the store `layout`, a different setting. -->
+      <motion.div
+        class="st-card"
+        :initial="{ opacity: 0, y: 14 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.175 }"
+      >
+        <GalleryCardStyleToggle />
+      </motion.div>
 
       <!-- ─── ACCOUNT SECTION ─── -->
       <motion.section

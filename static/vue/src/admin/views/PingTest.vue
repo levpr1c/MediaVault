@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed, ref } from 'vue'
+import { onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePingTest } from '../composables/usePingTest'
 import { useSourceTestProgress } from '../composables/useSourceTestProgress'
 import SourceTestBar from '../components/SourceTestBar.vue'
-import type { PingResult, SourceTestResult, SourceInfo } from '../composables/usePingTest'
+import type { SourceInfo } from '../composables/usePingTest'
 
 const { t } = useI18n()
 
@@ -19,10 +19,8 @@ const {
   loadError,
   selectedSources,
   selectedTests,
-  sourceCapabilities,
   sourceTestResults,
   runningSources,
-  availableTests,
   testDisabled,
   loadSources,
   runTests,
@@ -34,15 +32,13 @@ const {
   customTag,
 } = usePingTest()
 
-let cleanup: (() => void) | null = null
-
 onMounted(() => {
   loadSources()
 })
 
 function handleRun() {
   if (isRunning.value) return
-  cleanup = runTests()
+  runTests()
 }
 
 function handleRetry() {
@@ -54,7 +50,7 @@ function handleCancel() {
 }
 
 const {
-  progressPercent, segmentData, barSegments, sourceList,
+  sourceList,
   expandedSources, toggleExpand,
 } = useSourceTestProgress({
   sources, results, totalSources, completedSources,
@@ -76,14 +72,6 @@ function getSourceMirror(id: string): string {
   return (found as (SourceInfo & { mirror_url?: string }) | undefined)?.mirror_url ?? ''
 }
 
-function getStatusIcon(r: PingResult | string | undefined): string {
-  const status = typeof r === 'string' ? r : r?.status
-  if (!status || status === 'testing') return '\u{1F7E1}'
-  if (status === 'ok') return '\u{1F7E2}'
-  if (status === 'skipped') return '\u26AA'
-  return '\u{1F534}'
-}
-
 function formatMs(val: number | undefined): string {
   if (val == null) return '—'
   return `${val.toLocaleString()} ms`
@@ -99,17 +87,6 @@ function formatSize(bytes: number | undefined): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function getDotClass(id: string, test: string): string {
-  if (!selectedTests.value.has(test)) return 'pt-dot-idle'
-  const step = sourceTestResults[id]?.steps?.[test]
-  if (!step) {
-    if (runningSources.value.has(id) && sourceTestResults[id]?.currentStep === test)
-      return 'pt-dot-running'
-    return 'pt-dot-idle'
-  }
-  return step.ok ? 'pt-dot-ok' : 'pt-dot-error'
 }
 
 // ── Test labels (i18n) ──
@@ -398,75 +375,7 @@ function getProgressWidth(id: string): string {
 }
 
 
-/* ─── Progress bar (single, per-row) ─── */
-.pt-progress-bar-wrap {
-  width: 100%;
-  height: 20px;
-  background: var(--pt-track);
-  border-radius: 4px;
-  overflow: hidden;
-  position: relative;
-}
-
-.pt-progress-bar {
-  height: 100%;
-  transition: width 0.3s ease;
-  /* Клип по ширине заполнения: SVG отрисован на всю ширину трека (деления
-     зафиксированы), а растущий бар просто «открывает» сегменты слева направо. */
-  overflow: hidden;
-}
-
-.pt-progress-bar--running {
-  background: linear-gradient(90deg, var(--surface2) 25%, var(--surface3) 50%, var(--surface2) 75%);
-  background-size: 200% 100%;
-  animation: lbShimmer 1.5s infinite;
-}
-
-.pt-progress-bar--done {
-  background: transparent;
-}
-
-.pt-progress-svg {
-  display: block;
-  height: 100%;
-  shape-rendering: geometricPrecision;
-}
-
-.pt-progress-svg polygon {
-  shape-rendering: geometricPrecision;
-}
-
-.pt-progress-seg--ok {
-  fill: var(--pt-ok);
-}
-
-.pt-progress-seg--error {
-  fill: var(--pt-err);
-}
-
-.pt-progress-seg--running {
-  fill: var(--pt-run);
-  animation: seg-pulse 1.2s ease-in-out infinite;
-}
-
-.pt-progress-seg--idle {
-  fill: var(--pt-idle);
-}
-
-.pt-progress-seam {
-  stroke: rgba(0, 0, 0, 0.55);
-  stroke-width: 1;
-}
-
-@keyframes lbShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-@keyframes seg-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
+/* ─── Progress bar: SourceTestBar.vue owns geometry (scoped there) ─── */
 
 /* ─── Actions ─── */
 .pt-actions {
@@ -961,8 +870,6 @@ function getProgressWidth(id: string): string {
 
 /* ─── prefers-reduced-motion: бесконечные анимации отключены ─── */
 @media (prefers-reduced-motion: reduce) {
-  .pt-progress-bar--running,
-  .pt-progress-seg--running,
   .pt-spinner,
   .pt-status-testing {
     animation: none !important;

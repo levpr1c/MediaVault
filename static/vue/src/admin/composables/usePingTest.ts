@@ -104,19 +104,6 @@ type SSEEvent =
   | SSECompleteEvent
   | SSEErrorEvent
 
-// ─── Legacy ping-test SSE shape (kept for the old endpoint) ──────────────────
-
-interface SSEPingData {
-  status: string
-  sources_count?: number
-  source?: string
-  tag?: string
-  api_latency_ms?: number
-  download_time_ms?: number
-  speed_kbps?: number
-  error?: string | null
-}
-
 // ─── Composable ──────────────────────────────────────────────────────────────
 
 export function usePingTest() {
@@ -142,7 +129,6 @@ export function usePingTest() {
   const sourceTestResults = reactive<Record<string, SourceTestResult>>({})
   const runningSources = ref<Set<string>>(new Set())
 
-  let activeSource = ''
   let cleanupFn: (() => void) | null = null
 
   // ── Computed ───────────────────────────────────────────────────────────────

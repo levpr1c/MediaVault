@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhCaretDown,
   PhCaretRight,
   PhCheck,
   PhCrown,
+  PhDownloadSimple,
   PhFloppyDisk,
-  PhInfo,
   PhKey,
   PhListChecks,
   PhShieldCheck,
@@ -24,13 +24,10 @@ import DeploymentSelector from '../components/DeploymentSelector.vue'
 import {
   ASSIGNABLE_ROLES,
   KNOWN_PERMS,
-  ROLE_PRESETS,
-  parsePermissions,
-  type Perm,
-  type UserRole,
 } from '../utils/hasPerm'
 import { useUserPerms } from '../composables/useUserPerms'
 import { useRolePresets } from '../composables/useRolePresets'
+import { useDownloadMatrix } from '../composables/useDownloadMatrix'
 import { useNotify } from '../../shared/notify'
 
 const { t } = useI18n()
@@ -111,6 +108,7 @@ onMounted(async () => {
   // Режим развёртывания читается из /api/settings ДО загрузки списка —
   // так fetch-порядок в тестах детерминирован (settings GET первым).
   await store.loadSettings()
+  loadMatrix()
   void store.loadUsers()
   void loadPresets()
 })
@@ -140,14 +138,18 @@ async function confirmDelete(): Promise<void> {
 }
 
 const {
-  expandedId, savingId, draft,
-  isExpanded, isGodUser, canEditRole, canEditPerms, canSave,
-  initPerms, draftFor, toggleExpand, onRoleChange, savePermissions,
+  savingId,
+  isExpanded, canEditRole, canEditPerms, canSave,
+  draftFor, toggleExpand, onRoleChange, savePermissions,
 } = useUserPerms({ store, notify, t, errorText, isSelf, isLastAdmin })
 const {
   PRESET_ROLES, presetsExpanded, presetsLoading, presetsSaving, presetsDraft,
-  initPresetDraft, loadPresets, togglePresets, isAdminPermForcedChecked, savePresets,
+  loadPresets, togglePresets, isAdminPermForcedChecked, savePresets,
 } = useRolePresets({ store, notify, t, errorText })
+const {
+  MATRIX_ROLES, matrixExpanded, matrixSaving, matrixDraft,
+  loadMatrix, toggleMatrix, isGodServerForced, saveMatrix,
+} = useDownloadMatrix({ store, notify, t, errorText })
 
 function openPassword(u: AdminUser): void {
   passwordTarget.value = u
@@ -337,6 +339,54 @@ async function confirmPassword(): Promise<void> {
       </div>
     </div>
 
+    <!-- W5-7 download matrix: device preset + server roles per role -->
+    <div class="uv-card uv-matrix-card" :class="{ 'uv-matrix-open': matrixExpanded }">
+      <button class="uv-matrix-header" @click="toggleMatrix">
+        <PhDownloadSimple class="uv-matrix-icon" />
+        <span class="uv-matrix-title">{{ t('admin.access.downloads') }}</span>
+        <PhCaretDown v-if="matrixExpanded" class="uv-matrix-caret" />
+        <PhCaretRight v-else class="uv-matrix-caret" />
+      </button>
+      <p class="uv-matrix-desc">{{ t('admin.access.downloadsDesc') }}</p>
+
+      <div class="uv-matrix-collapse">
+        <div class="uv-matrix-clip">
+          <div class="uv-matrix-grid">
+            <div v-for="role in MATRIX_ROLES" :key="role" class="uv-matrix-col">
+              <h3 class="uv-matrix-col-title">
+                <PhCrown v-if="role === 'god'" class="uv-matrix-col-icon" />
+                <PhShieldStar v-else-if="role === 'moderator'" class="uv-matrix-col-icon" />
+                <PhShieldCheck v-else-if="role === 'admin'" class="uv-matrix-col-icon" />
+                <PhUser v-else class="uv-matrix-col-icon" />
+                {{ roleLabel(role) }}
+              </h3>
+              <label class="uv-perm-check">
+                <input type="checkbox" v-model="matrixDraft.devicePreset[role]" />
+                <span>{{ t('admin.access.downloadsDevice') }}</span>
+              </label>
+              <label class="uv-perm-check">
+                <input
+                  type="checkbox"
+                  v-model="matrixDraft.serverRoles[role]"
+                  :disabled="isGodServerForced(role)"
+                />
+                <span>{{ t('admin.access.downloadsServer') }}</span>
+              </label>
+            </div>
+          </div>
+          <button
+            class="uv-btn uv-btn-primary uv-matrix-save"
+            data-testid="uv-downloads-save"
+            :disabled="matrixSaving"
+            @click="saveMatrix"
+          >
+            <PhFloppyDisk class="uv-btn-icon" />
+            {{ t('common.save') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <DeploymentSelector />
 
 
@@ -422,71 +472,6 @@ async function confirmPassword(): Promise<void> {
   color: var(--text2);
 }
 
-/* ─── Buttons ─── */
-.uv-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all var(--transition);
-  white-space: nowrap;
-  position: relative;
-  overflow: hidden;
-}
-
-.uv-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.uv-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.uv-btn-primary {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  color: var(--accent);
-}
-
-.uv-btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
-  color: var(--accent-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px var(--accent-glow);
-}
-
-.uv-btn-danger {
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-
-.uv-btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: var(--danger);
-}
-
-.uv-btn-sm {
-  padding: 6px 12px;
-  font-size: 12px;
-  gap: 6px;
-}
-
-.uv-btn-icon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
 /* ─── Banner ─── */
 .uv-banner {
   display: flex;
@@ -510,14 +495,7 @@ async function confirmPassword(): Promise<void> {
   flex-shrink: 0;
 }
 
-/* ─── Card / table ─── */
-.uv-card {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  overflow: hidden;
-}
-
+/* ─── Card / table (shared uv-card — в style.css) ─── */
 .uv-empty {
   padding: 32px 16px;
   text-align: center;
@@ -640,37 +618,6 @@ async function confirmPassword(): Promise<void> {
   color: var(--accent);
 }
 
-/* ─── Все кнопки: shine-sweep + spring иконки (паттерн .db-tool) ─── */
-.uv-btn::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -25%;
-  width: 50%;
-  height: 100%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
-  transform: translateX(-120%);
-  pointer-events: none;
-  z-index: 1;
-  transition: transform 0.5s ease;
-}
-
-.uv-btn:hover:not(:disabled)::after {
-  transform: translateX(280%);
-}
-
-.uv-btn svg {
-  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.uv-btn:hover:not(:disabled) svg {
-  transform: scale(1.15);
-}
-
-.uv-btn:active:not(:disabled) svg {
-  transform: scale(0.9);
-}
-
 .uv-perm-field {
   display: flex;
   flex-direction: column;
@@ -727,86 +674,15 @@ async function confirmPassword(): Promise<void> {
   margin-left: auto;
 }
 
-/* ─── Deployment card (Права доступа) ─── */
-.uv-deploy-card {
+/* ─── Role presets card + W5-7 download matrix card (shared looks) ─── */
+.uv-presets-card,
+.uv-matrix-card {
   margin-top: 20px;
   padding: 24px;
 }
 
-.uv-deploy-title {
-  margin: 0 0 16px;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.uv-radio {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
-  margin-bottom: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface2);
-  cursor: pointer;
-  transition: border-color var(--transition), background var(--transition);
-}
-
-.uv-radio:last-of-type {
-  margin-bottom: 0;
-}
-
-.uv-radio--selected {
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.uv-radio-input {
-  accent-color: var(--accent);
-  width: 15px;
-  height: 15px;
-  cursor: pointer;
-}
-
-.uv-radio-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.uv-radio-desc {
-  font-size: 12px;
-  color: var(--text2);
-  line-height: 1.45;
-}
-
-.uv-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 16px 0 0;
-  font-size: 12px;
-  color: var(--text2);
-}
-
-.uv-hint-icon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-.uv-deploy-save {
-  margin-top: 20px;
-}
-
-/* ─── Role presets card ─── */
-.uv-presets-card {
-  margin-top: 20px;
-  padding: 24px;
-}
-
-.uv-presets-header {
+.uv-presets-header,
+.uv-matrix-header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -818,19 +694,22 @@ async function confirmPassword(): Promise<void> {
   color: var(--text);
 }
 
-.uv-presets-icon {
+.uv-presets-icon,
+.uv-matrix-icon {
   width: 20px;
   height: 20px;
   color: var(--accent);
   flex-shrink: 0;
 }
 
-.uv-presets-title {
+.uv-presets-title,
+.uv-matrix-title {
   font-size: 15px;
   font-weight: 700;
 }
 
-.uv-presets-caret {
+.uv-presets-caret,
+.uv-matrix-caret {
   width: 14px;
   height: 14px;
   color: var(--text2);
@@ -838,7 +717,8 @@ async function confirmPassword(): Promise<void> {
   transition: transform 0.2s ease;
 }
 
-.uv-presets-desc {
+.uv-presets-desc,
+.uv-matrix-desc {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--text2);
@@ -846,7 +726,8 @@ async function confirmPassword(): Promise<void> {
 }
 
 /* ─── Presets expander: same grid-rows pattern as per-user ─── */
-.uv-presets-collapse {
+.uv-presets-collapse,
+.uv-matrix-collapse {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.35s cubic-bezier(0.4, 0, 0.2, 1);
@@ -856,7 +737,12 @@ async function confirmPassword(): Promise<void> {
   grid-template-rows: 1fr;
 }
 
-.uv-presets-clip {
+.uv-matrix-card.uv-matrix-open .uv-matrix-collapse {
+  grid-template-rows: 1fr;
+}
+
+.uv-presets-clip,
+.uv-matrix-clip {
   min-height: 0;
   overflow: hidden;
 }
@@ -876,13 +762,31 @@ async function confirmPassword(): Promise<void> {
   transform: translateY(0);
 }
 
-.uv-presets-col {
+.uv-matrix-card.uv-matrix-open .uv-matrix-grid {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Matrix grid: 4 role columns (god included). */
+.uv-matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+  padding: 16px 0 8px;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.uv-presets-col,
+.uv-matrix-col {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.uv-presets-col-title {
+.uv-presets-col-title,
+.uv-matrix-col-title {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -892,7 +796,8 @@ async function confirmPassword(): Promise<void> {
   color: var(--text);
 }
 
-.uv-presets-col-icon {
+.uv-presets-col-icon,
+.uv-matrix-col-icon {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
@@ -906,7 +811,8 @@ async function confirmPassword(): Promise<void> {
   font-style: italic;
 }
 
-.uv-presets-save {
+.uv-presets-save,
+.uv-matrix-save {
   margin-top: 12px;
 }
 
@@ -915,115 +821,13 @@ async function confirmPassword(): Promise<void> {
     grid-template-columns: 1fr;
     gap: 16px;
   }
+  .uv-matrix-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
 }
 
-/* ─── Modal ─── */
-.uv-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-  padding: 16px;
-}
-
-.uv-modal-box {
-  width: 100%;
-  max-width: 420px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-}
-
-.uv-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.uv-modal-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.uv-modal-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text2);
-  cursor: pointer;
-  transition: all var(--transition);
-}
-
-.uv-modal-close:hover {
-  background: var(--surface2);
-  color: var(--text);
-}
-
-.uv-modal-body {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.uv-modal-text {
-  margin: 0;
-  color: var(--text);
-  font-size: 14px;
-}
-
-.uv-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--border);
-}
-
-/* ─── Form fields ─── */
-.uv-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.uv-field-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-
-.uv-input {
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface2);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  transition: border-color var(--transition);
-}
-
-.uv-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
+/* ─── Form fields (shared uv-field/uv-input — в style.css; остальное parent-only) ─── */
 /* ─── Permissions expander: «выезжающее меню» (grid-rows 0fr↔1fr) ─── */
 /* Прокладка .uv-perm-clip обязательна: паддинг на анимируемом элементе
    не схлопывается с треком и давал бы «призрачную» строку в свёрнутом виде. */
@@ -1097,7 +901,9 @@ async function confirmPassword(): Promise<void> {
   .uv-perm-collapse,
   .uv-perm-panel,
   .uv-presets-collapse,
-  .uv-presets-grid {
+  .uv-presets-grid,
+  .uv-matrix-collapse,
+  .uv-matrix-grid {
     animation: none !important;
     transition: none !important;
   }

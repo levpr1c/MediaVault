@@ -29,7 +29,6 @@ const emit = defineEmits<{
 
 const open = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
-const listboxEl = ref<HTMLElement | null>(null)
 const optEls = ref<HTMLElement[]>([])
 
 const selected = computed(() => props.options.find((o) => o.value === props.modelValue) ?? null)

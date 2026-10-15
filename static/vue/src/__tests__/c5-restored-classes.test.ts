@@ -58,4 +58,60 @@ describe('content-mgmt/style.css — контракт рерайта', () => {
     expect(CSS_SOURCE).not.toContain('.cm-comics-editor')
     expect(CSS_SOURCE).not.toContain('.cm-files-toolbar-desktop')
   })
+
+  /* ── Vision 2F glass (tagfetch) ────────────────────────────────────────
+     Приложенная семейка, а НЕ пересказ палитры: каждое значение
+     считается из своих токенов (--surface / --accent / --warning /
+     --shadow). Акцент остаётся янтарным — порт галереи тут запрещён. */
+
+  const GLASS_TOKENS = [
+    '--glass-bg',
+    '--glass-bg-warn',
+    '--glass-border',
+    '--glass-border-strong',
+    '--glass-blur',
+    '--glass-shadow',
+    '--glass-shadow-lift',
+  ] as const
+
+  /** Body of the block that defines the glass family for a given selector. */
+  function glassBlock(selector: string): string {
+    const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const found = [...CSS_SOURCE.matchAll(new RegExp(esc + '\\s*\\{([^}]*)\\}', 'g'))]
+      .map(m => m[1]!)
+      .find(body => body.includes('--glass-bg:'))
+    expect(found, `${selector} block must define --glass-bg`).toBeDefined()
+    return found!
+  }
+
+  it.each(GLASS_TOKENS)('%s объявлен в :root (dark-тема)', (token) => {
+    expect(glassBlock(':root')).toMatch(new RegExp(`${token}:`))
+  })
+
+  it.each(GLASS_TOKENS)('%s переопределён в [data-theme="light"]', (token) => {
+    expect(glassBlock('[data-theme="light"]')).toMatch(new RegExp(`${token}:`))
+  })
+
+  it('стекло НЕ хардкодит ни акцент, ни палитру — только свои токены', () => {
+    const root = glassBlock(':root')
+    // Amber #f59e0b — собственная идентичность сборки, в glass её быть не должно.
+    expect(root).not.toContain('#f59e0b')
+    // Indigo галереи — прямая запрещённая переносилка.
+    expect(root).not.toContain('#6366f1')
+    for (const token of GLASS_TOKENS) {
+      const value = root.match(new RegExp(`${token}:([^;]*);`))![1]!
+      expect(value).not.toMatch(/#[0-9a-f]{3,8}/i)
+    }
+  })
+
+  it('.glass-panel — единственный рецепт плавающей панели', () => {
+    const block = cssBlock('.glass-panel')
+    expect(block).toContain('background: var(--glass-bg)')
+    expect(block).toContain('border: 1px solid var(--glass-border)')
+    expect(block).toContain('box-shadow: var(--glass-shadow)')
+    expect(block).toContain('backdrop-filter: blur(var(--glass-blur))')
+    // Статичная поверхность: анимировать собственную панель нельзя —
+    // каждый кадр перерисовывает всё, что под ней.
+    expect(block).not.toContain('transition')
+  })
 })

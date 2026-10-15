@@ -69,3 +69,79 @@ async function saveDeployment(): Promise<void> {
     </button>
   </div>
 </template>
+
+<style scoped>
+/* Single-use: весь deploy-сет только здесь (из AccessView удалён).
+   Shared uv-card/uv-btn — глобально в admin/style.css. */
+.uv-deploy-card {
+  margin-top: 20px;
+  padding: 24px;
+}
+
+.uv-deploy-title {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.uv-radio {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.uv-radio:last-of-type {
+  margin-bottom: 0;
+}
+
+.uv-radio--selected {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.uv-radio-input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.uv-radio-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.uv-radio-desc {
+  font-size: 12px;
+  color: var(--text2);
+  line-height: 1.45;
+}
+
+.uv-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.uv-hint-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.uv-deploy-save {
+  margin-top: 20px;
+}
+</style>

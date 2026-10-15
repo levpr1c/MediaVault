@@ -122,3 +122,52 @@ defineExpose({ open: openFindDuplicates })
       </div>
   </ModalShell>
 </template>
+
+<style scoped>
+/* Single-use: dup-сет только здесь (из DatabaseView удалён).
+   Shared db-modal/db-btn/db-empty — глобально в admin/style.css. */
+.db-dup-groups {
+  max-height: 50vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.db-dup-group {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.db-dup-key {
+  font-size: 12px;
+  color: var(--text2);
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.db-dup-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.db-dup-file:hover {
+  background: var(--accent-glow);
+}
+
+.db-dup-cb {
+  flex-shrink: 0;
+}
+
+.db-dup-name {
+  font-size: 13px;
+  color: var(--text);
+  word-break: break-all;
+  line-height: 1.3;
+}
+</style>

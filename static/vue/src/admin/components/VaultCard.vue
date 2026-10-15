@@ -179,3 +179,23 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Single-use: .db-hint/.db-row используются только здесь (в DatabaseView нет
+   таких правил) — живут в компоненте, а не в общем style.css. Shared db-*
+   (card/input/btn/mount) — глобально в admin/style.css. */
+.db-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.db-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+</style>

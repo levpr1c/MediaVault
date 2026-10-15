@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhDownload,
   PhFloppyDisk,
   PhFolderOpen,
-  PhImage,
   PhPlay,
-  PhTag,
   PhTrash,
   PhUpload,
   PhWarning,
@@ -24,12 +22,12 @@ import { useNotify } from '../../shared/notify'
 const { t } = useI18n()
 const sse = useSSE()
 const { notify } = useNotify()
-const { regenActive, regenBar, regenText, regenError, startRegen, handleRegenEvent, cancelRegen } =
+const { regenActive, regenBar, regenText, regenError, startRegen, cancelRegen } =
   useRegenThumbnails({ t, notify, readError, errorText, sse })
-const { rehashActive, rehashBar, rehashText, startRehash, pollRehash, stopRehashPoll } =
+const { rehashActive, rehashBar, rehashText, startRehash, stopRehashPoll } =
   useRehash({ t, notify, readError, errorText })
 const {
-  tools, confirmTarget, onToolClick, confirmAction, executeTool, runPost,
+  tools, confirmTarget, onToolClick, confirmAction,
   exportDb, importFile, onImportFile, importDb,
 } = useDbTools({
   t, notify, errorText, readError,
@@ -52,7 +50,7 @@ async function readError(resp: Response): Promise<string> {
   }
 }
 
-// ─── Tools grid (13 tools) ───
+// ─── Tools grid (14 tools) ───
 
 // ─── Folders ───
 const folders = reactive({ media_dir: '', gallery_dir: '', comics_dir: '', downloads_dir: '' })
@@ -252,7 +250,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Tools grid (13) -->
+    <!-- Tools grid (14) -->
     <div class="db-card">
       <div class="db-card-title">{{ t('admin.database.tools') }}</div>
       <div class="db-tools">
@@ -436,81 +434,6 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.db-card {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  padding: 18px 20px;
-  margin-bottom: 16px;
-}
-
-.db-card-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  margin-bottom: 14px;
-}
-
-.db-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all var(--transition);
-  white-space: nowrap;
-}
-
-.db-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.db-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.db-btn-primary {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  color: var(--accent);
-}
-
-.db-btn-danger {
-  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-  color: var(--danger);
-}
-
-.db-btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: var(--danger);
-}
-
-.db-btn-sm {
-  padding: 6px 12px;
-  font-size: 12px;
-  gap: 6px;
-}
-
-.db-btn-icon {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
 /* ─── File actions ─── */
 .db-file-actions {
   display: flex;
@@ -610,48 +533,10 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-/* ─── Folders ─── */
-.db-folder-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin-bottom: 16px;
-}
-
-.db-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.db-field-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-
+/* ─── Folders (parent-only; shared db-folder-grid/db-field/db-input/db-mount — в style.css) ─── */
 .db-field-row {
   display: flex;
   gap: 8px;
-}
-
-.db-input {
-  flex: 1;
-  padding: 9px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface2);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  transition: border-color var(--transition);
-}
-
-.db-input:focus {
-  outline: none;
-  border-color: var(--accent);
 }
 
 .db-folder-actions {
@@ -660,169 +545,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.db-mount {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  padding: 3px 10px;
-  border-radius: 20px;
-}
-
-.db-mount-ok {
-  background: color-mix(in srgb, var(--success) 18%, transparent);
-  color: var(--success);
-}
-
-.db-mount-fail {
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
-  color: var(--danger);
-}
-
-.db-mount-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
 .db-scan-progress {
   margin-top: 16px;
-}
-
-/* ─── Modal ─── */
-.db-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-  padding: 16px;
-}
-
-.db-modal-box {
-  width: 100%;
-  max-width: 420px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
-}
-
-.db-modal-wide {
-  max-width: 720px;
-}
-
-.db-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.db-modal-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.db-modal-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text2);
-  cursor: pointer;
-  transition: all var(--transition);
-}
-
-.db-modal-close:hover {
-  background: var(--surface2);
-  color: var(--text);
-}
-
-.db-modal-body {
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.db-modal-text {
-  margin: 0;
-  color: var(--text);
-  font-size: 14px;
-}
-
-.db-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--border);
-}
-
-.db-empty {
-  padding: 24px 16px;
-  text-align: center;
-  color: var(--text2);
-  font-style: italic;
-}
-
-.db-dup-groups {
-  max-height: 50vh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.db-dup-group {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px;
-}
-
-.db-dup-key {
-  font-size: 12px;
-  color: var(--text2);
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-
-.db-dup-file {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.db-dup-file:hover {
-  background: var(--accent-glow);
-}
-
-.db-dup-cb {
-  flex-shrink: 0;
-}
-
-.db-dup-name {
-  font-size: 13px;
-  color: var(--text);
-  word-break: break-all;
-  line-height: 1.3;
 }
 
 /* ─── Responsive ─── */
@@ -833,10 +557,6 @@ onBeforeUnmount(() => {
 
   .db-title {
     font-size: 18px;
-  }
-
-  .db-folder-grid {
-    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -19,14 +19,6 @@ export interface ComicListItem {
   page_count: number
 }
 
-/** GET /api/comics/search item (no source/page_count). */
-export interface ComicSearchItem {
-  id: number
-  title: string
-  cover: string | null
-  created_at: string | null
-}
-
 /** POST /api/comics/get page ref — note: no row id, path is media_dir-relative. */
 export interface ComicPageRef {
   page_number: number
@@ -105,8 +97,6 @@ export interface UpdateComicPayload {
   cover_path?: string
 }
 
-export type PageTagSource = 'r34' | 'dan' | 'nhentai' | 'manual'
-
 // ─── Fetch plumbing ──────────────────────────────────────────────────────────
 
 import {
@@ -141,10 +131,6 @@ export function listComics(): Promise<ComicListItem[]> {
   return requestJson<ComicListItem[]>('/api/comics/list')
 }
 
-export function searchComics(q: string): Promise<ComicSearchItem[]> {
-  return requestJson<ComicSearchItem[]>(`/api/comics/search?q=${encodeURIComponent(q)}`)
-}
-
 export function getComic(id: number): Promise<ComicDetail> {
   return postJson<ComicDetail>('/api/comics/get', { id })
 }
@@ -161,20 +147,8 @@ export function deleteComic(id: number): Promise<MutationOk> {
   return postJson<MutationOk>('/api/comics/delete', { id })
 }
 
-export function reorderPages(comicId: number, pageIds: number[]): Promise<MutationOk> {
-  return postJson<MutationOk>(`/api/comics/${comicId}/pages/reorder`, { page_ids: pageIds })
-}
-
 export function setComicTags(comicId: number, tags: string): Promise<MutationOk> {
   return postJson<MutationOk>(`/api/comics/${comicId}/tags`, { tags })
-}
-
-export function tagPage(path: string, tag: string, source?: PageTagSource): Promise<MutationOk> {
-  return postJson<MutationOk>('/api/comics/pages/tag', { path, tag, source: source ?? '' })
-}
-
-export function untagPage(path: string, tag: string): Promise<MutationOk> {
-  return postJson<MutationOk>('/api/comics/pages/untag', { path, tag })
 }
 
 export function splitComic(comicId: number, atPage: number): Promise<SplitResult> {

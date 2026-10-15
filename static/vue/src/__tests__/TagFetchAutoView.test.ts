@@ -99,8 +99,27 @@ function mountView(): VueWrapper {
   return mount(TagFetchAutoView, { global: { plugins: [i18n] } })
 }
 
-const STATS_MID = { total: 0, saved: 1, skipped: 2, errors: 0, totalAll: 10, index: 3 }
-const STATS_DONE = { total: 10, saved: 8, skipped: 2, errors: 0, totalAll: 10, index: 10 }
+const INFO_FRAME = { type: 'info', total_filtered: 10, total_all: 10, filtered_out: 0, scan_type: 'gallery' }
+const PROGRESS_MID = {
+  type: 'progress',
+  index: 3,
+  total: 10,
+  status: 'ok',
+  path: 'a.jpg',
+  name: 'a.jpg',
+  found: 2,
+  width: 800,
+  height: 600,
+  tag_colors: {},
+  dan_artist: [],
+  dan_character: [],
+  dan_copyright: [],
+  dan_meta: [],
+  dan_general: ['tag1'],
+  r34_tags: [],
+  r34_tag_info: {},
+}
+const DONE_FRAME = { type: 'done', saved: 8, errors: 0, skipped: 2, total: 10 }
 
 beforeEach(() => {
   calls = []
@@ -167,7 +186,9 @@ describe('TagFetchAutoView — запуск скана и прогресс', () 
     const scanCall = calls.find((c) => c.url === '/api/auto_scan')
     expect(scanCall).toBeDefined()
     expect(scanCall!.method).toBe('POST')
-    expect(scanCall!.body).toBe('{}')
+    // scan_type travels with every scan: the toolbar toggle was a silent
+    // no-op while the body was built from selectedFolders only.
+    expect(JSON.parse(scanCall!.body!)).toEqual({ scan_type: 'gallery' })
 
     // Во время скана: Start скрыт, Cancel виден, переключатель типа задизейблен.
     expect(w.findAll('button').some((b) => b.text().includes(i18n.global.t('cm.tagfetch.startScan')))).toBe(false)
@@ -176,14 +197,16 @@ describe('TagFetchAutoView — запуск скана и прогресс', () 
       expect(toggle.attributes('disabled')).toBeDefined()
     }
 
-    // Прогресс: info-событие со статистикой.
-    sse.controller.enqueue(sseChunk({ type: 'info', stats: STATS_MID }))
+    // Прогресс: info-кадр инициализирует счётчики, progress-кадр двигает индекс.
+    sse.controller.enqueue(sseChunk(INFO_FRAME))
     await settle()
     expect(w.find('.asp-progress-bar').exists()).toBe(true)
+    sse.controller.enqueue(sseChunk(PROGRESS_MID))
+    await settle()
     expect(w.text()).toContain('3/10')
 
-    // Завершение: done-событие + закрытие стрима.
-    sse.controller.enqueue(sseChunk({ type: 'done', stats: STATS_DONE }))
+    // Завершение: done-кадр + закрытие стрима.
+    sse.controller.enqueue(sseChunk(DONE_FRAME))
     sse.controller.close()
     await settle()
 
@@ -259,5 +282,32 @@ describe('TagFetchAutoView — запуск скана и прогресс', () 
     for (const toggle of w.findAll('[role="group"] button')) {
       expect(toggle.attributes('disabled')).toBeUndefined()
     }
+  })
+
+  it('REGRESSION: выбор comics уходит на сервер как scan_type:"comics"', async () => {
+    let sse!: { response: Response; controller: StreamController }
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      calls.push({ url, method: (init?.method ?? 'GET').toUpperCase(), body: typeof init?.body === 'string' ? init.body : undefined })
+      if (url === '/api/settings') return jsonResponse({ media_dir: '/media' })
+      if (url === '/api/auto_scan') {
+        sse = controlledSseResponse()
+        return sse.response
+      }
+      throw new Error(`unexpected fetch ${url}`)
+    }))
+
+    const w = mountView()
+    await settle()
+
+    await buttonByText(w, i18n.global.t('cm.tagfetch.comics')).trigger('click')
+    await buttonByText(w, i18n.global.t('cm.tagfetch.startScan')).trigger('click')
+    await settle()
+
+    const scanCall = calls.find((c) => c.url === '/api/auto_scan')
+    expect(JSON.parse(scanCall!.body!)).toEqual({ scan_type: 'comics' })
+
+    sse.controller.close()
+    await settle()
   })
 })

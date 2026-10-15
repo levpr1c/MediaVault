@@ -159,7 +159,7 @@ void loadRoots()
 </script>
 
 <template>
-  <div class="afp" :class="{ 'afp--disabled': disabled }">
+  <div class="afp glass-panel" :class="{ 'afp--disabled': disabled }">
     <!-- Select-all checkbox -->
     <div class="afp-select-all">
       <button
@@ -244,9 +244,7 @@ void loadRoots()
 
 <style scoped>
 .afp {
-  border: 1px solid var(--border);
   border-radius: 12px; /* panel scale */
-  background: var(--surface);
   padding: 8px 0;
   max-height: 280px;
   overflow-y: auto;
@@ -262,6 +260,9 @@ void loadRoots()
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
+  /* Inner strip, same treatment as .fb-toolbar: a translucent wash so the
+     panel's blur still reads through it instead of an opaque header block. */
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
   border-bottom: 1px solid var(--border);
 }
 
@@ -301,7 +302,9 @@ void loadRoots()
 }
 
 .afp-node-row:hover {
-  background: var(--surface2);
+  /* Translucent so the hover reads as a wash over the glass, not an opaque
+     bar painted on top of it. */
+  background: color-mix(in srgb, var(--surface2) 55%, transparent);
 }
 
 .afp-node--child {
@@ -342,7 +345,9 @@ void loadRoots()
   height: 18px;
   border: 2px solid var(--border-light);
   border-radius: 6px; /* chip scale */
-  background: var(--bg);
+  /* Unchecked box = a hole in the glass. var(--bg) is opaque #121212, so the
+     unchecked squares read as dark cut-outs. 55% wash matches .fp-root-btn. */
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
   color: var(--accent);
   cursor: pointer;
   flex-shrink: 0;

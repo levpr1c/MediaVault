@@ -22,7 +22,7 @@ export function useComicsJob(deps: {
   readApiError: (resp: Response, fallback: string) => Promise<string>
   reloadStore: () => void
 }) {
-  const { t, notify, errorText, readApiError, reloadStore } = deps
+  const { notify, errorText, readApiError, reloadStore } = deps
   const jobRunning = ref(false)
   const jobProgress = ref({ done: 0, total: 0, current: '' })
 

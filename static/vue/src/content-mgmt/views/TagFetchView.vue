@@ -27,7 +27,7 @@ const modes: ModeCard[] = [
         v-for="mode in modes"
         :key="mode.to"
         :to="mode.to"
-        class="tf-card"
+        class="tf-card glass-panel fx-corner"
         data-ripple
       >
         <component :is="mode.icon" class="tf-card-icon fx-spring" :aria-hidden="true" />
@@ -64,7 +64,9 @@ const modes: ModeCard[] = [
   }
 }
 
-/* Карточка = целиком ссылка (паттерн admin: surface, hover-accent; radius = карточный ярус 10px) */
+/* Карточка = целиком ссылка (паттерн admin: surface, hover-accent).
+   vision 2f: стекло от .glass-panel (style.css), углы — от .fx-corner;
+   radius = карточный ярус 10px, НЕ gallery-ный. */
 .tf-card {
   display: flex;
   align-items: center;
@@ -72,19 +74,21 @@ const modes: ModeCard[] = [
   padding: 24px;
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface);
   color: var(--text);
   text-decoration: none;
   transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
 }
 
 .tf-card:hover {
-  border-color: var(--accent);
-  box-shadow: 0 4px 20px var(--shadow);
+  border-color: var(--glass-border-strong);
+  box-shadow: var(--glass-shadow-lift);
   text-decoration: none;
   transform: translateY(-2px);
+}
+
+.tf-card:focus-visible {
+  box-shadow: var(--glass-shadow-lift), 0 0 0 2px var(--bg), 0 0 16px var(--accent-glow);
 }
 
 .tf-card-icon {

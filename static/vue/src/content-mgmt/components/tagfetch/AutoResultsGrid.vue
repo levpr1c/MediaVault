@@ -1,11 +1,64 @@
+<script lang="ts">
+/** Session-cached server category list (one GET /api/categories per session). */
+export interface ServerCatItem {
+  name: string
+  color: string
+}
+
+let _serverCats: ServerCatItem[] | null = null
+let _serverCatsInflight: Promise<void> | null = null
+
+/** Reset the session category cache (tests). */
+export function resetAutoResultsCategoryCache(): void {
+  _serverCats = null
+  _serverCatsInflight = null
+}
+
+/** Read-through session cache: resolves with the server list (empty offline). */
+export function ensureServerCats(): Promise<ServerCatItem[]> {
+  if (_serverCats) return Promise.resolve(_serverCats)
+  if (!_serverCatsInflight) {
+    _serverCatsInflight = (async (): Promise<void> => {
+      try {
+        const res = await fetch('/api/categories')
+        const raw: unknown = await res.json().catch(() => ({}))
+        const data = (raw && typeof raw === 'object' ? raw : {}) as {
+          categories?: Array<{ name?: unknown; color?: unknown }>
+          cat_colors?: Record<string, unknown>
+        }
+        const list: ServerCatItem[] = []
+        if (Array.isArray(data.categories)) {
+          for (const c of data.categories) {
+            if (c && typeof c.name === 'string' && typeof c.color === 'string') {
+              list.push({ name: c.name, color: c.color })
+            }
+          }
+        } else if (data.cat_colors && typeof data.cat_colors === 'object') {
+          for (const name of Object.keys(data.cat_colors)) {
+            const color = data.cat_colors[name]
+            if (typeof color === 'string') list.push({ name, color })
+          }
+        }
+        _serverCats = list
+      } catch {
+        _serverCats = []
+      } finally {
+        _serverCatsInflight = null
+      }
+    })()
+  }
+  return _serverCatsInflight.then(() => _serverCats ?? [])
+}
+</script>
+
 <script setup lang="ts">
 /**
  * AutoResultsGrid — masonry grid of auto-scan results.
  * Uses MasonryWall component (NOT CSS columns). Color-coded tag chips.
  */
-import { computed, reactive, ref, watch, nextTick } from 'vue'
+import { onMounted, reactive, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhFileVideo, PhX } from '@phosphor-icons/vue'
+import { PhFileVideo } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import VideoBadge from '../common/VideoBadge.vue'
 import { CATEGORY_COLORS, chipBg } from './categoryColors'
@@ -57,13 +110,28 @@ function statusLabel(item: AutoResultItem): string {
   }
 }
 
+/** Server category list (reactive mirror of the session cache; empty until the GET lands). */
+const serverCatList = ref<ServerCatItem[]>([])
+
+onMounted(() => {
+  void ensureServerCats().then((list) => {
+    serverCatList.value = list
+  })
+})
+
+/** Server-verbatim color for a category; local map is fallback only. */
+function categoryColor(category: string): string {
+  const found = serverCatList.value.find((c) => c.name === category)
+  return found?.color ?? CATEGORY_COLORS[category] ?? CATEGORY_COLORS.uncategorized
+}
+
 /** Build tag chips from tags_by_category, limited to MAX_CHIPS. */
 function buildChips(item: AutoResultItem): { label: string; color: string; bg: string }[] {
   const result: { label: string; color: string; bg: string }[] = []
   if (!item.tags_by_category) return result
 
   for (const [category, tags] of Object.entries(item.tags_by_category)) {
-    const color = CATEGORY_COLORS[category] ?? CATEGORY_COLORS.uncategorized
+    const color = categoryColor(category)
     for (const tag of tags) {
       result.push({ label: tag, color, bg: chipBg(color, 0.15) })
       if (result.length >= MAX_CHIPS) return result
@@ -82,13 +150,28 @@ function overflowCount(item: AutoResultItem): number {
   return Math.max(0, total - MAX_CHIPS)
 }
 
-/** Open lightbox on card click. */
+/** CSV tags for the lightbox (flat field first, grouped payload as fallback). */
+function lightboxTags(item: AutoResultItem): string {
+  if (item.tags) return item.tags
+  if (item.tags_by_category) return Object.values(item.tags_by_category).flat().join(', ')
+  return ''
+}
+
+/** Open lightbox on card click (tags + grouped categories travel with each row). */
 function openLightbox(item: AutoResultItem): void {
-  const file = { path: item.thumbUrl ?? item.file_path, name: item.filename }
-  const items = props.results.map(r => ({ path: r.thumbUrl ?? r.file_path, name: r.filename }))
+  const items = props.results.map(r => ({
+    // Must be the media path, not thumbUrl: Lb resolves it via /api/media?path=.
+    path: r.file_path,
+    name: r.filename,
+    width: r.width,
+    height: r.height,
+    tags: lightboxTags(r),
+    ...(r.tags_by_category ? { _tagsByCategory: r.tags_by_category } : {}),
+  }))
   const idx = props.results.findIndex(r => r.rel_path === item.rel_path)
   try {
-    window.Lb?.open(idx >= 0 ? idx : 0, items)
+    // tagPanel defaults to false in mount.ts, so tags stay invisible without it.
+    window.Lb?.open(idx >= 0 ? idx : 0, items, { prefix: 'auto', tagPanel: true })
   } catch {
     // lightbox not available
   }
@@ -112,6 +195,8 @@ watch(() => props.results.length, () => {
       :items="results"
       :column-width="220"
       :gap="10"
+      row-major
+      append
     >
       <template #default="{ item }">
         <div class="arg-card file-card fx-corner" @click="openLightbox(item)">
@@ -185,6 +270,12 @@ watch(() => props.results.length, () => {
   min-height: 200px;
 }
 
+/* NO backdrop-filter here, ever. This grid renders a MasonryWall of 220px
+   cards that grows without bound during a scan; static/vue/AGENTS.md:81
+   bans backdrop-filter on grid/tile surfaces because 30-90 blurred tiles
+   over the animated .tm-blob is guaranteed jank. Cards stay flat
+   --surface + hairline from .file-card; glass belongs on chrome only.
+   Guarded by __tests__/AutoResultsGridNoGlass.test.ts. */
 .arg-card {
   cursor: pointer;
 }
@@ -277,7 +368,11 @@ watch(() => props.results.length, () => {
 }
 
 .arg-info {
-  padding: 8px 10px;
+  padding: 10px 12px;
+  /* Hairline between the photo and its metadata strip — the glass panels
+     carry a divider everywhere, and without it the photo bleeds into the
+     text. Border-only: no fill, no blur (see the .glass-panel ban). */
+  border-top: 1px solid var(--border);
 }
 
 .arg-filename {

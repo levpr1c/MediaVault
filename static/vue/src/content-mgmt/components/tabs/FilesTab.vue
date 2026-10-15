@@ -76,10 +76,17 @@ function isNonMetaTag(tag: string): boolean {
   return tag !== '' && !META_TAGS.has(tag) && !ASPECT_RATIO_RE.test(tag)
 }
 
+/** Server-verbatim color for a category (shell's /api/categories list); local map is fallback only. */
+function catColor(cat: string): string {
+  const found = props.displayTags.find((c) => c.name === cat)
+  if (found?.color) return found.color
+  return CATEGORY_COLORS[cat] ?? CATEGORY_COLORS.general
+}
+
 /** Color for a tag chip from its category (fallback: general). */
 function tagColor(tag: string): string {
   const cat = props.tagCategoryMap[tag]
-  return CATEGORY_COLORS[cat] ?? CATEGORY_COLORS.general
+  return catColor(cat ?? '')
 }
 
 // ── File helpers / computed views ────────────────────────────────────────────
@@ -185,22 +192,52 @@ async function saveFile(path: string, tags: string): Promise<{ ok?: boolean }> {
   return data
 }
 
+/** Group a CSV tag string by the shell's cached tag → category map (server order; rest → uncategorized). */
+function buildFileTagsByCategory(tagsCsv: string): Record<string, string[]> | undefined {
+  const tags = parseTags(tagsCsv)
+  if (tags.length === 0) return undefined
+  const buckets = new Map<string, string[]>()
+  for (const t of tags) {
+    const cat = props.tagCategoryMap[t] ?? 'uncategorized'
+    const list = buckets.get(cat)
+    if (list) list.push(t)
+    else buckets.set(cat, [t])
+  }
+  const out: Record<string, string[]> = {}
+  const seen = new Set<string>()
+  const order = [...props.displayTags.map((c) => c.name), ...[...buckets.keys()].sort()]
+  for (const name of order) {
+    if (seen.has(name)) continue
+    seen.add(name)
+    const list = buckets.get(name)
+    if (list && list.length > 0) out[name] = list
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** Open the lightbox singleton on this file's page with the tag panel enabled. */
 function openLightbox(file: GalleryFile): void {
   selectedFile.value = file
-  const data: LightboxFile[] = files.value.map(f => ({
-    path: f.path,
-    name: f.name,
-    tags: f.tags,
-    width: f.width,
-    height: f.height,
-  }))
+  const data: LightboxFile[] = files.value.map(f => {
+    const item: LightboxFile = {
+      path: f.path,
+      name: f.name,
+      tags: f.tags,
+      width: f.width,
+      height: f.height,
+    }
+    const tbc = buildFileTagsByCategory(f.tags ?? '')
+    if (tbc) item._tagsByCategory = tbc
+    return item
+  })
   const idx = Math.max(0, data.findIndex(d => d.path === file.path))
   try {
     window.Lb?.open(idx, data, {
       tagPanel: true,
       mediaUrlFn: (p: string) => `/api/media?path=${encodeURIComponent(p)}`,
       nameFn: f => f.name ?? '',
+      getCatListFn: () => props.displayTags.map((c) => ({ name: c.name, color: c.color })),
+      getTagCategoryNameFn: (tag: string) => props.tagCategoryMap[tag] ?? '',
       onSaveTags: async (path, tags) => {
         try {
           return await saveFile(path, tags)

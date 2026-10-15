@@ -25,7 +25,6 @@ import {
   PhFileVideo,
   PhImage,
   PhMagnifyingGlass,
-  PhTag,
   PhTrash,
 } from '@phosphor-icons/vue'
 import FolderPicker from '../components/tagfetch/FolderPicker.vue'
@@ -41,8 +40,6 @@ const { t } = useI18n()
 // ── Types ────────────────────────────────────────────────────────────────────
 
 /** Response of GET /api/fetch_file (see routes/media.py api_fetch_file). */
-
-type SaveSource = 'r34' | 'dan' | 'both'
 
 interface DanGroup {
   category: string
@@ -132,10 +129,18 @@ watch(selected, () => {
 const leftRef = ref<HTMLElement | null>(null)
 const { hoverName, hoverPath, hoverTop, hideHover, onHover, onDocScroll } = useHoverPopup(leftRef)
 const {
-  fetching, savingSource, savingAll, clearing,
+  fetching, savingSource, savingAll, savingVisibleAll, clearing,
   fetchedData, dbTags, tagColors, r34ImgBroken, danImgBroken,
-  resetFetchState, saveTo, clearCache, saveAll, refreshDbTags,
+  resetFetchState, saveTo, clearCache, saveAll, saveVisibleFromCache,
 } = useManualSave({ selected, t, notify, errorText, readApiError })
+
+/** FileBrowser owns the list; its exposed visibleFilePaths is the save scope. */
+const browserRef = ref<InstanceType<typeof FileBrowser> | null>(null)
+
+/** Save every listed file that has tags in the server-side API cache. */
+function onSaveVisibleFromCache(): void {
+  void saveVisibleFromCache(browserRef.value?.visibleFilePaths ?? [])
+}
 
 /** Spring by default; instant when the user prefers reduced motion. */
 const popTransition = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -392,6 +397,19 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div class="tfm-header-group tfm-header-filters">
+        <button
+          type="button"
+          class="action-btn tfm-save-cache"
+          :disabled="savingVisibleAll"
+          :title="t('cm.tagfetch.cacheHint')"
+          @click="onSaveVisibleFromCache"
+        >
+          <PhCloudArrowDown :size="14" />
+          {{ savingVisibleAll ? t('cm.tagfetch.saving') : t('cm.tagfetch.saveFromCache') }}
+        </button>
+      </div>
+
       <button
         type="button"
         class="action-btn action-btn-primary"
@@ -404,10 +422,10 @@ onUnmounted(() => {
     </div>
 
     <!-- ── Settings warnings ── -->
-    <div v-if="settingsError" class="tfm-warning">
+    <div v-if="settingsError" class="tfm-warning glass-panel">
       {{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}
     </div>
-    <div v-else-if="!mediaDir" class="tfm-warning">
+    <div v-else-if="!mediaDir" class="tfm-warning glass-panel">
       {{ t('cm.tagfetch.noMediaDir') }}
     </div>
 
@@ -415,10 +433,11 @@ onUnmounted(() => {
     <div class="tfm-columns">
       <!-- LEFT: folder picker + file browser -->
       <aside ref="leftRef" class="tfm-left" @mouseleave="hideHover">
-        <div class="tfm-picker">
+        <div class="tfm-picker glass-panel">
           <FolderPicker v-model="rootDir" :media-dir="mediaDir" />
         </div>
         <FileBrowser
+          ref="browserRef"
           :key="rootDir"
           :media-dir="rootDir"
           v-model:filter="filterMode"
@@ -431,7 +450,7 @@ onUnmounted(() => {
           <motion.div
             v-if="hoverPath"
             key="tfm-hpop"
-            class="tfm-hpop"
+            class="tfm-hpop glass-panel"
             :style="{ top: `${hoverTop}px` }"
             :initial="{ opacity: 0, scale: 0.92 }"
             :animate="{ opacity: 1, scale: 1 }"
@@ -451,14 +470,14 @@ onUnmounted(() => {
 
       <!-- CENTER: file card + source previews -->
       <section class="tfm-center" :aria-label="t('cm.tagfetch.preview')">
-        <div v-if="!selected" class="tfm-empty">
+        <div v-if="!selected" class="tfm-empty glass-panel">
           <PhMagnifyingGlass :size="40" class="tfm-empty-icon" />
           <span>{{ t('cm.tagfetch.noFile') }}</span>
         </div>
 
         <template v-else>
           <!-- Selected file card (actions live inside, under the meta) -->
-          <div class="tfm-file-card">
+          <div class="tfm-file-card glass-panel">
             <button type="button" class="tfm-thumb" @click="openInLightbox">
               <img
                 v-if="!isVideoSelected"
@@ -537,7 +556,7 @@ onUnmounted(() => {
           <div class="tfm-previews">
             <!-- Rule34 -->
             <motion.div
-              class="tfm-source"
+              class="tfm-source glass-panel"
               :initial="cardInitial"
               :animate="{ opacity: 1, y: 0 }"
               :transition="cardTransition(0)"
@@ -582,7 +601,7 @@ onUnmounted(() => {
 
             <!-- Danbooru -->
             <motion.div
-              class="tfm-source"
+              class="tfm-source glass-panel"
               :initial="cardInitial"
               :animate="{ opacity: 1, y: 0 }"
               :transition="cardTransition(1)"
@@ -635,7 +654,7 @@ onUnmounted(() => {
                Slide-up entrance plays when a fetch completes (key flip). -->
           <motion.section
             :key="dbtagsKey"
-            class="tfm-dbtags"
+            class="tfm-dbtags glass-panel"
             :aria-label="t('cm.tagfetch.dbTags')"
             :initial="dbtagsInitial"
             :animate="{ opacity: 1, y: 0 }"
@@ -765,11 +784,15 @@ onUnmounted(() => {
 /* ── Warnings ── */
 .tfm-warning {
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
   color: var(--warning);
   font-size: 13px;
+}
+
+/* Translucent amber wash, not an opaque panel: the blur still reads. */
+.glass-panel.tfm-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: var(--glass-bg-warn);
 }
 
 /* ── Columns ── */
@@ -795,9 +818,7 @@ onUnmounted(() => {
 
 .tfm-picker {
   padding: 8px 10px;
-  border: 1px solid var(--border);
   border-radius: 12px; /* panel tier */
-  background: var(--surface);
 }
 
 .tfm-left :deep(.fb) {
@@ -817,8 +838,8 @@ onUnmounted(() => {
   margin-left: 8px;
   width: 220px;
   height: 165px;
-  background: var(--surface3);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  border-radius: var(--radius);
+  box-shadow: var(--glass-shadow-lift);
   overflow: hidden;
   z-index: 30;
   transform-origin: left center;
@@ -830,7 +851,9 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: var(--surface2); /* neutral placeholder behind contained img */
+  /* Translucent letterbox: an opaque fill would hide the popup's own blur
+     and the glass frame would read as a flat grey rectangle. */
+  background: color-mix(in srgb, var(--surface2) 55%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -862,9 +885,10 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 10px;
+  /* Dashed hairline stays: it is the empty-state affordance, while the
+     fill/shadow/blur come from .glass-panel. */
   border: 1px dashed var(--border);
   border-radius: 12px; /* panel tier (empty state inside picker) */
-  background: var(--surface);
   color: var(--text2);
   font-size: 14px;
   min-height: 240px;
@@ -879,9 +903,7 @@ onUnmounted(() => {
   display: flex;
   gap: 12px;
   padding: 12px;
-  border: 1px solid var(--border);
   border-radius: 10px; /* card tier */
-  background: var(--surface);
 }
 
 .tfm-thumb {
@@ -1016,7 +1038,7 @@ onUnmounted(() => {
 .tfm-source {
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  border-radius: 10px; /* card tier */
   overflow: hidden;
 }
 
@@ -1115,9 +1137,7 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--border);
   border-radius: 10px; /* card tier (content card in center stack) */
-  background: var(--surface);
 }
 
 .tfm-dbtags-head {

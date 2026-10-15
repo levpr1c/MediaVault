@@ -13,7 +13,7 @@ import AutoScanProgress from '../components/tagfetch/AutoScanProgress.vue'
 import AutoResultsGrid from '../components/tagfetch/AutoResultsGrid.vue'
 import type { AutoResultItem } from '../components/tagfetch/auto-types'
 import { useAutoScan } from '../composables/useAutoScan'
-import { errorText } from '../utils'
+import { errorText, notify } from '../utils'
 
 const { t } = useI18n()
 
@@ -41,6 +41,15 @@ async function loadSettings(): Promise<void> {
 
 const selectedFolders = ref<string[]>([])
 
+// ── Toolbar state ────────────────────────────────────────────────────────────
+// scanType is declared BEFORE useAutoScan: the composable reads it while
+// building the POST body, and a `const` referenced from its argument list
+// would still be in TDZ at that point.
+
+type ScanType = 'gallery' | 'comics'
+
+const scanType = ref<ScanType>('gallery')
+
 const {
   stats,
   status,
@@ -50,18 +59,15 @@ const {
   isSaving,
   startScan,
   cancel,
+  teardown,
   handleSave,
+  saveAllFromCache,
   rescan,
-} = useAutoScan(mediaDir.value, selectedFolders)
+} = useAutoScan(mediaDir.value, selectedFolders, scanType)
 
 /** Composable keeps results as unknown[]; grid expects typed items. */
 const resultItems = computed<AutoResultItem[]>(() => results.value as AutoResultItem[])
 
-// ── Toolbar state ────────────────────────────────────────────────────────────
-
-type ScanType = 'gallery' | 'comics'
-
-const scanType = ref<ScanType>('gallery')
 const autoScroll = ref(true)
 
 function setScanType(type: ScanType): void {
@@ -75,12 +81,21 @@ function onStart(): void {
   void startScan()
 }
 
-function onCancel(): void {
-  cancel()
+/** Cancelling a live scan persists what was already found — report the outcome. */
+async function onCancel(): Promise<void> {
+  const saved = await cancel()
+  if (saved > 0) {
+    notify(t('cm.tagfetch.cancelSaved'), 'success')
+  }
 }
 
 function onSave(): void {
   void handleSave()
+}
+
+/** Auto-scoped save-all-from-cache; the status line renders the counts. */
+function onSaveFromCache(): void {
+  void saveAllFromCache()
 }
 
 function onRescan(): void {
@@ -92,7 +107,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  cancel()
+  teardown()
 })
 </script>
 
@@ -140,10 +155,10 @@ onUnmounted(() => {
     </div>
 
     <!-- Settings warnings -->
-    <div v-if="settingsError" class="tfa-warning">
+    <div v-if="settingsError" class="tfa-warning glass-panel">
       {{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}
     </div>
-    <div v-else-if="!mediaDir" class="tfa-warning">
+    <div v-else-if="!mediaDir" class="tfa-warning glass-panel">
       {{ t('cm.tagfetch.noMediaDir') }}
     </div>
 
@@ -156,6 +171,7 @@ onUnmounted(() => {
       @start="onStart"
       @cancel="onCancel"
       @save="onSave"
+      @save-from-cache="onSaveFromCache"
       @rescan="onRescan"
     />
 
@@ -241,11 +257,15 @@ onUnmounted(() => {
 /* ── Warnings ── */
 .tfa-warning {
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
   color: var(--warning);
   font-size: 13px;
+}
+
+/* Translucent amber wash, not an opaque panel: the blur still reads. */
+.glass-panel.tfa-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: var(--glass-bg-warn);
 }
 
 /* ── Folder picker section ── */

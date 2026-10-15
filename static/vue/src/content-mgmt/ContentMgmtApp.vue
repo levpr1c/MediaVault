@@ -13,7 +13,7 @@ import {
   PhMoon,
   PhHouse,
 } from '@phosphor-icons/vue'
-import { useRipple } from './composables/fx/ripple'
+import { useRipple } from '../shared/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 import AppHeader from '../shared/AppHeader.vue'
 import BrandWordmark from '../shared/BrandWordmark.vue'

@@ -84,10 +84,14 @@ function comicSourceColor(source: string): string {
   return ''
 }
 
-/** Color for a tag chip from its category (fallback: general). */
+/** Color for a tag chip from its category: server-verbatim first (full list), local map is fallback only. */
 function tagColor(tag: string): string {
   const cat = props.tagCategoryMap[tag]
-  return CATEGORY_COLORS[cat] ?? CATEGORY_COLORS.general
+  if (cat) {
+    const found = props.categories.find((c) => c.name === cat)
+    if (found?.color) return found.color
+  }
+  return CATEGORY_COLORS[cat ?? ''] ?? CATEGORY_COLORS.general
 }
 
 // ── Drop tagging (whole comic → every page) ─────────────────────────────────

@@ -126,8 +126,8 @@ watch(showDropdown, (open) => {
         <PhCaretDown :size="14" />
       </button>
       <span v-if="loadError" class="fp-error">{{ t('cm.tagfetch.loadFailed') }}</span>
-      <Transition name="fp-dd">
-        <div v-if="showDropdown" class="fp-dd-list">
+<Transition name="fp-dd">
+          <div v-if="showDropdown" class="fp-dd-list glass-panel">
           <div v-if="loading" class="fp-dd-loading">{{ t('cm.tagfetch.loadingDirs') }}</div>
           <template v-else>
             <button
@@ -182,7 +182,10 @@ watch(showDropdown, (open) => {
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  /* Inner control, NOT a second floating card: it lives inside the glass
+     .tfm-picker, so it takes a flat translucent fill and lets the panel's
+     own blur read through. */
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
@@ -191,7 +194,7 @@ watch(showDropdown, (open) => {
 }
 
 .fp-root-btn:hover {
-  background: var(--surface2);
+  background: color-mix(in srgb, var(--surface2) 55%, transparent);
   border-color: var(--border-light);
 }
 
@@ -201,7 +204,7 @@ watch(showDropdown, (open) => {
 }
 
 .fp-error {
-  color: var(--danger, #ef5350);
+  color: var(--danger);
   font-size: 12px;
 }
 
@@ -226,10 +229,8 @@ watch(showDropdown, (open) => {
   min-width: 200px;
   max-height: 260px;
   overflow-y: auto;
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--glass-shadow-lift);
 }
 
 .fp-dd-item {

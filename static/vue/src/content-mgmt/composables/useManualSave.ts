@@ -35,6 +35,7 @@ export function useManualSave(deps: {
   const fetching = ref(false)
   const savingSource = ref<SaveSource | null>(null)
   const savingAll = ref(false)
+  const savingVisibleAll = ref(false)
   const clearing = ref(false)
 
   const fetchedData = ref<FetchFileResponse | null>(null)
@@ -123,6 +124,38 @@ export function useManualSave(deps: {
     }
   }
 
+  /**
+   * POST /api/save_all_fetched for an arbitrary path set — the files visible in
+   * the browser list. The endpoint reads only the API cache and skips paths
+   * with no entry, so never-fetched files are harmless no-ops; the empty case
+   * is guarded here because the endpoint 400s on an empty `paths`.
+   */
+  async function saveVisibleFromCache(paths: string[]): Promise<void> {
+    if (paths.length === 0 || savingVisibleAll.value) return
+    savingVisibleAll.value = true
+    try {
+      const resp = await fetch('/api/save_all_fetched', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths }),
+      })
+      if (!resp.ok) throw new Error(await readApiError(resp, t('cm.tagfetch.loadFailed')))
+      const data = (await resp.json()) as {
+        saved?: number
+        total?: number
+        results?: Array<{ path: string; saved?: boolean }>
+      }
+      if (selected.value && data.results?.some(r => r.path === selected.value?.rel_path && r.saved)) {
+        await refreshDbTags()
+      }
+      notify(`${t('cm.tagfetch.savedFromCache')}: ${data.saved ?? 0}/${data.total ?? paths.length}`, 'success')
+    } catch (err) {
+      notify(errorText(err), 'error')
+    } finally {
+      savingVisibleAll.value = false
+    }
+  }
+
   /** Re-fetch DB tags for the current file via /api/fetch_file cache hit. */
   async function refreshDbTags(): Promise<void> {
     if (!selected.value) return
@@ -138,8 +171,8 @@ export function useManualSave(deps: {
   }
 
   return {
-    fetching, savingSource, savingAll, clearing,
+    fetching, savingSource, savingAll, savingVisibleAll, clearing,
     fetchedData, dbTags, tagColors, r34ImgBroken, danImgBroken,
-    resetFetchState, saveTo, clearCache, saveAll, refreshDbTags,
+    resetFetchState, saveTo, clearCache, saveAll, saveVisibleFromCache, refreshDbTags,
   }
 }

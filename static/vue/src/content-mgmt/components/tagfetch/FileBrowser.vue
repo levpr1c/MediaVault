@@ -186,6 +186,18 @@ function breadcrumbClick(index: number): void {
   void navigate(toAbsPath(allParts.join('/')))
 }
 
+/**
+ * rel_paths of the media files currently listed — post-search/sort/filter.
+ * Exposed for TagFetchManualView's "save all from cache", which must post the
+ * files actually visible in this list rather than the selected one. Read on
+ * demand by the parent instead of emitted per filter change.
+ */
+const visibleFilePaths = computed(() =>
+  displayEntries.value.filter(e => !e.is_dir).map(e => e.rel_path),
+)
+
+defineExpose({ visibleFilePaths })
+
 // Initial load
 watch(() => props.mediaDir, (dir) => {
   if (dir) void navigate(dir)
@@ -193,7 +205,7 @@ watch(() => props.mediaDir, (dir) => {
 </script>
 
 <template>
-  <div class="fb">
+  <div class="fb glass-panel">
     <!-- Toolbar: search only (sort/filter controls live in the page header) -->
     <div class="fb-toolbar">
       <!-- Search -->
@@ -273,10 +285,15 @@ watch(() => props.mediaDir, (dir) => {
 .fb {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
   overflow: hidden;
+}
+
+.fb-toolbar,
+.fb-breadcrumbs {
+  /* Inner hairlines read against a translucent panel now, so they stay
+     --border rather than inheriting the glass hairline. */
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 
 .fb-toolbar {
@@ -298,7 +315,9 @@ watch(() => props.mediaDir, (dir) => {
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg);
+  /* Inner control inside a glass card: 55% wash, same as .fp-root-btn and
+     .afp-checkbox. An opaque var(--bg) would read as a cut-out. */
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
   transition: border-color var(--transition);
 }
 
@@ -381,7 +400,9 @@ watch(() => props.mediaDir, (dir) => {
 }
 
 .fb-entry:hover {
-  background: var(--surface2);
+  /* Translucent, matching .afp-node-row:hover — the two lists sit in the
+     same left rail and must not disagree on how a hover washes the glass. */
+  background: color-mix(in srgb, var(--surface2) 55%, transparent);
 }
 
 .fb-entry--parent {

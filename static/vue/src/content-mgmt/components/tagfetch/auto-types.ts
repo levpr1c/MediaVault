@@ -4,6 +4,9 @@
  */
 
 // ── Scan SSE events ──────────────────────────────────────────────────────────
+// Mirror the real wire frames emitted by src/app/services/tagfetch_scan.py
+// (flat, snake_case). ScanStats below is DERIVED client state consumed by
+// AutoScanProgress.vue — its shape must not change.
 
 export interface ScanStats {
   total: number
@@ -16,21 +19,55 @@ export interface ScanStats {
 
 export interface SseInfoEvent {
   type: 'info'
-  stats: ScanStats
+  total_filtered: number
+  total_all: number
+  filtered_out: number
+  scan_type: string
 }
+
+export type SseProgressStatus = 'ok' | 'no_tags' | 'skip'
 
 export interface SseProgressEvent {
   type: 'progress'
-  filename: string
-  stats: ScanStats
+  index: number
+  total: number
+  status: SseProgressStatus
+  reason?: string
+  path?: string
+  name?: string
+  found?: number
+  width?: number
+  height?: number
+  tag_colors?: Record<string, string>
+  dan_artist?: string[]
+  dan_character?: string[]
+  dan_copyright?: string[]
+  dan_meta?: string[]
+  dan_general?: string[]
+  r34_tags?: string[]
+  /** Record<tagName, wireType> where wireType is tag|artist|character|copyright|metadata. */
+  r34_tag_info?: Record<string, string>
 }
 
 export interface SseDoneEvent {
   type: 'done'
-  stats: ScanStats
+  saved: number
+  errors: number
+  skipped: number
+  total: number
 }
 
-export type SseEvent = SseInfoEvent | SseProgressEvent | SseDoneEvent
+/** T7 frozen contract: per-file failure inside an otherwise healthy stream. */
+export interface SseFileErrorEvent {
+  type: 'file_error'
+  index: number
+  total: number
+  path: string
+  name: string
+  error: string
+}
+
+export type SseEvent = SseInfoEvent | SseProgressEvent | SseDoneEvent | SseFileErrorEvent
 
 // ── File browser ─────────────────────────────────────────────────────────────
 
@@ -52,9 +89,22 @@ export interface BrowseResponse {
 // ── Save result ──────────────────────────────────────────────────────────────
 
 export interface SaveResult {
-  filename: string
+  path: string
+  name: string
   saved: boolean
-  error?: string
+  tags_count: number
+}
+
+/** Envelope returned by /api/save_all_fetched (route declares response_model=SaveAllResult). */
+export interface SaveAllResponse {
+  results: SaveResult[]
+  saved: number
+  total: number
+}
+
+/** Envelope returned by GET /api/auto_scanned_paths. */
+export interface AutoScannedPathsResponse {
+  paths: string[]
 }
 
 // ── Auto-scan result item ────────────────────────────────────────────────────

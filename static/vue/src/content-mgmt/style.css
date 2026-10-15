@@ -55,7 +55,8 @@
   --radius-hero:14px;
   --radius:8px;
   /* Signature prismatic gradient (DESIGN.md 1.3): first stop = last → seamless
-     loop when shifting background-position. Consumed by .prism-text. */
+     loop when shifting background-position. Re-declared per build because
+     BrandWordmark.vue's copy is <style scoped>. */
   --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
   --font:'IBM Plex Sans',sans-serif;
   --font-btn:'IBM Plex Sans',sans-serif;
@@ -66,6 +67,37 @@
   --z-modal:300;
   --z-lightbox:1000;
   --z-toast:10000;
+}
+
+/* ═══ Vision 2F glass tokens (tagfetch) ═══
+   APPENDED family, not a palette restatement: every value below is
+   computed FROM this build's own tokens (--surface / --accent /
+   --warning / --shadow). The accent stays AMBER (#f59e0b) — this
+   build's identity; the gallery's indigo is never ported here.
+
+   Names mirror portal/style.css:32-33 (--glass-bg / --glass-border)
+   so the whole codebase speaks ONE glass vocabulary; --glass-blur
+   matches gallery-mockup tokens.css:89.
+
+   WHY the family exists: vision 2f = floating glass cards — a
+   translucent surface, a 1px accent hairline, a two-layer shadow and
+   a blur, so panels sit ABOVE the .tm-blob atmosphere instead of
+   punching a flat hole in it.
+
+   BANNED on .arg-card (AutoResultsGrid): that grid renders a MasonryWall
+   of 220px tiles that grows without bound during a scan, and
+   static/vue/AGENTS.md:81 bans backdrop-filter on gallery grid/tile
+   surfaces — 30-90 blurred tiles over an animated blob is guaranteed
+   jank. Glass belongs on CHROME (panels, rails, popups), never on a
+   repeated card. Enforced by __tests__/AutoResultsGridNoGlass.test.ts. */
+:root {
+  --glass-bg:color-mix(in srgb, var(--surface) 88%, transparent);
+  --glass-bg-warn:color-mix(in srgb, var(--warning) 14%, transparent);
+  --glass-border:color-mix(in srgb, var(--accent) 8%, transparent);
+  --glass-border-strong:color-mix(in srgb, var(--accent) 22%, transparent);
+  --glass-blur:12px;
+  --glass-shadow:0 1px 2px var(--shadow), 0 4px 12px var(--shadow);
+  --glass-shadow-lift:0 10px 28px var(--shadow);
 }
 
 /* ─── Светлая тема (v2: contrast-safe ambers, зеркало amber-пары T18) ─── */
@@ -86,6 +118,17 @@
   --overlay:rgba(0,0,0,0.6);
   --chip-bg:#e8e8e8;
   --chip-text:#555;
+  /* Glass, light: a DARKER amber hairline and a WIDER shadow than dark.
+     --accent here is #b45309, not #f59e0b — 8% of a near-black amber on
+     white is invisible, so the light theme raises the mixes honestly
+     instead of inheriting the dark ratios. */
+  --glass-bg:color-mix(in srgb, var(--surface) 84%, transparent);
+  --glass-bg-warn:color-mix(in srgb, var(--warning) 18%, transparent);
+  --glass-border:color-mix(in srgb, var(--accent) 14%, transparent);
+  --glass-border-strong:color-mix(in srgb, var(--accent) 34%, transparent);
+  --glass-blur:10px;
+  --glass-shadow:0 1px 2px var(--shadow), 0 6px 18px var(--shadow);
+  --glass-shadow-lift:0 12px 32px var(--shadow);
 }
 
 html, body {
@@ -329,34 +372,6 @@ a:hover {
   break-inside: avoid; margin-bottom: 10px; position: relative;
 }
 .file-card:hover { border-color: var(--accent); box-shadow: 0 2px 8px var(--shadow); }
-.file-card.tag-dragover { outline: 3px solid var(--accent); outline-offset: -3px; }
-
-/* ─── SHARED GRID / MASONRY (зеркало base.css:357-362) ── */
-.shared-grid {
-  column-width: var(--shared-grid-col-width, 200px);
-  column-gap: var(--shared-grid-gap, 8px);
-  contain: layout style;
-  min-height: 60px;
-}
-
-.shared-grid-item {
-  display: inline-block;
-  width: 100%;
-  margin-bottom: var(--shared-grid-gap, 8px);
-  break-inside: avoid;
-}
-
-/* ─── Shared Tag Panel (categories sidebar) ── */
-.shared-tag-panel {
-  width: 260px;
-  min-width: 260px;
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  overflow: hidden;
-}
 
 /* ═══ Signature utilities (T13, m3-prismatic-restyle) ═══
    Atmosphere blobs + corner highlights + prism text. Всё движение
@@ -443,32 +458,6 @@ a:hover {
     0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-/* ── Prism text (DESIGN.md 4.3): градиентная маска — ТОЛЬКО брендинг ──
-   Применяется исключительно к «Vault» в wordmark'е ContentMgmtApp. */
-@supports ((-webkit-background-clip: text) or (background-clip: text)) {
-  .prism-text {
-    background-image: linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--accent) 40%, #ff0080),
-      color-mix(in srgb, var(--accent) 30%, #ff8c00),
-      color-mix(in srgb, var(--accent) 25%, #40e0d0),
-      color-mix(in srgb, var(--accent) 40%, #6366f1),
-      color-mix(in srgb, var(--accent) 35%, #a855f7),
-      color-mix(in srgb, var(--accent) 40%, #ff0080)
-    );
-    background-size: 300% 300%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: prism-shift 4s ease-in-out infinite alternate;
-  }
-}
-
-@keyframes prism-shift {
-  from { background-position: 0% 50%; }
-  to   { background-position: 100% 50%; }
-}
-
 /* ── prefers-reduced-motion: все эффекты отключены ──
    Triple gate: (1) media query, (2) data-no-effects, (3) data-effects-level="0" */
 @media (prefers-reduced-motion: reduce) {
@@ -484,7 +473,6 @@ a:hover {
   .tm-blob--indigo,
   .fx-corner,
   .fx-corner::before,
-  .prism-text,
   .action-btn {
     animation: none !important;
     transition: none !important;
@@ -506,7 +494,6 @@ a:hover {
 [data-no-effects="true"] .tm-blob--indigo,
 [data-no-effects="true"] .fx-corner,
 [data-no-effects="true"] .fx-corner::before,
-[data-no-effects="true"] .prism-text,
 [data-effects-level="0"] .fx-shine,
 [data-effects-level="0"] .fx-underline,
 [data-effects-level="0"] .fx-spring,
@@ -515,8 +502,28 @@ a:hover {
 [data-effects-level="0"] .tm-blob--amber,
 [data-effects-level="0"] .tm-blob--indigo,
 [data-effects-level="0"] .fx-corner,
-[data-effects-level="0"] .fx-corner::before,
-[data-effects-level="0"] .prism-text {
+[data-effects-level="0"] .fx-corner::before {
   animation: none !important;
   transition: none !important;
+}
+
+/* ─── Glass surface utility (vision 2f) ───
+   One recipe for every floating panel in this build, so "is this a
+   glass card?" has a single answer instead of six hand-copied blocks.
+   Deliberately transition-FREE: the blur and the translucency are
+   static, and a container that animates its own backdrop-filter forces
+   a repaint of everything behind it every frame. Nothing to gate under
+   prefers-reduced-motion because nothing moves.
+
+   Consumers (chrome only): AutoScanProgress .asp, AutoFolderPicker .afp,
+   FileBrowser .fb, FolderPicker dropdown, TagFetchAutoView warning,
+   TagFetchManualView picker / file card / source cards / DB-tags /
+   hover popup, TagFetchView landing cards.
+   NEVER on .arg-card — see the ban recorded at the token block. */
+.glass-panel {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
 }

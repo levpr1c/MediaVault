@@ -10,6 +10,7 @@ import {
   PhFloppyDisk,
   PhArrowClockwise,
   PhCircleNotch,
+  PhDatabase,
 } from '@phosphor-icons/vue'
 import type { ScanStats } from './auto-types'
 
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   start: []
   cancel: []
   save: []
+  saveFromCache: []
   rescan: []
 }>()
 
@@ -37,36 +39,62 @@ const percent = computed(() => {
 const isScanning = computed(() => props.status === 'scanning')
 const isDone = computed(() => props.status === 'done')
 const isSaving = computed(() => props.status === 'saving')
+const isCancelSaving = computed(() => props.status === 'cancel_saving')
 const isReconnecting = computed(() => props.status === 'reconnecting')
 const hasFound = computed(() => {
   if (!props.stats) return false
   return props.stats.saved > 0 || props.stats.skipped > 0
 })
 
+const SAVED_PREFIX = 'saved:'
+const CANCEL_SAVED_PREFIX = 'cancel_saved:'
+const CACHE_SAVED_PREFIX = 'cache_saved:'
+const CANCEL_SAVE_FAILED = 'cancel_save_failed'
+
+/** Strip a status prefix, returning the 'N/M' tail or '' when absent. */
+function counts(prefix: string): string {
+  return props.status.startsWith(prefix) ? props.status.slice(prefix.length) : ''
+}
+
 const statusText = computed(() => {
   if (isReconnecting.value) return t('cm.tagfetch.reconnecting', 'Reconnecting...')
   if (isScanning.value && props.stats) {
     return `${t('cm.tagfetch.scanning')} ${props.stats.index}/${props.stats.totalAll}`
   }
+  const cancelCounts = counts(CANCEL_SAVED_PREFIX)
+  if (cancelCounts) return `${t('cm.tagfetch.cancelSaved')}: ${cancelCounts}`
+  const cacheCounts = counts(CACHE_SAVED_PREFIX)
+  if (cacheCounts) return `${t('cm.tagfetch.savedFromCache')}: ${cacheCounts}`
+  if (props.status.startsWith(SAVED_PREFIX)) {
+    return `${t('cm.tagfetch.done')}: ${props.status.slice(SAVED_PREFIX.length)}`
+  }
+  if (props.status === 'no_scanned_paths') return t('cm.tagfetch.noScannedPaths')
+  if (props.status === CANCEL_SAVE_FAILED) return t('cm.tagfetch.cancelSaveFailed')
   if (isDone.value) return t('cm.tagfetch.done')
   if (isSaving.value) return t('cm.tagfetch.saving')
+  if (isCancelSaving.value) return t('cm.tagfetch.cancelSaving')
   if (props.status === 'error') return props.status
   return ''
 })
 </script>
 
 <template>
-  <div class="asp">
-    <!-- Progress bar -->
-    <div v-if="stats" class="asp-progress-wrap">
-      <div class="asp-progress-bar">
+  <div
+    class="asp glass-panel"
+    :class="{ 'asp--warn': isReconnecting || status === 'error' }"
+  >
+    <!-- Progress bar + status line. The bar needs stats; the status text does
+         NOT — a save-from-cache can run from idle with no scan stats at all,
+         and the user must still see what it did. -->
+    <div class="asp-progress-wrap">
+      <div v-if="stats" class="asp-progress-bar">
         <div
           class="asp-progress-fill"
           :class="{ 'asp-progress-fill--reconnect': isReconnecting }"
           :style="{ width: percent + '%' }"
         />
       </div>
-      <span class="asp-progress-text">{{ statusText }}</span>
+      <span v-if="statusText" class="asp-progress-text">{{ statusText }}</span>
     </div>
 
     <!-- Stats row -->
@@ -140,6 +168,20 @@ const statusText = computed(() => {
         <PhArrowClockwise :size="14" />
         {{ t('cm.tagfetch.rescan') }}
       </button>
+
+      <!-- Save all from cache (idle/done): every auto-scanned file, including
+           ones scanned in earlier sessions. The title carries the in-process
+           api_cache caveat so a post-restart 0/N is not read as a bug. -->
+      <button
+        v-if="!isScanning && !isSaving && !isCancelSaving"
+        class="action-btn asp-cache-btn"
+        type="button"
+        :title="t('cm.tagfetch.cacheHint')"
+        @click="emit('saveFromCache')"
+      >
+        <PhDatabase :size="14" />
+        {{ t('cm.tagfetch.saveFromCache') }}
+      </button>
     </div>
   </div>
 </template>
@@ -150,9 +192,16 @@ const statusText = computed(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: 12px; /* panel scale */
+}
+
+/* Error / reconnect state = an ALERT surface, not the neutral glass fill.
+   --glass-bg-warn exists for exactly this and the sibling banners use it
+   (TagFetchAutoView:266, TagFetchManualView:793); painting an error in plain
+   --glass-bg would read as a normal panel while the scan is actually failing. */
+.asp--warn {
+  background: var(--glass-bg-warn);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
 }
 
 .asp-progress-wrap {
@@ -164,7 +213,10 @@ const statusText = computed(() => {
 .asp-progress-bar {
   width: 100%;
   height: 6px;
-  background: var(--surface3);
+  /* Inner control, not a second card: an opaque --surface3 would punch a
+     hard hole in the glass and kill the blur. Same 40% wash as
+     .fb-toolbar / .fb-breadcrumbs. */
+  background: color-mix(in srgb, var(--surface3) 40%, transparent);
   border-radius: 999px; /* pill */
   overflow: hidden;
 }

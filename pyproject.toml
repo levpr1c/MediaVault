@@ -25,7 +25,7 @@ dependencies = [
     "sqlalchemy[asyncio]",
     "aiosqlite",
     "alembic",
-    "httpx",
+    "httpx[socks]",
     "pydantic",
     "prometheus-client",
     # --- 2FA (Phase D) ---
@@ -142,4 +142,5 @@ dev = [
     "mkdocs-awesome-pages-plugin>=2.9.0",
     "mkdocstrings[python]>=0.25.0",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
 ]

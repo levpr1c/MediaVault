@@ -22,7 +22,6 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
   const overlayX = ref(0)
   const overlayY = ref(0)
   const isDragging = ref(false)
-  let dragState: { startX: number; startY: number; scrollLeft: number; scrollTop: number; startPanX: number; startPanY: number; grabbed: boolean } | null = null
   const pulseActive = ref(false)
   const toolbarPos = ref<Record<string, string>>({ bottom: '8px', left: '50%', transform: 'translateX(-50%)' })
 
@@ -41,7 +40,6 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
   function resetZoom() {
     isZoomed.value = false
     overlayScale.value = 1
-    dragState = null
   }
 
   const overlayTransform = computed(() => {

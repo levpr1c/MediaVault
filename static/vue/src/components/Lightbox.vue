@@ -175,7 +175,6 @@ const contentRef = ref<HTMLElement | null>(null)
 const overlayRef = ref<HTMLElement | null>(null)
 const mediaRef = ref<HTMLElement | null>(null)
 const mangaRef = ref<{ prevSpread: () => void; nextSpread: () => void } | null>(null)
-const lbContainerRef = ref<HTMLDivElement | null>(null)
 
 /* ─── Video state ─── */
 const videoPlaying = ref(false)
@@ -188,17 +187,7 @@ const isVideoFullscreen = ref(false)
 /* ─── Drag state (zoom overlay) ─── */
 let lastDragTime = 0
 
-/* ─── Touch state ─── */
-let touchStartX = 0
-let touchStartY = 0
-let touchStartTime = 0
-let lastTapTime = 0
-let pinchStartDist = 0
-let pinchStartScale = 1
-
 /* ─── Overlay touch state ─── */
-let overlayTouchStartX = 0
-let overlayTouchStartY = 0
 let overlayPinchStartDist = 0
 let overlayPinchStartScale = 1
 let overlayTouchMoved = false
@@ -220,11 +209,11 @@ const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value
 /* ───────── Zoom state + methods (useLightboxZoom) ───────── */
 const {
   isZoomed, overlayScale, overlayX, overlayY, isDragging,
-  flipActive, flipNoTransition, flipSourceRect, flipTargetRect, overlayExiting,
+  flipActive, flipNoTransition, overlayExiting,
   toolbarPos, pulseActive, zoomPercent, overlayTransform,
-  resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal, triggerPulse,
+  resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal,
 } = useLightboxZoom({ mediaRef, isVideo, sizeLb, scheduleToolbarPos })
-const { slideshowActive, startSlideshow, stopSlideshow, toggleSlideshow, scheduleSlideshowNext } =
+const { slideshowActive, stopSlideshow, toggleSlideshow, scheduleSlideshowNext } =
   useSlideshow({ isOpen: () => props.isOpen, navigateNext, intervalMs: props.slideshowInterval || 3000 })
 /* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
    показываем, пока битый file_url грузится/падает до фолбэка joyreactor-gallery).
@@ -252,34 +241,9 @@ const multiItems = computed<LightboxFile[]>(() => {
   return [currentFile.value, props.data[props.currentIndex + 1]].filter(Boolean) as LightboxFile[]
 })
 const ariaLabel = computed(() => currentFile.value ? _nameFn(currentFile.value) : 'Media viewer')
-const toolbarZoomClass = computed(() => ({
-  'lb-toolbar-hidden': toolbarHidden.value || !mediaLoaded.value,
-  'lb-video-toolbar': isVideo.value,
-  'lb-zoom-toolbar': isZoomed.value
-}))
 const currentTagsByCategory = computed<Record<string, string[]> | undefined>(() => {
   const f = currentFile.value as (LightboxFile & { _tagsByCategory?: Record<string, string[]> }) | null
   return f?._tagsByCategory
-})
-const groupedTags = computed(() => {
-  if (!currentFile.value) return { groups: [] as { cat: CatItem; tags: string[] }[], noCat: [] as string[] }
-  const tags = parseTags(currentFile.value.tags || '')
-  const catList = _getCatListFn()
-  const catLookup: Record<string, CatItem> = {}
-  catList.forEach(c => { catLookup[c.name] = c })
-  const groups: { cat: CatItem; tags: string[] }[] = []
-  const groupMap: Record<string, string[]> = {}
-  const noCat: string[] = []
-  tags.forEach(t => {
-    const catName = _getTagCategoryNameFn(t)
-    if (catName && catLookup[catName]) {
-      if (!groupMap[catName]) { groupMap[catName] = []; groups.push({ cat: catLookup[catName], tags: groupMap[catName] }) }
-      groupMap[catName].push(t)
-    } else {
-      noCat.push(t)
-    }
-  })
-  return { groups, noCat }
 })
 const spreads = computed(() => {
   const urls = pageUrls.value
@@ -301,7 +265,6 @@ const currentSpreadPages = computed(() => {
 })
 
 /* ───────── Helpers ───────── */
-function _id(name: string) { return p.value + name.charAt(0).toUpperCase() + name.slice(1) }
 
 
 
@@ -323,6 +286,12 @@ function cancelHideTimer() {
 
 
 /* ───────── Sizing ───────── */
+/** Height/width ratio above which the default viewer width-fits the stage
+ *  with vertical scroll instead of height-fitting (which degrades into an
+ *  unreadable strip). Pinned by tests on both sides of the boundary. */
+const TALL_FIT_RATIO = 3
+/** True while the open default-mode file uses the tall width-fit layout. */
+const tallFit = ref(false)
 function initSizeBox() {
   if (mode.value === 'manga' || mode.value === 'gallery') {
     const box = contentRef.value
@@ -334,6 +303,10 @@ function initSizeBox() {
   }
 }
 function sizeLb(iw: number, ih: number) {
+  // Single decision point for the tall layout (pre-size, on-load, resize,
+  // zoom-reset all flow through here): default-mode files taller than
+  // TALL_FIT_RATIO render width-fit with stage scroll (see .lb-tall rules).
+  tallFit.value = !!iw && !!ih && ih / iw > TALL_FIT_RATIO && mode.value === 'default'
   if (!iw || !ih) return
   const maxH = viewport.height.value * 0.9
   const maxW = viewport.width.value * 0.95
@@ -344,8 +317,24 @@ function sizeLb(iw: number, ih: number) {
   let photoW = photoH * aspect
   if (photoW > maxW) { photoW = maxW; photoH = photoW / aspect }
   const PAD = 0.14
+  // Ultra-tall guard: .zoom-canvas keeps 4vw of padding on each side
+  // (viewport units). When the fitted photo is narrower than that gutter
+  // (extreme tall ratios like 1:19), the canvas content box collapses to 0
+  // and the decoded image renders 0x0. Floor the photo width so the media
+  // area always fits the gutter plus a visible strip. Aspect-agnostic and
+  // a no-op for normal ratios (their photoW is far above the floor).
+  const gutterPx = viewport.width.value * 0.08
+  const minPhotoW = Math.min(maxW, (gutterPx + 24) / (1 + PAD * 2))
+  if (photoW < minPhotoW) { photoW = minPhotoW; photoH = photoW / aspect }
   let boxW = photoW * (1 + PAD * 2) + (props.tagPanel ? 320 : 0)
   let boxH = Math.min(maxH, photoH * (1 + PAD * 2))
+  if (tallFit.value) {
+    // Ultra-tall: height-fit would be an unreadable strip — size the box to
+    // the stage width instead (clamped to the viewport) and let the media
+    // area scroll vertically at full height (see .lb-tall rules).
+    boxW = Math.min(maxW + (props.tagPanel ? 320 : 0), viewport.width.value * 0.95)
+    boxH = maxH
+  }
   if (!isDesktop.value && props.tagPanel) {
     const panel = box.querySelector('.lb-metadata') as HTMLElement | null
     if (panel) boxH = Math.min(maxH, boxH + panel.offsetHeight)
@@ -370,10 +359,6 @@ function applyPreSize() {
     const f = currentFile.value
     if (f && f.width && f.height) sizeLb(f.width, f.height)
   }
-}
-function resetSize() {
-  const box = contentRef.value
-  if (box) { box.style.width = ''; box.style.height = '' }
 }
 function sizeAuto() {
   if (isZoomed.value) return
@@ -574,12 +559,6 @@ function setVideoVolume(value: number) {
   const v = media.querySelector('video') as HTMLVideoElement | null
   if (v) v.volume = value
 }
-function formatTime(s: number): string {
-  if (!s || !isFinite(s)) return '0:00'
-  const m = Math.floor(s / 60)
-  const sec = Math.floor(s % 60)
-  return `${m}:${sec.toString().padStart(2, '0')}`
-}
 
 /* ───────── Download / Open source ───────── */
 function handleDownload(file: LightboxFile) {
@@ -760,8 +739,6 @@ function onOverlayTouchStart(e: TouchEvent) {
     overlayPinchStartScale = overlayScale.value
     overlayTouchMoved = true
   } else if (e.touches.length === 1) {
-    overlayTouchStartX = e.touches[0].clientX
-    overlayTouchStartY = e.touches[0].clientY
     overlayTouchMoved = false
     isDragging.value = true
     dragStarted = false
@@ -920,7 +897,7 @@ onUnmounted(() => {
       </button>
 
       <!-- Content area -->
-      <div ref="contentRef" class="lightbox-content" :class="{ 'lb-pulse': pulseActive }">
+      <div ref="contentRef" class="lightbox-content" :class="{ 'lb-pulse': pulseActive, 'lb-tall': tallFit }">
         <!-- Media area -->
         <div
           ref="mediaRef"
@@ -1240,6 +1217,15 @@ onUnmounted(() => {
 .zoom-canvas.multi-page{flex-direction:row}
 .zoom-canvas .zoom-fit{max-width:100%;max-height:100%;object-fit:contain}
 .zoom-canvas.multi-page .zoom-fit{max-width:50%}
+/* Ultra-tall width-fit (sizeLb tallFit): image renders at stage width with
+   native vertical scroll instead of an unreadable height-fit strip.
+   flex-start alignment is load-bearing: centered flex content taller than
+   its scroll container clips the top unreachable. Scoped to .lb-tall only —
+   normal and panorama aspects keep the contain-fit rules above. */
+.shared-lightbox .lightbox-content.lb-tall .lightbox-media{overflow-y:auto;align-items:flex-start}
+.shared-lightbox .lightbox-content.lb-tall .zoom-canvas{display:block;height:auto}
+.shared-lightbox .lightbox-content.lb-tall .lb-img-wrap{width:100%;height:auto}
+.shared-lightbox .lightbox-content.lb-tall .zoom-canvas .zoom-fit{width:100%;height:auto;max-height:none;object-fit:contain}
 .lb-img-wrap{height:100%;display:flex;align-items:center;justify-content:center}
 .shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease,background .4s ease,box-shadow .4s ease;position:relative}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}

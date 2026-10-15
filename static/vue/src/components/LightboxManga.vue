@@ -217,11 +217,6 @@ function toggleZoom(): void {
 
 defineExpose({ prevSpread, nextSpread, spreadMedia })
 
-const currentSpreadData = computed(() => {
-  if (spreads.value.length === 0 || currentSpread.value < 0) return null
-  return spreads.value[currentSpread.value] ?? null
-})
-
 function prev(): void {
   prevSpread()
 }

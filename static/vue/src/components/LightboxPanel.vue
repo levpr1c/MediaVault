@@ -119,7 +119,6 @@ const groupedTags = computed<GroupedTags>(() => {
 const tagInputValue = ref('')
 const autocompleteItems = ref<{ tag: string; color: string }[]>([])
 const showAutocomplete = ref(false)
-const tagInputRef = ref<HTMLInputElement | null>(null)
 
 /* ───── Delete mode state ───── */
 
@@ -225,19 +224,7 @@ function handleDownload(): void {
   if (props.file) emit('download', props.file)
 }
 
-function handleOpenSource(): void {
-  if (props.file) emit('open-source', props.file)
-}
-
 /* ───── Date helper ───── */
-
-function formatDate(date: string): string {
-  if (!date) return ''
-  const d = new Date(date)
-  return !isNaN(d.getTime())
-    ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-    : date
-}
 
 /* ───── Escape helper ───── */
 

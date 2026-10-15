@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
   PhRectangle, PhArrowSquareOut,
@@ -71,6 +72,48 @@ function toggleMute(): void {
     emit('video-volume', 0)
   }
 }
+
+/* ───────── Volume popup (hover-open, 1.5s autohide) ───────── */
+
+const volOpen = ref(false)
+let volTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Project idiom (PageFilmstrip): motion-v useReducedMotion, springs collapse
+ *  to duration-0, initial skipped so the popup renders finished. */
+const reduceMotion = useReducedMotion()
+
+const volTransition = computed<Record<string, unknown>>(() =>
+  reduceMotion.value
+    ? { duration: 0 }
+    : { type: 'spring', stiffness: 420, damping: 30 },
+)
+
+const volInitial = computed(() =>
+  reduceMotion.value ? false : { opacity: 0, y: 8 },
+)
+
+function openVol(): void {
+  if (volTimer) {
+    clearTimeout(volTimer)
+    volTimer = null
+  }
+  volOpen.value = true
+}
+
+function scheduleVolClose(): void {
+  if (volTimer) clearTimeout(volTimer)
+  volTimer = setTimeout(() => {
+    volOpen.value = false
+    volTimer = null
+  }, 1500)
+}
+
+onBeforeUnmount(() => {
+  if (volTimer) {
+    clearTimeout(volTimer)
+    volTimer = null
+  }
+})
 </script>
 
 <template>
@@ -146,20 +189,35 @@ function toggleMute(): void {
         @input="emit('video-seek', parseFloat(($event.target as HTMLInputElement).value))"
         class="lb-video-seek"
       />
-      <div class="lb-video-volume-wrap">
+      <div
+        class="lb-video-volume-wrap"
+        @mouseenter="openVol"
+        @mouseleave="scheduleVolClose"
+      >
         <button class="lb-vol-btn" @click.stop="toggleMute" :title="isMuted ? 'Unmute' : 'Mute'">
           <PhSpeakerSimpleSlash v-if="isMuted" :size="16" weight="bold" />
           <PhSpeakerSimpleHigh v-else :size="16" weight="bold" />
         </button>
-        <input
-          type="range"
-          min="0"
-          max="1"
-          step="0.05"
-          :value="videoVolume"
-          @input="emit('video-volume', parseFloat(($event.target as HTMLInputElement).value))"
-          class="lb-volume-slider"
-        />
+        <AnimatePresence>
+          <motion.div
+            v-if="volOpen"
+            class="lb-volume-popup"
+            :initial="volInitial"
+            :animate="{ opacity: 1, y: 0 }"
+            :exit="{ opacity: 0, y: 6 }"
+            :transition="volTransition"
+          >
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              :value="videoVolume"
+              @input="emit('video-volume', parseFloat(($event.target as HTMLInputElement).value))"
+              class="lb-volume-slider"
+            />
+          </motion.div>
+        </AnimatePresence>
       </div>
       <span class="lb-pos" :id="p() + 'Position'">{{ positionText }}</span>
       <button
@@ -187,7 +245,19 @@ function toggleMute(): void {
 .lb-video-seek {
   -webkit-appearance: none; appearance: none;
   height: 4px; background: rgba(255,255,255,0.2); border-radius: 2px;
-  cursor: pointer; min-width: 60px;
+  cursor: pointer; flex-grow: 1; flex-shrink: 1; min-width: 0;
+}
+
+/* The video toolbar shrink-wraps its content (absolute, no width in the
+ * host), so flex-grow has nothing to fill until the bar itself stretches.
+ * Scoped to this component's root: beats the host max-width without touching
+ * Lightbox.vue. 100% tracks the media box (the host clips anything wider via
+ * overflow:hidden on .lightbox-content); the cap keeps ultra-wide media at a
+ * sane control width. min() keeps it responsive with no media query. The
+ * doubled class outranks the host's tied-specificity rule (later bundle). */
+.lightbox-toolbar.lb-video-toolbar.lb-video-toolbar {
+  width: 100%;
+  max-width: min(760px, 92vw);
 }
 
 .lb-volume-slider {
@@ -197,10 +267,50 @@ function toggleMute(): void {
 }
 
 .lb-video-volume-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+/* Volume popup: narrow dark column above the mute button (toolbar
+ * aesthetic), centered over the 24px button (40px popup -> right:-8px);
+ * right-anchored so motion's y-transform never fights a centering offset. */
+.lb-volume-popup {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: -8px;
+  padding: 12px 8px;
+  background: rgba(0,0,0,.85);
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: 8px;
+  box-shadow: 0 4px 20px rgba(0,0,0,.4);
+}
+
+/* Vertical scale: modern cross-browser idiom (rtl puts 0 at the bottom,
+ * value grows upward). Input box carries hit area; the visible 4px bar
+ * lives on the track pseudos. Contract unchanged: 0..1 step 0.05. */
+.lb-volume-popup .lb-volume-slider {
+  display: block;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 24px;
+  height: 96px;
+  min-width: 0;
+  background: transparent;
+}
+
+.lb-volume-popup .lb-volume-slider::-webkit-slider-runnable-track {
+  width: 4px;
+  background: rgba(255,255,255,0.2);
+  border-radius: 2px;
+}
+
+.lb-volume-popup .lb-volume-slider::-moz-range-track {
+  width: 4px;
+  background: rgba(255,255,255,0.2);
+  border-radius: 2px;
 }
 
 .lb-vol-btn {
@@ -230,5 +340,9 @@ function toggleMute(): void {
 
 .lb-video-seek::-moz-range-thumb, .lb-volume-slider::-moz-range-thumb {
   width: 12px; height: 12px; border-radius: 50%; background: #fff; border: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lb-vol-btn { transition: none; }
 }
 </style>

@@ -363,6 +363,84 @@ describe('Lightbox.vue', () => {
       wrapper.unmount()
     })
 
+    it('ultra-tall file (1:19) uses width-fit + scroll layout (lb-tall, full stage width)', async () => {
+      // Repro: 1280x24272 JPEG decoded fine but height-fit rendered an
+      // unreadable ~38px strip (before the gutter floor: 0x0). Past the
+      // TALL_FIT_RATIO the box sizes to the stage width and the media area
+      // scrolls (see .lb-tall rules) instead of height-fitting.
+      const wrapper = mountLbReal({
+        tagPanel: true,
+        data: [{ id: '1', path: '/test/tall.png', name: 'tall.png', type: 'image', width: 1280, height: 24272 }],
+      })
+      await nextTick()
+      const { w, h } = boxSize()
+      expect(h).toBeCloseTo(viewportSize.height * 0.9, 1)
+      // Box fills the stage width (clamped to 95vw by the tall branch)…
+      expect(w).toBeCloseTo(viewportSize.width * 0.95, 0)
+      // …and the tall layout class drives the scroll CSS (happy-dom has no
+      // layout, so scrollHeight/clientHeight are asserted live in Playwright).
+      // Second tick: tallFit flips inside sizeLb, the class lands one render later.
+      await nextTick()
+      const content = document.body.querySelector('.lightbox-content')
+      expect(content?.classList.contains('lb-tall')).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('tall threshold: ratio exactly 3 stays height-fit, just above switches to lb-tall', async () => {
+      const tall = mountLbReal({
+        tagPanel: true,
+        data: [{ id: '1', path: '/test/edge.png', name: 'edge.png', type: 'image', width: 400, height: 1200 }],
+      })
+      await nextTick()
+      // h/w == 3 → NOT tall: classic height-fit box, no lb-tall class.
+      let box = boxSize()
+      expect(box.w).toBeCloseTo(240 * 1.28 + 320, 0)
+      expect(box.h).toBeCloseTo(viewportSize.height * 0.9, 1)
+      expect(document.body.querySelector('.lightbox-content')?.classList.contains('lb-tall')).toBe(false)
+      tall.unmount()
+
+      document.body.innerHTML = ''
+      const taller = mountLbReal({
+        tagPanel: true,
+        data: [{ id: '1', path: '/test/edge2.png', name: 'edge2.png', type: 'image', width: 400, height: 1240 }],
+      })
+      await nextTick()
+      // h/w == 3.1 → tall: stage-width box + lb-tall class (extra tick, see above).
+      box = boxSize()
+      expect(box.w).toBeCloseTo(viewportSize.width * 0.95, 0)
+      expect(box.h).toBeCloseTo(viewportSize.height * 0.9, 1)
+      await nextTick()
+      expect(document.body.querySelector('.lightbox-content')?.classList.contains('lb-tall')).toBe(true)
+      taller.unmount()
+    })
+
+    it('lb-tall scroll CSS contract: stage scrolls, image width-fits (sizeLb tallFit depends on it)', () => {
+      const media = cssBlock('.shared-lightbox .lightbox-content.lb-tall .lightbox-media')
+      expect(media).toContain('overflow-y:auto')
+      const img = cssBlock('.shared-lightbox .lightbox-content.lb-tall .zoom-canvas .zoom-fit')
+      expect(img).toContain('width:100%')
+      expect(img).toContain('max-height:none')
+    })
+
+    it('ultra-wide panorama (19:1) keeps the height-fit strip behavior (floor is a no-op)', async () => {
+      const wrapper = mountLbReal({
+        tagPanel: true,
+        data: [{ id: '1', path: '/test/pano.png', name: 'pano.png', type: 'image', width: 1900, height: 100 }],
+      })
+      await nextTick()
+      const { w, h } = boxSize()
+      // Unchanged panorama treatment: width-clamped, thin height-fit strip.
+      expect(w).toBeCloseTo(1216 * 1.28 + 320, 0)
+      expect(h).toBeCloseTo(64 * 1.28, 1)
+      wrapper.unmount()
+    })
+
+    it('zoom-canvas gutter contract: horizontal padding stays viewport-relative (sizeLb floor depends on it)', () => {
+      // The sizeLb ultra-tall floor assumes 4vw gutters on each side (8vw
+      // total). If this padding ever changes, the floor math must follow.
+      expect(cssBlock('.zoom-canvas')).toContain('4vw')
+    })
+
     it('manga file sizes box to spread aspect (sum widths / max height, ratio ~10:7)', async () => {
       viewportSize = { width: 1280, height: 2000 }
       const wrapper = mountLbReal({

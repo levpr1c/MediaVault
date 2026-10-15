@@ -42,7 +42,7 @@ import {
   PhX,
 } from '@phosphor-icons/vue'
 import type { ComicPage } from './types'
-import { useReaderMode, type ReaderMode } from '../../composables/useReaderMode'
+import { useReaderMode } from '../../composables/useReaderMode'
 import { useReaderZoom } from '../../composables/useReaderZoom'
 
 const props = defineProps<{
@@ -62,10 +62,10 @@ const { t } = useI18n()
 
 const {
   mode, currentPage, pageLoading, totalPages, currentPageData,
-  spreadGroups, spreadIndex, currentSpread, canGoPrev, canGoNext,
-  clampPage, pageUrl, isVideoPage, isSettled, preloadNeighbours,
-  goToPage, nextPage, prevPage, syncSpreadLoading,
-  goToSpread, nextSpread, prevSpread,
+  currentSpread, canGoPrev, canGoNext,
+  pageUrl, isVideoPage,
+  nextPage, prevPage,
+  nextSpread, prevSpread,
   onPageImgLoad, onSpreadPageLoad,
   loadedScroll, onScrollImgLoad, onStageScroll, setMode,
 } = useReaderMode({
@@ -74,7 +74,7 @@ const {
   onPageChange: (n: number) => emit('page-change', n),
 })
 const {
-  zoomOpen, zoomScale, zoomX, zoomY, dragging, zoomTarget,
+  zoomOpen, dragging,
   zoomStyle, zoomImgSrc,
   openZoom, openZoomFor, closeZoom, zoomIn, zoomOut,
   onZoomDown, onZoomMove, onZoomUp, onZoomWheel,

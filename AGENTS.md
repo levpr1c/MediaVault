@@ -2,26 +2,32 @@
 
 **Generated:** 2026-10-16 — full re-measure pass; every number below was re-read off the filesystem
 on that date unless the line says otherwise.
-**Commit:** `e914812`. The previous pass cited `5d2252c`, which is **22 commits behind** — and all 22
+**Commit:** `e914812` + the 13 commits this pass landed on top of it (KB first, then the 389-entry dirty
+tree that KB described). The previous pass cited `5d2252c`, which was **22 commits behind** — and all 22
 of them (2026-10-04..05) are gallery or `show_gallery_tags` work. That is why the gallery sections of
 this file were so far wrong.
 **Branch:** v1.4.7.2-vue-ts
-**Working tree: DIRTY — 389 porcelain entries.** Counts come from `find`/`ls` unless a line says
-`git ls-files`; the two disagree here **in both directions** and the disagreement is stated per case.
-`static/vue` has 290 tracked code files, **70 of which are deleted on disk**, plus **115 untracked
-paths** (105 of them `.ts`/`.vue`, the rest `.css` + three nested `AGENTS.md`).
-Repo-wide there are **104 tracked-but-deleted paths** — the old "72" covered `static/vue` only.
+**Working tree: CLEAN except `docs/`.** `git status` returns 3 entries and all three are in `docs/`
+(`docs/AGENTS.md` modified, two untracked sweep notes) — deliberately left for a separate pass. The 389
+entries this pass inherited are all committed, so **`git ls-files` and `find` now agree again**:
+repo-wide **554 tracked code files** (`.py`/`.ts`/`.vue`/`.js`) / **186278 LOC**, **0
+tracked-but-deleted**. Per area: `src` 104 `.py` / 23114; `tests` 106 `.py` / 21380; `static/vue` 325
+code files / 83734.
 
-> ⚠ **THE WORKING TREE IS NOT HEAD.** The live gallery — `static/vue/src/mediavault/views/gallery/`,
-> **33 files** — is **UNTRACKED** (`git ls-files` = 0). The gallery the last 22 commits built,
-> `views/gallery-v2/` (**46 tracked paths**), is **deleted on disk** but still in the index. `router.ts`
-> is modified-but-uncommitted and imports the untracked tree (`:48`), so **a fresh clone cannot build
-> this SPA** until the work is committed. A single `git clean -fd` deletes the live gallery.
-> **The untracked set is wider than the gallery**, and every one of these is invisible to `git ls-files`:
-> `components/masonryWallLayout.ts` (191, the span arithmetic), `shared/galleryCardStyle.ts`,
-> `shared/cdnProxy.ts`, `shared/fx/ripple.ts`, `settings/components/GalleryCardStyleToggle.vue`,
-> `admin/composables/useDownloadMatrix.ts`, `mediavault/corners.css`, `mediavault/tile-shadow.css`, and
-> the 5 nested KBs that are new since HEAD.
+> ✅ **THE HAZARD THIS FILE USED TO OPEN WITH IS CLOSED — the tree is committed.** Until 2026-10-16 the
+> live gallery — `static/vue/src/mediavault/views/gallery/`, **33 files** — was **UNTRACKED**
+> (`git ls-files` = 0), while the gallery the previous 22 commits built, `views/gallery-v2/`
+> (**46 tracked paths**), sat in the index with its files **deleted on disk**. `router.ts` imported the
+> untracked tree (`:48`), so **a fresh clone could not build this SPA**, and one `git clean -fd` would
+> have destroyed the gallery with no reflog entry. Both halves are now in `00294c9` (generation B added,
+> generation A deleted). **What the same pass also swept up**, all of it invisible to `git ls-files`
+> until then: `components/masonryWallLayout.ts`, `shared/galleryCardStyle.ts`, `shared/cdnProxy.ts`,
+> `shared/fx/ripple.ts`, `settings/components/GalleryCardStyleToggle.vue`,
+> `admin/composables/useDownloadMatrix.ts`, `mediavault/corners.css`, `mediavault/tile-shadow.css`,
+> 5 nested KBs, and the Alembic head `9f2c4a1b7e3d`.
+> **The caution survives in weaker form:** never `git clean -fd`, `git stash` or a blanket
+> `git checkout` in this repo without reading `git status` first — this tree had 389 dirty entries once
+> and will again.
 > See the GALLERY section for the two generations this creates.
 
 ## OVERVIEW
@@ -29,15 +35,15 @@ Local single-user web tool (FastAPI 0.141.1 + Starlette 1.6.0 on Granian, Rust A
 aiosqlite; Vue 3.5.42 + TS + Vite 8.2.2 ×6; legacy vanilla JS) for collecting, tagging and viewing
 media with Rule34/Danbooru tags, comics reader, gallery lightbox, plugin system. Subapps:
 **MediaVault** (gallery/comics/search), **Content Mgmt** (tags/tagfetch/content-search), **Admin**
-(access/DB/keys/plugins/metrics), portal (home/login/setup), settings. **472 tracked code files
-(402 of them still present on disk) / 144549 present-tracked LOC**; max dir depth **8**; **58 code
-files >500 lines** on disk, 37 of them tracked-and-present. _The old "599 files >500 lines" was a
+(access/DB/keys/plugins/metrics), portal (home/login/setup), settings. **554 tracked code files
+(`.py`/`.ts`/`.vue`/`.js`) / 186278 LOC** — every one of them present on disk now that the tree is
+committed; max dir depth **8**; **58 code files >500 lines**. _The old "599 files >500 lines" was a
 dependency leak: it counted `.venv`._
 
 ## STRUCTURE
 ```
 MediaVault/
-├── src/                      # 103 tracked .py / 23006 LOC (104 on disk: +1 untracked migration); NOT a package, package=false
+├── src/                      # 104 tracked .py / 23114 LOC; NOT a package, package=false
 │   ├── run.py                # Granian entry; workers FORCED=1 (:91-92), --workers discarded, docstring :5 STALE
 │   ├── credential_store.py   # KeyringStore (optional OS keyring) + plaintext fallback
 │   ├── alembic.ini + alembic/# schema owner, INSIDE src/ → CLI needs cwd=src/
@@ -45,20 +51,21 @@ MediaVault/
 │   ├── backends/             # 12 .py / 2344 — ApiRawBackend + 2 JoyReactor clients on shared transport.py
 │   └── plugins/              # 3 .py / 725 — BasePlugin ABC + PluginManager + ACTIVE AST guard
 ├── static/
-│   ├── vue/                  # 290 tracked code files (only 220 still exist on disk) / 325 on disk / 51903 tracked LOC
-│   │                         #   70 tracked paths are deleted-but-not-`git rm`'d; 105 files are untracked
-│   │                         #   ⚠ THE LIVE GALLERY IS IN HERE AND IS UNTRACKED — see the warning at the top
+│   ├── vue/                  # 325 tracked code files (.ts 243 / .vue 82) / 83734 LOC + 14 .css
+│   │                         #   all present on disk: the 70 tracked-but-deleted and the 105 untracked
+│   │                         #   were both swept up in 00294c9/08aa45e/9053302/5588799
 │   ├── legacy/               # 17 code files / 4950 LOC, vanilla JS, load order = base.html contract
 │   ├── css/ fonts/ favicon/  # served via allow-list; static/vue + static/lib deliberately NOT served
 │   ├── lib/                  # DEAD: three.module.js 53044 lines / 1.27 MiB — zero importers
 │   └── dist/                 # BUILD OUTPUT, gitignored → fresh clone 404s every SPA
 ├── templates/                # 14 .html / 1020 LOC, no code files; production HTML, hardcodes built asset URLs
-├── tests/                    # 60 tracked .py / 11590 LOC (106 .py on disk, 46 untracked)
+├── tests/                    # 106 tracked .py / 21380 LOC (108 files incl. this KB + one .css fixture)
 ├── docs/                     # MkDocs Material, RU-first; docs_dir "." site_dir ../site → build from repo ROOT
 ├── packaging/aur/mediavault-bin/  # PKGBUILD pkgver=1.4.5 / pkgrel=3. Path is NOT `packaging/aur/PKGBUILD`
-├── desing.md / desing-v2.md  # design system — IN GIT, **DELETED ON DISK**; the deletion is deliberate, do not restore
+├── desing.md / desing-v2.md  # design system — deleted on disk AND in git (removed in the commit that
+│                             #   dropped .omo/plans); the owner's deletion is deliberate, do not restore
 ├── .gitea/workflows/         # ★ THE CI LIVES HERE (ci.yml + docs.yml). There is NO `.github/` at all
-└── .omo/                     # ⚠ gitignored yet ~958 tracked files = 62.0% of 1544 tracked. Never source of truth
+└── .omo/                     # ⚠ gitignored yet 929 tracked files = 57.8% of 1606 tracked. Never source of truth
 ```
 
 ## WHERE TO LOOK
@@ -75,7 +82,7 @@ MediaVault/
 | Path safety | `src/app/config.py:291` | `_safe_media_path` = SSRF/containment boundary; `is_restricted_path` :286 |
 | Media serving | `routes/media.py` → `services/media_serve.py` | SafeFileResponse + Range; ↔ test_security_fixes.py (65 tests) |
 | Downloads | `services/download_original.py:96` | target dir is the `downloads_dir` **setting** (default `Downloads`). `storage_empty` is NOT here — it belongs to content-search (`routes/content_search.py:272`, `services/content_search_download.py:94`, `tasks/content_search_dl_file.py:23`) |
-| Gallery view | `views/gallery/GalleryView.vue` → `views/gallery/ui/GalleryView.vue` | 21-line re-export; the REAL seam is `ui/GalleryView.vue` (**599**). **UNTRACKED in git** — see the warning at the top |
+| Gallery view | `views/gallery/GalleryView.vue` → `views/gallery/ui/GalleryView.vue` | 21-line re-export; the REAL seam is `ui/GalleryView.vue` (**599**). Tracked since `00294c9` — before that it existed only on disk |
 | Gallery data | `src/app/services/media_gallery.py:25` | SELECTs 8 columns incl. `width`/`height` (`:149` paged, `:155` fetch-all) plus a per-row `fetched` (`:167`); `per_page` clamped to 200 (`media_helpers.py:430`); sort keys at `media_helpers.py:431-434`, NO tiebreaker. **The live gallery no longer uses this pagination** — see GALLERY |
 | Frontend entry | `static/vue/src/{admin,mediavault,content-mgmt,settings,portal,lightbox}` | each has its own root component; no shared App shell |
 | Lightbox | `static/vue/src/lightbox/mount.ts` | `window.Lb` singleton, double-mount guard |
@@ -106,8 +113,8 @@ MediaVault/
   45 `src/app` modules. So broken model config is latent, never fatal.
 - **Schema = Alembic only.** 6 revisions, linear: `61d7cb7f61ee` baseline → `9129b98e22d4`
   metrics_history → `8ab4e405b4a9` roles/permissions (oldest user becomes `god`) → `c7e3a9f1b2d4` 6 perf
-  indexes → `2b9efd46e0e3` TOTP 2FA → `9f2c4a1b7e3d` source_site (HEAD, currently UNTRACKED, so a clean
-  checkout ends at `2b9efd46e0e3`). Never `metadata.create_all()`.
+  indexes → `2b9efd46e0e3` TOTP 2FA → `9f2c4a1b7e3d` source_site (HEAD; it was UNTRACKED until this pass,
+  so before that a clean checkout stopped at `2b9efd46e0e3`). Never `metadata.create_all()`.
 - **Tags live in THREE places:** `files.tags` CSV, `tag_category_members` (`tag_name` sole PK → one
   category per tag globally), `file_tags` (written only by `services/db_index.py:177-180`, never read
   back). Only ONE statement syncs the first two: `services/tagfetch_ops.py:176-179`. Aliases are NOT
@@ -146,14 +153,16 @@ MediaVault/
   `PRAGMA quick_check` = ok, row count intact. `src/app/database.py:57` sets no `pool_pre_ping`.
 
 ## GALLERY — ONE Vue gallery, plus the legacy one that must never die
-This was the most-churned code in the repo, and **the tree is in a state no commit describes**: the live
-gallery is **untracked**, and the gallery the last 22 commits built is **deleted on disk**. Measured 2026-10-16.
+This was the most-churned code in the repo. **Until 2026-10-16 the tree sat in a state no commit
+described**: the live gallery was **untracked**, and the gallery the last 22 commits built was **deleted
+on disk**. Measured 2026-10-16; both halves are committed now (`00294c9`), so the table below records
+where each generation ended up rather than a live divergence.
 
 | gen | artifact | in git | on disk | outcome |
 |---|---|---|---|---|
 | legacy | `static/legacy/shared/gallery/gallery.js` | tracked | present | vanilla JS, still the ONLY gallery linked from navigation (`MediaVaultApp.vue:20`). Owner **wants its behaviour kept** and explicitly forbids deleting it |
-| **A — committed, then discarded** | `static/vue/src/mediavault/views/gallery-v2/` | **46 tracked paths** | **DELETED** | what all 22 commits (2026-10-04..05) built: `V2JustifiedWall` + `V2BentoGrid` + a pure packer under `rows/` (`packRows.ts` 217, `solveRow.ts` 78, `packGrid.ts` 121, `aspect.ts` 134, `constants.ts` 130, `radius.ts` 27). Its i18n keys `galleryV2.layout{Masonry,Rows,Bento}` are now **orphaned — 0 code reads** |
-| **B — LIVE, untracked** | `static/vue/src/mediavault/views/gallery/` | **UNTRACKED** (`git ls-files` = 0) | **33 files** | the gallery actually on screen. Its suites (`GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` — **36 files**) are untracked too |
+| **A — committed, then discarded** | `static/vue/src/mediavault/views/gallery-v2/` | **46 paths, deleted in `00294c9`** | **DELETED** | what all 22 commits (2026-10-04..05) built: `V2JustifiedWall` + `V2BentoGrid` + a pure packer under `rows/` (`packRows.ts` 217, `solveRow.ts` 78, `packGrid.ts` 121, `aspect.ts` 134, `constants.ts` 130, `radius.ts` 27). Its i18n keys `galleryV2.layout{Masonry,Rows,Bento}` are now **orphaned — 0 code reads** |
+| **B — LIVE** | `static/vue/src/mediavault/views/gallery/` | **33 files, tracked since `00294c9`** (untracked before that) | **33 files** | the gallery actually on screen. Its suites live in `src/__tests__/` (`GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*`, `Gallery*` generally — 46 files), committed in the same commit |
 | earlier | gen1 `views/GalleryVueView.vue`, gen4 `fcc7f3f` | — | — | gen4 was REVERTED 36 min later by `79d3de2` («Визуальный слой не взлетел»). Recorded only by its deletion |
 
 **What is live now:** `views/gallery/GalleryView.vue` is **21 lines** — an import plus `<GalleryView/>`.
@@ -171,12 +180,16 @@ serves three shells — `:146` `/mediavault/gallery` (legacy), `:180` `/mediavau
 - **The wall is `views/gallery/core/layout/` plus `ui/GalleryGrid.vue` for the boxes.** The live modes are **`masonry` and `fixed`** — `GridMode = 'masonry' | 'fixed'` (`core/types.ts:28`), `GRID_MODES` with default `gridMode: 'masonry'` (`core/store/prefs.ts:102`, `:120`), picked in `ui/SettingsToolbar.vue:196-201`. There is **no Bento and no «Ряды» in the live gallery**; those exist only in the discarded generation A.
 - **The live gallery fetches the WHOLE collection and paginates client-side.** `core/data/media.ts:14-21` records the decision and its reason: the server caps `per_page` at 200 (`media_helpers.py:430`), so the 2832 rows arrive as **15 sequential requests**, and every downstream computed (`filtered` → `sorted` → `paged`, `pageCount`, and both `GalleryEmptyState` and `GalleryPagination`) keeps its meaning only because it sees the entire collection. This is a deliberate reversal of the old "server pagination, fetch-all forbidden" rule — read that file before "fixing" it back.
 - **`static/vue/src/components/masonry-wall.vue` is now a content-mgmt component.** Its legacy `column` mode is pinned to **5 production files / 6 mount sites** (`content-mgmt/components/tabs/ComicsTaggerTab.vue`, `.../tabs/FilesTab.vue`, `.../tagfetch/AutoResultsGrid.vue`, `content-mgmt/views/ComicsEditorView.vue`, `mediavault/components/ContentSearchResults.vue`) — untouched, do not refactor. Its `grid-span` mode has **0 production consumers**: the gallery stopped using `masonry-wall.vue` entirely. The comments claiming «grid-span exists for the gallery wall only» (`masonry-wall.vue`, `composables/useMasonry.ts:17`) are **stale**.
-- **`components/masonryWallLayout.ts` (191 lines) is still pure and total**, but it now serves `masonry-wall.vue` only: `pitch = rowUnit + rowGap = 20 + 12 = 32px`; `MAX = floor(resolvedColWidth * 1.8 / pitch)`; aspect clamp `[0.55, 2.3333]`; an explicit `Number.isFinite` guard; `resolvedColWidth` measures the real track, never the density target. Whatever the wall, it stays full-bleed — **no `max-width` cap**, because `width: min(1060px, …)` is what killed gen4 and what gen1 fought.
-- **`grid-auto-flow: dense` stays OFF.** It reorders visual vs DOM order; the reason is recorded at `masonryWallLayout.ts:129-135` and still governs `masonry-wall.vue`'s `grid-span` path.
+- **`components/masonryWallLayout.ts` (264 lines — an earlier revision of this file said 191, which was
+  measured before the in-flow caption band landed: see `captionSpanFor` `:132` and `planGrid`'s
+  `extraSpan` `:207-217`) is still pure and total**, but it now serves `masonry-wall.vue` only: `pitch = rowUnit + rowGap = 20 + 12 = 32px`; `MAX = floor(resolvedColWidth * 1.8 / pitch)`; aspect clamp `[0.55, 2.3333]`; an explicit `Number.isFinite` guard; `resolvedColWidth` measures the real track, never the density target. Whatever the wall, it stays full-bleed — **no `max-width` cap**, because `width: min(1060px, …)` is what killed gen4 and what gen1 fought.
+- **`grid-auto-flow: dense` stays OFF.** It reorders visual vs DOM order; the reason is recorded in
+  `planGrid`'s own docstring (`masonryWallLayout.ts:194-199`) and restated at `:234`, and it still
+  governs `masonry-wall.vue`'s `grid-span` path.
 - **`grid-auto-rows` is `var(--row-unit, 20px)` with `--row-unit` emitted from JS** (`gridWallStyle`), so the JS pitch and the real track cannot disagree (the bare-var form overflowed tall tiles in gen1). This applies to `masonry-wall.vue`; the live gallery positions absolutely and uses no row tracks.
 - **Resolve a tile by `data-path`, never by sibling index** — masonry column grouping destroyed index identity.
-- `stores/useGallery.ts` (**593 lines**, and currently a modified-but-uncommitted file) is the single Pinia store and is READ-ONLY to view code; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back.
-- **VERIFICATION STATUS — scoped, and not as green as it reads.** The gallery HAS been seen in a browser: a Chromium session at **1440x900** against the live server on `:5050`, on **2026-10-12**. It found and fixed real defects (header occlusion, form-control font inheritance) and confirmed notch collapse with no pagination, the sidebar toggle, three card styles including hover AND keyboard reveal, `below` caption legibility, video preview `object-fit`, and — on the portal — the hover animation and i18n. **But the verified bytes were the Oct 11-12 revision of the untracked tree, and the tree has moved since**: `ui/GalleryTile.vue` was last written 2026-10-14 17:51 and `ui/GalleryGrid.vue` 2026-10-14 18:32. **NOT verified at all:** any other viewport width (the `599.98px` breakpoint, `360px`); the `below`-mode plate against the animated background was confirmed by screenshot only, at one size. **Task 34 (live performance measurement) is still open.** happy-dom has no layout engine, so no suite proves geometry, overflow or paint — never quote a green vitest run as visual proof, and quote the viewport with any visual claim. Full detail and the whole known-gap list: `static/vue/src/mediavault/AGENTS.md`.
+- `stores/useGallery.ts` (**593 lines**, committed in `00294c9`) is the single Pinia store and is READ-ONLY to view code; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back.
+- **VERIFICATION STATUS — scoped, and not as green as it reads.** The gallery HAS been seen in a browser: a Chromium session at **1440x900** against the live server on `:5050`, on **2026-10-12**. It found and fixed real defects (header occlusion, form-control font inheritance) and confirmed notch collapse with no pagination, the sidebar toggle, three card styles including hover AND keyboard reveal, `below` caption legibility, video preview `object-fit`, and — on the portal — the hover animation and i18n. **But the verified bytes were the Oct 11-12 revision of the tree, and the tree has moved since** (and has since been committed): `ui/GalleryTile.vue` was last written 2026-10-14 17:51 and `ui/GalleryGrid.vue` 2026-10-14 18:32. **NOT verified at all:** any other viewport width (the `599.98px` breakpoint, `360px`); the `below`-mode plate against the animated background was confirmed by screenshot only, at one size. **Task 34 (live performance measurement) is still open.** happy-dom has no layout engine, so no suite proves geometry, overflow or paint — never quote a green vitest run as visual proof, and quote the viewport with any visual claim. Full detail and the whole known-gap list: `static/vue/src/mediavault/AGENTS.md`.
 
 ## GALLERY KNOWN GAPS — recorded, not fixed
 
@@ -300,12 +313,12 @@ Measured from the live DB on 2026-10-16 (`~/.local/share/MediaVault/MediaVaultDa
 - AUR `pkgver` bump with no release tag (breaks the source URL).
 - Assuming the ORM is the runtime data path, or that `metrics_history` has a model.
 - **Forking the gallery into yet another generation.** Four have shipped and three were discarded; the
-  newest one (the untracked `views/gallery/`) is not in git at all yet. The packing rule is settled —
-  row-major, absolute boxes — so change `core/layout/masonry.ts` and let `GalleryGrid` keep using it
-  instead of forking the chrome again.
-- **Touching `views/gallery/` before it is committed.** It is UNTRACKED: `git clean -fd`, a `git stash`,
-  or a careless `git checkout` deletes the entire live gallery with no reflog entry to recover it.
-  Commit it first, then edit.
+  newest one (`views/gallery/`) was untracked until `00294c9` and is in git now, so there is no excuse
+  left to start fresh. The packing rule is settled — row-major, absolute boxes — so change
+  `core/layout/masonry.ts` and let `GalleryGrid` keep using it instead of forking the chrome again.
+- ~~**Touching `views/gallery/` before it is committed.**~~ **RESOLVED 2026-10-16** — the gallery is
+  committed (`00294c9`), so `git clean -fd` no longer destroys it. The general form still holds for
+  whatever is dirty next: read `git status` before any `git clean`/`git stash`/blanket `git checkout`.
 - ~~**Reporting the gallery as visually verified.** It has not been seen in a browser; see the
   VERIFICATION STATUS bullet.~~ **RESOLVED 2026-10-12**: it HAS been seen, in Chromium at 1440x900.
   The live anti-pattern is the mirror of the old one: **one width is not coverage**, and never quote
@@ -345,18 +358,20 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   `test_tagfetch_check_status.py`" no longer reproduce at all. Sequential is truth.
 - Frontend baseline **MEASURED 2026-10-16: `npx vitest run` = 132 passed files / 1649 passed tests /
   0 failed, 2 expected-fail (1651 collected)**; `npm run type-check` exit 0. Still green — and bigger:
-  the 2026-10-12 figure was 116 files / 1269 tests, and the whole growth is the **untracked**
-  `GalleryUi*` / `GalleryCore*` / `GalleryTile*` suites that arrived with the current gallery. There is
+  the 2026-10-12 figure was 116 files / 1269 tests, and the whole growth is the `GalleryUi*` /
+  `GalleryCore*` / `GalleryTile*` suites that arrived with the current gallery (untracked until
+  `00294c9`, tracked since). There is
   **no red baseline any more**. The 2026-10-08 figure (`3 failed files / 27 failed tests` against 137
   passed files / 1305 passed tests) is **obsolete** and kept only as a record: every one of those 27
   failures traced to the missing `portal` i18n namespace, restored 2026-10-12 (see GALLERY KNOWN GAPS).
-- **Counts here drift with every pass, and `git ls-files` is unreliable in BOTH directions.**
-  Re-measured 2026-10-16: `static/vue` = **290 tracked code files of which 70 are deleted on disk, 325
-  on disk, 51903 tracked LOC**; `tests` = 60 tracked / 106 on disk; repo-wide **tracked-but-deleted =
-  104** (`.omo/plans` 29, `views/gallery-v2` 46, `src/__tests__` 22, plus `desing*.md` and three
-  strays). The previous pass reported 306 / 72 / 365 and 59 / 83 — different numbers for a tree that
-  merely had one generation added and another discarded in between. **Do not quote a count without
-  saying which tool produced it.**
+- **Counts here drift with every pass, and `git ls-files` was unreliable in BOTH directions until the
+  tree was committed.** Post-commit measurement, 2026-10-16: `static/vue` = **325 tracked code files /
+  83734 LOC** (243 `.ts` / 82 `.vue` + 14 `.css`); `tests` = **106 tracked `.py` / 21380 LOC**; `src` =
+  **104 `.py` / 23114**; repo-wide **554 code files / 186278 LOC** and **0 tracked-but-deleted**. The
+  pre-commit tree reported 290 tracked / 70 deleted / 325 on disk and 60 / 106 for `tests`, and the pass
+  before that 306 / 72 / 365 and 59 / 83 — different numbers for a tree that had one generation added
+  and another discarded in between. **Do not quote a count without saying which tool produced it** (and
+  after any large commit, re-measure: `git ls-files` and `find` agree only while the tree is clean).
 - **Largest genuine unfinished work:** FIVE identical `# TODO(db_index): unify with
   services/db_index.index_downloaded_file` markers (`tasks/scan_full.py:212`, `tasks/scan_quick.py:140`,
   `tasks/tagfetch_gallery.py:183`, `tasks/tagfetch_comics.py:191`,
@@ -383,9 +398,10 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   `# AGENTS.md copies (root only)` (added 2026-07-25 in a commit about moving `web_app.py`). It
   targeted duplicate copies, but the repo has since grown 18 nested knowledge bases under `src/`, so
   the rule silently dropped one maintained KB from every clone. `src/AGENTS.md` was removed from the
-  list; only `templates/AGENTS.md` remains. **Measured after the fix: 19 real KBs (root + 18 nested),
-  0 of them gitignored** — 12 tracked, 7 now visible to `git status` and awaiting `git add`.
-  The 12 `.omo/agents-baseline-*/` snapshots are also ignored, correctly: they are backups, not source.
+  list; only `templates/AGENTS.md` remains. **Measured after the fix, and re-confirmed post-commit:
+  19 real KBs (root + 18 nested) and all 19 are tracked — the 7 that were "awaiting `git add`" were
+  committed in the KB commit.** The 12 `.omo/agents-baseline-*/` snapshots are also ignored, correctly:
+  they are backups, not source.
   Counting lesson: `git ls-files -co --exclude-standard` **cannot** find ignored files — it filters them
   out by design, so any KB census built on it undercounts (it reported 19 instead of 31 on disk).
 - Dead weight to ignore: `static/lib/three.module.js` (25% of repo LOC; its only two references are

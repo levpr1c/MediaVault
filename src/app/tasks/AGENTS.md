@@ -2,8 +2,9 @@
 
 ## OVERVIEW
 
-19 tracked `.py`, 2888 LOC, 0 subdirs (`git ls-files`, so untracked files are excluded; per-file LOC counts a final
-newline-less line, so `wc -l` sums to 2876). Entry is ALWAYS `state.spawn_task(name, coro)` (`state.py:82`), which keeps a
+19 tracked `.py`, **3008 LOC by `wc -l`**, 0 subdirs (`git ls-files`; equal to `find` now that the tree is
+committed). An earlier revision of this file claimed 2888 with `wc -l` summing to 2876 — both were wrong;
+re-measured 2026-10-16 as `wc -l src/app/tasks/*.py` = 3008. Entry is ALWAYS `state.spawn_task(name, coro)` (`state.py:82`), which keeps a
 strong ref in `_bg_tasks` (`state.py:79`) against GC. Launchers live in routers, never here: `__init__.py:186` (metrics),
 `routes/admin.py:441`/`:461` and `routes/db_mgmt.py:476`/`:522` (scans), the 5 tagfetch jobs at
 `routes/tagfetch_comics.py:42`/`:59`/`:76`/`:95`/`:119`, `routes/misc.py:355`, and the one in-tree caller

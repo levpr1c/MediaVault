@@ -3,7 +3,7 @@
 ## OVERVIEW
 
 * pytest backend suite, flat, no subpackages.
-* **Tracked (`git ls-files tests/`) = 62 files / 11590 LOC: 60 `.py` (58 `test_*.py`) + this file + one `.css` fixture.** On disk there are 106 `.py` / 104 `test_*.py`, so **46 `.py` files are UNTRACKED**. Any count that mixes the two is wrong; say which one you mean.
+* **Tracked (`git ls-files tests/`) = 108 files / 21380 LOC: 106 `.py` (104 `test_*.py`) + this file + one `.css` fixture.** Since the tree was committed on 2026-10-16 that equals what is on disk — `git ls-files` and `find` agree. Before the commit the same line read "62 files / 11590 LOC, 46 `.py` UNTRACKED", which is the number to expect again if the tree goes dirty. Any count that mixes the two states is wrong; say which one you mean.
 * `tests/__init__.py` is 0 lines. `tests/conftest.py` is 183 lines.
 * `tests/e2e/` holds ONLY `__fixtures__/home-freeze/portal.baseline.css`, zero specs. Real Playwright specs are in `static/vue/tests/e2e/`.
 * `pyproject.toml:83-90`: `testpaths=["tests"]`, `pythonpath=["src"]`, `asyncio_mode="auto"`, `addopts="-v --tb=short --cov=src --cov-report=term-missing"`. Coverage unconditional, `--no-cov` forbidden. `[tool.coverage.run]` omits `src/run.py` and `src/alembic/*` (`pyproject.toml:95-98`). Imports read `from app import ...`.

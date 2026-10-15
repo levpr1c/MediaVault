@@ -3,7 +3,8 @@
 App factory, lifespan, singletons, DB/session plumbing, auth gates. HTTP lives in `routes/`, business
 logic in `services/`, background work in `tasks/`. Schema is owned by `src/alembic/` ONLY. 80 tracked
 `.py` / 19274 LOC — routes 22/6214, services 29/6539, tasks 19/3008, top level 10/3513. All counts are
-`git ls-files`-based, so UNTRACKED files are excluded (most gallery frontend code is untracked). Parts
+`git ls-files`-based, and since the tree was committed they equal `find` (they did not before: the
+gallery frontend and several KBs were untracked). Parts
 sum to the 19274 total exactly.
 
 ## WHERE TO LOOK
@@ -27,7 +28,7 @@ sum to the 19274 total exactly.
 | 11 ORM models (imported by exactly ONE file: `alembic/env.py:8`) | `models.py` |
 | Plugin load: opt-in default-OFF + TOFU SHA-256 (a FILTER, not a sandbox) | `plugins.py:17`, `:45-58` |
 | `log_*` facade (sole logging surface) · `LOCALE` en/ru 376+376 · 77 response models | `helpers.py:59-112`, `i18n.py:16`, `schemas.py` |
-| `GET /api/gallery` — the ONE gallery contract; SPA shells `gallery-vue`/`gallery-v2` (UNCOMMITTED) | `routes/media.py:224`, `routes/pages.py:180-188`, `:191-199` |
+| `GET /api/gallery` — the ONE gallery contract; SPA shells `gallery-vue`/`gallery-v2` (both committed now; `gallery-vue` is a tombstone redirect) | `routes/media.py:224`, `routes/pages.py:180-188`, `:191-199` |
 | 8-column `files` SELECT (paged `:149` / fetch-all `:155`) → row mapping, per-row `fetched` `:167` · `COUNT(DISTINCT path)` `:168` · cap 200 (`media_helpers.py:430`) · 3 sort keys, NO `path` tiebreaker | `services/media_gallery.py:149`, `schemas.py:11-20`, `services/media_helpers.py:431-434` (applied `media_gallery.py:143-144`) |
 | Thumbnail AR crop `_THUMB_RATIO_LIMIT = 21/9` (`config.py:157`, rationale `:148-156`) · crop site `thumbnail.py:34-58` · `get_image_dimensions` → `(0, 0)` only on PIL failure (`media_helpers.py:245`; 1 live row) | `services/thumbnail.py:34-58`, `services/media_helpers.py:231-245` |
 | `GET /api/fetch_file` MD5→tags r34+danbooru, `require_admin` (UNCOMMITTED) | `routes/media.py:488` → `services/media_fetch.py:33` |
@@ -60,4 +61,4 @@ sum to the 19274 total exactly.
 - Zero users = OPEN ACCESS (F-22): `require_auth` returns a synthetic admin (`auth.py:79`). Gate on the `users` table being empty, never on a config flag. `_has_users`/`_has_users_sync` degrade to `False` on DB error (`auth.py:38`, `:57`), so a DB failure looks like "no users".
 - Auth raises `HTTPException(401, detail={'error': 'auth_required'})` while the handler does `str(exc.detail)`, so the real 401 body is `{"error": "{'error': 'auth_required'}"}`. There are no `404.html`/`5xx.html` templates, so the fallback at `__init__.py:393-397` renders page errors.
 - Login throttle: 5 failures per `username|ip` → 429, TTL 900 s (`routes/auth.py:34`, `state.py:116`); TOTP: 20 failures / 900 s, `valid_window=1`, 10 hashed recovery codes (`routes/auth.py:30-36`). `init_plugins()` (`__init__.py:448-449`) adds no middleware, mounts or routes.
-- `GET /api/gallery` has ONE backend contract, but the Vue gallery is a moving target: the LIVE Vue gallery is the **UNTRACKED** directory `static/vue/src/mediavault/views/gallery/` (33 files), the committed generation `static/vue/src/mediavault/views/gallery-v2/` (**46 tracked paths**) is **DELETED on disk**, and the legacy vanilla-JS gallery is still the only one navigation links (the user has ruled it must never be deleted). An earlier v4 (`fcc7f3f`) was fully reverted in `79d3de2`. Row-major flow is user-declared sacred (2026-09-19) and now delivered by ABSOLUTE BOXES — `views/gallery/core/layout/masonry.ts` round-robins `index % columns` and emits placements in index order; the failure it guards against is the old `i % _cols` flex-column packer (`gallery.js:348`, whose own `:339` comment correctly diagnosed that CSS columns cannot guarantee row-major with variable-height cards).
+- `GET /api/gallery` has ONE backend contract, but the Vue gallery history is a minefield: the LIVE Vue gallery is `static/vue/src/mediavault/views/gallery/` (33 files — **tracked since 2026-10-16**; before that it existed only on disk), the generation `static/vue/src/mediavault/views/gallery-v2/` that 22 commits built (**46 paths**) is **DELETED** — on disk then, in git since `00294c9` — and the legacy vanilla-JS gallery is still the only one navigation links (the user has ruled it must never be deleted). An earlier v4 (`fcc7f3f`) was fully reverted in `79d3de2`. Row-major flow is user-declared sacred (2026-09-19) and now delivered by ABSOLUTE BOXES — `views/gallery/core/layout/masonry.ts` round-robins `index % columns` and emits placements in index order; the failure it guards against is the old `i % _cols` flex-column packer (`gallery.js:348`, whose own `:339` comment correctly diagnosed that CSS columns cannot guarantee row-major with variable-height cards).

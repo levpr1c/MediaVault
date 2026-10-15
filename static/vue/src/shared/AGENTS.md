@@ -1,6 +1,6 @@
 # shared/ cross-build layer (`static/vue/src/shared/`)
 
-**`git ls-files` based: 14 tracked files / 1771 LOC / 4 subdirs / 9 `.ts` + 5 `.vue`.** Shared SOURCE, not a bundle: every one of the SIX builds compiles its own copy, so a change here lands in up to six outputs at once. Counts exclude one UNTRACKED file, `shared/cdnProxy.ts` (840 B, imported by mediavault): `git status` shows `?? static/vue/src/shared/cdnProxy.ts`.
+**`git ls-files` based: 17 tracked files / 1929 LOC / 4 subdirs / 12 `.ts` + 5 `.vue`** — committed now, including `shared/cdnProxy.ts` (840 B, imported by mediavault), `shared/fx/ripple.ts` and `shared/galleryCardStyle.ts`, which were all `??` before 2026-10-16. Shared SOURCE, not a bundle: every one of the SIX builds compiles its own copy, so a change here lands in up to six outputs at once.
 
 ```
 shared/

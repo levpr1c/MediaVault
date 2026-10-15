@@ -1,7 +1,8 @@
 # src/alembic/ — schema owner
 
-Alembic is the ONLY schema owner here: `metadata.create_all()` occurs nowhere in `src/`. 6 tracked
-`.py` / 426 LOC. Counts are `git ls-files`-based; `versions/` is folded in here, no file of its own.
+Alembic is the ONLY schema owner here: `metadata.create_all()` occurs nowhere in `src/`. 7 tracked
+`.py` / 534 LOC (the addition is the `9f2c4a1b7e3d` revision, untracked when first measured).
+Counts are `git ls-files`-based; `versions/` is folded in here, no file of its own.
 
 ## STRUCTURE
 
@@ -15,8 +16,8 @@ alembic/
 
 Chain, no branches and no merge revisions: `61d7cb7f61ee` baseline → `9129b98e22d4` metrics_history →
 `8ab4e405b4a9` roles/permissions → `c7e3a9f1b2d4` 6 perf indexes → `2b9efd46e0e3` TOTP 2FA →
-`9f2c4a1b7e3d` source_site. That head is **UNTRACKED** in the working tree, so a clean checkout ends
-at `2b9efd46e0e3`.
+`9f2c4a1b7e3d` source_site. That head was **UNTRACKED** until 2026-10-16 (a clean checkout used to stop
+at `2b9efd46e0e3`); it is committed now, so HEAD and a fresh clone agree.
 
 ## WHERE TO LOOK
 

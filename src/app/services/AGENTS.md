@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 
-29 tracked `.py`, 6539 LOC (`git ls-files`, so untracked files are excluded; measured as `wc -l`, which
+29 tracked `.py`, 6539 LOC (`git ls-files`; equal to `find` now that the tree is committed — measured as `wc -l`, which
 matches the `src/app/` per-directory breakdown). No route decorators,
 no templates, no ORM model imports (all DB access is raw `sqlalchemy.text()`). Called by `routes/` AND
 `tasks/`; five modules are imported by both on purpose: `media_helpers`, `tagfetch_helpers`, `metrics`,
@@ -64,8 +64,8 @@ does `asyncio.to_thread`.
   from `app/database.py:187`), and `tagged` / `untagged` are now real REQUEST params applied as SQL
   WHERE clauses (`media_gallery.py:135-142`) before the `COUNT(DISTINCT path)` total (`:168`), so
   `total` / `pages` describe the FILTERED set, not the unfiltered one. `source_site`
-  arrived in Alembic head `9f2c4a1b7e3d`, UNTRACKED, so a clean checkout stops at `2b9efd46e0e3`
-  and the column does not exist there.
+  arrived in Alembic head `9f2c4a1b7e3d`, which was UNTRACKED until 2026-10-16 — so before that commit a
+  clean checkout stopped at `2b9efd46e0e3` and the column did not exist there. It is committed now.
 
 ## DUPLICATED NAMES (both sides live, neither is "the" one)
 

@@ -1,6 +1,6 @@
 # src/app/routes/ — HTTP layer
 
-22 tracked `.py` / 6214 LOC (`git ls-files`, untracked files excluded; measured as `wc -l`). One module = one
+22 tracked `.py` / 6214 LOC (`git ls-files`, which equals `find` now that the tree is committed; measured as `wc -l`). One module = one
 `APIRouter()` named `{name}_router`; `comics/` sub-routers are bare
 `router = APIRouter()`, re-included 3× by `comics/__init__.py`.
 20 `APIRouter()` instances = 17 top-level + 3 comics sub-routers, carrying 166 endpoint decorators

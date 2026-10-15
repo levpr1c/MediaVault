@@ -4,19 +4,22 @@ Gallery + comics + search shell. Own build (`vite.mediavault.config.ts` -> `dist
 
 **RE-MEASURED 2026-10-16.** Every number below was read off the filesystem on that date. The previous revision of this file described a **147-line seam mounting `GalleryToolbar` and `GalleryWall`** — neither component exists anywhere in the tree any more, and that whole description is superseded.
 
-> ⚠ **The live gallery is UNTRACKED in git.** `git ls-files static/vue/src/mediavault/views/gallery` returns **0**; all 33 files exist only on disk (last write 2026-10-11..14). `git clean -fd`, a `git stash`, or a careless `git checkout` deletes the entire gallery with no reflog entry. Commit it before editing anything under it.
+> ✅ **The live gallery is TRACKED — since `00294c9`.** Before that commit `git ls-files static/vue/src/mediavault/views/gallery` returned **0** and all 33 files existed only on disk, so one `git clean -fd` would have destroyed the gallery with no reflog entry. That hazard is closed; what remains is the ordinary rule — read `git status` before any `git clean` / `git stash` / blanket `git checkout`.
 
-## SIZE - `git ls-files` IS WRONG HERE IN BOTH DIRECTIONS
+## SIZE - measured AFTER the tree was committed, so `git ls-files` is honest again
 
 | Measurement | Value |
 |---|---|
-| `.ts` + `.vue` on disk | **51 files / 15539 LOC** |
-| of those, tracked AND present | **23 files / 5790 LOC** |
+| `.ts` + `.vue` on disk = tracked | **51 files / 15539 LOC** (nothing here is untracked any more) |
 | `style.css` | 498 lines |
-| `views/gallery/` (33 files on disk) | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** of `.ts`/`.vue` — **all 33 UNTRACKED** |
-| gallery suites under `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` — **36 files, untracked too** |
+| `views/gallery/` | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** of `.ts`/`.vue` — tracked since `00294c9` |
+| gallery suites under `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` and the rest of the `Gallery*` family — **46 files**, tracked since the same commit |
 
-`git ls-files static/vue/src/mediavault` lists **69** `.ts`/`.vue` paths, and **46 of them no longer exist on disk**: the dead generation under `views/gallery-v2/` (43 files), plus `components/gallery/{GalleryTagChips.vue,galleryTags.ts}` and `composables/useGalleryTags.ts`. So `git ls-files` OVER-counts this directory by 46 and UNDER-counts it by 28. **Use `find`, use `ls`, use the filesystem.**
+Between 2026-10-04 and 2026-10-16 this directory was the reason `git ls-files` could not be trusted: it
+listed **69** `.ts`/`.vue` paths of which **46 no longer existed on disk** (the dead `views/gallery-v2/`
+generation, `components/gallery/{GalleryTagChips.vue,galleryTags.ts}`, `composables/useGalleryTags.ts`)
+and it **missed 28** of the 51 live files. Both errors cancelled in `00294c9`; if a future tree is dirty
+again, the same caution applies — **use `find`, use `ls`, use the filesystem.**
 
 ```
 mediavault/
@@ -25,7 +28,7 @@ mediavault/
 ├── MediaVaultApp.vue    shell (102): AppHeader app="mv" + RouterView - owns the ONLY AppHeader
 ├── style.css            498, LIVE token layer for this build
 ├── corners.css, tile-shadow.css
-├── stores/              useGallery.ts 593 (M = modified-uncommitted) - the single Pinia store
+├── stores/              useGallery.ts 593 - the single Pinia store (committed in 00294c9)
 │                        + useMediaVaultStore.ts 67
 ├── utils/               shellAuth.ts 161 (fails OPEN by design)
 ├── hooks/               useSearch 385 / useDownload 241 / usePlugins 82
@@ -34,7 +37,7 @@ mediavault/
 └── views/
     ├── ComicsCatalogView.vue 613, ComicReaderView.vue 261
     ├── search/          SearchView.vue 10 + ContentSearchShared.ts 53
-    └── gallery/         THE ONLY Vue gallery - 33 files - and UNTRACKED
+    └── gallery/         THE ONLY Vue gallery - 33 files - tracked since 00294c9
         ├── GalleryView.vue     21   re-export only
         ├── ui/                 22   the real chrome (GalleryView.vue 599, GalleryTile.vue 1550)
         └── core/               10   no Vue, no DOM, no timers:
@@ -98,26 +101,26 @@ The live packer is `views/gallery/core/layout/masonry.ts` (**244 lines**):
 | `column` | default | **5 production files, 6 mount sites**: `content-mgmt/components/tabs/FilesTab.vue`, `content-mgmt/components/tabs/ComicsTaggerTab.vue`, `content-mgmt/components/tagfetch/AutoResultsGrid.vue`, `content-mgmt/views/ComicsEditorView.vue`, `mediavault/components/ContentSearchResults.vue` | **DO NOT TOUCH** - measured shortest-column, pinned by `__tests__/MasonryWallColumnMode.test.ts` |
 | `grid-span` | `layout="grid-span"` | **0 production consumers** | the gallery moved to `GalleryGrid` + `core/layout/`. Only `masonry-wall.vue` itself, `masonryWallLayout.ts` and `composables/useMasonry.ts` still mention it |
 
-All the `grid-span` arithmetic still lives in `static/vue/src/components/masonryWallLayout.ts` (191 lines), still pure and total - it simply has no gallery consumer left:
+All the `grid-span` arithmetic still lives in `static/vue/src/components/masonryWallLayout.ts` (**264 lines** - an earlier revision of this file said 191, measured before the in-flow caption band landed), still pure and total - it simply has no gallery consumer left:
 
 - `ASPECT_MIN = 0.55`, `ASPECT_MAX = 2.3333` - the 21:9 crop bound
 - `ROW_UNIT_FALLBACK = 20`; pitch = `20 + 12 = 32px`
 - `maxSpan = max(1, floor(colWidth * MAX_TILE_ASPECT / pitch))` with `MAX_TILE_ASPECT = 1.8`
-- `rowSpanFor` = `round(colWidth / clampAspect(aspect) / pitch)` held inside `1..cap`
+- `rowSpanFor` (`:161`) no longer ROUNDS: it searches `1..cap` for the span whose box aspect is closest to the payload aspect **in log space**, because rounding minimised a linear error and over-rewarded the short side (`:139-160` records the 2832-row measurement: mean visible area 93.41% → 95.01%). `rowGap` is a REQUIRED argument precisely so the old `round(colWidth/aspect/pitch)` cannot return - it dropped the `rowGap` term and came out 12px short on every tile
 - `resolvedColWidth` measures the REAL track, never the density target
 - `clampAspect` returns 1 for `NaN` (a `> 0` guard cannot catch it - every comparison is false)
-- `rowSpanFor` carries an explicit `Number.isFinite(raw)` guard (`masonryWallLayout.ts:123`)
-- `planGrid` places by a monotone cursor; `dense` is deliberately absent (`:129-135`)
+- `rowSpanFor` carries explicit `Number.isFinite` guards (`:171`, `:173`, `:188`)
+- `captionSpanFor` (`:132`) adds the in-flow caption band's tracks, clamped by `SPAN_SEARCH_LIMIT = 512` (`:117`); `planGrid` places by a monotone cursor and takes that band as `extraSpan` (`:207-217`); `dense` is deliberately absent (`:194-199`)
 
 Rules, each with a recorded failure behind it:
-- **`grid-auto-flow: dense` stays OFF.** `masonryWallLayout.ts:129-135` explains why: dense back-fills earlier holes, which is exactly the visual/DOM divergence this mode exists to remove. Still asserted for the `masonry-wall` path.
+- **`grid-auto-flow: dense` stays OFF.** `masonryWallLayout.ts:194-199` (and the restatement at `:234`) explains why: dense back-fills earlier holes, which is exactly the visual/DOM divergence this mode exists to remove. Still asserted for the `masonry-wall` path.
 - **`grid-auto-rows` is `var(--row-unit, 20px)` and `--row-unit` is emitted from JS** (`gridWallStyle`, `:162-177`), so the JS pitch and the real track can never disagree. The bare-var form without a fallback overflowed tall tiles in gen1. This applies to `masonry-wall.vue`; the live gallery positions absolutely and uses no row tracks.
 - **No `max-width` anywhere on the view or the wall.** Full-bleed: a `min(1060px, …)` cap killed gen4 and gen1 fought the same cap; the responsive guard suites ban the cap and `100vw`/`100vh`.
 - **Resolve a tile by `data-path`, never by sibling index.** Masonry column grouping destroyed index identity.
 
 ## STORE / DATA PATH / DENSITY / PERMS / LIGHTBOX
 
-`stores/useGallery.ts` (**593 lines**, currently a MODIFIED-but-uncommitted file) is the SINGLE Pinia gallery store and is **READ-ONLY to view-specific code**; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back into the shared instance. It re-exports `DENSITY_TARGET_WIDTH` from `views/gallery/core/layout/density` (`:156`) so views have one import site.
+`stores/useGallery.ts` (**593 lines**, committed in `00294c9`) is the SINGLE Pinia gallery store and is **READ-ONLY to view-specific code**; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back into the shared instance. It re-exports `DENSITY_TARGET_WIDTH` from `views/gallery/core/layout/density` (`:156`) so views have one import site.
 
 - **The live load path fetches the WHOLE collection, in pages of 200, and paginates the accumulated array client-side.** `views/gallery/core/data/media.ts` (281) records the decision and its reason at `:14-21`: the server caps `per_page` at 200, so the 2832 rows arrive as ~15 sequential requests. The store models this as a feed - `total` / `complete` (`useGallery.ts:141-143`, `complete: rows.length >= total` at `:374`) - and every downstream computed (`filtered` → `sorted` → `paged`, `pageCount`, and both `GalleryPagination` and `GalleryEmptyState`) keeps its meaning only because it sees the entire collection. **"Fetch-all is forbidden" was the OLD rule and no longer holds here** - read `core/data/media.ts` before "fixing" it back.
 - The server DOES now accept server-side `tagged` / `untagged` filters, applied as SQL predicates so `total` and `pages` count the FILTERED set, and it emits a per-row `fetched` flag (`_has_non_meta_tags`, defined at `src/app/database.py:187`). The old client-side-only `fetched` defect is closed - see KNOWN GAPS.
@@ -153,7 +156,7 @@ Measured defects in this layer, all still open:
 - No space ladder, no shadow scale, no z-ladder.
 - `.fx-*` utilities (shine, underline, spring, stagger, ripple-ink) ship here, gated by one `@media (prefers-reduced-motion: reduce)` block.
 - `--gv4-*` is an ORPHANED namespace: 68 occurrences in `desing-v2.md`, 0 in `src/`, implementation reverted 36 minutes after landing.
-- `--ds-*` (50 tokens) and `.ds-*` classes exist ONLY in `desing.md`. **NOTHING is implemented.** Both files are deleted on disk now - see the root KB.
+- `--ds-*` (50 tokens) and `.ds-*` classes exist ONLY in `desing.md`. **NOTHING is implemented.** Both design files are now deleted on disk AND in git (the removal is the owner's, and deliberate) - see the root KB.
 - `--v2c-*` has **189 live `var(--v2c-…)` reads** (the previous "76" was an undercount), **73 of them in `portal/style.css`** alone. `__tests__/GalleryV2Chrome.test.ts` and `__tests__/GalleryV2Motion.test.ts`, previously cited as pinning the scale by raw string, **are deleted**; today's pin is `__tests__/MediaVaultTokens.test.ts`.
 
 ## DATA FACTS THAT CONSTRAIN ANY UI HERE
@@ -168,7 +171,7 @@ Measured from the live DB on 2026-10-16 (2832 files: 2747 image, 85 video).
 
 ## KNOWN GAPS - recorded, NOT fixed
 
-**VERIFICATION STATUS - scoped.** The gallery HAS been driven in a browser: **Chromium at 1440x900** against the live server on `:5050`, on **2026-10-12**. It found and fixed real defects (header occlusion, form-control font inheritance) and confirmed notch collapse with no pagination, the sidebar toggle, all three card styles including hover AND keyboard reveal, `below` caption legibility, and video preview `object-fit`. On the portal in the same session: hover animation restored, i18n keys resolved. **NOT verified:** any other viewport width (the `599.98px` breakpoint, `360px`), and the `below` plate against the animated background was confirmed by screenshot only, at one size. **Task 34 (live performance measurement) is STILL open.** Also note the verified bytes were the **Oct 11-12** revision of this untracked tree - `ui/GalleryTile.vue` was rewritten 2026-10-14 17:51 and `ui/GalleryGrid.vue` 2026-10-14 18:32. Suite baseline re-measured **2026-10-16: `npm run type-check` exit 0; `npx vitest run` 132 passed files / 1649 passed tests / 0 failed (2 expected-fail, 1651 collected); `npm run build` exit 0 with all six bundles.** The happy-dom caveat still holds: no layout engine, so nothing here proves real geometry, real overflow or real paint. **Quote the viewport with any visual claim.**
+**VERIFICATION STATUS - scoped.** The gallery HAS been driven in a browser: **Chromium at 1440x900** against the live server on `:5050`, on **2026-10-12**. It found and fixed real defects (header occlusion, form-control font inheritance) and confirmed notch collapse with no pagination, the sidebar toggle, all three card styles including hover AND keyboard reveal, `below` caption legibility, and video preview `object-fit`. On the portal in the same session: hover animation restored, i18n keys resolved. **NOT verified:** any other viewport width (the `599.98px` breakpoint, `360px`), and the `below` plate against the animated background was confirmed by screenshot only, at one size. **Task 34 (live performance measurement) is STILL open.** Also note the verified bytes were the **Oct 11-12** revision, and that tree has both moved and been committed since - `ui/GalleryTile.vue` was rewritten 2026-10-14 17:51 and `ui/GalleryGrid.vue` 2026-10-14 18:32. Suite baseline re-measured **2026-10-16: `npm run type-check` exit 0; `npx vitest run` 132 passed files / 1649 passed tests / 0 failed (2 expected-fail, 1651 collected); `npm run build` exit 0 with all six bundles.** The happy-dom caveat still holds: no layout engine, so nothing here proves real geometry, real overflow or real paint. **Quote the viewport with any visual claim.**
 
 - ~~**The hover overlay is keyboard-inaccessible.**~~ **RESOLVED 2026-10-12**, and the mechanism was replaced, not patched: `GalleryHoverOverlay.vue` no longer exists. The `simple` reveal hangs off the TILE, which is a `<button>`, so `:focus-visible` fires on it (`ui/GalleryTile.vue:1113`, rule at `:650`, `simple` variant at `:1168`). The hidden strip is deliberately NOT `display: none` / `visibility: hidden`, so it stays in the accessibility tree instead of re-creating the defect. Confirmed in-browser at 1440x900: keyboard reveal works in all three card styles.
 - **At 360px with the sidebar open the wall is unusable.** The sidebar card is pinned at 260px (`ui/GallerySidebar.css:71` `--gsb-column: calc(260px + var(--gsb-inset))`, `:228` `--gsb-panel-width: 260px`) with `flex-shrink: 0`, so the wall is whatever is left of 360px. The fix belongs in `GallerySidebar.css`, not in JS width sniffing. **Both numbers are still plan estimates, not observations:** 360px was NOT one of the widths checked on 2026-10-12, and the `8px 12px 24px` column padding the old entry cited now appears nowhere under `views/gallery/`.
@@ -198,7 +201,7 @@ Measured from the live DB on 2026-10-16 (2832 files: 2747 image, 85 video).
 - Do NOT add a `max-width` cap to the view or the wall.
 - Do NOT delete `templates/shared/gallery.html` or `static/legacy/shared/gallery/gallery.js`, and do not delete `masonry-wall.vue`'s `column` mode: five production consumers are pinned to it.
 - Do NOT fork a new gallery generation. The packing rule is settled (row-major, absolute boxes): change `core/layout/masonry.ts` and let `GalleryGrid` keep using it.
-- **Do NOT touch anything under `views/gallery/` before it is committed.** It is untracked; `git clean -fd` deletes the entire gallery with no reflog entry to recover it.
+- ~~**Do NOT touch anything under `views/gallery/` before it is committed.**~~ **RESOLVED 2026-10-16** - it is committed (`00294c9`), so `git clean -fd` no longer deletes it. The ordinary caution stands for whatever is dirty next: read `git status` first.
 
 ## COMMANDS
 

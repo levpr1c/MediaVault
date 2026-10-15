@@ -293,8 +293,9 @@ def test_search_endpoint_user_not_forbidden(user_client):
 
 def test_search_api_403_without_search_perm(auth_client):
     """Юзер без 'search' → 403 на /api/content-mgmt/search."""
-    # has_permission falls through to preset when perm not in explicit dict,
-    # so must explicitly set search=False to block user preset's 'search'.
+    # Явный непустой набор прав авторитетен: отсутствующий ключ = False.
+    # Раньше для блокировки 'search' приходилось писать search=False явно —
+    # иначе has_permission откатывался к пресету роли и выдавал 'search'.
     _create_user_with_perms(auth_client, 'no_search_api', 'user', {'view': True, 'search': False})
     _login_as(auth_client, 'no_search_api')
 
@@ -329,6 +330,24 @@ def test_gui_index_page_403_without_view(auth_client):
     _login_as(auth_client, 'no_view_gui')
 
     resp = auth_client.get('/')
+    assert resp.status_code == 403
+
+
+def test_gui_gallery_vue_page_200_with_view(auth_client):
+    """Юзер с 'view' → 200 на /mediavault/gallery-vue."""
+    _create_user_with_perms(auth_client, 'has_view_gallery', 'user', ['view'])
+    _login_as(auth_client, 'has_view_gallery')
+
+    resp = auth_client.get('/mediavault/gallery-vue')
+    assert resp.status_code == 200
+
+
+def test_gui_gallery_vue_page_403_without_view(auth_client):
+    """Юзер без 'view' → 403 на /mediavault/gallery-vue."""
+    _create_user_with_perms(auth_client, 'no_view_gallery', 'user', {'view': False})
+    _login_as(auth_client, 'no_view_gallery')
+
+    resp = auth_client.get('/mediavault/gallery-vue')
     assert resp.status_code == 403
 
 

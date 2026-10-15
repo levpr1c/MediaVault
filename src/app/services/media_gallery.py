@@ -15,6 +15,7 @@ from ..helpers import log_debug, log_error
 from .media_helpers import (
     _GALLERY_PER_PAGE_CAP,
     _GALLERY_SORT_ORDERS,
+    _TAGGED_SQL,
     _UNTAGGED_SQL,
     _folder_sql_clause,
     _get_tag_categories,
@@ -34,14 +35,29 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             клиентским предикатом TagManagerView.applyFilters()).
         untagged: 'true'/'1'/'yes' → только строки без реальных тегов, т.е.
             NOT _has_non_meta_tags(tags) (мета-теги и N:N аспекты не считаются).
+        tagged: 'true'/'1'/'yes' → только строки с реальными тегами, т.е.
+            _has_non_meta_tags(tags) — «показывать только с тегами». Тот же
+            предикат и та же нормализация (strip + lower), что у untagged, так
+            что наборы строго дополняют друг друга, а пересечение пусто.
+            Фильтр СЕРВЕРНЫЙ: total/pages (:154-155) считают ту же where_sql,
+            поэтому пагинация соответствует выборке (клиентский fetched этого
+            не даёт — он пишет fetched=1 в URL, а сервер его не читает).
         sort: 'name' (COLLATE NOCASE ASC), 'newest' (mtime DESC),
             'oldest' (mtime ASC); неизвестное/пустое → fallback 'name'.
 
     Ответ сохраняет все прежние ключи и добавляет ``pages`` =
     ceil(total/per_page) (1 в legacy fetch-all режиме).
+
+    Фильтр site (W4-T17): ``site`` (single) / ``sites`` (comma multi) —
+    зеркалит идиому ``folder``/``folders``. Значения нормализуются
+    (strip + lower) и сравниваются с ``files.source_site`` регистронезависимо;
+    неизвестный site → 200 + пустой список (никогда 4xx/5xx). Каждый файл
+    несёт ``source_site: str | None``; ответ всегда содержит
+    ``site_counts: Record<string, number>`` (NULL-группы пропускаются) и
+    ``current_site`` (нормализованный фильтр или 'all').
     """
     if not os.path.exists(_DB_PATH):
-        return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}}
+        return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}, 'site_counts': {}}
     try:
         try:
             page = int(request.query_params.get('page') or '1')
@@ -90,6 +106,25 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 cl, p = _folder_sql_clause(folder, settings, prefix='folder')
                 where_clauses.append(cl)
                 params.update(p)
+            # site/sites — зеркало folder/folders: plural приоритетен, singular
+            # fallback; оба принимают comma multi. В отличие от folders здесь НЕТ
+            # allowlist: неизвестный site — валидный фильтр, дающий пустой список.
+            sites_str = request.query_params.get('sites')
+            site = request.query_params.get('site')
+            if sites_str:
+                stypes = [s.strip().lower() for s in sites_str.split(',') if s.strip()]
+                if stypes:
+                    placeholders = ', '.join(f':site{i}' for i in range(len(stypes)))
+                    where_clauses.append(f'LOWER(source_site) IN ({placeholders})')
+                    params.update({f'site{i}': s for i, s in enumerate(stypes)})
+                site = ','.join(stypes)
+            elif site and site.strip():
+                stypes = [s.strip().lower() for s in site.split(',') if s.strip()]
+                if stypes:
+                    placeholders = ', '.join(f':site{i}' for i in range(len(stypes)))
+                    where_clauses.append(f'LOWER(source_site) IN ({placeholders})')
+                    params.update({f'site{i}': s for i, s in enumerate(stypes)})
+                site = ','.join(stypes)
             q_raw = (request.query_params.get('q') or '').strip().lower()
             if q_raw:
                 escaped = q_raw.replace('\\', '\\\\').replace('%', r'\%').replace('_', r'\_')
@@ -99,19 +134,25 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 params['q_like'] = f'%{escaped}%'
             if (request.query_params.get('untagged') or '').strip().lower() in ('1', 'true', 'yes'):
                 where_clauses.append(_UNTAGGED_SQL)
+            # tagged — инверсия untagged на том же предикате _has_non_meta_tags,
+            # что и payload-флаг fetched (:153). Кладём в where_clauses, а не
+            # фильтруем строки после выборки: total (:154) и pages (:155) читают
+            # ту же where_sql, поэтому пагинация считает ОТФИЛЬТРОВАННЫЙ набор.
+            if (request.query_params.get('tagged') or '').strip().lower() in ('1', 'true', 'yes'):
+                where_clauses.append(_TAGGED_SQL)
             sort_raw = (request.query_params.get('sort') or 'name').strip().lower()
             order_by = _GALLERY_SORT_ORDERS.get(sort_raw, _GALLERY_SORT_ORDERS['name'])
             where_sql = ' WHERE ' + ' AND '.join(where_clauses) if where_clauses else ''
             if per_page > 0:
                 offset = (page - 1) * per_page
                 result = await session.execute(
-                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY {order_by} LIMIT :limit OFFSET :offset'),
+                    text(f'SELECT path, name, tags, type, width, height, mtime, source_site FROM files{where_sql} ORDER BY {order_by} LIMIT :limit OFFSET :offset'),
                     {**params, 'limit': per_page, 'offset': offset},
                 )
                 rows = result.fetchall()
             else:
                 result = await session.execute(
-                    text(f'SELECT path, name, tags, type, width, height, mtime FROM files{where_sql} ORDER BY {order_by}'),
+                    text(f'SELECT path, name, tags, type, width, height, mtime, source_site FROM files{where_sql} ORDER BY {order_by}'),
                     params,
                 )
                 rows = result.fetchall()
@@ -123,7 +164,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 if r[0] in seen:
                     continue
                 seen.add(r[0])
-                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'fetched': _has_non_meta_tags(r[2] or '')})
+                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'fetched': _has_non_meta_tags(r[2] or '')})
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             comics_dir = settings.get('comics_dir', 'Comics')
@@ -151,8 +192,19 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 folder_counts['comics'] = combined_row[1]
             if combined_row[2]:
                 folder_counts['downloads'] = combined_row[2]
-            log_debug('api_gallery: folder=%s page=%d per_page=%d → %d files, %d total',
-                      folder or 'all', page, per_page, len(files), total)
+            # site_counts считается по ТОЙ ЖЕ отфильтрованной базе, что и листинг
+            # (where_sql включает и сам site-фильтр): при site=X ответ несёт
+            # {'X': N}. NULL-строки в подсчёт не входят — ключ обязан быть str.
+            site_rows = (await session.execute(
+                text('SELECT source_site, COUNT(*) FROM files' + where_sql + ' GROUP BY source_site'),
+                params,
+            )).fetchall()
+            site_counts = {}
+            for srow in site_rows:
+                if srow[0]:
+                    site_counts[srow[0]] = srow[1]
+            log_debug('api_gallery: folder=%s site=%s page=%d per_page=%d → %d files, %d total',
+                      folder or 'all', site or 'all', page, per_page, len(files), total)
             return {
                 'files': files,
                 'categories': categories,
@@ -162,7 +214,9 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 'per_page': per_page,
                 'media_dir_set': bool(settings.get('media_dir', '')),
                 'folder_counts': folder_counts,
-                'current_folder': folder or 'all'
+                'current_folder': folder or 'all',
+                'site_counts': site_counts,
+                'current_site': site or 'all'
             }
     except Exception as e:
         log_error('api_gallery: %s', e)

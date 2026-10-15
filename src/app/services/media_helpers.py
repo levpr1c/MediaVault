@@ -3,7 +3,7 @@
 Экспорт: _cache_control_header, _relocate_or_clean, _get_tag_categories,
 _folder_sql_clause, find_file_in_db, compute_md5, _md5_from_filename,
 compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
-_video_has_audio_sync, video_has_audio,
+_video_has_audio_sync, video_has_audio, _video_dimensions_sync,
 _ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
 _UNTAGGED_SQL, _GALLERY_PER_PAGE_CAP, _GALLERY_SORT_ORDERS, file_info, pick_folder
 """
@@ -31,6 +31,7 @@ from ..config import (
 from ..database import get_async_session
 from ..helpers import (
     log_debug_green,
+    log_debug_red,
     log_error,
     log_info_green,
     log_warning,
@@ -201,7 +202,7 @@ def compute_md5(filepath: str) -> str:
 
 def _md5_from_filename(filename: str) -> str | None:
     """Extract MD5 hash from filename if it starts with a 32-char hex string."""
-    m = re.match(r'^([0-9a-fA-F]{32})', filename)
+    m = re.match(r'^([0-9a-fA-F]{32})(?![0-9a-fA-F])', filename)
     return m.group(1).lower() if m else None
 
 
@@ -228,7 +229,15 @@ def compute_dhash(filepath: str) -> str:
 
 
 def get_image_dimensions(filepath: str) -> tuple[int, int]:
-    """Returns (width, height) tuple or (0, 0) for non-image files."""
+    """Returns (width, height), or (0, 0) for anything that cannot be measured.
+
+    Images go through PIL. Videos cannot be opened by PIL at all, so they are
+    probed with ffprobe (`_video_dimensions_sync`, defined below with the rest of
+    the ffprobe cluster) — without it every clip resolved to (0, 0) and the
+    gallery packed it into a square box, because 0/0 degrades to DEFAULT_RATIO 1.
+    """
+    if os.path.splitext(filepath)[1].lower() in _VIDEO_EXTS:
+        return _video_dimensions_sync(filepath)
     try:
         with Image.open(filepath) as img:
             return img.width, img.height
@@ -287,6 +296,41 @@ async def video_has_audio(filepath: str) -> bool:
     return await asyncio.to_thread(_video_has_audio_sync, filepath)
 
 
+# ffprobe -of csv with an explicit `x` separator, so the answer is one token:
+# `1920x1080`. Anything else (empty, `N/A`, half a pair) is "unmeasurable".
+_VIDEO_DIM_RE = re.compile(r'^(\d+)x(\d+)$')
+
+
+def _video_dimensions_sync(filepath: str) -> tuple[int, int]:
+    """True (width, height) of the first video stream, or (0, 0) on ANY failure.
+
+    Same shape as `_video_has_audio_sync`: the cached `_FFPROBE_AVAILABLE` global,
+    `--` before the path, a bounded timeout, and the narrow (TimeoutExpired,
+    SubprocessError, OSError) guard. The failure contract is deliberately one-sided
+    — (0, 0) is the honest unknown and is what every caller already handled, so a
+    broken probe degrades to today's behaviour instead of writing garbage.
+    """
+    global _FFPROBE_AVAILABLE
+    if _FFPROBE_AVAILABLE is None:
+        _FFPROBE_AVAILABLE = shutil.which('ffprobe') is not None
+    if not _FFPROBE_AVAILABLE:
+        return 0, 0
+    try:
+        result = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+             '-show_entries', 'stream=width,height', '-of', 'csv=s=x:p=0',
+             '--', filepath],
+            capture_output=True, text=True, timeout=5
+        )
+        if result.returncode != 0:
+            return 0, 0
+        line = result.stdout.strip().splitlines()
+        m = _VIDEO_DIM_RE.match(line[0].strip()) if line else None
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
+        return 0, 0
+
+
 async def _ensure_scan_results_table() -> None:
     """Create the scan_results table for persistent found status."""
     if not os.path.exists(_DB_PATH):
@@ -328,7 +372,7 @@ async def _mark_tags_not_found(rel_path: str) -> None:
                 {'path': rel_path, 'found_at': int(time.time())},
             )
             await session.commit()
-        log_error('tags_not_found marked for %s', rel_path)
+        log_debug_red('tags_not_found marked for %s', rel_path)
     except Exception as _exc:
         log_error('_mark_tags_not_found suppressed Exception: %s', _exc)
 
@@ -351,10 +395,13 @@ def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
     return entries
 
 
-# NOT EXISTS поверх рекурсивного CSV-split files.tags: «untagged» когда ни один токен не пережил trim,
-# исключение мета-тегов и аспект-тегов (^\d+:\d+$). Зеркалит фронтовый noTagsOnly → NOT _has_non_meta_tags.
-_UNTAGGED_SQL = (
-    "NOT EXISTS ("
+# Общее ТЕЛО предиката «токен пережил» — рекурсивный CSV-split files.tags, где
+# токен остаётся, если он непустой, не мета-тег и не аспект-тег (^\d+:\d+$).
+# Мета-теги/аспекты = ровно то, что отбрасывает database._has_non_meta_tags,
+# поэтому EXISTS/NOT EXISTS от этого тела дают SQL-двойников предиката из payload
+# строки (media_gallery.py:153 'fetched'). Тело ОДНО на оба направления: расхождение
+# здесь означало бы, что файл проходит один фильтр и не проходит другой.
+_TAG_SURVIVES_SQL = (
     " WITH RECURSIVE _sp(_tok, _rest) AS ("
     "   SELECT '', COALESCE(files.tags, '') || ','"
     "   UNION ALL"
@@ -367,8 +414,17 @@ _UNTAGGED_SQL = (
     " AND NOT (TRIM(_sp._tok) NOT GLOB '*[^0-9:]*'"
     "   AND (LENGTH(TRIM(_sp._tok)) - LENGTH(REPLACE(TRIM(_sp._tok), ':', ''))) = 1"
     "   AND LENGTH(TRIM(_sp._tok)) >= 3)"
-    ")"
 )
+
+# NOT EXISTS поверх рекурсивного CSV-split files.tags: «untagged» когда ни один токен не пережил trim,
+# исключение мета-тегов и аспект-тегов (^\d+:\d+$). Зеркалит фронтовый noTagsOnly → NOT _has_non_meta_tags.
+_UNTAGGED_SQL = "NOT EXISTS (" + _TAG_SURVIVES_SQL + ")"
+
+# Точная инверсия untagged: «tagged» когда ХОТЯ БЫ ОДИН токен пережил. EXISTS и
+# NOT EXISTS на одном подзапросе взаимно исключают, поэтому пересечение двух
+# фильтров пусто, а объединение равно полному набору (tests/test_gallery_tagged.py).
+# Серверный, а не клиентский: total/pages считают ту же отфильтрованную базу.
+_TAGGED_SQL = "EXISTS (" + _TAG_SURVIVES_SQL + ")"
 
 # ── /api/gallery pagination + search contract ──
 _GALLERY_PER_PAGE_CAP = 200

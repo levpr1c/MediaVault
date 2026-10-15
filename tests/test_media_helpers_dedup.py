@@ -86,6 +86,21 @@ def test_md5_from_filename():
     assert _md5_from_filename('not-a-hash.png') is None
 
 
+def test_md5_from_filename_rejects_sha1_length_stem():
+    """A 40-char SHA-1 hex stem is NOT an MD5: its 32-char prefix never matches upstream."""
+    assert _md5_from_filename('263fe360b372aaa3055306b607134cd488ca31b6.jpg') is None
+
+
+def test_md5_from_filename_rejects_33_hex_stem():
+    """One char past MD5 length must not be truncated to its 32-char prefix."""
+    assert _md5_from_filename('263fe360b372aaa3055306b607134cd4a.jpg') is None
+
+
+def test_md5_from_filename_accepts_exact_32_hex_stem():
+    """The boundary still matches: exactly 32 hex chars followed by a non-hex separator."""
+    assert _md5_from_filename('263fe360b372aaa3055306b607134cd4.jpg') == '263fe360b372aaa3055306b607134cd4'
+
+
 # ── Re-export identity: every consumer must point at the SAME function ──
 
 def test_thumbnail_reexports_compute_dhash():

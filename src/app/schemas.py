@@ -16,6 +16,7 @@ class GalleryFile(BaseModel):
     width: int | None = None
     height: int | None = None
     mtime: int | None = None
+    source_site: str | None = None
     fetched: bool = False
 
 
@@ -29,6 +30,8 @@ class GalleryResponse(BaseModel):
     media_dir_set: bool = False
     folder_counts: dict[str, int] = {}
     current_folder: str | None = None
+    site_counts: dict[str, int] = {}
+    current_site: str | None = None
 
 
 class PickFolderResponse(BaseModel):
@@ -70,6 +73,7 @@ class FetchFileResponse(BaseModel):
     r34: list = []
     r34_image: str = ''
     r34_preview: str = ''
+    r34_tag_info: dict = {}
     dan: list = []
     dan_general: list = []
     dan_artist: list = []
@@ -342,6 +346,10 @@ class SaveAllResult(BaseModel):
     results: list = []
     saved: int = 0
     total: int = 0
+
+
+class AutoScannedPathsResponse(BaseModel):
+    paths: list[str] = []
 
 
 class PluginSourcesResponse(BaseModel):

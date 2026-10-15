@@ -4,6 +4,7 @@
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import os
 import socket
@@ -14,16 +15,22 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..auth import require_admin, require_auth
-from ..config import UA, _VIDEO_EXTS, _norm_path, _safe_media_path
+from ..config import _VIDEO_EXTS, HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, proxy_client_kwargs
 from ..config import load_settings as _get_settings
-from ..schemas import (BrowseResponse, FetchFileResponse, FileInfoResponse, GalleryResponse,
-                       PickFolderResponse, SimilarResponse)
 from ..helpers import (
     log_debug,
     log_debug_green,
     log_debug_red,
     log_debug_yellow,
     log_warning,
+)
+from ..schemas import (
+    BrowseResponse,
+    FetchFileResponse,
+    FileInfoResponse,
+    GalleryResponse,
+    PickFolderResponse,
+    SimilarResponse,
 )
 from ..services.media_fetch import fetch_file_tags
 from ..services.media_gallery import find_similar, query_gallery
@@ -34,7 +41,7 @@ from ..services.media_helpers import (
     file_info,
     pick_folder,
 )
-from ..services.media_serve import SafeFileResponse, serve_media_file
+from ..services.media_serve import SafeFileResponse, SafeStreamingResponse, serve_media_file
 from ..services.thumbnail import get_thumbnail
 
 media_router = APIRouter()
@@ -56,6 +63,26 @@ REFERER_MAP = {
 
 # ── SSRF hardening (R1b) ──
 _MAX_REDIRECTS = 5
+
+# ── Danbooru CDN display proxy ──
+# Browser <img> bytes bypass the server-side outbound proxy, and cdn.donmai.us
+# is IP-blocked for direct clients — so Danbooru card/lightbox images go
+# through GET /api/cdn?url=<absolute-cdn-url>. STRICT allowlist: exact
+# hostname match only (parsed.hostname, so userinfo/subdomain tricks like
+# danbooru.donmai.us@evil.test or cdn.donmai.us.evil.test never match).
+# codebase grep 2026-09-25: no other donmai.us image hosts in use.
+_CDN_PROXY_ALLOWED_HOSTS = frozenset({'cdn.donmai.us', 'danbooru.donmai.us'})
+_CDN_PROXY_MAX_BYTES = 50 * 1024 * 1024
+_CDN_PROXY_MAX_VIDEO_BYTES = 500 * 1024 * 1024
+_CDN_PROXY_CHUNK_BYTES = 64 * 1024
+_CDN_PROXY_REFERER = 'https://danbooru.donmai.us/'
+
+
+def _cdn_cap_for_content_type(content_type: str) -> int:
+    """Per-type upstream cap enforced without buffering: video/* → 500 MB, else 50 MB."""
+    if content_type.startswith('video/'):
+        return _CDN_PROXY_MAX_VIDEO_BYTES
+    return _CDN_PROXY_MAX_BYTES
 
 
 class _BlockedAddressError(httpx.HTTPError):
@@ -95,7 +122,7 @@ def _compute_referer(netloc: str, scheme: str) -> str:
 
 
 async def _fetch_once(url: str, referer: str, timeout: float) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=PROXY_HEADERS) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=PROXY_HEADERS, **proxy_client_kwargs()) as client:
         return await client.get(url, headers={**PROXY_HEADERS, "Referer": referer})
 
 
@@ -207,6 +234,10 @@ async def api_gallery(request: Request, user: dict = Depends(require_auth)):
             клиентским предикатом TagManagerView.applyFilters()).
         untagged: 'true'/'1'/'yes' → только строки без реальных тегов, т.е.
             NOT _has_non_meta_tags(tags) (мета-теги и N:N аспекты не считаются).
+        tagged: 'true'/'1'/'yes' → только строки с реальными тегами, т.е.
+            _has_non_meta_tags(tags) — «показывать только с тегами». Инверсия
+            untagged на том же предикате; total/pages отражают отфильтрованный
+            набор, т.к. WHERE общий для выборки и COUNT.
         sort: 'name' (COLLATE NOCASE ASC), 'newest' (mtime DESC),
             'oldest' (mtime ASC); неизвестное/пустое → fallback 'name'.
 
@@ -298,6 +329,92 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
             raise HTTPException(404)
         log_debug_green('api_media: relocated path=%s → %s', filepath, safe)
     return serve_media_file(request, filepath, safe, settings)
+
+
+@media_router.get('/api/cdn')
+async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
+    raw = request.query_params.get('url', '')
+    if not raw:
+        return JSONResponse(status_code=400, content={'error': 'missing_url'})
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return JSONResponse(status_code=400, content={'error': 'invalid_url'})
+    host = (parsed.hostname or '').lower()
+    if parsed.scheme not in ('http', 'https') or host not in _CDN_PROXY_ALLOWED_HOSTS:
+        return JSONResponse(status_code=400, content={'error': 'url_not_allowed'})
+    headers = {
+        'User-Agent': UA,
+        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+        'Referer': _CDN_PROXY_REFERER,
+    }
+    range_header = request.headers.get('range')
+    if range_header:
+        headers['Range'] = range_header
+    client = httpx.AsyncClient(timeout=HTTP_TIMEOUT_SHORT, headers=headers, **proxy_client_kwargs())
+    stream_ctx = client.stream('GET', raw, headers=headers)
+    try:
+        upstream = await stream_ctx.__aenter__()
+    except httpx.HTTPError as e:
+        await client.aclose()
+        log_debug_yellow('api_cdn: proxy error host=%s: %s', host, type(e).__name__)
+        return JSONResponse(status_code=502, content={'error': 'proxy_error'})
+
+    async def _aclose_upstream() -> None:
+        with contextlib.suppress(Exception):
+            await stream_ctx.__aexit__(None, None, None)
+        with contextlib.suppress(Exception):
+            await client.aclose()
+
+    if upstream.status_code not in (200, 206):
+        await _aclose_upstream()
+        log_debug_yellow('api_cdn: upstream %d host=%s', upstream.status_code, host)
+        return JSONResponse(status_code=502, content={'error': 'upstream_error'})
+    ct = upstream.headers.get('content-type', '').split(';')[0].strip().lower()
+    if not ct.startswith('image/') and not ct.startswith('video/'):
+        await _aclose_upstream()
+        return JSONResponse(status_code=502, content={'error': 'unsupported_content_type'})
+    cap = _cdn_cap_for_content_type(ct)
+    clen = upstream.headers.get('content-length', '')
+    if clen.isdigit() and int(clen) > cap:
+        await _aclose_upstream()
+        return JSONResponse(status_code=413, content={'error': 'response_too_large'})
+
+    status = 206 if upstream.status_code == 206 else 200
+    out_headers = {
+        'Cache-Control': 'public, max-age=86400',
+        'Accept-Ranges': upstream.headers.get('accept-ranges', 'bytes'),
+    }
+    if 'content-length' in upstream.headers:
+        out_headers['Content-Length'] = upstream.headers['content-length']
+    if status == 206 and 'content-range' in upstream.headers:
+        out_headers['Content-Range'] = upstream.headers['content-range']
+
+    async def _cdn_body():
+        seen = 0
+        try:
+            async for chunk in upstream.aiter_bytes(_CDN_PROXY_CHUNK_BYTES):
+                if not chunk:
+                    continue
+                seen += len(chunk)
+                if seen > cap:
+                    log_debug_yellow('api_cdn: mid-stream cap exceeded host=%s cap=%d', host, cap)
+                    break
+                yield chunk
+        except (asyncio.CancelledError, GeneratorExit):
+            log_debug('api_cdn: client disconnected host=%s', host)
+        except httpx.HTTPError as e:
+            log_debug_yellow('api_cdn: mid-stream error host=%s: %s', host, type(e).__name__)
+        finally:
+            await _aclose_upstream()
+
+    log_debug('api_cdn: streaming host=%s ct=%s status=%d', host, ct, status)
+    return SafeStreamingResponse(
+        _cdn_body(),
+        status_code=status,
+        media_type=ct,
+        headers=out_headers,
+    )
 
 
 @media_router.get('/api/thumbnail')

@@ -2,7 +2,8 @@
 
 Экспорт: _DB_PATH, _DB_DIR, SETTINGS_DIR, SETTINGS_FILE, _basedir,
          _IMAGE_EXTS, _VIDEO_EXTS, _AUDIO_EXTS, _MEDIA_EXTS,
-         _AUTO_TAG_MAP, _THUMB_LARGE, _THUMB_XL, _THUMB_RATIO_LIMIT,
+         _AUTO_TAG_MAP, _THUMB_LARGE, _THUMB_LONG, _THUMB_RATIO_LIMIT,
+         _THUMB_Q_NORMAL, _THUMB_Q_CROPPED,
          META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA,
          DEFAULT_ROLE_PRESETS,
          is_restricted_path,
@@ -143,9 +144,21 @@ _AUTO_TAG_MAP = {
 
 # ── Параметры превью ──
 
-_THUMB_LARGE = 360            # normal aspect ratio thumbnails
-_THUMB_XL = 600               # extra large for panoramic / very tall images
-_THUMB_RATIO_LIMIT = 21 / 9   # images beyond this ratio get cropped to 21:9 and XL size
+# Плитка галереи — это CSS-бокс `colWidth × colWidth · (h/w)`. `colWidth`
+# держится на лестнице плотности S/M/L = 160/220/300, а `h/w` ограничен тем же
+# 21/9, что и кроп (и тем же, что пол гетThumbRatio). Значит худшая плитка по
+# длинной стороне = 300 · 21/9 = 700px, и превью обязано её перекрывать по обеим
+# сторонам, иначе браузер апскейлит картинку.
+#
+# Превью вписывается в бокс `_THUMB_LARGE × _THUMB_LONG`. Для ландшафта этот бокс
+# даёт ровно прежний результат (длинная сторона 360 — бокс совпадает с аспектом
+# источника), а для портрета длинная сторона растёт до 360·(h/w) и доходит до
+# `_THUMB_LONG` = 840, перекрывая требуемые 700 с запасом 1.2×.
+_THUMB_RATIO_LIMIT = 21 / 9             # за этой границей (по любой оси) источник кропается по центру
+_THUMB_LARGE = 360                     # КОРОТКАЯ сторона; для ландшафта — длинная (как было)
+_THUMB_LONG = round(_THUMB_LARGE * _THUMB_RATIO_LIMIT)   # 840 — ёмкость длинной стороны
+_THUMB_Q_NORMAL = 85                   # AVIF quality, кроп не сработал
+_THUMB_Q_CROPPED = 95                  # AVIF quality, сработал кроп 21/9
 
 # ── Лимиты загрузки комиксов (task 21) ──
 

@@ -31,6 +31,7 @@ import pytest
 
 import app.state as _app_state
 from app.config import _DEFAULT_SETTINGS, SETTINGS_FILE, load_settings
+from app.services.settings_ops import normalize_gallery_tag_style
 
 
 @pytest.fixture(autouse=True)
@@ -106,9 +107,10 @@ def test_show_gallery_tags_defaults_false_when_key_absent(auth_client):
     (config.py:221-240), потому что `_DEFAULT_SETTINGS` там не участвует, так
     что запись только в _DEFAULT_SETTINGS этот тест не пройдёт.
 
-    Переключателя на странице настроек больше нет: режим выбирается
-    seg-группой TAGS в тулбаре галереи, поэтому дефолт обязан совпадать с
-    фронтовым DEFAULT_SHOW_GALLERY_TAGS (mediavault/composables/useGalleryTags).
+    Переключатель вернулся на страницу настроек (Todo 25): владелец ключа —
+    `settings/components/GalleryCardStyleToggle.vue`, галерея его читает. Поэтому
+    дефолт обязан совпадать с фронтовым CARD_STYLE_DEFAULT
+    (mediavault/views/gallery/useGalleryCardStyle).
     """
     with contextlib.suppress(FileNotFoundError):
         os.unlink(SETTINGS_FILE)
@@ -157,17 +159,186 @@ def test_show_gallery_tags_does_not_open_admin_only_keys(user_client):
 
 
 # ── (d) фронтовый дефолт обязан совпадать с бэкенд-дефолтом ──────────────
-def test_frontend_default_matches_backend_default():
-    """(d) DEFAULT_SHOW_GALLERY_TAGS в mediavault/composables/useGalleryTags.ts == бэкенд-дефолту.
+_CARD_STYLE_MODES = ('card', 'simple', 'below')
 
-    Дефолт продублирован в двух языках намеренно (mediavault-чанк не тянет стор
-    настроек), и разъехаться они могут молча: бэкенд отдаст False, фронт
-    нарисует дефолт-True на первом кадре, и чипы мигнут. Ключ читает только
-    тулбар (seg-группа TAGS), поэтому проверяем константу, а не UI.
+
+def test_frontend_default_matches_backend_default():
+    """(d) `DEFAULT_CARD_STYLE` в галерее == режим, в который бэкенд-дефолт РЕЗОЛВИТСЯ.
+
+    Ключ продублирован в двух языках намеренно (mediavault-чанк не тянет стор
+    настроек), и разъехаться они могут молча: бэкенд отдаст `False`, фронт
+    нарисует `card` на первом кадре, и чипы мигнут на 30-90 плитках. Поэтому
+    проверяются обе части владения ключом: имя ключа (`CARD_STYLE_KEY`) и сам
+    дефолт, а не UI.
+
+    Сверка ИЗВЛЕКАЕТ дефолт из бэкенда и сравнивает не с текстом исходника, а с
+    ПОВЕДЕНИЕМ резолвера. С 2026-10-12 дефолт — не булев литерал, а имя режима
+    (`'simple'`), поэтому `== False` больше не выражает инвариант. Настоящий
+    инвариант такой: значение, которое бэкенд отдаёт по умолчанию, обязано
+    резолвиться ровно в `DEFAULT_CARD_STYLE`. Это проверяется по телу
+    `resolveCardStyleMode`, а не по константе.
+
+    TS-модуль НЕ импортируется: он тянет `vue` и алиас `@/shared/api`, то есть
+    требует бандлера, а в pytest-моста (node/vitest/esbuild) в этом репозитории
+    нет. Поэтому константы читаются из исходника. Прежний владелец
+    `mediavault/composables/useGalleryTags.ts` удалён вместе с поколением
+    галереи и восстанавливать его нельзя: у настройки должен быть ровно один
+    владелец.
     """
-    ts = Path(__file__).resolve().parents[1] / 'static/vue/src/mediavault/composables/useGalleryTags.ts'
-    m = re.search(r'export const DEFAULT_SHOW_GALLERY_TAGS\s*=\s*(\w+)', ts.read_text(encoding='utf-8'))
-    assert m, f'не найдена DEFAULT_SHOW_GALLERY_TAGS в {ts}'
+    ts = (
+        Path(__file__).resolve().parents[1]
+        / 'static/vue/src/mediavault/views/gallery/ui/use-gallery-card-style.ts'
+    )
+    source = ts.read_text(encoding='utf-8')
+
+    key = re.search(r"export const CARD_STYLE_KEY\s*=\s*'([^']+)'", source)
+    assert key, f'не найден CARD_STYLE_KEY в {ts}'
+    assert key.group(1) in _DEFAULT_SETTINGS, (
+        f'фронт читает ключ {key.group(1)!r}, которого нет в _DEFAULT_SETTINGS'
+    )
+
+    m = re.search(r"export const DEFAULT_CARD_STYLE[^=]*=\s*'([^']+)'", source)
+    assert m, f'не найден DEFAULT_CARD_STYLE в {ts}'
     frontend = m.group(1)
-    assert frontend == 'false', f'фронт ждёт {frontend}, бэкенд отдаёт {_DEFAULT_SETTINGS["show_gallery_tags"]}'
-    assert _DEFAULT_SETTINGS['show_gallery_tags'] is False
+    assert frontend in _CARD_STYLE_MODES, f'DEFAULT_CARD_STYLE={frontend!r} — не один из {_CARD_STYLE_MODES}'
+
+    # Резолвер: `true` → `card`, всё остальное → DEFAULT_CARD_STYLE. Именно
+    # последняя строка определяет судьбу бэкенд-дефолта `False`, поэтому
+    # сверяется тело функции, а не константа.
+    resolver = re.search(
+        r'export function resolveCardStyleMode\([^)]*\)[^{]*\{(.*?)\n\}',
+        source,
+        re.S,
+    )
+    assert resolver, f'не найден resolveCardStyleMode в {ts}'
+    body = resolver.group(1)
+    assert re.search(r'if\s*\(\s*raw\s*===\s*true\s*\)\s*return\s+\'card\'', body), (
+        'resolveCardStyleMode больше не отображает legacy-true в card'
+    )
+    fallback = re.findall(r'return\s+(\'card\'|\'simple\'|\'below\'|DEFAULT_CARD_STYLE)', body)
+    assert fallback[-1] == 'DEFAULT_CARD_STYLE', (
+        f'фолбэк резолвера = {fallback[-1]!r}, а не DEFAULT_CARD_STYLE'
+    )
+
+    backend = _DEFAULT_SETTINGS['show_gallery_tags']
+    # Бэкенд-дефолт обязан попадать в фолбэк, то есть НЕ быть ни `true`, ни
+    # 'card'. Если разъедутся — фронт отрисует то, чего бэкенд не просил.
+    assert backend is not True, 'бэкенд-дефолт True резолвится в card, а не в DEFAULT_CARD_STYLE'
+    assert backend != 'card', 'бэкенд-дефолт card резолвится в card, а не в DEFAULT_CARD_STYLE'
+    # Дефолт обязан быть ТИХИМ: 'card' рисует скрим и чипы на каждой плитке.
+    assert frontend == 'simple', (
+        f'DEFAULT_CARD_STYLE={frontend!r}: не-simple дефолт рисует чипы на всех '
+        'плитках, где читатель их не просил'
+    )
+
+
+# ── (e) три состояния: 'card' | 'simple' | 'below' поверх того же bool ──────
+def _stored_style() -> object:
+    """Значение из settings.json, а не из памяти хендлера."""
+    return _read_settings()['show_gallery_tags']
+
+
+def _assert_stored(expected: object, what: str) -> None:
+    """Сравнить ЗАПИСАННОЕ значение, различая bool и строку.
+
+    `==` на `True` и `'true'` истина в Python? Нет — но `is` на строке,
+    перечитанной из JSON, всегда False (json создаёт новый объект), поэтому
+    тип проверяется явно, а значение сравнивается по `==`. Именно эта пара
+    ловит регрессию `bool(...)`: мусорный `'false'` сохранился бы как `True`.
+    """
+    actual = _stored_style()
+    assert type(actual) is type(expected), f'{what}: тип {type(actual).__name__} вместо {type(expected).__name__}'
+    assert actual == expected, f'{what}: {actual!r} вместо {expected!r}'
+
+
+def test_show_gallery_tags_tri_state_round_trips(user_client):
+    """(e) каждая строка-режим проходит POST → GET → settings.json ДОСЛОВНО.
+
+    Ключ не новый и не раздвоенный: режим — это то же самое поле, раньше
+    хранившее bool. Поэтому проверяется полный круг, а не только «приняли»:
+    200 на POST ничего не значит (см. D6 в шапке файла), единственное
+    доказательство — GET плюс сам файл.
+    """
+    _write_settings({'show_gallery_tags': False})
+    for mode in ('card', 'simple', 'below'):
+        resp = user_client.post('/api/settings', json={'show_gallery_tags': mode})
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {'ok': True, 'scan_needed': False}
+        assert user_client.get('/api/settings').json()['show_gallery_tags'] == mode
+        _assert_stored(mode, f'режим {mode}')
+
+
+def test_show_gallery_tags_legacy_bool_still_round_trips(user_client):
+    """(e) bool — не «устаревший мусор», а живое представление: True ↔ False.
+
+    Обратная совместимость здесь не вежливость, а условие задачи: settings.json
+    уже содержит bool у всех существующих установок, и приведение к строке
+    сломало бы их бесшумно. Режимы и bool — ОДИН ключ, поэтому чередование
+    'below' → True → 'simple' → False обязано выживать в любом порядке.
+    """
+    _write_settings({'show_gallery_tags': 'below'})
+    for value in (True, False, 'card', 'below', False, 'simple', True):
+        resp = user_client.post('/api/settings', json={'show_gallery_tags': value})
+        assert resp.status_code == 200, resp.text
+        _assert_stored(value, f'значение {value!r}')
+        assert user_client.get('/api/settings').json()['show_gallery_tags'] == value
+
+
+def test_show_gallery_tags_rejects_junk_and_keeps_the_stored_value(user_client):
+    """(e) мусор отвергается ЦЕЛИКОМ, прежнее значение остаётся, отказ ЗАМЕЧЕН.
+
+    Ключевой момент — «остаётся», а не «не взрывается». Раньше `bool(payload)`
+    писал мусорный `'false'` как True, и фронт получал карточки с чипами там,
+    где владелец их выключил. Теперь отвергнутое значение просто не пишется,
+    поэтому прежнее на месте.
+
+    Статус-код при этом ИЗМЕНЁН намеренно (2026-10-13, аудит записи настроек).
+    Раньше отказ был 200 + `{'ok': true}` — «успех» для записи, которой не было,
+    и вызывающая сторона никогда не узнавала, что режим не сменился. Теперь
+    отказ — 400 с названным ключом, поэтому здесь `400`, а не `200`. Инвариант
+    «прежнее значение живо» проверяется как раньше — он и был настоящей ценностью
+    теста. Полный контракт отказа: tests/test_settings_write_reports_rejections.py.
+    """
+    for stored in ('card', 'below', False):
+        _write_settings({'show_gallery_tags': stored})
+        for junk in ('true', 'false', '1', 'nonsense', 'CARD', 1, 0, None, [], {}, ['card']):
+            resp = user_client.post('/api/settings', json={'show_gallery_tags': junk})
+            assert resp.status_code == 400, f'{junk!r} над {stored!r}: {resp.text}'
+            assert 'show_gallery_tags' in resp.json()['rejected'], f'{junk!r}: {resp.text}'
+            _assert_stored(stored, f'мусор {junk!r} поверх {stored!r}')
+            assert user_client.get('/api/settings').json()['show_gallery_tags'] == stored
+
+
+def test_normalize_gallery_tag_style_contract():
+    """(e) чистая функция: bool без изменений, режим дословно, мусор → None.
+
+    Отдельным тестом, потому что `None` — это «отвергнуть», а не «записать
+    None»: смешать эти два значения в одном типе нельзя, иначе отвергнутое
+    значение записалось бы в settings.json как JSON null.
+    """
+    assert normalize_gallery_tag_style(True) is True
+    assert normalize_gallery_tag_style(False) is False
+    for mode in ('card', 'simple', 'below'):
+        assert normalize_gallery_tag_style(mode) == mode
+    for junk in ('true', 'false', '1', '', 'CARD', 'Below', 1, 0, -1, None, [], {}, {'card': 1}, 1.0):
+        assert normalize_gallery_tag_style(junk) is None, f'{junk!r} не отвергнут'
+
+
+# ── (f) allow-list: не-админ по-прежнему admitted по всем трём режимам ──────
+def test_non_admin_allow_list_admits_every_mode(user_client):
+    """(f) ключ остался в _USER_EDITABLE_SETTINGS_KEYS для каждого режима.
+
+    Отдельный тест от (e): (e) идёт через `user_client` и потому доказывает
+    allow-list лишь постфактум, а этот фиксирует его как решение — и что
+    admin-only соседи при этом остались закрыты. Без этого пункта отвергнутое
+    значение и «не сработавшая» allow-list выглядели бы одинаково: в обоих
+    случаях POST вернул 200, а файл не изменился.
+    """
+    _write_settings({'show_gallery_tags': False, 'media_dir': '/tmp/mv-tri-state'})
+    for mode in ('card', 'simple', 'below'):
+        resp = user_client.post('/api/settings', json={'show_gallery_tags': mode})
+        assert resp.json()['ok'] is True
+        saved = _read_settings()
+        assert saved['show_gallery_tags'] == mode, f'{mode} отфильтрован allow-list\'ом не-админа'
+        assert saved['media_dir'] == '/tmp/mv-tri-state'
+

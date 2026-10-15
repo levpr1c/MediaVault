@@ -68,6 +68,7 @@ _ANON_API_DENIED: list[tuple[str, str]] = [
     ('GET', '/api/export_db'),
     ('POST', '/api/clear_thumb_cache'),
     ('POST', '/api/clear_database'),
+    ('GET', '/api/regenerate_thumbnails_status'),
     # Auth
     ('POST', '/api/set_password'),
     ('POST', '/api/account/change_username'),

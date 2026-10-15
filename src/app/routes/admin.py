@@ -80,7 +80,15 @@ def preset_permissions(role: str) -> str:
 
 
 def has_permission(role: str | None, permissions: str | None, perm: str) -> bool:
-    """Backend-зеркало hasPerm: god → все права; явные permissions приоритетнее пресета."""
+    """Backend-зеркало hasPerm: god → все права; явные permissions приоритетнее пресета.
+
+    ЯВНЫЙ непустой набор прав АВТОРИТЕТЕН: право, которого в нём нет, = False.
+    Раньше промах по словарю ПАДАЛ В ПРЕСЕТ роли, из-за чего снять галку «search»
+    с user-роли было невозможно — гейт выдавал 'search' из пресета user
+    ( workaround был зафиксирован в tests/test_permissions.py).
+    Пустой/некорректный набор по-прежнему откатывается к пресету, чтобы
+    `permissions = NULL` (legacy-аккаунты) и `{}` не превращались в lockout.
+    """
     if role == 'god':
         return True
     if permissions:
@@ -89,6 +97,8 @@ def has_permission(role: str | None, permissions: str | None, perm: str) -> bool
             data = json.loads(parsed)
             if perm in data:
                 return bool(data[perm])
+            if data:
+                return False
     presets = _effective_role_presets()
     return perm in presets.get(role or 'user', presets.get('user', list(KNOWN_PERMS)))
 
@@ -167,7 +177,78 @@ def require_any_permission(*perms: str):
     return _check
 
 
+def _effective_server_download_roles() -> list[str]:
+    stored = load_settings().get('download_server_roles')
+    if isinstance(stored, list):
+        return [r for r in stored if isinstance(r, str)]
+    from ..config import DEFAULT_SERVER_DOWNLOAD_ROLES
+    return list(DEFAULT_SERVER_DOWNLOAD_ROLES)
+
+
+def can_server_download(role: str | None, permissions: str | None) -> bool:
+    """W5-7: роль в download_server_roles И право download; god всегда True."""
+    if role == 'god':
+        return True
+    if (role or 'user') not in _effective_server_download_roles():
+        return False
+    return has_permission(role, permissions, 'download')
+
+
+def require_server_download():
+    """Depends: require_auth + can_server_download (W5-7, гейт server-fetch)."""
+    async def _check(request: Request) -> dict[str, str | bool]:
+        user = await require_auth(request)
+        if not user.get('authenticated'):
+            raise HTTPException(status_code=401, detail={'error': 'auth_required'})
+        if user.get('role') == 'god':
+            return user
+        permissions = None
+        uid = request.session.get('user_id')
+        if uid is not None:
+            try:
+                async with get_async_session() as session:
+                    row = (
+                        await session.execute(
+                            text('SELECT permissions FROM users WHERE id = :id'),
+                            {'id': uid},
+                        )
+                    ).fetchone()
+                    permissions = row[0] if row else None
+            except Exception:
+                permissions = None
+        if not can_server_download(user.get('role'), permissions):
+            log_debug_red('[Auth] require_server_download: FORBIDDEN user=%s role=%s',
+                          user.get('username'), user.get('role'))
+            raise HTTPException(status_code=403, detail={
+                'error': 'forbidden', 'message': 'server download permission required',
+            })
+        return user
+    return _check
+
+
 # ── Role presets API ───────────────────────────────────────────────────────
+
+
+async def _json_object(request: Request) -> tuple[dict | None, JSONResponse | None]:
+    """Разобрать JSON-тело запроса в dict.
+
+    `await request.json()` бросает на битом JSON, а `.get()` падает на любом
+    не-dict (список/строка/число) — оба случая уезжали в 500 через
+    ServerErrorMiddleware. Здесь они становятся 400, как и остальные ошибки API
+    (`{'error': snake}`, конвенция `__init__.py:382`).
+
+    Возвращает `(data, None)` либо `(None, err_response)` — вызывающий делает
+    `if err: return err`.
+    """
+    try:
+        data = await request.json()
+    except Exception:
+        return None, JSONResponse(status_code=400, content={'error': 'invalid_json'})
+    if data is None:
+        return None, JSONResponse(status_code=400, content={'error': 'no data'})
+    if not isinstance(data, dict):
+        return None, JSONResponse(status_code=400, content={'error': 'invalid_data'})
+    return data, None
 
 
 @admin_router.get('/api/admin/role-presets', response_model=RolePresetsResponse)
@@ -243,12 +324,17 @@ async def api_admin_users(request: Request, user: dict = Depends(require_admin))
 
 @admin_router.post('/api/admin/access', response_model=OkResult)
 async def api_admin_add_user(request: Request, user: dict = Depends(require_admin)):
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    username = data.get('username', '').strip()
+    data, err = await _json_object(request)
+    if err:
+        return err
+    username = data.get('username', '')
     password = data.get('password', '')
     role = data.get('role', 'user')
+    if not isinstance(username, str):
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
+    if not isinstance(password, str):
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
+    username = username.strip()
     if role == 'god':
         # GOD выдается только миграцией (первый акк) — через API не присваивается
         return JSONResponse(status_code=400, content={'error': 'god_role_not_assignable'})
@@ -265,6 +351,14 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
     try:
         from werkzeug.security import generate_password_hash
         async with get_async_session() as session:
+            # Предварительная проверка: клиент получает snake_case-код вместо
+            # текста sqlite3 с SQL и параметрами INSERT.
+            exists = (await session.execute(
+                text('SELECT 1 FROM users WHERE username = :username'),
+                {'username': username},
+            )).fetchone()
+            if exists is not None:
+                return JSONResponse(status_code=400, content={'error': 'user_exists'})
             await session.execute(
                 text('INSERT INTO users (username, password_hash, role, permissions) '
                      'VALUES (:username, :password_hash, :role, :permissions)'),
@@ -274,7 +368,8 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=400, content={'error': str(e)})
+        log_error('[Admin] create user %r failed: %s', username, e)
+        return JSONResponse(status_code=400, content={'error': 'user_create_failed'})
 
 
 @admin_router.delete('/api/admin/access/{user_id}', response_model=OkResult)
@@ -293,19 +388,27 @@ async def api_admin_delete_user(user_id: int, request: Request, user: dict = Dep
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
-        return JSONResponse(status_code=400, content={'error': str(e)})
+        log_error('[Admin] delete user %s failed: %s', user_id, e)
+        return JSONResponse(status_code=400, content={'error': 'user_delete_failed'})
 
 
 @admin_router.post('/api/admin/access/{user_id}/role', response_model=OkResult)
 async def api_admin_set_role(user_id: int, request: Request, user: dict = Depends(require_admin)):
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    role = data.get('role', 'user')
+    data, err = await _json_object(request)
+    if err:
+        return err
+    if 'role' not in data:
+        # Раньше role дефолтился в 'user' — запрос без поля молча демотировал цель.
+        return JSONResponse(status_code=400, content={'error': 'invalid_role'})
+    role = data['role']
     if role == 'god':
         return JSONResponse(status_code=400, content={'error': 'god_role_not_assignable'})
     if role not in ASSIGNABLE_ROLES:
         return JSONResponse(status_code=400, content={'error': 'invalid_role'})
+    if user.get('role') != 'god' and role != 'admin' and request.session.get('user_id') == user_id:
+        # Админ не снимает admin-право с себя: после истечения сессии аккаунт
+        # становится неуправляемым. Смена своих прав при сохранении роли — можно.
+        return JSONResponse(status_code=400, content={'error': 'cannot_change_own_role'})
     async with get_async_session() as session:
         current = (await session.execute(
             text('SELECT role FROM users WHERE id = :uid'), {'uid': user_id})).fetchone()
@@ -331,10 +434,12 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
 
 @admin_router.post('/api/admin/access/{user_id}/password', response_model=OkResult)
 async def api_admin_set_password(user_id: int, request: Request, user: dict = Depends(require_admin)):
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
+    data, err = await _json_object(request)
+    if err:
+        return err
     password = data.get('password', '')
+    if not isinstance(password, str):
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     if len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     from werkzeug.security import generate_password_hash
@@ -543,9 +648,10 @@ async def api_admin_plugin_credentials(request: Request, user: dict = Depends(re
 
     schemas = {}
     for info in pm.list_loaded():
-        name = info['name']
-        cred_schema = info.get('credential_schema', {})
-        if cred_schema:
+        name = info.get('name', '')
+        metadata = info.get('metadata') or {}
+        cred_schema = metadata.get('credential_fields') or {}
+        if name and cred_schema:
             schemas[name] = cred_schema
     return {'credentials': schemas}
 
@@ -559,17 +665,24 @@ async def api_admin_plugins(request: Request, user: dict = Depends(require_admin
 
     settings = load_settings()
     enabled_map = settings.get('plugins_enabled', {})
+    running = getattr(request.app.state, 'plugins_loaded', None) or {}
     result = []
     for meta in pm.discover():
         name = meta.get('name') or os.path.basename(meta.get('_path', ''))
-        is_enabled = enabled_map.get(name, False)
+        is_enabled = bool(enabled_map.get(name, False))
+        if name in running:
+            status = 'loaded'
+        elif is_enabled:
+            status = 'pending_restart'
+        else:
+            status = 'disabled'
         result.append({
             'name': name,
             'version': meta.get('version', ''),
             'author': meta.get('author', ''),
             'description': meta.get('description', ''),
             'plugin_type': meta.get('plugin_type', 'both'),
-            'status': 'loaded' if is_enabled else 'disabled',
+            'status': status,
             'enabled': is_enabled,
         })
     return {'plugins': result}
@@ -579,8 +692,8 @@ async def api_admin_plugins(request: Request, user: dict = Depends(require_admin
 async def api_admin_plugins_toggle(name: str, request: Request, user: dict = Depends(require_admin)):
     """Toggle plugin enabled/disabled state."""
     import re
-    if not re.match(r'^[a-zA-Z0-9_-]+$', name):
-        return JSONResponse(status_code=400, content={'error': 'invalid plugin name'})
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
+        return JSONResponse(status_code=400, content={'error': 'invalid_plugin_name'})
     settings = load_settings()
     enabled_map = settings.get('plugins_enabled', {})
     current = enabled_map.get(name, False)

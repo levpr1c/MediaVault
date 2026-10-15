@@ -324,6 +324,15 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from . import state as _app_state
     _app_state.settings = app.state.settings
 
+    # ── Log level (worker-visible) ──
+    # Granian workers import `app:create_app` and never execute run.py
+    # `__main__`, so a level set only there (incl. `--debug`) never reaches
+    # them and the `mediavault` logger stays at NOTSET → effective WARNING.
+    # Resolve it here from settings so every process logs identically.
+    # Precedence: explicit settings `log_level` wins in workers; CLI
+    # `--debug` affects the main process only unless settings say `debug`.
+    _set_log_level(s.get('log_level', 'info'))
+
     # ── Credential store (Secret Service) ──
     # Реальная инициализация keyring при старте (Phase E): если пользователь
     # выбрал KeyringStore в админке, поднимаем хранилище и мигрируем старые

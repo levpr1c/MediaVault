@@ -33,6 +33,7 @@ from ..schemas import (CredentialBackendResponse, CredentialStatusResponse, File
 from ..services.download_original import download_and_store_original
 from ..services.settings_ops import (
     _SETUP_DEPLOYMENT_MODES,
+    _THEME_MODES,
     apply_effects_level,
     apply_settings_update,
     normalize_effects_level,
@@ -305,15 +306,33 @@ async def api_set_credential_backend(request: Request, user: dict = Depends(requ
 # ── API: Theme / Effects ─────────────────────
 
 
+def _sync_settings_state(request: Request) -> None:
+    """Refresh the two settings holders IN PLACE — never rebind.
+
+    Десятки модулей держат `from ..state import settings`, поэтому
+    `_state.settings = load_settings()` навсегда оставляет их со старым dict
+    (симптом: 'no media_dir' сразу после setup, без рестарта). Регрессия уже
+    ловилась трижды: /setup, apply_settings_update, /api/theme + /api/effects.
+    """
+    fresh = load_settings()
+    _state.settings.clear()
+    _state.settings.update(fresh)
+    app_settings = request.app.state.settings
+    if isinstance(app_settings, dict):
+        app_settings.clear()
+        app_settings.update(fresh)
+
+
 @misc_router.post('/api/theme', response_model=OkResult)
 async def api_theme(request: Request, user: dict = Depends(require_auth)):
     """Переключение темы."""
     data = await request.json()
-    if data and 'theme' in data:
-        s = load_settings()
-        s['theme'] = data['theme']
-        save_settings(s)
-        _state.settings = s
+    if not data or data.get('theme') not in _THEME_MODES:
+        return JSONResponse(status_code=400, content={'error': 'invalid_setting_value'})
+    s = load_settings()
+    s['theme'] = data['theme']
+    save_settings(s)
+    _sync_settings_state(request)
     return {'ok': True}
 
 
@@ -321,11 +340,12 @@ async def api_theme(request: Request, user: dict = Depends(require_auth)):
 async def api_effects(request: Request, user: dict = Depends(require_auth)):
     """Уровень визуальных эффектов 0..3; legacy {effects: bool} переводится в уровень."""
     data = await request.json()
-    if data and ('effects_level' in data or 'effects' in data):
-        s = load_settings()
-        apply_effects_level(s, normalize_effects_level(data, s))
-        save_settings(s)
-        _state.settings = s
+    if not data or not ('effects_level' in data or 'effects' in data):
+        return JSONResponse(status_code=400, content={'error': 'invalid_setting_value'})
+    s = load_settings()
+    apply_effects_level(s, normalize_effects_level(data, s))
+    save_settings(s)
+    _sync_settings_state(request)
     return {'ok': True}
 
 

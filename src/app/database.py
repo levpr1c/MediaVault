@@ -4,7 +4,7 @@
          _has_non_meta_tags, _ensure_categories, _ensure_r34_categories,
          _ensure_common_meta, _categorize_r34_tag,
          find_file_in_db, _remove_stale_record, _relocate_or_clean, _get_tag_categories,
-         _COMMON_META_TAGS, _R34_CAT_PREFIXES, _NHENTAI_TYPE_MAP,
+         _COMMON_META_TAGS, _R34_CAT_PREFIXES, _R34_TAG_INFO_MAP, _NHENTAI_TYPE_MAP,
          async_engine, async_session_factory, get_async_session, _db_gate
 """
 
@@ -18,6 +18,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -100,11 +101,19 @@ class _DBGate:
         try:
             yield
         finally:
-            cond = self._condition()
-            async with cond:
-                self._readers -= 1
-                if self._readers == 0 and self._writer_waiting:
-                    cond.notify_all()
+            async def _release() -> None:
+                cond = self._condition()
+                async with cond:
+                    self._readers -= 1
+                    if self._readers == 0 and self._writer_waiting:
+                        cond.notify_all()
+
+            _release_task = asyncio.ensure_future(_release())
+            try:
+                await asyncio.shield(_release_task)
+            except asyncio.CancelledError:
+                await _release_task
+                raise
 
     @asynccontextmanager
     async def write(self):
@@ -145,9 +154,29 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
 
     Сессия создаётся и живёт внутри read-секции _db_gate — swap БД
     (импорт) ждёт её завершения и гарантированно не пересекается с ней.
+
+    Close защищён от cancel через asyncio.shield; узкий suppress — только
+    OperationalError('no active connection') и только на cancel-unwind
+    (CancelledError/GeneratorExit), сам cancel всегда пробрасывается.
+    Upstream AsyncSession.__aexit__ (SQLAlchemy 2.0.52) уже делает
+    create_task(close) + shield, поэтому жизненный цикл ведём вручную —
+    ровно один shield, без двойного щита.
     """
-    async with _db_gate.read(), async_session_factory() as session:
-        yield session
+    async with _db_gate.read():
+        session = async_session_factory()
+        cancel_unwinding = False
+        try:
+            yield session
+        except (asyncio.CancelledError, GeneratorExit):
+            cancel_unwinding = True
+            raise
+        finally:
+            try:
+                await asyncio.shield(session.close())
+            except OperationalError as exc:
+                if 'no active connection' not in str(exc) or not cancel_unwinding:
+                    raise
+                log_warning('get_async_session suppressed OperationalError on cancel unwind: %s', exc)
 
 
 # ── Проверка мета-тегов ──
@@ -179,6 +208,42 @@ _R34_CAT_PREFIXES = {
     'translator': 'translator',
     'meta': 'meta',
 }
+
+# Authoritative per-tag types from Rule34 `fields=tag_info` (wire strings
+# only — never int ids, never rule34Py's internal enum). Unknown/unexpected
+# type strings fall back to 'general'.
+_R34_TAG_INFO_MAP = {
+    'tag': 'general',
+    'artist': 'artist',
+    'character': 'character',
+    'copyright': 'copyright',
+    'metadata': 'meta',
+}
+
+
+def _normalize_r34_tag_info(tag_info) -> dict:
+    """Normalize tag_info to {tag_name: type_string}.
+
+    Accepts the dict already produced by ApiRawBackend._parse_r34_tag_info
+    ({tag: type}) or a verbatim wire list [{"tag":.., "type":.., ...}].
+    Anything else (None, missing field, wrong shape) → {} so callers fall
+    back to the `_categorize_r34_tag` heuristic byte-identically.
+    """
+    if not tag_info:
+        return {}
+    if isinstance(tag_info, dict):
+        return {k: v for k, v in tag_info.items() if isinstance(k, str) and isinstance(v, str)}
+    if isinstance(tag_info, list):
+        result = {}
+        for entry in tag_info:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get('tag', entry.get('name'))
+            typ = entry.get('type')
+            if isinstance(name, str) and isinstance(typ, str) and name and typ:
+                result[name] = typ
+        return result
+    return {}
 
 _NHENTAI_TYPE_MAP = {
     'tag': 'general',
@@ -215,8 +280,15 @@ async def _ensure_common_meta(session: AsyncSession):
         )
 
 
-async def _ensure_categories(dan_result):
-    """Создаёт категории из Danbooru-ответа (artist, character, copyright, meta, general)."""
+async def _ensure_categories(dan_result, source='danbooru'):
+    """Создаёт категории из Danbooru-ответа (artist, character, copyright, meta, general).
+
+    E621 reuses the same native bucket shape (tag_artist/tag_character/
+    tag_copyright/tag_general/tag_meta) — pass source='e621' so rows keep
+    their own merge-only source value. Realbooru/Gelbooru expose NO typed
+    buckets anywhere, so they intentionally stay on the untyped heuristic
+    path (no fake category types are invented for them).
+    """
     if not dan_result:
         return
     cats = {
@@ -248,13 +320,13 @@ async def _ensure_categories(dan_result):
                 await session.execute(
                     text("""
                         INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                        VALUES (:tag, :cat, 'danbooru', :ts, '')
+                        VALUES (:tag, :cat, :source, :ts, '')
                         ON CONFLICT(tag_name) DO UPDATE SET
                             category = excluded.category,
-                            source = 'danbooru',
+                            source = :source,
                             last_updated = excluded.last_updated
                     """),
-                    {'tag': tag, 'cat': cat_name, 'ts': int(time.time())},
+                    {'tag': tag, 'cat': cat_name, 'source': source, 'ts': int(time.time())},
                 )
         await _ensure_common_meta(session)
         await session.commit()
@@ -282,12 +354,13 @@ async def _categorize_r34_tag(tag: str) -> str:
     return 'general'
 
 
-async def _ensure_r34_categories(r34_tags):
+async def _ensure_r34_categories(r34_tags, tag_info=None):
     """Insert R34 tags into tag_category_members with cross-referenced or heuristic categories."""
     if not r34_tags:
         return
     if not os.path.exists(_DB_PATH):
         return
+    type_lookup = _normalize_r34_tag_info(tag_info)
     try:
         async with get_async_session() as session:
             await _ensure_common_meta(session)
@@ -296,7 +369,11 @@ async def _ensure_r34_categories(r34_tags):
                 'translator': '#ff8800', 'general': '#cccccc', 'meta': '#999999',
             }
             for tag in r34_tags:
-                cat = await _categorize_r34_tag(tag)
+                if tag in type_lookup:
+                    raw = type_lookup[tag]
+                    cat = _R34_TAG_INFO_MAP.get(raw.strip().lower(), 'general') if isinstance(raw, str) else 'general'
+                else:
+                    cat = await _categorize_r34_tag(tag)
                 await session.execute(
                     text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
                     {'name': cat, 'color': cat_color_map.get(cat, '#cccccc')},

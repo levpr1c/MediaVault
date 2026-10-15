@@ -1,20 +1,14 @@
 /* ─── Portal Standalone Global Styles (login + setup) ─── */
 
-/* Шрифт IBM Plex Sans: зеркало строк 17-28 static/css/base.css. Страница
-   portal грузит ТОЛЬКО свой собранный portal.css (не base.css) — без этого
-   блока браузер рендерит системный fallback. Файлы уже на месте в /static/fonts/. */
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+/* Шрифты via npm (Vite bundles fonts at build time; mediavault W5-6 pattern).
+   Plex all.min.css: веса 400/500/600/700 (default.min.css без 500/700).
+   Unbounded: только реально используемые веса — 600 (.v2c-name), 700
+   (.v2c-wordmark, .m3p h1), 900 (.v2c-wordmark b). Каждый весовой файл
+   включает latin/cyrillic/cyrillic-ext сплиты. */
+@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';
+@import '@fontsource/unbounded/600.css';
+@import '@fontsource/unbounded/700.css';
+@import '@fontsource/unbounded/900.css';
 
 *,
 *::before,
@@ -649,10 +643,13 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   background: var(--input-bg);
 }
 
+/* `--text2` тут НЕ определён (у портала своя пара `--fg`/`--fg-dim`, :30-31):
+   var() без fallback при отсутствующем токене = invalid-at-computed-value-time,
+   и `color` падал в `inherit` — подсказка выглядела как основной текст. */
 .portal-hint {
   margin: 6px 0 0;
   font-size: 12px;
-  color: var(--text2);
+  color: var(--fg-dim);
 }
 
 .portal-hint-bad {
@@ -992,10 +989,8 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 
 /*! HOME-FREEZE-START */
 
-/* ─── Unbounded display font (vision2f home page) ─── */
-@font-face{font-family:'Unbounded';font-style:normal;font-weight:200 900;font-display:swap;src:url('/static/fonts/Unbounded-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'Unbounded';font-style:normal;font-weight:200 900;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'Unbounded';font-style:normal;font-weight:200 900;font-display:swap;src:url('/static/fonts/Unbounded-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
+/* ─── Unbounded display font via @fontsource/unbounded (импорты вверху
+   файла — 600/700/900; Vite инлайнит woff2 в бандл) ─── */
 
 :root {
   --font-display: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
@@ -1240,7 +1235,27 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   }
 }
 
+/* ─── Storage warning banner — an M3 Prismatic CARD, not a toast ────────────
+   Rebuilt in the T18 card language. Home carries NO `.m3p-scope` (that class
+   lives on templates/login.html:27 and setup.html:27 only), so the amber pair,
+   the radius scale and the prism gradient are declared LOCALLY here. Every
+   value mirrors the m3p block at the end of this file: accent #f59e0b,
+   hover #d97706, glow rgba(245,158,11,.14), radii panel 12 / chip 6, and the
+   prism mask recipe is a copy of `.m3p-login-card::before` (:1756) including
+   the mandatory Safari mask-composite pair.
+   The three class names are API: WarningBanner.test.ts finds them by name and
+   `role="alert"` stays on the component — never rename either. */
 .v2c-banner {
+  --v2c-bn-accent: #f59e0b;
+  --v2c-bn-accent-hover: #d97706;
+  --v2c-bn-accent-glow: rgba(245, 158, 11, 0.14);
+  --v2c-bn-r-panel: 12px;
+  --v2c-bn-r-chip: 6px;
+  --v2c-bn-tint: 12%;
+  --v2c-bn-edge: 30%;
+  --v2c-bn-prism: linear-gradient(135deg,
+    #ff0080, #ff8c00, #40e0d0, #f59e0b, #a855f7, #ff0080);
+
   position: fixed;
   top: 16px;
   left: 50%;
@@ -1248,34 +1263,95 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   z-index: 150;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: min(720px, calc(100vw - 96px));
-  padding: 11px 16px;
-  border-radius: 14px;
-  background: color-mix(in srgb, #f59e0b 14%, var(--v2c-surface-container));
-  border: 1px solid color-mix(in srgb, #f59e0b 45%, rgba(255, 255, 255, 0.12));
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 96px));
+  padding: 13px 18px;
+  border-radius: var(--v2c-bn-r-panel);
+  background: color-mix(
+    in srgb,
+    var(--v2c-bn-accent) var(--v2c-bn-tint),
+    var(--v2c-surface-container)
+  );
+  border: 1px solid color-mix(in srgb, var(--v2c-bn-accent) var(--v2c-bn-edge), transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 8px 20px -6px var(--v2c-shadow);
+  font-family: var(--font);
   font-size: 13px;
   font-weight: 500;
   color: var(--v2c-on-surface);
-  white-space: nowrap;
 }
 
+/* Prismatic edge, ALWAYS on. The login card reveals its edge on hover because
+   it is interactive; a persistent alert has no hover contract to hang the
+   accent on, so it sits at a low opacity and only brightens on hover. */
+.v2c-banner::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: calc(var(--v2c-bn-r-panel) + 1px);
+  padding: 2px;
+  background: var(--v2c-bn-prism);
+  background-size: 300% 300%;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.5;
+  transition: opacity 0.3s ease;
+  animation: v2c-bannerPrism 10s linear infinite;
+  pointer-events: none;
+}
+
+.v2c-banner:hover {
+  border-color: color-mix(in srgb, var(--v2c-bn-accent-hover) 60%, transparent);
+}
+
+.v2c-banner:hover::after {
+  opacity: 1;
+}
+
+@keyframes v2c-bannerPrism {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+
+/* Accent rail (m3p chip radius) instead of a 8px dot: it reads as the card's
+   edge marker and stretches with the text block when the sentence wraps. */
 .v2c-banner-dot {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #fbbf24;
-  box-shadow: 0 0 0 4px color-mix(in srgb, #fbbf24 22%, transparent);
+  align-self: stretch;
+  width: 4px;
+  min-height: 22px;
+  border-radius: var(--v2c-bn-r-chip);
+  background: var(--v2c-bn-accent);
+  box-shadow: 0 0 0 3px var(--v2c-bn-accent-glow);
   animation: v2c-warnPulse 1.8s ease-in-out infinite;
 }
 
+/* Wraps up to two lines and then ellipsizes; the old nowrap+ellipsis pair on
+   the parent turned any longer i18n string into an unreadable stub. */
 .v2c-banner-text {
+  min-width: 0;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+/* Light theme: the dark ratios disappear on white — same reason content-mgmt's
+   glass family is not a ratio copy of its dark column. */
+[data-theme='light'] .v2c-banner {
+  --v2c-bn-accent: #d97706;
+  --v2c-bn-accent-hover: #b45309;
+  --v2c-bn-accent-glow: rgba(217, 119, 6, 0.16);
+  --v2c-bn-tint: 18%;
+  --v2c-bn-edge: 45%;
 }
 
 @keyframes v2c-warnPulse {
@@ -1688,6 +1764,9 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   }
   .v2c-banner {
     top: 64px;
+    /* Full-bleed on phones: arrow-line margin. Was inherited from the nowrap
+       toast, where 96px of gutter was affordable. */
+    max-width: calc(100vw - 32px);
   }
 }
 
@@ -2156,14 +2235,14 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
   animation-duration: 10s;
 }
 
-/* Меньше дорогих hover-эффектов */
-.v2c-tile:hover .v2c-icon-box {
-  transform: none;
-}
-
-.v2c-tile:hover::before {
-  opacity: 0.7;
-}
+/* W5 (2026-10-12) — «Меньше дорогих hover-эффектов» больше НЕ душит hover плитки
+   безусловно. Здесь стояло `.v2c-tile:hover .v2c-icon-box { transform: none }`,
+   которое гасило единственную анимацию кнопки в портале (`.v2c-tile` — это
+   `<button>`, HomeApp.vue:166; сам hover объявлен выше, :1453 `rotate(-8deg)
+   scale(1.07)`) для ВСЕХ — включая тех, кто не просил меньше движения. Трансформ
+   на 56px-иконке не стоит ничего, поэтому подавление переехало в
+   `@media (hover: none) and (pointer: coarse)` ниже, где hover всё равно не
+   существует. Регресс-гард: `src/__tests__/PortalMotionGates.test.ts`. */
 
 /* ── Только один движущийся blob ── */
 .v2c-bg .blob--a,
@@ -2197,6 +2276,11 @@ html[data-effects-level="0"] .v2c-banner {
   backdrop-filter: none !important;
   box-shadow: none !important;
   background: var(--v2c-surface, #1a1c26) !important;
+}
+
+/* The prism edge is pure decoration — level 0 has no budget for it. */
+html[data-effects-level="0"] .v2c-banner::after {
+  display: none;
 }
 
 /* Level 1 — лёгкий фон */
@@ -2236,17 +2320,30 @@ html[data-effects-level="2"] .m3p-blob {
 html[data-effects-level="2"] .v2c-bg .blob,
 html[data-effects-level="2"] .m3p-blob,
 html[data-effects-level="2"] .v2c-glow-crt,
-html[data-effects-level="2"] .m3p-wordmark-prism {
+html[data-effects-level="2"] .m3p-wordmark-prism,
+html[data-effects-level="2"] .v2c-banner::after {
   animation: none;
 }
 
 /* ── Touch devices: автоотключение тяжёлых эффектов ── */
 @media (hover: none) and (pointer: coarse) {
+  /* W5 (2026-10-12): сюда переехало подавление hover плитки из GPU-патча —
+     на тач-устройстве hover всё равно не существует, но может «залипнуть»,
+     поэтому подавлять его надо ИМЕННО здесь, а не для всех. */
+  .v2c-tile:hover .v2c-icon-box {
+    transform: none;
+  }
+
+  .v2c-tile:hover::before {
+    opacity: 0.7;
+  }
+
   .v2c-bg .blob,
   .m3p-blob,
   .v2c-glow-crt,
   .m3p-login-card::before,
-  .m3p-wordmark-prism {
+  .m3p-wordmark-prism,
+  .v2c-banner::after {
     animation: none !important;
   }
 
@@ -2268,4 +2365,67 @@ html.page-hidden .m3p-blob,
 html.page-hidden .v2c-glow-crt,
 html.page-hidden .grain {
   animation-play-state: paused !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   W5 (2026-10-12) — ПОЛНЫЙ prefers-reduced-motion-гейт портала.
+
+   Замер до правки: 74 правила с `transition`/`animation`, из них в
+   `@media (prefers-reduced-motion: reduce)` попадали 9. Незагейченными были
+   ВСЕ кнопки логина/сетапа (`.btn` :720, `.portal-toolbar button` :898,
+   `.segmented-btn` :390, `.portal-eye` :638) и почти вся home-половина
+   (`.v2c-grid` :1296, `.v2c-chip` :1488, `.v2c-glow-crt` :1406,
+   `.v2c-banner-dot` :1268, `.v2c-pill*` :1572-1632, `.portal-spinner` :929).
+
+   Блок стоит ПОСЛЕ HOME-FREEZE-END и ПОСЛЕ GPU-патча: при равной
+   специфичности решает порядок исходника, а патч на :2167/:2153 перебивает
+   `animation-duration` у blob--a и prism-подписей. Иначе они продолжили бы
+   крутиться под reduce.
+
+   Регресс-гард: `src/__tests__/PortalMotionGates.test.ts`.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body,
+  .l1,
+  .l2,
+  .setup-info-zone,
+  .segmented-btn,
+  .portal-steps .step,
+  .portal-field input[type="text"],
+  .portal-field input[type="password"],
+  .portal-field input[type="url"],
+  .portal-eye,
+  .btn,
+  .portal-radio label,
+  .portal-toolbar button,
+  .portal-spinner,
+  .m3p-login-foot a,
+  .v2c-bg,
+  .v2c-bg .blob,
+  .v2c-bg .blob--a,
+  .v2c-bg .blob--b,
+  .v2c-banner,
+  .v2c-banner::after,
+  .v2c-banner-dot,
+  .v2c-grid,
+  .v2c-tile::before,
+  .v2c-glow-wrap,
+  .v2c-glow-crt,
+  .v2c-icon-box::before,
+  .v2c-name,
+  .v2c-desc,
+  .v2c-chip,
+  .v2c-pill,
+  .v2c-pill::after,
+  .v2c-pill-label,
+  .v2c-pill-ico,
+  .v2c-pill-arrow {
+    transition: none;
+    animation: none;
+  }
+
+  /* Пружины motion-v медиазапросом не гасятся — их снимает JS-гейт
+     `MotionConfig reduced-motion="user"` (HomeApp.vue / AccountDropdown.vue /
+     SetupApp.vue:407). См. также `desing-v2.md` §9. */
 }

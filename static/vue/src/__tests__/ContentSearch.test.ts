@@ -4,6 +4,7 @@ import { reactive } from 'vue'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ContentSearch from '../mediavault/components/ContentSearch.vue'
+import { resetDownloadGatesState } from '../mediavault/utils/shellAuth'
 
 const mockNotify = vi.hoisted(() => vi.fn())
 
@@ -105,9 +106,12 @@ const searchPayload = {
   cat_colors: {},
 }
 
-function stubFetch(): ReturnType<typeof vi.fn> {
+function stubFetch(settingsPayload?: Record<string, unknown>): ReturnType<typeof vi.fn> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
+    if (u.includes('/api/settings')) {
+      return Promise.resolve({ ok: true, json: async () => settingsPayload ?? {} })
+    }
     if (u.includes('/api/content-mgmt/plugin-sources')) {
       return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
     }
@@ -926,9 +930,69 @@ describe('ContentSearch.vue D1: фронт-гейт download (data-role #app)', 
     return lbOpen.mock.calls[0][2] as Record<string, unknown>
   }
 
-  it('user (data-role=user) → onDownload отсутствует — кнопки «Скачать» нет', async () => {
+  function lbLabel(opts: Record<string, unknown>): string {
+    const fn = opts.downloadLabelFn as (file: unknown) => string
+    return fn({ _sourceSite: 'Danbooru' })
+  }
+
+  it('user (data-role=user) → device onDownload (прямой anchor, preset ON)', async () => {
     setShellAuth('user')
     stubFetch()
+    resetDownloadGatesState()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    const opts = lbOpts()
+    expect(opts.onDownload).toBeTypeOf('function')
+    expect(lbLabel(opts)).toBe('Download to this device')
+    wrapper.unmount()
+  })
+
+  it('moderator с явным download:false → device onDownload (server закрыт, preset ON)', async () => {
+    setShellAuth('moderator', '{"view":true,"search":true,"tag":true,"download":false}')
+    stubFetch()
+    resetDownloadGatesState()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    const opts = lbOpts()
+    expect(opts.onDownload).toBeTypeOf('function')
+    expect(lbLabel(opts)).toBe('Download to this device')
+    wrapper.unmount()
+  })
+
+  it('admin → server onDownload присутствует', async () => {
+    setShellAuth('admin')
+    stubFetch()
+    resetDownloadGatesState()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    const opts = lbOpts()
+    expect(opts.onDownload).toBeTypeOf('function')
+    expect(lbLabel(opts)).toBe('Download from Danbooru')
+    wrapper.unmount()
+  })
+
+  it('нет #app (тест-сборка) → server onDownload (бэкенд — настоящий гейт)', async () => {
+    stubFetch()
+    resetDownloadGatesState()
+    const wrapper = mountCs()
+    await flushPromises()
+    await openLb(wrapper)
+    const opts = lbOpts()
+    expect(opts.onDownload).toBeTypeOf('function')
+    expect(lbLabel(opts)).toBe('Download from Danbooru')
+    wrapper.unmount()
+  })
+
+  it('user + presetOFF → onDownload отсутствует полностью', async () => {
+    setShellAuth('user')
+    stubFetch({
+      download_device_preset: { user: false, moderator: true, admin: true, god: true },
+      download_server_roles: ['moderator', 'admin', 'god'],
+    })
+    resetDownloadGatesState()
     const wrapper = mountCs()
     await flushPromises()
     await openLb(wrapper)
@@ -937,35 +1001,229 @@ describe('ContentSearch.vue D1: фронт-гейт download (data-role #app)', 
     expect(opts.downloadLabelFn).toBeUndefined()
     wrapper.unmount()
   })
+})
 
-  it('moderator с явным download:false → onDownload отсутствует (явные права приоритетнее пресета)', async () => {
-    setShellAuth('moderator', '{"view":true,"search":true,"tag":true,"download":false}')
-    stubFetch()
-    const wrapper = mountCs()
+/* ═══════════════════════════════════════════════════════════════ */
+// ── GAP-5: fetchPluginGallery/fetchJoyreactorGallery сохраняют ──
+// ── _tagsByCategory (зеркало NH-пути): известные теги держат ────
+// ── категорию, новые уходят в uncategorized (панель кажет flat). ─
+
+function gap5StubFetch(
+  searchPayload: Record<string, unknown>,
+  galleryMeta: Record<string, unknown>,
+  pluginSources: Record<string, unknown> = { sources: [] },
+): ReturnType<typeof vi.fn> {
+  const fn = vi.fn((url: string | URL | Request) => {
+    const u = String(url)
+    if (u.includes('/api/content-mgmt/plugin-sources')) {
+      return Promise.resolve({ ok: true, json: async () => pluginSources })
+    }
+    if (u.includes('/api/tags/autocomplete')) {
+      return Promise.resolve({ ok: true, json: async () => [] })
+    }
+    if (u.includes('/api/content-mgmt/search/joyreactor-gallery')) {
+      return Promise.resolve({ ok: true, json: async () => galleryMeta })
+    }
+    if (u.includes('/api/content-mgmt/search/plugin-gallery')) {
+      return Promise.resolve({ ok: true, json: async () => galleryMeta })
+    }
+    if (u.includes('/api/content-mgmt/search')) {
+      return Promise.resolve({ ok: true, json: async () => searchPayload })
+    }
+    return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+describe('GAP-5 ContentSearch gallery fetches preserve _tagsByCategory', () => {
+  it('joyreactor-gallery: известный тег держит категорию, новый → uncategorized', async () => {
+    gap5StubFetch(
+      {
+        results: {
+          joyreactor: {
+            results: [
+              {
+                id: 3001,
+                preview_url: 'https://img10.joyreactor.cc/prev.jpg',
+                file_url: 'https://img10.joyreactor.cc/img.jpg',
+                file_count: 5,
+                title: 'JR Post',
+                tags: ['a'],
+                tags_by_category: { artist: ['a'] },
+              },
+            ],
+            total: 1,
+          },
+        },
+        cat_colors: {},
+      },
+      {
+        pages: [
+          {
+            image_url: 'https://img10.joyreactor.cc/p1.jpg',
+            type: 'image',
+            preview_url: 'https://img10.joyreactor.cc/prev1.jpg',
+          },
+        ],
+        total_pages: 5,
+        title: 'JR Meta',
+        tags: ['a', 'b'],
+      },
+    )
+    const { wrapper, state } = mountCsJr()
     await flushPromises()
-    await openLb(wrapper)
-    expect(lbOpts().onDownload).toBeUndefined()
+
+    await wrapper.find('.cs-input').setValue('jr')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await vi.waitFor(() => {
+      const file = state.data[0] as unknown as Record<string, unknown>
+      expect(file['_pageUrls']).toEqual(['https://img10.joyreactor.cc/p1.jpg'])
+    })
+
+    const file = state.data[0] as unknown as Record<string, unknown>
+    expect(file['tags']).toBe('a, b')
+    expect(file['_tagsByCategory']).toEqual({ artist: ['a'], uncategorized: ['b'] })
+
     wrapper.unmount()
   })
 
-  it('admin → onDownload присутствует', async () => {
-    setShellAuth('admin')
-    stubFetch()
+  it('plugin-gallery: известный тег держит категорию, новый → uncategorized', async () => {
+    gap5StubFetch(
+      {
+        results: {
+          myplugin: {
+            results: [
+              {
+                id: 'g1',
+                url: 'https://plugin.example/g1',
+                title: 'Plugin Gallery',
+                tags: ['a'],
+                tags_by_category: { artist: ['a'] },
+                page_urls: [],
+              },
+            ],
+            total: 1,
+          },
+        },
+        cat_colors: {},
+      },
+      {
+        page_urls: ['https://plugin.example/g1/p1.jpg'],
+        page_types: ['image'],
+        page_posters: [''],
+        num_pages: 2,
+        title: 'Plugin Meta',
+        tags: ['a', 'c'],
+        gallery_type: 'manga',
+      },
+      { sources: [{ id: 'myplugin', label: 'My Plugin', type: 'gallery' }] },
+    )
+    const { wrapper, state } = mountCsJr()
+    await flushPromises()
+
+    await wrapper.find('.cs-input').setValue('plug')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await vi.waitFor(() => {
+      const file = state.data[0] as unknown as Record<string, unknown>
+      expect(file['_pageUrls']).toEqual(['https://plugin.example/g1/p1.jpg'])
+    })
+
+    const file = state.data[0] as unknown as Record<string, unknown>
+    expect(file['tags']).toBe('a, c')
+    expect(file['_tagsByCategory']).toEqual({ artist: ['a'], uncategorized: ['c'] })
+
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════ */
+// ── Danbooru CDN display proxy (/api/cdn) ───────────────────────
+//
+// cdn.donmai.us is IP-blocked for direct browser fetches, so card <img>
+// and lightbox items on Danbooru-CDN hosts are rewritten to
+// /api/cdn?url=<encoded> (server fetches with the outbound proxy).
+// R34 api-cdn URLs stay direct; local /api/* paths untouched.
+
+const DAN_PREVIEW = 'https://cdn.donmai.us/sample/ab/cd/s.jpg'
+const DAN_FILE = 'https://cdn.donmai.us/original/ab/cd/f.png'
+const R34_PREVIEW = 'https://api-cdn.rule34.xxx/thumbnails/4101.jpg'
+const R34_FILE = 'https://api-cdn.rule34.xxx/images/4101.png'
+
+function cdnStubFetch(): void {
+  const fn = vi.fn((url: string | URL | Request) => {
+    const u = String(url)
+    if (u.includes('/api/content-mgmt/plugin-sources')) {
+      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
+    }
+    if (u.includes('/api/content-mgmt/search')) {
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          results: {
+            rule34: {
+              results: [{ id: 4101, preview_url: R34_PREVIEW, file_url: R34_FILE, file_count: 1, tags: ['a'] }],
+              total: 1,
+            },
+            danbooru: {
+              results: [{ id: 4102, preview_url: DAN_PREVIEW, file_url: DAN_FILE, file_count: 1, tags: ['b'] }],
+              total: 1,
+            },
+          },
+          cat_colors: {},
+        }),
+      })
+    }
+    return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
+  })
+  vi.stubGlobal('fetch', fn)
+}
+
+describe('ContentSearch.vue Danbooru CDN proxy (/api/cdn)', () => {
+  it('card <img>: Danbooru preview rewritten, R34 stays direct', async () => {
+    cdnStubFetch()
     const wrapper = mountCs()
     await flushPromises()
-    await openLb(wrapper)
-    const opts = lbOpts()
-    expect(opts.onDownload).toBeTypeOf('function')
-    expect(opts.downloadLabelFn).toBeTypeOf('function')
+
+    await wrapper.find('.cs-input').setValue('cdn')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    const imgs = wrapper.findAll('.cs-card-thumb img')
+    expect(imgs.length).toBe(2)
+    expect(imgs[0].attributes('src')).toBe(R34_PREVIEW)
+    expect(imgs[1].attributes('src')).toBe('/api/cdn?url=' + encodeURIComponent(DAN_PREVIEW))
+
     wrapper.unmount()
   })
 
-  it('нет #app (тест-сборка) → onDownload присутствует (бэкенд — настоящий гейт)', async () => {
-    stubFetch()
-    const wrapper = mountCs()
+  it('lightbox items: Danbooru file_url rewritten, R34 stays direct', async () => {
+    cdnStubFetch()
+    const { wrapper } = mountCsJr()
     await flushPromises()
-    await openLb(wrapper)
-    expect(lbOpts().onDownload).toBeTypeOf('function')
+
+    await wrapper.find('.cs-input').setValue('cdn')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+
+    const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+    expect(lbOpen).toHaveBeenCalledTimes(1)
+    const items = lbOpen.mock.calls[0][1] as Array<{ _source: string; path: string }>
+    expect(items.length).toBe(2)
+    expect(items[0]._source).toBe('r34')
+    expect(items[0].path).toBe(R34_FILE)
+    expect(items[1]._source).toBe('dan')
+    expect(items[1].path).toBe('/api/cdn?url=' + encodeURIComponent(DAN_FILE))
+
     wrapper.unmount()
   })
 })

@@ -6,26 +6,32 @@ import { onUnmounted, watch, type Ref } from 'vue'
  * Делегированный слушатель на корне: один click на rootEl ловит клики по
  * любому вложенному [data-ripple] (в т.ч. добавленным позже). Для каждого
  * клика создаётся спан .fx-ripple-ink с CSS-переменными --x/--y — координаты
- * точки клика относительно элемента (стили: position:absolute, scale+fade
- * ~600ms — добавляются в T5). Спан удаляется по animationend.
+ * точки клика относительно элемента (стили position:absolute, scale+fade
+ * ~600ms и keyframes — в CSS бандла-потребителя). Спан удаляется по
+ * animationend.
  *
  * Фолбэк-таймер: если CSS отключает анимацию (prefers-reduced-motion →
  * animation:none), animationend не наступит — спан всё равно убирается, чтобы
  * не копиться в DOM.
  *
  * Слушатель пассивный; cleanup в onUnmounted.
+ *
+ * ЕДИНЫЙ ИСТОЧНИК: копия лежала в admin/composables/fx/ripple.ts и
+ * content-mgmt/composables/fx/ripple.ts (код идентичен, различались только
+ * комментарии). Вынесена в shared/fx/ — обе SPA-сборки импортируют отсюда.
+ * Менять только здесь (прецедент: themeWave вынесена так же).
  */
 
 /** Селектор элементов, на которых срабатывает волна. */
 const RIPPLE_SELECTOR = '[data-ripple]'
 
-/** Длительность анимации инка, мс (синхронна с keyframes в T5 CSS). */
+/** Длительность анимации инка, мс (синхронна с keyframes в CSS бандла). */
 const RIPPLE_DURATION_MS = 600
 
 /** Страховка от отключённых анимаций: принудительный remove инка. */
 const REMOVE_FALLBACK_MS = RIPPLE_DURATION_MS + 200
 
-export function useRipple(rootEl: Ref<HTMLElement | null>) {
+export function useRipple(rootEl: Ref<HTMLElement | null>): void {
   function onClick(e: MouseEvent): void {
     const root = rootEl.value
     if (!root) return

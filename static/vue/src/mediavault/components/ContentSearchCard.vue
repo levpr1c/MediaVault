@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CsResultWithSource } from '../hooks/useSearch'
 import { FALLBACK_CAT_COLORS, hexToRgba as _hexToRgba } from '../../shared/color'
+import { proxiedCdnUrl } from '../../shared/cdnProxy'
 
 /* ───────── Props / Emits ─────────
  * Pure presentational card: renders one search result inside the masonry grid.
@@ -25,21 +26,21 @@ const emit = defineEmits<{
 // ── Card Helpers ────────────────────────────────────────────────
 
 function getPreviewUrl(r: CsResultWithSource): string {
+  let raw = ''
   if (r._source === 'nhentai') {
-    return r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
+    raw = r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
+  } else if (r._source === 'eh') {
+    raw = r.thumbnail || r.preview_url || ''
+  } else if ((props.pluginSourceTypes[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
+    raw = r.file_previews[0].preview_url || r.file_previews[0].url || ''
+  } else if (isVideoUrl(r.file_url || '')) {
+    // For video posts, use preview_url/thumbnail (not the video file_url)
+    raw = r.preview_url || r.thumbnail || r.sample_url || ''
+  } else {
+    // For image posts: preview_url → sample_url → thumbnail → file_url
+    raw = r.preview_url || r.sample_url || r.thumbnail || r.file_url || ''
   }
-  if (r._source === 'eh') {
-    return r.thumbnail || r.preview_url || ''
-  }
-  if ((props.pluginSourceTypes[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
-    return r.file_previews[0].preview_url || r.file_previews[0].url || ''
-  }
-  // For video posts, use preview_url/thumbnail (not the video file_url)
-  if (isVideoUrl(r.file_url || '')) {
-    return r.preview_url || r.thumbnail || r.sample_url || ''
-  }
-  // For image posts: preview_url → sample_url → thumbnail → file_url
-  return r.preview_url || r.sample_url || r.thumbnail || r.file_url || ''
+  return proxiedCdnUrl(raw)
 }
 
 function getTruncatedTags(r: CsResultWithSource): string {

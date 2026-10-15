@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion, AnimatePresence } from 'motion-v'
+import { motion, AnimatePresence, MotionConfig } from 'motion-v'
 import { PhArrowRight, PhLock } from '@phosphor-icons/vue'
 import PortalToolbar from './PortalToolbar.vue'
 import WarningBanner from './WarningBanner.vue'
 import BrandWordmark from '../shared/BrandWordmark.vue'
 import { SECTIONS, visibleRoutes, sectionVisible, type Section, type AppRoute } from './routes'
-import { initPortalStore, store } from './store'
+import { initPortalStore } from './store'
 
 const { t } = useI18n()
 
@@ -126,6 +126,11 @@ function containerToken(s: Section): string {
 </script>
 
 <template>
+  <!-- W5: motion-v's default `reducedMotion` is the literal "never"
+       (node_modules/motion-v/.../motion-config/context.mjs:4), so without this
+       wrapper the tile springs + while-hover/while-press below keep running for
+       users who asked for less motion — SetupApp.vue:407 already opted in. -->
+  <MotionConfig reduced-motion="user">
   <div class="v2c">
     <!-- Background: floating blobs + grain -->
     <div class="v2c-bg" aria-hidden="true">
@@ -326,4 +331,5 @@ function containerToken(s: Section): string {
       </AnimatePresence>
     </main>
   </div>
+  </MotionConfig>
 </template>

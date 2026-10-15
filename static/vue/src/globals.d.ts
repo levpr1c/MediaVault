@@ -371,6 +371,13 @@ export {}
 declare module '@vue/runtime-dom' {
   interface HTMLAttributes {
     [key: `data-${string}`]: unknown
+    /**
+     * The legacy SVG focusability attribute. Declared on HTMLAttributes because
+     * Vue types it for SVGAttributes only, yet the gallery toolbar's dividers
+     * are `<span>`s carrying `focusable="false"` — without it strictTemplates
+     * rejects a valid HTML attribute that does fall through to the DOM.
+     */
+    focusable?: string
   }
 }
 
@@ -380,6 +387,10 @@ declare module '@vue/runtime-dom' {
  * components, although all three are valid HTML that fall through to the
  * DOM at runtime (e2e and cssBlock tests depend on data-*). Scoped strictly
  * by prefix — any other unknown prop still errors.
+ *
+ * `focusable` joins both blocks for the reason given above, and because
+ * @phosphor-icons/vue declares a CLOSED prop set, so a decorative mark cannot
+ * opt out of being focusable without it.
  */
 declare module '@vue/runtime-core' {
   interface ComponentCustomProps {
@@ -387,5 +398,6 @@ declare module '@vue/runtime-core' {
     [key: `data${string}`]: unknown
     [key: `aria-${string}`]: unknown
     title?: string
+    focusable?: string
   }
 }

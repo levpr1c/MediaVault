@@ -3,7 +3,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useSearch, type CsResultWithSource, type CsLightboxItem, type CsTaskStatus } from '../hooks/useSearch'
 import { useDownload, downloadSummary } from '../hooks/useDownload'
 import { usePlugins } from '../hooks/usePlugins'
-import { canDownloadContentSearch } from '../utils/shellAuth'
+import { canServerDownload, deviceDownloadEnabled, readShellAuth, useDownloadGates } from '../utils/shellAuth'
 import type { LightboxFile } from '../../components/Lightbox.vue'
 import { PhWarning } from '@phosphor-icons/vue'
 import { useNotify, NotifyHost } from '../../shared/notify'
@@ -15,6 +15,7 @@ import {
   type JrDownloadMode,
 } from '../views/search/ContentSearchShared'
 import { FALLBACK_CAT_COLORS } from '../../shared/color'
+import { proxiedCdnUrl } from '../../shared/cdnProxy'
 import ContentSearchSearchBar from './ContentSearchSearchBar.vue'
 import ContentSearchSourceBar from './ContentSearchSourceBar.vue'
 import ContentSearchResults from './ContentSearchResults.vue'
@@ -39,9 +40,9 @@ interface LbInstance {
 
 const {
   query, allResults, currentPage, pageSize, hasMore, loading,
-  catColors, nhentaiWarning, error, sourceTypes, selectedSites,
+  catColors, nhentaiWarning, error,
   totalPages, pageItems,
-  search, goToPage, setPageSize, getActiveSites, setSiteTypes, setSelectedSites,
+  search, goToPage, setPageSize, setSelectedSites,
 } = useSearch()
 
 const { downloadR34Dan, downloadNhentai, downloadPlugin } = useDownload()
@@ -182,7 +183,7 @@ function buildLightboxPath(r: CsResultWithSource): string {
   if (pluginSourceTypes.value[r._source] === 'gallery' && path && path.startsWith('http') && !path.startsWith('/api/')) {
     path = '/api/media?path=' + encodeURIComponent(path)
   }
-  return path
+  return proxiedCdnUrl(path)
 }
 
 function resultToLightboxItem(r: CsResultWithSource): LightboxFile {
@@ -259,6 +260,41 @@ function buildCategoryMaps(): { catList: CsCatItem[]; tagToCat: Record<string, s
   return { catList, tagToCat }
 }
 
+// ── W5-7 download matrix (search row + lightbox item) ─────────────
+// Role: #app dataset (sole source, shellAuth idiom). Preset + serverRoles:
+// one cached GET /api/settings (defaults = preset ON all, server
+// moderator/admin/god). Backend stays the real gate for server-fetch;
+// /api/media stays require_auth (D1: device anchor is UX-only gating).
+const shell = readShellAuth()
+const gates = useDownloadGates()
+
+/** Server-fetch one item (the former onDownload switch, now reusable). */
+function serverDownloadItem(item: LightboxFile): void {
+  const f = item as unknown as CsLightboxItem
+  if (f._source === 'r34' || f._source === 'dan') {
+    downloadR34Dan(f)
+  } else if (f._source === 'nhentai') {
+    downloadNhentai(f)
+  } else if (f._source === 'jr') {
+    downloadJoyreactor(f)
+  } else {
+    downloadPlugin(f)
+  }
+}
+
+/** Device download one item: direct anchor to the file URL (no backend fetch). */
+function deviceDownloadItem(item: LightboxFile): void {
+  const url = item.path
+  if (!url) return
+  const a = document.createElement('a')
+  a.href = url
+  a.download = (item.name || 'download').split('/').pop() || 'download'
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 // ── Lightbox Integration ────────────────────────────────────────
 
 function showLightbox(index: number): void {
@@ -268,28 +304,20 @@ function showLightbox(index: number): void {
 
   const lbIndex = csPageStart + index
 
-  // D1 фронт-гейт: user без права download → onDownload отсутствует,
-  // лайтбокс не рисует кнопку «Скачать» (LightboxPanel v-if="onDownload").
-  // JR-диалог тоже недостижим: downloadJoyreactor вызывается только из onDownload.
-  const canDownload = canDownloadContentSearch()
+  // W5-7: permitted roles get the server onDownload; everyone else gets a
+  // device onDownload (direct anchor) iff the preset shows it. LightboxPanel
+  // renders from onDownload presence alone — no lightbox changes (D-G2-LEAVE).
+  const serverAllowed = canServerDownload(shell.role, shell.permissions, gates.value.serverRoles)
+  const deviceAllowed = deviceDownloadEnabled(shell.role, gates.value.devicePreset)
 
   const lbOpts: NonNullable<Parameters<typeof window.Lb.open>[2]> = {
     prefix: 'cs',
     tagPanel: true,
     readonly: true,
-    ...(canDownload
+    ...(serverAllowed
       ? {
           onDownload: (file) => {
-            const f = file as unknown as CsLightboxItem
-            if (f._source === 'r34' || f._source === 'dan') {
-              downloadR34Dan(f)
-            } else if (f._source === 'nhentai') {
-              downloadNhentai(f)
-            } else if (f._source === 'jr') {
-              downloadJoyreactor(f)
-            } else {
-              downloadPlugin(f)
-            }
+            serverDownloadItem(file)
           },
           downloadLabelFn: (file) => {
             const f = file as unknown as CsLightboxItem
@@ -297,7 +325,14 @@ function showLightbox(index: number): void {
             return 'Download from ' + site
           },
         }
-      : {}),
+      : deviceAllowed
+        ? {
+            onDownload: (file) => {
+              deviceDownloadItem(file)
+            },
+            downloadLabelFn: () => 'Download to this device',
+          }
+        : {}),
     onOpenSource: (file) => {
       const f = file as unknown as CsLightboxItem
       return f._sourceUrl || null
@@ -342,6 +377,30 @@ function fetchNhentaiGallery(file: CsLightboxItem): void {
     .catch(() => { /* noop */ })
 }
 
+// ── Gallery tag preserve (plugin/JR meta carries flat tags only) ─────────
+// The search payload already grouped this file (resultToLightboxItem); a
+// gallery fetch that overwrites file.tags must not drop the grouping.
+// Known tags keep their category, new tags land in `uncategorized` (the
+// panel renders that bucket flat) — mirroring the NH path's rebuild.
+
+function preserveTagsByCategory(file: CsLightboxItem, tags: Array<string | { name: string }>): void {
+  const known: Record<string, string> = {}
+  const old = file._tagsByCategory || {}
+  for (const cat of Object.keys(old)) {
+    for (const t of old[cat] || []) known[t] = cat
+  }
+  const names = tags.map((t) => typeof t === 'string' ? t : t.name)
+  file.tags = names.join(', ')
+  const tbc: Record<string, string[]> = {}
+  for (const t of names) {
+    const cat = known[t] ?? 'uncategorized'
+    const list = tbc[cat]
+    if (list) list.push(t)
+    else tbc[cat] = [t]
+  }
+  file._tagsByCategory = tbc
+}
+
 // ── Plugin Gallery Fetch ────────────────────────────────────────
 
 function fetchPluginGallery(file: CsLightboxItem): void {
@@ -357,7 +416,7 @@ function fetchPluginGallery(file: CsLightboxItem): void {
         file._pagePosters = meta.page_posters || []
         file._numPages = meta.num_pages || meta.page_urls.length
         if (meta.tags && meta.tags.length) {
-          file.tags = meta.tags.map((t: string | { name: string }) => typeof t === 'string' ? t : t.name).join(', ')
+          preserveTagsByCategory(file, meta.tags as Array<string | { name: string }>)
         }
       }
       file._galleryType = meta.gallery_type || 'manga'
@@ -395,7 +454,7 @@ function fetchJoyreactorGallery(file: CsLightboxItem): void {
         file._numPages = meta.total_pages || meta.pages.length
         if (meta.tags && meta.tags.length) {
           const tagItems = meta.tags as Array<string | JoyreactorTag>
-          file.tags = tagItems.map(t => typeof t === 'string' ? t : t.name).join(', ')
+          preserveTagsByCategory(file, tagItems)
         }
       }
     })
@@ -560,69 +619,6 @@ function pollTask(
   }, 2000)
 }
 
-// ── Single Page Render (Gallery Plugin) ─────────────────────────
-
-function renderSinglePage(file: CsLightboxItem, mediaEl: HTMLElement): void {
-  const url = file._pageUrls![0]
-  const type = file._pageTypes?.[0]
-  if (type === 'video') {
-    const videoEl = document.createElement('video')
-    videoEl.src = url
-    videoEl.poster = file._pagePosters?.[0] || ''
-    videoEl.controls = true
-    videoEl.autoplay = true
-    videoEl.preload = 'auto'
-    videoEl.style.cssText = 'min-width:0;max-width:100%;height:100%;object-fit:contain;border-radius:2px'
-    videoEl.onerror = () => {
-      videoEl.style.display = 'none'
-      const fb = document.createElement('div')
-      fb.textContent = '\u26A0 Failed to load video'
-      fb.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;color:#888;font-size:14px'
-      mediaEl.appendChild(fb)
-    }
-    mediaEl.innerHTML = ''
-    mediaEl.appendChild(videoEl)
-  } else {
-    const imgEl = document.createElement('img')
-    imgEl.src = url
-    imgEl.style.cssText = 'min-width:0;max-width:100%;height:100%;object-fit:contain;border-radius:2px'
-    imgEl.loading = 'lazy'
-    mediaEl.innerHTML = ''
-    mediaEl.appendChild(imgEl)
-  }
-}
-
-// ── Update NH Categories in Lightbox ────────────────────────────
-
-function updateNhCategories(lb: LbInstance, tbc: Record<string, string[]>): void {
-  if (!lb._getCatListFn) return
-  const curCatList = lb._getCatListFn()
-  const existingNames: Record<string, boolean> = {}
-  curCatList.forEach((c: CsCatItem) => { existingNames[c.name] = true })
-
-  let hasNew = false
-  for (const cat in tbc) {
-    if (!existingNames[cat]) { existingNames[cat] = true; hasNew = true }
-  }
-  if (!hasNew) return
-
-  const mergedColors: Record<string, string> = {}
-  for (const c in catColors.value) mergedColors[c] = catColors.value[c]
-  const updatedCatList = Object.keys(existingNames).map(n => ({
-    name: n,
-    color: mergedColors[n] || FALLBACK_CAT_COLORS[n] || '#888',
-  }))
-  lb._getCatListFn = () => updatedCatList
-
-  const mergedTagToCat: Record<string, string> = {}
-  for (const r of allResults.value) {
-    const rbc = r.tags_by_category || {}
-    for (const rc in rbc) rbc[rc].forEach((t: string) => { mergedTagToCat[t] = rc })
-  }
-  for (const cat in tbc) tbc[cat].forEach((t: string) => { mergedTagToCat[t] = cat })
-  lb._getTagCategoryNameFn = (tag: string) => mergedTagToCat[tag] || ''
-}
-
 // ── Render Metadata ─────────────────────────────────────────────
 
 function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
@@ -687,14 +683,6 @@ function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
 // ── Pagination Computed ─────────────────────────────────────────
 
 const showPagination = computed(() => allResults.value.length > 0)
-
-// ── Source Bar Label for Static Sources ─────────────────────────
-
-function getSourceLabelForId(id: string): string {
-  const staticSource = STATIC_SOURCES.find(s => s.id === id)
-  if (staticSource) return staticSource.label
-  return sourceLabels.value[id] || id
-}
 
 // ── Init: Read URL params + fetch plugin sources ────────────────
 

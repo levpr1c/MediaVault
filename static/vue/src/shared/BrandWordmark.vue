@@ -30,6 +30,7 @@
     #ff0080
   );
 
+  font-family: var(--font-display);
   font-weight: 700;
 }
 

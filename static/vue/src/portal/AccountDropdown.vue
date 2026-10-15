@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion, AnimatePresence } from 'motion-v'
+import { motion, AnimatePresence, MotionConfig } from 'motion-v'
 import { PhUserCircle, PhGear, PhSignOut } from '@phosphor-icons/vue'
 
 /**
@@ -53,6 +53,9 @@ async function onLogout(): Promise<void> {
     </button>
 
     <AnimatePresence>
+      <!-- W5: same reason as HomeApp.vue — motion-v defaults reducedMotion to
+           "never", so the menu spring ignored the OS setting until this. -->
+      <MotionConfig reduced-motion="user">
       <motion.div
         v-if="open"
         key="acct-menu"
@@ -72,6 +75,7 @@ async function onLogout(): Promise<void> {
           <span>{{ t('portal.account.quit') }}</span>
         </a>
       </motion.div>
+      </MotionConfig>
     </AnimatePresence>
   </div>
 </template>

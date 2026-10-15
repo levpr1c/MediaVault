@@ -87,10 +87,12 @@ async def _gallery_auto_tagfetch_bg(media_dir):
             if existing and _has_non_meta_tags(existing['tags']):
                 skipped += 1
                 continue
-            if await was_tags_not_found(rel_path):
-                skipped += 1
-                continue
-            if await is_auto_scanned(rel_path):
+            # Ленивый импорт: обратное ребро scan_markers → этот модуль на
+            # уровне модуля образовал бы цикл (см. `source_reachable` ниже).
+            from ..tasks.scan_markers import should_skip_scan
+
+            skip, _reason = await should_skip_scan(rel_path)
+            if skip:
                 skipped += 1
                 continue
 
@@ -137,11 +139,29 @@ async def _gallery_auto_tagfetch_bg(media_dir):
             all_tags = list(set(r34_tags + dan_tags))
             has_tags = bool(all_tags)
 
-            await mark_auto_scanned(rel_path)
+            # Контракт общий с SSE-сканом: пустой ответ может означать
+            # недоступность. Импорт ленивый — прямой образовал бы цикл.
+            unreachable: list[str] = []
+            if not has_tags:
+                from ..services.tagfetch_scan import source_reachable
+
+                # Проба доказывает лишь живой TCP/TLS. HTTP 429 — это «спросили,
+                # отказали», и хост при этом жив: без payload-'error' троттлинг
+                # писался в tags_found=0 навсегда (39 md5 -> 40 вердиктов вживую).
+                if _fetch_failed(r34_result) or not await source_reachable('rule34'):
+                    unreachable.append('rule34')
+                if _fetch_failed(dan_result) or not await source_reachable('danbooru'):
+                    unreachable.append('danbooru')
+
             if has_tags:
+                await mark_auto_scanned(rel_path)
                 await mark_tags_found(rel_path)
-            else:
+            elif not unreachable:
+                await mark_auto_scanned(rel_path)
                 await mark_tags_not_found(rel_path)
+            else:
+                log_error('gallery_auto_tagfetch[%d/%d] %s: source unreachable (%s) — verdict withheld',
+                          idx, total, rel_path, '+'.join(unreachable))
 
             if has_tags:
                 async with get_async_session() as session:
@@ -158,7 +178,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
                         ftype = _get_file_type(ext)
                         size = os.path.getsize(filepath)
                         mtime = int(os.path.getmtime(filepath))
-                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype == 'image' else (0, 0)
+                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype in ('image', 'video') else (0, 0)
                         await session.execute(
                             # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
                             text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
@@ -170,7 +190,8 @@ async def _gallery_auto_tagfetch_bg(media_dir):
                 if dan_tags:
                     await _ensure_categories(dan_result)
                 if r34_tags:
-                    await _ensure_r34_categories(r34_tags)
+                    r34_info = r34_result.get('tag_info') if isinstance(r34_result, dict) else None
+                    await _ensure_r34_categories(r34_tags, r34_info)
 
             if total > 0 and idx % 10 == 0:
                 async with scan_progress_lock:
@@ -192,6 +213,17 @@ async def _gallery_auto_tagfetch_bg(media_dir):
     log_info('gallery_auto_tagfetch done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
 
 
+def _fetch_failed(payload: object) -> bool:
+    """True when a booru lookup ran but could not be answered.
+
+    The clients stamp `'error'` on every failure return -- a short string such
+    as `'http_429'` or `'exception'` -- and leave it falsy (`None`) on a genuine
+    HTTP-200-with-empty-data miss. A success return carries no key at all, which
+    is not a failure either: the source did answer.
+    """
+    return isinstance(payload, dict) and bool(payload.get('error'))
+
+
 async def _do_lookup(item):
     """Lookup worker: does ONLY HTTP lookups, returns result dict. NO DB access.
 
@@ -206,9 +238,14 @@ async def _do_lookup(item):
     fname_md5 = item.get('fname_md5')
     settings = item['settings']
 
+    # Same keys the batch writer uses, but written BEFORE the pacing sleep (it
+    # writes after) so a cancel mid-sleep still leaves the entry for the
+    # cancel-save path; save_all_fetched reads nothing else.
     r34_result = await _fetch_tags('rule34', md5, settings)
+    api_cache[f'{md5}_r34'] = r34_result
     await asyncio.sleep(API_DELAY)
     dan_result = await _fetch_tags('danbooru', md5, settings)
+    api_cache[f'{md5}_dan'] = dan_result
     await asyncio.sleep(API_DELAY)
 
     r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
@@ -222,9 +259,11 @@ async def _do_lookup(item):
                       'dan' if dan_tags else 'r34', content_md5, rel_path)
             if not r34_tags:
                 r34_result = await _fetch_tags('rule34', content_md5, settings)
+                api_cache[f'{content_md5}_r34'] = r34_result
                 await asyncio.sleep(API_DELAY)
             if not dan_tags:
                 dan_result = await _fetch_tags('danbooru', content_md5, settings)
+                api_cache[f'{content_md5}_dan'] = dan_result
                 await asyncio.sleep(API_DELAY)
             r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
             dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
@@ -233,13 +272,27 @@ async def _do_lookup(item):
     if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
         log_debug('auto_scan trying filename MD5 %s for %s', fname_md5, rel_path)
         r34_result = await _fetch_tags('rule34', fname_md5, settings)
+        api_cache[f'{fname_md5}_r34'] = r34_result
         await asyncio.sleep(API_DELAY)
         dan_result = await _fetch_tags('danbooru', fname_md5, settings)
+        api_cache[f'{fname_md5}_dan'] = dan_result
         await asyncio.sleep(API_DELAY)
         r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
         dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
 
     all_tags = list(set(r34_tags + dan_tags))
+
+    # Пустой результат НЕ равен «поста нет»: источник мог не ответить. Проба
+    # живёт в services/tagfetch_scan.py (владеет кэшем и логикой), импорт
+    # ленивый — прямой образовал бы цикл.
+    unreachable: list[str] = []
+    if not r34_tags or not dan_tags:
+        from ..services.tagfetch_scan import source_reachable
+
+        if not r34_tags and (_fetch_failed(r34_result) or not await source_reachable('rule34')):
+            unreachable.append('rule34')
+        if not dan_tags and (_fetch_failed(dan_result) or not await source_reachable('danbooru')):
+            unreachable.append('danbooru')
 
     return {
         'rel_path': rel_path,
@@ -249,4 +302,5 @@ async def _do_lookup(item):
         'dan_tags': dan_tags,
         'all_tags': all_tags,
         'has_tags': bool(all_tags),
+        'unreachable': unreachable,
     }

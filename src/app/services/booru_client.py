@@ -17,7 +17,7 @@ import time
 
 import httpx
 
-from ..config import HTTP_TIMEOUT_MEDIUM
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, resolve_proxy_url
 
 # ── Rate limiter ────────────────────────────────────────────────────────────
 
@@ -57,7 +57,7 @@ class BooruClientBase:
     SITE_KEY: str = ''
     BASE_URL: str = ''
     RATE_LIMIT_RPS: float = 1.0
-    USER_AGENT: str = 'MediaVault/1.4.6'
+    USER_AGENT: str = UA
 
     def __init__(self, credentials: dict | None = None):
         self._creds = credentials or {}
@@ -73,7 +73,8 @@ class BooruClientBase:
         self._limiter.wait()
         for attempt in range(3):
             try:
-                r = httpx.get(url, params=params, headers=merged_headers, timeout=timeout)
+                r = httpx.get(url, params=params, headers=merged_headers, timeout=timeout,
+                              proxy=resolve_proxy_url() or None, trust_env=True)
                 if r.status_code == 429:
                     retry_after = int(r.headers.get('Retry-After', 5))
                     time.sleep(min(retry_after, 15))

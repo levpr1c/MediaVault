@@ -6,10 +6,12 @@ Generators run at request time (not import time), so backends/config imports
 stay lazy inside them — same as the original route-local coroutines.
 """
 
+import asyncio
 import json
 
 from sqlalchemy import text
 
+from ..config import proxy_client_kwargs
 from ..database import get_async_session
 from ..helpers import log_error
 from .source_testing import (
@@ -103,6 +105,8 @@ async def ping_stream(request):
                 )).fetchone()
                 if row:
                     tag = row[0]
+        except asyncio.CancelledError:
+            raise
         except Exception:
             pass
 
@@ -131,7 +135,7 @@ async def ping_stream(request):
                 if preview_url:
                     # 2. Download preview
                     t1 = _time.monotonic()
-                    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, **proxy_client_kwargs(settings)) as client:
                         resp = await client.get(preview_url)
                         content = resp.content
                     download_time = (_time.monotonic() - t1) * 1000
@@ -141,6 +145,8 @@ async def ping_stream(request):
                 result['error'] = 'no results'
                 result['status'] = 'error'
 
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             result['status'] = 'error'
             result['error'] = str(e)[:200]
@@ -248,6 +254,8 @@ async def source_test_stream(request, source_ids: list[str], test_names: list[st
                                                  plugin_names=plugin_names, plugin_manager=pm)
                 else:
                     result = {'ok': False, 'error': f'Unknown test: {test_name}'}
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 result = {'ok': False, 'error': str(e)[:200]}
                 log_error('source-test: %s/%s error: %s', src_id, test_name, e)

@@ -14,6 +14,7 @@ Covers the 4 duplicated copies (anti-pattern F-29 dedups them later):
 - services/thumbnail.py   ``_make_thumbnail_bytes``    (ffmpeg → ./ prefix)
 - services/workers.py     ``_generate_thumbnail_sync``  (ffmpeg → ./ prefix)
 - services/media_helpers.py ``_video_has_audio_sync``   (ffprobe → --)
+- services/media_helpers.py ``_video_dimensions_sync``  (ffprobe → --)
 """
 
 import subprocess
@@ -95,6 +96,26 @@ def test_content_search_ffprobe_dash_before_path(monkeypatch):
     media_helpers_mod._FFPROBE_AVAILABLE = True
     try:
         assert content_search_mod._video_has_audio(DASH_PATH) is True
+    finally:
+        media_helpers_mod._FFPROBE_AVAILABLE = None
+    _assert_ffprobe_dash_before_path(captured['args'], DASH_PATH)
+
+
+# ── ffprobe (media_helpers.py dimension probe) ─────────────────────────────
+
+def test_media_helpers_dimensions_ffprobe_dash_before_path(monkeypatch):
+    """The WxH probe is a SECOND ffprobe argv in the same module, so it is a second place
+    a dash-prefixed path could become an option. Its own argv, asserted the same way."""
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured['args'] = args
+        return _FakeResult(stdout='1920x1080')
+
+    monkeypatch.setattr(subprocess, 'run', fake_run)
+    media_helpers_mod._FFPROBE_AVAILABLE = True
+    try:
+        assert media_helpers_mod._video_dimensions_sync(DASH_PATH) == (1920, 1080)
     finally:
         media_helpers_mod._FFPROBE_AVAILABLE = None
     _assert_ffprobe_dash_before_path(captured['args'], DASH_PATH)

@@ -11,7 +11,7 @@ import time
 
 from sqlalchemy import text
 
-from ..config import _DB_PATH, load_settings
+from ..config import UA, _DB_PATH, load_settings, proxy_client_kwargs
 from ..database import get_async_session
 from ..helpers import log_debug, log_error
 
@@ -121,7 +121,7 @@ async def _check_source_availability() -> None:
     from ..routes.admin_vue import _SOURCE_BASE_URLS, _SOURCE_PING_URLS
     from ..services import metrics
 
-    headers = {'User-Agent': 'MediaVault/1.0 (by levpr1c)'}
+    headers = {'User-Agent': UA}
 
     async def _probe(client: httpx.AsyncClient, site: str, url: str) -> None:
         t0 = _time.monotonic()
@@ -133,7 +133,7 @@ async def _check_source_availability() -> None:
             log_debug('metrics_snapshot: source %s unavailable: %s', site, e)
             metrics.record_source_status(site, False, None)
 
-    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers, **proxy_client_kwargs()) as client:
         probes = []
         for site in _DEFAULT_BACKEND:
             url = _SOURCE_PING_URLS.get(site) or _SOURCE_BASE_URLS.get(site)

@@ -11,7 +11,7 @@ from sqlalchemy import text
 from backends import fetch_tags
 
 from .. import state as _state
-from ..database import _remove_stale_record, get_async_session
+from ..database import _ensure_r34_categories, _remove_stale_record, get_async_session
 from ..helpers import log_debug, log_debug_yellow, log_error
 
 
@@ -63,7 +63,9 @@ async def find_sample_originals_task(task_id: str) -> None:
             r34 = await fetch_tags('rule34', md5, _state.settings)
             if r34.get('tags'):
                 log_debug('find-originals[%s] r34 FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(r34['tags']))
-                originals.append({'source': 'rule34', 'file_url': r34.get('file_url', ''), 'tags': r34['tags']})
+                r34_info = r34.get('tag_info') if isinstance(r34, dict) else None
+                originals.append({'source': 'rule34', 'file_url': r34.get('file_url', ''), 'tags': r34['tags'], 'tag_info': r34_info or {}})
+                await _ensure_r34_categories(r34['tags'], r34_info)
             else:
                 log_debug('find-originals[%s] r34 NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
             dan = await fetch_tags('danbooru', md5, _state.settings)

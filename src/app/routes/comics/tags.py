@@ -16,6 +16,7 @@ from ...auth import require_admin
 from ...database import _categorize_r34_tag, get_async_session
 from ...helpers import log_error
 from ...schemas import OkResult, SetTagsResult, TagUntagResult
+from ...services.cache import invalidate_tag_read_caches
 from ...services.media_helpers import (
     _ensure_scan_results_table,
     _mark_tags_found,
@@ -77,7 +78,7 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
             ftype = get_file_type(ext)
             stat = os.stat(filepath)
             width, height = 0, 0
-            if ftype == 'image':
+            if ftype in ('image', 'video'):
                 width, height = get_image_dimensions(filepath)
             await session.execute(
                 text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
@@ -112,6 +113,7 @@ async def api_comics_pages_tag(request: Request, admin_user: dict = Depends(requ
         await _mark_tags_found(rel)
 
         await session.commit()
+    invalidate_tag_read_caches(reason='comics_page_tag')
     return {'ok': True, 'tag': tag}
 
 
@@ -154,6 +156,7 @@ async def api_comics_pages_untag(request: Request, admin_user: dict = Depends(re
         if cast(CursorResult, result).rowcount == 0:
             return JSONResponse(status_code=404, content={'error': 'file not found'})
         await session.commit()
+    invalidate_tag_read_caches(reason='comics_page_untag')
     return {'ok': True, 'tag': tag}
 
 

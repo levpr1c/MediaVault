@@ -6,13 +6,14 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ..config import HTTP_TIMEOUT_LONG, load_settings
+from ..config import HTTP_TIMEOUT_LONG, UA, load_settings, proxy_client_kwargs
 from ..database import _ensure_categories, find_file_in_db, get_async_session
+from ..services.content_search_download import _ensure_r34_download_categories
 from ..services.db_index import index_downloaded_file
 from ..services.media_helpers import get_file_type
 
 
-async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict):
+async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict, post_id: str = ''):
     """Download helper that returns dict or raises on error."""
     s = load_settings()
     media_dir = s.get('media_dir', '')
@@ -24,6 +25,7 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
         raise ValueError('Invalid source name')
 
     _SOURCE_FOLDER = {'r34': 'Rule34', 'dan': 'Danbooru', 'nhentai': 'nHentai', 'eh': 'E-Hentai'}
+    raw_source = source
     source = _SOURCE_FOLDER.get(source, source.lower())
     dl_dir = s.get('downloads_dir', 'Downloads')
     target_dir = os.path.join(media_dir, dl_dir, source)
@@ -35,8 +37,8 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
 
     was_downloaded = False
     if not os.path.exists(target_path):
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG) as client:
-            _headers: dict[str, str] = {'User-Agent': 'MediaVault/1.0'}
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG, **proxy_client_kwargs(s)) as client:
+            _headers: dict[str, str] = {'User-Agent': UA}
             if 'donmai.us' in urlparse(url).netloc:
                 _headers['Referer'] = 'https://danbooru.donmai.us/'
             async with client.stream('GET', url, headers=_headers) as r:
@@ -59,14 +61,24 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
                 session, rel_path=rel_path, target_path=target_path, ftype=ftype,
                 existing=existing, extra_tags=tags_str,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=True)
+                include_mtime=True, source=raw_source)
             await session.commit()
 
-    if tags_by_category and source.lower() in ('danbooru', 'dan'):
+    # E621 ships the same native buckets (tag_artist/tag_character/...) as
+    # Danbooru, so the same dict shape persists with its own source value.
+    # Realbooru/Gelbooru have NO typed source anywhere — they intentionally
+    # keep the untyped heuristic path (no fake category types invented).
+    if tags_by_category and source.lower() in ('danbooru', 'dan', 'e621'):
         dr = {}
         for sc, tl in tags_by_category.items():
             if isinstance(tl, list):
                 dr['tag_' + sc] = tl
-        await _ensure_categories(dr)
+        cat_source = 'e621' if source.lower() == 'e621' else 'danbooru'
+        await _ensure_categories(dr, source=cat_source)
+
+    if raw_source.strip().lower() in ('r34', 'rule34'):
+        await _ensure_r34_download_categories(
+            source=raw_source, tags=tags_str, post_id=post_id,
+            settings=s, target_path=target_path)
 
     return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}

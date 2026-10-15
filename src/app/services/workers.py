@@ -41,88 +41,17 @@ def shutdown_pool(wait: bool = True) -> None:
 def _generate_thumbnail_sync(filepath: str) -> bytes | None:
     """CPU-bound: генерация AVIF thumbnail через Pillow / FFmpeg.
 
-    Вынесена из thumbnail.py для запуска в ProcessPoolExecutor.
+    Вынесена из thumbnail.py для запуска в ProcessPoolExecutor: функция должна
+    быть на уровне модуля, чтобы её можно было пиклить. Сама генерация — одна
+    реализация в `thumbnail._make_thumbnail_bytes`; здесь раньше лежала её
+    побайтовая копия вместе с кропом 21/9 и качеством AVIF.
+
+    Импорт внутри функции: `thumbnail` импортирует `workers` лениво из
+    `get_thumbnail_async`, и на уровне модуля это стало бы циклом.
     """
-    import io
-    import re
-    import subprocess
-    import tempfile
-    import time
+    from .thumbnail import _make_thumbnail_bytes
 
-    from PIL import Image
-
-    from ..config import _THUMB_LARGE, _THUMB_RATIO_LIMIT, _THUMB_XL, _VIDEO_EXTS
-
-    ext = os.path.splitext(filepath)[1].lower()
-
-    # Видео → FFmpeg
-    if ext in _VIDEO_EXTS:
-        try:
-            t0 = time.time()
-            fd, tmp = tempfile.mkstemp(suffix='.avif')
-            os.close(fd)
-            env = {**os.environ, 'FONTCONFIG_PATH': '/etc/fonts'}
-            # ffmpeg has no `--` option terminator: `-i` consumes the next token
-            # as its value, so a dash-prefixed filename must be made non-option
-            # via a `./` prefix (absolute paths already start with `/`).
-            input_arg = filepath if not filepath.startswith('-') else './' + filepath
-            r = subprocess.run(
-                ['ffmpeg', '-y', '-i', input_arg, '-vframes', '1', '-vf',
-                 f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
-                 '-preset', '10', '-crf', '30', tmp],
-                capture_output=True, timeout=30, env=env)
-            elapsed = time.time() - t0
-            stderr = r.stderr.decode('utf-8', errors='replace') if r.stderr else ''
-            res_match = re.search(r'Stream.*Video.* (\d+)x(\d+)', stderr)
-            vid_res = 'x'.join(res_match.groups()) if res_match else '?'
-            with open(tmp, 'rb') as f:
-                data = f.read()
-            os.unlink(tmp)
-            if data:
-                log_debug('_gen_thumb VIDEO  path=%s res=%s thumb=%d time=%.2fs', filepath, vid_res, len(data), elapsed)
-                return data
-            log_debug('_gen_thumb VIDEO EMPTY  path=%s res=%s time=%.2fs', filepath, vid_res, elapsed)
-        except subprocess.TimeoutExpired:
-            log_debug('_gen_thumb VIDEO TIMEOUT  path=%s', filepath)
-        except Exception as e:
-            log_debug('_gen_thumb VIDEO ERROR  path=%s: %s', filepath, e)
-        return None
-
-    # Изображение → Pillow
-    try:
-        t0 = time.time()
-        img = Image.open(filepath)
-        w, h = img.size
-        orig_res = f'{w}x{h}'
-        max_size = _THUMB_LARGE
-        if w > 0 and h > 0:
-            hw = h / w
-            wh = w / h
-            if hw > _THUMB_RATIO_LIMIT:
-                new_h = int(w * _THUMB_RATIO_LIMIT)
-                img = img.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
-                h = new_h
-                max_size = _THUMB_XL
-            elif wh > _THUMB_RATIO_LIMIT:
-                new_w = int(h * _THUMB_RATIO_LIMIT)
-                img = img.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
-                w = new_w
-                max_size = _THUMB_XL
-            else:
-                max_size = _THUMB_LARGE
-        quality = 95 if max_size == _THUMB_XL else 85
-        img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
-        if img.mode in ('RGBA', 'P'):
-            img = img.convert('RGB')
-        buf = io.BytesIO()
-        img.save(buf, 'AVIF', quality=quality)
-        data = buf.getvalue()
-        elapsed = time.time() - t0
-        log_debug('_gen_thumb IMAGE  path=%s orig=%s thumb=%d max=%d q=%d time=%.2fs', filepath, orig_res, len(data), max_size, quality, elapsed)
-        return data
-    except Exception as e:
-        log_debug('_gen_thumb IMAGE ERROR  path=%s: %s', filepath, e)
-        return None
+    return _make_thumbnail_bytes(filepath)
 
 
 def _scan_directory_sync(media_dir: str) -> set[str]:

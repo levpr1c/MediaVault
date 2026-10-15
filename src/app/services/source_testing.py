@@ -12,6 +12,7 @@ by the `_DETAILS_STRATEGIES` table — same fetchers, same result dicts.
 
 from sqlalchemy import text
 
+from ..config import UA, proxy_client_kwargs
 from ..database import get_async_session
 
 
@@ -80,7 +81,8 @@ async def _step_ping(src_id: str, custom_url: str = '') -> dict:
     async with httpx.AsyncClient(
         timeout=10.0,
         follow_redirects=True,
-        headers={'User-Agent': 'MediaVault/1.0 (by levpr1c)'},
+        headers={'User-Agent': UA},
+        **proxy_client_kwargs(),
     ) as client:
         resp = await client.get(base_url)
     latency = (_time.monotonic() - t0) * 1000
@@ -215,7 +217,8 @@ async def _step_preview(src_id: str, settings: dict, cache: dict) -> dict:
     async with httpx.AsyncClient(
         timeout=10.0,
         follow_redirects=True,
-        headers={'User-Agent': 'MediaVault/1.0 (by levpr1c)'},
+        headers={'User-Agent': UA},
+        **proxy_client_kwargs(settings),
     ) as client:
         resp = await client.get(preview_url)
         content = resp.content

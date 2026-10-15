@@ -22,8 +22,8 @@ from ..database import (
     get_async_session,
 )
 from ..helpers import log_debug, log_error, log_info
-from ..schemas import (AutoStatusEntry, CategoriesResponse, OkResult, PopularTagsResponse,
-                       SaveAllResult, SaveFileResult)
+from ..schemas import (AutoScannedPathsResponse, AutoStatusEntry, CategoriesResponse,
+                       OkResult, PopularTagsResponse, SaveAllResult, SaveFileResult)
 from ..services.cache import tag_read_cache
 from ..services.tagfetch_helpers import (
     _check_internet,
@@ -44,6 +44,7 @@ from ..tasks.scan import (
     ensure_scan_results_table,
     has_tags_found,
     is_auto_scanned,
+    list_auto_scanned,
     was_tags_not_found,
 )
 
@@ -64,6 +65,10 @@ async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
     log_debug('auto_status checking %d paths', len(paths))
     await ensure_scan_results_table()
     result = {}
+    # Ленивый импорт: `should_skip_scan` живёт в tasks/scan_markers, а фасад
+    # tasks/scan его не реэкспортирует — импортируем у владельца, один раз на запрос.
+    from ..tasks.scan_markers import should_skip_scan
+
     for p in paths:
         md5 = md5_cache.get(p, '')
         status = 'no_tags'
@@ -78,7 +83,7 @@ async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
             status = 'db'
         elif await has_tags_found(p):
             status = 'found'
-        elif await was_tags_not_found(p):
+        elif (await should_skip_scan(p))[1] == 'no_tags_found':
             status = 'not_found'
         elif md5:
             r34 = api_cache.get(f'{md5}_r34', {})
@@ -274,6 +279,29 @@ async def api_save_all_fetched(request: Request):
     return await save_all_fetched(paths, dry_run)
 
 
+# Пути, отмеченные автосканом (таблица auto_scan) — scope для «сохранить все из кэша».
+@tagfetch_router.get('/api/auto_scanned_paths', response_model=AutoScannedPathsResponse)
+async def api_auto_scanned_paths(request: Request):
+    """Return every auto-scanned path, across all sessions.
+
+    Read-only twin of is_auto_scanned(), which answers per-path only. The
+    frontend feeds these into /api/save_all_fetched as the auto-mode
+    "save all from cache" scope — covering files scanned in EARLIER sessions,
+    not just the current run's streamed results.
+
+    Caveat: save_all_fetched persists from the in-process api_cache
+    (src/app/state.py), so after a backend restart these paths resolve but
+    carry no tags and are skipped. Cache durability is out of scope; the
+    frontend says so next to the button.
+    """
+    auth = _admin_required(request)
+    if auth:
+        return auth
+    paths = await list_auto_scanned()
+    log_info('auto_scanned_paths: %d paths', len(paths))
+    return {'paths': paths}
+
+
 # SSE-поток: получает пути, ищет теги на Rule34+Danbooru, отдаёт прогресс.
 @tagfetch_router.post('/api/auto_scan')
 async def api_auto_scan(request: Request):
@@ -303,12 +331,20 @@ async def api_auto_scan(request: Request):
     if not paths:
         log_debug('auto_scan: no paths provided, walking media_dir')
         all_files = []
+        # nhentai/hentaichan/comics galleries are recognised by content, not by
+        # folder name: their folder carries metadata.json. Prefix checks alone miss
+        # them, so gallery scans used to burn thousands of HTTP calls on numbered
+        # page files (1.jpg, 2.webm, ...) that can never match an MD5.
+        managed_files: set[str] = set()
         for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
+            is_managed = 'metadata.json' in files
             for f in files:
                 if f.startswith('.'):
                     continue
                 rel = os.path.relpath(os.path.join(root, f), media_dir)
                 all_files.append(rel)
+                if is_managed:
+                    managed_files.add(rel)
         total_all = len(all_files)
         selected_folders = [f for f in (data.get('folders') or []) if isinstance(f, str)]
         if selected_folders and all(selected_folders):
@@ -317,11 +353,15 @@ async def api_auto_scan(request: Request):
                      len(selected_folders), len(scoped), len(all_files))
             all_files = scoped
         if scan_type == 'comics':
-            paths = [p for p in all_files if p.startswith('Comics/') or p.startswith('Downloads/nHentai/')]
+            paths = [p for p in all_files
+                     if p.startswith('Comics/') or p.startswith('Downloads/nHentai/') or p in managed_files]
             log_debug('auto_scan[comics]: found %d files out of %d total', len(paths), total_all)
         else:
-            paths = [p for p in all_files if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')]
-            log_debug('auto_scan[gallery]: found %d files (total %d with Comics/nHentai)', len(paths), total_all)
+            paths = [p for p in all_files
+                     if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')
+                     and p not in managed_files]
+            log_info('auto_scan[gallery]: %d files (excluded %d Comics/nHentai + %d managed-gallery)',
+                     len(paths), total_all - len(paths) - len(managed_files & set(all_files)), len(managed_files))
     await ensure_auto_scan_table()
     await ensure_scan_results_table()
     log_info('auto_scan starting with %d paths', len(paths))

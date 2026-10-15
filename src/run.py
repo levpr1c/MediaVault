@@ -13,6 +13,49 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Held open for the process lifetime: closing it would release the lock.
+_INSTANCE_LOCK_FD = None
+
+
+def acquire_instance_lock(lock_path: str):
+    """Take an exclusive, non-blocking lock so two servers never share one DB file.
+
+    SQLite tolerates concurrent *cooperating* writers, but two independent
+    Granian engines on the same file diverge in WAL state and readers start
+    failing with ``file is not a database`` on every endpoint (gallery,
+    categories, comics, metrics) until one writer exits. :5050 also allows
+    SO_REUSEPORT co-bind, so the second process starts silently.
+
+    Args:
+        lock_path: path of the lock file (normally ``<DB_DIR>/.mediavault.lock``).
+
+    Returns:
+        Open file object holding the lock (keep referenced while serving),
+        or None when fcntl is unavailable (non-POSIX platform → guard skipped).
+
+    Raises:
+        SystemExit(2): another live instance already holds the lock.
+    """
+    global _INSTANCE_LOCK_FD
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    _INSTANCE_LOCK_FD = open(lock_path, 'w')  # noqa: SIM115 — fd must stay open: close releases the lock
+    try:
+        fcntl.flock(_INSTANCE_LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print(
+            f'MediaVault: another instance is already running '
+            f'(lock {lock_path}) — refusing a second server on the same '
+            f'database file.',
+            file=sys.stderr,
+        )
+        raise SystemExit(2) from None
+    _INSTANCE_LOCK_FD.write(str(os.getpid()))
+    _INSTANCE_LOCK_FD.flush()
+    return _INSTANCE_LOCK_FD
+
 
 def resolve_bind(cli_bind: str | None, settings: dict) -> str:
     """Bind-адрес для Granian: явный CLI --bind в приоритете, иначе из deployment.
@@ -51,6 +94,10 @@ if __name__ == '__main__':
     if args.bind is None:
         from app.config import load_settings
         args.bind = resolve_bind(None, load_settings())
+
+    from app.config import _DB_DIR, _ensure_db_dir
+    _ensure_db_dir()
+    acquire_instance_lock(os.path.join(_DB_DIR, '.mediavault.lock'))
 
     from granian.constants import Interfaces
     from granian.log import LogLevels

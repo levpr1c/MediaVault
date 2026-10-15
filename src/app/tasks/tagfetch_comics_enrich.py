@@ -13,7 +13,7 @@ import time
 import httpx
 from sqlalchemy import text
 
-from ..config import HTTP_TIMEOUT_MEDIUM
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
 from ..database import (
     _NHENTAI_TYPE_MAP,
     get_async_session,
@@ -85,9 +85,9 @@ async def _comics_enrich_metadata_bg(media_dir):
             plugin_extra_fields = {}  # author/series/translator/source_url
             if source == 'nhentai' and source_id:
                 try:
-                    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM) as client:
+                    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM, **proxy_client_kwargs()) as client:
                         r = await client.get(f'https://nhentai.net/api/v2/galleries/{source_id}',
-                            headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
+                            headers={'User-Agent': UA})
                     if r.status_code == 200:
                         d = r.json()
                         for t in d.get('tags', []):

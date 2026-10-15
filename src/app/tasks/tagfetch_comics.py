@@ -95,10 +95,12 @@ async def _comics_auto_tagfetch_bg(media_dir):
             if existing and _has_non_meta_tags(existing['tags']):
                 skipped += 1
                 continue
-            if await was_tags_not_found(rel_path):
-                skipped += 1
-                continue
-            if await is_auto_scanned(rel_path):
+            # Ленивый импорт: обратное ребро scan_markers → этот модуль на
+            # уровне модуля образовал бы цикл (см. tagfetch_gallery.py).
+            from ..tasks.scan_markers import should_skip_scan
+
+            skip, _reason = await should_skip_scan(rel_path)
+            if skip:
                 skipped += 1
                 continue
 
@@ -147,11 +149,27 @@ async def _comics_auto_tagfetch_bg(media_dir):
             all_tags = list(set(r34_tags + dan_tags))
             has_tags = bool(all_tags)
 
-            await mark_auto_scanned(rel_path)
+            # Пустой ответ может означать недоступность, а не промах. Импорт
+            # ленивый: tagfetch_scan тянет _do_lookup из этого пакета на уровне
+            # модуля, и прямой импорт замкнул бы цикл.
+            unreachable: list[str] = []
+            if not has_tags:
+                from ..services.tagfetch_scan import source_reachable
+
+                if not await source_reachable('rule34'):
+                    unreachable.append('rule34')
+                if not await source_reachable('danbooru'):
+                    unreachable.append('danbooru')
+
             if has_tags:
+                await mark_auto_scanned(rel_path)
                 await mark_tags_found(rel_path)
-            else:
+            elif not unreachable:
+                await mark_auto_scanned(rel_path)
                 await mark_tags_not_found(rel_path)
+            else:
+                log_error('comics_auto_tagfetch[%d/%d] %s: source unreachable (%s) — verdict withheld',
+                          idx, total, rel_path, '+'.join(unreachable))
 
             if has_tags:
                 async with get_async_session() as session:
@@ -168,7 +186,7 @@ async def _comics_auto_tagfetch_bg(media_dir):
                         ftype = _get_file_type(ext)
                         size = os.path.getsize(filepath)
                         mtime = int(os.path.getmtime(filepath))
-                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype == 'image' else (0, 0)
+                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype in ('image', 'video') else (0, 0)
                         await session.execute(
                             # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
                             text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
@@ -180,7 +198,8 @@ async def _comics_auto_tagfetch_bg(media_dir):
                 if dan_tags:
                     await _ensure_categories(dan_result)
                 if r34_tags:
-                    await _ensure_r34_categories(r34_tags)
+                    r34_info = r34_result.get('tag_info') if isinstance(r34_result, dict) else None
+                    await _ensure_r34_categories(r34_tags, r34_info)
 
             if total > 0 and idx % 10 == 0:
                 async with scan_progress_lock:

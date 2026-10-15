@@ -361,9 +361,10 @@ class TestDowngradeRemovesIndexes:
         Then:  None of the 6 ix_* indexes remain."""
         cfg = _make_alembic_cfg(perf_db, monkeypatch)
         command.upgrade(cfg, 'head')
-        # Head (2b9efd46e0e3) добавляет только TOTP-колонки; индексы добавил
-        # предыдущий head (c7e3a9f1b2d4) — чтобы их снять, откатываемся на 2 шага.
-        command.downgrade(cfg, '-2')
+        # Head (9f2c4a1b7e3d) добавляет только source_site; TOTP-колонки добавил
+        # 2b9efd46e0e3, а индексы — c7e3a9f1b2d4: чтобы их снять, откатываемся
+        # на 3 шага.
+        command.downgrade(cfg, '-3')
 
         conn = sqlite3.connect(perf_db)
         idx_names = {
@@ -407,7 +408,7 @@ class TestRoundtrip:
 
         conn = sqlite3.connect(copy_path)
         ver = conn.execute('SELECT version_num FROM alembic_version').fetchone()[0]
-        assert ver == 'c7e3a9f1b2d4', f'Expected previous head after downgrade, got {ver}'
+        assert ver == '2b9efd46e0e3', f'Expected previous head after downgrade, got {ver}'
         conn.close()
 
         # Re-upgrade to head
@@ -415,7 +416,7 @@ class TestRoundtrip:
 
         conn = sqlite3.connect(copy_path)
         ver = conn.execute('SELECT version_num FROM alembic_version').fetchone()[0]
-        assert ver == '2b9efd46e0e3', f'Expected head after re-upgrade, got {ver}'
+        assert ver == '9f2c4a1b7e3d', f'Expected head after re-upgrade, got {ver}'
         idx_names = {
             row[0]
             for row in conn.execute(

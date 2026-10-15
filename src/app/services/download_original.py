@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import text
 
 from .. import state as _state
-from ..config import HTTP_TIMEOUT_MEDIUM, UA
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
 from ..database import get_async_session
 from ..helpers import log_error, log_info_green, log_warning
 
@@ -77,7 +77,7 @@ async def download_and_store_original(
         return {'error': 'media_dir not set'}
     if not await asyncio.to_thread(_validate_download_url, file_url):
         return {'error': 'blocked_url'}
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM, follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM, follow_redirects=False, **proxy_client_kwargs(_state.settings)) as client:
         r = await client.get(file_url, headers={'User-Agent': UA})
     if r.status_code != 200:
         return {'error': f'HTTP {r.status_code}'}

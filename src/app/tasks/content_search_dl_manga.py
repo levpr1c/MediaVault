@@ -10,7 +10,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from ..config import HTTP_TIMEOUT_MEDIUM, load_settings
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import _NHENTAI_TYPE_MAP, find_file_in_db, get_async_session
 from ..helpers import log_debug, log_error, log_info
 from ..services.db_index import index_downloaded_file
@@ -54,9 +54,9 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     api_tags = []
     api_tag_types = {}
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(**proxy_client_kwargs(s)) as client:
             r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
-                                headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
+                                headers={'User-Agent': UA})
             if r.status_code == 200:
                 d = r.json()
                 for t in d.get('tags', []):
@@ -85,8 +85,8 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
 
     async def _dl(url, path):
-        async with httpx.AsyncClient() as client:
-            r = await client.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_MEDIUM)
+        async with httpx.AsyncClient(**proxy_client_kwargs(s)) as client:
+            r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
             r.raise_for_status()
             with open(path, 'wb') as f:
                 f.write(r.content)
@@ -129,7 +129,7 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                 existing=existing, extra_tags=tags_str,
                 file_tags=[(tag, 'nhentai') for tag in api_tags] if api_tags else None,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, dims_always=True)
+                include_mtime=False, dims_always=True, source='nhentai')
             await session.commit()
         count += 1
 

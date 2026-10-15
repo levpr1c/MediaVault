@@ -7,7 +7,7 @@ import re
 import time
 
 import httpx
-from ..config import HTTP_TIMEOUT_MEDIUM, load_settings
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import find_file_in_db, get_async_session
 from ..helpers import log_debug, log_error, log_info
 from ..services.db_index import index_downloaded_file
@@ -100,7 +100,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
 
     # ── Download all content files ──
     headers = {
-        'User-Agent': 'MediaVault/1.0',
+        'User-Agent': UA,
         'Referer': 'https://joyreactor.cc/',
     }
 
@@ -108,7 +108,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     errors = 0
 
     async def _dl_file(url, path):
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
             r = await client.get(url, headers=headers, timeout=HTTP_TIMEOUT_MEDIUM)
             r.raise_for_status()
             with open(path, 'wb') as f:
@@ -165,7 +165,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
                 existing=existing, extra_tags=all_tags,
                 file_tags=[(tag, 'joyreactor') for tag in all_tags] if all_tags else None,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False)
+                include_mtime=False, source='joyreactor')
             await session.commit()
         count += 1
 

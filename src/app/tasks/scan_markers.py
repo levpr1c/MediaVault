@@ -7,7 +7,13 @@ from sqlalchemy import text
 
 from ..config import _DB_PATH
 from ..database import get_async_session
-from ..helpers import log_debug, log_debug_green, log_debug_red, log_warning
+from ..helpers import log_debug, log_debug_green, log_debug_red, log_error, log_warning
+
+# How long a `tags_found = 0` verdict stays authoritative. It answers a
+# QUESTION ("we asked both sources, neither had this MD5"), not a fact about
+# the file — and a question asked while the proxy was down is answered wrongly.
+# A positive verdict is fetched data, so it never expires.
+NEGATIVE_VERDICT_TTL_SECONDS = 7 * 86400
 
 
 async def ensure_auto_scan_table():
@@ -82,6 +88,38 @@ async def was_tags_not_found(rel_path):
         return False
 
 
+async def should_skip_scan(rel_path, *, force=False):
+    """The single skip predicate: `(skip, reason)` for `rel_path`.
+
+    Reasons: `has_tags` (positive verdict, no TTL), `no_tags_found` (negative
+    verdict inside the TTL), `stale_negative` / `forced` / `not_scanned`.
+
+    Admitting a row DELETES it from BOTH `scan_results` and `auto_scan`. The
+    second delete is load-bearing: `auto_scan` re-blocks the file on the very
+    next scan, so clearing only `scan_results` never un-poisoned a file.
+    """
+    if not os.path.exists(_DB_PATH):
+        return False, 'not_scanned'
+    reason = 'forced' if force else 'stale_negative'
+    try:
+        async with get_async_session() as session:
+            row = (await session.execute(text('SELECT tags_found, found_at FROM scan_results WHERE path = :path'),
+                                         {'path': rel_path})).fetchone()
+            if row is None:
+                reason = 'not_scanned'
+            elif not force and int(row[0] or 0) == 1:
+                return True, 'has_tags'
+            elif not force and (time.time() - int(row[1] or 0)) < NEGATIVE_VERDICT_TTL_SECONDS:
+                return True, 'no_tags_found'
+            await session.execute(text('DELETE FROM scan_results WHERE path = :path'), {'path': rel_path})
+            await session.execute(text('DELETE FROM auto_scan WHERE path = :path'), {'path': rel_path})
+            await session.commit()
+    except Exception as _exc:
+        log_error('should_skip_scan suppressed Exception: %s', _exc)
+        return False, 'not_scanned'
+    return False, reason
+
+
 async def is_auto_scanned(rel_path):
     if not os.path.exists(_DB_PATH):
         return False
@@ -104,6 +142,27 @@ async def mark_auto_scanned(rel_path):
             await session.commit()
     except Exception as _exc:
         log_error('mark_auto_scanned suppressed Exception: %s', _exc)
+
+
+async def list_auto_scanned():
+    """All paths recorded in auto_scan, oldest scan first.
+
+    Sibling of ``is_auto_scanned``, which is a per-path check only — the table's
+    contents were previously unreadable. Backs the "save all from cache" scope
+    in auto mode: the set of files the auto scanner has ever touched, across
+    sessions, not just the current run's results.
+    """
+    if not os.path.exists(_DB_PATH):
+        return []
+    try:
+        async with get_async_session() as session:
+            rows = (await session.execute(
+                text('SELECT path FROM auto_scan ORDER BY scanned_at, path')
+            )).fetchall()
+        return [r[0] for r in rows]
+    except Exception as _exc:
+        log_error('list_auto_scanned suppressed Exception: %s', _exc)
+        return []
 
 
 async def get_tag_categories():

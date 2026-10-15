@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 
 from ..auth import require_admin
-from ..config import HTTP_TIMEOUT_MEDIUM
+from ..config import HTTP_TIMEOUT_MEDIUM, proxy_client_kwargs
 from ..database import get_async_session
 from ..helpers import log_error, log_info
 from ..schemas import FetchAliasesResult, OkResult, TagAlias
@@ -159,7 +159,7 @@ async def api_tag_aliases_fetch(request: Request, admin_user: dict = Depends(req
 
     fetched: list[tuple[str, str]] = []
     pages = 0
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM) as client:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM, **proxy_client_kwargs()) as client:
         for page in range(1, limit_pages + 1):
             try:
                 resp = await client.get(

@@ -21,7 +21,7 @@ from ..helpers import (
     log_info,
     log_warning,
 )
-from ..services.content_classifier import classify_content_full
+from ..services.content_classifier import classify_content_full, infer_site_from_path
 from .scan_helpers import (
     _walk_media_tree,
     compute_dhash,
@@ -126,14 +126,16 @@ async def quick_scan(force=False):
                                 ftype = await get_file_type(ext)
                                 size = os.path.getsize(full)
                                 mtime = int(os.path.getmtime(full))
-                                w, h = await get_image_dimensions(full) if ftype == 'image' else (0, 0)
+                                w, h = await get_image_dimensions(full) if ftype in ('image', 'video') else (0, 0)
                                 first_dir = rel.split('/')[0] if '/' in rel else ''
                                 gallery_dir = s.get('gallery_dir', 'Gallery')
                                 comics_dir = s.get('comics_dir', 'Comics')
                                 dl_dir = s.get('downloads_dir', 'Downloads')
                                 folder_type = {gallery_dir: 'gallery', comics_dir: 'comics', dl_dir: 'downloads'}.get(first_dir, 'gallery')
                                 phash = await compute_dhash(full) if ftype == 'image' else ''
-                                cf = classify_content_full(None, None, merged)
+                                # site из пути Downloads/<Site>/... (None вне конвенции); rating сканам неизвестен — не выдумываем (ПОЧЕМУ: rating приходит только от источника при скачивании).
+                                site = infer_site_from_path(rel)
+                                cf = classify_content_full(site, None, merged)
                                 await session.execute(
                                     # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
                                     text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, content_rating, content_class, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :content_rating, :content_class, :source_site)'),

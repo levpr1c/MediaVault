@@ -10,7 +10,7 @@ import re
 
 import httpx
 
-from ..config import HTTP_TIMEOUT_SHORT
+from ..config import HTTP_TIMEOUT_SHORT, proxy_client_kwargs
 
 
 def _natural_sort_key(s: str) -> list:
@@ -18,10 +18,10 @@ def _natural_sort_key(s: str) -> list:
 
 
 async def _check_internet():
-    """Quick internet connectivity check."""
-    for url in ('https://rule34.xxx/', 'https://danbooru.donmai.us/'):
+    """Quick internet connectivity check against the real API hosts."""
+    for url in ('https://api.rule34.xxx/', 'https://danbooru.donmai.us/posts.json?limit=1'):
         try:
-            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SHORT) as client:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SHORT, **proxy_client_kwargs()) as client:
                 r = await client.get(url)
             if r.status_code < 500:
                 return True

@@ -177,6 +177,28 @@ async def mediavault_search_route(request: Request, user: dict = Depends(require
     )
 
 
+@pages_router.get('/mediavault/gallery-vue')
+async def mediavault_gallery_vue_route(request: Request, user: dict = Depends(require_permission('view'))):
+    """MV Gallery-Vue SPA shell (legacy-gallery parity: perm view)."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='gallery-vue', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
+
+
+@pages_router.get('/mediavault/gallery-v2')
+async def mediavault_gallery_v2_route(request: Request, user: dict = Depends(require_permission('view'))):
+    """MV Gallery-V2 SPA shell (user-requested deep link; same perm as v1)."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='gallery-v2', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
+
+
 @pages_router.get('/mediavault/comics')
 async def mediavault_comics_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """Comics SPA base. Redirect to trailing-slash URL (createWebHistory)."""

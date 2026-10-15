@@ -186,7 +186,7 @@ async def bg_download_plugin(site, manga_url, title, tags_str, scraper, request_
                 existing=existing, extra_tags=merged_tags_str,
                 file_tags=[(tag, site) for tag in api_tags] if api_tags else None,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, dims_always=True)
+                include_mtime=False, dims_always=True, source=site)
             count += 1
 
             # Commit every 10 pages to keep WAL manageable

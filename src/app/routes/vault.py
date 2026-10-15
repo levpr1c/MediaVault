@@ -45,11 +45,6 @@ async def api_vault_unlock(request: Request, user: dict = Depends(require_admin)
     except Exception:
         data = {}
     password = (data.get('password') or '').strip() or None
-    if password and _state.credential_store is not None:
-        try:
-            _state.credential_store.set('vault_password', password)
-        except Exception as e:
-            log_error('vault: keyring save failed: %s', e)
     try:
         await vm.unlock(password=password)
     except VaultLocked:
@@ -57,6 +52,15 @@ async def api_vault_unlock(request: Request, user: dict = Depends(require_admin)
     except RuntimeError as e:
         log_error('vault unlock failed: %s', e)
         return JSONResponse(status_code=500, content={'error': 'unlock_failed'})
+    # Клюринг заполняется ПОСЛЕ успеха, а не до попытки. Иначе опечатка
+    # permanently затирала верный пароль: `_password` спрашивает клюринг первым,
+    # поэтому каждая последующая авто-разблокировка (в т.ч. по idle) шла с
+    # неверным паролем — и вернуть верный через этот эндпоинт было нельзя.
+    if password and _state.credential_store is not None:
+        try:
+            _state.credential_store.set('vault_password', password)
+        except Exception as e:
+            log_error('vault: keyring save failed: %s', e)
     return {'ok': True, 'state': vm.state}
 
 

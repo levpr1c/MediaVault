@@ -1,6 +1,6 @@
 """Content classifier: определение content_class по source_site + rating + tag heuristics.
 
-Экспорт: classify_content, classify_content_full
+Экспорт: classify_content, classify_content_full, infer_site_from_path
 """
 
 from __future__ import annotations
@@ -20,6 +20,23 @@ SUGGESTIVE_TAGS: frozenset[str] = frozenset({
 })
 
 # ── Source site mappings ──
+
+# Папка под Downloads/ → канонический source_site (нижний регистр, без дефиса).
+# Дом: content_search_download._SOURCE_FOLDER (+ tasks/content_search_dl_file.py):
+#   Rule34/Danbooru/nHentai/E-Hentai/Realbooru/Gelbooru/E621, tasks пишут
+#   Downloads/JoyReactor/. Сравнение регистронезависимо — на диске лежат
+#   варианты 'nHentai' и 'nhentai', в media_gallery.py — 'Rule34'/'Danbooru'.
+PATH_FOLDER_TO_SITE: dict[str, str] = {
+    'rule34': 'rule34',
+    'danbooru': 'danbooru',
+    'nhentai': 'nhentai',
+    'e-hentai': 'ehentai',
+    'ehentai': 'ehentai',
+    'realbooru': 'realbooru',
+    'gelbooru': 'gelbooru',
+    'e621': 'e621',
+    'joyreactor': 'joyreactor',
+}
 
 # Hentai source sites → content_class 'hentai'
 HENTAI_SITES: frozenset[str] = frozenset({
@@ -116,6 +133,23 @@ def classify_content_full(
         'content_rating': rate,
         'source_site': source_site or None,
     }
+
+
+def infer_site_from_path(path: str | None) -> str | None:
+    """Вывести source_site из пути вида Downloads/<Site>/... (регистронезависимо).
+
+    Возвращает канонический site ('rule34', 'danbooru', 'nhentai', 'ehentai',
+    'realbooru', 'gelbooru', 'e621', 'joyreactor') или None, если путь вне
+    конвенции. Используется backfill-миграцией source_site и переиспользована
+    авто-сплитом (W5 todo 21).
+    """
+    if not path or not isinstance(path, str):
+        return None
+    segments = path.replace('\\', '/').split('/')
+    for i, seg in enumerate(segments):
+        if seg.lower() == 'downloads' and i + 1 < len(segments):
+            return PATH_FOLDER_TO_SITE.get(segments[i + 1].lower())
+    return None
 
 
 def _parse_tags(tags: list[str] | str) -> set[str]:

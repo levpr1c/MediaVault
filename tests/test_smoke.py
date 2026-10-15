@@ -41,6 +41,13 @@ def test_comics_spa_shell(auth_client):
     assert 'mediavault.js' in response.text
 
 
+def test_gallery_vue_spa_shell(auth_client):
+    """GET /mediavault/gallery-vue → 200 (Gallery-Vue SPA shell, perm view)."""
+    response = auth_client.get('/mediavault/gallery-vue')
+    assert response.status_code == 200
+    assert 'mediavault.js' in response.text
+
+
 def test_content_mgmt_spa_shell(auth_client):
     """GET /content-mgmt/ → 200 (Content Management SPA shell)."""
     response = auth_client.get('/content-mgmt/')

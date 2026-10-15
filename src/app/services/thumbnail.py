@@ -19,14 +19,43 @@ import app.state
 from ..config import (
     _DB_PATH,
     _THUMB_LARGE,
+    _THUMB_LONG,
+    _THUMB_Q_CROPPED,
+    _THUMB_Q_NORMAL,
     _THUMB_RATIO_LIMIT,
-    _THUMB_XL,
     _VIDEO_EXTS,
     load_settings,
 )
 from ..database import get_async_session
 from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
 from .media_helpers import compute_dhash as _compute_dhash
+
+
+def _prepare_image_thumb(img: Image.Image) -> tuple[Image.Image, bool]:
+    """Centre-crop to 21/9 past the bound, then fit the preview box.
+
+    Единственная реализация: `workers._generate_thumbnail_sync` вызывает её же.
+    Обе точки писали в ОДИН кэш `thumbnail_cache` по path+mtime, так что при
+    расхождении зритель получал бы байты того маршрута, который отдал их первым.
+
+    Обоснование бокса и требуемых 700px — в `config.py` над константами.
+    Возвращает признак сработавшего кропа: по нему выбирается качество AVIF.
+    """
+    w, h = img.size
+    cropped = False
+    if w > 0 and h > 0:
+        if h / w > _THUMB_RATIO_LIMIT:
+            new_h = int(w * _THUMB_RATIO_LIMIT)
+            img = img.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
+            cropped = True
+        elif w / h > _THUMB_RATIO_LIMIT:
+            new_w = int(h * _THUMB_RATIO_LIMIT)
+            img = img.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
+            cropped = True
+    img.thumbnail((_THUMB_LARGE, _THUMB_LONG), Image.Resampling.LANCZOS)
+    if img.mode in ('RGBA', 'P'):
+        img = img.convert('RGB')
+    return img, cropped
 
 
 def _make_thumbnail_bytes(filepath: str) -> bytes | None:
@@ -69,33 +98,15 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
     try:
         t0 = time.time()
         img = Image.open(filepath)
-        w, h = img.size
-        orig_res = f'{w}x{h}'
-        max_size = _THUMB_LARGE
-        if w > 0 and h > 0:
-            hw = h / w
-            wh = w / h
-            if hw > _THUMB_RATIO_LIMIT:
-                new_h = int(w * _THUMB_RATIO_LIMIT)
-                img = img.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
-                h = new_h
-                max_size = _THUMB_XL
-            elif wh > _THUMB_RATIO_LIMIT:
-                new_w = int(h * _THUMB_RATIO_LIMIT)
-                img = img.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
-                w = new_w
-                max_size = _THUMB_XL
-            else:
-                max_size = _THUMB_LARGE
-        quality = 95 if max_size == _THUMB_XL else 85
-        img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
-        if img.mode in ('RGBA', 'P'):
-            img = img.convert('RGB')
+        orig_res = f'{img.size[0]}x{img.size[1]}'
+        img, cropped = _prepare_image_thumb(img)
+        quality = _THUMB_Q_CROPPED if cropped else _THUMB_Q_NORMAL
         buf = io.BytesIO()
         img.save(buf, 'AVIF', quality=quality)
         data = buf.getvalue()
         elapsed = time.time() - t0
-        log_debug('_make_thumbnail IMAGE  path=%s orig=%s thumb=%d max=%d q=%d time=%.2fs', filepath, orig_res, len(data), max_size, quality, elapsed)
+        log_debug('_make_thumbnail IMAGE  path=%s orig=%s thumb=%dx%d q=%d bytes=%d time=%.2fs',
+                  filepath, orig_res, img.size[0], img.size[1], quality, len(data), elapsed)
         return data
     except Exception as e:
         log_debug('_make_thumbnail IMAGE ERROR  path=%s: %s', filepath, e)

@@ -235,7 +235,12 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
                 log_warning('remove-duplicates: file vanished before remove, skip: %s', p)
                 continue
             except OSError as e:
-                log_warning('remove-duplicates: could not delete file %s: %s', p, e)
+                # The file is still on disk, so the DB row must stay too: dropping
+                # it would hide a real file from the gallery with no way back
+                # short of a rescan. Only FileNotFoundError above removes a row
+                # whose file is gone.
+                log_warning('remove-duplicates: could not delete file %s, keeping DB row: %s', p, e)
+                continue
             await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})
             await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': p})
             deleted += 1

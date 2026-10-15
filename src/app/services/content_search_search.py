@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from ..config import load_settings
-from ..database import _R34_CAT_PREFIXES, get_async_session
+from ..database import _R34_CAT_PREFIXES, _R34_TAG_INFO_MAP, _normalize_r34_tag_info, get_async_session
 from ..helpers import log_debug, log_debug_red
 from ..services.booru_client import BooruClientFactory
 from ..services.content_search_joyreactor import search_joyreactor
@@ -306,7 +306,20 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
                         all_categorized.add(t)
             remaining = [t for t in r.get('tags', []) if t not in all_categorized]
             uncategorized = []
+            # R34 grouping priority: response tag_info → DB cross-ref → prefix heuristic → uncategorized.
+            r34_type_lookup = (
+                _normalize_r34_tag_info(r.get('tag_info'))
+                if site_key == 'rule34' else {}
+            )
             for t in remaining:
+                if t in r34_type_lookup:
+                    raw = r34_type_lookup[t]
+                    cat = _R34_TAG_INFO_MAP.get(raw.strip().lower(), 'uncategorized') if isinstance(raw, str) else 'uncategorized'
+                    if cat == 'uncategorized':
+                        uncategorized.append(t)
+                    else:
+                        tags_by_cat.setdefault(cat, []).append(t)
+                    continue
                 db_cat = db_cat_map.get(t)
                 # Rule34 namespace prefix heuristic (mirrors database._categorize_r34_tag):
                 # 'artist:x' → artist, 'character:y' → character, 'series:z' → copyright,

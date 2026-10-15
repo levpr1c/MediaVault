@@ -15,10 +15,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, load_settings
+from ..config import HTTP_TIMEOUT_LONG, HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import (
     _NHENTAI_TYPE_MAP,
     _ensure_categories,
+    _ensure_r34_categories,
     find_file_in_db,
     get_async_session,
 )
@@ -26,7 +27,7 @@ from ..helpers import log_debug, log_debug_red, log_error, log_info
 from ..i18n import _t
 from ..plugins import get_plugin_download_folder
 from .db_index import index_downloaded_file
-from .media_helpers import get_file_type
+from .media_helpers import compute_md5, get_file_type
 
 _SOURCE_FOLDER = {
     'r34': 'Rule34', 'dan': 'Danbooru',
@@ -35,7 +36,48 @@ _SOURCE_FOLDER = {
 }
 
 
-async def _download_content(url: str, source: str, tags_str: str, tags_by_category: dict):
+async def _ensure_r34_download_categories(*, source, tags, post_id='', settings=None, target_path=''):
+    """Categorize R34 content-search download tags with authoritative types.
+
+    Preferred: keyed JSON lookup by post id (s=post&q=index&id={id}&fields=tag_info&json=1);
+    fallback when id is absent: keyed md5 lookup of the downloaded file via the existing
+    _fetch_rule34 path (tags=md5:{md5}&fields=tag_info). Both reuse the rule34:[uid,key]
+    credential plumbing (presence-logging only, never key values) and the shared
+    _parse_r34_tag_info / _ensure_r34_categories machinery (wire strings only,
+    merge-only upsert with source='rule34'). Without creds (or on lookup failure)
+    falls back to the existing :-prefix heuristic inside _ensure_r34_categories —
+    behavior never regresses. Non-R34 sources and empty tag lists are no-ops.
+    """
+    s = (source or '').strip().lower()
+    if s not in ('r34', 'rule34'):
+        return
+    tag_list = [t.strip() for t in tags.split(',') if t.strip()] if isinstance(tags, str) else []
+    if not tag_list:
+        return
+    creds = ((settings or {}).get('credentials', {}) or {}).get('rule34', {}) or {}
+    uid, key = creds.get('uid', ''), creds.get('key', '')
+    log_debug_red('[ContentSearch] r34 categories: tags=%d post_id=%s uid=%s key=%s',
+                  len(tag_list), post_id or 'NONE', 'SET' if uid else 'MISSING', 'SET' if key else 'MISSING')
+    tag_info = {}
+    if uid and key:
+        try:
+            from backends.api_raw import ApiRawBackend
+            backend = ApiRawBackend()
+            res = {}
+            if post_id and str(post_id).strip().isdigit():
+                res = await backend._fetch_rule34_by_id(str(post_id).strip(), uid, key)
+            elif target_path:
+                md5 = await asyncio.to_thread(compute_md5, target_path)
+                if md5:
+                    res = await backend._fetch_rule34(md5, uid, key)
+            tag_info = (res or {}).get('tag_info', {}) or {}
+        except Exception as e:
+            log_debug_red('[ContentSearch] r34 categories: tag_info lookup ERROR: %s', e)
+            tag_info = {}
+    await _ensure_r34_categories(tag_list, tag_info or None)
+
+
+async def _download_content(url: str, source: str, tags_str: str, tags_by_category: dict, post_id: str = ''):
     """Shared logic for download endpoint."""
     log_debug_red('[ContentSearch] _download_content: source="%s" url="%s"', source, url[:80] if url else '')
     raw_source = source
@@ -74,8 +116,8 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
     if not os.path.exists(target_path):
         try:
             log_debug_red('[ContentSearch] download: fetching url="%s" -> "%s"', url[:80], target_path)
-            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG) as client:
-                _headers: dict[str, str] = {'User-Agent': 'MediaVault/1.0'}
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_LONG, **proxy_client_kwargs(settings)) as client:
+                _headers: dict[str, str] = {'User-Agent': UA}
                 if 'donmai.us' in parsed.netloc:
                     _headers['Referer'] = 'https://danbooru.donmai.us/'
                 async with client.stream('GET', url, headers=_headers) as r:
@@ -105,16 +147,26 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
                 session, rel_path=rel_path, target_path=target_path, ftype=ftype,
                 existing=existing, extra_tags=tags_str,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=True)
+                include_mtime=True, source=raw_source)
             await session.commit()
         log_info('[ContentSearch] Saved tags for %s: %d tags', rel_path, res['added'])
 
-    if tags_by_category and source.lower() in ('danbooru', 'dan'):
+    # E621 ships the same native buckets (tag_artist/tag_character/...) as
+    # Danbooru, so the same dict shape persists with its own source value.
+    # Realbooru/Gelbooru have NO typed source anywhere — they intentionally
+    # keep the untyped heuristic path (no fake category types invented).
+    if tags_by_category and source.lower() in ('danbooru', 'dan', 'e621'):
         dan_result = {}
         for short_cat, tag_list in tags_by_category.items():
             if isinstance(tag_list, list):
                 dan_result['tag_' + short_cat] = tag_list
-        await _ensure_categories(dan_result)
+        cat_source = 'e621' if source.lower() == 'e621' else 'danbooru'
+        await _ensure_categories(dan_result, source=cat_source)
+
+    if raw_source.strip().lower() in ('r34', 'rule34'):
+        await _ensure_r34_download_categories(
+            source=raw_source, tags=tags_str, post_id=post_id,
+            settings=settings, target_path=target_path)
 
     log_debug_red('[ContentSearch] _download_content: done path="%s" downloaded=%s tags_saved=%s', target_path, was_downloaded, bool(tags_str))
     from ..services import metrics
@@ -157,9 +209,9 @@ async def download_manga(gid, media_id, num_pages: int, title: str, tags_str: st
     api_tag_types = {}
     try:
         log_debug_red('[ContentSearch] download_manga: fetching nhentai api for gid=%s', gid)
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
             r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
-                                headers={'User-Agent': 'MediaVault/1.0 (mediavault project)'})
+                                headers={'User-Agent': UA})
             if r.status_code == 200:
                 d = r.json()
                 for t in d.get('tags', []):
@@ -194,8 +246,8 @@ async def download_manga(gid, media_id, num_pages: int, title: str, tags_str: st
              gid, title or '(no title)', len(page_urls), target_dir)
 
     async def _dl_page(url, path):
-        async with httpx.AsyncClient() as client:
-            r = await client.get(url, headers={'User-Agent': 'MediaVault/1.0'}, timeout=HTTP_TIMEOUT_MEDIUM)
+        async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
+            r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
             r.raise_for_status()
             with open(path, 'wb') as f:
                 f.write(r.content)
@@ -234,7 +286,7 @@ async def download_manga(gid, media_id, num_pages: int, title: str, tags_str: st
                 existing=existing, extra_tags=tags_str,
                 file_tags=[(tag, 'nhentai') for tag in api_tags] if api_tags else None,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, dims_always=True)
+                include_mtime=False, dims_always=True, source='nhentai')
             await session.commit()
         log_debug('[ContentSearch] manga page %d/%d: OK %dx%d %.1fKB tags=%d',
                  n, len(page_urls), res['width'], res['height'], res['size'] / 1024, res['added'])

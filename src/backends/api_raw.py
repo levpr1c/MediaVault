@@ -5,12 +5,39 @@ from urllib.parse import quote
 
 import httpx
 
-from app.config import BACKEND_REQUEST_TIMEOUT, HTTP_TIMEOUT_MEDIUM, HTTP_TIMEOUT_SHORT, UA
-from app.helpers import log_debug_red
+from app.config import BACKEND_REQUEST_TIMEOUT, HTTP_TIMEOUT_MEDIUM, HTTP_TIMEOUT_SHORT, UA, proxy_client_kwargs
+from app.helpers import log_debug_red, log_error
 
 API_DELAY = 1.0
+_RETRY_BACKOFF_SEC = 2.0
+"""Delay before retrying a failed request. Every HTTP retry waits this long,
+multiplied by the attempt number. Without it a retry is a burst: an HTTP 429 is
+a normal response rather than an exception, so it used to skip the exception
+branch's 1 s sleep entirely and re-fire instantly, which is what drove a scan
+from 5.29 files/s to 0.04 files/s while the rate-limit debt compounded."""
 
 class ApiRawBackend:
+
+    @staticmethod
+    def _parse_r34_tag_info(tag_info):
+        """Normalize Rule34 `tag_info` payload to {tag_name: type_string}.
+
+        Wire shape: [{"tag": str, "type": str, "count": int}]. The `type`
+        vocabulary is strings only: {tag, artist, character, copyright,
+        metadata}. Non-dict entries and non-string name/type pairs are
+        skipped — never invent int ids, never use rule34Py's internal enum.
+        """
+        result = {}
+        if not isinstance(tag_info, list):
+            return result
+        for entry in tag_info:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get('tag')
+            typ = entry.get('type')
+            if isinstance(name, str) and isinstance(typ, str) and name and typ:
+                result[name] = typ
+        return result
 
     @staticmethod
     def _creds(site, settings):
@@ -49,29 +76,89 @@ class ApiRawBackend:
     async def _fetch_rule34(self, md5, uid, key):
         if not uid or not key:
             log_debug_red('[Rule34] fetch: md5=%s, uid=%s, key=%s', md5, 'MISSING', 'MISSING')
-            return {'tags': [], 'file_url': '', 'preview_url': ''}
+            return {'tags': [], 'file_url': '', 'preview_url': '', 'tag_info': {}}
         log_debug_red('[Rule34] fetch: md5=%s, uid=%s, key=%s', md5, 'SET', 'SET')
-        url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=1&tags=md5:{md5}&user_id={uid}&api_key={key}'
-        async with httpx.AsyncClient() as client:
+        url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=1&tags=md5:{md5}&user_id={uid}&api_key={key}&fields=tag_info'
+        last_error = None  # None = the last attempt was a clean "no such post"
+        async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
             for attempt in range(3):
                 try:
                     r = await client.get(url, headers={'User-Agent': UA}, timeout=BACKEND_REQUEST_TIMEOUT)
                     log_debug_red('[Rule34] fetch: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
+                    if r.status_code == 200:
+                        # Rule34 answers a miss with a BLANK 200, not with [].
+                        # Measured byte-identical to an all-zero md5 probe. Treating
+                        # it as a failure withheld the verdict forever, so ~30% of a
+                        # scan run's "unreachable" files could never resolve.
+                        if r.text.strip():
+                            data = r.json()
+                            if data:
+                                tags = data[0].get('tags', '').split()
+                                file_url = data[0].get('file_url', '')
+                                log_debug_red('[Rule34] fetch: success, %d tags, file_url=%s', len(tags), 'YES' if file_url else 'NO')
+                                return {'tags': tags,
+                                        'file_url': file_url,
+                                        'preview_url': data[0].get('preview_url', ''),
+                                        'tag_info': self._parse_r34_tag_info(data[0].get('tag_info', []))}
+                        last_error = None
+                    else:
+                        last_error = f'http_{r.status_code}'
+                        log_error('[Rule34] fetch FAILED md5=%s attempt=%d: %s (body=%s)',
+                                  md5, attempt, last_error, r.text[:200])
+                        if r.status_code == 429:
+                            break  # the server said stop; re-asking now is what built the debt
+                        if attempt < 2:
+                            await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
+                except Exception as e:
+                    last_error = 'exception'
+                    log_error('[Rule34] fetch FAILED md5=%s attempt=%d: exception %r', md5, attempt, e)
+                    log_debug_red('[Rule34] fetch: attempt=%d exception: %r', attempt, e)
+                    if attempt < 2:
+                        await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
+        log_debug_red('[Rule34] fetch: FAILED after 3 attempts')
+        log_error('[Rule34] fetch FAILED md5=%s after 3 attempts, last=%s', md5, last_error or 'no_post')
+        return {'tags': [], 'file_url': '', 'preview_url': '', 'tag_info': {}, 'error': last_error}
+
+    async def _fetch_rule34_by_id(self, post_id, uid, key):
+        if not uid or not key or not post_id or not str(post_id).isdigit():
+            log_debug_red('[Rule34] fetch-by-id: post_id=%s, uid=%s, key=%s', post_id, 'MISSING' if not uid else 'SET', 'MISSING' if not key else 'SET')
+            return {'tags': [], 'file_url': '', 'preview_url': '', 'tag_info': {}}
+        log_debug_red('[Rule34] fetch-by-id: post_id=%s, uid=%s, key=%s', post_id, 'SET', 'SET')
+        url = f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1&limit=1&id={post_id}&user_id={uid}&api_key={key}&fields=tag_info'
+        last_error = None  # None = the last attempt was a clean "no such post"
+        async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
+            for attempt in range(3):
+                try:
+                    r = await client.get(url, headers={'User-Agent': UA}, timeout=BACKEND_REQUEST_TIMEOUT)
+                    log_debug_red('[Rule34] fetch-by-id: attempt=%d, status=%d, response_len=%d', attempt, r.status_code, len(r.text))
                     if r.status_code == 200 and r.text.strip():
                         data = r.json()
                         if data:
                             tags = data[0].get('tags', '').split()
                             file_url = data[0].get('file_url', '')
-                            log_debug_red('[Rule34] fetch: success, %d tags, file_url=%s', len(tags), 'YES' if file_url else 'NO')
+                            log_debug_red('[Rule34] fetch-by-id: success, %d tags, file_url=%s', len(tags), 'YES' if file_url else 'NO')
                             return {'tags': tags,
                                     'file_url': file_url,
-                                    'preview_url': data[0].get('preview_url', '')}
+                                    'preview_url': data[0].get('preview_url', ''),
+                                    'tag_info': self._parse_r34_tag_info(data[0].get('tag_info', []))}
+                        last_error = None
+                    else:
+                        last_error = 'empty_body' if r.status_code == 200 else f'http_{r.status_code}'
+                        log_error('[Rule34] fetch-by-id FAILED post_id=%s attempt=%d: %s (body=%s)',
+                                  post_id, attempt, last_error, r.text[:200])
+                        if r.status_code == 429:
+                            break  # the server said stop; re-asking now is what built the debt
+                        if attempt < 2:
+                            await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
                 except Exception as e:
-                    log_debug_red('[Rule34] fetch: attempt=%d exception: %r', attempt, e)
+                    last_error = 'exception'
+                    log_error('[Rule34] fetch-by-id FAILED post_id=%s attempt=%d: exception %r', post_id, attempt, e)
+                    log_debug_red('[Rule34] fetch-by-id: attempt=%d exception: %r', attempt, e)
                     if attempt < 2:
-                        await asyncio.sleep(1)
-        log_debug_red('[Rule34] fetch: FAILED after 3 attempts')
-        return {'tags': [], 'file_url': '', 'preview_url': ''}
+                        await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
+        log_debug_red('[Rule34] fetch-by-id: FAILED after 3 attempts')
+        log_error('[Rule34] fetch-by-id FAILED post_id=%s after 3 attempts, last=%s', post_id, last_error or 'no_post')
+        return {'tags': [], 'file_url': '', 'preview_url': '', 'tag_info': {}, 'error': last_error}
 
     async def _fetch_danbooru(self, md5, login, api_key):
         url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
@@ -79,7 +166,8 @@ class ApiRawBackend:
             url += f'&login={quote(login)}&api_key={quote(api_key)}'
         headers = {'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}
         log_debug_red('[Danbooru] fetch: md5=%s, login=%s, api_key=%s, auth=%s', md5, 'SET' if login else 'MISSING', 'SET' if api_key else 'MISSING', 'YES' if login and api_key else 'NO')
-        async with httpx.AsyncClient() as client:
+        last_error = None  # None = the last attempt was a clean "no such post"
+        async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
             for attempt in range(3):
                 try:
                     r = await client.get(url, headers=headers, timeout=BACKEND_REQUEST_TIMEOUT)
@@ -101,6 +189,7 @@ class ApiRawBackend:
                                     'large_file_url': p.get('large_file_url', '') or fu,
                                     'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
                                     'source': 'danbooru'}
+                        last_error = None
                     elif r.status_code == 401:
                         log_debug_red('[Danbooru] fetch: HTTP 401 with auth, retrying without...')
                         retry_url = f'https://danbooru.donmai.us/posts.json?limit=1&tags=md5:{md5}'
@@ -123,18 +212,36 @@ class ApiRawBackend:
                                         'large_file_url': p.get('large_file_url', '') or fu,
                                         'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
                                         'source': 'danbooru'}
+                            last_error = None
                         else:
+                            last_error = 'empty_body' if r.status_code == 200 else f'http_{r.status_code}'
                             log_debug_red('[Danbooru] fetch: retry HTTP %d, body_preview=%s', r.status_code, r.text[:200])
+                            log_error('[Danbooru] fetch FAILED md5=%s attempt=%d: auth rejected, retry got %s (body=%s)',
+                                      md5, attempt, last_error, r.text[:200])
+                            if r.status_code == 429:
+                                break  # the server said stop; re-asking now is what built the debt
+                            if attempt < 2:
+                                await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
                     else:
+                        last_error = 'empty_body' if r.status_code == 200 else f'http_{r.status_code}'
                         log_debug_red('[Danbooru] fetch: HTTP %d, body_preview=%s', r.status_code, r.text[:200])
+                        log_error('[Danbooru] fetch FAILED md5=%s attempt=%d: %s (body=%s)',
+                                  md5, attempt, last_error, r.text[:200])
+                        if r.status_code == 429:
+                            break  # the server said stop; re-asking now is what built the debt
+                        if attempt < 2:
+                            await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
                 except Exception as e:
+                    last_error = 'exception'
+                    log_error('[Danbooru] fetch FAILED md5=%s attempt=%d: exception %r', md5, attempt, e)
                     log_debug_red('[Danbooru] fetch: attempt=%d exception: %r', attempt, e)
                     if attempt < 2:
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(_RETRY_BACKOFF_SEC * (attempt + 1))
         log_debug_red('[Danbooru] fetch: FAILED after 3 attempts')
+        log_error('[Danbooru] fetch FAILED md5=%s after 3 attempts, last=%s', md5, last_error or 'no_post')
         return {'tags': [], 'tag_general': [], 'tag_artist': [], 'tag_character': [],
                 'tag_copyright': [], 'tag_meta': [], 'file_url': '', 'large_file_url': '', 'preview_file_url': '',
-                'source': 'danbooru'}
+                'source': 'danbooru', 'error': last_error}
 
     async def _fetch_ehentai(self, gid_token, settings):
         """E-Hentai gallery metadata via official API (gdata method).
@@ -149,7 +256,7 @@ class ApiRawBackend:
             return {'tags': [], 'file_url': '', 'preview_url': ''}
         log_debug_red('[EHentai] fetch: gid_token=%s', gid_token)
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 r = await client.post(
                     'https://api.e-hentai.org/api.php',
                     json={'method': 'gdata', 'gidlist': [[int(gid), token]], 'namespace': 1},
@@ -202,7 +309,7 @@ class ApiRawBackend:
         log_debug_red('[EHentai] gdata: %d queries', len(queries))
         batches = [queries[i:i+25] for i in range(0, len(queries), 25)]
         results = []
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
             for batch in batches:
                 try:
                     r = await client.post(
@@ -222,7 +329,7 @@ class ApiRawBackend:
         """NHentai gallery lookup by ID (v2 API). Returns full metadata with categorized tags + page URLs."""
         log_debug_red('[NHentai] fetch: gid=%s', gid)
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 r = await client.get(
                     f'https://nhentai.net/api/v2/galleries/{gid}',
                     headers={'User-Agent': UA},
@@ -345,7 +452,7 @@ class ApiRawBackend:
 
         log_debug_red('[NHentai] search: query=%s, page=%d', query, page)
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 r = await client.get(
                     'https://nhentai.net/api/v2/search',
                     params={'query': query, 'page': page, 'sort': 'popular'},
@@ -426,7 +533,7 @@ class ApiRawBackend:
         """
         tag_map = {}
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 for i in range(0, len(tag_ids), 100):
                     chunk = tag_ids[i:i + 100]
                     r = await client.get(
@@ -457,18 +564,74 @@ class ApiRawBackend:
             return {'results': [], 'total': 0}
         return {'results': [], 'total': 0}
 
+    @staticmethod
+    def _r34_search_int(value):
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    async def _search_rule34_json(self, query, pid, uid, key):
+        """Keyed JSON search with per-post `tag_info` (mirrors `_fetch_rule34`).
+
+        Returns {'results': [...], 'total': N} on success, None when the JSON
+        path fails so the caller falls back to the legacy XML behavior
+        byte-identically. `type` values stay verbatim wire strings — grouping
+        is the card builder's job, never this method's.
+        """
+        url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1'
+               f'&tags={quote(query)}&limit=100&pid={pid}'
+               f'&user_id={uid}&api_key={key}&fields=tag_info')
+        try:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
+                r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
+            if r.status_code != 200 or not r.text.strip():
+                log_debug_red('[Rule34] search-json: HTTP %d, falling back to XML', r.status_code)
+                return None
+            data = r.json()
+            if not isinstance(data, list) or not data:
+                log_debug_red('[Rule34] search-json: empty/non-list payload, falling back to XML')
+                return None
+            results = []
+            for p in data:
+                if not isinstance(p, dict):
+                    continue
+                results.append({
+                    'id': str(p.get('id', '')),
+                    'tags': (p.get('tags', '') or '').split(),
+                    'tag_info': self._parse_r34_tag_info(p.get('tag_info', [])),
+                    'file_url': p.get('file_url', ''),
+                    'preview_url': p.get('preview_url', ''),
+                    'sample_url': p.get('sample_url', ''),
+                    'width': self._r34_search_int(p.get('width', 0)),
+                    'height': self._r34_search_int(p.get('height', 0)),
+                    'created_at': p.get('created_at', ''),
+                    'owner': p.get('owner', ''),
+                    'source': 'rule34',
+                })
+            total = len(results)
+            log_debug_red('[Rule34] search-json: total=%d, results=%d', total, len(results))
+            return {'results': results, 'total': total}
+        except Exception as e:
+            log_debug_red('[Rule34] search-json exception: %r, falling back to XML', e)
+            return None
+
     async def _search_rule34(self, query, page, settings):
         c = self._creds('rule34', settings or {})
         uid = c.get('uid', '')
         key = c.get('key', '')
         pid = page - 1
         log_debug_red('[Rule34] search: query=%s, page=%d, uid=%s, key=%s', query, page, 'SET' if uid else 'MISSING', 'SET' if key else 'MISSING')
+        if uid and key:
+            json_result = await self._search_rule34_json(query, pid, uid, key)
+            if json_result is not None:
+                return json_result
         url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index'
                f'&tags={quote(query)}&limit=100&pid={pid}')
         if uid and key:
             url += f'&user_id={uid}&api_key={key}'
         try:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
             if r.status_code == 200 and r.text.strip():
                 root = ET.fromstring(r.text)
@@ -504,7 +667,7 @@ class ApiRawBackend:
             url += f'&login={quote(login)}&api_key={quote(api_key)}'
         for attempt in range(2):
             try:
-                async with httpx.AsyncClient() as client:
+                async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                     r = await client.get(url, headers={'User-Agent': UA, 'Accept': 'application/json', 'Accept-Language': 'en-US,en;q=0.9'}, timeout=HTTP_TIMEOUT_MEDIUM)
                     if r.status_code == 200 and r.text.strip():
                         posts = r.json()

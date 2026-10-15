@@ -37,7 +37,7 @@ from ..tasks.content_search import (
     download_tasks_lock,
     start_background_task,
 )
-from .admin import require_permission
+from .admin import require_permission, require_server_download
 
 content_search_router = APIRouter()
 
@@ -138,18 +138,19 @@ async def api_content_search_gallery(request: Request, user: dict = Depends(requ
 
 
 @content_search_router.get('/api/content-mgmt/search/download', response_model=DownloadContentResult)
-async def api_content_search_download_get(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_get(request: Request, user: dict = Depends(require_server_download())):
     """Download a remote file (GET version)."""
     url = (request.query_params.get('url') or '').strip()
     source = (request.query_params.get('source') or '').strip()
     tags_str = (request.query_params.get('tags') or '').strip()
+    post_id = (request.query_params.get('post_id') or request.query_params.get('id') or '').strip()
     log_debug_red('[ContentSearch] download(GET): source="%s" url="%s" tags=%d user=%s', source, url[:80], len(tags_str.split(',')) if tags_str else 0, user.get('username', ''))
     tags_by_category = {}
-    return await _download_content(url, source, tags_str, tags_by_category)
+    return await _download_content(url, source, tags_str, tags_by_category, post_id)
 
 
 @content_search_router.post('/api/content-mgmt/search/download', response_model=DownloadContentResult)
-async def api_content_search_download_post(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_post(request: Request, user: dict = Depends(require_server_download())):
     """Download a remote file (POST version)."""
     data = await request.json()
     if data is None:
@@ -158,14 +159,15 @@ async def api_content_search_download_post(request: Request, user: dict = Depend
     source = (data.get('source') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
+    post_id = str(data.get('post_id') or data.get('id') or '').strip()
     log_debug_red('[ContentSearch] download(POST): source="%s" url="%s" tags=%d cats=%s user=%s',
                   source, url[:80], len(tags_str.split(',')) if tags_str else 0,
                   list(tags_by_category.keys()) if tags_by_category else [], user.get('username', ''))
-    return await _download_content(url, source, tags_str, tags_by_category)
+    return await _download_content(url, source, tags_str, tags_by_category, post_id)
 
 
 @content_search_router.get('/api/content-mgmt/search/check-manga-dir', response_model=CheckMangaDirResponse)
-async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_server_download())):
     """Check if a manga folder already exists for this gid."""
     gid = (request.query_params.get('gid') or '').strip()
     (request.query_params.get('media_id') or '').strip()
@@ -175,7 +177,7 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
 
 
 @content_search_router.post('/api/content-mgmt/search/download-manga', response_model=DownloadMangaResult)
-async def api_content_search_download_manga(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_manga(request: Request, user: dict = Depends(require_server_download())):
     """Download all pages of an NHentai gallery into a subfolder."""
     data = await request.json()
     if data is None:
@@ -193,7 +195,7 @@ async def api_content_search_download_manga(request: Request, user: dict = Depen
 
 
 @content_search_router.post('/api/content-mgmt/search/download-async', response_model=TaskIdResponse)
-async def api_content_search_download_async(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_async(request: Request, user: dict = Depends(require_server_download())):
     """Start a single-file download in background. Returns task_id immediately."""
     data = await request.json()
     if data is None:
@@ -202,12 +204,13 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
     source = (data.get('source') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
+    post_id = str(data.get('post_id') or data.get('id') or '').strip()
     log_debug_red('[ContentSearch] download_async: source="%s" url="%s" user=%s', source, url[:80] if url else '', user.get('username', ''))
     if not url or not source:
         log_debug_red('[ContentSearch] download_async: missing url or source, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
-    task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category)
+    task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category, post_id)
     log_debug_red('[ContentSearch] download_async: started task_id=%s source="%s"', task_id, source)
     from ..services import metrics
     metrics.record_download(source)
@@ -215,7 +218,7 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
 
 
 @content_search_router.post('/api/content-mgmt/search/download-manga-async', response_model=TaskIdResponse)
-async def api_content_search_download_manga_async(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_manga_async(request: Request, user: dict = Depends(require_server_download())):
     """Start a manga download in background. Returns task_id immediately."""
     data = await request.json()
     if data is None:
@@ -240,7 +243,7 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
 
 
 @content_search_router.post('/api/content-mgmt/search/download-joyreactor', response_model=TaskIdResponse)
-async def api_content_search_download_joyreactor(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_joyreactor(request: Request, user: dict = Depends(require_server_download())):
     """Start a JoyReactor post download in background. Returns task_id immediately."""
     data = await request.json()
     if data is None:
@@ -277,7 +280,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
 
 
 @content_search_router.post('/api/content-mgmt/search/download-plugin-async', response_model=TaskIdResponse)
-async def api_content_search_download_plugin_async(request: Request, user: dict = Depends(require_permission('download'))):
+async def api_content_search_download_plugin_async(request: Request, user: dict = Depends(require_server_download())):
     """Start async download of plugin manga pages. Returns task_id."""
     data = await request.json()
     if data is None:

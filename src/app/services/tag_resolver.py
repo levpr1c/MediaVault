@@ -21,7 +21,7 @@ from io import StringIO
 
 import httpx
 
-from ..config import HTTP_TIMEOUT_MEDIUM
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, resolve_proxy_url
 from ..helpers import log_debug, log_error
 
 _MAX_CHAIN_DEPTH = 10
@@ -127,7 +127,7 @@ class TagAliasResolver:
         Возвращает количество загруженных aliases.
         """
         url = 'https://e621.net/tag_aliases.json'
-        headers = {'User-Agent': 'MediaVault/1.4.6'}
+        headers = {'User-Agent': UA}
         params = {'limit': min(limit, 500), 'page': 1}
 
         before = len(self._aliases)
@@ -136,7 +136,8 @@ class TagAliasResolver:
         try:
             while True:
                 params['page'] = page
-                resp = httpx.get(url, headers=headers, params=params, timeout=HTTP_TIMEOUT_MEDIUM)
+                resp = httpx.get(url, headers=headers, params=params, timeout=HTTP_TIMEOUT_MEDIUM,
+                                 proxy=resolve_proxy_url() or None, trust_env=True)
                 resp.raise_for_status()
                 aliases = resp.json()
 
@@ -179,7 +180,8 @@ class TagAliasResolver:
         try:
             while True:
                 params['page'] = page
-                resp = httpx.get(url, params=params, timeout=HTTP_TIMEOUT_MEDIUM)
+                resp = httpx.get(url, params=params, timeout=HTTP_TIMEOUT_MEDIUM,
+                                 proxy=resolve_proxy_url() or None, trust_env=True)
                 resp.raise_for_status()
                 aliases = resp.json()
 
@@ -224,7 +226,8 @@ class TagAliasResolver:
 
         for url in csv_urls:
             try:
-                resp = httpx.get(url, timeout=HTTP_TIMEOUT_MEDIUM)
+                resp = httpx.get(url, timeout=HTTP_TIMEOUT_MEDIUM,
+                                 proxy=resolve_proxy_url() or None, trust_env=True)
                 if resp.status_code != 200:
                     continue
                 self._parse_deepghs_csv(resp.text)
@@ -239,7 +242,8 @@ class TagAliasResolver:
             ]
             for url in json_urls:
                 try:
-                    resp = httpx.get(url, timeout=HTTP_TIMEOUT_MEDIUM)
+                    resp = httpx.get(url, timeout=HTTP_TIMEOUT_MEDIUM,
+                                     proxy=resolve_proxy_url() or None, trust_env=True)
                     if resp.status_code != 200:
                         continue
                     self._parse_deepghs_json(resp.text)

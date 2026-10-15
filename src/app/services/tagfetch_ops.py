@@ -141,6 +141,45 @@ async def check_status(paths: list[str]) -> dict:
     return result
 
 
+async def _rename_tag_everywhere(session, old: str, new: str) -> int:
+    """Rename one tag in BOTH places it lives; returns rows touched in `files`.
+
+    `files.tags` is a CSV, so renaming has to be token-wise. `REPLACE(tags, :old,
+    :new) WHERE tags LIKE :like` is TEXTUAL, so renaming `ass` → `big_ass` turned
+    `bass` into `bbig_ass` and `glass` into `gbig_asss`, and the LIKE matched
+    every row merely CONTAINING the substring. Silent, unreported corruption of
+    files that never had the tag.
+
+    Like matching is not enough either — it cannot tell `ass` from `bass`. So the
+    CSV is split on commas and compared whole-token in Python.
+
+    (2) `tag_category_members.tag_name` is the SOLE PK, hence a global rename:
+    one canonical row per tag name, no per-file duplication. `file_tags` is NOT
+    touched — it is written only by `services/db_index.py:137-142` and never read
+    back, so a write there would be invisible everywhere.
+    """
+    rows = (
+        await session.execute(
+            text("SELECT path, tags FROM files WHERE tags IS NOT NULL AND tags != ''")
+        )
+    ).fetchall()
+    touched = 0
+    for file_path, tags in rows:
+        parts = [t.strip() for t in (tags or '').split(',') if t.strip()]
+        if old not in parts:
+            continue
+        await session.execute(
+            text('UPDATE files SET tags = :tags WHERE path = :path'),
+            {'tags': ','.join(sorted({new if t == old else t for t in parts})), 'path': file_path},
+        )
+        touched += 1
+    await session.execute(
+        text('UPDATE tag_category_members SET tag_name = :new WHERE tag_name = :old'),
+        {'new': new, 'old': old},
+    )
+    return touched
+
+
 async def categories_post(data: dict) -> dict | JSONResponse:
     """POST: mutate categories (admin only). Returns dict or JSONResponse."""
     if not os.path.exists(_DB_PATH):
@@ -180,12 +219,13 @@ async def categories_post(data: dict) -> dict | JSONResponse:
             elif action == 'remove_tag':
                 await session.execute(text("DELETE FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})
             elif action == 'rename':
+                # Членство едет ВМЕСТЕ: GET /api/categories LEFT JOINит по
+                # `c.name = m.category`, поэтому оставленное членство на старом
+                # имени делает категорию пустой в UI, а её теги — невидимыми.
+                await session.execute(text("UPDATE tag_category_members SET category = :new_name WHERE category = :old_name"), {'new_name': data['new_name'], 'old_name': data['old_name']})
                 await session.execute(text("UPDATE tag_categories SET name = :new_name WHERE name = :old_name"), {'new_name': data['new_name'], 'old_name': data['old_name']})
             elif action == 'rename_tag':
-                old = data['old_tag']
-                new = data['new_tag']
-                await session.execute(text("UPDATE tag_category_members SET tag_name = :new WHERE tag_name = :old"), {'new': new, 'old': old})
-                await session.execute(text("UPDATE files SET tags = REPLACE(tags, :old, :new) WHERE tags LIKE :like"), {'old': old, 'new': new, 'like': '%' + old + '%'})
+                await _rename_tag_everywhere(session, str(data['old_tag']), str(data['new_tag']))
             elif action == 'delete_category':
                 name = data['name']
                 await session.execute(text("DELETE FROM tag_category_members WHERE category = :cat"), {'cat': name})
@@ -198,6 +238,11 @@ async def categories_post(data: dict) -> dict | JSONResponse:
             elif action == 'check_exists':
                 exists = (await session.execute(text("SELECT 1 FROM tag_categories WHERE name = :name"), {'name': data['name']})).fetchone() is not None
                 return {'exists': exists}
+            else:
+                # Без этой ветки опечатка во фронте доходила до commit + `{'ok': True}`:
+                # успешная мутация категорий, которая ничего не сделала.
+                log_error('[Tagfetch] categories_post: unknown action %r', action)
+                return JSONResponse(status_code=400, content={'error': 'unknown_action', 'action': str(action)})
             await session.commit()
         invalidate_tag_read_caches(reason=f'categories:{action}')
         return {'ok': True}

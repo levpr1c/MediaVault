@@ -21,6 +21,7 @@ from datetime import datetime
 
 import httpx
 
+from app.config import proxy_client_kwargs
 from app.helpers import log_debug_red, log_error
 
 from .html_extractor import JoyReactorHtmlExtractor, UA
@@ -181,7 +182,7 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
 
     @classmethod
     def _create_session(cls, timeout: int = DEFAULT_TIMEOUT) -> httpx.AsyncClient:
-        return httpx.AsyncClient(headers=dict(cls._SESSION_HEADERS), timeout=timeout)
+        return httpx.AsyncClient(headers=dict(cls._SESSION_HEADERS), timeout=timeout, **proxy_client_kwargs())
 
     async def _graphql(self, query: str, variables: dict) -> dict:
         """Execute a GraphQL query and return the data dict."""

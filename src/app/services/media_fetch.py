@@ -10,7 +10,7 @@ from typing import cast
 
 from .. import state as _state
 from ..config import API_DELAY, _DB_PATH
-from ..database import _ensure_categories
+from ..database import _ensure_categories, _ensure_r34_categories, _normalize_r34_tag_info
 from ..helpers import (
     log_debug,
     log_debug_red,
@@ -28,6 +28,26 @@ from .media_helpers import (
 )
 
 _lock = asyncio.Lock()
+
+
+async def _unreachable_sources(r34_result, dan_result) -> list[str]:
+    """Sites we could not ASK, as opposed to sites that answered "no such post".
+
+    `api_raw` reports its own failures on an additive `'error'` key, so a dead
+    source is already known without a probe. Only the sites that gave no
+    verdict of their own fall through to `source_reachable`, whose probe is
+    owned by `services/tagfetch_scan.py` — hence the lazy import.
+    """
+    from .tagfetch_scan import source_reachable
+
+    unreachable: list[str] = []
+    for site, result in (('rule34', r34_result), ('danbooru', dan_result)):
+        if not isinstance(result, dict):
+            unreachable.append(site)
+            continue
+        if result.get('error') or not await source_reachable(site):
+            unreachable.append(site)
+    return unreachable
 
 
 async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
@@ -52,7 +72,10 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
         if r34_result is None:
             from backends import fetch_tags
             r34_result = await fetch_tags('rule34', md5, settings)
-            api_cache[f'{md5}_r34'] = r34_result
+            if not (isinstance(r34_result, dict) and r34_result.get('error')):
+                api_cache[f'{md5}_r34'] = r34_result
+            else:
+                log_debug_red('[FetchFile] r34 unreachable (%s) — not cached', r34_result.get('error'))
             await asyncio.sleep(API_DELAY)
         else:
             log_debug_red('[FetchFile] r34 cache HIT')
@@ -60,7 +83,10 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
         if dan_result is None:
             from backends import fetch_tags
             dan_result = await fetch_tags('danbooru', md5, settings)
-            api_cache[f'{md5}_dan'] = dan_result
+            if not (isinstance(dan_result, dict) and dan_result.get('error')):
+                api_cache[f'{md5}_dan'] = dan_result
+            else:
+                log_debug_red('[FetchFile] dan unreachable (%s) — not cached', dan_result.get('error'))
             await asyncio.sleep(API_DELAY)
         else:
             log_debug_red('[FetchFile] dan cache HIT')
@@ -78,19 +104,28 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
                     if r34_result is None:
                         from backends import fetch_tags
                         r34_result = await fetch_tags('rule34', content_md5, settings)
-                        api_cache[f'{content_md5}_r34'] = r34_result
+                        if not (isinstance(r34_result, dict) and r34_result.get('error')):
+                            api_cache[f'{content_md5}_r34'] = r34_result
+                        else:
+                            log_debug_red('[FetchFile] r34 unreachable (%s) — not cached', r34_result.get('error'))
                         await asyncio.sleep(API_DELAY)
                 else:
                     dan_result = api_cache.get(f'{content_md5}_dan')
                     if dan_result is None:
                         from backends import fetch_tags
                         dan_result = await fetch_tags('danbooru', content_md5, settings)
-                        api_cache[f'{content_md5}_dan'] = dan_result
+                        if not (isinstance(dan_result, dict) and dan_result.get('error')):
+                            api_cache[f'{content_md5}_dan'] = dan_result
+                        else:
+                            log_debug_red('[FetchFile] dan unreachable (%s) — not cached', dan_result.get('error'))
                         await asyncio.sleep(API_DELAY)
     # Save Danbooru categories to DB on fetch
     if isinstance(dan_result, dict) and dan_result.get('tags'):
         with contextlib.suppress(Exception):
             await _ensure_categories(dan_result)
+    if isinstance(r34_result, dict) and r34_result.get('tags'):
+        with contextlib.suppress(Exception):
+            await _ensure_r34_categories(r34_result.get('tags', []), r34_result.get('tag_info'))
     tag_categories = {}
     db_tags = ''
     if os.path.exists(_DB_PATH):
@@ -109,8 +144,13 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
         await _ensure_scan_results_table()
         await _mark_tags_found(rel_path)
     else:
-        await _ensure_scan_results_table()
-        await _mark_tags_not_found(rel_path)
+        unreachable = await _unreachable_sources(r34_result, dan_result)
+        if unreachable:
+            log_info_red('fetch path=%s md5=%s: source unreachable (%s) — verdict withheld',
+                         rel_path, md5, '+'.join(unreachable))
+        else:
+            await _ensure_scan_results_table()
+            await _mark_tags_not_found(rel_path)
     if r34_tags or dan_tags:
         log_info_green('fetch path=%s md5=%s r34=%d dan=%d', rel_path, md5, len(r34_tags), len(dan_tags))
     else:
@@ -121,6 +161,7 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
         'r34': r34_map.get('tags', []),
         'r34_image': r34_map.get('file_url', ''),
         'r34_preview': r34_map.get('preview_url', ''),
+        'r34_tag_info': _normalize_r34_tag_info(r34_map.get('tag_info')) if isinstance(r34_map, dict) else {},
         'dan': dan_map.get('tags', []),
         'dan_general': dan_map.get('tag_general', []),
         'dan_artist': dan_map.get('tag_artist', []),

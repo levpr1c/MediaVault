@@ -28,20 +28,60 @@ var ManualTagfetch = (function() {
     return isVideo(name) ? '🎬' : '🖼️';
   }
 
+  // Shared /api/categories caches via MediaVaultTags (populated by loadCategories()).
+  // Guarded: tags.js may load after this file and the map may be empty on this
+  // page — every caller degrades to today's flat output when unloaded.
+  function _catColor(tag) {
+    try {
+      if (typeof MediaVaultTags !== 'undefined' && MediaVaultTags && typeof MediaVaultTags.getTagCategory === 'function') {
+        return MediaVaultTags.getTagCategory(tag) || '';
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function _catName(tag) {
+    try {
+      if (typeof MediaVaultTags !== 'undefined' && MediaVaultTags && typeof MediaVaultTags.getTagCategoryName === 'function') {
+        return MediaVaultTags.getTagCategoryName(tag) || '';
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  // Server-verbatim category color from the loaded payload (getCatList mirrors
+  // /api/categories `categories: [{name, color}]`); '' when not yet loaded.
+  function _serverCatColor(cat) {
+    try {
+      if (typeof MediaVaultTags !== 'undefined' && MediaVaultTags && typeof MediaVaultTags.getCatList === 'function') {
+        var list = MediaVaultTags.getCatList() || [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && list[i].name === cat && list[i].color) return list[i].color;
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
+
   function renderDbTags(tagsStr, cats) {
-    if (!tagsStr) return '<em style="opacity:.6">empty</em>';
+    var tags = Array.isArray(tagsStr)
+      ? tagsStr.map(function(t) { return String(t).trim(); }).filter(Boolean)
+      : Shared.parseTags(tagsStr);
+    if (!tags.length) return '<em style="opacity:.6">empty</em>';
     cats = cats || {};
-    return tagsStr.split(',').filter(Boolean).map(function(t) {
-      var tag = t.trim();
-      var color = cats[tag] || '';
+    return tags.map(function(tag) {
+      var color = cats[tag] || _catColor(tag);
       var style = color ? 'color:' + color + ';background:' + color + '22' : '';
       return '<span class="tag-chip" style="font-size:10px;padding:1px 5px;' + style + '">' + Shared.esc(tag) + '</span>';
     }).join('');
   }
 
   function chipStyle(cat) {
-    var m = {artist:'#ff4444', character:'#44cc44', copyright:'#4488ff', meta:'#999'};
-    var c = m[cat] || 'var(--text)';
+    var c = _serverCatColor(cat);
+    if (!c) {
+      var m = {artist:'#ff4444', character:'#44cc44', copyright:'#4488ff', meta:'#999'};
+      c = m[cat] || 'var(--text)';
+    }
     return 'color:' + c + ';background:' + c + '22';
   }
 
@@ -63,6 +103,61 @@ var ManualTagfetch = (function() {
         }).join('') + '</div>';
     });
     return html || '<span style="opacity:.5">No tags</span>';
+  }
+
+  // R34 tags: group + color from the fetch response tag_info first (authoritative
+  // wire strings), DB cat_map second, the historical flat uncolored chips as
+  // final fallback. tagInfo is optional — old callers behave exactly as today.
+  // Never throws, never drops tags.
+  function renderR34Tags(tags, tagInfo) {
+    tags = tags || [];
+    if (!tags.length) return '';
+    var R34_INFO_MAP = {tag: 'general', artist: 'artist', character: 'character', copyright: 'copyright', metadata: 'meta'};
+    var order = ['artist', 'character', 'copyright', 'translator', 'meta', 'general'];
+    var labels = {artist: 'Artist', character: 'Character', copyright: 'Series', translator: 'Translator', meta: 'Meta', general: 'General'};
+    var groups = {};
+    var known = 0;
+    tags.forEach(function(t) {
+      var cat = '';
+      var raw = (tagInfo && typeof tagInfo[t] === 'string') ? tagInfo[t] : '';
+      if (raw) {
+        cat = R34_INFO_MAP[String(raw).toLowerCase()] || 'general';
+        known++;
+      } else {
+        var name = _catName(t);
+        if (name) known++;
+        cat = name || 'general';
+      }
+      if (!groups[cat]) groups[cat] = [];
+      groups[cat].push(t);
+    });
+    if (!known) {
+      return tags.map(function(t) {
+        return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="cursor:grab">' + Shared.esc(t) + '</span>';
+      }).join('');
+    }
+    var html = '';
+    order.forEach(function(cat) {
+      var list = groups[cat];
+      if (!list || !list.length) return;
+      var color = _serverCatColor(cat) || _catColor(list[0]);
+      html += '<div style="margin:4px 0;font-size:11px;opacity:.7">' + labels[cat] + '</div><div>' +
+        list.map(function(t) {
+          var c = _catColor(t) || color;
+          var style = 'cursor:grab' + (c ? ';color:' + c + ';background:' + c + '22' : '');
+          return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="' + style + '">' + Shared.esc(t) + '</span>';
+        }).join('') + '</div>';
+    });
+    Object.keys(groups).forEach(function(cat) {
+      if (order.indexOf(cat) !== -1) return;
+      html += '<div style="margin:4px 0;font-size:11px;opacity:.7">' + Shared.esc(cat) + '</div><div>' +
+        groups[cat].map(function(t) {
+          var c = _catColor(t);
+          var style = 'cursor:grab' + (c ? ';color:' + c + ';background:' + c + '22' : '');
+          return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="' + style + '">' + Shared.esc(t) + '</span>';
+        }).join('') + '</div>';
+    });
+    return html;
   }
 
   // ── Filter ──
@@ -284,10 +379,8 @@ var ManualTagfetch = (function() {
         if (btn) { btn.disabled = false; btn.innerHTML = '🔍 Fetch Tags'; }
         return;
       }
-      // R34 tags (draggable)
-      if (r34Tags) r34Tags.innerHTML = data.r34.map(function(t) {
-        return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="cursor:grab">' + Shared.esc(t) + '</span>';
-      }).join('');
+      // R34 tags (draggable, grouped + colored when cat_map is loaded)
+      if (r34Tags) r34Tags.innerHTML = renderR34Tags(data.r34, data.r34_tag_info);
       // Dan tags (draggable, grouped)
       if (danTags) danTags.innerHTML = renderDanTags(data);
 
@@ -391,9 +484,7 @@ var ManualTagfetch = (function() {
           source: found ? (data.r34.length && data.dan.length ? 'both' : (data.r34.length ? 'r34' : 'dan')) : ''
         });
         var r34TagsEl = document.getElementById('r34Tags');
-        if (r34TagsEl) r34TagsEl.innerHTML = data.r34.map(function(t) {
-          return '<span class="tag-chip tag-draggable" draggable="true" data-tag="' + Shared.esc(t) + '" data-source="r34" style="cursor:grab">' + Shared.esc(t) + '</span>';
-        }).join('') || '<span style="opacity:.5">No tags</span>';
+        if (r34TagsEl) r34TagsEl.innerHTML = renderR34Tags(data.r34, data.r34_tag_info) || '<span style="opacity:.5">No tags</span>';
         var rc = document.getElementById('r34Count');
         if (rc) rc.textContent = '(' + data.r34.length + ')';
         var danTagsEl = document.getElementById('danTags');
@@ -604,6 +695,11 @@ var ManualTagfetch = (function() {
 
   function init() {
     st.browsePath = window.CONFIG && CONFIG.mediaDir || '';
+    try {
+      if (typeof MediaVaultTags !== 'undefined' && MediaVaultTags && typeof MediaVaultTags.loadCategories === 'function') {
+        MediaVaultTags.loadCategories();
+      }
+    } catch (e) {}
     if (!st.browsePath) {
       var browser = document.getElementById('browseBrowser');
       if (browser) {
@@ -669,7 +765,8 @@ var ManualTagfetch = (function() {
     filterFiles: filterFiles,
     toggleDateSort: toggleDateSort,
     getCurrentBrowsePath: getCurrentBrowsePath,
-    renderDbTags: renderDbTags
+    renderDbTags: renderDbTags,
+    renderR34Tags: renderR34Tags
   };
 })();
 

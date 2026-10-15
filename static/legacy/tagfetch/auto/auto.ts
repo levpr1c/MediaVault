@@ -14,6 +14,7 @@ interface AutoResult {
   dan_meta?: string[];
   dan_general?: string[];
   r34_tags?: string[];
+  tags_by_category?: Record<string, string[]>;
   tag_colors?: Record<string, string>;
   total?: number;
   index?: number;
@@ -79,14 +80,56 @@ function getAutoCardHtml(data: AutoResult): string {
     tagHtml += '</div>';
   }
   const r34 = data.r34_tags || [];
-  const uniqueR34 = r34.filter((t) => !seenTags[t]);
-  if (uniqueR34.length) {
-    tagHtml += '<div class="auto-sec-group">';
-    tagHtml += '<span class="auto-sec-label">Rule34</span>';
-    for (const t of uniqueR34) {
-      tagHtml += makeTagChip(t, data.tag_colors || {});
+  const tbc = data.tags_by_category;
+  const hasTbc = !!tbc && typeof tbc === 'object' && Object.keys(tbc).length > 0;
+  if (hasTbc) {
+    const r34Order = ['artist', 'character', 'copyright', 'translator', 'meta', 'general'];
+    const r34Labels: Record<string, string> = {
+      artist: '🎨 Artist',
+      character: '👤 Character',
+      copyright: '📚 Series',
+      translator: '🌐 Translator',
+      meta: '# Meta',
+      general: '🏷️ General',
+    };
+    const shownR34: Record<string, boolean> = {};
+    const keys = Object.keys(tbc as Record<string, string[]>).sort((a, b) => {
+      const ia = r34Order.indexOf(a);
+      const ib = r34Order.indexOf(b);
+      return (ia === -1 ? r34Order.length : ia) - (ib === -1 ? r34Order.length : ib);
+    });
+    for (const k of keys) {
+      const group = (tbc as Record<string, string[]>)[k];
+      const tags = Array.isArray(group) ? group : [];
+      const fresh = tags.filter((t) => !seenTags[t] && !shownR34[t]);
+      if (!fresh.length) continue;
+      tagHtml += '<div class="auto-sec-group">';
+      tagHtml += `<span class="auto-sec-label">Rule34 · ${r34Labels[k] || Shared.esc(k)}</span>`;
+      for (const t of fresh) {
+        shownR34[t] = true;
+        tagHtml += makeTagChip(t, data.tag_colors || {});
+      }
+      tagHtml += '</div>';
     }
-    tagHtml += '</div>';
+    const leftover = r34.filter((t) => !seenTags[t] && !shownR34[t]);
+    if (leftover.length) {
+      tagHtml += '<div class="auto-sec-group">';
+      tagHtml += '<span class="auto-sec-label">Rule34</span>';
+      for (const t of leftover) {
+        tagHtml += makeTagChip(t, data.tag_colors || {});
+      }
+      tagHtml += '</div>';
+    }
+  } else {
+    const uniqueR34 = r34.filter((t) => !seenTags[t]);
+    if (uniqueR34.length) {
+      tagHtml += '<div class="auto-sec-group">';
+      tagHtml += '<span class="auto-sec-label">Rule34</span>';
+      for (const t of uniqueR34) {
+        tagHtml += makeTagChip(t, data.tag_colors || {});
+      }
+      tagHtml += '</div>';
+    }
   }
 
   const imgSrc = thumbUrl;
@@ -284,6 +327,11 @@ function startAutoScan(): void {
               } else if (data.status === 'skip' || data.status === 'no_tags') {
                 totalSkipped++;
               }
+              if (bs) bs.textContent = `${totalScanned}/${total} scanned, ${found} found, ${totalSkipped} skipped`;
+            } else if (data.type === 'file_error') {
+              totalScanned = data.index || totalScanned;
+              totalSkipped++;
+              const total = data.total || 0;
               if (bs) bs.textContent = `${totalScanned}/${total} scanned, ${found} found, ${totalSkipped} skipped`;
             } else if (data.type === 'done') {
               const doneMsg = `✅ Done — ${found} found, ${totalSkipped} skipped${totalScanned > 0 ? `, ${totalScanned} scanned` : ''}`;

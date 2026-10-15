@@ -58,7 +58,6 @@ Optional — `python3-keyring` for storing API keys in system keychain (GNOME Ke
 | **👥 Users** | Admin (full access) and user (read-only) roles |
 | **🌙 Theme** | Dark/light, switches without page reload |
 | **🌐 i18n** | English + Russian, switches on the fly |
-| **🎨 Three.js BG** | Animated shader background on home & login pages, runs on GPU |
 
 ## Tech stack
 

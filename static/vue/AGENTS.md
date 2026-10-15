@@ -1,50 +1,92 @@
 # static/vue AGENTS.md
 
-## OVERVIEW
+Vue 3 + TS. **SIX independent Vite builds, no shared bundle.** `src/shared/` is shared SOURCE. `src/main.ts` (14 lines) is a legacy bridge, not an entry; `src/App.vue` is an unused placeholder; `../dist/` is gitignored build output, so a fresh clone 404s every SPA until `npm run build` runs.
 
-Vue 3 + TS frontend. 6 independent Vite builds, no shared bundle.
-`shared/` is importable by ALL builds. Put shared helpers here, not per SPA.
-Root `main.ts` (14 lines) is legacy bridge only, not an app entry.
-`dist/` is gitignored build output.
+## COUNTS: `git ls-files`, NEVER `find` — BUT `git ls-files` ALSO OVER-COUNTS
 
-## WHERE TO LOOK
+Re-measured 2026-10-16 from the filesystem (code file = `.vue` / `.ts` / `.js`):
 
-| Path | Build / Role | Output |
-|---|---|---|
-| `lightbox/` (root) | Lightbox SPA, IIFE + Tailwind | `dist/lightbox.js` |
-| `admin/` | Admin SPA, ES, manual `:root` tokens | `dist/admin/` |
-| `mediavault/` | MediaVault SPA, ES, manual tokens | `dist/mediavault/` |
-| `content-mgmt/` | ContentMgmt SPA, ES + Tailwind | `dist/content-mgmt/` |
-| `settings/` | Settings SPA, ES, manual tokens | `dist/settings/` |
-| `portal/` | Portal SPA, ES, manual tokens | `dist/portal/` |
-| `src/shared/` | Cross build code: `viewer/ComicViewer`, `notify`, `fx/themeWave`, `AppHeader` | imported, not built |
-| `src/composables/` | `useMasonry`, `useMediaQuery`, `useMediaUrl`, `useViewportSize` | per need |
-| `src/i18n/locales/en/ru.json` | 797 lines each, manual sync with backend `LOCALE` | keep in sync |
-| `src/main.ts` | Imports `gallery/lightbox.ts` (sets `window.MediaVaultLightbox`), `find-originals.ts`, `tagfetch/auto/auto.ts`, calls `mountLightbox()` | bridge |
-| `src/mount.ts` | `window.Lb` singleton, double mount guard, detached div | don't dup |
+| Measurement | Value |
+|---|---|
+| code files on disk, `node_modules`/`dist` excluded | **325** |
+| `git ls-files static/vue` code files | **290** (of which **70 no longer exist on disk**) |
+| tracked-and-present LOC | **51903** |
+| untracked code files on disk | **105** (92 `.ts`, 13 `.vue`) |
+| `src/__tests__/*.test.ts` on disk | **131** (86 tracked) |
 
-## CONVENTIONS
+`git ls-files` is unreliable here **in both directions**. It misses the 105 untracked files, and it lists 70 paths that were deleted but never `git rm`'d - mostly the dead gallery generation (`src/mediavault/views/gallery-v2/`, `views/GalleryVueView.vue`, `components/gallery/{GalleryTagChips.vue,galleryTags.ts}`, `composables/useGalleryTags.ts`), 22 `__tests__/GalleryV2*.test.ts` / `GalleryVueView.test.ts` / `GalleryDensityMap.test.ts` suites, and two `composables/fx/ripple.ts`. Any count, LOC total or "does this file exist?" question must be answered from the filesystem, not from `git ls-files`. One stray co-located suite, `content-mgmt/stores/useComicsStore.test.ts`, also runs. Repo-wide `git ls-files -d` lists **104** tracked-but-deleted paths; the 70 above are this subtree's share (the rest are `.omo/plans` 29, `gallery-v2` 46, `src/__tests__` 22, `desing*.md`).
 
-- TS strict + `verbatimModuleSyntax`. `import type` is mandatory for types.
-- `@/*` alias for `src/*`. Don't use deep relative chains across SPAs.
-- Tailwind ONLY in `lightbox` + `content-mgmt`. Others use manual `:root` tokens marked `Do-not-remove`.
-- Icons: phosphor only. Never primeicons.
-- Motion: `motion-v` + `prefers-reduced-motion` gate on EVERY animation.
-- Monolith splits: extract composables first, keep type exports + `defineExpose` stable.
-- Known monoliths: `Lightbox.vue` 1424 (split started), `ComicsEditorView` 1528, `AccessView` 1308, `TagFetchManual` 1292, `ComicsWizard` 1221, `PingTest` 1146, `DatabaseView` 1144, `ComicViewer` 1030.
-- Build order: `vue-tsc --noEmit` THEN `concurrently`. No `npm-run-all` on 1.4.7.2.
-- Tests: vitest `cssBlock()` asserts real selectors, renames break tests. Update both sides.
-- e2e self skips without server. Live creds `admin/admin` when running against dev.
-- Commands (run from `static/vue`): `npm run build`, `npm run type-check`, `npm run test`, `npm run test:e2e`.
+## THE GALLERY: ONE, and it has now been seen in a browser - at one width
+
+There is exactly **one** Vue gallery, and it lives at `src/mediavault/views/gallery/` - and it is **UNTRACKED in git** (`git ls-files src/mediavault/views/gallery` returns **0**; **33 files** on disk, last written 2026-10-11..10-14). One `git clean -fd`, a `git stash` or a careless `git checkout` deletes the entire live gallery with no reflog entry - **commit it before editing anything under it.** `GalleryView.vue` is only **21 lines**: an `import GalleryView from './ui/GalleryView.vue'` plus `<GalleryView/>`. The REAL assembly seam is `src/mediavault/views/gallery/ui/GalleryView.vue` (**599 lines**), which mounts `GalleryBackground`, `GalleryChrome`, `GallerySidebar`, `GalleryGrid`, `GalleryPagination`, `GalleryEmptyState`, `SettingsToolbar`. **`GalleryToolbar` and `GalleryWall` do not exist anywhere in the tree** - an earlier revision of this file named them, and that was wrong.
+
+`router.ts:41-49` keeps `/gallery-vue` as `redirect: '/gallery-v2'` (a tombstone for the deleted gen1 bookmark) and routes `/gallery-v2` to `./views/gallery/GalleryView.vue`, so there is no second gallery and no second gallery backend. The live layout modes are **`masonry | fixed`** (`views/gallery/core/types.ts:28`; default `masonry` at `core/store/prefs.ts:120`) - there is **no bento and no «Ряды»** in the live gallery; those exist only in the discarded `gallery-v2/` generation. Tiles are placed as ABSOLUTE boxes in index order by `core/layout/masonry.ts:219` (`const column = index % columns`) and rendered by `ui/GalleryGrid.vue` as a positioned stack (not a CSS grid, `grid-auto-flow` banned), so DOM order equals visual order - row-major, the property every discarded generation failed.
+
+`components/masonry-wall.vue` still exists, with modes `column` and `grid-span`. `column` is pinned to **5 production consumers / 6 mount sites** (`content-mgmt/components/tabs/{ComicsTaggerTab.vue,FilesTab.vue}`, `content-mgmt/components/tagfetch/AutoResultsGrid.vue`, `content-mgmt/views/ComicsEditorView.vue`, `mediavault/components/ContentSearchResults.vue` - the last via `useMasonry`) - do not touch it. **`grid-span` now has ZERO production consumers**: the gallery stopped using `masonry-wall.vue` entirely and renders `GalleryGrid` off `core/layout/`, so the old "grid-span exists for the gallery wall only" comment (`composables/useMasonry.ts:17`) is STALE. The live gallery also **fetches the WHOLE collection once** (2832 rows as 15 sequential requests; `per_page` is capped at 200 `media_helpers.py:430`) and paginates client-side - see `views/gallery/core/data/media.ts:14-21`; the old "server pagination" framing does not describe the live gallery. Full span arithmetic in `components/masonryWallLayout.ts` is documented in `src/mediavault/AGENTS.md`.
+
+`/mediavault/gallery` is the legacy vanilla-JS gallery, linked from navigation, and it stays.
+
+~~**Plan Tasks 30 (visual QA) and 34 (live performance measurement) are BLOCKED, so the gallery has NO visual verification and NO live performance numbers.**~~ **RESOLVED 2026-10-12 for Task 30; Task 34 is still open.** The gallery was driven in **Chromium at 1440x900** against the live server on `:5050`. Verified there: header occlusion (defect found and fixed), form-control font inheritance (found and fixed), notch collapse with no pagination, sidebar toggle, card-style three modes including hover AND keyboard reveal, `below` caption legibility, video preview `object-fit`, portal hover animation restored, portal i18n. **NOT verified:** any other viewport width (the `599.98px` breakpoint, `360px`), and the visual `below`-mode plate against the animated background was confirmed by screenshot only, at one size. Live performance measurement is still missing. Suite baseline measured 2026-10-16: `npm run type-check` exit 0; `npx vitest run` **132 passed files / 1649 passed tests / 0 failed** (2 expected-fail, 1651 collected) - the growth over 2026-10-12's 116 / 1269 is the untracked `GalleryUi*` / `GalleryCore*` suites; `npm run build` exit 0 with all six bundles emitted. Note the verified browser bytes were the Oct 11-12 revision and the tree has moved since (`ui/GalleryTile.vue` and `ui/GalleryGrid.vue` last written 2026-10-14). happy-dom has no layout engine, so none of that proves geometry, overflow or paint - quote the viewport with any visual-verification claim, never the suite.
+
+## THE SIX BUILDS
+
+| Config | Entry | Fmt | `outDir` / entry chunk | TW | token `:root` | LIVE token file |
+|---|---|---|---|---|---|---|
+| `vite.config.ts` | `index.html` / `main.ts` | iife | `dist/` -> `lightbox.js` | yes | **0** | `src/style.css` = ONE line, `@import "tailwindcss";` |
+| `vite.admin.config.ts` | `admin.html` / `admin/admin.ts` | es | `dist/admin/` -> `assets/admin.js` | no | 24 | `admin/style.css:23-48` |
+| `vite.mediavault.config.ts` | `mediavault.html` / `mediavault/mediavault.ts` | es | `dist/mediavault/` -> `assets/mediavault.js` | no | **51** | `mediavault/style.css:42-131` |
+| `vite.content-mgmt.config.ts` | `content-mgmt.html` / `content-mgmt/content-mgmt.ts` | es | `dist/content-mgmt/` -> `assets/content-mgmt.js` | yes | 38 | `content-mgmt/style.css:25-70` |
+| `vite.settings.config.ts` | `settings.html` / `settings/settings.ts` | es | `dist/settings/` -> `assets/settings.js` | no | 21 + 4 | `settings/style.css:26-48` + a 2nd `:root` at `:51-56` |
+| `vite.portal.config.ts` | `portal.html` / `portal/portal.ts` | es | `dist/portal/` -> `assets/portal.js` | no | 31 + 1 + 2 | `portal/style.css:26-61`, plus `:995-997` and `:2087-2090` |
+
+**`static/vue/src/style.css` IS NOT THE DESIGN-TOKEN SOURCE. It is one line, `@import "tailwindcss";`, it belongs to the lightbox build, and it declares zero `:root` tokens.** The live hand-rolled token layer for galleries is `mediavault/style.css` (`:root` `:42-131` = **51** vars, `[data-theme="light"]` `:137-194` = **33** vars; the previous "39 / 25" figure was measured before the gallery rewrite and is stale), plus the per-build layers named in the table above. That leaves **18** tokens with NO light-theme override (51 in `:root` vs 33 in `[data-theme="light"]`; `--font` / `--font-display` and all five `--pt-*` status colours among them), no space ladder, no shadow scale and no z-ladder. **`--v2c-*` (10 tokens) is PROTECTED - add tokens, never rename or delete.** Re-measured 2026-10-16: **189** live `var(--v2c-` reads, **73** of them inside `src/portal/style.css`. `static/css/mediavault-vue.css` is a 6-line file (`.lb-img-wrap`) whose name collides with a Vite *output* name; grep finds zero template/script/import references, only prose in `AGENTS.md` and `AI-HANDOFF.md`. Dead, not a source.
+
+All 6 configs also share: alias `@` -> `./src`; `define: {'process.env': {}}` (guard stub, ZERO `VITE_*` / `import.meta.env` reads in the repo); `cssCodeSplit: false`; `emptyOutDir: true`; `chunkFileNames: 'assets/[name]-[hash].js'`; `assetFileNames` renames the emitted `style.css` -> `<app>.css`. `sourcemap` / `minify` / `build.target` in NONE; `css.modules` only in the lightbox config. Entry chunks unhashed, lazy chunks content-hashed.
+`npm run build` = `vue-tsc --noEmit` (gates all six) -> bare `vite build` (lightbox, SERIAL, first) -> `concurrently --kill-others-on-fail` over the five `build:*` scripts; one SPA failing kills all. No `lint` script.
+
+**Served**: `templates/*.html` hardcode the built URLs; `static/vue/*.html` are BUILD INPUTS only and the emitted `dist/<app>/<app>.html` is never served. Portal serves 3 pages (home/login/setup) from ONE bundle (`portal/portal.ts:4` sniffs `#mv-home ?? #mv-setup ?? #mv-login`). **`static/vue/admin.html:9` is the ONLY stale mount id in the tree**: it carries `id="admin-app"` while `src/admin/admin.ts:14` mounts `#mv-admin-app`, so it cannot boot. Verified matching: `mediavault.html:9` and `content-mgmt.html:9` `#app` vs `#app`, `settings.html:9` `#mv-settings`, `portal.html:9` `#mv-login`.
+
+## TOKEN DIALECTS DIVERGE: a token NAME is never portable
+
+| Build | `--accent` (dark) | `--radius` | text tokens | `--bg` |
+|---|---|---|---|---|
+| portal | `#6366f1` (`portal/style.css:28`) | `20px` (`:51`) + `--radius-sm: 12px` (`:52`) | `--fg` / `--fg-dim` | **a gradient**, `linear-gradient(...)` (`:37`) |
+| mediavault | `#64b5f6` (`:49`) | `8px` (`:65`) + a `--radius-{sm,md,lg,xl,chip}` scale (`:66,127-131`) | `--text` / `--text2` | colour (`:43`) |
+| admin | `#64b5f6` (`:30`) | `8px` (`:46`) | `--text` / `--text2` | colour (`:24`) |
+| settings | `#64b5f6` (`:33`) | `8px` (`:46`) | `--text` / `--text2` | colour (`:27`) |
+| content-mgmt | `#f59e0b` (`:32`) | `--radius-hero:14px` (`:55`) + `--radius:8px` (`:56`) | `--text` / `--text2` | colour (`:26`) |
+
+Portal is the ONLY build using `--fg`/`--fg-dim` and the only one whose `--bg` is not a colour. content-mgmt is the only build defining `--shadow` (`:38`) / `--overlay` (`:39`) and the only one with a z-ladder (`--z-sticky` `:64` .. `--z-toast:10000` `:69`). Never copy a token reference between builds on the assumption the name resolves - in mediavault `--shadow`, `--overlay` and all three `--primary*` names resolve to nothing.
+
+**`Do not remove` IS TECHNICAL.** `:root` blocks are per-build with no shared token file, and the comment is load-bearing: views reference their own token as a `var(--x, fallback)` SELF-reference, so an undefined `--x` becomes a CYCLIC `var()` -> guaranteed-invalid -> the browser drops the whole declaration (transparent bg, 0px border). Removal is fatal, not cosmetic. Dark is the DEFAULT: no `prefers-color-scheme` anywhere in any build (only test assertions mention it); light is opt-in `[data-theme="light"]` declared AFTER `:root` (same specificity, so source order decides). Theme persisted via `POST /api/theme`.
+
+## SHARED LAYER (import across builds, never duplicate)
+
+`shared/api.ts` is the canonical fetch surface (`ApiError`, `errorMessage`, `requestJson`, `postJson`, `postMultipart`, `mutateJson`) and keeps a deliberate ARITY-PRESERVING quirk at `:36` and `:70`: `arguments.length < 2 ? fetch(url) : fetch(url, init)`, because suites assert mock call arity. Never "simplify" it to `fetch(url, init)`. No base-URL config, no `credentials`, no CSRF: all calls are root-relative `/api/...` on the same-origin session cookie.
+`window.Lb` / `window.__lbState` are declared in `lightbox/mount.ts:70-78` (`declare global`), NOT in `main.ts`, and the note at `src/globals.d.ts:8` saying otherwise is stale. `mountLightbox()` (`mount.ts:91`) is idempotent via module-level `let mounted = false` (`:82`), assigns `window.Lb = {open, close}` at `:132`, mounts a detached `<div data-v-lightbox="true">`, auto-closes on `popstate`. `LbOptions` (`mount.ts:7-34`) = 26 optional callbacks + 29 required fields, copied into reactive state on `open()`. Portal has NO Pinia (`portal/store.ts:27` is a plain `reactive()`); the other four SPAs use `defineStore`.
+
+## TS / i18n / ICONS / MOTION
+
+- `tsconfig.json`: `strict` + `verbatimModuleSyntax` + `isolatedModules` + `strictTemplates` -> `import type` is MANDATORY for type-only imports. Icons: `@phosphor-icons/vue` only (55 importing files, re-measured 2026-10-08). PrimeVue/PrimeIcons is NOT a dependency; its only mentions were negative assertions in `__tests__/GalleryV2Motion.test.ts:143-144`, and that suite is **deleted**, so today there is no reference at all. `PRIMEVUE-LLM.md` is a leftover.
+- `prefers-reduced-motion: reduce` is the most-used condition: **116 occurrences across 66 files** (was "117 across 72"). Every animation needs a gate. e2e forces it via `test.use({reducedMotion:'reduce'})` (`tests/e2e/home-freeze.spec.ts:92`).
+- i18n: `src/i18n/index.ts` is ONE instance, locale from `document.documentElement.lang || 'en'`, shared by all SPA entries. The lightbox build registers NO i18n (legacy pages use `window.Shared.t()` + `_i18nData`). `locales/en.json` and `ru.json` have identical key sets (verified by full path-set diff: 0 keys on either side). **Measured 2026-10-12: 1128 lines each, 992 leaf keys, 7 namespaces** in file order - `admin`, `settings`, `common`, `cm`, `mv`, `portal`, `auth`. ~~**The working tree DROPS the `portal` namespace** ... That gap is the cause of all 27 vitest failures: `t('portal.setup.next')` and friends render as literal key strings.~~ **RESOLVED 2026-10-12.** `portal` is back, restored by merging HEAD's namespace into both files at its original position (between `mv` and `auth`); 124 `portal.*` leaves, and every key the code references resolves. That single gap WAS all 27 vitest failures. The 2026-10-08 figures (976 lines, 857 leaf keys, 6 namespaces) described the tree while `portal` was missing and are **obsolete**; the tree is also now AHEAD of HEAD, which is 823 lines / 704 leaf keys with the same 7 namespaces. Hand-sync with backend `src/app/i18n.py` `LOCALE` (`:16`) in the same commit.
+- Monoliths, re-measured 2026-10-16 (files over 900 lines): `mediavault/views/gallery/ui/GalleryTile.vue` 1550, `content-mgmt/views/ComicsEditorView.vue` 1419, `components/Lightbox.vue` 1252, `__tests__/ContentSearch.test.ts` 1229, `content-mgmt/views/ComicsWizardView.vue` 1197, `content-mgmt/views/TagFetchManualView.vue` 1169, `__tests__/Lightbox.test.ts` 1144, `__tests__/GalleryCoreHoverPreview.test.ts` 1061, `admin/views/DashboardView.vue` 920, `admin/views/AccessView.vue` 911, `mediavault/views/gallery/ui/SettingsToolbar.vue` 909, `__tests__/portal.test.ts` 907. `ContentSearch.vue` 886 and `settings/SettingsApp.vue` 860 now sit just BELOW the line; the previously listed 957 / 935 / 1301 / 1149 / 1117 / 1146 figures are stale. Split at existing seams; keep `defineExpose` and type exports stable. `static/vue/components.d.ts` is a STALE `unplugin-vue-components` leftover (plugin not in package.json, one target path gone) - ignore it.
+
+## TESTS
+
+`vitest.config.ts`: happy-dom, `globals: true`, `include: ['src/**/*.{test,spec}.{js,ts}']`. Many suites assert RAW CSS selector strings through a local `cssBlock()` helper, so renaming a selector breaks tests. **Baseline measured 2026-10-16: 132 passed files / 1649 passed tests, 0 failed, 2 expected-fail (1651 collected). Nothing is red.** The growth over 2026-10-12's 116 / 1269 is the untracked `GalleryUi*` / `GalleryCore*` suites. ~~Baseline measured 2026-10-08: 3 failed files / 27 failed tests (`HomeApp` 9, `portal` 17, `WarningBanner` 1), 137 passed files / 1305 passed tests.~~ **RESOLVED 2026-10-12** - all three red files were the missing `portal` i18n namespace, now restored, so those figures are kept only as the record of what the red baseline was. The gallery was never implicated: 71 gallery / masonry / tile / wall suites passed then and pass now.
+
+e2e: `tests/e2e/playwright.config.ts`, chromium only, viewport 1280x800, `baseURL` :5050. **5 spec files on disk, all tracked, 0 untracked** (`admin`, `home-freeze`, `lightbox`, `metrics`, `spa-smoke`) plus 8 snapshot PNGs and one CSS baseline. Specs self-skip without a live server; live creds `admin`/`admin` (NOT pytest `admin`/`admin123`). There is still no gallery e2e spec, so nothing guards the gallery automatically; the 2026-10-12 browser pass was a manual session at 1440x900, not an automated run.
+
+CI lives in `.gitea/workflows/` (`ci.yml`, `docs.yml`) - there is **NO `.github/` at all**. `ci.yml` runs `npm ci` -> `npm audit --audit-level=high` -> `npx vitest run` -> `npm run build`; **Playwright e2e is NOT run in CI**, so no automated run guards the gallery.
 
 ## ANTI-PATTERNS
 
-- Don't copy `shared/` helpers into a per SPA folder. Fix in `shared/`.
-- Don't add Tailwind to `admin/mediavault/settings/portal`. Use their tokens.
-- Don't remove `:root` tokens marked `Do-not-remove`.
-- Don't animate without reduced motion gate, even small fades.
-- Don't use plain `import` for types, `verbatimModuleSyntax` will fail build.
-- Don't run builds before `type-check` passes.
-- Don't commit `dist/`.
-- Don't rename CSS selectors used by `cssBlock()` tests without patching tests.
-- Don't break `window.Lb` / `window.MediaVaultLightbox` contract, legacy pages rely on it.
+- NO `.desktop-only` in Vue: it exists only in legacy CSS (`static/css/mediavault.css`, `templates/shared/gallery.html`) and in four KB/comment mentions under `src/`. Vue responsiveness = **120 `@media` occurrences across 69 files** + `useMediaQuery` (matchMedia) + `useViewportSize` (ResizeObserver on documentElement).
+- **`window.innerWidth` is BANNED project-wide and TEST-ENFORCED**: **12 suites** assert its absence, all matching `/innerWidth/` - `__tests__/{GalleryPortCardStyleReader,GalleryPortTokensAndBackground,GalleryTileBelowCaptionSurface,GalleryTileCaptionBlurSurface,GalleryTilePriorityTags,GalleryUiNotchCollapse,GalleryUiPaginationIsland,GalleryUiSidebarGeometry,GalleryUiSidebarSearchCombobox,GalleryUiSidebarToggle,GalleryUiTileCardStyleModes,MasonryWallColumnMode}.test.ts`. There are **zero code reads** anywhere: all **8** non-test occurrences in `src/` are comments saying it is banned (re-measured 2026-10-16 - it was 11 before `views/gallery-v2/` was deleted; the eight files are `components/{Lightbox,LightboxGallery}.vue`, `composables/useViewportSize.ts`, `mediavault/stores/useGallery.ts`, and four under `mediavault/views/gallery/`). The one real read in the repo is in LEGACY code, `static/legacy/shared/gallery/gallery.js:285` (`window.innerWidth <= 768`).
+- **No `backdrop-filter` / `backdrop-blur` on gallery grid or tile surfaces - banned outright**, because the bento photo zone it used to be allowed in was deleted with gen2. It is no longer permitted anywhere in the gallery.
+- Tailwind v4 exists ONLY in the lightbox and content-mgmt. NO `tailwind.config.*`, NO `postcss.config.*`, NO `@theme` anywhere: v4 is zero-config and the token layer is hand-rolled. Never add Tailwind to mediavault / admin / settings / portal.
+- **No new npm dependency without explicit user approval.** `@ibm/plex-sans` + `@fontsource/unbounded` are already in `package.json` and their use is now **ratified**, not an open question: the owner decided on 2026-10-08 that mediavault is a deliberate two-family system - **IBM Plex Sans for body, Unbounded for headings** (`--font` / `--font-display`, Unbounded first). `__tests__/MediaVaultFonts.test.ts` pins it. The other four builds still use local `/static/fonts/`; do not "unify" them.
+- Don't copy a `shared/` helper into a per-SPA folder; fix it in `shared/`. Don't delete or rename `:root` tokens marked `Do not remove.`
+- Don't animate without a reduced-motion gate, not even a fade. Don't use a value `import` for a type. Don't commit `dist/`. Don't touch the `api.ts` fetch-arity guard, don't rename selectors asserted by `cssBlock()` without patching the tests.
+- Don't break the `window.Lb` / `window.MediaVaultLightbox` contract: `static/legacy/` is a live consumer (see `static/legacy/AGENTS.md`).

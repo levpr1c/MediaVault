@@ -1,459 +1,594 @@
+/**
+ * The gallery store — filtering, sorting, pagination and view settings over the
+ * whole in-memory collection. No network after the initial load, no history, no
+ * `window.innerWidth`.
+ *
+ * ── WHAT IS PORTED ──────────────────────────────────────────────────────────
+ * The endpoint's own semantics, from `media_gallery.py:query_gallery`:
+ *
+ *  • sort domain (`media_helpers.py:375-379`): `name` → `name COLLATE NOCASE
+ *    ASC`, `newest` → `mtime DESC`, `oldest` → `mtime ASC`. `name` is the
+ *    default, matching legacy `_sortMode`.
+ *  • search (`:120-126`): `LOWER(name) LIKE %q%` OR
+ *    `LOWER(COALESCE(tags,'')) LIKE %q%` — a case-insensitive substring over
+ *    the name OR over the tags CSV.
+ *  • page reset: every filter-ish setter lands on page 1, because an OFFSET
+ *    computed against the previous result set is a page of nothing.
+ *
+ * ── WHERE THE MOCKUP IS *STRICTER*, ON PURPOSE ──────────────────────────────
+ * A tag CHIP is not the search box. Production routes "search by tag" through
+ * `setQuery`, so in the live app chip `art` really does also pull in `artist`.
+ * Here the chip matches WHOLE CSV SEGMENTS and the search box matches
+ * substrings, because a chip claims to be a filter while a query claims to be a
+ * search — and a store that reproduces the looser behaviour would teach the
+ * wrong expectation about both controls.
+ *
+ * ── THE NO-TIEBREAKER CAVEAT (do not "fix" this) ────────────────────────────
+ * `_GALLERY_SORT_ORDERS` has no secondary key: two rows with equal `mtime` have
+ * NO defined order, and SQLite does not promise one either. So this store adds
+ * none either — not `path`, not `name`. `Array.prototype.sort` has been stable
+ * since ES2019, so equal-`mtime` rows keep fetch order here while production may
+ * hand them back in any order; that difference is the point. A tiebreak here
+ * would make the gallery paginate MORE consistently than the endpoint and hide a
+ * real defect behind a comfortable illusion.
+ *
+ * ── THE ONE PLACE THE PORT IS NOT VERBATIM: `inFolder` ───────────────────────
+ * The mockup classifies a row by `item.path.split('/')[0] === folder`, which is
+ * correct for ITS seed because the seed builds `path` as `"<folder>/<name>"`
+ * with the first segment literally `gallery` or `downloads`. That assumption is
+ * false for the live DB, and measured, not guessed:
+ *
+ *   • `SELECT COUNT(*) FROM files WHERE instr(path,'/')=0` → 610 rows, and every
+ *     one of them has `folder_type='gallery'`. A gallery file sits DIRECTLY in
+ *     `media_dir`, so its `path` has no directory component at all and
+ *     `split('/')[0]` is the whole FILENAME — never the string `gallery`.
+ *   • every path that DOES contain a separator starts with the configured
+ *     downloads root (`Downloads` by default, `config.py:173`), and
+ *     `folder_type='downloads'` requires additionally
+ *     `path LIKE '<downloads_dir>/Rule34/%' OR '.../Danbooru/%'`
+ *     (`media_helpers.py:_folder_sql_clause`). So the first segment is
+ *     `Downloads`, not `downloads`.
+ *
+ * Kept verbatim, `setFolder('gallery')` and `setFolder('downloads')` would both
+ * match ZERO rows on a 2832-row corpus — a documented public control that
+ * silently empties the wall, with `folderCounts` still advertising 610 and 2222
+ * right beside it. The classifier below is the same EXACT-match rule (never
+ * `includes`, so a file NAMED `gallery-night.jpg` cannot be caught by it) read
+ * off the live path shape.
+ *
+ * It reproduces the endpoint's own `folder_counts` EXACTLY on the live corpus,
+ * verified rather than argued:
+ *
+ *   SELECT COUNT(*) FROM files WHERE (instr(path,'/')=0) != (folder_type='gallery')
+ *   → 0        (610 gallery, 2222 downloads, on both sides)
+ *
+ * KNOWN LIMIT, recorded rather than guessed around: the endpoint's response
+ * carries a THIRD key, `comics`, because its branch is a `path LIKE` over
+ * settings the client never receives (`_folder_sql_clause`), and
+ * `folder_type` is not among the 8 selected columns (`media_gallery.py:135`).
+ * Measured live, that branch matches 488 rows — every one of them already
+ * `folder_type='downloads'`, all under `Downloads/nhentai/`, so `comics` OVERLAPS
+ * `downloads` rather than partitioning it. Those 488 are therefore counted
+ * correctly, as `downloads`, by both this classifier and the endpoint. What is
+ * unavailable is a `comics` CHIP: `FolderKey` and `FOLDER_FILTERS` are the
+ * mockup's own two-value vocabulary, kept verbatim, and neither has a slot for
+ * it. Surfacing comics needs a backend contract, which is frozen for this work.
+ */
+
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import i18n from '@/i18n'
+import { computed, ref, shallowRef } from 'vue'
 
-// ─── useGallery — Pinia-стор Vue-галереи (W2-T7) ─────────────────────────────
-// Ground truth:
-// - Сервер: src/app/services/media_gallery.py query_gallery — GET /api/gallery
-//   с ?page &per_page &q &folders, ответ {files, total, pages} (+page/per_page).
-//   SELECT отдаёт path/name/tags/type/width/height/mtime (+fetched на лету);
-//   size/folder_type/source_site в выборке пока НЕТ — в типе они опциональны
-//   (зарезервировано под downstream/mapping todo 8).
-// - URL-паритет: static/legacy/shared/gallery/gallery.js _serializeState/_syncURL
-//   (:28-49) — имена page&pics&mode&q&folders байт-идентичны; запись через
-//   history.replaceState. `board` — новый Vue-параметр (клиентский фильтр,
-//   на сервер НЕ уходит). `sm` легаси здесь не используется.
-// - Дебаунс записи query в URL — 150мс как legacy mediavault.js:30.
-// - Abort-паттерн — из mediavault/hooks/useSearch.ts (AbortController +
-//   проверка signal.aborted после каждого await, stale-ответы не пишут стейт).
-// - Сортировка (W2-T8): значения зеркалят legacy date-sort цикл
-//   gallery.js:247-250 name→newest→oldest (дефолт 'name' как _sortMode);
-//   сервер media_gallery.py:37-38 + media_helpers.py:375-379 маппит
-//   name→COLLATE NOCASE ASC, newest→mtime DESC, oldest→mtime ASC
-//   (неизвестное → fallback 'name'). В отличие от legacy (клиентский
-//   Array.sort, в URL НЕ пишется) Vue шлёт sort серверу в fetchPage;
-//   в window-URL пишется только при ≠ 'name' (omission-of-defaults).
+import { fetchGalleryCollection } from '../views/gallery/core/data/media'
+import {
+  canNext as canNextPage,
+  canPrev as canPrevPage,
+  isVisible,
+  paginationWindow,
+  type PaginationEntry,
+} from '../views/gallery/core/pagination/window'
+import type { Density, Fit, GalleryFile, GridMode, SortKey } from '../views/gallery/core/types'
+import {
+  type FolderFilter,
+  type PerPage,
+  PER_PAGE_ALL,
+  type PerPageSetting,
+  PER_PAGE_OPTIONS,
+  type SiteFilter,
+  readPrefs,
+  writePrefs,
+} from '../views/gallery/core/store/prefs'
 
-/** Одна запись files[] сервера — потребитель: FlowGrid/FlowTile (todos 9-10). */
-export interface GalleryItem {
-  path: string
-  name: string
-  tags: string
-  type: string
-  width: number | null
-  height: number | null
-  mtime: number
-  size?: number | null
-  folder_type?: string
-  source_site?: string | null
-  fetched?: boolean
+export {
+  DENSITIES,
+  FITS,
+  FOLDER_FILTERS,
+  GRID_MODES,
+  PER_PAGE_ALL,
+  PER_PAGE_OPTIONS,
+  PER_PAGE_SETTINGS,
+  SORT_KEYS,
+  type GalleryPrefs,
+  type PerPageSetting,
+} from '../views/gallery/core/store/prefs'
+
+/**
+ * How many rows ONE append of the "All" feed adds.
+ *
+ * Fixed, and independent of the stored `perPage`, because in feed mode there is
+ * no page size to remember — the reader asked for all of it and the only question
+ * is how much to mount at a time. 60 is two screens at density `s` on a 1440
+ * column and a little over one at `l`, which is what makes an append feel
+ * continuous rather than staggered, while still keeping a single append's
+ * `extraHeights` recomputation to ONE repack of the wall.
+ */
+export const GALLERY_FEED_CHUNK = 60
+
+/**
+ * The feed's own honest counts.
+ *
+ * `loaded` is EXACTLY `paged.length` and `total` is EXACTLY `filtered.length` —
+ * the whole point of the interface. The recorded `fetched` defect is a count that
+ * describes a different set than the rows on screen, and the only defence is a
+ * readout that cannot diverge from the array it summarises. `pageCount` cannot
+ * serve here: in feed mode there are no pages to count.
+ */
+export interface GalleryFeed {
+  /** Whether `perPage` is the `all` sentinel. */
+  readonly active: boolean
+  /** Rows currently handed to the wall — never a projection, never a round number. */
+  readonly loaded: number
+  /** Rows that match the active filters. */
+  readonly total: number
+  /** `loaded >= total`: there is nothing left to append. */
+  readonly complete: boolean
 }
 
-/** Ответ GET /api/gallery (см. media_gallery.py:156-166).
- * `site_counts` — контракт todo 17 (W4): `Record<site,number>`, ALWAYS present;
- * пока бэкенд его не отдаёт — фолбэк `{}` (defensive, см. fetchPage). */
-export interface GalleryResponse {
-  files?: GalleryItem[]
-  total?: number
-  pages?: number
-  site_counts?: Record<string, number>
-  error?: string
+/**
+ * Column TARGET width per density, in px. Legacy's ladder — 160 / 220 / 300,
+ * sourced and justified in `core/layout/density.ts`.
+ *
+ * Re-exported rather than declared because this used to be a literal here AND
+ * a second literal in `use-grid-layout.ts`; the two could disagree and nothing
+ * would notice. The layout owns the number now, and `resolveTargetWidth`
+ * defaults to this same object — see `density.ts` for the identity assertion
+ * that keeps them from diverging again.
+ */
+export { DENSITY_TARGET_WIDTH } from '../views/gallery/core/layout/density'
+
+/**
+ * One load per session, not one per store instance.
+ *
+ * The collection is 2832 rows across 15 sequential requests, and a remount —
+ * route away and back, a hot reload, a second component calling
+ * `useGalleryStore()` — must not pay that again. The flag is MODULE-scoped for
+ * exactly that reason: a `ref` inside the setup would reset with the instance
+ * and refetch on every mount.
+ */
+let loadStarted = false
+
+/** `tags` is a CSV column, never JSON — see `db_index.py:106-110`. Split, trim, lowercase. */
+function tagSegments(tags: string): string[] {
+  return tags
+    .split(',')
+    .map((tag) => tag.trim().toLowerCase())
+    .filter((tag) => tag !== '')
 }
 
-/** Дефолт per_page — паритет с legacy (pics || 30 в _applyURLParams). */
-export const GALLERY_DEFAULT_PER_PAGE = 30
+function matchesQuery(item: GalleryFile, needle: string): boolean {
+  if (needle === '') return true
+  if (item.name.toLowerCase().includes(needle)) return true
+  return tagSegments(item.tags).some((segment) => segment.includes(needle))
+}
 
-/** Дебаунс записи query в URL, мс (legacy mediavault.js:30). */
-export const GALLERY_QUERY_DEBOUNCE_MS = 150
+/** Every selected tag must be present as a WHOLE segment — never a substring. */
+function carriesAllTags(item: GalleryFile, needles: readonly string[]): boolean {
+  if (needles.length === 0) return true
+  const segments = new Set(tagSegments(item.tags))
+  return needles.every((needle) => segments.has(needle))
+}
 
-/** Значения sort — зеркало legacy date-sort цикла (gallery.js:247-250). */
-export type GallerySort = 'name' | 'newest' | 'oldest'
+/**
+ * Exact folder classification off the live path shape — see the header's
+ * `inFolder` section for the measurement that forced this.
+ *
+ * A gallery file sits directly in `media_dir` and therefore has NO path
+ * separator at all; anything under the downloads root has one. The comparison
+ * stays exact in the mockup's sense: a file NAMED `gallery-night.jpg` has no
+ * separator either, so it classifies as `gallery` by POSITION, never by a
+ * substring match against its name.
+ */
+function inFolder(item: GalleryFile, folder: FolderFilter): boolean {
+  if (folder === 'all') return true
+  const hasDirectory = item.path.includes('/')
+  return folder === 'gallery' ? !hasDirectory : hasDirectory
+}
 
-/** Flow sub-layout (T1): masonry default, bento opt-in.
- * Sub-state of flow — NOT a fourth `mode` (deck/list zones untouched).
- * URL: `layout=bento` only when bento (omission-of-defaults, как mode). */
-export type GalleryLayout = 'masonry' | 'bento'
+/**
+ * Strict equality, mirroring the backend: the site filter lives in the SQL
+ * WHERE (`media_gallery.py:184-191`), and a NULL `source_site` never matches
+ * it — so `null`-site rows are excluded here too. That is correct, not a bug.
+ */
+function onSite(item: GalleryFile, site: SiteFilter): boolean {
+  if (site === 'all') return true
+  return item.source_site === site
+}
 
-/** Дефолт sort — паритет с legacy _sortMode = 'name'. */
-export const GALLERY_DEFAULT_SORT: GallerySort = 'name'
+/**
+ * «Show only files that carry real tags» — the backend's `?tagged=1`, read off
+ * the row instead of re-derived from it.
+ *
+ * `/api/gallery?tagged=1` is the exact inverse of `untagged` on the predicate
+ * `_has_non_meta_tags`, and the backend says so itself: the `tagged` branch is
+ * commented as "инверсия untagged на том же предикате _has_non_meta_tags, **что и
+ * payload-флаг fetched**" (`media_gallery.py:137-140`), and that flag is computed
+ * for every row at `:167`. So `fetched` IS "`tagged=1` would have returned this
+ * row" — the meta tags and the `N:N` aspect tags are already excluded from it.
+ *
+ * It is the flag and NOT a client-side re-derivation because `META_TAGS` and the
+ * aspect regex live in `src/app/config.py` and `src/app/database.py`. A second
+ * copy of a meta-tag list in the frontend is a list that will drift, and it would
+ * have to be kept in step by hand forever.
+ *
+ * There is NO `tagged` request parameter here, and that is deliberate rather than
+ * an omission: this gallery walks the whole collection ONCE, unfiltered
+ * (`core/data/media.ts:14-21`), and every filter is a predicate over that array.
+ * Narrowing the walk instead would permanently restrict `items` and would rewrite
+ * `folderCounts` / `siteCounts` / `categories` — the endpoint's UNFILTERED tallies
+ * hoisted off the first response of that same walk — for every other control too.
+ */
+function isTagged(item: GalleryFile): boolean {
+  return item.fetched === true
+}
 
-/** Порядок date-sort цикла — зеркало legacy toggleDateSort (gallery.js:247). */
-export const GALLERY_SORT_CYCLE: readonly GallerySort[] = ['name', 'newest', 'oldest']
+/**
+ * `name COLLATE NOCASE ASC`, expressed with plain `<`/`>` on lowercased strings
+ * rather than `localeCompare`: the backend compares code points, and ICU
+ * collation would order punctuation and accents differently from SQLite.
+ * Returning `0` on a tie is deliberate — see the no-tiebreaker note in the header.
+ */
+function byNameAscending(a: GalleryFile, b: GalleryFile): number {
+  const left = a.name.toLowerCase()
+  const right = b.name.toLowerCase()
+  if (left < right) return -1
+  return left > right ? 1 : 0
+}
 
-// ─── W6-T24 (ADDITIVE): fetched-toggle + localStorage-персист ───────────────
-// - Предикат зеркалит серверный `_has_non_meta_tags` (database.py:158-163):
-//   тег считается значимым, если он не в META_TAGS (config.py:43 —
-//   sound/animated/photo/video/gif) и не аспект-автотег `^\d+:\d+$`.
-//   Сервер уже присылает готовый `item.fetched` (media_gallery.py:153) —
-//   предикат `isItemFetched` предпочитает его, вычисление по tags — фолбэк
-//   (legacy gallery.js:232-234 фильтрует по готовому `f.fetched`).
-// - Серверного `fetched`-параметра НЕТ — фильтр клиентский, поверх выдачи.
-// - URL: `fetched=1` только когда on (omission-of-defaults как у siblings).
-// - localStorage (`mediavault_*`, legacy-паритет, try/catch под private mode):
-//   `mediavault_fetched_only` ('1'/absent), `mediavault_folder_filter` (csv,
-//   тот же ключ что legacy gallery.js:98/835), `mediavault_sort` (value).
-//   Приоритет: URL-параметр бьёт localStorage (как legacy для folders).
+function byMtimeDescending(a: GalleryFile, b: GalleryFile): number {
+  return b.mtime - a.mtime
+}
 
-/** Мета-теги — зеркало src/app/config.py:META_TAGS (не считаются fetched). */
-const GALLERY_META_TAGS: ReadonlySet<string> = new Set([
-  'sound',
-  'animated',
-  'photo',
-  'video',
-  'gif',
-])
+function byMtimeAscending(a: GalleryFile, b: GalleryFile): number {
+  return a.mtime - b.mtime
+}
 
-const GALLERY_ASPECT_RE = /^\d+:\d+$/
+function comparatorFor(key: SortKey): (a: GalleryFile, b: GalleryFile) => number {
+  switch (key) {
+    case 'name':
+      return byNameAscending
+    case 'newest':
+      return byMtimeDescending
+    case 'oldest':
+      return byMtimeAscending
+  }
+}
 
-export const GALLERY_FETCHED_KEY = 'mediavault_fetched_only'
-export const GALLERY_FOLDERS_KEY = 'mediavault_folder_filter'
-export const GALLERY_SORT_KEY = 'mediavault_sort'
+export const useGalleryStore = defineStore('gallery', () => {
+  const prefs = readPrefs()
 
-/** True iff строка тегов содержит хотя бы один немета-тег. */
-export function hasNonMetaTags(tagStr: string): boolean {
-  return tagStr.split(',').some((raw) => {
-    const t = raw.trim()
-    return t !== '' && !GALLERY_META_TAGS.has(t) && !GALLERY_ASPECT_RE.test(t)
+  // `shallowRef`: the rows are FROZEN data — 2832 deep-reactive objects would be
+  // thousands of proxies re-created on every hot path for no benefit. Nothing in
+  // this store mutates a row; the load replaces the array wholesale.
+  const items = shallowRef<readonly GalleryFile[]>([])
+  const query = ref('')
+  const selectedTags = ref<string[]>([...prefs.selectedTags])
+  const sort = ref<SortKey>(prefs.sort)
+  const folder = ref<FolderFilter>(prefs.folder)
+  const site = ref<SiteFilter>(prefs.site)
+  const page = ref(1)
+  const perPage = ref<PerPageSetting>(prefs.perPage)
+  const gridMode = ref<GridMode>(prefs.gridMode)
+  const density = ref<Density>(prefs.density)
+  const fit = ref<Fit>(prefs.fit)
+  const sidebarOpen = ref(prefs.sidebarOpen)
+  const taggedOnly = ref(prefs.taggedOnly)
+  const lightboxIndex = ref<number | null>(null)
+
+  // The endpoint's UNFILTERED tallies, hoisted from the first response of the
+  // load (see `core/data/media.ts`). Empty until the load resolves, which is
+  // the same honest empty the mockup's store had before its first paint.
+  const categories = shallowRef<Readonly<Record<string, string>>>({})
+  const folderCounts = shallowRef<Readonly<Record<string, number>>>({})
+  const siteCounts = shallowRef<Readonly<Record<string, number>>>({})
+
+  function persist(): void {
+    writePrefs({
+      sort: sort.value,
+      selectedTags: selectedTags.value,
+      folder: folder.value,
+      site: site.value,
+      perPage: perPage.value,
+      gridMode: gridMode.value,
+      density: density.value,
+      fit: fit.value,
+      sidebarOpen: sidebarOpen.value,
+      taggedOnly: taggedOnly.value,
+    })
+  }
+
+  const filtered = computed<readonly GalleryFile[]>(() => {
+    const needle = query.value.trim().toLowerCase()
+    const tags = selectedTags.value.map((tag) => tag.trim().toLowerCase()).filter(Boolean)
+    return items.value.filter(
+      (item) =>
+        matchesQuery(item, needle) &&
+        carriesAllTags(item, tags) &&
+        inFolder(item, folder.value) &&
+        onSite(item, site.value) &&
+        (!taggedOnly.value || isTagged(item)),
+    )
   })
-}
 
-/** Клиентский fetched-предикат: готовый флаг сервера, иначе вычисление. */
-export function isItemFetched(item: GalleryItem): boolean {
-  if (typeof item.fetched === 'boolean') return item.fetched
-  return hasNonMetaTags(item.tags || '')
-}
+  /** A fresh array every time — `filtered` (and the collection behind it) is never sorted in place. */
+  const sorted = computed<readonly GalleryFile[]>(() =>
+    filtered.value.slice().sort(comparatorFor(sort.value)),
+  )
 
-function readStored(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
+  // ── THE INCREMENTAL FEED ("All") ───────────────────────────────────────────
+  // `feedCount` is a COUNT OF ALLOWED ROWS, not a cursor: `paged` slices
+  // `sorted` from the top, so every append EXTENDS the prefix and every row
+  // already on screen keeps its identity in the array, its node in the DOM and its
+  // slot in the `v-for` key. That is what makes scrolling back up find no hole.
+  const feedCount = ref(GALLERY_FEED_CHUNK)
+  const feedActive = computed(() => perPage.value === PER_PAGE_ALL)
+
+  /** Back to the first page, discarding whatever the reader had appended. */
+  function resetFeed(): void {
+    feedCount.value = GALLERY_FEED_CHUNK
   }
-}
 
-function writeStored(key: string, value: string | null): void {
-  try {
-    if (value === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, value)
-  } catch {
-    // Private mode / нет localStorage — молча пропускаем.
-  }
-}
+  /**
+   * `pageCount` is a PAGER concept, so in feed mode it is 1 and the pager is
+   * SUPPRESSED (`paginationVisible` below). It is not "there is one page of
+   * results" — it is "there is no page control to drive". The number a reader is
+   * shown while the feed is running is `feed.loaded` / `feed.total`, which is
+   * derived from `paged` and `filtered` directly and therefore cannot drift from
+   * the rows the way a page count does.
+   */
+  const pageCount = computed(() =>
+    feedActive.value ? 1 : Math.max(1, Math.ceil(filtered.value.length / (perPage.value as PerPage))),
+  )
 
-const GALLERY_SORTS: readonly GallerySort[] = ['name', 'newest', 'oldest']
+  const paged = computed<readonly GalleryFile[]>(() => {
+    if (feedActive.value) return sorted.value.slice(0, feedCount.value)
+    const start = (page.value - 1) * (perPage.value as PerPage)
+    return sorted.value.slice(start, start + (perPage.value as PerPage))
+  })
 
-function normSort(s: string | null): GallerySort {
-  return s !== null && (GALLERY_SORTS as readonly string[]).includes(s)
-    ? (s as GallerySort)
-    : GALLERY_DEFAULT_SORT
-}
-
-const GALLERY_LAYOUTS: readonly GalleryLayout[] = ['masonry', 'bento']
-
-function normLayout(s: string | null): GalleryLayout {
-  return s !== null && (GALLERY_LAYOUTS as readonly string[]).includes(s)
-    ? (s as GalleryLayout)
-    : 'masonry'
-}
-
-export const useGallery = defineStore('gallery', () => {
-  // ── State ──
-  const items = ref<GalleryItem[]>([])
-  const total = ref<number>(0)
-  const pages = ref<number>(1)
-  const page = ref<number>(1)
-  const perPage = ref<number>(GALLERY_DEFAULT_PER_PAGE)
-  const query = ref<string>('')
-  const folders = ref<string[]>(['all'])
-  const board = ref<string>('all')
-  const mode = ref<string>('flow')
-  const layout = ref<GalleryLayout>('masonry')
-  const sort = ref<GallerySort>(GALLERY_DEFAULT_SORT)
-  // W6-T24 (ADDITIVE): клиентский fetched-фильтр (серверного param нет).
-  const fetchedOnly = ref<boolean>(false)
-  // W4-T18 (ADDITIVE): живые счётчики бордов из `site_counts` ответа.
-  // Ключ отсутствует до лендинга todo 17 → fetchPage ставит `{}`.
-  const siteCounts = ref<Record<string, number>>({})
-  const loading = ref<boolean>(false)
-  const error = ref<string | null>(null)
-
-  // ── Internal ──
-  let _ac: AbortController | null = null
-  let _reqSeq = 0
-  let _urlTimer: ReturnType<typeof setTimeout> | null = null
-
-  // ── URL-sync (имена page&pics&mode&q&folders&board — см. шапку) ──
-
-  function syncURL(): void {
-    try {
-      const params = new URLSearchParams()
-      if (page.value > 1) params.set('page', String(page.value))
-      if (perPage.value !== GALLERY_DEFAULT_PER_PAGE)
-        params.set('pics', String(perPage.value))
-      if (mode.value !== 'flow') params.set('mode', mode.value)
-      if (layout.value !== 'masonry') params.set('layout', layout.value)
-      if (query.value) params.set('q', query.value)
-      if (folders.value.length > 0 && !folders.value.includes('all'))
-        params.set('folders', folders.value.join(','))
-      if (board.value !== 'all') params.set('board', board.value)
-      if (sort.value !== GALLERY_DEFAULT_SORT) params.set('sort', sort.value)
-      if (fetchedOnly.value) params.set('fetched', '1')
-      const qs = params.toString()
-      const url = window.location.pathname + (qs ? `?${qs}` : '')
-      history.replaceState(
-        {
-          page: page.value,
-          pics: perPage.value,
-          mode: mode.value,
-          q: query.value,
-          folders: [...folders.value],
-          board: board.value,
-        },
-        '',
-        url,
-      )
-    } catch {
-      // Не-браузер / тестовое окружение без history — молча пропускаем.
+  const feed = computed<GalleryFeed>(() => {
+    const rows = paged.value
+    const total = filtered.value.length
+    return {
+      active: feedActive.value,
+      loaded: rows.length,
+      total,
+      complete: rows.length >= total,
     }
+  })
+
+  /** Whether an append would add anything. The single guard `appendFeed` needs. */
+  const canAppend = computed(() => feedActive.value && !feed.value.complete)
+
+  function appendFeed(): void {
+    if (!canAppend.value) return
+    feedCount.value += GALLERY_FEED_CHUNK
   }
 
-  function scheduleURLSync(): void {
-    if (_urlTimer) clearTimeout(_urlTimer)
-    _urlTimer = setTimeout(syncURL, GALLERY_QUERY_DEBOUNCE_MS)
-  }
+  // ── Pagination controls, straight from the arithmetic half ──
+  const pageEntries = computed<PaginationEntry[]>(() =>
+    paginationWindow(page.value, pageCount.value),
+  )
+  const canPrev = computed(() => canPrevPage(page.value))
+  const canNext = computed(() => canNextPage(page.value, pageCount.value))
+  // A feed has no pages, so the pager is not rendered at all. Offering "page 7 of
+  // 20" over a growing prefix is the recorded `fetched` defect in a new costume:
+  // a control that describes a set the reader cannot reach by pressing it.
+  const paginationVisible = computed(() => !feedActive.value && isVisible(pageCount.value))
 
-  /** Чтение URL при монтировании (fresh store подхватывает закладку). */
-  function readFromURL(): void {
-    try {
-      const p = new URLSearchParams(window.location.search)
-      if (p.has('page')) page.value = parseInt(p.get('page') || '', 10) || 1
-      if (p.has('pics'))
-        perPage.value = parseInt(p.get('pics') || '', 10) || GALLERY_DEFAULT_PER_PAGE
-      if (p.has('mode')) mode.value = p.get('mode') || 'flow'
-      if (p.has('layout')) layout.value = normLayout(p.get('layout'))
-      if (p.has('q')) query.value = p.get('q') || ''
-      if (p.has('folders')) {
-        folders.value = (p.get('folders') || '').split(',').filter(Boolean)
-        if (folders.value.length === 0) folders.value = ['all']
-      } else if (p.has('folder')) {
-        // Legacy singular-форма (gallery.js:63-64).
-        const single = p.get('folder')
-        folders.value = single ? [single] : ['all']
-      }
-      if (p.has('board')) board.value = p.get('board') || 'all'
-      if (p.has('sort')) sort.value = normSort(p.get('sort'))
-      if (p.has('fetched')) fetchedOnly.value = p.get('fetched') === '1'
-    } catch {
-      // Нераспарсилось — остаёмся на дефолтах.
-    }
-  }
-
-  // W6-T24: localStorage-restore (URL бьёт stored — как legacy для folders).
-  // Вызывается ДО readFromURL? Нет — ПОСЛЕ: readFromURL пишет только ключи,
-  // присутствующие в URL, stored применяется лишь при отсутствии ключа.
-  function readFromStorage(): void {
-    try {
-      const search = window.location.search
-      const urlHas = (k: string): boolean => {
-        try {
-          return new URLSearchParams(search).has(k)
-        } catch {
-          return false
-        }
-      }
-      if (!urlHas('fetched')) {
-        fetchedOnly.value = readStored(GALLERY_FETCHED_KEY) === '1'
-      }
-      if (!urlHas('folders') && !urlHas('folder')) {
-        const saved = readStored(GALLERY_FOLDERS_KEY)
-        if (saved) {
-          const parts = saved === 'all' ? ['all'] : saved.split(',').filter(Boolean)
-          folders.value = parts.length > 0 ? parts : ['all']
-        }
-      }
-      if (!urlHas('sort')) {
-        const savedSort = readStored(GALLERY_SORT_KEY)
-        if (savedSort) sort.value = normSort(savedSort)
-      }
-    } catch {
-      // Private mode — остаёмся на дефолтах/URL.
-    }
+  /**
+   * The live load. Exported so the view can drive it explicitly; the setup body
+   * below also fires it once, guarded by `loadStarted`.
+   *
+   * Never rejects and never throws into a render path: the store has no error
+   * channel, so a failed load leaves whatever was already in `items` and the
+   * gallery renders whatever it has. Assigning the array in ONE `shallowRef`
+   * write is what makes 2832 rows affordable — see the note on `items`.
+   */
+  async function load(): Promise<void> {
+    const collection = await fetchGalleryCollection()
+    items.value = collection.items
+    categories.value = collection.categories
+    folderCounts.value = collection.folderCounts
+    siteCounts.value = collection.siteCounts
+    // A stored page from a previous session can exceed the new page count when a
+    // filter narrows the set; clamping here is the same correction `setPage`
+    // performs, applied to the one value the store itself cannot intercept.
+    if (page.value > pageCount.value) page.value = pageCount.value
   }
 
   // ── Actions ──
+  //
+  // EVERY filter-ish setter lands on page 1 AND resets the feed. The two are the
+  // same correction: an OFFSET or a PREFIX computed against the previous result
+  // set is a page of nothing. Leaving an appended tail in place would be worse —
+  // "All" would then be showing rows from two different result sets in one list,
+  // with a count describing neither.
 
-  function setPage(p: number): void {
-    page.value = Math.max(1, Math.floor(p) || 1)
-    syncURL()
-  }
-
-  function setPerPage(n: number): void {
-    const v = Math.floor(n) || GALLERY_DEFAULT_PER_PAGE
-    perPage.value = Math.max(1, Math.min(v, 200))
+  function setQuery(next: string): void {
+    query.value = next
     page.value = 1
-    syncURL()
+    resetFeed()
   }
 
-  function setQuery(q: string): void {
-    query.value = q
+  function toggleTag(tag: string): void {
+    selectedTags.value = selectedTags.value.includes(tag)
+      ? selectedTags.value.filter((current) => current !== tag)
+      : [...selectedTags.value, tag]
     page.value = 1
-    scheduleURLSync()
+    resetFeed()
+    persist()
   }
 
-  function setFolders(f: string[]): void {
-    folders.value = f.length > 0 ? [...f] : ['all']
+  function clearTags(): void {
+    selectedTags.value = []
     page.value = 1
-    writeStored(
-      GALLERY_FOLDERS_KEY,
-      folders.value.length === 1 && folders.value[0] === 'all'
-        ? 'all'
-        : folders.value.join(','),
-    )
-    syncURL()
+    resetFeed()
+    persist()
   }
 
-  function setBoard(b: string): void {
-    board.value = b || 'all'
+  function setSort(next: SortKey): void {
+    sort.value = next
     page.value = 1
-    syncURL()
+    resetFeed()
+    persist()
   }
 
-  function setMode(m: string): void {
-    mode.value = m
-    syncURL()
-  }
-
-  function setLayout(l: string): void {
-    layout.value = normLayout(l)
-    syncURL()
-  }
-
-  function setSort(s: string): void {
-    sort.value = normSort(s)
+  function setFolder(next: FolderFilter): void {
+    folder.value = next
     page.value = 1
-    writeStored(GALLERY_SORT_KEY, sort.value)
-    syncURL()
+    resetFeed()
+    persist()
   }
 
-  // W6-T24: fetched-toggle (клиентский фильтр, на сервер НЕ уходит).
-  function setFetched(v: boolean): void {
-    fetchedOnly.value = v
+  function setSite(next: SiteFilter): void {
+    site.value = next
     page.value = 1
-    writeStored(GALLERY_FETCHED_KEY, v ? '1' : null)
-    syncURL()
+    resetFeed()
+    persist()
   }
 
-  function reset(): void {
-    if (_ac) _ac.abort()
-    _ac = null
-    if (_urlTimer) {
-      clearTimeout(_urlTimer)
-      _urlTimer = null
-    }
-    items.value = []
-    total.value = 0
-    pages.value = 1
+  /** A boolean, so the setter takes the value and never toggles: the control owns
+   * the "which way" decision and the store owns nothing it cannot store. */
+  function setTaggedOnly(next: boolean): void {
+    taggedOnly.value = next
     page.value = 1
-    perPage.value = GALLERY_DEFAULT_PER_PAGE
-    query.value = ''
-    folders.value = ['all']
-    board.value = 'all'
-    mode.value = 'flow'
-    layout.value = 'masonry'
-    sort.value = GALLERY_DEFAULT_SORT
-    fetchedOnly.value = false
-    writeStored(GALLERY_FETCHED_KEY, null)
-    writeStored(GALLERY_FOLDERS_KEY, null)
-    writeStored(GALLERY_SORT_KEY, null)
-    siteCounts.value = {}
-    loading.value = false
-    error.value = null
-    syncURL()
+    resetFeed()
+    persist()
   }
 
-  /** Пагинированная выборка — ЕДИНСТВЕННЫЙ путь загрузки (fetch-all запрещён). */
-  async function fetchPage(): Promise<void> {
-    if (_ac) _ac.abort()
-    const ac = new AbortController()
-    _ac = ac
-    const signal = ac.signal
-    const reqId = ++_reqSeq
-    loading.value = true
-    error.value = null
-    try {
-      const params = new URLSearchParams()
-      params.set('page', String(page.value))
-      params.set('per_page', String(perPage.value))
-      if (query.value) params.set('q', query.value)
-      if (folders.value.length > 0 && !folders.value.includes('all'))
-        params.set('folders', folders.value.join(','))
-      params.set('sort', sort.value)
-      // W4-T18: board — клиентский фильтр, на сервер уходит как `site`
-      // (контракт todo 17: GET /api/gallery?site=<board>); 'all' = без ключа.
-      if (board.value !== 'all') params.set('site', board.value)
-      const res = await fetch(`/api/gallery?${params.toString()}`, {
-        signal,
-        cache: 'no-store',
-      })
-      if (signal.aborted || reqId !== _reqSeq) return
-      if (!res.ok) {
-        let msg = `HTTP ${res.status}`
-        try {
-          const text = await res.text()
-          try {
-            msg = (JSON.parse(text) as { error?: string }).error || msg
-          } catch {
-            msg = text || msg
-          }
-        } catch {
-          // Тело не прочиталось — оставляем HTTP-статус.
-        }
-        error.value = msg
-        return
-      }
-      const data: GalleryResponse = await res.json()
-      if (signal.aborted || reqId !== _reqSeq) return
-      if (data.error) {
-        error.value = data.error
-        return
-      }
-      items.value = data.files || []
-      total.value = data.total ?? 0
-      pages.value = data.pages ?? 1
-      // W4-T18 (defensive): todo 17 ещё не приземлил `site_counts` —
-      // отсутствие ключа даёт `{}` (только пилюля All), не краш.
-      siteCounts.value = data.site_counts ?? {}
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
-      if (!signal.aborted && reqId === _reqSeq)
-        error.value = e instanceof Error ? e.message : i18n.global.t('mv.gallery.storeFetchFailed')
-    } finally {
-      if (!signal.aborted && reqId === _reqSeq) loading.value = false
-    }
+  /** Clamps both ends: `0`/negatives/`NaN` → 1, `999` → the last page that exists. */
+  function setPage(next: number): void {
+    const requested = Number.isFinite(next) ? Math.floor(next) : 1
+    page.value = Math.min(Math.max(1, requested), pageCount.value)
   }
 
-  // URL read on mount — свежий стор подхватывает закладку/history.
-  // Stored read — localStorage лишь при отсутствии ключа в URL.
-  readFromURL()
-  readFromStorage()
+  /**
+   * A number snaps to the nearest rung (a `<select>` hands over `string`/`number`);
+   * the `all` sentinel passes through untouched. Accepts any `number` — not just
+   * the offered rungs — because the contract is "nearest offered, never reject".
+   */
+  function setPerPage(next: PerPageSetting | number): void {
+    perPage.value = typeof next === 'number' ? nearestPerPage(next) : next
+    page.value = 1
+    resetFeed()
+    persist()
+  }
+
+  function setGridMode(next: GridMode): void {
+    gridMode.value = next
+    persist()
+  }
+
+  function setDensity(next: Density): void {
+    // Only a REAL change discards the feed. A no-op write from a re-render must
+    // not throw away where the reader had scrolled to.
+    if (density.value === next) return
+    density.value = next
+    resetFeed()
+    persist()
+  }
+
+  function setFit(next: Fit): void {
+    fit.value = next
+    persist()
+  }
+
+  function toggleSidebar(): void {
+    sidebarOpen.value = !sidebarOpen.value
+    persist()
+  }
+
+  function setLightboxIndex(next: number | null): void {
+    lightboxIndex.value = next
+  }
+
+  // The store renders INSTANTLY with an empty array — `filtered` is `[]`,
+  // `pageCount` is 1, `paginationVisible` is false — and fills in when the fetch
+  // resolves. A remount does not refetch: `loadStarted` is module-scoped.
+  if (!loadStarted) {
+    loadStarted = true
+    void load()
+  }
 
   return {
     items,
-    total,
-    pages,
+    query,
+    selectedTags,
+    sort,
+    folder,
+    site,
     page,
     perPage,
-    query,
-    folders,
-    board,
-    mode,
-    layout,
-    sort,
-    fetchedOnly,
+    gridMode,
+    density,
+    fit,
+    sidebarOpen,
+    taggedOnly,
+    lightboxIndex,
+    filtered,
+    sorted,
+    pageCount,
+    paged,
+    feed,
+    feedActive,
+    canAppend,
+    appendFeed,
+    resetFeed,
+    categories,
+    folderCounts,
     siteCounts,
-    loading,
-    error,
-    setPage,
-    setPerPage,
+    pageEntries,
+    canPrev,
+    canNext,
+    paginationVisible,
+    persist,
+    load,
     setQuery,
-    setFolders,
-    setBoard,
-    setMode,
-    setLayout,
+    toggleTag,
+    clearTags,
     setSort,
-    setFetched,
-    reset,
-    fetchPage,
-    readFromURL,
+    setFolder,
+setSite,
+setTaggedOnly,
+setPage,
+    setPerPage,
+    setGridMode,
+    setDensity,
+    setFit,
+    toggleSidebar,
+    setLightboxIndex,
   }
 })
+
+/** Nearest offered page size; anything unusable falls back to the 30 default. */
+function nearestPerPage(requested: number): PerPage {
+  let best: PerPage = 30
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (const option of PER_PAGE_OPTIONS) {
+    const distance = Math.abs(option - requested)
+    if (distance < bestDistance) {
+      best = option
+      bestDistance = distance
+    }
+  }
+  return best
+}

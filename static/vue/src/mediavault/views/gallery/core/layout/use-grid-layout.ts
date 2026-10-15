@@ -1,0 +1,509 @@
+/**
+ * Grid layout — masonry placement application and fixed square cells.
+ *
+ * Two halves, deliberately separated by a single exported seam:
+ *
+ *   1. {@link computeGridGeometry} — PURE. Chooses the branch (masonry vs
+ *      fixed), packs, and derives `objectFit`. No Vue, no DOM, no timers. The
+ *      unit spec drives this half directly.
+ *   2. {@link useGridLayout} — the composable. Owns the parts a pure function
+ *      cannot: observing a container, debouncing, tearing down.
+ *
+ * ── WHY THE MODE BRANCH LIVES BELOW THE OBSERVER ─────────────────────────────
+ * The two modes are genuinely different geometry — masonry derives its columns
+ * from the density target, fixed is a hard 4-track grid — so this is a real
+ * branch, not a two-line decision over shared maths. It still lives in the PURE
+ * half, because that is what lets the spec prove "Fixed ignores ratios" and
+ * "Fixed is four tracks" without a browser.
+ *
+ * ── THE 9:21 RULE DOES NOT APPLY IN FIXED MODE ───────────────────────────────
+ * The brief: "Not applied in Fixed mode." In Masonry the crop is performed by
+ * SIZING THE BOX at the capped ratio (`computeMasonry` divides `colWidth` by it)
+ * while `object-fit: cover` with `object-position: top` reveals the top of a
+ * taller source — the caller owns that CSS. In Fixed the cells are square by
+ * definition, so the ratios are consumed for their COUNT (one tile per item)
+ * and ignored for geometry; `objectFit` is then whatever the store says, which
+ * is the only place `contain` is reachable at all.
+ *
+ * ── NO VIEWPORT READS ────────────────────────────────────────────────────────
+ * There is no `window.innerWidth`, no `window.innerHeight` and no JS media query
+ * anywhere in this file — the project-wide ban. The container is measured with
+ * `ResizeObserver`, which is the only measure that is correct inside a container
+ * whose width is not the viewport's.
+ *
+ * The sidebar is that container's other half: a 260px flex sibling above
+ * 599.98px whose width animates on every collapse, so the wall has to be
+ * re-measured mid-flight. Below that breakpoint the sidebar is a fixed drawer
+ * and takes no width, so a collapse there cannot reach this observer at all —
+ * but a viewport resize still can, and it is the same kind of stream, so
+ * everything below stands exactly as written.
+ *
+ * ── WHY THE RECOMPUTE IS DEBOUNCED, AND ONLY THE RESIZE PATH ─────────────────
+ * A viewport resize drives the container's width through a drag, and
+ * `ResizeObserver` fires on every frame of it. Recomputing per frame would
+ * repack the wall ~20 times mid-drag, so the resize path is a TRAILING debounce:
+ * the timer is reset on each observation and fires once, 200ms after the last
+ * one. Trailing rather than leading because the first observation of a drag
+ * measures the width it is LEAVING — leading-edge would repack the wall
+ * mid-drag, at the old width, and hold that value until the next resize.
+ *
+ * Discrete option changes (mode / density / fit / ratios) deliberately do NOT
+ * go through the debounce. A mode toggle is a click, not a stream, and delaying
+ * it 200ms is a perceptible input lag for no benefit.
+ *
+ * ── AND WHAT THE COMMIT ITSELF CHECKS ────────────────────────────────────────
+ * The debounce assumes the observation stream is dense. It is the browser's to
+ * give and it is not always: Firefox left a 375ms hole in the middle of a 350ms
+ * sidebar collapse, and the trailing timer fired straight into it, repacking the
+ * wall twice for one collapse. So `fire()` re-measures before it commits and
+ * restarts the window if the width has moved on. The detail, and the measurement,
+ * are on `fire()` itself.
+ */
+
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
+
+import { DENSITY_TARGET_WIDTH } from './density'
+import { WALL_GAP, computeMasonry, extraHeightAt, type Placement } from './masonry'
+import type { Density, Fit, GridMode } from '../types'
+
+/*
+ * ── FIXED MODE IS LEGACY'S GRID, NOT A DENSITY-SIZED MESH ────────────────────
+ * `mediavault.css:187-188`, verbatim:
+ *
+ *   #gallery.fixed { display: grid; grid-template-columns:
+ *                    repeat(var(--grid-cols, 4), 1fr); gap: 12px;
+ *                    justify-items: center }
+ *   #gallery.fixed .file-card { width: 100%; max-width: 280px }
+ *
+ * `--grid-cols` is `4` in `:root` (`mediavault.css:7`) and nothing in the
+ * legacy tree ever overrides it, so the track count is a CONSTANT. It does not
+ * come from the density target and it does not come from the container width —
+ * that is the visible change from the density-sized square mesh this mode used
+ * to produce.
+ *
+ * `1fr` tracks share the container minus three 12px gutters; `justify-items:
+ * center` centres a tile inside its OWN track; `max-width: 280px` is what stops
+ * a 1920px wall from drawing four 470px tiles. So the x pitch is the TRACK
+ * pitch and the y pitch is the (narrower) TILE pitch, which is also what
+ * `grid-auto-rows: auto` over centred items does in CSS.
+ */
+export const FIXED_COLUMNS = 4
+
+/** Fixed-mode gutter. Legacy's own `gap: 12px` — deliberately NOT {@link WALL_GAP}. */
+export const FIXED_GAP = 12
+
+/** Legacy's `.file-card { max-width: 280px }` inside a `1fr` track. */
+export const FIXED_TILE_MAX_WIDTH = 280
+
+/** Trailing-debounce window for resize-driven recomputes, in milliseconds. */
+export const DEFAULT_DEBOUNCE_MS = 200
+
+/**
+ * How far the live width may differ from the last observed one before the commit
+ * is treated as stale and the window is restarted. Half a pixel, because that is
+ * the unit `contentRect` and `getBoundingClientRect` disagree by at rest — the
+ * comparison must not fire on rounding alone, and a real in-flight width is
+ * moving by far more than this every frame.
+ */
+const STALE_EPSILON_PX = 0.5
+
+/** Everything {@link computeGridGeometry} needs. `containerWidth` is a CSS-pixel measurement. */
+export interface GridGeometryInput {
+  /** Display ratio PER ITEM in DOM order — the CAPPED value from `getThumbRatio`. */
+  readonly ratios: readonly number[]
+  /** Measured container width. Sanitised inside, so `NaN`/`-1` cannot escape. */
+  readonly containerWidth: number
+  readonly gridMode: GridMode
+  /** Density target for this pass — resolve it with {@link resolveTargetWidth}. */
+  readonly targetWidth: number
+  readonly fit: Fit
+  readonly gap?: number
+  /**
+   * Per-item height occupied below that item's box — the `below` caption. See
+   * {@link MasonryOptions.extraHeights}; it reaches both branches here, because a
+   * caption that the packer ignored in FIXED mode would overlap the next row just
+   * as surely as one it ignored in masonry.
+   */
+  readonly extraHeights?: readonly number[]
+}
+
+/** The packed wall plus the fit the tile's `<img>` should use. */
+export interface GridGeometry {
+  readonly columns: number
+  readonly colWidth: number
+  /** Bottom edge of the lowest tile, excluding the trailing gutter. `0` if empty. */
+  readonly containerHeight: number
+  readonly placements: readonly Placement[]
+  /** `'cover'` always in masonry; the store's `fit` in fixed mode. */
+  readonly objectFit: Fit
+}
+
+/** Density → column target. A caller-supplied map REPLACES the default wholesale, never merges. */
+export function resolveTargetWidth(
+  density: Density,
+  targetWidths: Readonly<Record<Density, number>> = DENSITY_TARGET_WIDTH,
+): number {
+  return targetWidths[density]
+}
+
+/**
+ * Uniform square cells, row-major, inside legacy's fixed grid.
+ *
+ * The tile is SQUARE at `min(track, 280)` and centred in its track, so when the
+ * 280px cap bites the x pitch (`track + gap`) and the y pitch (`cell + gap`) are
+ * different numbers — which is exactly `justify-items: center` over
+ * `grid-auto-rows: auto`. `ratio` is never read: fixed cells are square by
+ * definition, which is also why the 9:21 floor does not apply in this mode.
+ *
+ * Rows advance by the OCCUPIED height, so a `below` caption moves the row below it.
+ * A row's own pitch is set by its TALLEST occupant — one captioned tile in a row
+ * lifts the whole row, exactly as the tallest cell in a CSS grid row lifts it — so
+ * the cursors are built in two passes rather than read from a running index.
+ * With no extras every `rowExtra` is `0` and `rowTop[row]` reduces to
+ * `row · (cell + gap)`, the number this function returned before the field existed.
+ */
+function fixedCells(
+  count: number,
+  columns: number,
+  track: number,
+  cell: number,
+  gap: number,
+  extraHeights: readonly number[] | undefined,
+): { readonly placements: readonly Placement[]; readonly bottom: number } {
+  const inset = (track - cell) / 2
+  const rows = Math.ceil(count / columns)
+
+  const rowExtra: number[] = []
+  for (let row = 0; row < rows; row++) {
+    let tallest = 0
+    for (let column = 0; column < columns; column++) {
+      tallest = Math.max(tallest, extraHeightAt(extraHeights, row * columns + column))
+    }
+    rowExtra[row] = tallest
+  }
+
+  const rowTops: number[] = []
+  for (let row = 0; row < rows; row++) {
+    rowTops[row] = row === 0 ? 0 : (rowTops[row - 1] ?? 0) + cell + gap + (rowExtra[row - 1] ?? 0)
+  }
+
+  const placements = Array.from({ length: count }, (_ignored, index) => {
+    const column = index % columns
+    const row = Math.floor(index / columns)
+    return {
+      index,
+      column,
+      x: column * (track + gap) + inset,
+      y: rowTops[row] ?? 0,
+      width: cell,
+      height: cell,
+    }
+  })
+
+  return {
+    placements,
+    bottom: rows === 0 ? 0 : (rowTops[rows - 1] ?? 0) + cell + (rowExtra[rows - 1] ?? 0),
+  }
+}
+
+/**
+ * Legacy's fixed branch, as numbers. `columns` is the `:root --grid-cols`
+ * constant, never a function of the density target or the container width;
+ * `colWidth` is the TRACK, which is the quantity that fills the container.
+ */
+function fixedGeometry(
+  count: number,
+  containerWidth: number,
+  gap: number,
+  fit: Fit,
+  extraHeights: readonly number[] | undefined,
+): GridGeometry {
+  // An unmeasurable container collapses to one track: four tracks of a negative
+  // width is a declaration the browser drops. `computeGridGeometry` has already
+  // sanitised the width to a finite `≥ 0`, so the positivity test is total here.
+  const columns = containerWidth > 0 ? FIXED_COLUMNS : 1
+  const track = Math.max(0, (containerWidth - gap * (columns - 1)) / columns)
+  const cell = Math.min(track, FIXED_TILE_MAX_WIDTH)
+  const grid = fixedCells(count, columns, track, cell, gap, extraHeights)
+  return {
+    columns,
+    colWidth: track,
+    containerHeight: grid.bottom,
+    placements: grid.placements,
+    objectFit: fit,
+  }
+}
+
+/**
+ * The layout for one (ratios, width, mode, density, fit) tuple. Total by
+ * construction: a hidden container measures `0`, which yields `columns: 1`,
+ * `colWidth: 0` and a finite `containerHeight` — never `NaN`/`Infinity`, which
+ * would land in a style string as a DROPPED declaration.
+ *
+ * `gap` overrides the gutter of whichever mode is ACTIVE; omitting it gives
+ * masonry {@link WALL_GAP} and fixed {@link FIXED_GAP}, which are different
+ * numbers in legacy and must not be unified.
+ */
+export function computeGridGeometry(input: GridGeometryInput): GridGeometry {
+  const measured = input.containerWidth
+  const containerWidth = Number.isFinite(measured) && measured > 0 ? measured : 0
+
+  if (input.gridMode === 'fixed') {
+    return fixedGeometry(input.ratios.length, containerWidth, input.gap ?? FIXED_GAP, input.fit, input.extraHeights)
+  }
+
+  const packed = computeMasonry(input.ratios, {
+    containerWidth,
+    targetWidth: input.targetWidth,
+    gap: input.gap ?? WALL_GAP,
+    extraHeights: input.extraHeights,
+  })
+  return { ...packed, objectFit: 'cover' }
+}
+
+export interface GridLayoutOptions {
+  /** CAPPED ratios from `getThumbRatio`, in DOM order. Replaced wholesale, never mutated. */
+  readonly ratios: Ref<readonly number[]>
+  readonly gridMode: Ref<GridMode>
+  readonly density: Ref<Density>
+  readonly fit: Ref<Fit>
+  readonly targetWidths?: Readonly<Record<Density, number>>
+  readonly gap?: number
+  readonly debounceMs?: number
+  /**
+   * Per-item occupied height below the box — see {@link GridGeometryInput.extraHeights}.
+   *
+   * OPTIONAL on purpose: `GalleryCoreGridLayout.test.ts` builds its harness from a
+   * four-field options object, and a required field here would be a breaking change
+   * to the composable's contract for a feature only one caller uses. It is also in
+   * the discrete-change watch list below, so flipping the card style repacks the wall
+   * on the spot instead of waiting for a resize to notice.
+   */
+  readonly extraHeights?: Ref<readonly number[]>
+}
+
+export interface GridLayout {
+  /** Bind to the wall element. The composable observes it and stamps the data attributes. */
+  readonly containerRef: Ref<HTMLElement | null>
+  readonly columns: Ref<number>
+  readonly colWidth: Ref<number>
+  readonly containerHeight: Ref<number>
+  readonly placements: Ref<readonly Placement[]>
+  /** What the tile's `<img>` should use; the caller writes it into `style.objectFit`. */
+  readonly objectFit: Ref<Fit>
+}
+
+/**
+ * Measure a container and publish its grid layout.
+ *
+ * Must be called from `setup()`: it registers `onBeforeUnmount`, and a leaked
+ * `ResizeObserver` keeps firing after the wall is gone.
+ */
+export function useGridLayout(options: GridLayoutOptions): GridLayout {
+  const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
+  const targetWidths = options.targetWidths ?? DENSITY_TARGET_WIDTH
+
+  const containerRef = ref<HTMLElement | null>(null)
+  const columns = ref(1)
+  const colWidth = ref(0)
+  const containerHeight = ref(0)
+  const placements = shallowRef<readonly Placement[]>([])
+  const objectFit = ref<Fit>('cover')
+
+  const targetWidth: ComputedRef<number> = computed(() => resolveTargetWidth(options.density.value, targetWidths))
+
+  /** Latest observation, captured on the observer thread and consumed by the debounce. */
+  let pendingWidth = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let flight: number | null = null
+
+  function recompute(measuredWidth: number): void {
+    const geometry = computeGridGeometry({
+      ratios: options.ratios.value,
+      containerWidth: measuredWidth,
+      gridMode: options.gridMode.value,
+      targetWidth: targetWidth.value,
+      fit: options.fit.value,
+      gap: options.gap,
+      extraHeights: options.extraHeights?.value,
+    })
+    columns.value = geometry.columns
+    colWidth.value = geometry.colWidth
+    containerHeight.value = geometry.containerHeight
+    placements.value = geometry.placements
+    objectFit.value = geometry.objectFit
+    stampContainer(geometry.columns)
+    announceRecompute()
+  }
+
+  /**
+   * `data-column-count` is the seam a resize is checked through: it holds while
+   * the observation stream is coalesced, then moves once — `data-grid-mode` is
+   * stamped the same way. The spec asserts that over a FAKE observer, so it pins
+   * the debounce's timing and NOT a real CSS transition; that one was measured by
+   * hand. Both are compared before writing, or every recompute fires a mutation
+   * record.
+   */
+  function stampContainer(columnCount: number): void {
+    const element = containerRef.value
+    if (!element) return
+    const next: Readonly<Record<string, string>> = {
+      'data-column-count': String(columnCount),
+      'data-grid-mode': options.gridMode.value,
+    }
+    for (const [name, value] of Object.entries(next)) {
+      if (element.getAttribute(name) !== value) element.setAttribute(name, value)
+    }
+  }
+
+  /**
+   * `will-change: transform` for the duration of the repack, then released on
+   * the next frame. A PERMANENT `will-change` on the wall would pin a compositor
+   * layer for the life of the page for no benefit, and a blanket one per tile is
+   * 60 layers. One hint on the single container, held for exactly one frame,
+   * is the whole of it — the caller never sets it itself.
+   */
+  function announceRecompute(): void {
+    const element = containerRef.value
+    if (!element) return
+    element.style.willChange = 'transform'
+    if (flight !== null) cancelAnimationFrame(flight)
+    flight = requestAnimationFrame(() => {
+      flight = null
+      const live = containerRef.value
+      if (live) live.style.willChange = ''
+    })
+  }
+
+  /**
+   * The container's live CONTENT width — the same box `contentRect` reports and
+   * the same box {@link computeGridGeometry} is handed. `getBoundingClientRect`
+   * is the border box, so padding and border come off; both are constant for this
+   * element, and this runs at most once per debounce window.
+   *
+   * `0` means "not measurable here": a detached or `display: none` container, and
+   * `happy-dom`, which has no layout engine. A caller cannot tell a real zero from
+   * an unmeasurable one, so the result is used only to REFUSE a stale commit —
+   * never to make one.
+   */
+  function liveContentWidth(): number {
+    const element = containerRef.value
+    if (element === null) return 0
+    const cs = getComputedStyle(element)
+    const frame =
+      (Number.parseFloat(cs.borderLeftWidth) || 0) +
+      (Number.parseFloat(cs.borderRightWidth) || 0) +
+      (Number.parseFloat(cs.paddingLeft) || 0) +
+      (Number.parseFloat(cs.paddingRight) || 0)
+    return element.getBoundingClientRect().width - frame
+  }
+
+    function schedule(): void {
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(fire, debounceMs)
+  }
+
+  /**
+   * Is a `width` transition still running anywhere in the document?
+   *
+   * The re-measure below cannot see the case this answers, because in it the
+   * layout is frozen too: the observer is not late, the box has genuinely stopped
+   * being repainted mid-curve. Measured in headless Firefox across 6 collapses at
+   * 1280px, the split is exact — every collapse that repacked twice still had one
+   * running `width` transition at the moment of the first repack (at 16ms, 183ms
+   * and 184ms into the curve, with the container still at 1040 and 1240), and
+   * every collapse that repacked once had none, with the container already at its
+   * final 1248.
+   *
+   * Unscoped on purpose. The container's own box is not what animates — a sibling
+   * flex item's width is, and that is outside `contains()`. So the question is
+   * asked of the whole document and answered conservatively: a false positive
+   * costs one deferred repack and clears itself the moment the transition ends,
+   * while a false negative costs the double repack this exists to prevent. This
+   * app has exactly one `width` transition — the sidebar column — and
+   * `sidebar-geometry.spec.ts` pins that nothing else joined it.
+   */
+  function isWidthStillMoving(): boolean {
+    if (typeof document.getAnimations !== 'function') return false
+    return document.getAnimations().some((animation) => {
+      if (animation.playState !== 'running') return false
+      // `transitionProperty` is what distinguishes a `CSSTransition` from a
+      // `CSSAnimation`, and checking it structurally avoids depending on the
+      // `CSSTransition` global existing.
+      return (animation as Partial<CSSTransition>).transitionProperty === 'width'
+    })
+  }
+
+  /**
+   * Commit the debounced width — but only if the layout has actually stopped.
+   *
+   * Two independent reasons a pending width can be wrong, and both are the
+   * browser's timing rather than this code's arithmetic:
+   *
+   * 1. THE STREAM STALLED. The trailing timer fired into a hole in the
+   *    observation stream and committed a width the observer had already left.
+   *    Re-measuring catches that, because the layout moved on even though the
+   *    delivery did not.
+   * 2. THE LAYOUT STALLED. Delivery was faithful and the box really was still at
+   *    the old width, because the transition had not reached the end of its curve.
+   *    A re-measure cannot see this — it reads the same stale number — so
+   *    {@link isWidthStillMoving} is asked instead.
+   *
+   * Either way the answer is the same: restart the window and look again. A width
+   * still in flight is left alone until it stops, which is what the trailing
+   * debounce already does for observations, applied once more at the only moment
+   * where a stale value can still be refused.
+   */
+  function fire(): void {
+    timer = null
+    if (isWidthStillMoving()) {
+      schedule()
+      return
+    }
+    const live = liveContentWidth()
+    if (live > 0 && Math.abs(live - pendingWidth) > STALE_EPSILON_PX) {
+      pendingWidth = live
+      schedule()
+    } else {
+      recompute(pendingWidth)
+    }
+  }
+
+  const observer = new ResizeObserver((entries) => {
+    for (const entry of entries) pendingWidth = entry.contentRect.width
+    schedule()
+  })
+
+  function teardown(): void {
+    observer.disconnect()
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    if (flight !== null) cancelAnimationFrame(flight)
+    flight = null
+  }
+
+  onBeforeUnmount(teardown)
+
+  // The element arrives via template ref, after setup, so observation follows it.
+  watch(containerRef, (element, previous) => {
+    if (previous) observer.unobserve(previous)
+    if (!element) return
+    pendingWidth = element.clientWidth
+    observer.observe(element)
+    recompute(pendingWidth)
+  })
+
+  // Discrete changes land immediately; only resize coalesces.
+  watch(
+    [
+      () => options.ratios.value,
+      () => options.gridMode.value,
+      () => options.density.value,
+      () => options.fit.value,
+      () => options.extraHeights?.value,
+    ],
+    () => recompute(pendingWidth),
+  )
+
+  return { containerRef, columns, colWidth, containerHeight, placements, objectFit }
+}

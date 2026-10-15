@@ -1,20 +1,30 @@
 /* ─── Admin SPA Global Styles ─── */
 
-/* Шрифт IBM Plex Sans: зеркало строк 17-28 static/css/base.css. Админка
-   грузит ТОЛЬКО свой собранный admin.css (не base.css) — без этого блока
-   браузер рендерит системный fallback. Файлы уже на месте в /static/fonts/. */
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic-ext.woff2') format('woff2');unicode-range:U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-cyrillic.woff2') format('woff2');unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:400;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:500;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:600;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-@font-face{font-family:'IBM Plex Sans';font-style:normal;font-weight:700;font-stretch:100%;font-display:swap;src:url('/static/fonts/ibmplexsans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+/* Шрифт IBM Plex Sans via @ibm/plex-sans npm package (Vite bundles fonts
+   at build time; content-mgmt pattern). all.min.css covers weights 100-700
+   incl. 400/500/600/700 with latin/cyrillic splits (default.min.css has
+   only 300/400/600). */
+@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';
+
+/* Unbounded — ТОЛЬКО заголовки/шапка (решение владельца 2026-10-08:
+   «для заголовка (ну в хедере) шрифт Unbounded нужен»). Веса 400/600/700
+   подобраны под реальные font-weight в этом бандле: заголовок в шапке
+   (.brand-wordmark) = 700, подзаголовки секций = 600, 400 — базовый
+   display-вес. Вес ВНЕ этого списка браузер СИНТЕЗИРУЕТ (искусственно
+   утолщённый Unbounded), и это видно только глазами. */
+@import '@fontsource/unbounded/400.css';
+@import '@fontsource/unbounded/600.css';
+@import '@fontsource/unbounded/700.css';
+
+/* Геометрия угла галереи (D11, squircle) — отдельный файл: этот уже 419 строк,
+   лимит 250 достигнут давно, а правила углов и @supports — самостоятельный слой.
+   Кастомные свойства глобальны, поэтому :root-токены читаются одинаково. */
+@import './corners.css';
+
+/* Тень плитки (Todo 29) — тот же приём: правила тени не в этом файле, потому
+   что он уже переполнен. Радиус плитки принадлежит corners.css, тень — этому
+   слою; токены значений живут в :root выше. */
+@import './tile-shadow.css';
 
 *,
 *::before,
@@ -56,7 +66,14 @@
   --font:'IBM Plex Sans',sans-serif;
   /* ─── Шкала мокапа gallery-v3.html:14-45 (T10, только НОВЫЕ имена — общие
      --bg/--surface/--accent/--radius НЕ тронуты: их едят comics/search) ─── */
-  --font-display:'Unbounded','IBM Plex Sans',sans-serif;
+  /* Display-лицо = Unbounded, ТОЛЬКО для заголовков и шапки (решение
+     владельца 2026-10-08). Порядок обязателен: Unbounded первым, IBM Plex
+     Sans — позже как фолбэк (иначе гарнитура заголовка не применится).
+     Сам токен удалять/переименовывать нельзя — вьюхи ссылаются на него
+     как на `var(--font-display, <fallback>)`, то есть само-ссылка:
+     переименование делает объявление циклическим и браузер отбрасывает
+     его целиком. Шрифты намеренно БЕЗ light-переопределения. */
+  --font-display:'Unbounded','IBM Plex Sans',system-ui,sans-serif;
   --v2c-primary:#6366f1;
   --v2c-primary-container:rgba(99,102,241,0.12);
   --v2c-bg:#0f1119;
@@ -71,13 +88,46 @@
   --glass-border:rgba(255,255,255,0.12);
   --input-bg:rgba(255,255,255,0.06);
   --input-border:rgba(255,255,255,0.14);
-  /* ─── Тени плитки D (макет d-portal-cm-airy-glass) ───
-     НЕ заменяй литерал #64b5f6 на var(--accent): тене нужна своя
-     альфа (.35), а GalleryV3Tile.test.ts:413 парсит цвет тени ЧИСЛАМИ
-     rgb и не понимает var(). Та же геометрия в обеих темах — ниже
-     переопределяются только цвета. */
-  --gv3-shadow-rest:0 12px 40px rgba(0,0,0,.5);
-  --gv3-shadow-hover:0 12px 40px rgba(100,181,246,.35), 0 0 0 1px var(--accent);
+  /* ─── Цвета категорий тегов (пять живых из `tag_categories`):
+     artist/copyright/general/character/meta. Тёмные значения = живой палитре
+     (`shared/color.ts`, колонка `tag_categories.color`); светлые затемнены до
+     AA 4.5:1 на светлых поверхностях: general 5.84/meta 8.22 на `#eef0fa`.
+     НОВЫЕ имена (правило: новый цвет — новое имя); потребители — чипы
+     задач 23/24 через `var(--cat-*, <server-hex>)`. */
+  --cat-artist:#ff4444;
+  --cat-copyright:#4488ff;
+  --cat-general:#cccccc;
+  --cat-character:#44cc44;
+  --cat-meta:#999999;
+  /* ─── Тень плитки (Todo 29): одна, статичная, в акцентном цвете ───
+     НОВЫЕ имена. `--gv3-shadow-rest`/`--gv3-shadow-hover` удалены: их читал
+     `gv3-*` Tile, поколение которого снесено, и к моменту этой правки они были
+     объявлены, но не читались НИКЕМ — а `0 12px 40px rgba(0,0,0,.5)` в слое
+     токенов это ловушка: блюр вчетверо больше row-gap и чёрный на .5, то есть
+     ровно тот «подъём», который задача запрещает.
+     `--accent` НЕ МЕНЯЕТСЯ — токен ССЫЛАЕТСЯ на него, поэтому смена темы и смена
+     акцента тянут тень собой, а копия hex не может с ними разойтись.
+     `color-mix(in srgb, var(--accent) 35%, transparent)` = `rgba(100,181,246,.35)`:
+     тот самый 0.35, и та альфа, которой у `--accent` нет. Геометрия `0 3px 8px`
+     общая у обеих: `3 + 8 = 11 < 12` (row-gap стены), поэтому тень физически не
+     достаёт до соседней плитки. Hover меняет ТОЛЬКО силу — та же геометрия
+     значит, что композитор переиспользует кэш блюра и не переблюривает заново. */
+  --tile-shadow:0 3px 8px color-mix(in srgb, var(--accent) 35%, transparent);
+  --tile-shadow-hover:0 3px 8px color-mix(in srgb, var(--accent) 55%, transparent);
+  /* ─── Радиусы (D11) — шкала ЗАПИНЕНА на legacy-значениях ───
+     4px = чип (`static/css/base.css:241` дословно), 8px = база (это уже
+     --radius выше — НЕ переименовываем и не дублируем), 12/16/20 = крупные
+     поверхности. Только НОВЫЕ имена: --radius и --font-display удалять
+     нельзя, вьюхи ссылаются на них как `var(--x, fallback)` — без якоря
+     объявление становится циклическим и отбрасывается целиком.
+     Потребители (corners.css) берут значения формой `var(--radius-*, <fallback>)`.
+     Значения НЕ меняются по теме: геометрия — не цвет (см. комментарий
+     про [data-theme="light"] ниже). */
+  --radius-chip:4px;
+  --radius-sm:8px;
+  --radius-md:12px;
+  --radius-lg:16px;
+  --radius-xl:20px;
 }
 
 /* ─── Светлая тема (зеркало base.css light) ───
@@ -98,6 +148,18 @@
   --accent-glow:rgba(74,144,217,0.12);
   --brand:#34d399;
   /* ─── Светлые значения шкалы мокапа gallery-v3.html:34-45 (T10) ─── */
+  /* `--v2c-primary` ЕДИНСТВЕННЫЙ из десяти `--v2c-*`, у кого не было
+     светлого значения: тёмный `#6366f1` утекал в светлую тему, и на
+     самой глубокой светлой поверхности (`#e2e5f5`) давал 3.57:1 — ниже
+     порога мелкого текста WCAG AA (4.5:1). `#4338ca` — тот же
+     индиговый тон на два шага темнее: 6.31:1 на `#e2e5f5`, 6.96 на
+     `#eef0fa`, 7.90 на `#ffffff`. Взят с запасом от порога, чтобы
+     лёгкая правка поверхностей не обрушила контраст.
+     ВАЖНО: семейство `--v2c-*` — это шкала M3 (primary/surface/
+     on-surface/shadow), а НЕ цвета категорий тегов; палитра категорий
+     вынесена ниже отдельным блоком `--cat-*`.
+     Замер и границы правки — `MediaVaultLightContrast.test.ts`. */
+  --v2c-primary:#4338ca;
   --v2c-primary-container:rgba(99,102,241,0.12);
   --v2c-bg:#f5f5fa;
   --v2c-surface:#ffffff;
@@ -107,14 +169,28 @@
   --v2c-on-surface-variant:#62627f;
   --v2c-on-primary-container:#2f31a8;
   --v2c-shadow:rgba(90,100,180,0.25);
+/* Светлая палитра категорий. Значения измерены, не подобраны на глаз:
+     каждая держит ≥4.5:1 (WCAG AA, мелкий текст) на всех четырёх
+     светлых поверхностях; худшая пара general/`#e2e5f5` = 5.29.
+     Запас оставлен намеренно. Тёмные значения в `:root` — живые.
+     НЕ УДАЛЯТЬ как дубль FALLBACK_CAT_COLORS: их читает `var(--cat-*,
+     <server-hex>)` в задачах 23/24. До тех пор production-код сюда
+     НЕ смотрит (цвет чипа приходит из БД, `useTagCategories.ts:139`),
+     т.е. контраст категорий в светлой теме пока НЕ исправлен. */
+  --cat-artist:#991b1b;
+  --cat-copyright:#1e40af;
+  --cat-general:#5b5b6e;
+  --cat-character:#14532d;
+  --cat-meta:#454559;
   --glass-bg:rgba(255,255,255,0.55);
   --glass-border:rgba(255,255,255,0.75);
   --input-bg:rgba(30,30,60,0.05);
   --input-border:rgba(30,30,60,0.12);
-  /* Светлая тень наведения — акцент этого блока (#4a90d9 = --accent ниже).
-     Тот же литерал, не var(): причина в комментарии тёмного блока. */
-  --gv3-shadow-rest:0 12px 40px rgba(15,17,25,.18);
-  --gv3-shadow-hover:0 12px 40px rgba(74,144,217,.30), 0 0 0 1px var(--accent);
+  /* Светлая тень плитки (Todo 29). Слабее, а НЕ сильнее: на светлой поверхности
+     цветная тень при той же альфе читается тяжелее, поэтому светлой теме нужно
+     меньше. Геометрия та же — здесь меняется только цвет, как и у `--v2c-*`. */
+  --tile-shadow:0 3px 8px color-mix(in srgb, var(--accent) 24%, transparent);
+  --tile-shadow-hover:0 3px 8px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 html, body {

@@ -1,0 +1,160 @@
+/* GalleryChrome.css — the stylesheet half of GalleryChrome.vue, which owns the ONE
+   filled outline the settings toolbar and the top page-pager are drawn on.
+
+   Split out for the same reason `SettingsToolbar.css` was: the component's prose and
+   its declarations do not both fit under the 250-pure-LOC ceiling.
+   `<style scoped src="./GalleryChrome.css">` keeps the scoping.
+
+   ── THE TWO SURFACE VALUES, AND WHERE THEY CAME FROM ───────────────────────
+   `--v2c-surface` at 88% and the accent-at-8% hairline are the floating cards' own
+   values, transcribed: `.gv-header` (`AppHeader.css:53-60`) and `.gv-panel`
+   (`GallerySidebar.css:125-132`), which are identical to each other and to
+   what the toolbar card wore until the silhouette replaced its paint. They are
+   transcribed rather than re-derived — `surface-geometry.spec.ts` reads them here and
+   fails if one of the other three is edited and this is not.
+
+   They are on TWO elements, not one, and that is the whole of the difference from a
+   card. The fill carries the surface; the edge carries the hairline. A
+   single element with `fill` and `stroke` would centre the 1px stroke on the outline
+   and hang half of it over the page background, so the hairline is the same outline
+   evaluated at `inset: 0.5` (`GalleryChrome.vue`'s `HAIRLINE_INSET`) — the outermost
+   pixel, which is where a CSS border sits and the only place a border can sit without
+   the shape growing.
+
+   The third value these cards once shared — `blur(12px)` — is NOT here. The cards
+   carried it in the reference, where a glass card over a field of blobs is the whole
+   look; this build bans the property outright (`static/vue/src/mediavault/AGENTS.md`,
+   which killed the only thing it was drawn against with gen2), and a 30–90 element
+   silhouette plus a live pager is not a place to spend a compositor layer. The 88%
+   surface mix is opaque enough to read without it. `GalleryUiTokens.test.ts` fails
+   the build if either spelling of the property reappears under `views/gallery/ui/`.
+
+   ── POINTER EVENTS: THE REFERENCE'S OWN TWO DECLARATIONS ─────────────────────
+   `panel-notch.html:44` puts `pointer-events: none` on the bar and `:64` puts
+   `pointer-events: auto` on `.bar-content`. Ported as-is. The frames below carry no
+   paint and must not take a press; the rows inside them are the controls and must.
+   A silhouette that swallowed the press would make all nineteen toolbar controls and
+   every pager button dead — which `scripts/verify-overlay-geometry.mjs` probes at each
+   control's own centre, at five widths. */
+
+.gv-chrome {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  /* The silhouette's own depth, as a FLOOR rather than a height. It used to be worth
+     a floor because the readout under the pager was content on the page that the
+     silhouette does not cover, so the column had to be taller than the figure and the
+     wall below started after both. That readout is gone and the floor has stopped
+     binding: the column measures 101 — the 41px panel, the notch frame's 10px margin,
+     and the pager nav's own 38px card plus the 12px ladder margin it has always
+     carried — against a silhouette of 95, so the COLUMN is what sets the box and the
+     floor only keeps the last 6px of the notch (`NOTCH_PAD_BOTTOM`) painted at the
+     widths where the card is shorter than 38. It was the other way round at the
+     previous depth (a 113 floor over 105 of content), and the six px that changed
+     hands is why the first tile row now sits 22px under the figure rather than 16 —
+     6 of the nav's own margin plus the 16 below. Measured in Chromium at 1920, 1280,
+     860, 600, 375 and 320. */
+  min-height: var(--gv-chrome-height, 0px);
+  /*
+     THE GAP BELOW THE NOTCH. The owner pointed at the notch's underside meeting the
+     wall and asked for «отступ» — measured, the figure and the first row of tiles were
+     touching at exactly 0px, so the notch's bottom corners had nothing to read
+     against. `margin-bottom` and not `padding-bottom`: the silhouette is an SVG sized
+     from `--gv-chrome-height`, and padding here would sit inside this box and push the
+     wall without moving the figure, which is the reverse of what is wanted. 16px is
+     `.gv-main`'s own padding — the spacing ladder already in the file, not a new number.
+  */
+  margin-bottom: 16px;
+}
+
+/* ---------- the silhouette ---------- */
+.gv-chrome__shape {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  /* The drop-shadow travels with the painted alpha, so the notch carries its own
+     shadow rather than the shadow of the rectangle that contains it. The two layers
+     are the cards' own stack, written out because `filter` takes one function per
+     layer where `box-shadow` takes a comma-separated list. */
+  filter:
+    drop-shadow(0 1px 2px var(--v2c-shadow))
+    drop-shadow(0 4px 8px var(--v2c-shadow));
+  overflow: visible;
+  pointer-events: none;
+}
+
+.gv-chrome__fill {
+  fill: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+}
+
+.gv-chrome__edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  stroke-width: 1;
+}
+
+/* ---------- the two content frames ----------
+   IN FLOW, so the column's height is the content's real height — and with the readout
+   gone that height IS the figure: 41 + 10 + 38 = 89, plus the 12px bottom margin the
+   pager nav carries of its own accord, for the 101 the block above measures. An
+   absolutely-positioned frame would have let the wall start inside the figure instead.
+
+   `position: relative` with no offsets is for PAINT ORDER, not placement: a positioned
+   descendant paints after a static one, and the `<svg>` above is absolutely positioned,
+   so a static row would be painted under an 88%-opaque fill. */
+.gv-chrome__panel,
+.gv-chrome__notch {
+  position: relative;
+  pointer-events: none;
+}
+
+/*
+   THE PANEL IS A ROW, AND IT HAS BEEN SINCE 2026-10-12.
+
+   The frame used to hold the toolbar alone, so it needed no layout of its own and
+   the toolbar's `width: 100%` was the whole of the arrangement. It now holds the
+   sidebar toggle as well (the owner's «в самое начало панели сверху»), and one flex
+   row is what makes that addition free:
+
+     · `align-items: center` is the load-bearing half. The default is `stretch`,
+       which would make the toggle's 32px box take the frame's full 41px
+       cross-size and read as a control of a different shape from the strip's own.
+       Centred, the frame's height is still `max(32, 41) = 41` — the toolbar's own
+       number — so `GalleryChrome.vue`'s `read()` measures what it measured before
+       and `buildChromeShape` draws the identical silhouette. The notch is measured
+       off `.gv-pagination__card` (inside the frame below), which this cannot reach.
+     · `align-items: center` and NOT `flex-start` also keeps the frame's height
+       driven by its tallest child rather than by a stretched one, which is what
+       makes "the panel IS the toolbar row" true rather than approximately true.
+
+   `gap` is deliberately UNDECLARED. The strip already carries a 10px horizontal
+   inset (`SettingsToolbar.css`'s `padding: 3px 10px`) and the toggle carries a
+   matching 10px left margin of its own, so the two controls are separated by
+   exactly that inset and a `gap` here would be a third answer to the same spacing
+   question. `GalleryUiSidebarToggle.test.ts` asserts the absence.
+*/ 
+.gv-chrome__panel {
+  display: flex;
+  align-items: center;
+}
+
+/*
+   The notch's frame starts `SHOULDER_DROP` BELOW the panel's bottom edge — 10px, and
+   that is the shoulder's VERTICAL drop, which is what sets the notch's height. The
+   token keeps the reference's name `--gv-chrome-transition` because that is what the
+   reference calls the curve it ends on, but it carries the drop and not `TRANSITION`,
+   which is the same curve's HORIZONTAL sweep along the panel's underside and has no
+   vertical stake at all. Either way the two walls have finished converging by there and
+   the outline is straight (`panel-notch.html:196` ends its concave `C` there), so the
+   pager's own sides run flush against the walls for its whole height instead of poking
+   into the transition.
+
+   It is positioned by margin rather than by padding so that `GalleryChrome.vue`
+   measures the PAGER's box: a `padding-top` here would be inside
+   `getBoundingClientRect()` and the depth would be built out of its own padding.
+*/
+.gv-chrome__notch {
+  margin-top: var(--gv-chrome-transition, 0px);
+}

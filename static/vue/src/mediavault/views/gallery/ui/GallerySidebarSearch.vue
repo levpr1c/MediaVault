@@ -1,0 +1,698 @@
+<script setup lang="ts">
+// The panel's search block — the only writer of `query` in the sidebar, and the
+// only caller of `clearTags`.
+//
+// A child of `GallerySidebar.vue` rather than part of it, for the same reason the
+// reference has its own `GallerySearchField.vue`: this block owns the debounce, so
+// it owns everything the debounce touches — the draft text, the timer, its
+// teardown — and the sidebar itself then has no reason to know any of that exists.
+//
+// ── WHY A LOCAL `draft` EXISTS AT ALL ────────────────────────────────────────
+// The reference binds `:value="store.query"` and calls a second holder a bug: "a
+// second holder is how the sidebar's tag chip and the input end up disagreeing
+// about what is being searched, with neither one wrong." That rule assumes a
+// submit-on-Enter field, where the DOM value and the store value cannot diverge.
+//
+// Here they CAN, and must: `setQuery` writes straight through and the store does
+// NOT debounce, so this component supplies the 300ms. For those 300ms the input
+// legitimately holds text the store has not accepted. `draft` is therefore the
+// PENDING WRITE, not a second source of truth — it is re-synced from the store
+// whenever the store moves somewhere `draft` is not, so a `setQuery` from
+// anywhere else (todo 11's toolbar) still reaches the box.
+//
+// ── WHY `commit()` GUARDS ON EQUALITY ────────────────────────────────────────
+// `setQuery` resets the page to 1. Firing it for a value the store already holds
+// would turn a blur after an unchanged submit into a page jump the reader never
+// asked for.
+//
+// ── WHAT THE 2026-10-14 ADDITIONS ARE, AND WHAT THEY ARE NOT ─────────────────
+// Two owner asks landed on this block: todo 7, a menu of tag suggestions while
+// you type, and todo 8, «кнопка Reset all tags не вписывается» — replace it with
+// removable chips.
+//
+// NEITHER ADDED A HOLDER. That is the whole design constraint, and the header
+// above is why:
+//   · The CHIPS are a `computed` projection of `store.selectedTags`, and the ✕
+//     calls `store.toggleTag` — the same action a sidebar group chip's click
+//     calls. There is no local list to fall out of step with the store, because
+//     there is no local list. A chip can therefore never disagree with the group
+//     chip for the same tag, which is precisely the failure the rule above names.
+//   · A SUGGESTION calls that same `store.toggleTag`. It is not a privileged write
+//     path and it is not a second way to filter; see the model note below.
+//   · `open` and `active` below are VIEW state — a flag and an index. Neither is
+//     persisted, neither is read outside this template, and neither outlives the
+//     component.
+//
+// ── WHY A SUGGESTION IS A TAG AND NOT A QUERY (owner, 2026-10-14) ─────────────
+// The owner's report: «когда я в поиске пишу тег и жму enter, выбираю в выпадающем
+// меню, ОН ПОЧЕМУ НЕ ВЫБИРАЕТСЯ и НЕ ОТОБРАЖАЕТСЯ чуть ниже». `selectSuggestion`
+// used to write `draft = chip.tag` and commit it as a TEXT QUERY, so the wall
+// filtered on a substring while the chip row stayed empty — one panel, two
+// answers. Clicking that same tag in the group list below already produced a chip
+// (`GallerySidebar.vue:199` → `store.toggleTag`), which is exactly why the two
+// felt like different features.
+//
+// The model is therefore (a): THE FIELD IS A PICKER. Choosing a suggestion toggles
+// the tag in `selectedTags` and wipes the needle, so the basket is the one visible
+// statement of what is filtering and the box is only ever what you are typing into
+// it. Model (b) — tag equality PLUS a substring query — was rejected because it
+// answers two questions at once, and a reader cannot tell which of them emptied the
+// wall; this way the box is empty exactly when there is no text query, and the
+// chips are exactly `selectedTags`. The invariant the owner cares about is
+// therefore STRUCTURAL, not merely intended: the chip row is a `computed`, so the
+// rendered state cannot be anything other than the applied state.
+//
+// The one asymmetry worth naming: the menu is computed from `draft`, NOT from
+// `store.query`. For the 300ms of the debounce those differ by design, and a
+// menu that waited for the store would lag the reader's own typing by 300ms.
+
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+
+import { useGalleryStore } from '../../../stores/useGallery'
+import {
+  countTags,
+  tagDisplayName,
+  tagSuggestions,
+  type SidebarChip,
+} from './use-gallery-sidebar-groups'
+
+/** Search debounce, in milliseconds. */
+const SEARCH_DEBOUNCE_MS = 300
+
+/** The listbox the input's `aria-controls` names. A literal: one search block. */
+const LISTBOX_ID = 'gsb-suggestions'
+
+const store = useGalleryStore()
+const selectedCount = computed<number>(() => store.selectedTags.length)
+
+const draft = ref<string>(store.query)
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+// ── the suggestion vocabulary ───────────────────────────────────────────────
+// `countTags` is memoised on `store.items` because that computed depends on
+// nothing else; the per-keystroke `tagSuggestions` call is a map walk plus a sort
+// over the vocabulary. Passing the whole library is deliberate — `store.items` is
+// the library, not the page — so the menu cannot change its answers on page 2.
+const libraryCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.items))
+const suggestions = computed<readonly SidebarChip[]>(() => tagSuggestions(libraryCounts.value, draft.value))
+
+/** Whether the reader has asked for the menu. View state, never a stored value. */
+const open = ref(false)
+/** Index into `suggestions`, or `-1` for "nothing is pointed at". */
+const active = ref(-1)
+
+// The panel is open only when there is something in it. An empty field and an
+// unmatched needle both produce no suggestions, so both leave `role="listbox"`
+// out of the DOM rather than announcing an empty list.
+const panelOpen = computed<boolean>(() => open.value && suggestions.value.length > 0)
+
+/** The chips. A projection, never a copy that is written to. */
+const selectedChips = computed<readonly { tag: string; label: string }[]>(() =>
+  store.selectedTags.map((tag) => ({ tag, label: tagDisplayName(tag) })),
+)
+
+/**
+ * Whether `tag` is already filtering. A READ of the one holder, not a copy of it:
+ * a re-pick removes, so the menu has to be able to say so before the click.
+ */
+function isFiltered(tag: string): boolean {
+  return store.selectedTags.includes(tag)
+}
+
+function optionId(index: number): string {
+  return `gsb-suggestion-${index}`
+}
+
+function activeId(): string | undefined {
+  return panelOpen.value && active.value >= 0 ? optionId(active.value) : undefined
+}
+
+function cancelPending(): void {
+  if (searchTimer !== null) clearTimeout(searchTimer)
+  searchTimer = null
+}
+
+function commit(): void {
+  if (draft.value === store.query) return
+  store.setQuery(draft.value)
+}
+
+function closePanel(): void {
+  open.value = false
+  active.value = -1
+}
+
+function onInput(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  draft.value = target.value
+  // A new needle means a new menu: nothing carries over from the last one.
+  active.value = -1
+  open.value = true
+  cancelPending()
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    commit()
+  }, SEARCH_DEBOUNCE_MS)
+}
+
+/**
+ * Wipe the needle from BOTH holders or from neither.
+ *
+ * `draft` alone would leave the box empty while `store.query` still filtered —
+ * the exact divergence the pick above exists to end — and `store.setQuery` alone
+ * would leave the reader staring at a needle that no longer does anything. The
+ * guard keeps a pick that changes nothing from writing the store at all, which is
+ * the same reason `commit()` guards on equality.
+ */
+function clearNeedle(): void {
+  if (draft.value === '' && store.query === '') return
+  draft.value = ''
+  store.setQuery('')
+}
+
+/**
+ * Choosing a suggestion is a TAG FILTER, not a submit — and it is the SAME tag
+ * filter the group list below applies, because it is the same store action.
+ *
+ * The RAW key goes in, never `chip.label`: `reiko_kaneko` filters and
+ * `reiko kaneko` matches nothing, which is the same split `GallerySidebar.vue`
+ * documents for a chip's label.
+ *
+ * Toggle, so a second pick of the same tag REMOVES it. Idempotent-add was the
+ * alternative and it was rejected: it would give one tag two meanings depending
+ * on which of the two surfaces answered, and the group chip's own `toggleTag`
+ * removes. Because the outcome differs by state, an option that is already
+ * filtering is marked — `data-filtered` for the eye, an `aria-label` suffix for
+ * the reader, since `aria-selected` is already spoken for by the ACTIVE option.
+ *
+ * The trailing debounce is cancelled rather than left to fire: it would write the
+ * needle this pick just replaced, 300ms after the reader had already committed.
+ */
+function selectSuggestion(chip: SidebarChip): void {
+  cancelPending()
+  closePanel()
+  store.toggleTag(chip.tag)
+  clearNeedle()
+}
+
+/** Enter submits immediately — a trailing debounce must not hold a submitted query. */
+function onSubmit(): void {
+  cancelPending()
+  commit()
+}
+
+function clear(): void {
+  cancelPending()
+  closePanel()
+  clearNeedle()
+}
+
+/**
+ * The combobox keyboard. Six keys, and each one answers a question the reader can
+ * ask of a menu; nothing here reaches the store except `selectSuggestion`.
+ *
+ * Enter is the subtle one. With an option pointed at, it PICKS that option and
+ * does not also submit — two writes for one keypress is the race this block
+ * exists to not have. With nothing pointed at, it is the plain submit it has
+ * always been, so a keystroke is never hijacked by a menu the reader opened by
+ * accident.
+ *
+ * Escape closes the MENU and leaves the field alone. It is a menu key here: the
+ * ✕ in the row and the clear button are the field's own keys, and a reader who
+ * meant to wipe a half-typed query and got a menu dismissed instead has lost
+ * their text to a keystroke that advertised nothing else.
+ */
+function onKeydown(event: KeyboardEvent): void {
+  const count = suggestions.value.length
+  switch (event.key) {
+    case 'ArrowDown':
+      event.preventDefault()
+      if (!panelOpen.value) open.value = true
+      active.value = Math.min(active.value + 1, count - 1)
+      return
+    case 'ArrowUp':
+      event.preventDefault()
+      if (!panelOpen.value) open.value = true
+      active.value = Math.max(active.value - 1, 0)
+      return
+    case 'Enter':
+      if (panelOpen.value && active.value >= 0 && active.value < count) {
+        event.preventDefault()
+        const chip = suggestions.value[active.value]
+        if (chip !== undefined) selectSuggestion(chip)
+        return
+      }
+      onSubmit()
+      return
+    case 'Escape':
+      if (!panelOpen.value) return
+      event.preventDefault()
+      closePanel()
+      inputRef.value?.focus()
+  }
+}
+
+const inputRef = ref<HTMLInputElement | null>(null)
+
+watch(
+  () => store.query,
+  (next) => {
+    if (next === draft.value) return
+    draft.value = next
+    closePanel()
+  },
+)
+
+// A pending debounce must not outlive the component it would write through.
+onBeforeUnmount(cancelPending)
+</script>
+
+<template>
+  <div class="gsb-block">
+    <div class="gsb-field" data-testid="sidebar-search-row">
+      <div class="gsb-row" role="group" aria-label="Search">
+        <input
+          ref="inputRef"
+          class="gsb-input"
+          data-testid="sidebar-search"
+          type="search"
+          name="q"
+          autocomplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-label="Search"
+          :value="draft"
+          :aria-expanded="panelOpen"
+          :aria-controls="LISTBOX_ID"
+          :aria-activedescendant="activeId()"
+          placeholder="Search"
+          @input="onInput"
+          @keydown="onKeydown"
+          @blur="closePanel"
+        />
+        <button
+          v-if="draft !== ''"
+          class="gsb-clear"
+          type="button"
+          data-testid="sidebar-search-clear"
+          aria-label="Clear search"
+          @click="clear"
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!--
+        The menu. Absolutely positioned out of the row so the field keeps its own
+        geometry, and NOT `display: none` when shut: there is no element to render
+        at all, so a closed menu is absent from the accessibility tree rather than
+        an empty `listbox` a screen reader announces as one.
+
+        `li`/`ul` with explicit roles rather than a `div` pair: the semantics are
+        right already and the roles say so to a reader that never sees the tags.
+      -->
+      <ul
+        v-if="panelOpen"
+        :id="LISTBOX_ID"
+        class="gsb-listbox"
+        role="listbox"
+        aria-label="Tag suggestions"
+      >
+        <li
+          v-for="(chip, index) in suggestions"
+          :id="optionId(index)"
+          :key="chip.tag"
+          class="gsb-option"
+          role="option"
+          :aria-selected="index === active"
+          :data-tag="chip.tag"
+          :data-filtered="isFiltered(chip.tag) ? 'true' : undefined"
+          :title="isFiltered(chip.tag) ? 'Already filtering — choose to remove' : undefined"
+          :aria-label="
+            isFiltered(chip.tag) ? `${chip.label} (${chip.count}), already filtering` : undefined
+          "
+          data-testid="sidebar-suggestion"
+          @mousedown.prevent
+          @click="selectSuggestion(chip)"
+        >
+          <!--
+            The "this one is already filtering, choosing it removes it" mark.
+
+            Its own class and its own glyph rather than a wash, because the wash is
+            already the ACTIVE option's (`[aria-selected='true']` below) and a row
+            can be both. Rendered on EVERY row and hidden by CSS until the row is
+            marked, so no label is indented relative to its neighbours; `aria-hidden`
+            throughout, so the `aria-label` above stays the row's description and a
+            screen reader never reads a path.
+          -->
+          <svg
+            class="gsb-option-mark"
+            width="10"
+            height="10"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+          <span class="gsb-option-label">{{ chip.label }}</span>
+          <span class="gsb-option-count">{{ chip.count }}</span>
+        </li>
+      </ul>
+    </div>
+
+    <!--
+      The filter chips, which are what «Reset all tags» became.
+
+      A `<span>` per chip with a `<button>` ✕ inside, never a button inside a
+      button: the chip is not itself interactive — removing is the only action
+      there is — and nesting interactive elements is what makes a chip's own
+      keyboard behaviour undefined.
+
+      `white-space: normal` + `overflow-wrap: anywhere` on the label, stated for
+      the same reason `GallerySidebar.css:496-497` states them: `corners.css:69`
+      puts a global `white-space: nowrap` on `.gv-chip`, and the owner's rule is
+      that content is never dropped to fit. A tag wraps instead.
+    -->
+    <div v-if="selectedChips.length > 0" class="gsb-filters" data-testid="sidebar-filters">
+      <span
+        v-for="chip in selectedChips"
+        :key="chip.tag"
+        class="gsb-chip"
+        data-testid="sidebar-filter-chip"
+        :data-tag="chip.tag"
+      >
+        <span class="gsb-chip-label">{{ chip.label }}</span>
+        <button
+          class="gsb-chip-x"
+          type="button"
+          data-testid="sidebar-filter-remove"
+          :aria-label="`Remove tag filter ${chip.label}`"
+          @click="store.toggleTag(chip.tag)"
+        >
+          <svg
+            width="10"
+            height="10"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </span>
+
+      <!--
+        Clear-all, RESTYLED and MOVED. It used to be a line of 11px text under the
+        field reading «Reset all tags (3)»; the owner read it as not fitting, and
+        the reason is visible in the markup: a bare text line under a search box
+        belongs to no other control in this panel.
+
+        It is now the LAST item of the chip row — a ghost pill that borrows the
+        row's 4px radius and its 12px type, so it reads as one more thing in the
+        filter rather than a sentence about it. The count moved from the label to
+        `aria-label`: with one chip per filter the reader can count, and a screen
+        reader still gets the number.
+      -->
+      <button
+        class="gsb-reset"
+        type="button"
+        data-testid="sidebar-clear-tags"
+        :aria-label="`Clear all tag filters (${selectedCount})`"
+        @click="store.clearTags()"
+      >Clear all</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* Geometry is `GallerySearchField.vue` from the reference, unchanged: `gap: 4px`,
+   `padding: 6px 8px`, 12px text, a 12px clear glyph, `padding: 5px 8px` on the
+   clear button, and `outline: 2px solid …; outline-offset: -1px` on the input.
+   Colours map onto the M3 tokens; the reference's `--accent` ring is
+   `--v2c-primary` here.
+
+   No `margin: 0` anywhere: tokens.css's reset already zeroes every margin, so the
+   reference's "load-bearing" `margin: 0` on the note is dead code in this build. */
+
+/* ---------- the field ----------
+   The positioning context for the menu, and nothing else. It is a plain block so
+   the row below it is unaffected by the panel's flex context. */
+.gsb-field {
+  position: relative;
+}
+
+/* ---------- the row ---------- */
+.gsb-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gsb-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--v2c-on-surface);
+  background: var(--v2c-surface-container);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: 4px;
+  appearance: none;
+}
+
+.gsb-input::placeholder {
+  color: var(--v2c-on-surface-variant);
+}
+
+.gsb-input:focus-visible {
+  outline: 2px solid var(--v2c-primary);
+  outline-offset: -1px;
+}
+
+.gsb-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2c-on-surface-variant);
+  cursor: pointer;
+}
+
+/* ---------- the menu ----------
+   `top: 100%` puts it directly under the field, and `z-index` lifts it above the
+   tag groups below it — which are unpositioned, so any positioned box here wins
+   without one.
+
+   NO `backdrop-filter`: banned across the gallery surfaces, and unnecessary — the
+   menu is opaque `--v2c-surface-container-high`, so nothing behind it needs to
+   bleed through.
+
+   `max-height` is the panel's own arithmetic restated as a backstop. Eight rows
+   are 192px inside a 218px content box, so it is not reached today; it exists so
+   a vocabulary that grows past `MAX_TAG_SUGGESTIONS` scrolls the MENU rather than
+   running out through the card's own `max-height` and opening a second scroller. */
+.gsb-listbox {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 4px 0 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 192px;
+  overflow-y: auto;
+  background: var(--v2c-surface-container-high);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: 4px;
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
+}
+
+.gsb-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px;
+  font-size: 12px;
+  border-radius: 4px;
+  color: var(--v2c-on-surface);
+  cursor: pointer;
+}
+
+/* The active option is a WASH, not an ink change: the same reasoning
+   `GallerySidebar.css:516-520` records for a selected chip — the tag's own colour
+   is data, and overriding it would hide which tag is being pointed at. */
+.gsb-option[aria-selected='true'] {
+  background: var(--v2c-primary-container);
+  color: var(--v2c-on-primary-container);
+}
+
+.gsb-option:hover {
+  background: color-mix(in srgb, var(--v2c-on-surface-variant) 12%, transparent);
+}
+
+/* The label wraps rather than truncating, for the same reason the panel's chip
+   does: `corners.css:69` declares a global `white-space: nowrap` on `.gv-chip`,
+   and the owner's rule is that content is never dropped to fit. */
+.gsb-option-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The count states the body token itself, the way `GallerySidebar.css:552` does
+   for the sidebar's own chip counter — a `<span>` inside a control inherits that
+   control's computed family, which is correct today only because
+   `GalleryView.vue:371-376` reaches form controls through a `:deep()` type
+   selector. */
+.gsb-option-count {
+  flex-shrink: 0;
+  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-size: 11px;
+  opacity: 0.5;
+}
+
+/* ---------- the already-filtering mark ----------
+   Reserved on EVERY row and revealed by the parent's `data-filtered`, never
+   `v-if`ed per row: a row that grew 18px only when it had something to say would
+   indent its own label, which is the "some chips flush left, some indented"
+   defect `GalleryUiSidebarChipTextAlignment.test.ts` exists to keep out of the
+   SIDEBAR. Reserving the slot keeps every label on one left edge.
+
+   `align-self` because the row is `baseline`-aligned and a replaced element's
+   baseline is its bottom edge, which would drop the tick below the text.
+
+   No wash of its own — the wash is the ACTIVE option's, and a row can be both. */
+.gsb-option-mark {
+  flex-shrink: 0;
+  align-self: center;
+  width: 10px;
+  height: 10px;
+  visibility: hidden;
+  color: var(--v2c-primary);
+}
+
+.gsb-option[data-filtered='true'] .gsb-option-mark {
+  visibility: visible;
+}
+
+/* ---------- the filter chips ---------- */
+.gsb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 0;
+}
+
+/* The panel's own chip vocabulary and nothing else: `GallerySidebar.css:489-499`
+   gives a sidebar chip `border-radius: 4px`, `font-weight: 500` and 12px type
+   with the paint inline. A third chip shape in the same 260px panel would be a
+   thing the reader has to learn.
+
+   `max-width: 100%` is the constraint; the failure mode it used to cause —
+   ellipsis — is gone with the label's own wrapping rules. `display: inline-flex`
+   is here (the panel's chips do not declare one) because the ✕ is a child and
+   needs to sit on the label's baseline row. */
+.gsb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+  color: var(--v2c-on-surface);
+  background: color-mix(in srgb, var(--v2c-on-surface-variant) 12%, transparent);
+}
+
+.gsb-chip-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gsb-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+.gsb-chip-x:hover {
+  opacity: 1;
+}
+
+/* ---------- clear-all ----------
+   A ghost pill, last in the chip row. The 4px radius and the 12px type are the
+   panel's; what makes it read as a CONTROL rather than a fifth tag is the
+   outline, which no chip in this panel has, and the verb, which no tag has.
+   There is no transition on it, so nothing here owes a motion gate. */
+.gsb-reset {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2c-on-surface-variant);
+  cursor: pointer;
+}
+
+.gsb-reset:hover {
+  color: var(--v2c-on-surface);
+}
+
+/* One focus rule for every small control in this block. */
+.gsb-clear:focus-visible,
+.gsb-chip-x:focus-visible,
+.gsb-reset:focus-visible {
+  outline: 2px solid var(--v2c-primary);
+  outline-offset: 1px;
+}
+
+/* No transition on any control here, so no reduced-motion gate is owed — and
+   `GalleryUiFxMotionGates` pins this file's gate count at exactly 0. */
+</style>

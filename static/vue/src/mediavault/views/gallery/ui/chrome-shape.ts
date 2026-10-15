@@ -1,0 +1,336 @@
+/**
+ * The chrome silhouette — the settings toolbar and the top page-pager drawn as ONE
+ * filled outline with a concave bezier notch, the pager being the lower part of the
+ * same shape.
+ *
+ * ── WHY A PATH AND NOT TWO BOXES ───────────────────────────────────────────────
+ * Six generations of this chrome drew two bordered boxes and asked them to read as
+ * one figure — by tuning `border-radius`, by masks, by overlapping the pill 14px,
+ * then 2px, under the card. Every one of them failed for the same reason, which is
+ * not a style: two boxes have two borders, and a border is a LINE. The toolbar card's
+ * 1px bottom edge spans its full width and runs straight across the pager whatever
+ * the radius of either box. Measured in Chromium before this change: the card's
+ * bottom edge at y=146 and the pager's top at y=144 — the card's own hairline was
+ * visible crossing the seam.
+ *
+ * The fix is geometric, not stylistic. A single closed path has one outline and no
+ * interior edge, so there is nothing left to draw a line across. This is the shape
+ * the owner supplied: `panel-notch.html`'s `build()`, ported below.
+ *
+ * ── THE PORT ───────────────────────────────────────────────────────────────────
+ * The reference's path, in its own order, clockwise from the top-left corner:
+ *
+ *   `M left+r top`           the panel's rounded left corner
+ *   `H W V H`                across the SQUARE top, down the SQUARE right edge
+ *   `H xr+R`                  along the panel's bottom edge to the shoulder
+ *   `C …`                    CONCAVE, panel → the notch's right wall
+ *   `V yb-r`                 down the wall
+ *   `C …`                    CONVEX, the notch's bottom-right corner
+ *   `H xl+r`                  along the notch's bottom
+ *   `C …`                    CONVEX, the notch's bottom-left corner
+ *   `V H+R`                   up the left wall
+ *   `C …`                    CONCAVE, left wall → panel
+ *   `H left`                 along the panel's bottom edge to ITS OWN left edge
+ *   `V top+r A… Z`           up that edge, round the corner, close
+ *
+ * The last three lines are the panel's own rounded corner and they are what make the
+ * card flush with its column. See the note on the `H left` run at the bottom of this
+ * file for what happens when that run is a pixel further in.
+ * with the two control-point offsets `a = R*(1-k)` and `b = r*(1-k)` — the same
+ * "softness" idea as the reference's `K` slider, where a smaller `1-k` pulls the
+ * control points toward the ends and squares the join off.
+ *
+ * Two departures from the reference, both deliberate and both load-bearing:
+ *
+ *   * THE PANEL'S TOP-LEFT CORNER IS ROUNDED; ITS RIGHT EDGE IS SQUARE. The
+ *     reference's bar is full-bleed and square at BOTH ends, so the radius here is
+ *     already a departure, and it is kept only where the card has one: ours is a
+ *     floating glass card inset by `.gv-main`'s own 16px gutter and it has been
+ *     carrying `border-radius: 28px` on its left corner all along. The owner's own
+ *     instruction was that the right edge is NOT rounded, which is TOWARD the
+ *     reference rather than away from it — so the closing `A` arc is gone from the
+ *     right and the top edge runs straight to `right` before `V` drops the edge.
+ *     The left arc is still an `A` and not a cubic on purpose: a CSS
+ *     `border-radius` renders as a circular arc, so it is the faithful translation
+ *     of what the card already looked like.
+ *
+ *     One subpath is untouched by that. The outline is opened at `left+r` and
+ *     closed by `Z` at the same point, so removing the right arc removes one
+ *     segment from a single `M…Z` rather than opening a second one — the shape has
+ *     one outline either way, which is the invariant the whole silhouette rests on.
+ *     The same holds for the left: its corner is reached along the panel's own edge,
+ *     which changes where the wall is, never how many subpaths there are.
+ *   * `inset`. The reference draws a flat fill and no hairline; this app's cards
+ *     have a 1px accent-at-8% border, which is what the outline has to carry. A
+ *     stroke is centred on its path, so a 1px stroke drawn on the outer outline
+ *     would straddle it half in and half out. `inset` evaluates the SAME outline
+ *     moved in by a given number of pixels — every edge by `inset`, every radius by
+ *     `inset` — which is the exact offset for the straight runs and the circular
+ *     corners, and is what lets the hairline be drawn at `inset: 0.5` so a 1px
+ *     stroke lands wholly in the outermost pixel, where a CSS border sits.
+ */
+
+/** Everything the outline is built from. Every length is in CSS pixels. */
+export interface ChromeShapeParams {
+  /** The panel's own width — `.gv-main`'s content box, not the viewport's. */
+  readonly width: number
+  /** The panel's own height: where the toolbar row lives, measured, never assumed. */
+  readonly height: number
+  /** The notch's width. DERIVED FROM THE PAGER, not chosen: see `GalleryChrome.vue`. */
+  readonly notchWidth: number
+  /** How far the notch hangs below the panel's bottom edge. */
+  readonly notchDepth: number
+  /** `R`: the concave shoulder's HORIZONTAL reach, out from the wall along the panel's
+   *  underside. Separate from `shoulderDrop` because the owner wanted a wide droplet
+   *  AND a shallow one, and a single radius cannot be both. */
+  readonly transition: number
+  /** The shoulder's VERTICAL drop, from the panel's bottom edge to where the wall goes
+   *  straight. This is what sets the notch's height; `transition` sets its sweep. */
+  readonly shoulderDrop: number
+  /** `r`: the convex radius at the notch's bottom corners. */
+  readonly corner: number
+  /** The panel's own corner radius — all FOUR of the panel's corners, `RADIUS` in
+   * `GalleryChrome.vue`. It is 13, the owner's own number, which is under the panel's
+   * half-height so the clamp below no longer binds; see the note on `radius` in the
+   * body for what that used to be. */
+  readonly radius: number
+  /** `k`: 0–1. The control-point softness; 0 is a hard step, 1 the reference's longest sweep. */
+  readonly softness: number
+  /** Move the whole outline inward by this many pixels. Defaults to 0 (the outer edge). */
+  readonly inset?: number
+}
+
+/** The path, plus the y the shape reaches — the SVG's `viewBox` height. */
+export interface ChromeShapePath {
+  readonly d: string
+  readonly bottom: number
+}
+
+/**
+ * The notch's box: how wide it is across, and how far it hangs below the panel's
+ * underside. THE ONE UNIT the chrome animates in, and the reason it is a type
+ * rather than two numbers in a `ref` is below.
+ */
+export interface NotchBox {
+  readonly width: number
+  readonly depth: number
+}
+
+/** A notch that is not there. The whole point of the animation is reaching it. */
+export const NOTCH_CLOSED: NotchBox = { width: 0, depth: 0 }
+
+/**
+ * ── HOW THE NOTCH COLLAPSES, AND WHY IT IS NOT A `transition` ON `d` ──────────
+ * `GalleryChrome.vue` owns the flight; these two functions are its arithmetic, kept
+ * here because they are pure, total, and the only place the answer can be proved
+ * without a browser.
+ *
+ * **THE DEFECT THIS EXISTS FOR.** The pager is `v-if="store.paginationVisible"`, so a
+ * single page unmounts it. The chrome measured the pager's CARD and returned early
+ * when the card was absent — which is what left the LAST measured box (442 × 38) in
+ * the shape forever: the outline went on drawing a 474 × 54 notch around a pager
+ * that no longer existed, and the toolbar's bottom edge wore an empty white tab.
+ * `notchTargetOf` is the fix at the level of the question: an absent card measures
+ * ZERO, so the target is the closed box and the shape has nothing left to draw.
+ *
+ * **WHY NOT `transition: d`.** A path interpolates only between two paths with the
+ * SAME command sequence — same commands, same order, same count. These two are
+ * recomputed from four measured numbers, and the whole point of the closed shape is
+ * that its commands COLLAPSE onto each other (`H` runs of zero length, `V` runs of
+ * zero length, degenerate arcs), so there is no second command sequence to
+ * interpolate toward. A `d` transition would either snap or silently interpolate
+ * garbage, and it would not reintroduce the thing that is actually forbidden here:
+ * the panel and the notch are ONE fused outline because "one outline has no interior
+ * edge to draw" (`GalleryPagination.vue`'s WHY). Splitting them to animate would put
+ * the toolbar's 1px bottom edge back across the seam.
+ *
+ * **SO THE NUMBERS MOVE AND THE PATH IS REBUILT.** Every intermediate frame is the
+ * SAME `buildChromeShape` call with a smaller `notchWidth` / `notchDepth` / `corner`
+ * / `shoulderDrop` / `transition`, so every frame is one closed subpath with one
+ * outline — the invariant the whole silhouette rests on holds on every frame of the
+ * flight, not only at the ends.
+ *
+ * **WHY `corner` IS NOT A PARAMETER OF THE FLIGHT.** It is not missing: it is
+ * already derived. `buildChromeShape` clamps `r = min(CORNER - inset, N / 2)`, and
+ * `N` falls to zero with `notchWidth`, so the bottom corners close themselves as the
+ * notch narrows and are exactly zero at the end. Handing `lerpNotch` a fourth number
+ * would be a second answer to a question the shape already answers.
+ */
+
+/**
+ * The notch's box for a measured pager, and the CLOSED box when there is no pager.
+ *
+ * The two terms are not independent and never travel alone: `pagerWidth <= 0` and
+ * `pagerHeight <= 0` are treated as the same fact, because a half-measured pager is
+ * not a shape — it is a measurement that has not happened yet. Returning zero for
+ * both is what makes the intermediate frames of the flight well-formed; a notch that
+ * narrowed while keeping its depth would draw a spike.
+ */
+export function notchTargetOf(
+  pagerWidth: number,
+  pagerHeight: number,
+  margin: number,
+  shoulderDrop: number,
+  padBottom: number,
+): NotchBox {
+  if (!(pagerWidth > 0) || !(pagerHeight > 0)) return NOTCH_CLOSED
+  return { width: pagerWidth + 2 * margin, depth: shoulderDrop + pagerHeight + padBottom }
+}
+
+/**
+ * One frame of the flight: the box `t` of the way from `from` to `to`.
+ *
+ * `t` is the caller's EASED progress, not elapsed time — the easing curve and the
+ * reduced-motion decision belong to the component that owns the clock, and a
+ * `lerp` that also decided the curve would be a second place to get motion wrong.
+ * `t` is clamped, so a frame that overshoots by a millisecond lands ON the target
+ * rather than past it.
+ */
+export function lerpNotch(from: NotchBox, to: NotchBox, t: number): NotchBox {
+  const k = t < 0 ? 0 : t > 1 ? 1 : t
+  return {
+    width: from.width + (to.width - from.width) * k,
+    depth: from.depth + (to.depth - from.depth) * k,
+  }
+}
+
+/** The reference's `f` (`panel-notch.html:165`): two decimals, no trailing zeros. */
+function f(value: number): string {
+  return String(Number(value.toFixed(2)))
+}
+
+/** Never negative. A negative length in a path is not a shape; it is a reversed edge. */
+function atLeastZero(value: number): number {
+  return value > 0 ? value : 0
+}
+
+/**
+ * The reference's four guards, verbatim, and they are all four still.
+ *
+ * Six attempts at this shape failed to self-intersect at the widths nobody opened the
+ * demo at, so the constraints are not decoration:
+ *
+ *   * `N = min(N, W - 40)` — a notch wider than the panel minus its own margins has
+ *     no shoulders left; the two concave curves would start past each other.
+ *   * `R = min(R, (W - N) / 2 - 4)` — same reason, for the shoulder's own reach: two
+ *     `R`s have to fit in the panel's width outside the notch.
+ *   * `r = min(r, N / 2)` — a bottom corner wider than half the notch closes into a
+ *     lens rather than two corners, and the two `C`s cross.
+ *   * `R + r > D` → rescale — the shoulder (which needs `R` of vertical room) and the
+ *     bottom corners (which need `r`) share one notch. If together they exceed the
+ *     depth, the straight run between them has negative length and the wall runs
+ *     backwards. Scaling BOTH by `D/(R+r)` preserves their proportion and the
+ *     invariant exactly.
+ *
+ * Two more are this port's own, and both exist because of `inset` and because the
+ * panel is a card rather than a full-bleed bar:
+ *
+ *   * the radii are floored at 0 — at the narrowest viewport the guards above can
+ *     drive a radius below zero, and a negative arc radius makes the browser drop
+ *     the arc rather than shrink it;
+ *   * `radius ≤ height / 2` — the same clamp CSS applies to `border-radius` on a box
+ *     whose corners would otherwise overlap down the shorter side. It STAYS, because a
+ *     radius that outgrows the panel's height is what makes the outline cross itself,
+ *     and nothing else here would catch it. What changed is that it no longer binds: the
+ *     panel is 41px tall, so the cap is 20.5, the old 28 was silently drawn at that cap
+ *     and read as half-circles, and the owner's 13 sits under it and is drawn as asked.
+ */
+export function buildChromeShape(params: ChromeShapeParams): ChromeShapePath {
+  const inset = atLeastZero(params.inset ?? 0)
+
+  // The OUTER box, and the inner one the outline is offset to. Both are measured in
+  // the same origin: y=0 is the shape's outer top edge.
+  const outerBottom = params.height + params.notchDepth
+  const top = inset
+  const left = inset
+  const right = params.width - inset
+  const panelBottom = params.height - inset
+  const innerBottom = outerBottom - inset
+  const span = atLeastZero(right - left)
+
+  // The notch stays CENTRED on the outer panel, not on the inset one: a symmetric
+  // inset moves both walls by the same amount, so the midpoint is unchanged.
+  const cx = params.width / 2
+
+  // ── the four guards ────────────────────────────────────────────────────────
+  // `N` is clamped to 0 FIRST, because `R`'s own guard reads it. Leaving the raw
+  // value in place let `R` be computed against a NEGATIVE `N`, which widens its
+  // ceiling instead of narrowing it — at width 20 and depth 0 that put the shoulder
+  // past the panel and `xl - R` went to -6. Clamping first is what makes `R` a
+  // function of the final notch rather than of an intermediate one.
+  let N = atLeastZero(Math.min(params.notchWidth - 2 * inset, span - 40))
+  let R = Math.min(params.transition - inset, (span - N) / 2 - 4)
+  let S = Math.min(params.shoulderDrop - inset, innerBottom - panelBottom)
+  let r = Math.min(params.corner - inset, N / 2)
+  // The guard is on the VERTICAL budget: the drop and the bottom corners share the
+  // notch's depth, and `R` — which now only sweeps sideways — is not part of it. That
+  // separation is the point of the split; testing `R + r` here would rescale the sweep
+  // for a depth problem it no longer has any part in.
+  if (S + r > innerBottom - panelBottom) {
+    const scale = (innerBottom - panelBottom) / (S + r)
+    S *= scale
+    r *= scale
+    R *= scale
+  }
+  R = atLeastZero(R)
+  S = atLeastZero(S)
+  r = atLeastZero(r)
+
+  // `radius ≤ height / 2` is still the CSS clamp, and it is still load-bearing — a radius
+  // past half the panel's height draws corner pairs that overlap down the shorter side,
+  // and this is the only thing that stops them. It is not the binding term any more:
+  // 13 fits inside a 41px panel with 7.5px to spare, where the 28 this replaced was
+  // drawn at the cap of 20.5. Every one of the panel's corners draws the same clamped
+  // radius, so how many of them there are never changes what the cap hands out.
+  const radius = atLeastZero(Math.min(params.radius - inset, (panelBottom - top) / 2, span / 2))
+
+  const xr = cx + N / 2
+  const xl = cx - N / 2
+  const yb = innerBottom
+  // The shoulder is an ELLIPSE, not a circle: `R` is how far it sweeps along the
+  // panel's underside, `S` how far it falls. `a` therefore splits into one control
+  // offset per axis — scaling x by R and y by S is what makes the sweep stay wide
+  // while the drop stays shallow. The reference's `a = R*(1-k)` is this with R === S.
+  const ax = R * (1 - params.softness)
+  const ay = S * (1 - params.softness)
+  const b = r * (1 - params.softness)
+
+  const d = [
+    // The panel, with ALL FOUR corners rounded. The owner asked for «скруглить все углы
+    // верхней панели» — the right edge had briefly been square on request, and the two
+    // bottom corners were always sharp. All four are the card's own `radius` now.
+    //
+    // The top-left and top-right arcs are `A` and not cubics on purpose: `border-radius`
+    // renders as a circular arc, so the arcs are the faithful primitive. The bottom pair
+    // is where the panel meets the wall and the notch springs from it — rounding those
+    // takes a bite out of the panel's underside next to each shoulder, which is the
+    // point: the card stops being a rectangle with a tab under it.
+    `M${f(left + radius)} ${f(top)}`,
+    `H${f(right - radius)}`,
+    `A${f(radius)} ${f(radius)} 0 0 1 ${f(right)} ${f(top + radius)}`,
+    // Down the right wall to the panel's own bottom-right corner, rounded…
+    `V${f(panelBottom - radius)}`,
+    `A${f(radius)} ${f(radius)} 0 0 1 ${f(right - radius)} ${f(panelBottom)}`,
+    // …then left along the panel's underside to where the notch's right shoulder begins.
+    `H${f(xr + R)}`,
+    `C${f(xr + ax)} ${f(panelBottom)} ${f(xr)} ${f(panelBottom + ay)} ${f(xr)} ${f(panelBottom + S)}`,
+    `V${f(yb - r)}`,
+    `C${f(xr)} ${f(yb - b)} ${f(xr - b)} ${f(yb)} ${f(xr - r)} ${f(yb)}`,
+    `H${f(xl + r)}`,
+    `C${f(xl + b)} ${f(yb)} ${f(xl)} ${f(yb - b)} ${f(xl)} ${f(yb - r)}`,
+    `V${f(panelBottom + S)}`,
+    `C${f(xl)} ${f(panelBottom + ay)} ${f(xl - ax)} ${f(panelBottom)} ${f(xl - R)} ${f(panelBottom)}`,
+    // …and left along the underside to the panel's bottom-LEFT corner, rounded too.
+    `H${f(left + radius)}`,
+    `A${f(radius)} ${f(radius)} 0 0 1 ${f(left)} ${f(panelBottom - radius)}`,
+    // …and up the left wall to the top-left corner. The run to it is `H left`, not the
+    // `H left + radius` this used to be: that put the arc's endpoints on the same x and
+    // made the corner a vertical chord, leaving 18px of dead space on the left. See the
+    // commit that fixed it.
+    `V${f(top + radius)}`,
+    `A${f(radius)} ${f(radius)} 0 0 1 ${f(left + radius)} ${f(top)}`,
+    'Z',
+  ].join(' ')
+
+  return { d, bottom: outerBottom }
+}

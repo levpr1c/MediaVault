@@ -24,7 +24,7 @@
 //   unmount. No orphan players: overlay div is removed, video paused.
 
 import { reactive } from 'vue'
-import type { GalleryItem } from '@/mediavault/stores/useGallery'
+import type { GalleryFile as GalleryItem } from '@/mediavault/views/gallery/core/types'
 import type { CatItem, LightboxFile } from '@/components/Lightbox.vue'
 import { FALLBACK_CAT_COLORS, chipBg } from '@/shared/color'
 

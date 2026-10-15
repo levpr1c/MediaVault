@@ -1,0 +1,263 @@
+/* GalleryEmptyState.css — the stylesheet half of GalleryEmptyState.vue.
+   Split for the same reason the reference split its own (`GalleryPagination.css:1-3`)
+   and this build's sidebar (`GallerySidebar.css:1-10`): the SFC's prose plus its
+   declarations do not both fit the 250-pure-LOC ceiling.
+   `<style scoped src="./GalleryEmptyState.css">` keeps the scoping.
+
+   ── NO CARD. NO RADIUS. NO BORDER. NO SHADOW. ─────────────────────────────────
+   Not an omission — the point (`GalleryEmptyState.vue:69-73`): "a heading and a line
+   of prose, centred, with no card and no radius around it. The point is that it READS
+   as an answer — a bordered box would read as chrome." Every geometry below is that
+   file's `:73-129`, value for value. */
+
+/* ---------- the wrapper ----------
+   The ROOT carries no padding and no min-height: `GalleryView.vue` reserves no space
+   for an empty slot, and a wrapper that always held 48px of padding would hold it
+   whether or not there was anything to say. The padding lives on the body, which
+   only exists when there IS something to say. */
+.gv-empty {
+  display: block;
+}
+
+/* `GalleryEmptyState.vue:73-80`, verbatim. */
+.gv-empty__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 16px;
+  text-align: center;
+}
+
+/*
+  The loading body is FLUSH: its height is the packer's `containerHeight`, set
+  inline, and it must reserve exactly the wall's footprint with no padding added on
+  top of it. The status line is absolutely out of the flow for the same reason — it
+  must not consume a row of the geometry the skeleton is reproducing.
+*/
+.gv-empty__body--flush {
+  position: relative;
+  padding: 0;
+  justify-content: flex-start;
+}
+
+/* The title IS a heading, so the display face applies — at the reference's own
+   empty-state size (`GalleryEmptyState.vue:85-91`, `mediavault.css:70`).
+
+   THE PORT ADDS THE FALLBACK LITERAL, and it is a MediaVault rule rather than a
+   mockup one. `style.css:76` declares `--font-display` and this build's reads are
+   `var(--token, <literal>)` by contract — the self-reference invariant recorded at
+   `style.css:37-41`: a bare `var(--x)` becomes CYCLIC if `--x` is ever removed from
+   `:root`, which is guaranteed-invalid, and the browser then drops the whole
+   declaration. The mockup could write the bare form because its `tokens.css`
+   declared the token at `:root` and shipped with the component in one bundle.
+
+   The literal is `style.css:76`'s own stack, Unbounded FIRST — reversing it
+   silently kills the heading hierarchy, which is why that comment exists. */
+.gv-empty__title {
+  margin: 0;
+  font-family: var(--font-display, 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--v2c-on-surface);
+}
+
+/* The query, quoted. `GalleryEmptyState.vue:95-101`. `overflow-wrap: anywhere` is
+   what keeps a 40-character unbroken query from widening the whole column.
+
+   ── THE MONOSPACE STACK IS GONE (2026-10-11) ─────────────────────────────────
+   This rule was `font-family: ui-monospace, monospace`, transcribed from the
+   mockup, where the surrounding surface was a code view. There is no code view in
+   this gallery: no file ID is ever rendered here, no byte string, no diff, no
+   terminal — only a search query the reader typed. So the `mono` had no surface to
+   serve, and it was not merely off-system but actively unresolvable: MediaVault
+   loads exactly two families (`style.css:7` IBM Plex Sans, `:15-17` Unbounded at
+   400/600/700) and NO monospace face at all. `ui-monospace` is a UA keyword, so
+   the line rendered in whatever font the OS happened to pick — a THIRD family,
+   on ONE line of ONE state, that no other screen in the build shows.
+
+   It is also redundant with what this rule already does. The mockup's argument for
+   `mono` was that a proportional face makes two different queries look identical;
+   that distinction is already carried by the ACCENT colour on the next line and by
+   this being the only coloured element in the body, so removing the family costs
+   the reader nothing.
+
+   `--font` with the `style.css:66` literal as its fallback — the same
+   self-reference contract `GalleryEmptyState.css:44-56` records for
+   `--font-display` two rules above. A bare `var(--font)` would be CYCLIC if the
+   token were ever removed, and the browser would drop the declaration. */
+.gv-empty__query {
+  margin: 0;
+  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-size: 13px;
+  color: var(--v2c-primary, #6366f1);
+  overflow-wrap: anywhere;
+}
+
+/* `GalleryEmptyState.vue:103-108`. */
+.gv-empty__sub {
+  margin: 0;
+  max-width: 420px;
+  font-size: 12px;
+  color: var(--v2c-on-surface-variant);
+}
+
+/* `GalleryEmptyState.vue:110-119`: `padding: 6px 12px`, transparent background, a
+   1px border and no fill — the same outlined rule the toolbar uses, for the same
+   reason. `border-radius: 4px` matches the reference's own chip step
+   (`corners.css:60`); this build ships no `--radius-sm`. */
+.gv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gv-empty__clear {
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  color: var(--v2c-on-surface);
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.gv-empty__clear:hover {
+  border-color: var(--v2c-primary, #6366f1);
+  color: var(--v2c-primary, #6366f1);
+}
+
+.gv-btn:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 1px;
+}
+
+/* ---------- the loading status ----------
+   Out of flow, above the skeleton, so the packer's height is reproduced exactly. */
+.gv-empty__status {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--v2c-on-surface-variant);
+}
+
+/* ---------- the skeleton ----------
+   `position: relative` + absolutely-placed tiles, because that is how the real wall
+   is built (`GalleryTile.vue:241-253`): the packer hands back `x`/`y` in
+   container-local pixels and the tile translates to them. A flex or CSS-grid
+   skeleton would lay itself out a SECOND way and would drift from the wall the
+   moment the density changed. This one cannot drift — it is the same function.
+
+   `gap` is NOT written here: the 12px is already inside every `x` and every `width`
+   the packer produced, so writing it again would double it. */
+/*
+  `width: 100%` is what makes the ResizeObserver meaningful. An inline width derived
+  from the measured width would measure itself: the first observation is 0, the packer
+  returns `colWidth: 0`, the skeleton is written at 0 wide, and it observes 0 forever.
+  Being a plain block that fills `.gv-main` gives the observer the same box the wall
+  measures, which is the whole reason the two agree.
+*/
+.gv-skeleton {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0;
+}
+
+/*
+  The shimmer, `background-position` on a gradient — the SAME property the prism
+  gradient moves, deliberately: one motion vocabulary for the whole mockup, and it is
+  paint-only, so a 30-tile skeleton does not force the compositor to re-layer 30
+  elements per frame. The flat surface under it is the tile's own
+  (`GalleryTile.vue:262-264`), so a skeleton tile and a loaded tile share a colour.
+
+  `infinite alternate` with no delay and no per-tile offset: all the tiles breathe
+  together. A staggered shimmer would need 30 keyframe sets or 30 inline
+  `animation-delay`s, and neither is worth a decoration.
+
+  `border-radius: var(--radius-md)` is J4, verbatim from the tile: a skeleton that
+  changed corner shape would read as a different component, not a pending one.
+*/
+.gv-skeleton__tile {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  border-radius: var(--radius-md);
+  background-color: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+  background-image: linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in srgb, var(--v2c-on-surface) 6%, transparent) 50%,
+    transparent 80%
+  );
+  background-size: 240% 100%;
+  animation: gv-skeleton-sweep 1.2s ease-in-out infinite alternate;
+}
+
+/*
+  1.2s and the 100deg / 20-50-80 stop placement are INVENTED, and they are the only
+  invented values in this file. The rule they serve is the reference's: a skeleton
+  must move, or a reader cannot tell it from a wall that failed to paint. The
+  duration is the shortest that still reads as a sweep at a glance without looking
+  like a progress indicator — a longer one implies a wait that is not happening,
+  because there is no request here.
+*/
+@keyframes gv-skeleton-sweep {
+  from {
+    background-position: 140% 50%;
+  }
+  to {
+    background-position: -40% 50%;
+  }
+}
+
+/* `180ms` / `ease-out` / `from { opacity: 0; translateY(6px) }` / `backwards` are
+   J6 verbatim (`GalleryTile.vue:270-274`): one entrance duration for the whole app.
+   `backwards` is load-bearing — it fills the `from` frame before the animation
+   starts, so the prose never paints at full opacity for a frame first. */
+.gv-empty__body {
+  animation: gv-move-empty-in 180ms ease-out backwards;
+}
+
+@keyframes gv-move-empty-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* ---------- reduced motion ----------
+   Gate 1/2 — the empty state's entrance. Its OWN block: removing it disables exactly
+   one behaviour and leaves the state itself intact.
+
+   It never sets `display`, `visibility` or `opacity`. A motion gate that hides
+   content would leave a reduced-motion reader looking at an empty wall with no
+   explanation of why, which is the exact failure this component exists to prevent —
+   the wall would be blank AND silent. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-empty__body {
+    animation: none;
+  }
+}
+
+/* Gate 2/2 — the skeleton sweep, separately, for the same reason. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-skeleton__tile {
+    animation: none;
+  }
+}
+
+/* Gate 3/3 — the clear button's hover tint, separately again. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-empty__clear {
+    transition: none;
+  }
+}

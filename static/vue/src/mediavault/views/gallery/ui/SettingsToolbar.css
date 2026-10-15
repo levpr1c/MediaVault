@@ -1,0 +1,362 @@
+/* SettingsToolbar.css — the stylesheet half of SettingsToolbar.vue.
+   Split for the same reason the reference split `GalleryPagination.css:1-14`: the
+   SFC's prose plus its declarations do not both fit the 250-pure-LOC ceiling.
+   `<style scoped src="./SettingsToolbar.css">` keeps the scoping. */
+
+/* ---------- the strip ----------
+   `GalleryToolbar.vue:146-157`, nearly verbatim: `display: flex; align-items: center;
+   gap: 8px`. The reference's `width: 100%; min-width: 0` are kept
+   because a flex item's automatic minimum size is its min-content width, and
+   without them the strip would refuse to shrink inside the animating sidebar.
+
+   `flex-wrap` is DELIBERATELY NOT DECLARED. A declared `flex-wrap` is the exact
+   regression the reference's toolbar suite exists to prevent (`GalleryToolbar.vue:141-145`);
+   nowrap is the default, so the row can never grow a second one.
+
+   `overflow-x: auto` is the one addition that changes how the row behaves, and
+   it is forced by arithmetic rather than taste: seven nowrap groups carry ~1.3k px of intrinsic width against ~1.1k px of
+   column at 1440 with the sidebar open. The strip becomes its own scroll container
+   so the ROW stays one row at every width and the PAGE never scrolls sideways. It
+   is the mechanism todo 14 extends at the mobile breakpoint; adopting it here is
+   what makes "no flex-wrap at desktop" achievable at all with seven groups.
+   (`overflow-y` is declared too — not as a behaviour, but to STOP that axis
+   being a scrollport at all. See it at the declaration.)
+
+   ── THIS ROW NO LONGER PAINTS ITS OWN SURFACE ───────────────────────────────
+   The strip is CONTENT drawn on the silhouette in `GalleryChrome.css`, not a card of
+   its own, and that is what finally made the toolbar and the top pager one figure
+   rather than a pill under a box: two boxes have two borders, and the toolbar card's
+   1px bottom edge is the line that ran across the seam. `background`, `border-radius`,
+   `box-shadow`, `backdrop-filter` and the visible `border` all moved to the SVG
+   (`GalleryChrome.css`'s `.gv-chrome__fill` / `.gv-chrome__edge`), which is where the
+   single outline and its single blur live.
+
+   The ONE thing kept here is `border: 1px solid transparent` — not for a visible edge,
+   which is the SVG's, but because it is the 1px ring the SVG's hairline is painted in.
+   It occupies layout. Deleting it would make this row 39px instead of 41px and every
+   number derived from the toolbar's height — including the drawer's `--gsb-top` —
+   would silently be two short. `surface-geometry.spec.ts` asserts the ring is there
+   for that reason.
+
+   ── WHY THE PADDING IS 3px AND NOT THE HEADER'S 9px ──────────────────────────
+   Because the strip's HEIGHT is load-bearing, not decorative — but only in the
+   DRAWER, which is the one world left where the panel is an overlay over this
+   strip. There, `--gsb-top` is the chrome silhouette's bottom edge plus the 16px
+   gutter already in `.gv-main`, and `sidebar-geometry.spec.ts` pins that arithmetic.
+   The header's own `9px 14px` would eat into the gutter the drawer is supposed to
+   clear, and growing it further would slide the silhouette under a control the drawer
+   panel is meant to clear. So the row is sized to FIT the box that arithmetic already
+   reserved, and the height follows its tallest control rather than being chosen: a
+   33px button + 3 + 3 + the ring's 2 is 41px. It was 38 against the reference's 30px
+   button, and it grew to 41 because the owner asked for the strip's text 2px larger —
+   the padding was deliberately NOT retuned to hold the height where it was, because
+   holding it there would have meant taking the type back down.
+   `sidebar-geometry.spec.ts` records the height with that reason attached.
+
+   Above the breakpoint nothing depends on this height any more, and that is worth
+   stating rather than leaving as a fossil: the sidebar is a COLUMN there and the
+   silhouette is in `.gv-main`, so the two are 16px apart by box adjacency and
+   not by arithmetic. The height is kept as it is measured rather than returned to
+   the header's 9px, because `sidebar-geometry.spec.ts` still derives the drawer's
+   offset from this 41 and a second height would mean re-deriving it.
+
+   The horizontal inset is a separate constraint from the vertical one: the
+   silhouette's 20px effective top corners curve back inward well before the content's
+   bottom edge, so a row with no side padding would set its first control against the
+   corner arc rather than inside the card. 10px is what clears it. */
+.gv-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* THE FLEX ITEM SINCE 2026-10-12, and this is the declaration that keeps the
+     sidebar toggle from being a defect. The strip used to be the only child of
+     `.gv-chrome__panel`, so its sizing came from `width: 100%` alone. It is now the
+     SECOND child of a flex row (`GalleryChrome.css`), after the toggle, and this
+     says explicitly what the default already did: take the whole line, and give
+     back whatever the toggle occupies.
+
+     `flex-grow: 1` can never bind (the basis is already 100% and the line is full),
+     so what matters is `flex-shrink: 1` alongside `min-width: 0` — the strip
+     absorbs the toggle's 42px and can shrink past its min-content width, which is
+     what turns the squeeze into SCROLLING rather than into a second row or a
+     chrome that overflows its column. `GalleryUiSidebarToggle.test.ts` pins both
+     halves, because the strip going `flex: none` is exactly how this would
+     regress and nothing else in the suite would notice. */
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 10px;
+  overflow-x: auto;
+  /* ITEM 5b: `overflow-y` is DECLARED here, and `hidden` is the only value that
+     works. `overflow-x: auto` alone does NOT leave the other axis at `visible` —
+     per CSS Overflow §3, when one axis is not `visible` and the other is, the
+     `visible` one computes to `auto`. So the strip, 39px tall, was a scrollport
+     in BOTH axes; the sort menu, a 107px descendant of it, enlarged that
+     vertical scroll range, and focusing an item inside the menu then scrolled the
+     strip and dragged the whole row out of its own clip. That was measured in
+     Chromium at 1440x900 — `.gv-toolbar.scrollTop === 73` with the menu open.
+     `hidden` removes the scrollport in that axis. `visible` would not: it would
+     compute back to `auto`, which is why this is a declared value and not an
+     omission. */
+  overflow-y: hidden;
+  background: transparent;
+  border: 1px solid transparent;
+  pointer-events: auto;
+}
+
+/* `GalleryToolbar.vue:161-166`, verbatim including `min-width: 0` and `gap: 4px`. */
+.gv-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: none;
+}
+
+/* ---------- the button ----------
+   `GalleryToolbar.vue:172-185`: `padding: 5px 8px`, `font-size: 12px`,
+   `white-space: nowrap`, `border: 1px solid transparent`, `background: transparent`.
+
+   Everything above is the reference's own value, transcribed — EXCEPT the font, which
+   the owner asked to be 2px larger. It is the one declaration on this rule that is not
+   a transcription, and it is called out at the declaration itself, because it is the
+   one that moves the strip's height and therefore `--gsb-top`.
+
+   The reference writes NO radius here because `.gv-btn` (corners.css) IS the radius
+   scale entry and a local literal would fork it. `.gv-btn` is `var(--radius-sm, 8px)`
+   (`corners.css:51-52`), and `8px` is used literally because this build ships neither
+   `.gv-btn` nor `--radius-sm`.
+
+   8px and not the 12px of `--radius-md`, which the sidebar toggle uses: these buttons
+   are 30px tall, and 12px is 0.4 of that — the outline closes into a stadium and the
+   active control reads as a lozenge, which is the exact appearance the reference's
+   header (`GalleryToolbar.vue:1-17`) is written against. 8px is 0.27 of the height and
+   stays an outline. `corner-shape: squircle` (`corners.css:82-86`) is deliberately NOT
+   added: it is progressive-enhancement-only in the reference and would be a second
+   opinion about shape with no source for this surface.
+
+   `flex: none` is the addition that matters: without it a shrinking button would
+   compress its own label mid-collapse instead of letting the strip scroll. */
+.gv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v2c-on-surface-variant);
+  font-family: inherit;
+  /* 14px, not the reference's 12px: the owner asked for the strip's own text two
+     pixels larger. It is the tallest thing in the row, so the row's height follows it
+     — a 33px button against a 30px one, and the strip goes 38 → 41. That 41 is the
+     panel `GalleryChrome.vue` measures and the base `--gsb-top` is derived from;
+     `sidebar-geometry.spec.ts` re-derives both from the rendered strip. */
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  /* `GalleryToolbar.vue:184` — `var(--transition, 0.2s ease)` written out, because
+     this project ships no `--transition` token. */
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.gv-btn:hover {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+  color: var(--v2c-on-surface);
+}
+
+/* OUTLINED, NEVER FILLED — `GalleryToolbar.vue:193-198`, verbatim in intent. An
+   accent border on a TRANSPARENT background; `background: transparent` is restated
+   rather than omitted, because the whole rule is the statement. A filled pill per
+   group would turn the hairline strip into a row of lozenges, which is what the
+   reference's header (`GalleryToolbar.vue:1-17`) is explicitly against. */
+.gv-btn[aria-pressed='true'] {
+  border-color: var(--v2c-primary, #6366f1);
+  background: transparent;
+  color: var(--v2c-on-surface);
+}
+
+/* `GalleryToolbar.vue:200-203`, verbatim. */
+.gv-btn:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 1px;
+}
+
+/* ---------- the SECOND prism carrier ----------
+   The ACTIVE DENSITY control. Prism site 2/2, alongside `<b>Vault</b>` in
+   `AppHeader.vue`; the keyframes are declared once, globally, in that file.
+
+   Ported verbatim from `HomeVision2f.vue:758-773` (`.v2c-pill-label`), which is the
+   text-clipped variant — the `blur(12px)` filled variant at `:544-563` would be a
+   filled background, which is precisely what the outlined-active rule forbids.
+
+   `background-color` stays `transparent` (inherited from `.gv-btn`): only the
+   background IMAGE is set, and `background-clip: text` paints it inside the glyphs
+   only. The accent BORDER still reads, so the control announces itself as active
+   exactly as the reference's outlined rule requires.
+
+   `--glow-accent` is left unset, as in `AppHeader.css`: it is the reference's
+   per-tile accent hook and there is no per-group accent in this design, so the
+   gradient runs on the `--v2c-primary` fallback the reference itself specifies. */
+.gv-group[data-group='density'] .gv-btn[aria-pressed='true'] {
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 30%, #ff8c00),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 25%, #40e0d0),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #6366f1),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 35%, #a855f7),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080)
+  );
+  background-size: 300% 300%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: v2f-prism-shift 4s ease-in-out infinite alternate;
+}
+
+/*
+  The active density button is the one control whose text is `transparent`, so the
+  strip's own `transition: color` would animate an invisible colour there. Its
+  animation is the gradient shift; nothing else about it moves.
+*/
+
+/* ---------- reduced motion ----------
+   Gate 1/2 — the prism shift. Its OWN block, in this component, so removing it
+   disables exactly one behaviour and nothing else.
+
+   It never sets `display`, `visibility` or `opacity`. A motion gate that hides
+   content would leave a reduced-motion reader with an active density button whose
+   label has been made invisible and never repainted — the worst possible outcome,
+   because the control would still be there and still say nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-group[data-group='density'] .gv-btn[aria-pressed='true'] {
+    animation: none;
+  }
+}
+
+/* Gate 2/2 — the hover tint, separately, for the same reason. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-btn {
+    transition: none;
+  }
+}
+
+/* ---------- ITEM 5 · the sort menu ----------
+   The `sort` group is ONE button + a menu, not a button set (owner 2026-10-14).
+   It opens INSTANTLY — deliberately NO `transition` and NO `animation` on any
+   `.gv-menu*` rule (`GallerySortMenu.test.ts` asserts the absence), so there is
+   nothing to gate and the file stays at exactly two reduced-motion blocks. The
+   checked entry reuses the strip's own outlined
+   treatment (`.gv-btn[aria-pressed='true']`), restated for `aria-checked`.
+
+   `position: relative` IS GONE from `.gv-sort-wrap`, because the wrap is no
+   longer the menu's positioning context: the menu is TELEPORTED to `<body>`
+   (ITEM 5b, below). Keeping it would have been a second, dead, positioning
+   context on a wrapper that now holds one button. */
+.gv-sort-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.gv-sort-caret {
+  margin-left: 4px;
+}
+
+/* ITEM 5b · WHY THE MENU IS `fixed`, HAS NO `top`/`left`, AND HAS NO `min-width`.
+
+   The menu used to be `position: absolute` at `top: calc(100% + 4px); left: 0`
+   inside `.gv-sort-wrap`, and that was the whole defect. `.gv-toolbar` is a
+   scroll container (`overflow-x: auto` above), so an absolutely-positioned
+   descendant of it is CLIPPED to a box 39px tall that a 107px menu cannot fit
+   in — the menu was never fully painted — and, being an overflowing descendant of
+   a scrollport, it also ENLARGED that scroller's vertical overflow range, which
+   is what let `focus()` scroll the strip and blank the row. Both go away when
+   the menu is a child of `<body>` instead.
+
+   `fixed` rather than `absolute` because `getBoundingClientRect()` reports
+   VIEWPORT coordinates: a fixed box is placed in the same space, so the anchor
+   writes the rect straight out with no scroll offset to add back and none to go
+   stale. `top`/`left` are absent for the same reason — the geometry is decided in
+   JS from the trigger's rect (`placeSortMenu`), and a declarative `top` here
+   would only be a value the inline style immediately overrides.
+
+   `min-width: 100%` HAD TO BE DELETED, not adjusted: at `position: fixed` with no
+   declared width, a percentage resolves against the INITIAL CONTAINING BLOCK —
+   the viewport — so the menu would have stretched to 1440px. The width is now a
+   concrete px value chosen from the natural width and the trigger's own width
+   and clamped to the viewport, which is also what makes it never overflow.
+
+   `z-index: 30` is unchanged in value but now counts from the ROOT stacking
+   context rather than from inside the strip, which is the only place it can
+   count at all: the strip establishes none, so inside the old subtree this value
+   competed only with siblings. */
+.gv-menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--v2c-primary, #6366f1);
+  border-radius: 8px;
+  background: var(--bg, #121212);
+}
+
+.gv-menu-item {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.gv-menu-item[aria-checked='true'] {
+  border-color: var(--v2c-primary, #6366f1);
+  background: transparent;
+  color: var(--v2c-on-surface);
+}
+
+/* ---------- ITEM 5 · THE STRIP'S OVERFLOW CUE ----------
+   Measured at 1440x900: `scrollWidth 1164` against `clientWidth 1088`, so the
+   `All` per-page button (x = 1453, 36 wide) sat past the clip. Reachable by
+   scrolling and silently not, which is the defect.
+
+   The 76px cannot be reclaimed, so the overflow is made INTENTIONAL instead: an
+   opaque plate with a fade on its leading edge, so the cut is visibly a cut and
+   not a rendering mistake, and a button that takes the reader to the end.
+
+   `position: sticky` + `right: 0` is what makes this an affordance rather than
+   another hidden control — it rides the VISIBLE right edge of the scrolling
+   strip. Sticky resolves against the nearest scrollport, so it needs no
+   `position` on `.gv-toolbar` (which `GalleryUiSurfaceGeometry` pins to none).
+
+   `align-self: stretch` + zero vertical padding + `border: none` so the cue takes
+   the row's existing 33px line height and cannot disturb the 41px the panel
+   measures — the strip's height is load-bearing for `--gsb-top`
+   (`sidebar-geometry.spec.ts`).
+
+   The fade is `background`, NOT `backdrop-filter`: blurring the strip would have
+   meant a stacking context and a filter over the very surface that clips. */
+.gv-scroll-cue {
+  position: sticky;
+  right: 0;
+  align-self: stretch;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px 0 4px;
+  border: none;
+  background: linear-gradient(to right, transparent, var(--bg, #121212) 40%);
+  color: var(--v2c-on-surface-variant);
+  cursor: pointer;
+}
+
+.gv-scroll-cue:hover {
+  color: var(--v2c-on-surface);
+}
+
+.gv-scroll-cue:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: -2px;
+}

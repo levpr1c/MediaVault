@@ -1,0 +1,562 @@
+/* GalleryPagination.css — the stylesheet half of GalleryPagination.vue.
+   Split out because the owner caps every file at 250 lines — the reference's own
+   note at `GalleryPagination.css:1-3` says exactly this, and `GallerySidebar.css:1-10`
+   in this build made the same call. Read through the SFC:
+   `<style scoped src="./GalleryPagination.css">` keeps the scoping.
+
+   ── NO `max-width` ANYWHERE IN THIS FILE ──────────────────────────────────────
+   Load-bearing, not taste (`GalleryPagination.vue:17-22`): the row has to span the
+   wall's width and centre itself inside it. A capped row is a centred control strip
+   sized for one line, which at 42 pages clips the ellipsis row and re-creates the
+   1060px container cap that killed two earlier generations. Centring is therefore
+   declared as centring — a full-width flex column with `align-items: center` — and
+   never approximated by a sized box with auto margins.
+
+   ── ONE CUSTOM PROPERTY, AND WHERE IT IS DECLARED ────────────────────────────
+   `--gv-pager-wide` lives on `.gv-pagination` below, NOT on `:root`. This sheet is
+   loaded through `<style scoped>`, which appends the scope attribute to the last
+   compound selector: a `:root` written here compiles to `:root[data-v-…]`, and
+   `<html>` does not carry that attribute, so the declaration would never take effect.
+   `--gv-pager-wide` is not referenced in the media query either, because a custom
+   property is not resolved in an `@media` condition — the 860px in the `@media` below
+   is that same number written out, and the spec asserts the two agree. */
+
+/* ---------- the nav ---------- */
+.gv-pagination {
+  /* The width at which the compact pill gives way to the full number row. Not
+     referenced in the `@media` below — a custom property is not resolved in an
+     `@media` condition — so it is asserted equal to that block's literal instead of
+     being silently allowed to drift from it. */
+  --gv-pager-wide: 860px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  /* `templates/shared/gallery.html:92` `margin-bottom: 12px` for the top bar — the
+     spacing-ladder value the wall also uses, never 14 or 18. */
+  margin-bottom: 12px;
+  /* The row is a control and takes presses; the silhouette behind it is decoration
+     that must not. Ported from `panel-notch.html:64`, and the frame this nav sits in
+     (`GalleryChrome.css`) is `pointer-events: none` for the same reason. */
+  pointer-events: auto;
+}
+
+/*
+   ── THE CHROME SURFACE, THE BELOW SEAM ONLY ───────────────────────────────────
+   Three declarations, transcribed value for value from the cards this file's siblings
+   wear — `.gv-header` (`AppHeader.css:53-60`) and `.gv-panel`
+   (`GallerySidebar.css:125-132`), and from the silhouette `GalleryChrome.css` now
+   paints for the toolbar: 88% surface mix, a 1px accent-at-8% hairline, and the
+   two-layer `--v2c-shadow`. The radius is NOT one of the three —
+   see below for why, and for why it is not one of the four it used to be.
+
+   It is the BELOW seam alone that carries them. The ABOVE seam has no surface of its
+   own any more: it is drawn on the toolbar's silhouette, in the same path as the
+   toolbar, and a second glass rectangle there would be a second outline — which is
+   the seam-crossing line this change exists to delete.
+
+   `backdrop-filter` is NOT here, and not on the wall or the tiles either: it is
+   banned outright in this build (`static/vue/src/mediavault/AGENTS.md`) now that
+   the bento photo zone it belonged to died with gen2. The 88% surface mix is what
+   carries the card on its own — see `GallerySidebar.css` for the same swap on the
+   panel, and `GalleryUiTokens.test.ts` for the guard.
+
+   ── AND IT IS THE SIZE OF THE SWITCHER, NOT THE WIDTH OF THE WALL ────────────
+   `width: auto` + `align-self: center` are the two declarations that answer the
+   owner's "shrink the bottom panel to the size of the page switcher". The base rule
+   above gives this nav `width: 100%`, and as a flex item of `.gv-main` it also
+   inherits that column's `stretch` — so without BOTH of these it is a full-width
+   card, and a card that is 1612px wide is not a switcher at any radius.
+
+   `padding: 3px 10px` is the switcher's own inset, declared verbatim below for the
+   ABOVE seam's card, so the two bars are the same box rather than two similar ones.
+   Measured in Chromium at 1920 with the sidebar open: the below seam was
+   1612 × 72 and is 444 × 40, against the above seam's 442 × 38 — the remaining 2px on
+   each axis is this card's own 1px hairline, which the silhouette carries for the
+   other one.
+
+   `border-radius: 13px` is the OWNER'S number and it is deliberately its own. It is
+   not transcribed from a sibling — the header pill is 28 and the sidebar card is 14 —
+   and asserting it equal to either is what this paragraph exists to forbid. It does
+   coincide with the silhouette's own `RADIUS` of 13 (`GalleryChrome.vue`), which is a
+   fact about the two numbers rather than a reason for either of them.
+
+   It is still NOT set to the switcher's value, because the switcher has no radius of
+   its own: its corners are the silhouette's 13px top corners (`RADIUS`) and the
+   notch's 14px bottom ones (`CORNER`).
+*/
+.gv-pagination[data-placement='below-wall'] {
+  /*
+     THE OWNER'S SPACING REQUEST, and the only asymmetry the file has left.
+     The TOP panel's offset is `.gv-chrome`'s own `margin-bottom: 16px`
+     (`GalleryChrome.css:69`) and the bottom bar had NONE — the switcher sat flush
+     against the last row of tiles, with nothing to read against. This is that same
+     16px, on the same side of the figure the chrome's is on.
+
+     `margin-top`, and not `padding`: the top offset is a margin, so matching it
+     with padding would make the two ends differ in kind as well as in number, and a
+     padded box is a different box — the switcher's measured 40px would become 56.
+     `margin-top` and not `margin-bottom`: the base rule above already spends this
+     element's bottom margin on the 12px below it, and the gap that is missing is
+     the one ABOVE it.
+
+     16 is a step on the project's own spacing ladder (4, 8, 12, 16, 20, 24, 32, 40,
+     48) and it is the SAME number `.gv-chrome` uses, so the two ends are symmetric
+     by arithmetic rather than by eye.
+  */
+  margin-top: 16px;
+  /* Item 2 — the pill is the size of the switcher. `3px 10px` is the switcher's own
+     inset (see the ABOVE seam's card below); it was `6px 10px`, which made this bar
+     6px taller than the one it mirrors. */
+  width: auto;
+  align-self: center;
+  padding: 3px 10px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
+}
+
+/*
+   ── THE ABOVE SEAM: no box of its own, positioned by the silhouette ───────────
+   Two placements, one component, one store — and the above seam is not a second
+   pager with a surface. Its card is a pure inset: 10px on each side is the gap
+   between the pager's own controls and the silhouette's notch walls, and the card's
+   box is what `GalleryChrome.vue` measures to size the notch around it. Nothing about
+   this rule paints, so nothing here can draw a line across the seam.
+
+   There is deliberately NO `gap` on this seam any more. It used to be
+   `calc(8px + var(--gv-chrome-below))` — the silhouette's leftover depth below the
+   pager, `CORNER + NOTCH_SLACK` from `GalleryChrome.vue` — and its only job was to push
+   the READOUT clear of the notch's bottom corners. The readout is gone, and with it the
+   need. What is left is the anatomy: the card's bottom edge is `NOTCH_PAD_BOTTOM`
+   (6px, measured) above the notch's own bottom edge, so nothing laid here can reach it.
+   The bottom corners themselves are NOT below that line any more — they begin 14px
+   above it, inside the card's own last row — so what keeps them off the card is
+   horizontal: they reach 14px in from the walls and the card stops 16px short of them,
+   which is the clamp on `CORNER` in `GalleryChrome.vue` and the reason the radius is not
+   a free number.
+*/
+
+.gv-pagination[data-placement='above-wall'] > .gv-pagination__card {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  width: auto;
+  padding: 3px 10px;
+}
+
+/* The card wrapper, for the seam that does NOT shrink to its content. */
+.gv-pagination__card {
+  width: 100%;
+}
+
+/* gallery.js:167 `justify-content: center; gap: 6px`. */
+.gv-pagination__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  /*
+     `nowrap`, and the reason it can be: the number row is not on screen below
+     `--gv-pager-wide`, and above it the widest window this store can produce has been
+     measured. On pages 6 and 7 of 42 — the only two windows carrying both ellipses,
+     and so the widest this pager ever gets — the row is 468px and the card 488px with
+     its 10px of padding, against the 552px the wall has at the narrowest viewport
+     that reaches the expanded state. 64px of slack, and the gap grows with the
+     viewport from there. The previous `flex-wrap: wrap` is what produced three rows
+     and a 132px-tall pager at 600px, which is the bare-strip layout this change
+     replaces.
+  */
+  flex-wrap: nowrap;
+}
+
+.gv-pagination[data-placement='above-wall'] .gv-pagination__row {
+  width: auto;
+}
+
+.gv-pagination__numbers {
+  /* `none` is the RESTING state and the media query at the foot of this file is what
+     turns the row on. Declaring it the other way round is not a style preference: it
+     was measured, and a base of `flex` leaves both forms on screen at every width,
+     which overflows the wall by 57px at 600px and scrolls the page sideways. */
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+
+/*
+   ── THE COMPACT FORM: `⟨ 7 / 42 ⟩`, the resting state ────────────────────────
+   Rendered at EVERY width and shown by CSS only at the narrow one, so no JS media
+   query is involved — this build permits exactly one (`(hover: hover) and
+   (pointer: fine)`, `use-hover-preview.spec.ts`).
+
+   The numbers themselves are NOT in the resting state: `store.pageEntries` stays in
+   the DOM untouched and is hidden with `display: none`, which takes those buttons out
+   of the tab order and out of the accessibility tree rather than leaving 18 of them
+   reachable and invisible. Nothing about what a page number DOES changes with the
+   width — only whether it is on screen — so both seam instances stay interchangeable.
+*/
+.gv-pagination__compact {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--v2c-on-surface-variant);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  /* It USED to be redundant for a screen reader and hidden from it with an
+     `aria-hidden` on the element, on the grounds that the readout beside it announced
+     `Page 7 of 42 · 1260 items` at every width. The owner removed that readout, so the
+     `aria-hidden` is gone too — see the SFC's compact-form comment. What is left here
+     is only the layout half of that decision: `nowrap`, so the two halves cannot break
+     onto two lines inside a 161px notch. */
+  white-space: nowrap;
+}
+
+.gv-pagination__compact-page {
+  color: var(--v2c-on-primary-container);
+  background: var(--v2c-primary, #6366f1);
+  border-radius: 8px;
+  font-weight: 600;
+  padding: 3px 6px;
+}
+
+/* ---------- the step buttons ----------
+   Legacy `.page-prev_next` (mediavault.css:176-182): transparent, 13px, 5px 12px,
+   `min-height: 32px`.
+
+   ── THE RADIUS, AND WHY IT IS 12 AND NOT 8 ─────────────────────────────────────
+   OVERTURNED, with the old reason recorded rather than deleted. This was `8px`
+   — the `.gv-btn` entry of the corner scale (`corners.css:52`,
+   `var(--radius-sm, 8px)`) — and the comment that justified it read: NOT
+   `--radius-md` (12px), because the page-number buttons are 30px tall, where 12px is
+   0.4 of the height and "closes the outline into a stadium".
+
+   That argument was sound FOR WHAT IT WAS MEASURING, and what it was measuring is
+   gone. A 1px `border-color` at 8% alpha is the most shape-sensitive thing a control
+   can wear — an arc is a few pixels of a hairline, so a radius that rounds too far
+   flattens the edge it was supposed to soften. The current page no longer wears that
+   outline: it wears a 12% PLATE (see the `[aria-current='page']` rule below), and a
+   12% plate cannot close into a stadium. At 12px on a 30px button this is a
+   squircle, and the chip reads as one rounded control rather than as a lozenge — which
+   is the owner's third complaint about the old shape («слишком резкая форма»).
+
+   Two further reasons the number is a TOKEN rather than a literal. The scale it is
+   taken from is the one `corners.css` already reads for every other gallery surface —
+   `--radius-sm` for `.gv-btn`, `--radius-md` for `.gv-tile`, `--radius-lg` for
+   `.gv-panel` — so the pager joins that ladder instead of carrying a private number.
+   (The old comment claimed this build "ships neither `.gv-btn` nor `--radius-sm`".
+   Both ship: `corners.css:52` and `mediavault/style.css:127`. The claim described a
+   port that is no longer true, and it was the reason the literal survived.) And
+   `--radius-md` has NO light override, which is correct rather than a gap:
+   `style.css:124` states that radius values do not vary by theme because
+   «геометрия — не цвет».
+
+   It is declared ONCE for the class, so the resting box and the selected one are the
+   same shape. A control whose SHAPE changes when it is selected is the same defect as
+   a marker that appears on state change, wearing a different hat — and the step
+   button shares the declaration, so the row carries one radius rather than two.
+
+   `position: relative` is for the visually-hidden label below, which is taken out of
+   flow and would otherwise position against `.gv-pagination__card` instead of its own
+   button.
+
+   There was a third member here — `.gv-pagination__size` — for the page-size radio
+   group that used to live in this bar. It moved to the toolbar; see the SFC header.
+   No selector below styles a control this file no longer renders. */
+.gv-pagination__step,
+.gv-pagination__num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md, 12px);
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Legacy `.page-num` (mediavault.css:315-320), with 6px softened to the shared
+   radius entry so every control in the row reads one shape. */
+.gv-pagination__step {
+  position: relative;
+  gap: 4px;
+  min-height: 32px;
+  padding: 5px 12px;
+  /* `transparent`, not the legacy accent-8% hairline, and the reason is measured
+     rather than stylistic. That hairline was invisible when this button sat directly
+     on the wall; inside the chrome silhouette's notch it catches the notch's own
+     surface and draws a box around each chevron, which is two shapes where the owner
+     asked for one silhouette. `transparent` keeps the 1px — so the button is exactly
+     the same box it was, and turning a page still cannot reflow the row — and hands
+     the hairline to `:hover`, which is where `.gv-pagination__num` below already puts
+     it. */
+  border: 1px solid transparent;
+  color: var(--v2c-on-surface-variant);
+  font-size: 13px;
+  line-height: 1.4;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+/*
+   In the compact state the step buttons are the notch's `⟨` and `⟩` — the words go,
+   the chevrons stay, which is the shape the owner drew. The word is NOT deleted and
+   NOT `display: none`: the `<svg>` is `aria-hidden`, so this `<span>` is the button's
+   ENTIRE accessible name, and removing it from the accessibility tree would leave a
+   pair of buttons that announce nothing at all. This is the standard visually-hidden
+   pattern instead — out of flow, one pixel, clipped — so the name survives and the
+   glyph does not. `--gv-pager-wide` puts it back in flow.
+*/
+.gv-pagination__step-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.gv-pagination__num {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  /* The transparent resting border keeps every page button the same box whether or
+     not it is the current one, so turning a page cannot reflow the row. */
+  border: 1px solid transparent;
+  color: var(--v2c-on-surface-variant);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+/*
+   The native `disabled` attribute is the whole mechanism
+   (`GalleryPagination.vue`, the `NATIVE :disabled` block); these three declarations
+   only make it LOOK disabled.
+*/
+.gv-pagination__step:disabled {
+  opacity: 0.3;
+  cursor: default;
+  pointer-events: none;
+}
+
+.gv-pagination__step:hover:not(:disabled),
+.gv-pagination__num:hover:not(:disabled) {
+  background: var(--v2c-state-hover);
+  color: var(--v2c-on-surface);
+}
+
+.gv-pagination__num:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+}
+
+/* The step button's hairline comes back on hover, for the same reason the number's
+   does above. Both rules are needed: `.gv-btn`'s own `transition` list in
+   `SettingsToolbar.css` does not include `border-color`, so without a transition here
+   the border would appear with no fade and read as a flash rather than a state. */
+.gv-pagination__step:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+}
+
+/*
+   mediavault.css:323 — the current page is the ONLY marked control in the gallery.
+   THAT PRINCIPLE SURVIVES THIS CHANGE and is the reason the rest of it does: the
+   toolbar is a hairline strip where seven marked pills would read as a row of
+   lozenges, while the pager carries exactly one selection per instance and has to be
+   findable at a glance across 42 pages. The two rules differ because the two surfaces
+   differ. The prism gradient is still NOT applied here, for the same reason it never
+   was: the design contract allows exactly two prism carriers and both are spoken for.
+
+   ── WHAT IS OVERTURNED: "accent-filled" MEANS TONAL, NOT SATURATED ──────────────
+   The owner's word was «яркая, перенасыщенная заливка». This was
+   `background: var(--v2c-primary, #6366f1)` — the same hue as every M3 surface in
+   this build, at one hundred percent, on a 30px control — and it was also the reason
+   the control had to be painted TWICE: a bar in that same token would have been
+   invisible on it, so the bar was given the on-primary colour instead (see the
+   `::after` rule below, which no longer needs that argument).
+
+   The fill is now `--v2c-primary-container`: the M3 slot whose entire job is
+   "this surface carries the primary hue, quietly" — 12% of the same indigo. Chosen
+   from THIS build's own layer (`mediavault/style.css:78`, `:163`) and not imported
+   from another one, which is what «не новая палитра» means here; the approved
+   reference spends the same slot the same way, as a soft ring around a selected
+   marker next to a chip that fills from the low-emphasis surface tiers
+   (`HomeVision2f.vue:695-700` and `:718-737`) — that is a precedent for RESTRAINT,
+   and its palette belongs to its own build.
+
+   Three properties make it work, and none of them is a new hue:
+
+     * the fill is declared in BOTH themes with the same value, so the chip needs no
+       fallback literal and the two themes cannot fork it. Nineteen `:root` tokens
+       here have no light override and that is recorded debt; adding a twentieth was
+       not on the table, and this adds none.
+     * the text is `--v2c-on-primary-container`, the pair the scale ships for exactly
+       this surface (`#d6d7ff` on the dark `#1a1c26`, `#2f31a8` on the light
+       `#ffffff`). Composited off those token values over the 0.12 plate it measures
+       ≈10.7:1 dark and ≈8.5:1 light — far above the 4.5:1 floor
+       `MediaVaultLightContrast.test.ts` holds the primary to.
+     * the hairline carries the findability that a 12% plate deliberately gives up.
+       It spends the `1px solid transparent` the resting state already declares, so
+       turning a page still cannot reflow the row, and its `22%` is the exact mix the
+       step button already uses for its own hover edge (`:339`) — one vocabulary for
+       "an edge is showing", not two.
+
+   `.gv-pagination__compact-page` above is DELIBERATELY still the full-strength
+   primary, and the reason it is a separate decision rather than an oversight: it is a
+   different control at a different width. It is a padded badge inside a `⟨ 7 / 42 ⟩`
+   read-out, where a solid token against bare text is what separates the number from
+   its `/ 42`, and it is the only statement of position a reader has at that width.
+   (Its own pair, `#d6d7ff` on `#6366f1`, measures ≈3.2:1 — under AA for small text.
+   Recorded, not changed: that is the compact state's contrast question, it predates
+   this work, and it was not what the owner photographed.)
+
+   The MARKER IS THE CHIP, and the bar under it is gone — see the `::after` rules.
+*/
+.gv-pagination__num[aria-current='page'] {
+  background: var(--v2c-primary-container);
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+  color: var(--v2c-on-primary-container);
+  font-weight: 600;
+}
+
+.gv-pagination__step:focus-visible,
+.gv-pagination__num:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 1px;
+}
+
+/* ---------- `fx-underline`: the sweep's COLOUR, and nothing else (2026-10-11) ----
+   RESTORED. The classes are on the page-number buttons (`GalleryPagination.vue`'s
+   numbers-row comment) and the entire effect — the `::after` bar, its
+   `scaleX(0) → scaleX(1)`, the 0.3s ease and its `--active` variant — is declared
+   and reduced-motion-gated in `mediavault/style.css:272-294` and `:462-489`. This
+   rule adds a COLOUR and nothing else: it declares no `animation`, no `transition`
+   and no `transform`, so it cannot move without the global gate and it adds no
+   second gate for a reader to have to find.
+
+   WHY THE COLOUR IS OVERRIDDEN AT ALL. The shared class paints its bar
+   `background: var(--accent)` (`style.css:284`), and in this build `--accent` is
+   MediaVault's Material blue `#64b5f6` (`style.css:49` / `:142`). The gallery is
+   not painted in `--accent`: every accent surface in it is `--v2c-primary`, the M3
+   indigo `#6366f1` that is also the one `--v2c-*` with a light override
+   (`style.css:162`, `#4338ca`). A Material-blue underline under this row would be a
+   second, unrelated accent on the same control, so the sweep is bound to the same
+   token as the rest of the gallery and follows the theme with it.
+
+   `font-family` is deliberately absent from this block: the page numbers are body
+   text and take the gallery root's `var(--font, …)` (`GalleryView.vue`'s `.gv-view`),
+   which is the two-family owner decision.
+
+   `border-radius: 2px` is UNIFORM, and it used not to be. The value was
+   `6px 6px 4px 4px` — a deliberate taper, argued at length as a geometric fix: the
+   shared class draws a square bar at `bottom: 0` on a box whose corners are round,
+   so at the ends the bar's square edge would sit where the corner arc had already
+   curved away. The argument survives; the TAPE does not, and the owner is what
+   removed it: a 2px band whose ends are not identical reads as a separate object
+   hanging off the control, which is the «полоса снизу» in the screenshot. So the
+   taper is gone and the bar carries the shared class's own `2px` (`style.css:283`),
+   declared here to say the pager's bar is not shaped differently from every other
+   sweep in the build. Equal, not similar — a local value that merely approximated
+   2px would fork the shared bar the first time that changed.
+
+   The one thing that is NEW in this block is what the current page does NOT get,
+   which is the next rule. */
+.gv-pagination__num.fx-underline::after {
+  background: var(--v2c-primary, #6366f1);
+  border-radius: 2px;
+}
+
+/* ── THE MARKER IS THE CHIP, SO ON THE CURRENT PAGE THERE IS NO BAR ───────────────
+   The doubling this deletes. `.fx-underline--active` rides the same predicate as
+   `aria-current` (`GalleryPagination.vue:238`), so the current page was wearing BOTH
+   a full-strength plate and a second painted bar directly beneath it — and that rule
+   existed to answer "a bar in the fill's own colour would be invisible on the one
+   button that most needs to say current" by giving the bar
+   `background: var(--v2c-on-primary-container)`. Two painted shapes, and a reason
+   that only existed because the first one was too strong to put a mark on.
+
+   The resolution is one shape: on the current page the CHIP is the marker and the
+   bar is not part of it. That is the owner's second reading made structural — the
+   fill may stay, but nothing hangs off the bottom of it.
+
+   `display: none`, NOT `transform: scaleX(0)`. Setting the transform would be a
+   second implementation of the sweep's motion inside `ui/`, which
+   `GalleryUiFxMotionGates.test.ts:178-197` exists to forbid: the motion belongs to
+   the token layer and is gated there, and this file must not restate it. A rule that
+   removes a box is also not a rule about motion, so it needs no gate of its own — which
+   is what keeps `GalleryUiFxMotionGates.test.ts:210-228`'s count for this file at 1.
+
+   The bar is NOT gone from the row. On the forty-one numbers that are not current it
+   is the HOVER affordance, and it is the app's own nav language, restored above and
+   untouched. It was never the marker; it only looked like one because the plate under
+   it was shouting. */
+.gv-pagination__num[aria-current='page'].fx-underline::after {
+  display: none;
+}
+
+/* ---------- the meta row — DELETED ----------
+   `.gv-pagination__meta`, `.gv-pagination__readout`, `.gv-pagination__page` and
+   `@keyframes gv-move-page-in` were here for the `Page N of M · N items` line, which
+   the owner asked to be removed from both seams. The animation is deleted WITH it and
+   not left as an orphan: its trigger was `:key="store.page"` on the readouts own span,
+   and a CSS animation replays on INSERTION, so with the element gone there is no
+   trigger and nothing to gate. The visible half of a page change is still the wall —
+   new tiles fade up on their own (`GalleryTile.vue`'s entrance) — and that gate is
+   `reduced-motion.spec.ts`'s `empty-state entrance` row, untouched.
+*/
+
+/*
+   ── THE EXPANDED STATE ───────────────────────────────────────────────────────
+   `--gv-pager-wide` is 860px, and it is measured rather than round-and-chosen.
+   Above the drawer breakpoint the wall's width is
+   `viewport − 276 (the sidebar column) − 32 (.gv-main's padding)`, so 860 leaves
+   552px. The binding case is the WORST window rather than the resting one: on pages
+   6 and 7 the row is 468px, which with the card's 10px of padding and the notch's own
+   16px of margin on each side is a 520px notch — 32px of slack, and the margin grows
+   with the viewport from there. Measured on either side of the line in Chromium:
+   **860** renders the expanded card at 442px in a 552px wall and **859** renders the
+   compact one at 161px in a 551px wall. The notch never overflowed and the page never
+   scrolled sideways at any width measured. `pagination-island.spec.ts` records the
+   boxes and the arithmetic.
+
+   The literal below is `--gv-pager-wide` written out, because a custom property is
+   not resolved in an `@media` condition; the spec asserts the two numbers agree so
+   they cannot drift apart silently. */
+@media (min-width: 860px) {
+  .gv-pagination__numbers {
+    display: flex;
+  }
+
+  .gv-pagination__compact {
+    display: none;
+  }
+
+  /* The word comes back into flow, and the chevron stays beside it. */
+  .gv-pagination__step-label {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 0;
+    overflow: visible;
+    clip-path: none;
+  }
+}
+
+/* ---------- reduced motion ----------
+   One gate, not two. The second was the page-change fade and it went with the readout
+   that animated; a gate for an element the component no longer renders would fail
+   `reduced-motion.spec.ts` for being a rule about nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-pagination__step,
+  .gv-pagination__num {
+    transition: none;
+  }
+}

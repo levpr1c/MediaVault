@@ -36,6 +36,17 @@ export function createMediaVaultRouter(history: RouterHistory = createWebHistory
         name: 'search',
         component: () => import('./views/search/SearchView.vue'),
       },
+      {
+        // Старая закладка ген1: роут остаётся, но компонент больше не грузится.
+        path: '/gallery-vue',
+        name: 'gallery-vue',
+        redirect: '/gallery-v2',
+      },
+      {
+        path: '/gallery-v2',
+        name: 'gallery-v2',
+        component: () => import('./views/gallery/GalleryView.vue'),
+      },
     ],
   })
 }

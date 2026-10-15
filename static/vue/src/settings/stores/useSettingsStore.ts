@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { errorMessage, mutateJson } from '../../shared/api'
+import {
+  isGalleryStyleMode,
+  type GalleryStyleMode,
+} from '../../shared/galleryCardStyle'
 
 // ─── Тонкая fetch-обёртка ────────────────────────────────────────────────────
 // Тот же паттерн, что в useAdminStore: !ok → Error с сообщением из backend.
@@ -13,12 +17,22 @@ import { errorMessage, mutateJson } from '../../shared/api'
 // в src/app/routes/misc.py).
 
 // Имя ключа обязано совпадать с бэкенд-именем в settings.json
-// (settings_ops.py: _SETTINGS_DIRECT_KEYS + bool-нормализация). Префикс
-// gallery_ уже занят gallery_dir — см. там же.
+// (settings_ops.py: _SETTINGS_DIRECT_KEYS + normalize_gallery_tag_style).
+// Префикс gallery_ уже занят gallery_dir — см. там же.
 //
-// show_gallery_tags в этот стор НЕ входит: режим тегов выбирается seg-группой
-// TAGS в тулбаре галереи (mediavault/composables/useGalleryTags.ts), поэтому
-// переключателя на странице настроек нет.
+// show_gallery_tags ВХОДИТ в этот стор (Todo 25) — и это ИНВЕРСИЯ прежнего
+// решения. Раньше выбор «карточка / простая» жил в seg-группе TAGS тулбара
+// галереи, а в настройках переключателя не было вовсе; ключ при этом всё
+// равно лежал в settings.json и его писал тулбар. Теперь владелец — страница
+// настроек: она пишет ключ, а галерея его читает
+// (`mediavault/views/gallery/useGalleryCardStyle.ts`). Один ключ, один
+// владелец; второй ключ означал бы ровно то «двойное владение», которое
+// пользователь просил убрать.
+//
+// Значение ключа — ТРИАДА 'card' | 'simple' | 'below' (union и предикат
+// импортированы у галереи, а не объявлены здесь ещё раз), при этом старый
+// bool остаётся валидным ВХОДОМ: `true` → 'card', `false`/отсутствие → 'simple'.
+// Дефолт бэкенда (`config.py:186`) остаётся False — то есть 'simple'.
 
 export const useSettingsStore = defineStore('settings', () => {
   // State. settings — Record, чтобы принимать любые ключи из backend.
@@ -47,6 +61,22 @@ export const useSettingsStore = defineStore('settings', () => {
   const browserCache = computed(() => (settings.value.browser_cache as string) ?? 'default')
   // Уровень эффектов 0–3 (3 = максимум, 2 = статичный фон, 1 = экономия, 0 = плоский).
   const effectsLevel = computed(() => (settings.value.effects_level as number) ?? 3)
+  /**
+   * Текущий режим тегов на плитке: 'card' | 'simple' | 'below'.
+   *
+   * Строго, по ТИПУ значения, а не по истинности: settings.json — это JSON, но
+   * ручная правка (или клиент постарше триаты) может дать `1`, `"true"`, `{}` или
+   * `null`. Всё это схлопывается в `simple` — единственный режим, который в
+   * покое ничего не рисует. Обратная совместимость жи��ёт здесь: `true` → 'card',
+   * `false` → 'simple', как и до триаты. Резолвер — единственный на обе стороны
+   * (`useGalleryCardStyle.styleModeFor` в галерее, здесь — тот же набор правил);
+   * отсутствие ключа = `simple`, дефолт `config.py:186`.
+   */
+  const galleryCardStyle = computed<GalleryStyleMode>(() => {
+    const raw = settings.value.show_gallery_tags
+    if (isGalleryStyleMode(raw)) return raw
+    return raw === true ? 'card' : 'simple'
+  })
 
   // ── Actions ──
 
@@ -76,6 +106,21 @@ export const useSettingsStore = defineStore('settings', () => {
       body: JSON.stringify(patch),
     })
     settings.value = { ...settings.value, ...patch }
+  }
+
+  /**
+   * Режим раскладки тегов на плитке. Пишет СУЩЕСТВУЮЩИЙ ключ `show_gallery_tags`
+   * (`settings_ops.py` `_SETTINGS_DIRECT_KEYS` + `normalize_gallery_tag_style`),
+   * отдельного ключа под это заводить нельзя — это был бы второй владелец.
+   * Значение — сам режим ('card' | 'simple' | 'below'), а не bool: третий режим
+   * невыразим в bool, а `bool('below') is True` превратил бы его в 'card'.
+   * Старый bool остаётся ПРИНИМАЕМЫМ на бэкенде и на чтении, поэтому чужой
+   * старый клиент продолжает работать. Бросает при отказе сети/бэкенда, и тогда
+   * state не меняется: `save()` сливает patch только после успешного
+   * `mutateJson`, так что откатывать вручную нечем.
+   */
+  async function setGalleryCardStyle(style: GalleryStyleMode): Promise<void> {
+    await save({ show_gallery_tags: style })
   }
 
   async function setTheme(theme: string): Promise<void> {
@@ -141,8 +186,10 @@ export const useSettingsStore = defineStore('settings', () => {
     username,
     browserCache,
     effectsLevel,
+    galleryCardStyle,
     loadSettings,
     save,
+    setGalleryCardStyle,
     setTheme,
     changePassword,
     changeUsername,

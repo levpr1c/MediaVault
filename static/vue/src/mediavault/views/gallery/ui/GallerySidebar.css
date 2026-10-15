@@ -1,0 +1,756 @@
+/* GallerySidebar.css — the stylesheet half of GallerySidebar.vue.
+   Split out for the same reason the reference split it out (`GallerySidebar.css:1-14`):
+   the SFC's prose plus its declarations do not both fit the project's 250-pure-LOC
+   ceiling. `<style scoped src="./GallerySidebar.css">` keeps the scoping, so every
+   selector below stays private to this component exactly as an inline block would.
+
+   ── EVERY VALUE IS EITHER CITED OR EXPLAINED ────────────────────────────────
+   tokens.css ships NO spacing scale, so the vertical rhythm here is derived from
+   the small-step evidence already in the build (chip radius 4px, chip `gap: 4px`
+   plus `margin: 1px`, tile badge offset 8px) and every such value says so inline.
+
+   ── TWO CONTRACTS, ONE BREAKPOINT ───────────────────────────────────────────
+   Above 599.98px the sidebar is the LEFT FLEX ITEM of `.gv-body`: 276px of
+   in-flow width that the wall is measured around, so the wall is narrower with
+   the panel open than with it closed — 7 masonry columns open and 8 collapsed,
+   measured in Firefox at 1920px, which is what `use-grid-layout.ts`'s
+   `ResizeObserver` and its 200ms trailing debounce exist to absorb.
+
+   At and below that breakpoint it is a `position: fixed` modal drawer with a
+   scrim, and that is not a preference: an in-flow 276px column at 375px would
+   leave the wall about 100px, which is not a wall. The two are the SAME PANEL
+   and the SAME CARD — only the geometry around them changes.
+
+   The card keeps the floating glass surface in both worlds (radius 14, blur 12,
+   surface at 88%, the accent hairline, the two-layer shadow). It is a card
+   docked in a column on desktop and a card floating in a drawer on a phone, and
+   neither of those is a reason to take the card off. What the column changed is
+   how the collapse MOVES, never how the panel looks: the column animates its
+   own `--gsb-column` and the card is translated out of it by the same value, so
+   the card is never squeezed, clipped or scaled on the way out. */
+
+/* ---------- the column ----------
+   This box IS the sidebar on desktop: the left flex item of `.gv-body`, 276px,
+   at the viewport's left edge, full row height. There is no `height: 100%` here
+   and there must not be one — `.gv-body` is `align-items: stretch`, so a flex
+   item with no height of its own is already the full row height, and a literal
+   would be a second, staler answer to a question the row already answers.
+
+   `flex: 0 0 auto` with `width: var(--gsb-column)` is the whole of the flex
+   contract: basis from the width, and `flex-shrink: 0` so a 276px column can
+   never be squeezed by a wall that wants more room. `min-width: 0` is restated
+   for the same reason it was on the pre-overlay version of this rule — it is the
+   floor a flex item needs to be allowed to shrink at all — and it is harmless
+   beside `flex-shrink: 0` because nothing here ever asks it to shrink.
+
+   `--gsb-inset` is the 16px of `.gv-main`'s own padding, restated here so that
+   the card's inset and the gutter that follows the column are visibly ONE
+   number rather than two that happen to agree. It is spent entirely INSIDE the
+   column — the card's `margin` — which is why `--gsb-column` is the card's width
+   PLUS it. The card's right edge still lands exactly on the column's right edge,
+   so `.gv-main`'s 16px gutter between that edge and the toolbar card is unchanged
+   and the wall does not gain a column: measured at Firefox 1920px, toolbar card
+   left edge 292 against a card right edge of 276, a 16px clearance at every
+   width and in both states.
+
+   `--gsb-column` is the ONE thing a desktop collapse moves, and it is a variable
+   so that exactly one declaration in the file answers "how wide is the column".
+   The card does NOT read it for its own width — see `.gv-panel` — which is what
+   lets the card keep its 260px through the whole flight instead of being crushed
+   into the column as the column closes. A custom property is not animatable, so
+   the class flip changes `--gsb-column` instantly and the `width` that reads it
+   is what animates; that is the same mechanism the pre-overlay version of this
+   file used, and it is why the transition below is on `width` and not on the
+   variable.
+
+   `pointer-events: none` on the box and `auto` on the card inside it: the column
+   is the full row height and the card hugs its content, so the empty box below
+   the card would swallow every click that landed in it. */
+.gv-sidebar {
+  --gsb-inset: 16px;
+  --gsb-column: calc(260px + var(--gsb-inset));
+  display: flex;
+  align-items: flex-start;
+  flex: 0 0 auto;
+  min-width: 0;
+  width: var(--gsb-column);
+  pointer-events: none;
+  transition: width 0.35s var(--ease-out);
+}
+
+/* ---------- toggle ----------
+   GONE, and not forgotten: the collapse button used to live here, styled by
+   `.gv-toggle` and `.gv-chevron` below this comment. It is in `AppHeader.vue` /
+   `AppHeader.css` now, beside the theme toggle, because the owner read it as a
+   control eating the left edge of the screen. Two consequences are recorded there
+   rather than here, because both are about the button's NEW ancestors:
+
+   * The chevron's 180° was driven by `.gv-sidebar--collapsed .gv-chevron`, a
+     descendant selector that only worked while the button was inside this subtree.
+   * The drawer's z-index fight was won by `.gv-toggle { z-index: 960 }` inside the
+     drawer query below; the bar now carries that 960 instead.
+
+   Nothing left in this file styles an element this component no longer renders. */
+
+/* ---------- the panel ----------
+   The card, and it is the SAME card in both worlds. `width: 260px`,
+   `padding: 20px` and `overflow: hidden auto` are the reference's; the surface
+   is vision 2f's floating panel, the same block the header pill copies
+   (`HomeVision2f.vue:476-484`: `color-mix(… 88%, transparent)`, the 1px accent
+   border at 8%, the `0 1px 2px` + `0 4px 8px var(--v2c-shadow)` stack, and
+   `backdrop-filter: blur(12px)`, which this build does not use — see below); the
+   reference's own `border-radius: 28px` comes
+   from `:474`).
+
+   THE RADIUS IS THE ONE DELIBERATE EXCEPTION. The reference says 28 at `:474`,
+   the owner chose 14 here, and the divergence is the whole point — this is not a
+   transcription that drifted. So this card is no longer token-for-token the
+   header pill's: the surface, the hairline and the shadow stack still are, and
+   the radius is 14 where the pill is 28. That is why
+   `surface-geometry.spec.ts` compares those three against the pill's and leaves
+   `border-radius` out of the list: asserting the two equal would encode the
+   opposite of what the owner asked for.
+
+   `backdrop-filter` is GONE, and it was never in this build's vocabulary:
+   `static/vue/AGENTS.md` and `static/vue/src/mediavault/AGENTS.md` both ban it
+   outright now that the bento photo zone it belonged to died with gen2 — not on
+   the wall and the tiles, anywhere in the gallery. A blur needs an animated blob
+   behind it to be worth a compositor layer, and the one it was drawn against is
+   gone, so it bought nothing here either. The surface carries the card instead:
+   `--v2c-surface` at 88%, which is what the token's own comment prescribes for a
+   panel that must stay readable with nothing blurred behind it.
+   `GalleryUiTokens.test.ts` fails the build if either spelling of the property
+   reappears anywhere under `views/gallery/ui/`.
+
+   `width: var(--gsb-panel-width)` is CONSTANT, and `flex: none` is what keeps it
+   that way: inside a column that is closing from 276px to 0, a card that shrank
+   with it would be crushed through every radius on the way out and the `14px`
+   above would be a claim about exactly one frame of the animation. Instead the
+   column closes UNDER a card that is still 260px wide, and the collapse rule
+   below translates that card left by the full 276px the column gave up — its
+   own 260px PLUS the `--gsb-inset` it floats by, which is what keeps its right
+   edge on the column's right edge. The card's measured width is 260px on every
+   frame of the flight, open and collapsed — that is what
+   `scripts/verify-overlay-geometry.mjs` samples while it runs.
+
+   `margin: 16px 0 0 16px` is the inset, and it is what the owner asked for: the
+   page background frames the card on the left and above instead of the card
+   sitting on both edges. Two things about it are deliberate. It is a MARGIN and
+   not padding on the column, because a padded column with `width: 0` when
+   collapsed would still be 16px wide — the padding is the one thing a flex box
+   cannot shrink away — and the wall would keep a dead strip it never had. And
+   the VERTICAL inset matches the horizontal one, so the card's top edge lands on
+   the same line as the toolbar card's top edge — that alignment is still the
+   intent, and it now holds at y=16 rather than y=108, because the 92px of header
+   offset that used to sit between them is gone (see `--gsb-flow-top` below).
+
+   THE CARD STICKS. `position: sticky`, and `top` is its OWN rest position, not a
+   number chosen to clear something. The owner read this card riding the wall off
+   the top of the screen and asked for it to stay, which reverses the decision
+   this file recorded before it; the measurement below replaces the one that
+   recorded it.
+
+   Sticky and not `fixed` is the whole answer, and the collapse is why. A `fixed`
+   card needs an inset of its own and leaves the column — the very box the
+   collapse translates it through — so the `translateX` that carries the card out
+   by the full 276px would apply to nothing and the collapsed card would stand
+   still over the wall. Sticky is in flow and in that column, so both halves of
+   the gesture are untouched.
+
+   `top: calc(var(--gsb-flow-top) + var(--gsb-inset))` is the card's own rest
+   position: `.gv-main`'s recorded flow top plus the inset the card floats by, which
+   is the SAME sum as the `margin` above and reads the same inset variable, so the
+   two cannot drift apart. `--gsb-flow-top` is restated rather than derived because
+   a card cannot read an ancestor's margin, and it is restated AGAIN where the
+   header restates its own — see the `@media (max-width: 600px)` block below.
+
+   Pinning a box at exactly where it starts is what makes the movement ZERO rather
+   than merely small — the card does not drift on the first scroll and then hold,
+   it never moves. That the two sums still agree is the whole point of reading
+   `--gsb-flow-top` and `--gsb-inset` in both the `margin` and the `top`: with
+   `--gsb-flow-top: 0px` the sticky threshold is 16, which is precisely where the
+   card's own 16px margin puts it, so threshold and rest position coincide and the
+   zero-drift property survives the lift. It did not have to be traded away to
+   remove the header offset — the offset was in the token, not in the relationship.
+
+   It clears MediaVault's app header without being told to, because that header is
+   not in this column's flow at all: `MediaVaultApp.vue:30` renders it as a sibling
+   of `<main class="mv-main">` (`:46`), and `.mv-main` is the scroll container, so
+   the header never travels over the card. The mockup's `.gv-header` DID sit in
+   this flow, which is why this paragraph used to carry a sticky-pill argument at
+   all.
+
+   `max-height` is a `min()` of the column and the VIEWPORT, and the viewport half
+   is what stops this reading as a solid block: content-taller-than-the-viewport
+   used to lay out at its full 1092px, most of it below the fold, where no amount
+   of rounded corner says "floating". Capped, the card is 776px at a 900px
+   viewport — it ends 16px above the bottom edge, the same `--gsb-inset` again —
+   and `overflow: hidden auto` turns the remainder into an internal scroll.
+
+   THE CAP SURVIVES THE STICK UNCHANGED, and the arithmetic is the reason. A
+   sticky box is bounded by the scrollport for as long as it sticks, so this cap
+   had to be re-derived against a card that no longer scrolls away; re-derived, it
+   is the same number. The card is pinned at 16, so the room beneath it is the
+   full scrollport minus 16, and the viewport half here is 16px under that: the
+   bottom edge lands 16px — a fixed `--gsb-inset` — above the viewport floor,
+   whatever the scroll. The `100%` half was never the binding constraint and does
+   not become one — it is the COLUMN's height, which is the whole page, so on
+   every page longer than the viewport the viewport term wins by a wide margin and
+   `100%` is the floor for a SHORT page, where the row is the binding box, which
+   is what it was kept for. Neither does the sticky stop early: a sticky box
+   cannot leave its containing block, the column's bottom edge is the document's,
+   and at maximum scroll that edge is at the scrollport's own floor — so the card
+   stays inside it all the way down. `overflow: hidden auto` then keeps doing the
+   rest of the job: long tag lists scroll inside the card instead of stretching
+   it. The cap is written in `dvh` rather than `vh` because the scrollport is
+   `.mv-main`, and on a phone the URL bar makes `vh` taller than what is visible.
+
+   `visibility` is a DELAYED zero-duration flip, scheduled to land once the
+   collapse is over, so the collapsed chips leave the tab order without the panel
+   vanishing mid-flight. It exists because the reference solved the same problem
+   with `v-show` and recorded the cost — `display` cannot be transitioned, so its
+   width collapse does not animate at all (reference `GallerySidebar.vue:11-13`).
+   Nothing here is `display: none` at any point, in either motion mode.
+
+   There is still NO `z-index` here, and the card being POSITIONED now is a reason
+   to re-check that rather than to inherit the argument the unpositioned card made.
+   Measured in Chromium at 1920×1080, with the card forced `fixed` and lifted over
+   the pill so the two genuinely overlap and `elementFromPoint` is asked at the
+   pill's centre: at no `z-index` the HEADER wins, at 199 it still wins, and at 950
+   the CARD wins and covers the pill. So 200 is the line, and this card is under
+   it — which `position: sticky` reaches for free, since a positioned element with
+   a `z-index` forms its own stacking context and sticky promotes it into no layer
+   it was not in. The two cannot actually meet either: the card's top edge never
+   rises above 108 and the pill ends at 72. A rule that only holds because of where
+   the card happens to sit is not worth keeping, so the 950 stays in the drawer
+   block below, where the scrim it has to clear is the thing that exists. */
+.gv-panel {
+  --gsb-panel-width: 260px;
+  /* `.gv-main`'s flow top. WAS 92px, and the number is the whole point of this
+     edit, so it is recorded rather than just changed.
+
+     MEASURED, not guessed. In the MOCKUP, 92 = the in-page `AppHeader`'s 52px
+     height + its 20px bottom margin + the 20px `.gv-main` inset — i.e. it existed
+     ONLY to clear a header that rendered INSIDE the gallery's own `GalleryView`
+     (`AppHeader.vue` mounted at the mockup's `GalleryView.vue:34`). MediaVault has
+     no such header: `MediaVaultApp.vue:30` renders the ONE header as a SIBLING of
+     `<main class="mv-main">` (`:46`), so the gallery is routed INSIDE the main that
+     already scrolls beneath it, and there is no in-gallery header to clear. The
+     owner's note — «раз нету хеддера как на мокапе поднять сайдбар чуток вверх» —
+     is asking for exactly this offset to come back out.
+
+     So the token is now 0, which is the ABSENCE of a header, not a new coordinate:
+     `.gv-main`'s flow top inside `.mv-main` is 0 because nothing precedes it. The
+     card keeps its own `--gsb-inset` clearance (`--gsb-flow-top + --gsb-inset` =
+     0 + 16 = 16), so it is still inset from the top rather than flush against it.
+
+     It is deliberately NOT 56px, the height of MediaVault's real header
+     (`shared/AppHeader.vue:151`). That header is a flex SIBLING of `.mv-main`
+     inside `.mv-shell`; it never overlaps the gallery and never offset its flow,
+     so subtracting it here would push the card 56px too low — the exact error this
+     edit removes. `.gv-main`'s padding (`ui/GalleryView.vue:261`) is now the only
+     thing above the wall, and it is 16px, matching `--gsb-inset`.
+
+     It is the CARD's own token because a card cannot read an ancestor's margin,
+     and it lives beside `--gsb-panel-width` rather than on the column because the
+     CARD is what docks. */
+  --gsb-flow-top: 0px;
+  width: var(--gsb-panel-width);
+  flex: none;
+  margin: 16px 0 0 16px;
+  position: sticky;
+  top: calc(var(--gsb-flow-top) + var(--gsb-inset));
+  /* Was `calc(100vh - 92px - 32px)`. The 92 was this same header offset, so it
+     came out with it; leaving it would have capped the card 92px shorter than the
+     space it actually has and opened a dead band above the fold. `100dvh` rather
+     than `100vh` because `.mv-main` is the scroll container and a mobile URL bar
+     makes `vh` larger than what is visible. */
+  max-height: min(100%, calc(100dvh - 32px));
+  padding: 20px;
+  overflow: hidden auto;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: 14px;
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
+  transform: translateX(0);
+  opacity: 1;
+  visibility: hidden;
+  transition:
+    transform 0.35s var(--ease-out),
+    opacity 0.35s var(--ease-out),
+    background-color 0.25s,
+    box-shadow 0.3s,
+    border-color 0.3s,
+    visibility 0s linear 0.35s;
+}
+
+/* Expanding: `visibility` lands with no delay, so the panel is already visible
+   before the column starts to grow. */
+.gv-sidebar:not(.gv-sidebar--collapsed) .gv-panel {
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* ---------- the desktop collapse ----------
+   TWO halves of one gesture, both on the same 0.35s curve, and they are the two
+   halves of this file's whole contract:
+
+1. the column's `width` animates from 276px to 0, which is what hands the wall
+       its 276px back — and it is what makes `use-grid-layout`'s debounce
+       load-bearing again, because the wall is now re-measured once per frame of
+       this animation and must not repack until the stream stops;
+   2. the card is translated left by exactly the width the column gave up, so its
+       right edge stays flush with the column's right edge — and therefore with
+       the wall's left edge — for every frame of the flight.
+
+(2) is why the transform is `calc(var(--gsb-column) - var(--gsb-panel-width)
+    - 16px)` and not a literal `-276px`: it READS the same animated value the
+    column reads. A literal would drift a frame behind the column it is supposed
+    to stay flush with, and for the middle of the animation the card's right edge
+    would sit inside the wall's first column of tiles.
+    `scripts/verify-overlay-geometry.mjs` checks the flushness at 8 points across
+    the flight, not only at the ends.
+
+    The `- 16px` is the trap this file was rewritten to avoid, and it is
+    load-bearing. The card no longer starts at the column's own left edge — it
+    starts one `--gsb-inset` in, so `--gsb-column - --gsb-panel-width` is now
+    just the INSET, not the distance to travel: a collapse of 0px would have left
+    the card parked 16px inside a 0px column with the wall's first column of tiles
+    showing through its left edge. The travel distance is the card's own width
+    PLUS the inset it floats by, and both are named above rather than summed into
+    a literal.
+
+   `opacity` rides along because a glass card that slides out at full strength
+   reads as a card being pushed rather than dismissed, and it costs one compositor
+   property. It is restored by the open rule's own `transition-delay: 0s`. */
+.gv-sidebar--collapsed {
+  --gsb-column: 0px;
+}
+
+.gv-sidebar--collapsed .gv-panel {
+  transform: translateX(calc(var(--gsb-column) - var(--gsb-panel-width) - 16px));
+  opacity: 0;
+}
+
+/* ---------- groups ---------- */
+.gv-empty {
+  font-size: 11px;
+  opacity: 0.5;
+}
+
+/* `tags.js:164` — LOWERCASE 12px/700, `margin: 6px 0 4px`, colour bound inline.
+   `text-transform: none` is stated rather than left implicit, because the nearby
+   `.sidebar-label` in the reference's own stylesheet IS uppercase: adopting it
+   would break the heading contract this panel is measured against. There is no
+   separator between groups — legacy draws none, so nothing here adds one.
+
+   ── THE DISPLAY FACE, RESTORED 2026-10-11 ────────────────────────────────────
+   This is an `<h3>` (`GallerySidebar.vue`), one of only TWO heading surfaces in the
+   ported gallery, so it binds `--font-display` itself rather than inheriting the
+   body face from `.gv-view`. It is the whole point of the owner's two-family
+   decision dated 2026-10-08 (`mediavault/AGENTS.md` §"TWO OWNED SETTINGS",
+   pinned by `__tests__/MediaVaultFonts.test.ts`): Unbounded for headings, IBM
+   Plex Sans for everything else. A panel of five group titles is the densest
+   heading run in the gallery, and it is exactly where a display face earns its
+   place — without it the titles are the same 12px body text as the chips below
+   them, told apart only by weight.
+
+   THE FALLBACK LITERAL IS NOT OPTIONAL. `style.css:37-41` and `:69-76` record the
+   self-reference invariant: this build's reads are `var(--token, <literal>)`, and
+   a bare `var(--x)` is CYCLIC if `--x` is ever removed from `:root`, which is
+   guaranteed-invalid — the browser drops the whole declaration and the heading
+   silently falls back to the UA serif. The literal is `style.css:76`'s own stack,
+   Unbounded FIRST; reversing it puts IBM Plex Sans on the headings and silently
+   kills the hierarchy.
+
+   Deliberately NOT applied to `.gv-heading-count`: the `(42)` is a figure inside
+   the heading, not a heading of its own, and it is already `font-weight: 400` +
+   `opacity: 0.5` against its own title. */
+.gv-heading {
+  margin: 6px 0 4px;
+  font-family: var(--font-display, 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: none;
+}
+
+/* ── `fx-underline`, RESTORED 2026-10-11: the sweep's COLOUR, and nothing else ──
+   The class is on the `<h3>` (`GallerySidebar.vue`). The whole effect — the `::after`
+   bar, `scaleX(0) → scaleX(1)`, the 0.3s ease, `transform-origin: left center` —
+   is declared and reduced-motion-gated in `mediavault/style.css:272-294` and
+   `:462-489`. This rule adds a colour and a taper: no `animation`, no `transition`,
+   no `transform`, so nothing here can move without the global gate and there is no
+   second gate for a reduced-motion reader to have to find.
+
+   `currentColor`, NOT a token. The shared class paints its bar `var(--accent)`
+   (`style.css:284`) — MediaVault's Material blue — but this heading's own colour is
+   bound INLINE per category by `sidebarHeadingColour(group.key, store.categories)`
+   and an inline declaration outranks every selector. `currentColor` is the only
+   value that can follow that binding: the sweep takes the heading's colour, so
+   `artist` underlines red and `meta` underlines grey, with no second answer to
+   "what colour is this group".
+
+   The taper exists because the shared bar is a square 2px strip with
+   `border-radius: 2px` (`style.css:283`) and this `<h3>` is a full-width block
+   under a `<section>`, so a square end would overhang the glyph run it labels. */
+.gv-heading.fx-underline::after {
+  background: currentColor;
+  border-radius: 2px;
+}
+
+.gv-heading-count {
+  opacity: 0.5;
+  font-weight: 400;
+}
+
+/* `tags.js:165` — `display:flex; flex-wrap:wrap; gap:4px` and nothing else. The
+   gap ALONE is not the chip pitch: base.css:241's `margin: 1px` adds to it, for
+   6px, and dropping that margin packs the chips visibly tighter than the
+   reference. */
+.gv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* base.css:241's mirror: 4px radius, `margin: 1px`, 500. `inline-block` is
+   NOT restated — a flex item is blockified, so the reference's declaration computes
+   to `block` here and would be dead code.
+
+   The chip's PAINT is inline (`sidebarChipPaint`), so this rule owns geometry and
+   type only — which is exactly why the selected ring below can be drawn here at
+   all: an inline `background` outranks every selector, `:hover` and
+   `[aria-pressed]` included. Nothing here adds a border or a shadow; the chip stays
+   flat, as in legacy.
+
+   `border: none` is the exception and it is NOT a style choice, it is a repair.
+   The reference's chip is a `<span>`, which has no UA border; this port's is a
+   `<button>` (the header explains why), and a `<button>` with no `border` in the
+   rule keeps `border: 2px outset ButtonBorder` from the UA sheet. The owner saw
+   exactly that: a chip that read as a white box with a visible edge, because the
+   UA `ButtonFace` background survives under a 12% inline wash and the UA border
+   sits on top of it. One declaration removes both, and it cannot fight the inline
+   paint because it is a different property from the one the inline style sets.
+
+   ── A LONG LABEL WRAPS INSTEAD OF BEING ELLIPSIZED ───────────────────────────
+   This rule carried the same `max-width` / `overflow: hidden` / `nowrap` /
+   `text-overflow: ellipsis` trio the tile's did, in a 218px content box, and it
+   dropped characters for the same reason: "legend of the galactic heroes" is 27
+   characters and a tag is longer than the panel is wide. The owner's rule is that
+   content is never dropped to fit. `max-width: 100%` stays — it is the constraint —
+   and only the failure mode changes: the chip wraps at its own edge.
+
+   `white-space: normal` is STATED rather than omitted because `corners.css:69`
+   declares a global `.gv-chip { white-space: nowrap }` that is still in the
+   cascade and this sheet must outrank it. `overflow-wrap: anywhere` rather than
+   `break-word` because this chip is a FLEX item: its automatic minimum size is
+   its min-content, and only `anywhere` lowers that minimum far enough for a
+   one-token label to shrink into `max-width` and wrap.
+
+   ── `text-align: left` — THE SAME UA RULE, THE OTHER HALF ───────────────────
+   This is a `<button>`, and `text-align` is inherited, but a form control never
+   reaches inheritance: the UA stylesheet assigns this element its own
+   `text-align: center`, in the SAME rule that assigns
+   `border: 2px outset buttonborder` — the leak this file already repaired one
+   paragraph above with `border: none`. The border half was fixed; the alignment
+   half was not, so every chip's run was centred.
+
+   It is invisible on a short tag and visible on a long one, which is what made it
+   read as a per-chip accident rather than a rule. A chip is a flex item of
+   `.gv-chips` with `width: auto`, so its used width IS its content width and
+   centring has no slack to consume. But `max-width: 100%` and `overflow-wrap:
+   anywhere` above let a long label shrink into the 218px panel and WRAP, and a
+   wrapped line is a full-width box with a short line of text in it — so each of
+   those lines got centred inside the chip. That is the owner's screenshot: chips
+   whose first line starts to the RIGHT of the chips beside them. The labels were
+   never at different alignments; they were at different INSETS inside boxes of
+   different widths, and one declaration removes the difference.
+
+   `left` rather than `start` is the sibling's own spelling — `BUTTON.gv-tile`
+   states `text-align: left` on itself at `GalleryTile.vue:552` for the identical
+   UA reason, and a chip following a tile is worth more than a chip being cleverer.
+   Nothing here is a distribution change: the chip is not a flex container (no
+   `display` is declared on it anywhere, and the global `corners.css:61` gives it
+   `inline-block`, which blockifies to `block` as a flex item), `.gv-chips`
+   declares no `justify-content`, and the `(N)` is an inline span after a literal
+   space in the template's own text node. So this declaration moves the whole run —
+   label and count together — and the count keeps exactly the relationship to the
+   label it has always had.
+
+   IT IS NOT PUT ON `.gv-view :deep(button)`, which would be the one rule high
+   enough to reach every control at once. That rule exists for `font-family`
+   (`GalleryUiFormControlFonts.test.ts`), where the defect was the family of 59
+   controls at once; centring is not that. The pager's numbers and the toolbar's
+   toggles are centred on purpose or by their own sheet, and a gallery-wide
+   alignment would silently re-answer a question this chip is the only one asking. */
+.gv-chip {
+  margin: 1px;
+  border: none;
+  border-radius: 4px;
+  text-align: left;
+  font-weight: 500;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition: opacity 0.15s ease;
+}
+
+.gv-chip:hover {
+  opacity: 0.75;
+}
+
+/* The reference has no focus ring on a chip because it has no focusable chip. Here
+   a chip IS a button, so it carries the panel's ring like every other control. */
+.gv-chip:focus-visible {
+  outline: 2px solid var(--v2c-primary);
+  outline-offset: 1px;
+}
+
+/* Selected: a 1px ring in the chip's OWN inline colour (`currentColor` resolves
+   to the computed `color`, which is the tag hex) plus 700. The reference has no
+   selected state at all — "selection is a search filter written to the store,
+   never a chip appearance" — because its chip is not a control. Here it is. */
+.gv-chip[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px currentColor;
+  font-weight: 700;
+  opacity: 1;
+}
+
+/* ── THE COUNTER TAKES THE BODY FACE, AND SAYS SO ITSELF (2026-10-14) ────────────
+   The owner's call: «Unvounded для ЗАГОЛОВКА ТАМ, для лого, а не для писанины».
+   The `(N)` on every chip is the densest run of small text in the control panel, so
+   it is on the agreed small side of that line — and until now it carried NO family
+   declaration at all. It was IBM Plex Sans only by inheritance through
+   `BUTTON.gv-chip`, whose own family is bound by `.gv-view :deep(button)`
+   (`GalleryView.vue:371-376`).
+
+   That is a cross-component dependency resting on a TYPE selector, and
+   `GalleryUiFormControlFonts.test.ts:80-92` already records how silently it fails:
+   drop the `:deep()` and the rule matches `.gv-view` and nothing else, "and would
+   read as correct in review". A counter this dense does not get to be a bystander
+   to that argument — so it states the token.
+
+   WHY THE TOKEN AND NOT `inherit`. The four rules that answer `inherit`
+   (`GalleryUiFontPurity.test.ts:161-183`) are all FORM CONTROLS, where the UA
+   `font` shorthand outranks inheritance and a declaration on the control is the only
+   thing that works. This is a `<span>`: it inherits perfectly well. The question is
+   only WHICH value it inherits, and that is a token decision rather than a UA one —
+   `GalleryUiFontTokenFallbacks.test.ts:85` requires the fallback literal, and
+   `GalleryUiFontPurity.test.ts:80-84` allows exactly this one value here.
+
+   `.gv-heading-count` IS DELIBERATELY ABSENT FROM THIS CHANGE. The `(42)` inside
+   `artist (42)` is a span in the group `<h3>`, it inherits Unbounded from there, and
+   the owner was asked whether the group headings should move and said no. Two
+   counters, two answers, and the group heading is the one that keeps the display
+   face (`GallerySidebar.css:374`).
+
+   `GalleryUiControlPanelTypography.test.ts` pins both halves of that decision. */
+.gv-chip-count {
+  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  opacity: 0.5;
+  font-weight: 400;
+}
+
+/* `tags.js:173` — 10px text at `.5`, a NOTE and not a control. */
+.gv-more {
+  margin: 2px 0 0 4px;
+  font-size: 10px;
+  opacity: 0.5;
+}
+
+/* ---------- the scrim ----------
+   GATED BY MEDIA QUERY, never by a `matchMedia` call and never by a width read,
+   because the panel's layout has to be decided by the engine that performs it or
+   the first paint after a resize would be in the wrong mode.
+
+   `display: none` is the gate, and it is a DELIBERATE one, not leftover plumbing.
+   Above the breakpoint the sidebar is a COLUMN — persistent chrome beside a wall
+   the reader is meant to keep using — so a scrim there would dim and BLOCK that
+   wall to no end: there is no drawer to dismiss, and the column is not going
+   anywhere. Below it the panel IS a modal drawer over a 320–599px viewport where
+   almost the whole wall is behind it, and there the scrim earns its place: it
+   dims what is behind and its one tap closes the drawer. `GallerySidebar.vue` only
+   renders it while the panel is open, so the two states cannot disagree.
+
+It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
+    them displays it, because a positioned scrim is the only thing that reliably
+    covers the whole page from inside a 276px column, and a scrim that covered
+    only the column would be a second overlay contract to keep in step.
+
+   `pointer-events: auto` is restated because the box above is `none` and this is
+   its only interactive child that must survive that. */
+.gv-scrim {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 940;
+  padding: 0;
+  background: var(--v2c-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* ---------- the header's own 600px switch ----------
+   ONE declaration. It USED to be here because the sticky threshold was built out
+   of `.gv-main`'s flow top, which was built out of a header's bottom margin; that
+   header is gone (see `--gsb-flow-top` above), so the token is 0 at this width for
+   the same reason it is 0 at every other width.
+
+   What is KEPT from the original reasoning is the literal mismatch, because it is
+   not about the header at all: the mockup's `AppHeader.css:234` gated its margins
+   on `max-width: 600px` while this file's drawer gates on 599.98. Different literals
+   on purpose — the 0.02 resolves to the column — which leaves exactly one pixel
+   where the header had already dropped to its 14px margins while the sidebar was
+   still a column. That one-pixel sliver is still the column's, and the sticky
+   contract must still be in force on it, so this block stays.
+
+   Sticky PUSHES a box DOWN to its threshold rather than only holding it up. That
+   is why a threshold left too large was never a harmless over-clearance: in the
+   mockup, at 600×800, `.gv-main` sat at 80 with the card's natural top at 96,
+   and a threshold left at 92 would have DOCKED it at 108 — 12px below where it
+   starts and 12px below the toolbar card it is top-aligned with. The same
+   direction of error is why the token is not "a bit less than 92" but exactly 0:
+   with no header, the natural top and the threshold coincide, so the card never
+   moves on the first scroll. */
+@media (max-width: 600px) {
+  .gv-panel {
+    /* WAS 80px: the same mockup header block at the header's own narrow-width
+       literal (20px margins → 14px, so 92 → 80, per the block comment above). The
+       header this tracked does not exist in MediaVault, so there is nothing to
+       track at this width either and the token is 0 for the same reason it is 0
+       above — restating it here would be restating a value that no longer means
+       "below the header". The block itself is kept rather than deleted, because
+       the drawer at 599.98 below and this one are different literals on purpose
+       and that 0.02 sliver is load-bearing: it resolves to the COLUMN, so the
+       sticky contract stays in force for the single pixel between them. */
+    --gsb-flow-top: 0px;
+  }
+}
+
+/* ---------- the drawer (≤ 599.98px) ----------
+   The breakpoint is vision 2f's own (`HomeVision2f.vue:810-822`), and it is the
+   same literal `AppHeader.css` gates the bar on, deliberately: the bar's 960
+   exists to out-rank this drawer, so the two must switch on the same pixel.
+
+   Everything here REPLACES the column contract rather than adding to it. That is
+   the point of the file's two-contract shape: on a phone the column would leave
+   the wall ~115px, so the box leaves the flow entirely and the panel becomes a
+   modal card at a 14px inset, and the collapse is a SLIDE (`translateX`) with no
+   width animation at all — `transition: none` below says so explicitly, because
+   the base rule declares one and a drawer that animated its own width would
+   animate a box the page cannot see anyway.
+
+   `--gsb-top` follows the CHROME on this breakpoint's own bars. It WAS 207, and
+   that number was built out of the same header offset `--gsb-flow-top` above just
+   gave back: in the mockup the header's margin dropped to 14px here, so `.gv-main`
+   started at 80, the chrome silhouette started at y=96, its bottom edge was
+   96 + 95 = 191, and 191 + 16 gave the 207. With no header the 80 is gone, so the
+   same arithmetic from the same 16px inset and the same measured 95 gives
+   16 + 95 + 16 = 127. It is the header's 80px that came out, not a new
+   measurement, and it is a POSITIONING token on a `position: fixed` drawer — the
+   same absent header the rest of this edit accounts for.
+
+   The 95 is the SILHOUETTE, not the toolbar row: the toolbar is 41px on its
+   own — it grew from 38 when the owner asked for the strip's text 2px larger —
+   and the other 54 is the pager's notch: 10px of shoulder drop, the pager's own
+   38 and 6px of pad under it, all three measured off the rendered path. The
+   corner radius is NOT one of the three: it curves inward inside the depth the
+   pager already occupies, so charging it height was charging for a curve twice.
+   Deriving this from the toolbar's own height was correct while the toolbar was
+   the whole chrome and stopped being correct the moment the pager became part of
+   the same figure.
+
+   `position: relative; z-index: 950` on the CARD is not decoration: the scrim is
+   a positioned sibling inside this same box at `z-index: 940`, and a card that is
+   not itself positioned paints BELOW it whatever its parent's layer is. That was
+   caught in-browser, not reasoned out — the chips were unclickable in the open
+   drawer with the scrim intercepting every press. 950 is above the scrim and
+   below the bar's own 960 (`AppHeader.css:255-258`), which is the one control
+   that can close this drawer.
+
+   `z-index: 950` on THIS BOX is the other half of that pair, and it is not
+   redundant with the card's. `position: fixed` creates a stacking context
+   unconditionally, so the box's own `z-index` — not the scrim's — is what decides
+   whether the whole drawer sits above the wall: at `auto` the drawer is painted
+   in document order inside `.gv-view`'s stack and the wall's tiles draw straight
+   over the scrim. Measured, Chromium at 375px, open drawer: `elementFromPoint`
+   over a wall tile returned the tile's own `<img>`, while the same point returned
+   the scrim at 320px only because the tile was narrower there. The card's 950
+   lifts the card above the scrim; this box's 950 lifts both above the wall.
+
+   The 0.02px between 599.98 and 600 resolves to the column, because the column
+   is the base rule and this block is the override. That sliver is unreachable at
+   any device pixel ratio, and the alternative — a `min-width` query for the
+   column — would open a band where NEITHER contract applies. */
+@media (max-width: 599.98px) {
+  .gv-sidebar {
+    --gsb-top: 127px;
+    --gsb-left: 14px;
+    --gsb-bottom: 14px;
+    position: fixed;
+    top: var(--gsb-top);
+    left: var(--gsb-left);
+    bottom: var(--gsb-bottom);
+    width: var(--gsb-panel-width);
+    z-index: 950;
+    transition: none;
+  }
+
+  .gv-panel {
+    position: relative;
+    /* `top` is zeroed with the margin for the same reason: the desktop rule's
+       sticky threshold would otherwise survive into a `position: relative` box,
+       which is offset BY its `top` rather than bounded by it — a card 108px lower
+       than its box, hanging out of the bottom of the drawer. */
+    top: auto;
+    z-index: 950;
+    /* The desktop inset is a MARGIN and does not travel to the drawer: here the
+       BOX is positioned at `--gsb-left` and the card is flush inside it, which is
+       what puts its left edge at 14. The margin is zeroed rather than left to
+       fight `left`, because a 16px margin on a card inside a `left`-positioned
+       box would offset it a second time and land it at 30. */
+    margin: 0;
+  }
+
+  /* The drawer's slide: the card's own width PLUS the 14px inset it sits at, so
+     the last pixel of it clears the viewport edge instead of parking on top of the
+     wall. The desktop rule above is a different gesture on the same element and is
+     replaced here rather than fought — a `-100%` and a `calc()` of two variables
+     cannot both be the answer to one question. */
+  .gv-sidebar--collapsed .gv-panel {
+    transform: translateX(calc(-100% - var(--gsb-left)));
+  }
+
+  .gv-scrim {
+    display: block;
+  }
+}
+
+/* ---------- reduced motion ----------
+   Its OWN block, and it silences BOTH halves of the collapse together: the column's
+   width and the card's slide and fade are three faces of one state change, and a
+   reader who asked for less motion must not get one without the others.
+
+   Collapsing becomes instant, and the panel is still fully laid out — only the
+   transitions are gone. `.gv-sidebar` is in this list because the width it
+   animates is the half that hands the wall its width back; gating the card and
+   not the column would leave the wall repacking in silence while everything on
+   screen stood still.
+
+   It never sets `display`, `visibility` or `opacity`. A motion gate that hides
+   content leaves a reduced-motion reader with no sidebar at all. The collapsed
+   state's `visibility` flip is driven by the STATE, not by this gate, and lands
+   instantly here — which is what a 0ms transition means.
+
+   It is LAST in the file, which is load-bearing rather than cosmetic: the base
+   `.gv-sidebar` declares `transition: width …` at the same specificity, and only
+   source order decides between them. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-sidebar,
+  .gv-panel {
+    transition: none;
+  }
+}

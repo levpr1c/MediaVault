@@ -1,0 +1,56 @@
+/* ═══ Тень плитки в акцентном цвете (Todo 29) ═══
+   Значения живут в `:root` / `[data-theme="light"]` файла `style.css`
+   (`--tile-shadow`, `--tile-shadow-hover`); здесь только применение. Радиус
+   плитки принадлежит `corners.css`, тень — этому слою: одна поверхность, две
+   независимые вещи, два файла. Сам style.css уже переполнен, поэтому новый слой
+   импортируется оттуда — тот же приём, что и corners.css.
+
+   ── ПОЧЕМУ ХОСТ — `.masonry-item`, А НЕ `.gv-wall__tile` ─────────────────────
+   Неочевидно, потому что `.gv-wall__tile` — это элемент, который `corners.css`
+   облачает радиусом, и он читается как «плитка». Но он ПОТОМОК грид-айтема, а
+   `masonryWallLayout.gridItemStyle()` вешает на каждый айтем
+   `content-visibility: auto`, а это свойство включает PAINT CONTAINMENT: потомки
+   не рисуются за пределами бокса айтема, поэтому тень на `.gv-wall__tile`,
+   `.gv-tile` или любом другом потомке срезается.
+
+   ЗАМЕРЕНО, а не рассужено: страница Chromium, три плитки в ряд, ряд под обычным
+   родителем и ряд под `content-visibility:auto; contain-intrinsic-size:auto none
+   200px`, тень `0 3px 8px` в обоих. Обычный ряд светился в зазор 12px; ряд под
+   containment был попиксельно неотличим от отсутствия тени, при этом
+   `getComputedStyle` на обоих показывал применённое объявление. Юнит-тесты и все
+   13 гейтов остались бы зелёными — это ровно тот класс дефекта, который в этом
+   бандле уже ловили только глазами.
+
+   ── ЧЕГО ЗДЕСЬ НЕТ ──
+   `backdrop-filter` / `backdrop-blur` — цена композитинга на элемент, ×200;
+   `9999px` — отклонён владельцем; `filter:` — та же растеризация под другим
+   именем; `spread` и второй слой — мёртвый `--gv3-shadow-hover` был
+   «тень + кольцо `0 0 0 1px var(--accent)`», и кольцо как раз и клало акцент в
+   геометрию; `will-change` — 200 плиток, а `box-shadow` и так не композитится. */
+
+/* Селектор — контракт, а не украшение: обе его половины проверяет
+   `GalleryTileShadow.test.ts`. `.gv-wall__grid` — класс, который
+   `GalleryWall.vue` передаёт `MasonryWall`; `>` отсекает колоночный режим, где
+   `.masonry-item` лежит внутри `.masonry-column`. Другие пять бандлов делят тот же
+   `.masonry-item`, и этот селектор не должен доставать до них. */
+.gv-wall__grid > .masonry-item {
+  box-shadow: var(--tile-shadow, 0 3px 8px color-mix(in srgb, var(--accent) 35%, transparent));
+  /* Та же длительность и то же отсутствие задержки, что у hover-трансформации
+     плитки (Todo 28, 120ms): раскладку сетки это не трогает, потому что
+     `box-shadow` — краска, а `grid-row: span N` уже потрачен упаковщиком. */
+  transition: box-shadow 120ms ease-out;
+}
+
+.gv-wall__grid > .masonry-item:hover {
+  box-shadow: var(--tile-shadow-hover, 0 3px 8px color-mix(in srgb, var(--accent) 55%, transparent));
+}
+
+/* ГЕЙТ — свой собственный блок, одна конструкция. Снимает только переход: сама
+   тень и её усиление по наведению остаются, потому что `none` на `display` или
+   `visibility` убрал бы их безвозвратно. `GalleryTileShadow.test.ts` считает
+   ровно один такой блок — удаление этого гейта обязано валить один тест. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-wall__grid > .masonry-item {
+    transition: none;
+  }
+}

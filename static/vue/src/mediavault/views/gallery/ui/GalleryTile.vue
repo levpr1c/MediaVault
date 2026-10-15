@@ -1,0 +1,1551 @@
+<script setup lang="ts">
+// One gallery tile — a single packed box, a blurred copy of its own thumbnail
+// behind it, a static preview, and the metadata strip that sits over both.
+//
+// The backdrop layer is `TileBackdrop.vue`, a direct child of the `<button>`
+// below and a SIBLING of `.gv-media` — the same shape as legacy's `.file-card`,
+// whose `.file-card-body` holds the blur and whose `.file-card-content` holds
+// everything legible (`mediavault.css:106-124`). Nothing in this file lays out
+// that layer; it bleeds 30px past the packed box and is clipped by the
+// `overflow: hidden` below.
+//
+// ── WHO SIZES THIS ──────────────────────────────────────────────────────────
+// The packer (`masonry.ts`) already spent the span: `Placement.width` and
+// `Placement.height` arrive here as numbers and are written straight into the
+// inline style. This component performs NO layout arithmetic and never measures
+// anything. In particular there is deliberately NO `aspect-ratio` here: the box
+// is sized at the CAPPED ratio (`getThumbRatio`), which is what makes the 9:21
+// top-crop work. Letting the image's own intrinsic ratio drive the box instead
+// un-crops the 9:120 strip and silently hands control back to the image.
+//
+// ── THE TRANSFORM PLUMBING ───────────────────────────────────────────────────
+// `transform` carries the placement. A hover rule in a stylesheet CANNOT
+// outrank an inline declaration, so publishing the placement as an inline
+// `transform: translate3d(x, y, 0)` would make the `:hover` rule a silent
+// no-op — the tile would not move and no screenshot would ever show it. The
+// placement is therefore published as the two `--gv-x` / `--gv-y` custom
+// properties, and the transform is declared in the stylesheet once, where
+// `:hover` and the entrance keyframe can both compose with it. Todo 10 (hover
+// preview) inherits this and must not add a third mechanism.
+
+import { computed, type ComponentPublicInstance, type CSSProperties } from 'vue'
+
+import type { GalleryStyleMode } from '@/shared/galleryCardStyle'
+
+import { originalUrl, previewUrl } from '../core/data/media'
+import type { Placement } from '../core/layout/masonry'
+import { useHoverPreview } from '../core/preview/use-hover-preview'
+import type { Density, Fit, GalleryFile } from '../core/types'
+import {
+  orientationOf,
+  pickPriorityTags,
+  type Orientation,
+  type PriorityTag,
+} from './use-gallery-priority-tags'
+import { decodeTagEntities } from './use-gallery-sidebar-groups'
+import {
+  DEFAULT_CARD_STYLE,
+  galleryCaptionHeightFor,
+  galleryCaptionLines,
+  galleryChipLines,
+} from './use-gallery-card-style'
+import TileBackdrop from './TileBackdrop.vue'
+
+const props = withDefaults(defineProps<{
+  /** The row this tile renders. Never a subset — the grid passes `paged`. */
+  item: GalleryFile
+  /** Absolute box from the packer, in container-local pixels. */
+  placement: Placement
+  /** `'cover'` in masonry, the store's `fit` in fixed mode. */
+  fit: Fit
+  /** True for the first `min(24, columns)` tiles in DOM order. */
+  priority: boolean
+  /** The seed's flat `tag -> #rrggbb` map, for `--gv-meta-colour`. */
+  categories: Readonly<Record<string, string>>
+  /**
+   * Where the strip goes — `card` (permanent overlay), `simple` (hover / keyboard
+   * focus only) or `below` (a caption under the box). Resolved ONCE per SPA by
+   * `use-gallery-card-style` and threaded down from `GalleryGrid`, because the
+   * `below` mode's height has to reach the packer and only the grid can do that.
+   *
+   * It DEFAULTS to the shipped default (`src/app/config.py:186` ships `False`,
+   * which means `simple`) rather than being required, so a tile mounted without it
+   * — a unit harness, a future seam — renders the mode that draws nothing at rest
+   * instead of permanently overlaying chips the caller never asked for.
+   */
+  cardStyle?: GalleryStyleMode
+  /**
+   * The store's column density, threaded down by `GalleryGrid` beside `cardStyle`.
+   * It decides how many chips fit on one line, so a tile that guessed it would
+   * paint a second row the packer never reserved — the exact overlap the caption
+   * reservation exists to prevent.
+   *
+   * It DEFAULTS to `'m'`, which is the store's own default
+   * (`stores/useGallery.ts`'s `prefs.density`), so a tile mounted without it —
+   * a unit harness, a future seam — budgets exactly as a default wall would.
+   */
+  density?: Density
+  /**
+   * The tile's OWN painted strip height, in CSS pixels, as last measured by
+   * `use-gallery-caption-measure`. `undefined` until the first measurement lands,
+   * and for a tile mounted outside a wall — which is why the caption falls back
+   * to the pure estimate rather than to nothing.
+   */
+  stripHeight?: number
+  /**
+   * Function ref for this tile's `.gv-chips`, handed down by `GalleryGrid`.
+   *
+   * It is a FUNCTION and not a `Ref` because `<script setup>` auto-unwraps a ref
+   * in the template, so binding the ref object itself would hand Vue the element
+   * — the same reason `GalleryGrid.setWall` exists for the wall. A function
+   * covers all three transitions: Vue calls the old one with `null` on unmount,
+   * with the new element when the tile is re-keyed by `path`, and with the
+   * element on mount.
+   *
+   * OPTIONAL so a tile mounted on its own — a unit harness, a future seam — is
+   * simply unmeasured rather than broken. `null` is the same as absent, and is
+   * what `GalleryGrid` binds in the two overlay modes: swapping the binding makes
+   * Vue call the previous ref with `null`, which unregisters every strip.
+   */
+  stripRef?: ((element: Element | null, path: string) => void) | null
+}>(), {
+  cardStyle: DEFAULT_CARD_STYLE,
+  density: 'm',
+})
+
+const emit = defineEmits<{
+  /** The tile was activated. The GRID owns `paged`, so it owns the lightbox call. */
+  open: [index: number]
+}>()
+
+/**
+ * A resolved slot plus the string the reader sees. `tag` is untouched — it is the
+ * identity, the `:key`, and the only member anything filters on — so the decode
+ * lives here, on the way to the label, and never inside {@link pickPriorityTags}.
+ */
+interface PaintedChip extends PriorityTag {
+  /** {@link decodeTagEntities} of {@link PriorityTag.tag}. Render-only. */
+  readonly label: string
+}
+
+/**
+ * The strip's four NAMED slots — artist, copyright, character, and the most
+ * popular general tag on the same post — in that render order, with every slot
+ * the post could not fill simply ABSENT.
+ *
+ * This used to be "the first `MAX_CHIPS = 5` renderable segments of the CSV",
+ * which on the live corpus is `1girl`, `absurdres` and `3d` on ~96% of cards
+ * while `shexyo` and `bleach` — the two tags that actually identify the post —
+ * lose to them by position. The picker is `use-gallery-priority-tags.ts` and it
+ * carries the reasoning; what this file owns is the WIRING: no local CSV split,
+ * no second copy of the `META_TAGS` gate, no cap, and no `isVideo` branch — a
+ * video tile's chips are chosen by exactly the same call as an image tile's.
+ *
+ * ── AND WHY THE LABEL IS THE KEY WITH ITS ENTITIES RESOLVED ───────────────────
+ * The corpus carries scraper escapes inside the key — `lana&#039;s_mother_(pokemon)`
+ * — and this strip used to print them. Decoding is what makes them readable;
+ * `tagDisplayName` is deliberately NOT applied, because that one also collapses
+ * underscores and drops the trailing qualifier, and both are part of what this
+ * strip has always painted. The decode is the same helper the sidebar chip takes.
+ */
+const chips = computed<readonly PaintedChip[]>(() =>
+  pickPriorityTags(props.item, props.categories).map((slot) => ({
+    ...slot,
+    label: decodeTagEntities(slot.tag),
+  })),
+)
+
+/** The row's own pixels. `undefined` for `0/0`, which is UNKNOWN, not square. */
+const orientation = computed(() => orientationOf(props.item.width, props.item.height))
+
+/**
+ * How many rows the strip is ESTIMATED to occupy: the `(density, orientation)`
+ * budget, capped by the rows its own slots need. Published as `data-chip-lines`.
+ *
+ * This is the PRE-MEASURE answer and nothing more — the stylesheet does not clamp
+ * to it, and `captionHeight` prefers the measured strip height. It survives
+ * because it is the only answer available before a single tile has been laid out.
+ */
+const stripLines = computed<number>(() =>
+  galleryChipLines(props.density, orientation.value, chips.value.length),
+)
+
+/** The `type` column's domain is `image | video`. It selects the BADGE, nothing else. */
+const isVideo = computed(() => props.item.type === 'video')
+
+/**
+ * The rows the caption is ESTIMATED to paint: the strip's own estimate, with no
+ * media-type branch. A clip reserves the same rows as a photo tile.
+ *
+ * It was `galleryCaptionLines(props.item.type, …)` until the owner reversed
+ * legacy's mutual-exclusion ternary on 2026-10-14 — see `galleryCaptionLines` for
+ * the decision.
+ */
+const captionLines = computed<number>(() => galleryCaptionLines(stripLines.value))
+
+/**
+ * `--gv-meta-colour` for one slot: the FAMILY TOKEN first, the server's hex as
+ * its fallback. Token first is the whole point — `--cat-artist` … `--cat-meta`
+ * are the build's live tag palette (`mediavault/style.css:97-101`, with light
+ * overrides at `:180-184`) and they are correct for a tag the taxonomy knows
+ * without asking the endpoint for it. The hex stays as the fallback so a family
+ * the token layer does not cover still paints with the colour the server sent,
+ * and the final `white` is the chip's own neutral for an uncategorised tag — a
+ * colour is never invented here, because a fabricated one reads as a real tag
+ * taxonomy the endpoint never returned.
+ *
+ * Built by TEMPLATE, never as five literals: one name per family would make the
+ * token list a second, competing list of priorities (`MediaVaultCatTokens`).
+ */
+function slotPaint(slot: PriorityTag): string {
+  return `var(--cat-${slot.family}, ${slot.colour ?? 'white'})`
+}
+
+/**
+ * The uppercase extension in a video tile's format badge, parsed off `name`
+ * the way `gallery.js:381` does — `(file.name || '').split('.').pop()`.
+ *
+ * `EXT` is the fallback for a name with no dot, and it is also the only form
+ * this can take if the wire ever stops carrying one: `GalleryFile` has no `ext`
+ * column and no `mime` to fall back on (`types.ts:41`), so the filename is the
+ * only place an extension exists at all. Rendering the real one rather than the
+ * literal word keeps the badge saying which format the clip is — which is the
+ * whole reason the reference spells it out (`gallery.js:392`).
+ *
+ * It is NO LONGER the caption's text: since 2026-10-14 it lives in the top-right
+ * badge, and the tag strip is not replaced by it.
+ */
+const extension = computed(() => (props.item.name.match(/\.([^.]+)$/)?.[1] ?? 'EXT').toUpperCase())
+
+/** The preview `<img>` stays mounted for the life of the tile; nothing swaps its `src`. */
+const source = computed(() => previewUrl(props.item))
+
+/**
+ * `--gv-bg-pos` per orientation, verbatim from `mediavault.css:138-140` — the same
+ * three positions `TileBackdrop` publishes for the layer beneath the photograph.
+ *
+ * It is a SECOND literal because a custom property inherits DOWN the tree and not
+ * sideways: the backdrop element that publishes it is a SIBLING of `.gv-media`, so
+ * the blurred copy inside the media box cannot read what that element wrote.
+ * Publishing the SAME two names from the SAME `source` computed is the fix, and
+ * `GalleryTileCaptionBlurSurface` pins the two maps equal by reading both files,
+ * so the duplication cannot drift into two different background positions.
+ */
+const BACKDROP_POSITION: Readonly<Record<Orientation, string>> = {
+  landscape: 'center bottom',
+  portrait: 'right center',
+  square: 'center',
+}
+
+/**
+ * The two custom properties the media box's `::before` — the blurred copy of this
+ * tile's own photograph that the tag strip sits on — reads as its background.
+ *
+ * Nothing is fetched twice: the URL is the `source` the preview `<img>` already
+ * requests, so it is one entry in the HTTP cache and one decode, consumed by two
+ * elements. An empty `source` publishes NOTHING rather than `url("")`, which
+ * browsers resolve against the document URL and would turn into a spurious
+ * request — the same reason `TileBackdrop` mounts with `v-if="source"`.
+ */
+const backdropSource = computed<Record<string, string>>(() => {
+  if (source.value === '') return {}
+  const known = orientation.value
+  return {
+    '--gv-backdrop-image': `url("${source.value}")`,
+    ...(known === undefined ? {} : { '--gv-bg-pos': BACKDROP_POSITION[known] }),
+  }
+})
+
+/**
+ * The hover `<video>`'s source. Deliberately NOT `originalSrc`: that ref only
+ * becomes set once an original has DECODED, and a video tile never decodes one —
+ * the video element is its own hover layer. Binding it there would mount a video
+ * with no source at all.
+ */
+const hoverSource = computed(() => originalUrl(props.item))
+
+/**
+ * Todo 10. `useHoverPreview` owns the dwell timer, the staleness token, the
+ * page-wide decode cap and the video lifecycle; this file only binds the five
+ * members it returns. It is called from `setup()` so its unmount teardown is
+ * registered with THIS component.
+ */
+const { originalSrc, originalState, videoActive, setVideo, setTile } = useHoverPreview({ item: () => props.item })
+
+/**
+ * Template refs are auto-unwrapped in `<script setup>`, so a `:ref` binding needs
+ * a function to write through rather than the ref object itself.
+ * `GalleryGrid.setWall` uses the same pattern for the wall element.
+ */
+
+/**
+ * The original layer's visibility is the CSS projection of one state value, so
+ * the fade is a pure `opacity` transition on a node that already exists and is
+ * already the size of its box. No `transform` is written here: the placement
+ * transform and J5/J6 own that property on `.gv-tile`, and a third writer for
+ * `transform` on the media box is exactly what the file header warns against.
+ */
+const originalStyle = computed<Record<string, string>>(() => ({
+  objectFit: props.fit,
+  objectPosition: 'top',
+}))
+
+/**
+ * The reserved caption row: `0` in `card` / `simple`, and in `below` exactly what
+ * `GalleryGrid` handed the packer as `extraHeights` for THIS tile.
+ *
+ * `galleryCaptionHeightFor` is that agreement: it returns the tile's MEASURED
+ * strip height when `stripHeight` carries one, and the pure
+ * `galleryCaptionHeight(lines)` estimate otherwise. The grid calls the same
+ * function through `captionHeightForPath` when it builds `extraHeights`, so the
+ * box cannot be shorter than the space the next tile was placed after — nor
+ * longer, which would be a dead band. A tile with nothing to say reserves `0`
+ * either way.
+ */
+const captionHeight = computed<number>(() =>
+  props.cardStyle === 'below'
+    ? galleryCaptionHeightFor(props.stripHeight, captionLines.value)
+    : 0,
+)
+
+/**
+ * Write the strip element up to whoever is measuring. Called by Vue with the
+ * element on mount, with `null` on unmount, and with the new element when the
+ * tile is re-keyed — so it never observes anything itself and cannot leak one.
+ */
+function setStrip(element: Element | ComponentPublicInstance | null): void {
+  const target = element instanceof HTMLElement ? element : null
+  props.stripRef?.(target, props.item.path)
+}
+
+/**
+ * `below` only — the IMAGE box's height, and `0` in the two overlay modes where
+ * `.gv-media` IS the tile box.
+ *
+ * It is `props.placement.height`: the same number `mediaStyle` writes onto
+ * `.gv-media` and `metaStyle` writes as the caption's `top`. One number read
+ * three times, so the backdrop's bound, the image's box and the caption's top
+ * edge cannot drift apart.
+ *
+ * `TileBackdrop` needs it because in this mode the TILE is taller than its
+ * image, so a backdrop bounded by the tile is a blurred layer sitting under a
+ * text row. `0` — passed rather than omitted — is what keeps `card` / `simple`
+ * on the tile-sized, fully bleeding backdrop their overlay strips need.
+ */
+const mediaBoxHeight = computed<number>(() =>
+  captionHeight.value > 0 ? props.placement.height : 0,
+)
+
+const box = computed<Record<string, string>>(() => ({
+  width: `${props.placement.width}px`,
+  // OCCUPIED height, not the media height: in `below` mode the caption is INSIDE
+  // this box (so the tile's own `overflow: hidden` keeps clipping `TileBackdrop`'s
+  // 30px bleed), and the packer already reserved the same 28px for it through
+  // `MasonryOptions.extraHeights`. The two numbers come from one constant
+  // (`GALLERY_BELOW_CAPTION_HEIGHT`), so the box cannot be shorter than the space
+  // the next tile was placed after.
+  height: `${props.placement.height + captionHeight.value}px`,
+  '--gv-x': `${props.placement.x}px`,
+  '--gv-y': `${props.placement.y}px`,
+}))
+
+/**
+ * `below` only. `.gv-media` is `position: absolute; inset: 0`, so its height comes
+ * from the tile box — which in this mode is 28px taller than the image. An inline
+ * `height` resolves the over-constrained case (CSS 2.1 §10.6.4 drops `bottom`), so
+ * the media box stops at the image's own bottom and the caption gets the rest.
+ *
+ * It also publishes the backdrop custom properties in EVERY mode, not just `below`:
+ * the blurred copy inside this box is generated only for `card` / `simple`, but the
+ * `var()`s that read them are on a rule the cascade evaluates regardless, and a
+ * `below` tile must not depend on a variable that only some modes publish.
+ */
+const mediaStyle = computed<Record<string, string>>(() => ({
+  ...backdropSource.value,
+  ...(captionHeight.value > 0 ? { height: `${props.placement.height}px` } : {}),
+}))
+
+/**
+ * `below` only. The caption's own top edge is the image's bottom edge, and its
+ * height is the reserved row. Both are inline because both come from the
+ * Placement, which is the same number the packer used — no second measurement and
+ * no rounding disagreement between what is painted and what was reserved.
+ */
+const metaStyle = computed<CSSProperties>(() =>
+  captionHeight.value > 0
+    ? {
+        top: `${props.placement.height}px`,
+        height: `${captionHeight.value}px`,
+      }
+    : {},
+)
+</script>
+
+<template>
+  <!--
+    A `<button>`, not a `<div>`: `DemoLightboxOverlay` captures
+    `document.activeElement` on open and restores it on close, so a
+    non-focusable tile turns that restore into a silent no-op.
+
+    `role="listitem"` sits on the button itself so the wall's `role="list"` has
+    the children it requires. The cost is that the button role is replaced by
+    the listitem role in the accessibility tree; the focus behaviour that the
+    lightbox depends on is unaffected. Deliberate — recorded in the task risks.
+  -->
+  <button
+    class="gv-tile"
+    type="button"
+    role="listitem"
+    :data-card-style="cardStyle"
+    :data-density="density"
+    :data-orientation="orientation ?? 'unknown'"
+    :data-chip-lines="captionLines"
+    :data-path="item.path"
+    :style="box"
+    :ref="setTile"
+    @click="emit('open', placement.index)"
+  >
+    <!--
+      The blurred backdrop, FIRST so it paints first. A sibling of `.gv-media`,
+      not a child of it: legacy puts `.file-card-bg` beside `.file-card-content`
+      inside one body box (`mediavault.css:106-124`) and lets `z-index` 0 / 1
+      decide the order, and mirroring that keeps the media layer's own children
+      exactly as the hover-swap layer order documents them.
+
+      `source` is the SMALL preview. It is passed rather than recomputed so the
+      backdrop and the preview `<img>` below are provably the same bytes.
+
+      `media-height` is `0` in `card` / `simple`, which is the whole of why those
+      two modes are untouched: `0` leaves the backdrop sized by its own `inset`
+      and bleeding 30px past the tile, exactly as legacy's `.file-card-bg` does,
+      and the scrim it sits behind is deliberately over the IMAGE.
+    -->
+    <TileBackdrop :item="item" :source="source" :media-height="mediaBoxHeight" />
+
+    <!--
+      The media box is sized ENTIRELY by the Placement. `.gv-media` is the stable
+      class todo 10's hover composable targets when it mounts the always-present
+      original layer underneath this `<img>`.
+
+      `pointerenter` / `pointerleave` are attached IMPERATIVELY by
+      `useHoverPreview` rather than bound here, because a coarse pointer must
+      end up with no pointer listener on this button at all.
+    -->
+    <span class="gv-media" :style="mediaStyle">
+      <img
+        class="gv-img"
+        :src="source"
+        :alt="item.name"
+        loading="lazy"
+        decoding="async"
+        :fetchpriority="priority ? 'high' : 'low'"
+        :style="{ objectFit: fit }"
+      />
+
+      <!--
+        The ORIGINAL layer. Mounted for the life of the tile and never
+        re-created — including before anything has loaded. An element created at
+        hover time has no box until its first layout, so the fade would start
+        from a pop. A `v-if` here would be precisely the on-demand creation this
+        avoids, and it would also make `data-state` unobservable while loading,
+        which is the state the browser uses to count in-flight decodes.
+
+        Its `src` is withheld until `useHoverPreview` authorises the decode, and
+        `undefined` renders as NO attribute — so an unwired tile issues no
+        request at all. Binding it later costs nothing: the bytes are already
+        decoded and cached by then.
+
+        It sits after the preview in DOM order, so it paints ON TOP of it while
+        it is transparent (the preview stays the base layer) and covers it once
+        `data-state="ready"` lifts its opacity. The badge and the metadata strip
+        carry `z-index` 2 and 1 and therefore still paint above both.
+
+        `decoding="sync"` rather than `async`: the bitmap is already in the
+        decode cache when the src lands, so this cannot stall the main thread,
+        and it removes the one-frame window where an async decode would let the
+        fade start over an empty layer.
+      -->
+      <img
+        class="gv-original"
+        :src="originalSrc"
+        :style="originalStyle"
+        :data-state="originalState"
+        alt=""
+        aria-hidden="true"
+        decoding="sync"
+      />
+
+      <!--
+        The hover video. `muted` is asserted again by the composable on mount,
+        `preload="none"` keeps a tile that is never hovered from buffering, and
+        `aria-hidden` keeps a decorative second copy of the tile's content out of
+        the accessibility tree — the preview `<img>` already carries the name.
+      -->
+      <video
+        v-if="videoActive"
+        :ref="setVideo"
+        class="gv-video"
+        :src="hoverSource"
+        muted
+        playsinline
+        loop
+        preload="none"
+        aria-hidden="true"
+        tabindex="-1"
+      />
+
+      <!--
+        THE FORMAT BADGE: play triangle AND extension, one element, top-right.
+
+        OWNER DECISION 2026-10-14, and it reversed legacy. `gallery.js:392` made
+        the label and the tag strip MUTUALLY EXCLUSIVE — a clip painted
+        `▶ EXT` where its chips would be, on the rationale that four named slots
+        over a poster image is noise where a format name is information. The
+        owner decided the opposite: a video tile shows its tags exactly like a
+        photo tile, AND the format stays visible. Both facts are true at once, so
+        they no longer compete for one slot in the caption — the label moved HERE,
+        into the badge that already sat at top-right, and the strip below renders
+        for clips exactly as it does for images.
+
+        Legacy was not followed here for two reasons, both about what the two
+        pieces of information actually are. The tags IDENTIFY the post and are the
+        only route to filtering it, so losing them to a format string makes a clip
+        unsearchable from the wall; and the format was never competing for the
+        caption's space in the first place, because the badge is a different
+        corner of the box. The mutual exclusion was a layout consequence that got
+        mistaken for a content rule.
+
+        ONE badge, not two overlays: the triangle and the extension are the same
+        fact about the same clip, and two boxes at the same corner with two
+        backgrounds is one box too many.
+
+        `aria-hidden` is KEPT, and it now covers the extension too. That is a real
+        change and it is the intended one: the format is decorative next to the
+        preview `<img>`'s own `alt`, which already carries the filename, so reading
+        a clip out as "… MP4" on top of its name would be noise rather than
+        information. `pointer-events: none` is kept for the same reason it was here:
+        the badge is wider now, and it must not swallow any part of the tile's own
+        click.
+
+        The triangle is the inline SVG polygon, never the literal glyph
+        `gallery.js:392` emits: a text character standing in for an icon is banned
+        here, and `U+25B6` additionally font-substitutes on several platforms.
+      -->
+      <span v-if="isVideo" class="gv-badge" aria-hidden="true">
+        <span class="gv-ext">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" focusable="false">
+            <polygon points="5,3 19,12 5,21" />
+          </svg>{{ extension }}
+        </span>
+      </span>
+
+      <span class="gv-meta" :style="metaStyle">
+        <!--
+          ONE strip, for every tile kind. There is no `v-if="isVideo"` here any
+          more and there must not be one added back: a clip's chips come from the
+          same `pickPriorityTags` call as an image's, are clamped by the same
+          `data-chip-lines` budget, and reserve the same caption rows
+          (`galleryCaptionLines` takes no media type at all). The format label
+          lives in the badge above, so nothing is displaced by rendering this.
+
+          NO `aria-hidden` — it was there while the strip was always-on decoration.
+          In `simple` the strip is REVEALED by interaction, and a revealed element
+          that is hidden from the accessibility tree is a keyboard affordance that
+          reaches sighted users only: the exact "no screen-reader path" the KB
+          records. The chips are real content (a real vocabulary tag the reader can
+          filter on), so they are in the tree in all three modes — and now on video
+          tiles too, which is the accessibility floor this change restores.
+          `pointer-events: none` on `.gv-meta` below keeps them from swallowing the
+          tile's own click.
+
+          `chip.label`, not `chip.tag`: the key carries scraper HTML escapes
+          (`lana&#039;s_mother_(pokemon)`) and this is the one place they are
+          resolved for a reader. The `:key` stays `chip.tag` — the identity, and
+          the only member anything filters on.
+        -->
+        <span class="gv-chips" :ref="setStrip">
+          <span
+            v-for="chip in chips"
+            :key="chip.tag"
+            class="gv-chip"
+            :style="{ '--gv-meta-colour': slotPaint(chip) }"
+          >{{ chip.label }}</span>
+        </span>
+      </span>
+    </span>
+  </button>
+</template>
+
+<style scoped>
+/* ---------- the box ---------- */
+.gv-tile {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /*
+    The placement transform is declared HERE, driven by the `--gv-x` / `--gv-y`
+    custom properties the Placement writes inline — NOT as an inline
+    `transform`. An inline declaration outranks every stylesheet rule, so an
+    inline transform would make the `:hover` rule below a silent no-op: the tile
+    would sit perfectly still under the cursor and the defect would be invisible
+    in any screenshot. `width` / `height` stay inline because nothing overrides
+    them.
+  */
+  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  color: var(--v2c-on-surface);
+  cursor: pointer;
+
+  /*
+    LEGACY, `mediavault.css:74`: an 8px radius on a `1px solid var(--border)`
+    hairline. `--radius-md` resolves to exactly 12px and vision 2f's own 28px
+    belongs to the 240px+ portal cards; 12px sat between the two and matched
+    neither, which is what J4 recorded. The TOKEN is untouched — `--radius-md` is
+    still 12px and other surfaces still read it — this tile simply stops reaching
+    for it, because it now has a sourced number to reach for instead.
+  */
+  border-radius: 8px;
+  border: 1px solid var(--border);
+
+  /*
+    Flat surface, and deliberately NO blur of the WALL behind the tile. 30–90
+    tiles each re-blurring the animated blob background is the one place where
+    copying vision 2f literally is guaranteed jank. The backdrop this file now
+    mounts is a different property with a different cost profile: it blurs its
+    OWN copy of the thumbnail, one small surface per row — see `TileBackdrop.vue`
+    for the full distinction.
+
+    No resting shadow either. Legacy declares none (`mediavault.css:75`); the
+    hairline above is the only separator until hover, exactly as it is there.
+  */
+  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+
+  /* J5 — hover moves `transform` and nothing else. */
+  transition: transform 120ms ease-out;
+
+  /* J6 — entrance. No stagger: 30–90 tiles would each be arriving after their
+     own image had already painted. `backwards`, never `both` — a forwards fill
+     keeps writing `transform` after the animation ends and pins the hover rule
+     shut. Legacy writes `both` (`mediavault.css:311`) because its cards sit in
+     normal flow; here the tile is absolutely placed, so a forwards fill would
+     hold every tile at its entrance transform permanently. */
+  animation: gv-page-fade-in 250ms ease backwards;
+}
+
+/*
+  Re-states the placement, because the rule above is what positions the tile.
+  Legacy's hover is `border-color: var(--accent)` plus `0 2px 8px var(--shadow)`
+  (`mediavault.css:78`) — the elevation is a HOVER state here, not a resting one,
+  so this rule is the only place that shadow is declared.
+*/
+.gv-tile:hover {
+  transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1.02);
+  border-color: var(--v2c-primary, #6366f1);
+  box-shadow: 0 2px 8px var(--v2c-shadow);
+}
+
+.gv-tile:focus-visible {
+  box-shadow:
+    var(--focus-ring),
+    0 2px 8px var(--v2c-shadow);
+}
+
+/* ---------- media ---------- */
+.gv-media {
+  position: absolute;
+  inset: 0;
+  /*
+    Above the backdrop, at legacy's own 1 (`mediavault.css:122`). Stated rather
+    than inherited: the backdrop is `z-index: 0`, and two positioned siblings
+    that both said `auto` would resolve by DOM order alone.
+  */
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/*
+  ── `below`: THE MEDIA BOX HAS TO STOP CLIPPING ───────────────────────────────
+  `.gv-meta` is this element's CHILD — the `<span class="gv-media">` opens at
+  `GalleryTile.vue:280` and the strip is nested inside it at `:349` — so
+  `.gv-media` is both the caption's containing block AND its clipper. In
+  `card` / `simple` that clip is the whole point: the scrim lives inside the
+  image, and the backdrop behind it is intentional.
+
+  In `below` it is the defect. The caption's own `top` is `props.placement.height`
+  (`metaStyle` below), which is EXACTLY this box's height, so all 28px of the row
+  fall outside the clip and the caption paints nothing at all. Measured on the
+  running app at 277px, `below`, one tile: `.gv-media` rect y 138..337 and
+  `.gv-meta` rect y 337..365 — two disjoint boxes — and a screenshot of the second
+  shows the blurred backdrop and nothing else. The layout arithmetic is right and
+  the overlaps are 0; only the paint is wrong.
+
+  `overflow: visible` is the whole fix, and it is safe here BECAUSE nothing else
+  escapes. Every image layer is exactly this box — `.gv-img` is `height: 100%` of
+  it, `.gv-original` / `.gv-video` are `inset: 0` — and `object-fit: cover` crops
+  INSIDE a replaced element's own box, so the 9:21 top-crop further down this file
+  never depended on this clip in the first place. `.gv-badge` sits at `top: 8px`.
+  The caption is the only descendant that leaves; `.gv-tile`'s own
+  `overflow: hidden` still clips it to the tile, and it lands on the OPAQUE plate
+  declared in the `below` `.gv-meta` rule below, never on the backdrop.
+*/
+.gv-tile[data-card-style='below'] .gv-media {
+  overflow: visible;
+}
+
+/*
+  THE 9:21 TOP-CROP. The box is sized at the CAPPED ratio, so a taller source
+  (a 9:120 webtoon) overflows under `cover`, and `object-position: top` reveals
+  its head. No `aspect-ratio` — see the script header. `object-fit` is bound
+  inline from the `fit` prop: `cover` in masonry, the store's choice in fixed.
+*/
+.gv-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+/*
+  THE HOVER ORIGINAL (todo 10).
+
+  Absolutely positioned and out of flow, so mounting it changes nothing about how
+  the preview is laid out, and it never writes `transform` — the placement
+  transform and J5/J6 own that property on `.gv-tile`, and this file must not
+  become a third writer for it.
+
+  The shared rule carries the BOX and the anchoring only. `object-fit` is NOT in
+  it, and that is the 2026-10-12 fix: the two layers that share this box crop
+  differently, for reasons that have nothing to do with each other, and the single
+  `cover` this rule used to declare for both was only ever correct for one of them.
+  Each takes its own value in the two rules below, so neither can be changed
+  without the other being looked at.
+
+  `transition: opacity` only. A transition that also animated `transform` here
+  would run against the tile's own hover scale.
+*/
+.gv-original,
+.gv-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-position: top;
+  pointer-events: none;
+}
+
+/*
+  THE ORIGINAL CROPS EXACTLY AS THE PREVIEW DOES, and `cover` is right here.
+
+  `object-fit` / `object-position` are bound inline from the same `fit` prop as the
+  preview, so the original is cropped by EXACTLY the rule that crops the preview.
+  A 9:120 original under a different crop would drift out of the box the moment it
+  faded in, which is the one artefact a crossfade cannot hide. The sheet value is
+  the fallback for a mount that somehow arrives without the inline binding — the
+  preview `<img>` carries its own `object-fit: cover` in `.gv-img` above.
+*/
+.gv-original {
+  object-fit: cover;
+  opacity: 0;
+  /* J8 — 180ms. Shorter than J5's 120ms would feel, longer than J5's would
+     finish before the tile has finished growing, which reads as a stutter. */
+  transition: opacity 180ms var(--ease-out);
+}
+
+.gv-original {
+  opacity: 0;
+  /* J8 — 180ms. Shorter than J5's 120ms would feel, longer than J5's would
+     finish before the tile has finished growing, which reads as a stutter. */
+  transition: opacity 180ms var(--ease-out);
+}
+
+/* The single condition for showing the original. Everything else — a failed
+   decode, a stale completion, a request the cap dropped — leaves the state at
+   `idle` and the preview visible. */
+.gv-original[data-state='ready'] {
+  opacity: 1;
+}
+
+/*
+  ── `contain`, NOT `cover`: THE VIDEO BOX IS A GUESS AND THE CLIP IS NOT ──────
+  THE DEFECT (owner, 2026-10-12: «превью видео обрезано»). Measured, in the source's
+  own terms, because the two candidates the symptom fits are distinguishable here
+  and neither needs a browser to tell them apart:
+
+    * EVERY video row in the live corpus is `width`/`height` = `0/0` — all 85 of
+      them, because the column defaults to 0 and nothing probes a clip's real size
+      (`media_helpers.py:230-236` returns `(0,0)` when it cannot). So
+      `getThumbRatio(0, 0)` returns `DEFAULT_RATIO` (`thumb-ratio.ts:67-70`) and the
+      packer writes a SQUARE box: `height = colWidth / 1`
+      (`masonry.ts:221`). The box this element fills is therefore a NEUTRAL GUESS,
+      not a measurement of the clip.
+    * the still behind it is NOT a 21:9 crop. `_THUMB_RATIO_LIMIT` and the
+      centre-crop that uses it (`config.py:148`, `thumbnail.py:78-87`) are in the
+      IMAGE branch of `_make_thumbnail_bytes`; the video branch is
+      `ffmpeg -vf scale=360:-1` (`thumbnail.py:46-51`), which preserves the clip's
+      own ratio exactly. So the still and the clip agree with each other and both
+      disagree with the box.
+
+  Under `cover` that disagreement is paid in the clip's own pixels: a 16:9 clip in a
+  square box is scaled to the box's height and loses ~44% of its width, a 9:16 clip
+  loses ~44% of its height, and the amount is unknowable from here because the box
+  is a guess. `contain` is the only value that guarantees the whole clip is inside
+  the box at EVERY unknown ratio, and it is legacy's own answer for this exact
+  surface — `static/css/mediavault.css:159-160` puts `object-fit: contain` on the
+  hover preview's `img` AND `video` over an `inset: 0` overlay.
+
+  `object-position: top` is inherited from the shared rule and is still right: with
+  `contain` the leftover space is the bars, and flush-to-top is the only asymmetry
+  a 9:21-capped box ever asks for.
+
+  THE BARS SHOW THE STILL THROUGH THEM, which is deliberate and unchanged: this
+  element is transparent, so between the mount and the first decoded frame — and in
+  the bars for as long as the clip is a different shape from the guess — the
+  preview shows instead of nothing. That is the same "show the preview until you
+  have something better" rule the original layer follows, and it is why `background`
+  stays absent here. `background: #000` would remove the bars' content and restore
+  the black flash this rule exists not to have: the source needs a frame before the
+  element has anything to paint.
+*/
+.gv-video {
+  object-fit: contain;
+}
+
+/* ---------- the blurred copy: the tag strip's actual backdrop ----------
+   ── THE REJECTED ATTEMPT, AND WHY ITS REASONING WAS RIGHT ─────────────
+   OWNER DECISION 2026-10-14: «и ты сделал только затемнение, блюра нету».
+   Measured in Chromium at 1440x900: `backdropAboveMedia: false`,
+   `filter: blur(16px) brightness(0.5) saturate(0.5)`, and a screenshot of
+   a crisp photograph under a dark gradient with no blur anywhere. Correct.
+
+   The previous pass diagnosed the cause precisely: `.gv-backdrop` is
+   `z-index: 0`, `.gv-media` is `z-index: 1` at `inset: 0` with a 100%×100%
+   `<img>` inside it, so the blur was FULLY OCCLUDED, and its repair was to
+   fade the photograph out over the caption band with a `mask-image` so the
+   layer underneath showed through.
+
+   That repair cannot work, and the reason is worth keeping: fading a layer
+   makes whatever is BEHIND it visible, and what is behind the photograph is
+   the tile's own 88% plate over the animated blob wall plus that same
+   occluded backdrop — so the band read as a cross-fade to the background,
+   which is indistinguishable from a dark gradient. A layer nobody can see
+   is not a treatment, however accurate the note describing it is.
+
+   ── SO THE COPY IS ON TOP, AND IT IS A PSEUDO OF THE MEDIA BOX ─────────
+   Legacy does it the other way round (`mediavault.css:106-124`):
+   `.file-card-body` is a LATER SIBLING of the thumbnail, so the body paints
+   on top of the picture, and the body's own blurred background copy covers
+   it exactly in the caption region. The port added a sharp preview layer
+   between them and that layer ate the effect.
+
+   The fix restores the order, inside `.gv-media`'s own stacking context.
+   `.gv-media` is `position: absolute; z-index: 1`, so CSS 2.1 Appendix E
+   orders its descendants as:
+
+       step 3  in-flow, non-positioned        ← `.gv-img`
+       step 6  positioned, stack level 0      ← `::before`, `.gv-original`, `.gv-video`
+       step 7  positive stack levels          ← `.gv-meta` (1), `.gv-badge` (2)
+
+   A positioned `z-index: 0` `::before` is generated as the FIRST child box
+   whatever the markup says, so it lands at step 6: above the in-flow
+   preview, below the later hover layers, below the caption. That is the
+   only slot in the tile where a blurred copy is over the photograph AND
+   under the chips, and it is exactly the slot the scroll-painting order
+   already gave `.gv-backdrop` inside legacy's body.
+
+   A PSEUDO rather than a `<span>`, because `GalleryCoreHoverPreview` pins
+   `.gv-media`'s ELEMENT CHILDREN exactly (`['gv-img','gv-original',
+   '.gv-meta']`, and the video tile's five). A generated box is invisible to
+   that list, to `use-hover-preview`, and to the accessibility tree — and it
+   costs no node per tile on a wall that renders 200.
+
+   ── WHY NOT `.gv-meta`'s OWN stacking context ──────────────────────────
+   It was tried first and rejected on arithmetic. `.gv-meta` is `z-index: 1`
+   and therefore a stacking context, and a child at `z-index: -1` inside it
+   paints ABOVE its own background — which is the scrim. Putting the blur
+   over the scrim lifts the ground from 0.28 to 0.51 sRGB across the ramp and
+   costs contrast exactly where the composition `chipFill ∘ scrim ∘
+   blurredCopy` has to hold; the same layer one level down, under the
+   scrim, measures 7.67:1 / 5.70:1 instead of 7.48:1 / 5.57:1.
+
+   It would also have covered the hover original: `.gv-meta`'s context paints
+   at step 7, above `.gv-original` at step 6, so a blur inside it would sit
+   over the crossfading full-resolution layer. Here it does not.
+
+   ── THE BAND IS ITS ALPHA, NOT THE PHOTOGRAPH'S ────────────────────────
+   The mask moved from the three photo layers ONTO this layer, and that
+   relocation is the mechanism rather than a detail. The copy's own alpha is
+   shaped, so the band is a blurred copy of the picture instead of a hole in
+   it; the photograph beneath is never faded, so nothing is dropped and the
+   `opacity: .85` this layer carries composits against sharp pixels rather
+   than against the tile plate.
+
+   The two numbers are the ones already measured for this band. The
+   percentage arm of each is what keeps a SHORT tile honest: a density-`s`
+   landscape tile is about 89px tall, where an uncapped 56 + 40 would leave
+   32px of sharp photo and the whole tile soft — so the band becomes 30px
+   and the ramp 20px. On the 199px portrait tile the browser measured it is
+   the full 56 + 40. A mask cannot affect layout, so unlike the caption
+   reservation these two numbers can never produce an overlap; they are a
+   paint decision.
+
+   ONE RULE, TWO SELECTORS, and NOT a custom property. A `--gv-caption-band`
+   token would be the `--v2c-accent` defect in a new coat:
+   `GalleryPortTokensAndBackground`'s containment test only accepts tokens
+   declared in `mediavault/style.css`, in `ui/GalleryView.vue`'s view-local
+   block, or written at runtime, and a token declared here would make every
+   consumer depend on this one scoped sheet reaching it.
+
+   `below` is deliberately ABSENT, and it is absent by SELECTOR rather than
+   by a `display: none` that would still generate the box: its caption is a
+   row BELOW the media box on an opaque `--v2c-surface` plate, so there is no
+   photograph under that text for a blur to replace, and a blur there is the
+   measured `GalleryTileBelowCaptionSurface` defect again. */
+.gv-tile[data-card-style='card'] .gv-media::before,
+.gv-tile[data-card-style='simple'] .gv-media::before {
+  content: '';
+  position: absolute;
+
+  /*
+    HORIZONTAL BLEED ONLY, and the asymmetry is deliberate. `background-size:
+    cover` and the `to top` mask BOTH resolve against this box, so a vertical
+    bleed would slide the whole band 30px up the tile and off the strip. Left
+    and right DO need it: `blur(16px)` samples real pixels right up to the
+    clip edge, and without the overflow the wash ramps toward transparency
+    over the last few pixels and reads as a vignette (`mediavault.css:110`).
+    The tile's own `overflow: hidden` clips it back.
+  */
+  inset: 0 -30px;
+
+  /* Step 6 — above the in-flow preview, below the hover layers and the caption. */
+  z-index: 0;
+  background-image: var(--gv-backdrop-image);
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: var(--gv-bg-pos, center bottom);
+
+  /*
+    The SAME two declarations `.gv-backdrop` carries, and pinned equal to it by
+    `GalleryTileCaptionBlurSurface` §3: `blur(16px)` is legacy's own
+    (`mediavault.css:113`) and `brightness(0.5) saturate(0.5)` is vision2f's
+    `HomeVision2f.vue:541-543` — the background layer under a text surface,
+    dimmed and desaturated so what sits on top of it does not have to fight it.
+
+    A `filter`, which blurs and recolours THIS ELEMENT'S OWN pixels. NOT
+    `backdrop-filter`, which re-samples the animated blob wall behind every one
+    of 200 tiles; that is banned outright on gallery surfaces and both sheets
+    assert its absence. `opacity: .85` is legacy's own and is kept so the two
+    copies of this wash cannot drift into looking like two systems.
+
+    The RADIUS does not move. Legibility here is a LUMINANCE problem, not a
+    detail-frequency one: `blur(16px)` on a ~200px preview has already destroyed
+    every high-frequency edge there is, and the quantity that decides whether a
+    tag reads is how much of the photograph is suppressed under it. Raising the
+    radius would cost real paint on every tile in the wall and move the contrast
+    by nothing.
+  */
+  filter: blur(16px) brightness(0.5) saturate(0.5);
+  opacity: 0.85;
+  pointer-events: none;
+
+  /*
+    The band, INVERTED against the mask the photograph used to carry.
+
+    The old mask belonged to a layer being faded OUT, so it read `transparent` at
+    the bottom edge and opaque above the ramp — correct for "erase the photo where
+    the caption is". This layer is faded IN, so it reads the other way: fully opaque
+    over the strip and dissolving to nothing over the next 40px, which is what lets
+    a blurred band meet a sharp photograph without a seam. Legacy needed no mask at
+    all for this — `.file-card-body` clips its `-30px` wash to the caption box, so
+    the wash was simply the caption band — and the ramp is this port's one addition,
+    because here the band is a fraction of a tile rather than the whole box.
+
+    The direction is load-bearing and inverted-by-accident is a real failure mode: a
+    copy that is transparent AT THE BOTTOM paints nothing under the chips, which is
+    the owner's original complaint wearing a different hat.
+  */
+  mask-image: linear-gradient(
+    to top,
+    #000 0,
+    #000 min(56px, 34%),
+    transparent calc(min(56px, 34%) + min(40px, 22%))
+  );
+}
+
+/* ---------- format badge (videos only) ---------- */
+/*
+  Since 2026-10-14 this box carries BOTH the play triangle and the extension — it
+  used to hold only the triangle, and the extension lived in the caption in its
+  place (legacy's mutually-exclusive ternary). So the fixed 20px square is gone:
+  `min-width` keeps the triangle-only case at exactly the 20px it always was, and
+  the horizontal padding is what lets a three-letter format widen it.
+
+  Everything that placed it is unchanged — absolute, `top: 8px`, `right: 8px`,
+  `z-index: 2`, so it still paints above the crossfading original layer and
+  `below`'s re-anchored caption — and `pointer-events: none` is load-bearing
+  precisely BECAUSE the box is now variable-width: a static 20px square could not
+  reach the click handler anyway, but a box that grows with its text can.
+*/
+.gv-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  pointer-events: none;
+}
+
+/* ---------- metadata strip ---------- */
+/* The scrim IS this element's background, so it is exactly as tall as the chips
+   plus one gutter — it cannot over-darken a short tile or under-reach a tall one.
+
+   ── THE PLATEAU IS WHAT MAKES A TAG READABLE ─────────────────────────────────
+   Ported from ONE reference, the vision2f home page,
+   `mediavault-home-pages/src/vision2f/HomeVision2f.vue` — the darkening half of
+   its caption treatment, and only that half:
+
+     :527  `/* darkening overlay — removed, darkening on icon-box and chip only *\/`
+            — the whole-tile overlay was DELETED on purpose. Only the surface that
+            carries text is darkened. So nothing here dims the photograph.
+     :595-607  `.v2c-icon-box::before { inset: 0; background: rgba(0,0,0,0.55) }`
+            with its content lifted above by `z-index` — a flat dark scrim on the
+            one element that needs it.
+
+   Both halves land here WITHOUT the extra element: this scrim already IS the
+   background of the box that carries the chips, so it needs no `::before` and
+   there is no content to lift. What needed porting was the SHAPE.
+
+   The old ramp `rgba(0,0,0,0.62) → rgba(0,0,0,0)` is `to top`, so it puts its full
+   alpha at the strip's BOTTOM edge and NOTHING at the top — and the chips sit at
+   the TOP of this strip, under `.gv-meta`'s 6px padding plus `.gv-chips`' 2px
+   margin. Measured, that ramp was at alpha 0.146 across a one-row chip box and
+   0.053 across a four-row box: it was spending itself in the padding ABOVE the
+   text, which is the one place no text is. The owner's «затемнение + размытие,
+   чтобы теги норм было видно» is exactly this.
+
+   The three stops below are a PLATEAU that covers the chip box, and a ramp
+   confined to the padding above it:
+
+     0% → 80%     rgba(0, 0, 0, 0.72)   under the chips
+     80% → 92%    0.72 → 0.46           the ramp
+     92% → 100%   0.46 → 0              …which still REACHES ZERO, so the strip keeps
+                                        dissolving into the photograph instead of
+                                        drawing a 34px bar with a straight upper
+                                        border over every bright tile
+
+    `80%` is derived, not tasted. A one-row strip is `6 + 2 + 18 + 6` = 32px, the
+    top of the chip box is 24px up, i.e. at 0.75 — so the plateau begins 1.6px above
+    the text and the 6.8px ramp lands entirely on the padding over it. On a taller
+    strip the same percentages put the top row slightly lower into the ramp, which
+    is the right direction: a taller strip (a wrapped chip makes `.gv-chips` 36px)
+    carries proportionally more of its own padding above the text.
+
+    The chip's height entered this arithmetic twice and moved both numbers the
+    right way. The row was 14px under legacy, 20px under the vision2f pill and is
+    18px now that the chip carries the sidebar's geometry, so the strip shrank from
+    34px to 32px and the top chip row moved from 0.765 of the strip to 0.75 —
+    nearer the plateau, not further from it. A retune that took the chip back to 34
+    would need this comment's first paragraph re-derived too; the suite recomputes
+    both.
+
+   MEASURED, worst case = a pure-white photograph, swept over every pixel of every
+   chip box, 1–4 rows, all five tag families, BOTH themes:
+
+     before    dark  6.32:1   light  4.73:1   ← light sat 0.23 over WCAG AA 4.5
+     after     dark  7.42:1   light  5.53:1
+     scrim α   0.146 → 0.053 becomes 0.720 → 0.471
+
+   `__tests__/GalleryTileCaptionLegibility.test.ts` recomputes every one of those
+   numbers out of this declaration, so a later retune that costs contrast goes red
+   there instead of being noticed at 1440x900.
+
+   `below` is untouched BY CONSTRUCTION: the per-mode rule at `:904` restates
+   `background` as the opaque `--v2c-surface` plate, so none of this reaches it —
+   there is no photograph under that row to darken, and over-darkening a plate is
+   the one thing this treatment must never do. */
+.gv-meta {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 1;
+  display: flex;
+  padding: 6px;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.72) 0%,
+    rgba(0, 0, 0, 0.72) 80%,
+    rgba(0, 0, 0, 0.46) 92%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  pointer-events: none;
+}
+
+/*
+  ── `card`: STATED, NOT INHERITED ────────────────────────────────────────────
+  This is what the base `.gv-meta` already paints, so the declaration is
+  redundant today. It is here because the OTHER TWO MODES ARE INVISIBLE WITHOUT IT:
+  `simple` hides the strip at rest and `below` re-anchors it, and a rule that is
+  "whatever the base happens to say" is a third mode that can only be changed by
+  editing the base — which is how a `card` tile silently becomes a `simple` one the
+  next time the shared strip is restyled. One line, and the mode becomes greppable.
+*/
+.gv-tile[data-card-style='card'] .gv-meta {
+  opacity: 1;
+  transform: none;
+}
+
+/*
+  ── `simple`: THE REVEAL, AND IT IS NOT HOVER-ONLY ───────────────────────────
+  `.gv-tile` is a `<button>`, so it is genuinely focusable and `:focus-visible` fires
+  on it. That is the whole keyboard answer, and it is a DIFFERENT mechanism from the
+  recorded defect the KB writes down: that one drove `:focus-within` from chips that
+  were non-focusable `<span>`s, so the pseudo never matched anything a keyboard could
+  reach. This drives the reveal from the FOCUSABLE ELEMENT ITSELF.
+
+  A tile with no renderable tags has nothing to reveal, and `chips` is empty for
+  ~96% of the live corpus (`META_TAGS` — `src/app/config.py:43`), so the strip is an
+  empty flex row: it costs 6px of gradient at rest and nothing legible. It is NOT
+  `display: none` and NOT `visibility: hidden` in the hidden state — both would remove
+  it from the accessibility tree and re-create the very defect above.
+
+  `transform` on this element only. `.gv-tile` owns the placement transform and J5/J6
+  write it; the strip is a different box, and the 3px slide is what makes the reveal
+  read as "it settled into place" rather than as a fade alone.
+
+  ── THE TIMING, AND WHY IT IS NOT `--transition` ───────────────────────────────
+  OWNER DECISION 2026-10-14: «слишком резко» — the reveal was too abrupt. Two
+  numbers moved and one did not:
+
+    duration    200ms → 360ms   (1.8×)
+    travel        6px →   3px   (half)
+    easing      `--ease-out` UNCHANGED — `cubic-bezier(0.22, 1, 0.36, 1)`
+               (`GalleryView.vue:284`), the build's own token, still read in
+               `var(--token, <literal>)` form.
+
+  `360ms` sits inside the band Material and Apple both use for a LARGE surface
+  appearing — 400ms is Material's "emphasized" standard, 300ms its "medium" — and
+  the ceiling is set by the fact that this one transition runs BOTH ways: the same
+  declaration hides the strip again on pointer-out, and past ~400ms a reader who has
+  already moved on is watching a caption fade for a tile they are not pointing at.
+  `3px` is half the old travel and is about a quarter of one 12px chip row, so the
+  slide reads as a settle; at 6px it was a jump of more than half a line height
+  inside 200ms. Together they cut the peak travel rate from 30px per 100ms to 8.3 —
+  a 3.6× softening — which is what "softer" has to mean if the curve is fixed.
+
+  `--transition` (`mediavault/style.css:55`) is `0.2s ease`, and it is NOT read
+  here, deliberately: a token that RESOLVES makes this declaration's own fallback
+  dead, so `var(--transition, 360ms ease)` would still compute to 200ms and the
+  source would read as if the change had been made. That is a control-feedback
+  token — a button press, a hover tint, a chip — and this is a whole strip of a
+  photograph appearing under a pointer, which is a different kind of motion and
+  wants a different duration. `--ease-out` is the design-system half of the
+  contract and it IS read; only the length is local.
+*/
+.gv-tile[data-card-style='simple'] .gv-meta {
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity 360ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform 360ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+/* Two triggers, one declaration. Both must be here for the reveal to be reachable. */
+.gv-tile[data-card-style='simple']:hover .gv-meta,
+.gv-tile[data-card-style='simple']:focus-visible .gv-meta {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/*
+  ── `below`: THE CAPTION IS A ROW, NOT AN OVERLAY ────────────────────────────
+  `top` / `height` are inline (`metaStyle`) because both are Placement arithmetic —
+  the same `placement.height` the packer reserved 28px of space after. `inset:
+  auto 0 auto 0` is what lets the inline `top` place the row: with both `top` and
+  `bottom` at `auto` and a height set, the box would otherwise fall to its static
+  position, which for a caption means the TOP of the tile.
+
+  The plate is the tile's OWN surface rather than the scrim gradient: there is no
+  image behind this row to darken, so a gradient would be a 28px band of nothing.
+  `--transition` / `--ease-out` are not involved — this mode does not animate, it
+  exists.
+
+  ── AND IT IS OPAQUE, NOT THE TILE'S 88% ─────────────────────────────────────
+  `.gv-tile`'s own plate is `color-mix(… var(--v2c-surface) 88%, transparent)`
+  because a blurred wash is supposed to read through it — in `card` / `simple`
+  that 12% is the backdrop showing at the corners. In `below` there is nothing
+  behind this row to reveal: `TileBackdrop` is bounded to the media box (it is
+  handed `mediaHeight` and stops at the image's own bottom edge), so the row's
+  backdrop is the 88% PLATE over the animated blob wall and nothing else. Leaving
+  the translucency here would mean the only thing the 12% buys is a moving
+  gradient under 10px type, so the plate is solid: one declared value, and the
+  row's contrast no longer depends on what `--v2c-bg` is painting behind it.
+
+  The literal fallback is the build's own `var(--token, <literal>)` contract —
+  a bare `var()` would be CYCLIC if `--v2c-surface` were ever removed, dropping
+  the whole declaration and leaving the caption on the backdrop again.
+*/
+.gv-tile[data-card-style='below'] .gv-meta {
+  inset: auto 0 auto 0;
+  align-items: center;
+  padding: 0 6px;
+  background: var(--v2c-surface, #1a1c26);
+}
+
+/*
+  ── THE STRIP IS SIZED BY WHAT IT PAINTS, NOT BY A ROW COUNT ────────────────
+  This block used to declare a line clamp:
+
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;              // + per-`data-chip-lines` overrides
+
+  and it was INERT. Measured in Chromium at 1440x900, `below`, 90 tiles: the
+  computed `display` of `.gv-chips` is `flow-root`, not `-webkit-box`, so the
+  clamp counted nothing while `overflow: hidden` cropped the surplus — 66/90 tiles
+  clipped at `s`, 42/90 at `m`, 69/90 at `l`, and one of four chips visible at
+  worst. A clamp that cannot take effect is worse than no clamp: the declaration
+  reads like a guarantee and is not one.
+
+  So the clamp is GONE, and with it the two `[data-chip-lines='n']` rules that fed
+  it. The owner's rule is that content is never dropped, and a clamp is dropping
+  content by design — so no row of this strip is bounded by anything except its
+  own content.
+
+  `display: block` is stated rather than inherited: `.gv-meta` is a flex
+  container, so the box would blockify anyway, and saying so makes the strip's
+  formatting context explicit to the next reader. Its height is its CONTENT's —
+  no declared `height`, no `max-height`, which is the only reason a
+  `ResizeObserver` measurement of it can be trusted as the reservation
+  (`use-gallery-caption-measure.ts`).
+
+   `line-height` is this element's own row height and is EQUAL to
+   `GALLERY_CHIP_ROW_HEIGHT`, which is why the two are asserted against each other
+   rather than against a prose claim. It reads `18px`, and it has read three
+   values in this file's life: `14px` under legacy's `1px 5px` chip,
+   `20px` under the vision2f pill's `4px 12px`, and `18px` now that the chip
+   carries the sidebar's `2px 6px` padding and `1px` margin. Each move went
+   through this constant rather than being squeezed back into the padding, because
+   the reservation has to be RAISED when the chip's box grows — the wall repacks
+   once (`use-gallery-caption-measure.ts`) and converges. So the chain is one
+   chain: chip `line-height: 12px` + 2 + 2 + 1 + 1 = an 18px box →
+   `GALLERY_CHIP_ROW_HEIGHT` 20 → 18 → this `line-height` 20px → 18px →
+   `GALLERY_BELOW_CAPTION_HEIGHT` 34 → 32.
+   `GALLERY_CAPTION_GUTTER` (14) and `GALLERY_CAPTION_STRIP_MARGIN` (2) describe
+   `.gv-meta` and this element, never the chip, so neither moved.
+
+   Compensating the padding instead was the rejected half of the choice, twice:
+   `padding: 1px 12px` was not the pill's chip, and `padding: 2px 3px` would not
+   be the sidebar's. The chip may not be re-cut to keep a caption number still —
+   the caption's box is measured rather than guessed
+   (`use-gallery-caption-measure.ts`), so the wall repacks once and converges, and
+   a smaller chip is the owner's actual ask («всё равно место не хватает»).
+
+  `margin-top` is legacy's (`mediavault.css:132`), spent ONCE — which is why the
+  caption's reserved box is the measured strip plus one margin
+  (`GALLERY_CAPTION_STRIP_MARGIN`) and not the margin per row.
+*/
+.gv-chips {
+  display: block;
+  overflow: hidden;
+  line-height: 18px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
+.gv-chip {
+  /*
+    `currentColor` in the `background` resolves against the `color` declared
+    above it on the same element, so the 12% tint is derived from the tag's own
+    colour — legacy's `hexToRgba(colour, 0.12)` (`tags.js:37`) over the tile's
+    own plate, which is the same tint at a different ground. The `white` fallback
+    is the neutral path for a tag the seed's `categories` map does not cover —
+    the variable is simply left unset.
+
+    The `color` line is NOT legacy's raw category hex (`tags.js:37`). It is the
+    mockup's measured 50%-toward-white legibility transform, and it stays: the
+    legacy transform relies on `-webkit-text-stroke` doing the work that the tint
+    does here, and reverting it would drop the 4.1186:1 floor `seed.ts` derives.
+  */
+  color: color-mix(in srgb, var(--gv-meta-colour, white) 50%, white);
+  background: color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88));
+
+  -webkit-text-stroke: 0.5px var(--gv-meta-colour, white);
+
+  /*
+    ── THE CHIP IS THE SIDEBAR'S CHIP ───────────────────────────────────────────
+    OWNER DECISION 2026-10-14, and it reversed a shipped one. The strip spent the
+    day as a vision2f pill — `padding: 4px 12px`, `font-size: 11px`,
+    `font-weight: 600`, `letter-spacing: 0.04em`, `border-radius: 20px` and a 10px
+    inter-chip pitch, ported from
+    `mediavault-home-pages/src/vision2f/HomeVision2f.vue`'s `.v2c-chip`
+    (`:636-648`) and its pill row (`:716`) — and the owner rejected it:
+    «теги делай не pills, а как в сайдбаре» and «всё равно место не хватает».
+
+    THE REFERENCE IS THIS PROJECT'S OWN LIVE CHIP, not a mockup: the sidebar's
+    `.gv-chip`, which `corners.css:60-71` holds as a VERBATIM reproduction of
+    `static/css/base.css:241`'s `.tag-chip`. Ported line by line, with the source
+    line next to the value:
+
+      `padding: 2px 6px`        `corners.css:62`   (was the pill's `4px 12px`)
+      `font-size: 12px`          `corners.css:65`   (was `11px`)
+      `font-weight: 500`         `corners.css:66`   (was `600`)
+      `border-radius: 4px`       `corners.css:63`   (was `20px`)
+
+    `letter-spacing` is GONE rather than reset: `base.css:241` has none, and it was
+    one of the two declarations that spent width the strip did not have.
+
+    `-webkit-text-stroke: 0.5px` is legacy's second half (`tags.js:37`) and stays:
+    it fattens a near-threshold glyph without moving a single box, so the measured
+    contrast floor survives while the type gets larger. The variable is unset for an
+    uncategorised tag, which falls back to the same `white` the `color` above falls
+    back to — a stroke in the chip's own ink. At 12px/500 rather than 11px/600 it is
+    doing MORE work than it was: a larger glyph on a lighter stem needs it more, and
+    it costs zero layout.
+
+    The 1px VERTICAL margin is also load-bearing now, where under the pill it was
+    zero: at 12px type inside an explicit `line-height: 12px` the glyph ink box is
+    the line box, and the half-pixel stroke overhangs it. The margin box below
+    reserves 18px where the ink needs ~18.25, and the 0.25px overhang lands in the
+    margin instead of in the neighbouring chip's row.
+
+    NOT PORTED, each with its reason: the sidebar's `border: none` and
+    `text-align: left` (`GallerySidebar.css:429-436`, `:453-470`) are repairs for a
+    `<button>` — a form control keeps `border: 2px outset ButtonBorder` and
+    `text-align: center` from the UA sheet whether the author wants them or not,
+    and THAT chip is a button. This one is a `<span>` and has neither; `.gv-tile`
+    already states `text-align: left` for its children. The sidebar's
+    `transition: opacity 0.15s ease` is a hover tint and this chip has no hover
+    state — the tile does, and the tile's own `transition` owns it.
+
+    `GalleryTileChipSidebarGeometry.test.ts` asserts every one of these against the
+    sidebar's OWN sheet rather than against a literal, so the two chips cannot
+    drift apart again.
+  */
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 500;
+
+  /*
+    The chip is an INLINE BLOCK, not a flex item. The 4px `gap` of the sidebar's
+    chip ROW (`GallerySidebar.css:413-417`, `display: flex; gap: 4px`) is folded
+    onto the right margin here, because this strip is a block of inline-blocks and
+    `gap` has no row to live on — the same move legacy's `gap: 2px`
+    (`mediavault.css:131`) already made, at the sidebar's width.
+
+    `margin: 1px 5px 1px 1px` is therefore the sidebar's `margin: 1px`
+    (`corners.css:64`, restated at `GallerySidebar.css:490`) on three sides and
+    `5px` on the right, so the RENDERED pitch is `5 + 1 = 6px` — the pitch the
+    sidebar actually paints, which is `gap 4 + margin-right 1 + margin-left 1`,
+    and which that sheet's own comment spells out at `:409-412` («The gap ALONE is
+    not the chip pitch: base.css:241's `margin: 1px` adds to it, for 6px»). Six
+    against the pill's ten is 4px per chip, and the padding change is another 12.
+
+    It cannot overflow the strip: in inline layout the space an inline-block may
+    occupy already excludes its own margins, so `max-width: 100%` below can never
+    push a chip past the strip's right edge for `overflow: hidden` to crop.
+
+    `line-height: 12px` is what makes the reservation true. It is EXPLICIT, not
+    inherited, and it is the one number here the SIDEBAR cannot supply: the sidebar
+    chip has no `line-height` and takes the UA's `normal`, which is a font-metric
+    answer the packer cannot know before layout. The chip box is therefore exactly
+    `12 + 2 + 2 + 1 + 1 = GALLERY_CHIP_ROW_HEIGHT` (18) at the base 12px AND at
+    density `s`'s 9px, whatever the font size is.
+
+    `vertical-align: top` stops the inline-block's baseline from adding descender
+    space under the line box, which would make every painted row taller than the
+    row the packer reserved.
+  */
+  display: inline-block;
+  vertical-align: top;
+  margin: 1px 5px 1px 1px;
+  line-height: 12px;
+
+  /*
+    ── A PHYSICALLY LONG LABEL WRAPS; IT IS NEVER SHORTENED ────────────────────
+    This rule used to end in the truncation trio:
+
+        max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+
+    and it dropped characters. Measured in Chromium at 1440x900, `below`: a chip
+    wider than its own tile lost the tail of its tag, and `kono_subarashii_sekai_
+    ni_shukufuku_wo!` — ~150px of text inside a 148px content box at density `s` —
+    lost most of itself. The owner's rule is that content is never dropped to fit,
+    so the constraint stays and only the failure mode changes: the chip still may
+    not exceed the strip, and reaching that limit now produces a SECOND LINE.
+
+    Three declarations, each load-bearing, and none of them is "delete the ellipsis
+    and hope":
+
+      `max-width: 100%`   — UNCHANGED. The chip may still not widen its tile, so
+                            the packer's box and the wall's column count are
+                            unaffected. This is the constraint; only its
+                            consequence changed.
+      `white-space: normal` — STATED, not merely omitted. `corners.css:69` still
+                            declares a GLOBAL `.gv-chip { white-space: nowrap }`,
+                            it is still in the cascade, and this rule has to
+                            outrank it rather than merely not repeat it.
+      `overflow-wrap: anywhere` — makes an UNBREAKABLE label break at the box edge
+                            instead of overflowing it. `break-word` would not do:
+                            the sidebar chip is a flex item whose automatic minimum
+                            size is its min-content, and only `anywhere` lowers
+                            that minimum so the label can wrap inside `max-width`.
+
+    `overflow: hidden` is GONE with the ellipsis — it was only ever the other half
+    of the crop — and `GalleryUiCaptionMeasure.test.ts` pins that absence.
+
+    THE PACKER IS UNAFFECTED, and that is not a hope. A wrapped chip is a taller
+    chip, so the caption is taller, and `use-gallery-caption-measure.ts` measures
+    the painted `.gv-chips` box with one shared `ResizeObserver` and
+    `galleryCaptionHeightFor` prefers that measurement over the chip-count
+    estimate. The strip declares no `height` and no `max-height`, so its height IS
+    its content's — which is the only reason the measurement can be trusted as the
+    reservation. `GalleryTagLabelDecoding.test.ts` §7 pins the reservation against
+    a taller measured strip.
+  */
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/*
+  Density `s` drops the CHIP, never the content — and it drops TYPE ONLY.
+
+  It declares `font-size` and NOTHING else, which is the load-bearing part: the
+  chip's `line-height: 12px`, `padding: 2px 6px` and `margin: 1px 5px 1px 1px`
+  above are explicit, so this step's smaller type lands in the SAME 18px box the
+  packer reserved. Restating any of them here would re-cut the row at exactly the
+  density whose painted height is no longer its measured one, and
+  `GalleryTileChipSidebarGeometry.test.ts` pins that it does not.
+
+  The step also had to survive the pill restyle that preceded it, which made every
+  chip WIDER: 11px type with 0.04em of tracking inside `12px` of inline padding
+  plus a 10px gap spends ~46px more per chip than the `10px` / `1px 5px` / 2px gap
+  did. That is the arithmetic the owner rejected with «всё равно место не хватает»,
+  and the sidebar's chip reverses it: `12px` type with NO tracking inside `6px` of
+  inline padding plus a 6px pitch. Measured at 160px there are 148px of inner width
+  after `.gv-meta`'s 6px padding, so a pair of `inoue_orihime`-length chips fits on
+  one line at `s` with room to spare — where the pill needed a second line for the
+  pair. A second line is still a legal answer, because the strip is not clamped and
+  the caption is measured. What is forbidden is the other repair: `nowrap`,
+  `overflow: hidden` and an ellipsis all keep the box tidy by DROPPING TAGS, which
+  is the defect that was replaced. `s` keeps its two-line portrait / `unknown`
+  budget for exactly that reason (`use-gallery-card-style.ts`'s `LINE_BUDGET`).
+*/
+.gv-tile[data-density='s'] .gv-chip {
+  font-size: 9px;
+}
+
+/*
+  The badge's OWN label — the triangle plus the uppercase extension. It is no
+  longer the video tile's stand-in for the strip (legacy's `.video-label`,
+  `gallery.js:392`): the chips render underneath it on a clip too, so this is a
+  format badge and nothing more.
+
+  `inline-flex` is what puts the polygon and the text on one baseline instead of
+  letting the 10px type dictate the 10px box's line box; `gap` is the 3px that
+  separates them. The `font-size` / `font-weight` pair is unchanged from when this
+  styled a caption row — legacy leaves `.video-label` unstyled, and the strip's own
+  10px / 500 is what keeps the two from reading as different systems now that they
+  sit in the same corner of the same box. `nowrap` because a broken "MP/4" is
+  worse than a badge that overflows its corner into nothing.
+*/
+.gv-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* ---------- entrance (J6) ---------- */
+/*
+  Legacy: `@keyframes pageFadeIn { from { opacity:0; transform:translateY(6px) }
+  to { opacity:1; transform:translateY(0) } }` (`mediavault.css:312`). The
+  duration and easing are ported verbatim; the `to` keyframe is NOT, because
+  legacy's cards are in normal flow and an implicit `to` here would be the
+  packer's per-tile translate.
+
+  So this is not literally `pageFadeIn`, and it is not named as though it were.
+  The `from` keyframe RE-STATES the placement, for the same reason `:hover`
+  does — but here because ANIMATION declarations outrank normal author
+  declarations, including this stylesheet's own `transform`. Omit the translate
+  and every tile would animate from the container's ORIGIN to its packed
+  position: a 30-tile wall where all thirty sweep across the screen at once.
+*/
+@keyframes gv-page-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--gv-x), var(--gv-y), 0) translateY(6px);
+  }
+}
+
+/* ---------- reduced motion ----------
+   Three SEPARATE blocks so that disabling one gate disables exactly one behaviour.
+
+   ORDER IS LOAD-BEARING: `use-hover-preview.spec.ts:692` finds this file's gates
+   with `lastIndexOf('@media (prefers-reduced-motion: reduce)')` and asserts the
+   tail it finds is the `.gv-original` one. Append a fourth block below and that
+   spec silently starts reading a different gate — so a new gate goes in its own
+   component (as the backdrop's does, in `TileBackdrop.vue`) or above the last.
+
+   No gate touches `display`, `visibility` or `opacity`. A motion gate that
+   hides content leaves a reduced-motion reader with no grid at all. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-tile {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gv-tile {
+    transition: none;
+  }
+
+  /*
+    The `simple` card style's reveal rides in this block rather than a fourth one,
+    and deliberately so. `GalleryUiFxMotionGates.test.ts` pins the per-file gate
+    COUNT in `ui/` exactly, and its stated reason is that a new local gate means a
+    locally re-implemented animation. This is not one: it is the tile's OWN
+    hover/focus transition, the same interaction J5's hover scale belongs to and the
+    same block that already cancels it, and the only thing being neutralised is the
+    strip's slide-and-fade. Splitting it out would buy one developer more precision
+    at the cost of tripping a suite that reads this file by its gate list.
+
+    `transition: none` and not `opacity: 1`: the reveal still HAPPENS, it just
+    arrives without motion — a reduced-motion reader keeps the tags on focus, which
+    is the accessibility floor, and does not lose them to a gate that hides content.
+  */
+  .gv-meta {
+    transition: none;
+  }
+}
+
+/* A THIRD, separate block so disabling the hover crossfade disables exactly one
+   behaviour and leaves the tile's own entrance and hover transitions alone.
+   `transition: none` and not `opacity: 1`: this must neutralise the ANIMATION
+   only. The decode, the dwell and the staleness guard all still run, because
+   reduced motion is about motion, not about function. */
+@media (prefers-reduced-motion: reduce) {
+  .gv-original {
+    transition: none;
+  }
+}
+</style>

@@ -11,7 +11,12 @@ import {
   toLightboxItems,
   VIDEO_PREVIEW_CLASS,
 } from '../mediavault/components/gallery/useLightboxBridge'
-import type { GalleryItem } from '../mediavault/stores/useGallery'
+/* The row type lives with the wire contract, not in the store: the stage-1
+ * rewrite replaced the old composable store's `GalleryItem` with `GalleryFile`
+ * in `core/types.ts` (`src/app/schemas.py:11-21`). The bridge module aliases it
+ * the same way (`useLightboxBridge.ts:27`), so this suite does too — the alias
+ * keeps every `GalleryItem` reference below untouched. */
+import type { GalleryFile as GalleryItem } from '../mediavault/views/gallery/core/types'
 
 /* ═══════════════════════════════════════════════════════════════
  * useLightboxBridge — W2-T11 (FlowGrid → window.Lb + hover preview).
@@ -28,15 +33,27 @@ function item(over: Partial<GalleryItem> = {}): GalleryItem {
     width: 100,
     height: 200,
     mtime: 1700000001,
+    /* `source_site` is `| null` on the wire (`schemas.py:15`) and `fetched` is
+     * the endpoint's computed flag (`media_gallery.py:153`). Neither existed on
+     * the old store's row; both are required by the new contract, and nothing
+     * in this suite asserts on either — they are here so the fixture is a real
+     * `GalleryFile` rather than a structural subset of one. */
+    source_site: null,
+    fetched: false,
     ...over,
   }
 }
 
 describe('isVideoItem (legacy gallery.js:383-385 parity)', () => {
   it('detects video by extension', () => {
+    // `type: 'image'` on all three, on purpose: it is the CONTRADICTORY value,
+    // so the assertion proves the extension wins over the column rather than
+    // merely agreeing with it. It was `''` before the stage-1 type swap, which
+    // `core/types.ts:39` narrows to `MediaType = 'image' | 'video'` — the old
+    // value no longer type-checks, and no real row can carry it either.
     expect(isVideoItem(item({ name: 'clip.mp4', type: 'image' })).valueOf()).toBe(true)
     expect(isVideoItem(item({ name: 'clip.WEBM', type: 'image' })).valueOf()).toBe(true)
-    expect(isVideoItem(item({ name: 'clip.mkv', type: '' })).valueOf()).toBe(true)
+    expect(isVideoItem(item({ name: 'clip.mkv', type: 'image' })).valueOf()).toBe(true)
   })
 
   it('falls back to item.type', () => {
@@ -53,9 +70,15 @@ describe('mediaUrlFor', () => {
 
 describe('toLightboxItems', () => {
   it('maps path/name/tags + W×H, null dims become undefined', () => {
+    // `null` dims are a REAL wire state, not a hypothetical: `schemas.py:16-17`
+    // types `width`/`height` as `int | None = None`, so Pydantic serialises
+    // JSON `null`. The ported `core/types.ts:41-43` narrows the TS side to
+    // plain `number` (the mockup only ever saw numbers), so the cast is the
+    // honest way to keep exercising `toLightboxItems`' `?? undefined`
+    // (`useLightboxBridge.ts:55-56`), which exists for exactly this row.
     const out = toLightboxItems([
       item(),
-      item({ path: 'g/b.mp4', name: 'b.mp4', width: null, height: null }),
+      item({ path: 'g/b.mp4', name: 'b.mp4', width: null as unknown as number, height: null as unknown as number }),
     ])
     expect(out).toHaveLength(2)
     expect(out[0]).toMatchObject({ path: 'gallery/a.jpg', name: 'a.jpg', tags: 'cat', width: 100, height: 200 })

@@ -47,7 +47,9 @@ test.py
 .coverage
 
 # AGENTS.md copies (root only)
-src/AGENTS.md
+# src/AGENTS.md REMOVED from this list 2026-10-03: it is a maintained knowledge base like
+# its 18 siblings, not a transient copy — all 18 others are tracked, and this rule silently
+# dropped it from every clone. The .omo/agents-baseline-* snapshots stay ignored via `.omo`.
 templates/AGENTS.md
 .omo
 .opencode

@@ -4,7 +4,7 @@ Gallery + comics + search shell. Own build (`vite.mediavault.config.ts` -> `dist
 
 **RE-MEASURED 2026-10-16.** Every number below was read off the filesystem on that date. The previous revision of this file described a **147-line seam mounting `GalleryToolbar` and `GalleryWall`** — neither component exists anywhere in the tree any more, and that whole description is superseded.
 
-> ✅ **The live gallery is TRACKED — since `00294c9`.** Before that commit `git ls-files static/vue/src/mediavault/views/gallery` returned **0** and all 33 files existed only on disk, so one `git clean -fd` would have destroyed the gallery with no reflog entry. That hazard is closed; what remains is the ordinary rule — read `git status` before any `git clean` / `git stash` / blanket `git checkout`.
+> ✅ **The live gallery is TRACKED — since `d24c926`.** Before that commit `git ls-files static/vue/src/mediavault/views/gallery` returned **0** and all 33 files existed only on disk, so one `git clean -fd` would have destroyed the gallery with no reflog entry. That hazard is closed; what remains is the ordinary rule — read `git status` before any `git clean` / `git stash` / blanket `git checkout`.
 
 ## SIZE - measured AFTER the tree was committed, so `git ls-files` is honest again
 
@@ -12,13 +12,13 @@ Gallery + comics + search shell. Own build (`vite.mediavault.config.ts` -> `dist
 |---|---|
 | `.ts` + `.vue` on disk = tracked | **51 files / 15539 LOC** (nothing here is untracked any more) |
 | `style.css` | 498 lines |
-| `views/gallery/` | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** of `.ts`/`.vue` — tracked since `00294c9` |
+| `views/gallery/` | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** of `.ts`/`.vue` — tracked since `d24c926` |
 | gallery suites under `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` and the rest of the `Gallery*` family — **46 files**, tracked since the same commit |
 
 Between 2026-10-04 and 2026-10-16 this directory was the reason `git ls-files` could not be trusted: it
 listed **69** `.ts`/`.vue` paths of which **46 no longer existed on disk** (the dead `views/gallery-v2/`
 generation, `components/gallery/{GalleryTagChips.vue,galleryTags.ts}`, `composables/useGalleryTags.ts`)
-and it **missed 28** of the 51 live files. Both errors cancelled in `00294c9`; if a future tree is dirty
+and it **missed 28** of the 51 live files. Both errors cancelled in `d24c926`; if a future tree is dirty
 again, the same caution applies — **use `find`, use `ls`, use the filesystem.**
 
 ```
@@ -28,7 +28,7 @@ mediavault/
 ├── MediaVaultApp.vue    shell (102): AppHeader app="mv" + RouterView - owns the ONLY AppHeader
 ├── style.css            498, LIVE token layer for this build
 ├── corners.css, tile-shadow.css
-├── stores/              useGallery.ts 593 - the single Pinia store (committed in 00294c9)
+├── stores/              useGallery.ts 593 - the single Pinia store (committed in d24c926)
 │                        + useMediaVaultStore.ts 67
 ├── utils/               shellAuth.ts 161 (fails OPEN by design)
 ├── hooks/               useSearch 385 / useDownload 241 / usePlugins 82
@@ -37,7 +37,7 @@ mediavault/
 └── views/
     ├── ComicsCatalogView.vue 613, ComicReaderView.vue 261
     ├── search/          SearchView.vue 10 + ContentSearchShared.ts 53
-    └── gallery/         THE ONLY Vue gallery - 33 files - tracked since 00294c9
+    └── gallery/         THE ONLY Vue gallery - 33 files - tracked since d24c926
         ├── GalleryView.vue     21   re-export only
         ├── ui/                 22   the real chrome (GalleryView.vue 599, GalleryTile.vue 1550)
         └── core/               10   no Vue, no DOM, no timers:
@@ -120,7 +120,7 @@ Rules, each with a recorded failure behind it:
 
 ## STORE / DATA PATH / DENSITY / PERMS / LIGHTBOX
 
-`stores/useGallery.ts` (**593 lines**, committed in `00294c9`) is the SINGLE Pinia gallery store and is **READ-ONLY to view-specific code**; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back into the shared instance. It re-exports `DENSITY_TARGET_WIDTH` from `views/gallery/core/layout/density` (`:156`) so views have one import site.
+`stores/useGallery.ts` (**593 lines**, committed in `d24c926`) is the SINGLE Pinia gallery store and is **READ-ONLY to view-specific code**; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back into the shared instance. It re-exports `DENSITY_TARGET_WIDTH` from `views/gallery/core/layout/density` (`:156`) so views have one import site.
 
 - **The live load path fetches the WHOLE collection, in pages of 200, and paginates the accumulated array client-side.** `views/gallery/core/data/media.ts` (281) records the decision and its reason at `:14-21`: the server caps `per_page` at 200, so the 2832 rows arrive as ~15 sequential requests. The store models this as a feed - `total` / `complete` (`useGallery.ts:141-143`, `complete: rows.length >= total` at `:374`) - and every downstream computed (`filtered` → `sorted` → `paged`, `pageCount`, and both `GalleryPagination` and `GalleryEmptyState`) keeps its meaning only because it sees the entire collection. **"Fetch-all is forbidden" was the OLD rule and no longer holds here** - read `core/data/media.ts` before "fixing" it back.
 - The server DOES now accept server-side `tagged` / `untagged` filters, applied as SQL predicates so `total` and `pages` count the FILTERED set, and it emits a per-row `fetched` flag (`_has_non_meta_tags`, defined at `src/app/database.py:187`). The old client-side-only `fetched` defect is closed - see KNOWN GAPS.
@@ -201,7 +201,7 @@ Measured from the live DB on 2026-10-16 (2832 files: 2747 image, 85 video).
 - Do NOT add a `max-width` cap to the view or the wall.
 - Do NOT delete `templates/shared/gallery.html` or `static/legacy/shared/gallery/gallery.js`, and do not delete `masonry-wall.vue`'s `column` mode: five production consumers are pinned to it.
 - Do NOT fork a new gallery generation. The packing rule is settled (row-major, absolute boxes): change `core/layout/masonry.ts` and let `GalleryGrid` keep using it.
-- ~~**Do NOT touch anything under `views/gallery/` before it is committed.**~~ **RESOLVED 2026-10-16** - it is committed (`00294c9`), so `git clean -fd` no longer deletes it. The ordinary caution stands for whatever is dirty next: read `git status` first.
+- ~~**Do NOT touch anything under `views/gallery/` before it is committed.**~~ **RESOLVED 2026-10-16** - it is committed (`d24c926`), so `git clean -fd` no longer deletes it. The ordinary caution stands for whatever is dirty next: read `git status` first.
 
 ## COMMANDS
 

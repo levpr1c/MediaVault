@@ -83,4 +83,4 @@ uv run pytest tests/ -k comics -v   # 4 comics test files; ruff lints tests/ onl
   symlink entry (`__init__.py:135-140`). Partial extraction of a hostile archive is worse.
 - `import-cbz` writes into `cbz-import/<stem>/` (`:148`), `upload-file` into `<comics_dir>/uploads/`
   (`:94`). `metadata-export` returns `{path}` or `{metadata}` (`metadata.py:83-84`); handle both.
-- Measured 2026-10-03 on a dirty tree at `5d2252c`; counts are `git ls-files`-based.
+- Measured 2026-10-03 on a dirty tree at `7704f5d`; counts are `git ls-files`-based.

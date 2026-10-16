@@ -15,7 +15,7 @@
 * `uv run pytest --collect-only -q -o addopts=""` count only, no coverage, 0.5s: **1128 collected**.
 * xdist: each coverage worker eats 300 to 500 MB, so cap workers at 8 on a 12C/14GB box.
 
-## FAILURE BASELINE (measured 2026-10-03, commit 5d2252c, dirty tree)
+## FAILURE BASELINE (measured 2026-10-03, commit 7704f5d, dirty tree)
 
 Sequential: **785 passed / 15 failed / 800**, 154.01s. `-n 8`: **795 passed / 5 failed / 800**, 70.40s.
 
@@ -51,7 +51,7 @@ Verified 2026-10-03: those 10 pass in isolation (`10 passed in 5.88s`) and the 5
 |---|---|---|
 | `test_unauthorized_access.py` | 85 | Pins the static allow-list: `/static/css/base.css` and `/static/legacy/tagfetch/tagfetch.js` return 200, `/static/vue/src/main.ts` and `/static/lib/three.module.js` return 404 |
 | `test_security_fixes.py` | 65 | `_safe_media_path` (`src/app/config.py:291`) traversal, SSRF, thumbs auth, TOCTOU, error leaks, session-cookie flags, security headers. Imports the helper and `app.routes.media`: change one, change the other |
-| `test_misc_remediation.py` | 18 | holds `test_settings_post_keeps_fromimport_references_live` (`:119`), the regression test for the in-place settings sync fix (`fc78af8`) |
+| `test_misc_remediation.py` | 18 | holds `test_settings_post_keeps_fromimport_references_live` (`:119`), the regression test for the in-place settings sync fix (`b7b37ff`) |
 | `test_plugins_security.py` | 6 | AST guard + SHA-256 manifest + opt-in default. `test_single_instance_lock.py` (2 tests) uses `tmp_path` only, never boots a server |
 
 ## ALEMBIC HEAD-PINNING

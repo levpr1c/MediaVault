@@ -92,8 +92,8 @@ uv run ruff check tests/                 # CI lint scope is tests/ only, src/ is
 - `src/app/AGENTS.md`, `src/backends/AGENTS.md`, `src/app/routes/AGENTS.md` and the two remaining
   `src/app/*` files own their directories. Schema questions belong to `src/alembic/AGENTS.md`, HTTP to
   `src/app/routes/AGENTS.md`, and neither is restated here.
-- Measured 2026-10-16 at `e914812` + the 13 commits that committed the dirty tree (the earlier 2026-10-02
-  pass cited `5d2252c`, 22 commits behind). The tree is clean now, so these counts are `git ls-files`
+- Measured 2026-10-16 at `e7e60de` + the 13 commits that committed the dirty tree (the earlier 2026-10-02
+  pass cited `7704f5d`, 22 commits behind). The tree is clean now, so these counts are `git ls-files`
   AND `find` at once — including the head revision
   `alembic/versions/9f2c4a1b7e3d_add_source_site.py`, which was untracked when it was first measured and
   used to be excluded.

@@ -4,7 +4,6 @@ No FUSE/CLI needed: covers locked-state paths, missing-CLI errors,
 idempotent lock, and settings plumbing. Live mount paths are verified
 manually (fake cryptomator-cli) per plan.
 """
-import json
 
 
 def test_vault_status_locked_by_default(auth_client):

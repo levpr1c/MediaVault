@@ -1,25 +1,25 @@
 # MediaVault SPA (`static/vue/src/mediavault/`)
 
-Gallery + comics + search shell. Own build (`vite.mediavault.config.ts` -> `dist/mediavault/assets/*`), served by `templates/mediavault.html`. Entry `mediavault.ts`: `mountLightbox()` -> `createApp(MediaVaultApp)` -> pinia -> shared `i18n` -> router -> `MotionPlugin` -> `mount('#app')`. No Tailwind (only the lightbox + content-mgmt builds have it).
+Галерея + комиксы + оболочка поиска. Своя сборка (`vite.mediavault.config.ts` -> `dist/mediavault/assets/*`), отдаётся через `templates/mediavault.html`. Вход `mediavault.ts`: `mountLightbox()` -> `createApp(MediaVaultApp)` -> pinia -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#app')`. Без Tailwind (он есть только у сборок lightbox + content-mgmt).
 
-**RE-MEASURED 2026-10-16.** Every number below was read off the filesystem on that date. The previous revision of this file described a **147-line seam mounting `GalleryToolbar` and `GalleryWall`** — neither component exists anywhere in the tree any more, and that whole description is superseded.
+**ПЕРЕЗАМЕРЕНО 2026-10-16.** Каждая цифра ниже снята с файловой системы той датой. Прошлая редакция этого файла описывала **шов на 147 строк, монтирующий `GalleryToolbar` и `GalleryWall`** — ни одного из этих компонентов больше нигде в дереве нет, и всё это описание заменено.
 
-> ✅ **The live gallery is TRACKED — since `d24c926`.** Before that commit `git ls-files static/vue/src/mediavault/views/gallery` returned **0** and all 33 files existed only on disk, so one `git clean -fd` would have destroyed the gallery with no reflog entry. That hazard is closed; what remains is the ordinary rule — read `git status` before any `git clean` / `git stash` / blanket `git checkout`.
+> ✅ **Живая галерея В GIT — с `d24c926`.** До того коммита `git ls-files static/vue/src/mediavault/views/gallery` выдавал **0**, а все 33 файла существовали только на диске, так что один `git clean -fd` уничтожил бы галерею без единой записи в reflog. Угроза закрыта; остаётся обычное правило — читай `git status` перед любым `git clean` / `git stash` / blanket `git checkout`.
 
-## SIZE - measured AFTER the tree was committed, so `git ls-files` is honest again
+## РАЗМЕР — замерено ПОСЛЕ коммита дерева, так что `git ls-files` снова честен
 
-| Measurement | Value |
+| Замер | Значение |
 |---|---|
-| `.ts` + `.vue` on disk = tracked | **51 files / 15539 LOC** (nothing here is untracked any more) |
-| `style.css` | 498 lines |
-| `views/gallery/` | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** of `.ts`/`.vue` — tracked since `d24c926` |
-| gallery suites under `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` and the rest of the `Gallery*` family — **46 files**, tracked since the same commit |
+| `.ts` + `.vue` на диске = в git | **51 файл / 15539 LOC** (нечего «не в git» здесь больше нет) |
+| `style.css` | 498 строк |
+| `views/gallery/` | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** `.ts`/`.vue` — в git с `d24c926` |
+| сьюты галереи под `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` и остальная семья `Gallery*` — **46 файлов**, в git с того же коммита |
 
-Between 2026-10-04 and 2026-10-16 this directory was the reason `git ls-files` could not be trusted: it
-listed **69** `.ts`/`.vue` paths of which **46 no longer existed on disk** (the dead `views/gallery-v2/`
-generation, `components/gallery/{GalleryTagChips.vue,galleryTags.ts}`, `composables/useGalleryTags.ts`)
-and it **missed 28** of the 51 live files. Both errors cancelled in `d24c926`; if a future tree is dirty
-again, the same caution applies — **use `find`, use `ls`, use the filesystem.**
+С 2026-10-04 по 2026-10-16 эта директория была причиной, по которой `git ls-files` нельзя было считать правдой: он
+перечислял **69** путей `.ts`/`.vue`, из которых **46 на диске больше не существовали** (мёртвая генерация `views/gallery-v2/`,
+`components/gallery/{GalleryTagChips.vue,galleryTags.ts}`, `composables/useGalleryTags.ts`)
+и **пропустил 28** из 51 живых файлов. Обе ошибки взаимно погасились в `d24c926`; если будущее дерево снова окажется грязным,
+та же осторожность в силе — **используй `find`, используй `ls`, используй файловую систему.**
 
 ```
 mediavault/
@@ -46,164 +46,165 @@ mediavault/
                                      preview/{thumb-ratio,use-hover-preview}.ts, store/prefs.ts, types.ts
 ```
 
-## ROUTES - 5 routes, ONE gallery
+## РОУТЫ — 5 маршрутов, ОДНА галерея
 
-`router.ts` is a factory (`createMediaVaultRouter(history = createWebHistory('/mediavault/'))`), all views lazy, **no `meta` on any route**.
+`router.ts` — фабрика (`createMediaVaultRouter(history = createWebHistory('/mediavault/'))`), все вьюхи ленивые, **ни на одном маршруте нет `meta`**.
 
-| Path | Component | State |
+| Путь | Компонент | Состояние |
 |---|---|---|
-| `/` and `/comics/` | `views/ComicsCatalogView.vue` | live |
+| `/` и `/comics/` | `views/ComicsCatalogView.vue` | live |
 | `/comics/:id` | `views/ComicReaderView.vue` | live |
 | `/search` | `views/search/SearchView.vue` | live |
-| `/gallery-vue` (`router.ts:41-44`) | none | **`redirect: '/gallery-v2'`** - a tombstone for the deleted gen1 bookmark (the source comment says so) |
-| `/gallery-v2` (`router.ts:45-49`) | `views/gallery/GalleryView.vue` | the only Vue gallery |
+| `/gallery-vue` (`router.ts:41-44`) | нет | **`redirect: '/gallery-v2'`** — надгробие удалённой закладки gen1 (так и сказано в комментарии исходника) |
+| `/gallery-v2` (`router.ts:45-49`) | `views/gallery/GalleryView.vue` | единственная Vue-галерея |
 
-Server side, `src/app/routes/pages.py` serves THREE page shells: `:146` `/mediavault/gallery` (legacy), `:180` `/mediavault/gallery-vue`, `:191` `/mediavault/gallery-v2`. The two `/gallery-*` shells render the same `mediavault.html`, so the router decides what appears: `/gallery-vue` lands on `/gallery-v2`, which renders `GalleryView.vue`. `/gallery-vue` is NOT a second gallery and does NOT have a second backend.
+На сервере `src/app/routes/pages.py` отдаёт ТРИ страничные оболочки: `:146` `/mediavault/gallery` (легаси), `:180` `/mediavault/gallery-vue`, `:191` `/mediavault/gallery-v2`. Обе оболочки `/gallery-*` рендерят один и тот же `mediavault.html`, так что то, что появится, решает роутер: `/gallery-vue` приземляется на `/gallery-v2`, который рендерит `GalleryView.vue`. `/gallery-vue` НЕ вторая галерея и НЕ имеет второго бэкенда.
 
-`/mediavault/gallery` (legacy vanilla JS) is linked from navigation only (`MediaVaultApp.vue:20`). **It must NEVER be deleted** (owner: "legacy НЕ удалять ни при каких условиях") - it stays as the fallback indefinitely. Never add a second `AppHeader`; `MediaVaultApp.vue` owns the only one.
+`/mediavault/gallery` (легаси vanilla JS) связана только из навигации (`MediaVaultApp.vue:20`). **Её НИКОГДА нельзя удалять** (владелец: «legacy НЕ удалять ни при каких условиях») — она остаётся фолбэком на неопределённый срок. Никогда не добавляй второй `AppHeader`; `MediaVaultApp.vue` владеет единственным.
 
-## THE SEAM - `views/gallery/GalleryView.vue` is a 21-line re-export
+## ШОВ СБОРКИ — `views/gallery/GalleryView.vue` это реэкспорт на 21 строку
 
-`views/gallery/GalleryView.vue` is 21 lines: one `import` plus `<GalleryView/>`. **The real assembly seam is `views/gallery/ui/GalleryView.vue` (599 lines)**, and nothing else in the tree plays that role.
+`views/gallery/GalleryView.vue` — 21 строка: один `import` плюс `<GalleryView/>`. **Настоящий шов сборки — `views/gallery/ui/GalleryView.vue` (599 строк)**, и ничто другое в дереве эту роль не играет.
 
-`ui/GalleryView.vue` mounts, in this order (imports `:24-31`, template `:82-218`):
+`ui/GalleryView.vue` монтирует, в этом порядке (импорты `:24-31`, шаблон `:82-218`):
 
-1. `GalleryBackground` - the animated backdrop (`:82`)
-2. `GallerySidebar` - categorized tags (`:123`)
-3. `GalleryChrome` - the sticky chrome wrapper (`:136`), which CONTAINS `SettingsToolbar` (`:182`)
-4. `GalleryPagination placement="above-wall"` (`:191`) **and** `placement="below-wall"` (`:218`) - the same component twice, `placement` is its whole contract
-5. `GalleryGrid` (`:203`) - the wall
-6. `GalleryEmptyState` (`:215`) - self-gating
+1. `GalleryBackground` — анимированный фон (`:82`)
+2. `GallerySidebar` — теги по категориям (`:123`)
+3. `GalleryChrome` — липкая обёртка chrome (`:136`), внутри которой сидит `SettingsToolbar` (`:182`)
+4. `GalleryPagination placement="above-wall"` (`:191`) **и** `placement="below-wall"` (`:218`) — тот же компонент дважды, `placement` — весь его контракт
+5. `GalleryGrid` (`:203`) — стена
+6. `GalleryEmptyState` (`:215`) — сама себя гейтит
 
-**`GalleryToolbar.vue` and `GalleryWall.vue` do not exist.** The toolbar's job moved into `ui/SettingsToolbar.vue` (909 lines), whose controls are **Density / Sort / Grid / Fit** (`:173`, `:191`, `:196`, `:210`), with `GRID_LABELS` = `masonry | fixed` (`:139-140`) and Fit shown only in `fixed` mode. It carries a comment citing `GalleryToolbar.vue:74` for its label copy - a reference to the DELETED file.
+**`GalleryToolbar.vue` и `GalleryWall.vue` не существуют.** Работа тулбара переехала в `ui/SettingsToolbar.vue` (909 строк), чьи контролы — **Density / Sort / Grid / Fit** (`:173`, `:191`, `:196`, `:210`), где `GRID_LABELS` = `masonry | fixed` (`:139-140`), а Fit показан только в режиме `fixed`. В нём живёт комментарий, ссылающийся на `GalleryToolbar.vue:74` как на источник текстов меток — ссылка на УДАЛЁННЫЙ файл.
 
-The root is a `<div>`, not a `<main>`: `MediaVaultApp.vue` already wraps the routed view in `<main class="mv-main">`, and two landmarks for one page is an accessibility defect. `ui/use-gallery-sidebar-toggle.ts` (48) owns the sidebar-open state.
+Корень — `<div>`, а не `<main>`: `MediaVaultApp.vue` уже оборачивает маршрутизируемую вьюху в `<main class="mv-main">`, а два ориентиров на одну страницу — дефект доступности. Состояние «сайдбар открыт» держит `ui/use-gallery-sidebar-toggle.ts` (48).
 
-View-local composition hooks, all under `ui/`: `use-gallery-caption-measure.ts` (235), `use-gallery-card-style.ts` (411), `use-gallery-priority-tags.ts` (324), `use-gallery-sidebar-groups.ts` (584), `use-gallery-sidebar-toggle.ts` (48), plus `chrome-shape.ts` (335). The old `useGalleryWall` / `useGalleryDensity` / `useGalleryHoverOverlay` / `useGalleryMetaStrip` / `useGalleryToolbar*` / `useGalleryWall*` hooks **are gone**; ignore any reference to them.
+Локальные для вьюхи композиционные хуки, все под `ui/`: `use-gallery-caption-measure.ts` (235), `use-gallery-card-style.ts` (411), `use-gallery-priority-tags.ts` (324), `use-gallery-sidebar-groups.ts` (584), `use-gallery-sidebar-toggle.ts` (48), плюс `chrome-shape.ts` (335). Прежние `useGalleryWall` / `useGalleryDensity` / `useGalleryHoverOverlay` / `useGalleryMetaStrip` / `useGalleryToolbar*` / `useGalleryWall*` хуки **исчезли**; любое упоминание их игнорируй.
 
-## LAYOUT - row-major, delivered by ABSOLUTE BOXES
+## РАСКЛАДКА — row-major, доставленный АБСОЛЮТНЫМИ БОКСАМИ
 
-**ROW-MAJOR IS DELIVERED.** The owner declared it sacred on 2026-09-19 ("ROW-MAJOR sacred, самая важная часть"). Every earlier generation failed it by dealing cards into JS columns with `i % cols` (legacy `gallery.js:348`, gen1 `FlowGrid.vue`, gen2 `V2MasonryGrid.vue`), so the first card of each column sat at DOM index 0 / 567 / 1134 / 1700 / 2266 - a **567-node stride**, meaning Tab and screen-reader order walked 567 cards down column 1 before reaching column 2. Those files are gone; the measurement is kept so nobody re-introduces a column-dealing packer.
+**ROW-MAJOR ОБЕСПЕЧЕН.** Владелец объявил его священным 2026-09-19 («ROW-MAJOR sacred, самая важная часть»). Каждая более ранняя генерация его срывала, раздавая карточки по JS-колонкам с `i % cols` (легаси `gallery.js:348`, gen1 `FlowGrid.vue`, gen2 `V2MasonryGrid.vue`), так что первая карточка каждой колонки сидела на DOM-индексе 0 / 567 / 1134 / 1700 / 2266 — **шаг в 567 узлов**: порядок Tab и скринридера проходил 567 карточек по колонке 1, прежде чем добраться до колонки 2. Те файлы удалены; замер сохранён, чтобы никто не вернул упаковщик, работающий по колонкам.
 
-The live packer is `views/gallery/core/layout/masonry.ts` (**244 lines**):
+Живой упаковщик — `views/gallery/core/layout/masonry.ts` (**244 строки**):
 
-- it computes `const column = index % columns` and pushes placements **in index order**, each carrying absolute `x` / `y` / `width` / `height` (`x = column * (colWidth + gap)`, `:225-231`).
-- `ui/GalleryGrid.vue` (**383**) renders `v-for="entry in tiles"` straight off that array and positions every tile absolutely. **DOM order == items order == left-to-right visual order**, with no per-column wrappers to re-create the stride.
-- The cursor advances by the **OCCUPIED** height, not the box height: `height` stays the media box the tile paints into, while `extraHeightAt` adds whatever hangs below it (the `below` caption plate) before the next item in that column is placed. It is zero when `extraHeights` is omitted, so pinned placements are unchanged.
-- The second mode, `fixed`, lives in `core/layout/use-grid-layout.ts` (**508**): a hard **4-track square** grid (`:14`), `ratio` deliberately never read because fixed cells are square by definition. The same file owns the `objectFit` decision - `'cover'` always in masonry, the store's `fit` (`cover | contain`) in fixed mode.
-- `core/layout/density.ts` (**35**) owns `DENSITY_WIDTHS` S 160 / M 220 / L 300 and `DENSITY_TARGET_WIDTH` (re-exported by the store at `stores/useGallery.ts:156`).
-- `core/pagination/window.ts` (115) computes the page window; `core/preview/{thumb-ratio.ts 70, use-hover-preview.ts 435}` own the aspect fallback and the hover preview.
+- он вычисляет `const column = index % columns` и пушит размещения **в порядке индекса**, каждое несёт абсолютные `x` / `y` / `width` / `height` (`x = column * (colWidth + gap)`, `:225-231`).
+- `ui/GalleryGrid.vue` (**383**) рендерит `v-for="entry in tiles"` прямо по тому массиву и позиционирует каждую плитку абсолютно. **Порядок DOM == порядок элементов == визуальный порядок слева направо**, без обёрток по колонкам, воссоздающих шаг.
+- Курсор продвигается на **ЗАНЯТУЮ** высоту, а не на высоту бокса: `height` остаётся боксом медиа, в который плитка рисуется, а `extraHeightAt` добавляет всё, что свисает ниже него (пластина подписи `below`), прежде чем в той же колонке будет размещён следующий элемент. При опущенном `extraHeights` она нулевая, так что закреплённые размещения не меняются.
+- Второй режим, `fixed`, живёт в `core/layout/use-grid-layout.ts` (**508**): жёсткая квадратная сетка на **4 дорожки** (`:14`), `ratio` намеренно никогда не читается, потому что fixed-ячейки квадратны по определению. Тот же файл владеет решением `objectFit` — в masonry всегда `'cover'`, в fixed — `fit` из хранилища (`cover | contain`).
+- `core/layout/density.ts` (**35**) владеет `DENSITY_WIDTHS` S 160 / M 220 / L 300 и `DENSITY_TARGET_WIDTH` (реэкспорт хранилища на `stores/useGallery.ts:156`).
+- `core/pagination/window.ts` (115) вычисляет оконный пейдж; `core/preview/{thumb-ratio.ts 70, use-hover-preview.ts 435}` владеют фолбэком пропорций и hover-превью.
 
-`static/vue/src/components/masonry-wall.vue` (383 lines) still has **two modes** selected by the `layout` prop - but **the gallery no longer uses this component at all**:
+`static/vue/src/components/masonry-wall.vue` (383 строки) всё ещё имеет **два режима**, выбираемых проп-ом `layout` — но **галерея больше не использует этот компонент вовсе**:
 
-| mode | prop | consumers | state |
+| режим | проп | потребители | состояние |
 |---|---|---|---|
-| `column` | default | **5 production files, 6 mount sites**: `content-mgmt/components/tabs/FilesTab.vue`, `content-mgmt/components/tabs/ComicsTaggerTab.vue`, `content-mgmt/components/tagfetch/AutoResultsGrid.vue`, `content-mgmt/views/ComicsEditorView.vue`, `mediavault/components/ContentSearchResults.vue` | **DO NOT TOUCH** - measured shortest-column, pinned by `__tests__/MasonryWallColumnMode.test.ts` |
-| `grid-span` | `layout="grid-span"` | **0 production consumers** | the gallery moved to `GalleryGrid` + `core/layout/`. Only `masonry-wall.vue` itself, `masonryWallLayout.ts` and `composables/useMasonry.ts` still mention it |
+| `column` | по умолчанию | **5 продакшн-файлов, 6 точек монтирования**: `content-mgmt/components/tabs/FilesTab.vue`, `content-mgmt/components/tabs/ComicsTaggerTab.vue`, `content-mgmt/components/tagfetch/AutoResultsGrid.vue`, `content-mgmt/views/ComicsEditorView.vue`, `mediavault/components/ContentSearchResults.vue` | **НЕ ТРОГАТЬ** — замер по кратчайшей колонке, пиннит `__tests__/MasonryWallColumnMode.test.ts` |
+| `grid-span` | `layout="grid-span"` | **0 продакшн-потребителей** | галерея переехала на `GalleryGrid` + `core/layout/`. Его упоминают только сам `masonry-wall.vue`, `masonryWallLayout.ts` и `composables/useMasonry.ts` |
 
-All the `grid-span` arithmetic still lives in `static/vue/src/components/masonryWallLayout.ts` (**264 lines** - an earlier revision of this file said 191, measured before the in-flow caption band landed), still pure and total - it simply has no gallery consumer left:
+Вся арифметика `grid-span` по-прежнему живёт в `static/vue/src/components/masonryWallLayout.ts` (**264 строки** — более ранняя редакция этого файла говорила 191, снято до того, как приземлилась in-flow полоса подписи) и по-прежнему чистая и полная — у неё просто не осталось галерейного потребителя:
 
-- `ASPECT_MIN = 0.55`, `ASPECT_MAX = 2.3333` - the 21:9 crop bound
+- `ASPECT_MIN = 0.55`, `ASPECT_MAX = 2.3333` — граница кропа 21:9
 - `ROW_UNIT_FALLBACK = 20`; pitch = `20 + 12 = 32px`
-- `maxSpan = max(1, floor(colWidth * MAX_TILE_ASPECT / pitch))` with `MAX_TILE_ASPECT = 1.8`
-- `rowSpanFor` (`:161`) no longer ROUNDS: it searches `1..cap` for the span whose box aspect is closest to the payload aspect **in log space**, because rounding minimised a linear error and over-rewarded the short side (`:139-160` records the 2832-row measurement: mean visible area 93.41% → 95.01%). `rowGap` is a REQUIRED argument precisely so the old `round(colWidth/aspect/pitch)` cannot return - it dropped the `rowGap` term and came out 12px short on every tile
-- `resolvedColWidth` measures the REAL track, never the density target
-- `clampAspect` returns 1 for `NaN` (a `> 0` guard cannot catch it - every comparison is false)
-- `rowSpanFor` carries explicit `Number.isFinite` guards (`:171`, `:173`, `:188`)
-- `captionSpanFor` (`:132`) adds the in-flow caption band's tracks, clamped by `SPAN_SEARCH_LIMIT = 512` (`:117`); `planGrid` places by a monotone cursor and takes that band as `extraSpan` (`:207-217`); `dense` is deliberately absent (`:194-199`)
+- `maxSpan = max(1, floor(colWidth * MAX_TILE_ASPECT / pitch))` с `MAX_TILE_ASPECT = 1.8`
+- `rowSpanFor` (`:161`) больше не ОКРУГЛЯЕТ: он ищет среди `1..cap` спан, чей бокс по пропорциям ближе всего к пропорции пейлоада **в лог-пространстве**, потому что округление минимизировало линейную ошибку и несоразмерно вознаграждало короткую сторону (`:139-160` хранит замер по 2832 строкам: средняя видимая площадь 93.41% → 95.01%). `rowGap` стал ОБЯЗАТЕЛЬНЫМ аргументом ровно затем, чтобы старый `round(colWidth/aspect/pitch)` не вернулся — он выбрасывал член `rowGap` и выходил на 12px короче на каждой плитке
+- `resolvedColWidth` меряет РЕАЛЬНУЮ дорожку, а не плотностную цель
+- `clampAspect` возвращает 1 для `NaN` (гард `> 0` его не ловит — каждое сравнение ложно)
+- `rowSpanFor` несёт явные гарды `Number.isFinite` (`:171`, `:173`, `:188`)
+- `captionSpanFor` (`:132`) добавляет дорожки in-flow полосы подписи, с clamp по `SPAN_SEARCH_LIMIT = 512` (`:117`); `planGrid` размещает монотонным курсором и берёт ту полосу как `extraSpan` (`:207-217`); `dense` намеренно отсутствует (`:194-199`)
 
-Rules, each with a recorded failure behind it:
-- **`grid-auto-flow: dense` stays OFF.** `masonryWallLayout.ts:194-199` (and the restatement at `:234`) explains why: dense back-fills earlier holes, which is exactly the visual/DOM divergence this mode exists to remove. Still asserted for the `masonry-wall` path.
-- **`grid-auto-rows` is `var(--row-unit, 20px)` and `--row-unit` is emitted from JS** (`gridWallStyle`, `:162-177`), so the JS pitch and the real track can never disagree. The bare-var form without a fallback overflowed tall tiles in gen1. This applies to `masonry-wall.vue`; the live gallery positions absolutely and uses no row tracks.
-- **No `max-width` anywhere on the view or the wall.** Full-bleed: a `min(1060px, …)` cap killed gen4 and gen1 fought the same cap; the responsive guard suites ban the cap and `100vw`/`100vh`.
-- **Resolve a tile by `data-path`, never by sibling index.** Masonry column grouping destroyed index identity.
+Правила, за каждым стоит записанный провал:
 
-## STORE / DATA PATH / DENSITY / PERMS / LIGHTBOX
+- **`grid-auto-flow: dense` остаётся ВЫКЛ.** `masonryWallLayout.ts:194-199` (и повторение на `:234`) объясняет почему: dense достраивает ранее возникшие дыры — это ровно та расходимость визуального/DOM-порядка, для устранения которой этот режим и существует. По-прежнему ассертится для пути `masonry-wall`.
+- **`grid-auto-rows` — это `var(--row-unit, 20px)`, и `--row-unit` выбрасывается из JS** (`gridWallStyle`, `:162-177`), так что JS-овая и реальная дорожка не могут разойтись никогда. Форма «голого» var без фолбэка переполняла высокие тайлы в gen1. Это про `masonry-wall.vue`; живая галерея позиционирует абсолютно и никаких дорожек рядов не использует.
+- **Никакого `max-width` ни на вьюхе, ни на стене.** Full-bleed: кап `min(1060px, …)` убил gen4, и gen1 боролся с тем же капом; гард-сьюты отзывчивости запрещают и кап, и `100vw`/`100vh`.
+- **Разрешай тайл по `data-path`, никогда по индексу соседа.** Группировка masonry по колонкам уничтожила тождество индексов.
 
-`stores/useGallery.ts` (**593 lines**, committed in `d24c926`) is the SINGLE Pinia gallery store and is **READ-ONLY to view-specific code**; differing behaviour goes in a view-local hook under `views/gallery/`. A whole-store spread drags selection state back into the shared instance. It re-exports `DENSITY_TARGET_WIDTH` from `views/gallery/core/layout/density` (`:156`) so views have one import site.
+## ХРАНИЛИЩЕ / ПУТЬ ДАННЫХ / ПЛОТНОСТЬ / ПЕРМИШНЫ / ЛАЙТБОКС
 
-- **The live load path fetches the WHOLE collection, in pages of 200, and paginates the accumulated array client-side.** `views/gallery/core/data/media.ts` (281) records the decision and its reason at `:14-21`: the server caps `per_page` at 200, so the 2832 rows arrive as ~15 sequential requests. The store models this as a feed - `total` / `complete` (`useGallery.ts:141-143`, `complete: rows.length >= total` at `:374`) - and every downstream computed (`filtered` → `sorted` → `paged`, `pageCount`, and both `GalleryPagination` and `GalleryEmptyState`) keeps its meaning only because it sees the entire collection. **"Fetch-all is forbidden" was the OLD rule and no longer holds here** - read `core/data/media.ts` before "fixing" it back.
-- The server DOES now accept server-side `tagged` / `untagged` filters, applied as SQL predicates so `total` and `pages` count the FILTERED set, and it emits a per-row `fetched` flag (`_has_non_meta_tags`, defined at `src/app/database.py:187`). The old client-side-only `fetched` defect is closed - see KNOWN GAPS.
-- `setPerPage` clamps (`:489`). `gridMode`, `density` and `fit` live in `core/store/prefs.ts` (194), which validates every persisted value with `oneOf(...) ?? fallback` so one corrupt key cannot cost another its stored value. Defaults: `gridMode: 'masonry'` (`:120`), `density: 'm'` (`:121`), `GRID_MODES = ['masonry','fixed']` (`:102`).
-- Density is deliberately NOT a colour/token concern: `components/gallery/density.ts:11` `DENSITY_WIDTHS` S 160 / M 220 / L 300 → `--thumb-col-width`, persisted under `mediavault_thumb_size` storing the **NUMERIC WIDTH STRING** ('160'|'220'|'300', `:64`) so the legacy JS gallery reads the same value. Never store the letter. The file is 103 lines and still carries `BENTO_DENSITY` / `DENSITY_TARGET_H` from the deleted gen2; the masonry ladder is the live part.
-- `components/gallery/useLightboxBridge.ts` (444, tracked-and-present) bridges to `window.Lb`; `views/gallery/core/lightbox/bridge.ts` (130) is the gallery-side half. `mediaUrlFor()` builds `/api/media?path=` = the ORIGINAL FILE; correct only for `<video src>` hover preview and download anchors. **Cards must use `/api/thumbnail?path=`.**
-- `utils/shellAuth.ts` (161) reads `data-role` / `data-permissions` off `#app` and **fails OPEN by design**: absent attribute = allowed, because the backend is the real gate. Do not "fix" it into deny-by-default.
+`stores/useGallery.ts` (**593 строки**, закоммичена в `d24c926`) — ЕДИНСТВЕННОЕ Pinia-хранилище галереи и **ДЛЯ КОДА ЛОКАЛЬНОГО К ВЬЮХЕ РЕАД-ОНЛИ**; отличающееся поведение — в локальный хук под `views/gallery/`. Целостный spread хранилища втягивает состояние выбора назад в общий инстанс. Он реэкспортирует `DENSITY_TARGET_WIDTH` из `views/gallery/core/layout/density` (`:156`), чтобы у вьюх был единственный импортный адрес.
 
-## TWO OWNED SETTINGS - fonts and card style
+- **Живой путь загрузки тянет ВСЮ коллекцию, страницами по 200, и пагинирует накопленный массив на клиенте.** `views/gallery/core/data/media.ts` (281) записывает решение и его причину на `:14-21`: сервер ограничивает `per_page` до 200, так что 2832 строки прибывают ~15 последовательными запросами. Хранилище моделирует это как feed — `total` / `complete` (`useGallery.ts:141-143`, `complete: rows.length >= total` на `:374`) — и каждый нисходящий computed (`filtered` → `sorted` → `paged`, `pageCount`, а равно и `GalleryPagination`, и `GalleryEmptyState`) сохраняет смысл только потому, что видит всю коллекцию. **«Fetch-all запрещён» — СТАРОЕ правило, и здесь оно больше не держится** — прочти `core/data/media.ts`, прежде чем «починить» обратно.
+- Сервер ТЕПЕРЬ принимает серверные фильтры `tagged` / `untagged`, применённые как SQL-предикаты, так что `total` и `pages` считают ФИЛЬТРОВАННЫЙ набор, и отдаёт построчный флаг `fetched` (`_has_non_meta_tags`, определён в `src/app/database.py:187`). Старый дефект `fetched`-только-у-клиента закрыт — см. KNOWN GAPS.
+- `setPerPage` зажимает (`:489`). `gridMode`, `density` и `fit` живут в `core/store/prefs.ts` (194), который валидирует каждое персистимое значение через `oneOf(...) ?? fallback`, так что один испорченный ключ не уносит сохранённое значение другого. Дефолты: `gridMode: 'masonry'` (`:120`), `density: 'm'` (`:121`), `GRID_MODES = ['masonry','fixed']` (`:102`).
+- Плотность намеренно НЕ забота цвета/токена: `components/gallery/density.ts:11` `DENSITY_WIDTHS` S 160 / M 220 / L 300 → `--thumb-col-width`, персистится под `mediavault_thumb_size`, храня ЧИСЛОВУЮ СТРОКУ ШИРИНЫ ('160'|'220'|'300', `:64`), чтобы легаси-JS-галерея читала то же значение. Никогда не храни букву. Файл — 103 строки и по-прежнему таскает `BENTO_DENSITY` / `DENSITY_TARGET_H` от удалённой gen2; живая часть — masonry-лестница.
+- `components/gallery/useLightboxBridge.ts` (444, в git и присутствует) мостит в `window.Lb`; `views/gallery/core/lightbox/bridge.ts` (130) — половина на стороне галереи. `mediaUrlFor()` строит `/api/media?path=` = ОРИГИНАЛЬНЫЙ ФАЙЛ; корректно только для hover-превью `<video src>` и анкеров скачивания. **Карты обязаны ходить по `/api/thumbnail?path=`.**
+- `utils/shellAuth.ts` (161) читает `data-role` / `data-permissions` с `#app` и **fall'ит OPEN по дизайну**: пустой атрибут = разрешено, потому что настоящий гейт — бэкенд. Не «чинь» его в deny-by-default.
 
-**Fonts: IBM Plex Sans for body, Unbounded for headings.** Owner decision dated **2026-10-08**. `style.css:7` imports `@ibm/plex-sans`, `:15-17` import `@fontsource/unbounded` at 400/600/700. `--font` = `'IBM Plex Sans',sans-serif` (`:66`), `--font-display` = `'Unbounded','IBM Plex Sans',system-ui,sans-serif` (`:76`) - **Unbounded first**, because reversing that order silently kills the heading hierarchy. The header wordmark takes `var(--font-display)`. Neither font token has a light override, deliberately: fonts stay theme-neutral. Pinned by `__tests__/MediaVaultFonts.test.ts`. This is a ratified two-family system, not leftover drift.
+## ДВЕ СВОИ НАСТРОЙКИ — шрифты и стиль карточки
 
-**Card vs simple (vs below) style: one owner, the existing `show_gallery_tags` key, toggled in SETTINGS.**
+**Шрифты: IBM Plex Sans для текста, Unbounded для заголовков.** Решение владельца датировано **2026-10-08**. `style.css:7` импортирует `@ibm/plex-sans`, `:15-17` импортируют `@fontsource/unbounded` на 400/600/700. `--font` = `'IBM Plex Sans',sans-serif` (`:66`), `--font-display` = `'Unbounded','IBM Plex Sans',system-ui,sans-serif` (`:76`) — **Unbounded первым**, потому что перестановка порядка молча убивает иерархию заголовков. Вордмарк в шапке берёт `var(--font-display)`. У обоих шрифтовых токенов намеренно нет светлых переопределений: шрифты остаются нейтральными к теме. Пиннит `__tests__/MediaVaultFonts.test.ts`. Это ратифицированная двухсемейственная система, а не остаточный дрейф.
 
-- Backend: `src/app/config.py:199` ships it `False`, `:254` `setdefault`s it; `src/app/services/settings_ops.py:27` / `:38` list it as accepted and `:50-62` normalise it as **`bool | 'card' | 'simple' | 'below'`** - it is NO LONGER a plain bool. (The comment at `settings_ops.py:55` citing `config.py:186` is stale; the real default is `:199`.)
-- Owner: `static/vue/src/settings/components/GalleryCardStyleToggle.vue` through `settings/stores/useSettingsStore.ts:75-123`, which writes the SAME key (`save({ show_gallery_tags: style })`). The shared vocabulary lives in `src/shared/galleryCardStyle.ts`.
-- The gallery is the READER: `views/gallery/ui/use-gallery-card-style.ts` (**411**) does one `GET /api/settings` per SPA, resolves strictly on `=== true`, and lands on `simple` for absence, `null`, `false`, offline, 401 and malformed bodies. `card` = a permanent meta strip; `simple` = the hover/focus strip only; `below` = a caption plate under the tile. Default `False` therefore means **simple**.
+**Стиль карточки против simple (против below): один владелец, существующий ключ `show_gallery_tags`, тумблер в SETTINGS.**
 
-Do NOT put this in the toolbar. The toolbar's "Grid" control is the store's `gridMode` (`masonry | fixed`) - the PACKING algorithm, a different setting with a different owner.
+- Бэкенд: `src/app/config.py:199` поставляет его как `False`, `:254` делает `setdefault`; `src/app/services/settings_ops.py:27` / `:38` перечисляют его в принимаемых и `:50-62` нормализуют как **`bool | 'card' | 'simple' | 'below'`** — он больше НЕ простой bool. (Комментарий в `settings_ops.py:55`, ссылающийся на `config.py:186`, устарел; настоящий дэфолт — `:199`.)
+- Владелец: `static/vue/src/settings/components/GalleryCardStyleToggle.vue` через `settings/stores/useSettingsStore.ts:75-123`, который пишет ТОТ ЖЕ ключ (`save({ show_gallery_tags: style })`). Общий словарь живёт в `src/shared/galleryCardStyle.ts`.
+- Галерея — ЧИТАТЕЛЬ: `views/gallery/ui/use-gallery-card-style.ts` (**411**) делает один `GET /api/settings` на загрузку SPA, строго разруливает на `=== true` и приземляется в `simple` при отсутствии, `null`, `false`, офлайне, 401 и битом теле. `card` = постоянная полоса мета; `simple` = только полоса по hover/focus; `below` = пластина подписи под тайлом. Дэфолт `False`, значит — **simple**.
 
-## DESIGN TOKENS - `style.css`
+НЕ клади это в тулбар. «Grid»-контрол тулбара — это `gridMode` хранилища (`masonry | fixed`) — АЛГОРИТМ УПАКОВКИ, другая настройка с другим владельцем.
 
-`mediavault/style.css` is the LIVE token layer for this build. Measured today: `:root` = **lines 42-131, 51 tokens**; `[data-theme="light"]` = **lines 137-194, 33 tokens**, declared after `:root` at the same specificity, so source order decides. Dark is the default; there is no `prefers-color-scheme` anywhere.
+## ДИЗАЙН-ТОКЕНЫ — `style.css`
 
-"Do not remove" is technical: views self-reference their own token as `var(--x, fallback)`, so deleting one makes the declaration CYCLIC and the browser drops it entirely.
+`mediavault/style.css` — живой слой токенов этой сборки. Замерено сегодня: `:root` = **строки 42-131, 51 токен**; `[data-theme="light"]` = **строки 137-194, 33 токена**, объявлен после `:root` при той же специфичности, решает порядок в исходнике. Тёмная — дэфолт; никакого `prefers-color-scheme` нигде нет.
 
-**PROTECTED, never rename or delete:** the 10 `--v2c-*` M3-indigo scale (`:77-86`, light overrides `:162-171`), `--glass-bg`/`--glass-border`, `--input-bg`/`--input-border`, `--font`, `--font-display`. **ADD tokens, never rename or delete.** `--v2c-primary` is now the ONE `--v2c-*` WITH a light override (`style.css:151-163` records the decision); the parent KB's claim that it has none is stale.
+«Do not remove» — техническое: вьюхи сами-ссылаются на собственный токен как `var(--x, fallback)`, так что удаление делает объявление ЦИКЛИЧЕСКИМ, и браузер выкидывает его целиком.
 
-Measured defects in this layer, all still open:
-- **`--primary`, `--primary-alpha`, `--primary-hover` are read 21 times in this build and DEFINED NOWHERE.** All 21 reads are in the five `components/ContentSearch*.vue` files - content-mgmt's feature by history, which moved to this dir. Every one silently resolves to nothing.
-- **`--shadow` and `--overlay` are NOT DEFINED here.** What exists is `--v2c-shadow`, `--tile-shadow`, `--tile-shadow-hover`. content-mgmt does define `--shadow` / `--overlay`; the names are not portable between builds.
-- **18 `:root` tokens have NO light override** (51 declared in `:root`, 33 in light): `--font`, `--font-display`, `--radius`, `--radius-{sm,md,lg,xl,chip}`, `--transition`, `--theme-transition`, `--danger`, `--success`, `--warning`, and all 5 `--pt-*`.
-- No space ladder, no shadow scale, no z-ladder.
-- `.fx-*` utilities (shine, underline, spring, stagger, ripple-ink) ship here, gated by one `@media (prefers-reduced-motion: reduce)` block.
-- `--gv4-*` is an ORPHANED namespace: 68 occurrences in `desing-v2.md`, 0 in `src/`, implementation reverted 36 minutes after landing.
-- `--ds-*` (50 tokens) and `.ds-*` classes exist ONLY in `desing.md`. **NOTHING is implemented.** Both design files are now deleted on disk AND in git (the removal is the owner's, and deliberate) - see the root KB.
-- `--v2c-*` has **189 live `var(--v2c-…)` reads** (the previous "76" was an undercount), **73 of them in `portal/style.css`** alone. `__tests__/GalleryV2Chrome.test.ts` and `__tests__/GalleryV2Motion.test.ts`, previously cited as pinning the scale by raw string, **are deleted**; today's pin is `__tests__/MediaVaultTokens.test.ts`.
+**ПОД ЗАЩИТОЙ, никогда не переименовывать и не удалять:** 10-токенная M3-индиго шкала `--v2c-*` (`:77-86`, светлые переопределения `:162-171`), `--glass-bg`/`--glass-border`, `--input-bg`/`--input-border`, `--font`, `--font-display`. **ДОБАВЛЯЙ токены, никогда не переименовывай и не удаляй.** `--v2c-primary` теперь ЕДИНСТВЕННЫЙ `--v2c-*`, У КОТОРОГО ЕСТЬ светлое переопределение (`style.css:151-163` хранит решение); утверждение родительской KB, что его нет, устарело.
 
-## DATA FACTS THAT CONSTRAIN ANY UI HERE
+Замеренные дефекты этого слоя, все ещё открыты:
+- **`--primary`, `--primary-alpha`, `--primary-hover` читаются 21 раз в этой сборке и НЕ ОПРЕДЕЛЕНЫ НИГДЕ.** Все 21 чтения — в пяти файлах `components/ContentSearch*.vue` — фича content-mgmt по происхождению, переехавшая в эту директорию. Каждое чтение молча разрешается ни во что.
+- **`--shadow` и `--overlay` здесь НЕ ОПРЕДЕЛЕНЫ.** Что есть — `--v2c-shadow`, `--tile-shadow`, `--tile-shadow-hover`. content-mgmt свои `--shadow` / `--overlay` определяет, но имена между сборками не переносимы.
+- **18 токенов `:root` БЕЗ светлого переопределения** (51 объявлен в `:root`, 33 в light): `--font`, `--font-display`, `--radius`, `--radius-{sm,md,lg,xl,chip}`, `--transition`, `--theme-transition`, `--danger`, `--success`, `--warning`, и все 5 `--pt-*`.
+- Нет лестницы отступов, нет шкалы теней, нет z-лестницы.
+- Утилиты `.fx-*` (shine, underline, spring, stagger, ripple-ink) шипятся здесь, гейтнутые одним блоком `@media (prefers-reduced-motion: reduce)`.
+- `--gv4-*` — ОСИРОТЕВШИЙ неймспейс: 68 упоминаний в `desing-v2.md`, 0 в `src/`, имплементация ревертирована через 36 минут после того, как приземлилась.
+- `--ds-*` (50 токенов) и классы `.ds-*` существуют ТОЛЬКО в `desing.md`. **НИЧЕГО не имплементировано.** Оба дизайн-файла теперь удалены на диске И в git (удаление владельца и намеренное) — см. корневую KB.
+- У `--v2c-*` **189 живых чтений `var(--v2c-…)`** (прежнее «76» было недосчётом), **73 из них в `portal/style.css`** одном. `__tests__/GalleryV2Chrome.test.ts` и `__tests__/GalleryV2Motion.test.ts`, ранее цитировавшиеся как пинящие шкалу «сырой» строкой, **удалены**; сегодняшний пин — `__tests__/MediaVaultTokens.test.ts`.
 
-Measured from the live DB on 2026-10-16 (2832 files: 2747 image, 85 video).
+## ФАКТЫ ДАННЫХ, КОТОРЫЕ ОГРАНИЧИВАЮТ ЛЮБОЙ UI ЗДЕСЬ
 
-- The gallery endpoint already SELECTs `width` / `height` (`media_gallery.py:149` paged, `:155` fetch-all), so aspect-correct layout costs zero extra requests. The packers consume them in `core/layout/masonry.ts` and `core/preview/thumb-ratio.ts`.
-- **`0/0` is NORMAL**: the column default is 0 and `get_image_dimensions` returns `(0, 0)` when PIL fails (`media_helpers.py:245`). `aspect-ratio: 0/0` is invalid CSS, hence `getThumbRatio`'s `Number.isFinite` + `<= 0` guards returning `DEFAULT_RATIO = 1` (`core/preview/thumb-ratio.ts:49`, `:68-69`). **2746 of the 2747 images carry real dimensions**; exactly 1 image is `0/0`. ⚠ **All 85 videos now carry REAL dimensions** - the old "all 85 videos are 0/0" line is stale; ffprobe probes them.
-- Thumbnails are **CENTER-CROPPED to 21:9** outside AR [0.4286, 2.3333] (`src/app/services/thumbnail.py:34-58`; the bound is `_THUMB_RATIO_LIMIT = 21/9` at `src/app/config.py:157`, rationale comment `:148-156`. `config.py:45` is a DIFFERENT thing: `ASPECT_RATIO_RE`, which parses `"16:9"` STRINGS), so the served aspect can DIFFER from the payload aspect and `object-fit: cover` is mandatory. Do not derive layout from a fetched thumbnail's own ratio. **16 rows sit outside the bound.** `/api/thumbnail` (`routes/media.py:421`) also falls back to serving the FULL-SIZE ORIGINAL when no thumbnail can be produced and blocks a worker thread on a cold cache (`:440`).
-- Corpus: 2832 files, 80% portrait (AR 0.6-0.95). Aspect buckets, IMAGES ONLY: `<0.6` 100, `0.6-0.95` 2265, square 74, `1.05-1.6` 268, `>1.6` 39 - Σ 2746. Tags are mostly the META tag `photo` - exclude with `META_TAGS` (`src/app/config.py:44`) before rendering any chip.
-- `folder_type`: `downloads` 2222 / `gallery` 610. `source_site`: NULL 1810, `nhentai` 488, `rule34` 411, `danbooru` 71, `joyreactor` 52. `content_rating` is filled on **0** rows. The media discriminator column is `type`, NOT `kind`.
+Замерено по живой БД на 2026-10-16 (2832 файла: 2747 image, 85 video).
 
-## KNOWN GAPS - recorded, NOT fixed
+- Эндпоинт галереи уже SELECT'ит `width` / `height` (`media_gallery.py:149` постранично, `:155` fetch-all), так что раскладка, корректная по пропорциям, стоит ноль дополнительных запросов. Их потребляют распределители в `core/layout/masonry.ts` и `core/preview/thumb-ratio.ts`.
+- **`0/0` — НОРМА**: дэфолт колонки 0, а `get_image_dimensions` при провале PIL возвращает `(0, 0)` (`media_helpers.py:245`). `aspect-ratio: 0/0` — невалидный CSS, отсюда гарды `Number.isFinite` + `<= 0` у `getThumbRatio`, возвращающие `DEFAULT_RATIO = 1` (`core/preview/thumb-ratio.ts:49`, `:68-69`). **У 2746 из 2747 изображений реальные размеры**; ровно 1 image — `0/0`. ⚠ **Все 85 видео теперь несут РЕАЛЬНЫЕ размеры** — старая строка «все 85 видео — 0/0» устарела; их пробирует ffprobe.
+- Тумбнейлы **ОБРЕЗАЮТСЯ ПО ЦЕНТРУ под 21:9** вне AR [0.4286, 2.3333] (`src/app/services/thumbnail.py:34-58`; граница — `_THUMB_RATIO_LIMIT = 21/9` в `src/app/config.py:157`, комментарий с обоснованием `:148-156`. `config.py:45` — ДРУГОЕ: `ASPECT_RATIO_RE`, парсящий СТРОКИ вида «16:9»), поэтому отданная пропорция может ОТЛИЧАТЬСЯ от пропорции пейлоада, и `object-fit: cover` обязателен. Не строй раскладку от собственной пропорции загруженного тумбнейла. **16 строк сидят вне границы.** `/api/thumbnail` (`routes/media.py:421`) ещё и фолбэчит на выдачу ОРИГИНАЛА НА ПОЛНЫЙ РАЗМЕР, когда тумбнейл произвести нельзя, и блокирует воркер-поток на холодном кэше (`:440`).
+- Корпус: 2832 файла, 80% портретных (AR 0.6-0.95). Вёдра пропорций, ТОЛЬКО ИЗОБРАЖЕНИЯ: `<0.6` 100, `0.6-0.95` 2265, square 74, `1.05-1.6` 268, `>1.6` 39 — Σ 2746. Теги по большей части МЕТА-тег `photo` — исключай через `META_TAGS` (`src/app/config.py:44`), прежде чем рисовать любой чип.
+- `folder_type`: `downloads` 2222 / `gallery` 610. `source_site`: NULL 1810, `nhentai` 488, `rule34` 411, `danbooru` 71, `joyreactor` 52. `content_rating` заполнен на **0** строк. Дискриминирующая колонка медиа — `type`, НЕ `kind`.
 
-**VERIFICATION STATUS - scoped.** The gallery HAS been driven in a browser: **Chromium at 1440x900** against the live server on `:5050`, on **2026-10-12**. It found and fixed real defects (header occlusion, form-control font inheritance) and confirmed notch collapse with no pagination, the sidebar toggle, all three card styles including hover AND keyboard reveal, `below` caption legibility, and video preview `object-fit`. On the portal in the same session: hover animation restored, i18n keys resolved. **NOT verified:** any other viewport width (the `599.98px` breakpoint, `360px`), and the `below` plate against the animated background was confirmed by screenshot only, at one size. **Task 34 (live performance measurement) is STILL open.** Also note the verified bytes were the **Oct 11-12** revision, and that tree has both moved and been committed since - `ui/GalleryTile.vue` was rewritten 2026-10-14 17:51 and `ui/GalleryGrid.vue` 2026-10-14 18:32. Suite baseline re-measured **2026-10-16: `npm run type-check` exit 0; `npx vitest run` 132 passed files / 1649 passed tests / 0 failed (2 expected-fail, 1651 collected); `npm run build` exit 0 with all six bundles.** The happy-dom caveat still holds: no layout engine, so nothing here proves real geometry, real overflow or real paint. **Quote the viewport with any visual claim.**
+## KNOWN GAPS — записано, НЕ исправлено
 
-- ~~**The hover overlay is keyboard-inaccessible.**~~ **RESOLVED 2026-10-12**, and the mechanism was replaced, not patched: `GalleryHoverOverlay.vue` no longer exists. The `simple` reveal hangs off the TILE, which is a `<button>`, so `:focus-visible` fires on it (`ui/GalleryTile.vue:1113`, rule at `:650`, `simple` variant at `:1168`). The hidden strip is deliberately NOT `display: none` / `visibility: hidden`, so it stays in the accessibility tree instead of re-creating the defect. Confirmed in-browser at 1440x900: keyboard reveal works in all three card styles.
-- **At 360px with the sidebar open the wall is unusable.** The sidebar card is pinned at 260px (`ui/GallerySidebar.css:71` `--gsb-column: calc(260px + var(--gsb-inset))`, `:228` `--gsb-panel-width: 260px`) with `flex-shrink: 0`, so the wall is whatever is left of 360px. The fix belongs in `GallerySidebar.css`, not in JS width sniffing. **Both numbers are still plan estimates, not observations:** 360px was NOT one of the widths checked on 2026-10-12, and the `8px 12px 24px` column padding the old entry cited now appears nowhere under `views/gallery/`.
-- **`sort` has no `ORDER BY path` tiebreaker** (`media_helpers.py:431-434`: `name COLLATE NOCASE ASC`, `mtime DESC`, `mtime ASC`), so forward pagination duplicates and skips on ties. Backend, off-limits for frontend work - and moot for the live gallery, which builds its page window client-side over the whole collection.
-- ~~**The `fetched` filter never reaches the server.**~~ **RESOLVED in the live tree (2026-10-16).** The store reads `fetched` as the per-row payload flag the endpoint already computes (`media_gallery.py:167`, `_has_non_meta_tags` from `src/app/database.py:187`) instead of re-deriving it client-side, AND the endpoint now accepts server-side `tagged` / `untagged` predicates so `total` / `pages` describe the FILTERED set. The old line refs (`:190`, `:374-383`, `:411-412`) point into a file that has since grown to 593 lines. The endpoint's own docstring (`media_gallery.py:43-44`) still narrates the OLD client-side defect as history - do not read it as current.
-- **`--primary*` reads with no definition** - see the token section above.
-- ~~**The missing `portal` i18n namespace** renders keys as literal `portal.setup.next` strings.~~ **RESOLVED 2026-10-12.** The namespace lived in `i18n/locales/*.json`, outside this build, and had been dropped from the working tree; it was restored by merging HEAD's namespace into `{en,ru}.json` at its original position (between `mv` and `auth`). That gap WAS all 27 vitest failures measured on 2026-10-08; the suite is now **132 files / 1649 tests green**.
-- The card-style cache never expires, so a change made in another tab needs a reload.
-- The toolbar's `role="status"` line rests on `loading` alone, while the page-level empty state is gated separately - so before the first settle the DOM contains no empty state at all. _(Inherited claim; not re-verified on 2026-10-16.)_
+**СТАТУС ВЕРИФИКАЦИИ — с оговорённым скоупом.** Галерея БЫЛА прогнана в браузере: **Chromium при 1440x900** против живого сервера на `:5050`, в **2026-10-12**. Найдены и исправлены реальные дефекты (перекрытие заголовка, наследование шрифта форм-контролами), подтверждены сжатие «notch» без пагинации, тумблер сайдбара, все три стиля карточки, включая hover И keyboard reveal, разборчивость `below`-подписи, и `object-fit` превью видео. По порталу в той же сессии: восстановленная hover-анимация, разруленные ключи i18n. **НЕ проверено:** ни одна другая ширина вьюпорта (брейкпоинт `599.98px`, `360px`); пластина `below` на анимированном фоне подтверждена только скриншотом, на одном размере. **Задача 34 (замер живой производительности) ВСЁ ЕЩЁ открыта.** Также заметь: проверенные байты были ревизией **11–12 октября**, а то дерево с тех пор и сдвинулось и было закоммичено — `ui/GalleryTile.vue` переписан 2026-10-14 17:51, `ui/GalleryGrid.vue` 2026-10-14 18:32. Базовая линия сьютов перезамерена **2026-10-16: `npm run type-check` exit 0; `npx vitest run` 132 passed files / 1649 passed tests / 0 failed (2 expected-fail, 1651 collected); `npm run build` exit 0 со всеми шестью бандлами.** Каветка happy-dom по-прежнему в силе: нет layout-движка, значит здесь ничего не доказывает реальную геометрию, реальное переполнение или реальную отрисовку. **С любым визуальным заявлением указывай вьюпорт.**
 
-## CONVENTIONS
+- ~~**Hover-оверлей недоступен с клавиатуры.**~~ **РЕШЕНО 2026-10-12**, причём механизм был заменён, а не запатчен: `GalleryHoverOverlay.vue` больше не существует. `simple`-призыв висит на ТАЙЛЕ, который является `<button>`, так что на нём срабатывает `:focus-visible` (`ui/GalleryTile.vue:1113`, правило на `:650`, вариант `simple` на `:1168`). Скрытая полоса намеренно НЕ `display: none` / `visibility: hidden`, благодаря чему остаётся в дереве доступности вместо воспроизведения дефекта. Подтверждено в браузере при 1440x900: keyboard reveal работает во всех трёх стилях карточки.
+- **При 360px с открытым сайдбаром стена непригодна.** Карточка сайдбара прибита гвоздями на 260px (`ui/GallerySidebar.css:71` `--gsb-column: calc(260px + var(--gsb-inset))`, `:228` `--gsb-panel-width: 260px`) с `flex-shrink: 0`, поэтому стене остаётся всё, что слева от 360px. Фикс принадлежит `GallerySidebar.css`, а не JS-width-sniffing. **Обе цифры всё ещё плановые оценки, а не наблюдения:** 360px НЕ была среди проверенных на 2026-10-12 ширин, а `8px 12px 24px` паддинг колонки, который цитировал старый вход, теперь нигде под `views/gallery/` не появляется.
+- **У `sort` нет тайбрейкера `ORDER BY path`** (`media_helpers.py:431-434`: `name COLLATE NOCASE ASC`, `mtime DESC`, `mtime ASC`), поэтому прямая пагинация при равенстве ключей дублирует и пропускает. Бэкенд, вне досягаемости для фронт-работы — и не важно для живой галереи, которая строит свой оконный пейдж на клиенте поверх всей коллекции.
+- ~~**Фильтр `fetched` никогда не доходит до сервера.**~~ **РЕШЕНО в живом дереве (2026-10-16).** Хранилище читает `fetched` как построчный флаг пейлоада, который уже считает эндпоинт (`media_gallery.py:167`, `_has_non_meta_tags` из `src/app/database.py:187`), вместо «несобранного» клиентского пере-вывода, И эндпоинт теперь принимает серверные предикаты `tagged` / `untagged`, так что `total` / `pages` описывают ФИЛЬТРОВАННЫЙ набор. Старые ссылки на строки (`:190`, `:374-383`, `:411-412`) смотрят в файл, выросший с тех пор до 593 строк. Собственная докстринга эндпоинта (`media_gallery.py:43-44`) до сих пор рассказывает СТАРЫЙ клиентский дефект как историю — не читай её как текущую.
+- **Чтения `--primary*` без определения** — см. секцию токенов выше.
+- ~~**Отсутствующий i18n-неймспейс `portal`** рендерит ключи как литеральные строки `portal.setup.next`.~~ **РЕШЕНО 2026-10-12.** Неймспейс жил в `i18n/locales/*.json`, вне этой сборки, и был уронен из рабочего дерева; восстановлен слиянием неймспейса из HEAD в `{en,ru}.json` на исходной позиции (между `mv` и `auth`). Этот пробел и был всеми 27 падениями vitest, замеренными 2026-10-08; сьют теперь **132 файла / 1649 тестов зелёные**.
+- Кэш стиля карточки никогда не протухает, так что изменение в другой вкладке требует перезагрузки.
+- Строка `role="status"` тулбара опирается только на `loading`, тогда как пустое состояние уровня страницы гейтится отдельно — значит до первого settle в DOM пустого состояния нет вовсе. _(Унаследованное утверждение; на 2026-10-16 не пере-верифицировано.)_
 
-- D-STORE: `stores/useGallery.ts` is READ-ONLY for view code; differing behaviour goes in a view-local hook under `views/gallery/` (today: `ui/use-gallery-*.ts`).
-- `views/gallery/core/` holds NO Vue, no DOM and no timers - pure functions only, so it can be unit-tested without happy-dom.
-- Tokens referenced as `var(--token, fallback)`. New colour / space / shadow gets a NEW token name, never a rename.
-- i18n keys under the `mv` namespace; backend `src/app/i18n.py` `LOCALE` hand-synced in the SAME commit. `ui/SettingsToolbar.vue` is the ONE place that copies label strings instead of calling `t()`, because its labels come from the deleted `GalleryToolbar.vue`.
-- Vitest suites assert RAW CSS selector strings via a local `cssBlock()` helper - renaming a selector or token breaks tests.
+## СОГЛАШЕНИЯ
 
-## ANTI-PATTERNS
+- D-STORE: `stores/useGallery.ts` РЕАД-ОНЛИ для кода вьюх; отличающееся поведение — в локальный хук под `views/gallery/` (сегодня: `ui/use-gallery-*.ts`).
+- `views/gallery/core/` держит НИКАКИХ Vue, никакого DOM и никаких таймеров — только чистые функции, поэтому юнит-тестится без happy-dom.
+- Токены ссылаются как `var(--token, fallback)`. Новый цвет / отступ / тень получают НОВОЕ имя токена, никогда переименование.
+- Ключи i18n под неймспейсом `mv`; бэкенд `src/app/i18n.py` `LOCALE` синхронится руками ТЕМ ЖЕ коммитом. `ui/SettingsToolbar.vue` — ЕДИНСТВЕННОЕ место, копирующее строки меток вместо вызова `t()`, потому что его метки — от удалённого `GalleryToolbar.vue`.
+- Сьюты Vitest ассертят «сырые» строки CSS-селекторов через локальный хелпер `cssBlock()` — переименование селектора или токена ломает тесты.
 
-- **`window.innerWidth` is BANNED project-wide and test-enforced**: **12 suites** assert its absence, and there are ZERO code reads of it. Use ResizeObserver / `useMediaQuery` / `useViewportSize`. Every remaining occurrence of the literal in `src/` is a comment saying it is banned.
-- **No `backdrop-filter` / `backdrop-blur` on gallery grid or tile surfaces.** Banned outright now that the bento photo zone it belonged to is gone.
-- Do NOT add Tailwind to this build.
-- Do NOT add an npm dependency without explicit user approval. `@ibm/plex-sans` and `@fontsource/unbounded` are already in `package.json`; the two-family font decision above ratified their use.
-- Do NOT mutate the shared store from view code (D-STORE above).
-- Do NOT resolve a tile by sibling index.
-- Do NOT add a `max-width` cap to the view or the wall.
-- Do NOT delete `templates/shared/gallery.html` or `static/legacy/shared/gallery/gallery.js`, and do not delete `masonry-wall.vue`'s `column` mode: five production consumers are pinned to it.
-- Do NOT fork a new gallery generation. The packing rule is settled (row-major, absolute boxes): change `core/layout/masonry.ts` and let `GalleryGrid` keep using it.
-- ~~**Do NOT touch anything under `views/gallery/` before it is committed.**~~ **RESOLVED 2026-10-16** - it is committed (`d24c926`), so `git clean -fd` no longer deletes it. The ordinary caution stands for whatever is dirty next: read `git status` first.
+## АНТИ-ПАТТЕРНЫ
 
-## COMMANDS
+- **`window.innerWidth` ЗАПРЕЩЁН по всему проекту и КОНТРОЛИРУЕТСЯ ТЕСТАМИ**: **12 сьютов** ассертят его отсутствие, а чтений в коде НОЛЬ. Используй ResizeObserver / `useMediaQuery` / `useViewportSize`. Каждое оставшееся вхождение литерала в `src/` — комментарий, говорящий, что он запрещён.
+- **Никакого `backdrop-filter` / `backdrop-blur` на поверхности grid или тайлов галереи.** Запрещено начисто: bento-фотозона, к которой это относилось, удалена.
+- НЕ добавляй Tailwind в эту сборку.
+- НЕ добавляй npm-зависимость без явного одобрения пользователя. `@ibm/plex-sans` и `@fontsource/unbounded` уже в `package.json`; двухсемейственное шрифтовое решение выше ратифицировало их использование.
+- НЕ мутируй общее хранилище из кода вьюх (D-STORE выше).
+- НЕ разрешай тайл по индексу соседа.
+- НЕ добавляй кап `max-width` ни к вьюхе, ни к стене.
+- НЕ удаляй `templates/shared/gallery.html` или `static/legacy/shared/gallery/gallery.js`, и не удаляй режим `column` у `masonry-wall.vue`: к нему закреплены пять продакшн-потребителей.
+- НЕ форкай новую генерацию галереи. Правило упаковки установлено (row-major, абсолютные боксы): меняй `core/layout/masonry.ts` и пусть `GalleryGrid` продолжает его использовать.
+- ~~**НЕ трогать ничего под `views/gallery/`, пока она не в git.**~~ **РЕШЕНО 2026-10-16** — она в git (`d24c926`), так что `git clean -fd` больше её не удаляет. Обычная осторожность остаётся для любого следующего грязного дерева: сначала читай `git status`.
+
+## КОМАНДЫ
 
 ```bash
 cd static/vue && npm run type-check          # vue-tsc --noEmit, also gates npm run build
@@ -212,4 +213,4 @@ cd static/vue && npx vitest run              # full suite; see root AGENTS.md fo
 cd static/vue && npx vitest run src/__tests__/Gallery src/__tests__/MasonryWall
 ```
 
-`type-check` is the script name; there is no bare `typecheck`. `npm run build:mediavault` does exist (`vite build --config vite.mediavault.config.ts`). Build output lands in **`static/dist/<app>/`** (NOT `static/vue/dist/`), alongside `static/dist/lightbox.js`; it is gitignored, so a fresh clone 404s the SPA until `npm run build` runs.
+`type-check` — имя скрипта; голого `typecheck` нет. `npm run build:mediavault` существует (`vite build --config vite.mediavault.config.ts`). Вывод сборки падает в **`static/dist/<app>/`** (НЕ `static/vue/dist/`), рядом с `static/dist/lightbox.js`; он игнорируется git'ом, так что свежий клон отдаёт 404 на SPA, пока не выполнен `npm run build`.

@@ -1,101 +1,101 @@
-# src/app/tasks — background work
+# src/app/tasks — фоновая работа
 
-## OVERVIEW
+## ОБЗОР
 
-19 tracked `.py`, **3008 LOC by `wc -l`**, 0 subdirs (`git ls-files`; equal to `find` now that the tree is
-committed). An earlier revision of this file claimed 2888 with `wc -l` summing to 2876 — both were wrong;
-re-measured 2026-10-16 as `wc -l src/app/tasks/*.py` = 3008. Entry is ALWAYS `state.spawn_task(name, coro)` (`state.py:82`), which keeps a
-strong ref in `_bg_tasks` (`state.py:79`) against GC. Launchers live in routers, never here: `__init__.py:186` (metrics),
-`routes/admin.py:441`/`:461` and `routes/db_mgmt.py:476`/`:522` (scans), the 5 tagfetch jobs at
-`routes/tagfetch_comics.py:42`/`:59`/`:76`/`:95`/`:119`, `routes/misc.py:355`, and the one in-tree caller
+19 `.py` в git, **3008 LOC по `wc -l`**, 0 подкаталогов (`git ls-files`; равно `find` теперь, когда дерево
+закоммичено). Ранняя
+ревизия этого файла заявляла 2888 с суммой `wc -l` 2876 — обе были неверны;
+перемерено 2026-10-16: `wc -l src/app/tasks/*.py` = 3008. Вход всегда `state.spawn_task(name, coro)` (`state.py:82`), он держит
+сильную ссылку в `_bg_tasks` (`state.py:79`) против GC. Запускатели живут в роутерах, не здесь: `__init__.py:186` (метрики),
+`routes/admin.py:441`/`:461` и `routes/db_mgmt.py:476`/`:522` (сканы), 5 задач tagfetch на
+`routes/tagfetch_comics.py:42`/`:59`/`:76`/`:95`/`:119`, `routes/misc.py:355` и один in-tree вызывающий
 `content_search_manager.py:51`.
 
-## WHERE TO LOOK
+## ГДЕ ИСКАТЬ
 
-| File | LOC | Role |
+| Файл | LOC | Роль |
 |------|-----|------|
-| `scan.py` | 86 | Facade. Re-exports `scan_{helpers,markers,quick,full}` AND owns the authoritative singletons `_scan_lock` (`:27`), `_scan_in_progress` (`:28`), `_scan_progress_lock` (`:30`), `_scan_progress` (`:31-38`) |
-| `scan_full.py` | 237 | Full rescan: collect → diff → phash-move → delete → update → insert. Unmount guard `:105-107`. No thumbnails |
-| `scan_quick.py` | 187 | Reconcile against a persisted file count. Early return when count unchanged (`:73-77`); unmount guard `:149-152` |
-| `scan_helpers.py` / `scan_markers.py` | 96 / 133 | FS walk + `auto_scan`/`scan_results` sidecar tables |
-| `content_search*.py` | 39 / 84 / 212 / 196 / 326 / 52 / 25 / 47 | Facade over the 4 `content_search_dl_*` downloaders, `content_search_manager`, helpers, JoyReactor adapter. Three of the four fan out via `asyncio.gather(..., return_exceptions=True)` (manga `:108`, joyreactor `:143`, plugin `:152`), one task and one `httpx.AsyncClient` per page/asset. Sync `start_background_task` (`:16`) returns a `secrets.token_hex(8)` id |
-| `tagfetch_gallery.py` / `tagfetch_comics.py` / `tagfetch_comics_enrich.py` | 253 / 351 / 291 | MD5→tag jobs for gallery / comics / comic enrichment |
-| `metrics_snapshot.py` / `find_originals.py` | 177 / 95 | metrics: infinite `while True` writing `metrics_history` (a live table with NO ORM model), `stop()` (`:175-177`) an intentional no-op. find_originals: resolves `sample_XXX` by MD5, 1s throttle per iteration (`:56-57`), cancel check (`:58-60`) |
+| `scan.py` | 86 | Фасад. Ре-экспортирует `scan_{helpers,markers,quick,full}` И владеет авторитетными синглтонами `_scan_lock` (`:27`), `_scan_in_progress` (`:28`), `_scan_progress_lock` (`:30`), `_scan_progress` (`:31-38`) |
+| `scan_full.py` | 237 | Полный перескан: собрать → diff → phash-move → удалить → обновить → вставить. Гард размонтирования `:105-107`. Без миниатюр |
+| `scan_quick.py` | 187 | Сверка с сохранённым счётчиком файлов. Ранний возврат, когда счётчик не изменился (`:73-77`); гард размонтирования `:149-152` |
+| `scan_helpers.py` / `scan_markers.py` | 96 / 133 | Обход ФС + сайдкар-таблицы `auto_scan`/`scan_results` |
+| `content_search*.py` | 39 / 84 / 212 / 196 / 326 / 52 / 25 / 47 | Фасад над 4 загрузчиками `content_search_dl_*`, `content_search_manager`, хелперы, адаптер JoyReactor. Трое из четырёх веером через `asyncio.gather(..., return_exceptions=True)` (manga `:108`, joyreactor `:143`, plugin `:152`), всего одна задача (task) и один `httpx.AsyncClient` на страницу/ассет. Sync `start_background_task` (`:16`) возвращает id `secrets.token_hex(8)` |
+| `tagfetch_gallery.py` / `tagfetch_comics.py` / `tagfetch_comics_enrich.py` | 253 / 351 / 291 | Задачи MD5→тег для галереи / комиксов / обогащения комиксов |
+| `metrics_snapshot.py` / `find_originals.py` | 177 / 95 | метрики: бесконечный `while True`, пишущий `metrics_history` (живая таблица БЕЗ ORM-модели), `stop()` (`:175-177`) — намеренный no-op. find_originals: разрешает `sample_XXX` по MD5, троттлинг 1 с на итерацию (`:56-57`), проверка отмены (`:58-60`) |
 
-## THE `width`/`height` WRITERS — WHY DIMENSIONLESS IS NORMAL
+## ПИСАЛЬЩИКИ `width`/`height` — ПОЧЕМУ БЕЗРАЗМЕРНОСТЬ НОРМАЛЬНА
 
-These four modules are the ONLY writers of `files.width`/`height`. `scan_full.py` has two paths (UPDATE `:177`, INSERT
-`:212`); the other three only INSERT. Every gate is literally `... if ftype == 'image' else (0, 0)` — `scan_full.py:174` and
-`:201`, `scan_quick.py:129`, `tagfetch_gallery.py:161`, `tagfetch_comics.py:171` — all PIL, never `Popen` or `subprocess`. That
-gate is why every video and PIL-failure row keeps `width=0, height=0`: dimensionless is a NORMAL outcome, never an error, and
-`aspect-ratio: 0/0` is invalid CSS, so consumers must branch on `0`. `compute_dhash` is gated the same way
-(`scan_full.py:175`) and caps `Image.MAX_IMAGE_PIXELS` at `100_000_000`, restoring the prior value in a `finally`
+Эти четыре модуля — ЕДИНСТВЕННЫЕ писатели `files.width`/`height`. У `scan_full.py` два пути (UPDATE `:177`, INSERT
+`:212`); остальные три только INSERT. Каждый гард буквально `... if ftype == 'image' else (0, 0)` — `scan_full.py:174` и
+`:201`, `scan_quick.py:129`, `tagfetch_gallery.py:161`, `tagfetch_comics.py:171` — всё PIL, никогда `Popen` или `subprocess`. Этот
+гард и есть причина, по которой каждая видеострока и строка с отказом PIL сохраняет `width=0, height=0`: безразмерность — НОРМАЛЬНЫЙ исход, никогда не ошибка, и
+`aspect-ratio: 0/0` — невалидный CSS, поэтому потребители ветвят на `0`. `compute_dhash` гардится так же
+(`scan_full.py:175`) и клэмпит `Image.MAX_IMAGE_PIXELS` на `100_000_000`, восстанавливая прежнее значение в `finally`
 (`services/media_helpers.py:212`, `:227`).
 
-## THE FIVE `db_index` TODOs — WHAT ACTUALLY DIVERGES
+## ПЯТЬ TODO `db_index` — ЧТО РЕАЛЬНО РАСХОДИТСЯ
 
-The largest genuine unfinished work in this repo. Five identical `# TODO(db_index): unify with
-services/db_index.index_downloaded_file (different column schema — out of P2 scope)` markers: `scan_full.py:212`,
-`scan_quick.py:140`, `tagfetch_gallery.py:163`, `tagfetch_comics.py:173`, `services/download_original.py:123`. The target
-`index_downloaded_file` (`services/db_index.py:63`) is a 12-column INSERT (`:130`) plus a tag-merging UPDATE (`:112`) that
-`COALESCE`-backfills `source_site` (`:120`) and NEVER commits. The five diverge three ways: COLUMN SET — the scans INSERT 14
-columns (12 + `content_rating` + `content_class`), the tagfetch jobs INSERT only 9, so a comic PAGE row inserted by tagfetch
-takes the default `folder_type='gallery'` (`alembic/versions/61d7cb7f61ee:65`); SITE RESOLUTION — `db_index` canonicalises via
-`canonical_source_site()`, the scans use `infer_site_from_path`; UPDATE SHAPE — only `scan_full.py:177` updates, replacing
-`size/mtime/width/height/tags/phash` wholesale with no tag merge or site/rating backfill, `scan_quick.py:160` updates `path`
-only.
+Крупнейшая настоящая незавершённая работа в этом репо. Пять одинаковых маркеров `# TODO(db_index): unify with
+services/db_index.index_downloaded_file (different column schema — out of P2 scope)`: `scan_full.py:212`,
+`scan_quick.py:140`, `tagfetch_gallery.py:163`, `tagfetch_comics.py:173`, `services/download_original.py:123`. Цель
+`index_downloaded_file` (`services/db_index.py:63`) — INSERT на 12 колонок (`:130`) плюс UPDATE со слиянием тегов (`:112`), который
+`COALESCE`-ом до-заполняет `source_site` (`:120`) и НИКОГДА не коммитит. Пять расходятся тремя путями: НАБОР КОЛОНОК — сканы INSERTят 14
+колонок (12 + `content_rating` + `content_class`), задачи tagfetch INSERTят только 9, значит строка comic-СТРАНИЦЫ, вставленная tagfetch,
+берёт дефолт `folder_type='gallery'` (`alembic/versions/61d7cb7f61ee:65`); РАЗРЕШЕНИЕ САЙТА — `db_index` канонизирует через
+`canonical_source_site()`, сканы используют `infer_site_from_path`; ФОРМА UPDATE — обновляет только `scan_full.py:177`, заменяя целиком
+`size/mtime/width/height/tags/phash` без слияния тегов или до-заполнения site/rating, `scan_quick.py:160` обновляет только
+`path`.
 
-## KNOWN DEFECTS (real, undocumented — don't "fix" one in passing)
+## ИЗВЕСТНЫЕ ДЕФЕКТЫ (реальные, не задокументированы — не «чините» попутно)
 
-- **Progress split-brain, and progress rides a POLLED dict, not a push channel.** A task mutates a module-level dict under a
-  lock; the single poller (`routes/realtime.py:40`, spawned `:81`) diffs a snapshot every 0.5s into a per-client
-  `asyncio.Queue(maxsize=50)`, with a 15s SSE heartbeat (`:135`). But `state.py:18-29` defines a SECOND `scan_lock` /
-  `scan_in_progress` / `scan_progress_lock` / `scan_progress`. The scans write `tasks/scan.py._scan_progress`; the tagfetch jobs
-  write `state.scan_progress` (`tagfetch_gallery.py:53`, `tagfetch_comics.py:62` and `:209`, `tagfetch_comics_enrich.py:28`).
-  BOTH readers — the poller (`routes/realtime.py:48`) and `GET /api/admin/scan-progress` (`routes/admin.py:476`) — read ONLY
-  `tasks/scan.py._scan_progress`, so tagfetch progress is never broadcast, and `state.scan_progress` has NO reader in `src/`.
-- **`scan_markers.py` raises `NameError` instead of logging.** It imports only `log_debug, log_debug_green, log_debug_red,
-  log_warning` at `:10` but calls `log_error(...)` at `:21, :32, :45, :70, :106`, so every `except` block there dies first.
-- **Download progress is zero and scan concurrency is advisory.** `content_search_manager.py:27` initialises
-  `progress`/`total`/`errors` to 0, no downloader writes them, `routes/content_search.py:325` reports those zeros back. Both
-  scans test `_scan_lock.locked()` non-blockingly (`scan_quick.py:43`, `scan_full.py:42`) before awaiting it, so two
-  near-simultaneous calls both pass and the second queues instead of returning early; the 5 launchers in
-  `routes/tagfetch_comics.py` (`_scan_lock` at `:39`, `:56`, `:73`, `:92`, `:111`) read `_scan_in_progress`, but only
-  `scan_quick.py:47` / `scan_full.py:46` SET it. Only `services/tagfetch_scan.py:153` caps anything, with a `Semaphore(4)`.
+- **Расщепление прогресса, и прогресс едет по ОПРАШИВАЕМУ dict, а не по push-каналу.** Задача мутирует module-level dict под
+  локом; единственный поллер (`routes/realtime.py:40`, запуск на `:81`) каждые 0.5 с диффит снапшот в per-client
+  `asyncio.Queue(maxsize=50)`, с 15-секундным SSE-сердцебиением (`:135`). Но `state.py:18-29` определяет ВТОРУЮ тройку `scan_lock` /
+  `scan_in_progress` / `scan_progress_lock` / `scan_progress`. Сканы пишут `tasks/scan.py._scan_progress`; задачи tagfetch
+  пишут `state.scan_progress` (`tagfetch_gallery.py:53`, `tagfetch_comics.py:62` и `:209`, `tagfetch_comics_enrich.py:28`).
+  ОБА читателя — поллер (`routes/realtime.py:48`) и `GET /api/admin/scan-progress` (`routes/admin.py:476`) — читают ТОЛЬКО
+  `tasks/scan.py._scan_progress`, значит tagfetch-прогресс никогда не бродкастится, а у `state.scan_progress` НЕТ читателя в `src/`.
+- **`scan_markers.py` бросает `NameError` вместо логирования.** На `:10` импортирует только `log_debug, log_debug_green, log_debug_red,
+  log_warning`, но зовёт `log_error(...)` на `:21, :32, :45, :70, :106`, значит каждый `except`-блок там умирает раньше.
+- **Прогресс загрузок нулевой, а параллельность скана — advisory.** `content_search_manager.py:27` инициализирует
+  `progress`/`total`/`errors` в 0, ни один загрузчик их не пишет, `routes/content_search.py:325` рапортует эти нули обратно. Оба
+  скана проверяют `_scan_lock.locked()` неблокирующе (`scan_quick.py:43`, `scan_full.py:42`) перед await, значит два
+  почти одновременных вызова оба проходят и второй встаёт в очередь вместо раннего возврата; 5 запускателей в
+  `routes/tagfetch_comics.py` (`_scan_lock` на `:39`, `:56`, `:73`, `:92`, `:111`) читают `_scan_in_progress`, но устанавливают
+  его только `scan_quick.py:47` / `scan_full.py:46`. Единственное, что что-то ограничивает, — `services/tagfetch_scan.py:153`, с `Semaphore(4)`.
 
-## DISCONNECT HANDLING IS NOT OPTIONAL, AND NOT COSMETIC
+## ОБРЫВ СВЯЗИ НЕ ОПЦИОНАЛЕН И НЕ КОСМЕТИКА
 
-The aborted-request teardown traceback described in the root KB is NOT data loss, and the ONLY in-tree guard is
-`get_async_session` (`database.py:165-179`): re-raise the cancel, suppress nothing but that one narrow `OperationalError`, and
-only on the unwind path (`:177`). Nine test files pin the contract, so cleanup that swallows it is a regression, not a style
-fix. `tests/test_tagfetch_disconnect_midstream.py:107` cancels `auto_scan_generator` mid-stream and asserts no terminal `done`
-frame, ZERO `OperationalError`/`Traceback`/`no active connection` at ERROR in caplog, the `_DBGate` reader counter back at
-baseline, and every in-flight lookup drained; `test_tagfetch_disconnect_cancel.py:88` and
-`test_tagfetch_disconnect_db_session.py:19` pin the re-raise and the narrow suppression; `test_source_stream_disconnect.py:63`
-and `test_regen_stream_disconnect.py:52` `inspect.getsource()` the generator to prove an explicit
-`except asyncio.CancelledError: raise` envelope. Only the three `test_tagfetch_disconnect_*` files touch this dir.
+Traceback teardown при оборванных запросах, описанный в корневой базе знаний, НЕ потеря данных, и единственный in-tree гард —
+`get_async_session` (`database.py:165-179`): ре-райз отмены, подавляется только этот узкий `OperationalError` и
+только на пути раскрутки (`:177`). Девять тест-файлов прикалывают контракт, значит cleanup, глотающий его, — регрессия, а не стилевая
+поправка. `tests/test_tagfetch_disconnect_midstream.py:107` отменяет `auto_scan_generator` посреди потока и утверждает отсутствие терминального кадра `done`, НУЛЬ
+`OperationalError`/`Traceback`/`no active connection` на ERROR в caplog, счётчик читателей `_DBGate` обратно на базу
+и опорожнение каждого in-flight lookup; `test_tagfetch_disconnect_cancel.py:88` и
+`test_tagfetch_disconnect_db_session.py:19` прикалывают ре-райз и узкое подавление; `test_source_stream_disconnect.py:63`
+и `test_regen_stream_disconnect.py:52` прогоняют `inspect.getsource()` по генератору, доказывая явный
+конверт `except asyncio.CancelledError: raise`. Директорию трогают только три файла `test_tagfetch_disconnect_*`.
 
-## CONVENTIONS
+## СОГЛАШЕНИЯ
 
-- `spawn_task(name, coro)` is the only legal entry. It logs exceptions and ignores `CancelledError` for you. Facades stay thin:
-  `scan.py` and `content_search.py` re-export and nothing else, so new scan logic goes in `scan_helpers.py` / `scan_markers.py` /
-  a new `scan_*` module.
-- `scan_quick.py`'s unmount guard comes before any stale-record deletion: an empty `media_dir` means unmounted vault, not
-  "delete everything".
-- Task bodies re-raise `CancelledError` BEFORE the broad `except Exception`; swallowing it breaks the `_bg_tasks` shutdown
-  cancel AND the disconnect contract. Task modules own their own `await session.commit()`.
+- `spawn_task(name, coro)` — единственный легальный вход. Он логирует исключения и игнорирует `CancelledError` за вас. Фасады остаются тонкими:
+  `scan.py` и `content_search.py` только ре-экспортируют, значит новая логика скана идёт в `scan_helpers.py` / `scan_markers.py` /
+  новый модуль `scan_*`.
+- Гард размонтирования `scan_quick.py` стоит до любого удаления протухших записей: пустой `media_dir` — это незамонтированный vault, а не
+  «удалить всё».
+- Тела задач ре-райзят `CancelledError` ДО широкого `except Exception`; проглотить его — значит сломать и отмену при выключении
+  `_bg_tasks`, и контракт обрыва. Модули задач владеют собственным `await session.commit()`.
 
-## ANTI-PATTERNS
+## АНТИ-ПАТТЕРНЫ
 
-- Never delete or weaken the unmount guards in `scan_quick.py:149-152` or `scan_full.py:105-107`, and never drop the
-  `_bg_tasks` reference by holding the `Task` yourself and letting the set entry go.
-- Never convert `metrics_snapshot_loop` to a one-shot: it sleeps in ≤5s slices and re-reads its interval each slice, so
-  `settings_ops` changes apply immediately. Never re-split the facades, and never point a consumer at `state.scan_progress`
-  without fixing both readers above.
-- Never resolve one `TODO(db_index)` marker in isolation. Unifying means ALL FIVE land together, because the column set, the
-  site resolution and the UPDATE shape all differ; a partial merge silently drops `content_rating`/`content_class` on
-  download, or stamps `folder_type='gallery'` on a comic page.
-- Never write a derived aspect ratio, a crop, or a sentinel dimension in a task: `files` stores raw `width`/`height` and `0`
-  is the honest unknown (see `src/app/services/AGENTS.md` for the `21/9` crop). Never swallow a client disconnect either: an
-  `except Exception` around an SSE frame loop that returns an `{'error': ...}` frame instead of re-raising turns an abort into
-  a fake failure and leaks the `_DBGate` reader.
+- Никогда не удаляйте и не ослабляйте гарды размонтирования в `scan_quick.py:149-152` или `scan_full.py:105-107`, и никогда не роняйте
+  ссылку `_bg_tasks`, держа `Task` самостоятельно и отпуская запись множества.
+- Никогда не превращайте `metrics_snapshot_loop` в one-shot: он спит дольками ≤5 с и перечитывает интервал на каждой дольке, значит
+  правки `settings_ops` применяются сразу. Никогда не пере-разбивайте фасады и никогда не направляйте потребителя на `state.scan_progress`,
+  не починив обоих читателей выше.
+- Никогда не закрывайте один маркер `TODO(db_index)` изолированно. Унификация означает, что ВСЕ ПЯТЬ приземляются вместе, потому что набор
+  колонок, разрешение сайта и форма UPDATE все расходятся; частичное слияние тихо теряет `content_rating`/`content_class` на
+  загрузке или штампует `folder_type='gallery'` на comic-странице.
+- Никогда не пишите выведенный аспект, обрезку или сентинель-размер в задаче: `files` хранит сырые `width`/`height`, а `0` —
+  честное «неизвестно» (про обрезку `21/9` см. `src/app/services/AGENTS.md`). И никогда не глотайте обрыв клиента: `except Exception`
+  вокруг цикла SSE-кадров, возвращающий кадр `{'error': ...}` вместо ре-райза, превращает abort в фальшивую ошибку и течёт читателем `_DBGate`.

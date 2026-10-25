@@ -8,6 +8,7 @@ Usage:
     python run.py --debug
 """
 
+import logging
 import os
 import sys
 
@@ -45,11 +46,9 @@ def acquire_instance_lock(lock_path: str):
     try:
         fcntl.flock(_INSTANCE_LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        print(
-            f'MediaVault: another instance is already running '
-            f'(lock {lock_path}) — refusing a second server on the same '
-            f'database file.',
-            file=sys.stderr,
+        logging.getLogger('mediavault.server').error(
+            'server.lock_busy lock=%s — another instance is already running; '
+            'refusing a second server on the same database file', lock_path,
         )
         raise SystemExit(2) from None
     _INSTANCE_LOCK_FD.write(str(os.getpid()))
@@ -84,9 +83,14 @@ if __name__ == '__main__':
                         help='Debug-логи + 1 воркер')
     args = parser.parse_args()
 
+    from app.logging_setup import granian_dictconfig, setup_logging
+
+    # Единый конфиг до первого сообщения: файл + консоль, один формат.
+    # --debug включает DEBUG для ВСЕХ процессов, включая воркер, который
+    # импортирует app:create_app и никогда не исполняет этот блок.
     if args.debug:
-        from app.helpers import _set_log_level
-        _set_log_level('debug')
+        os.environ['MEDIAVAULT_LOG_LEVEL'] = 'debug'
+    setup_logging('debug' if args.debug else None)
 
     _ = args.workers  # ignored: single worker avoids shared-state sync overhead
     workers = 1
@@ -111,6 +115,10 @@ if __name__ == '__main__':
         interface=Interfaces.ASGI,
         factory=True,
         log_level=LogLevels.debug if args.debug else LogLevels.info,
-        log_access=args.debug,
+        # Тот же словарь, что и у приложения: _granian и granian.access пишут
+        # в те же хендлеры тем же форматом. Access-log самого Granian выключен —
+        # приложение пишет свою строку http.request с request_id (P1).
+        log_dictconfig=granian_dictconfig('debug' if args.debug else None),
+        log_access=False,
     )
     server.serve()

@@ -1,81 +1,86 @@
-# src/app/routes/ — HTTP layer
+# src/app/routes/ — HTTP-слой
 
-22 tracked `.py` / 6214 LOC (`git ls-files`, which equals `find` now that the tree is committed; measured as `wc -l`). One module = one
-`APIRouter()` named `{name}_router`; `comics/` sub-routers are bare
-`router = APIRouter()`, re-included 3× by `comics/__init__.py`.
-20 `APIRouter()` instances = 17 top-level + 3 comics sub-routers, carrying 166 endpoint decorators
-(all 166 handlers are `async def`; there is not one sync endpoint).
-All 17 top-level routers are imported and `include_router()`d INSIDE `create_app()` — circular-import guard.
-Only `realtime_router` gets `prefix='/api'` (`app/__init__.py:483`); every other path is absolute in the
-decorator. Zero `@app.exception_handler` here — the only handlers are `app/__init__.py:382` and `:399`.
+22 `.py` в git / 6214 LOC (`git ls-files`, что равно `find` теперь, когда дерево закоммичено;
+замерено как `wc -l`). Один модуль = один
+`APIRouter()` с именем `{name}_router`; саб-роутеры `comics/` — голые
+`router = APIRouter()`, ре-инклюжены 3× в `comics/__init__.py`.
+20 инстансов `APIRouter()` = 17 верхнего уровня + 3 comics саб-роутера, несущие 166 декораторов
+эндпоинтов (все 166 хендлеров — `async def`; ни одного sync-эндпоинта).
+Все 17 роутеров верхнего уровня импортируются и `include_router()`ятся ВНУТРИ `create_app()` —
+гард от циклических импортов. Только `realtime_router` получает `prefix='/api'`
+(`app/__init__.py:483`); всякий другой путь абсолютен в
+декораторе. Ноль `@app.exception_handler` здесь — единственные обработчики `app/__init__.py:382` и `:399`.
 
-## ROUTER INVENTORY (measured: `wc -l`, endpoint decorators)
+## ИНВЕНТАРЬ РОУТЕРОВ (замер: `wc -l`, декораторы эндпоинтов)
 
-| File | LOC | Routes | Contents / gotchas |
+| Файл | LOC | Роуты | Содержимое / подводные камни |
 |---|---:|---:|---|
-| `admin.py` | 707 | 18 | `/api/admin/access*`, dashboard, plugins, scan launch. Defines `require_permission:96`, `require_any_permission:133`, `require_server_download:187`. `/api/admin/backends/status:570` is LIVE (real `ApiRawBackend.is_available`, `backends/api_raw.py:40`; falls back to `True` when a backend lacks the method). `/content-mgmnt:271` is a TYPO, dead route |
-| `auth.py` | 530 | 11 | login/logout, auth_status, set_password, change_username, TOTP 2FA (5 endpoints). Throttle constants `:30-36` (5 login / 20 TOTP failures, 900 s TTL, 10 recovery codes). Only file touching `get_db()`'s consumer `_has_users_sync` |
-| `db_mgmt.py` | 731 | 14 | export/import_db, clear_*, regenerate_thumbnails(+stream), cancel_regen. Sole `_db_gate.write()` site `:127`. **`/api/regenerate_thumbnails_status:245` has NO auth dependency** |
-| `media.py` | 504 | 9 | `/api/gallery:224`, browse, thumbnail:421, fileinfo, cdn, similar, `fetch_file:488` (UNCOMMITTED, `require_admin`, not `require_auth`), pick_folder. `/api/thumbnail` falls back to serving the FULL-SIZE ORIGINAL for images (`media.py:453-465`; video 404s at `:455`) and generates SYNCHRONOUSLY on a cold cache (`media.py:440` → PIL/ffmpeg). SSRF boundary via `_safe_media_path()` ↔ `tests/test_security_fixes.py` |
-| `misc.py` | 416 | 17 | `/setup`, `/settings`, `/api/settings`, theme/effects, nhentai+ehentai, credential backend (`POST /api/set_credential_backend:266` builds `KeyringStore()`), find-originals. Uses sync `_auth_required(request)` in 2 bodies |
-| `content_search.py` | 389 | 17 | `/api/content-mgmt/search*`, 8 download endpoints all behind `Depends(require_server_download())`. Vault-locked check `'Cryptomator' in media_dir:350` only picks an i18n key; downloads gate on a separate `os.listdir(media_dir)` truthiness check |
-| `tagfetch.py` | 380 | 10 | `/api/auto_*`, check_status, clear_cache, popular_tags, categories, save_file/save_all. Mixes `Depends` with 5 sync `_admin_required(request)` calls |
-| `pages.py` | 318 | 23 | HTML shell routes; `/content-mgmt/{path:path}:307` serves the SPA only for whitelisted paths, else 404. 15 of 23 endpoints are `Depends(require_permission(...))`. UNCOMMITTED `GET /mediavault/gallery-vue:180-188` and `GET /mediavault/gallery-v2:191-199`, both `require_permission('view')`, both render `mediavault.html` — two more frontends over the same `/api/gallery` |
+| `admin.py` | 707 | 18 | `/api/admin/access*`, dashboard, плагины, запуск сканов. Определяет `require_permission:96`, `require_any_permission:133`, `require_server_download:187`. `/api/admin/backends/status:570` ЖИВОЙ (реальный `ApiRawBackend.is_available`, `backends/api_raw.py:40`; откат к `True`, когда у бэкенда нет метода). `/content-mgmnt:271` — ОПЕЧАТКА, мёртвый роут |
+| `auth.py` | 530 | 11 | login/logout, auth_status, set_password, change_username, TOTP 2FA (5 эндпоинтов). Константы троттлинга `:30-36` (5 логин / 20 TOTP неудач, TTL 900 с, 10 recovery-кодов). Единственный файл, трогающий потребителя `get_db()` — `_has_users_sync` |
+| `db_mgmt.py` | 731 | 14 | export/import_db, clear_*, regenerate_thumbnails(+stream), cancel_regen. Единственное место `_db_gate.write()` — `:127`. **У `/api/regenerate_thumbnails_status:245` НЕТ auth-зависимости** |
+| `media.py` | 504 | 9 | `/api/gallery:224`, browse, thumbnail:421, fileinfo, cdn, similar, `fetch_file:488` (НЕ ЗАКОММИЧЕНО, `require_admin`, а не `require_auth`), pick_folder. `/api/thumbnail` откатывается к раздаче ОРИГИНАЛА ПОЛНОГО РАЗМЕРА для изображений (`media.py:453-465`; для видео 404 на `:455`) и генерирует СИНХРОННО на холодном кэше (`media.py:440` → PIL/ffmpeg). Граница SSRF через `_safe_media_path()` ↔ `tests/test_security_fixes.py` |
+| `misc.py` | 416 | 17 | `/setup`, `/settings`, `/api/settings`, theme/effects, nhentai+ehentai, credential backend (`POST /api/set_credential_backend:266` строит `KeyringStore()`), find-originals. Использует sync `_auth_required(request)` в 2 телах |
+| `content_search.py` | 389 | 17 | `/api/content-mgmt/search*`, 8 download-эндпоинтов все за `Depends(require_server_download())`. Проверка vault-lock `'Cryptomator' in media_dir:350` только выбирает i18n-ключ; загрузки гейтятся отдельной проверкой истинности `os.listdir(media_dir)` |
+| `tagfetch.py` | 380 | 10 | `/api/auto_*`, check_status, clear_cache, popular_tags, categories, save_file/save_all. Смешивает `Depends` с 5 sync-вызовами `_admin_required(request)` |
+| `pages.py` | 318 | 23 | Роуты HTML-шеллов; `/content-mgmt/{path:path}:307` отдаёт SPA только для путей из whitelisted, иначе 404. 15 из 23 эндпоинтов — `Depends(require_permission(...))`. НЕ ЗАКОММИЧЕНО: `GET /mediavault/gallery-vue:180-188` и `GET /mediavault/gallery-v2:191-199`, оба `require_permission('view')`, оба рендерят `mediavault.html` — ещё два фронтенда над тем же `/api/gallery` |
 | `dedup.py` | 249 | 5 | deduplicate, rehash(+progress), find/remove-duplicates |
-| `realtime.py` | 224 | 2 | `/scan-progress` SSE (with `prefix='/api'`) + `/ws/scan` WS. NOT auth-exempt: SSE has `Depends(require_auth):150`, WS checks the session cookie before `accept()` and closes 1008 (`:196-201`). Both still inherit the zero-user open-access window |
-| `comics/` | 888 | 16 | subpackage: `__init__` 153/2, `crud` 319/8, `tags` 220/4, `metadata` 148/2, `common` 48/0. `tags.py:79-88` writes comic PAGES into `files` with real PIL dimensions (images only), so `?folder=comics` is dimension-aware; the `comics`/`comic_pages` catalog has NO dimensions and never reaches `/api/gallery` |
-| `tag_aliases.py` | 209 | 4 | `/api/tag-aliases` CRUD + fetch |
-| `metrics.py` | 171 | 3 | `/metrics`, `/api/admin/metrics`, history. Also exports `register_metrics_middleware` (called from `app/__init__.py:300-301`) |
-| `admin_vue.py` | 157 | 5 | `/admin` shell, `/api/admin-vue/{sources,ping-test,source-test}`; SSE generators live in `services/source_testing_streams.py` |
-| `tagfetch_comics.py` | 120 | 5 | `/api/comics/auto-tagfetch`, enrich-metadata, auto-fetch, auto-fetch-gallery, auto-fetch-all. 5 sync `_admin_required(request)` calls |
+| `realtime.py` | 224 | 2 | `/scan-progress` SSE (с `prefix='/api'`) + `/ws/scan` WS. НЕ auth-exempt: у SSE `Depends(require_auth):150`, WS проверяет сессионную куку до `accept()` и закрывает 1008 (`:196-201`). Оба всё ещё наследуют окно открытого доступа при нуле пользователей |
+| `comics/` | 888 | 16 | сабпакет: `__init__` 153/2, `crud` 319/8, `tags` 220/4, `metadata` 148/2, `common` 48/0. `tags.py:79-88` пишет comic-СТРАНИЦЫ в `files` с реальными PIL-размерами (только изображения), так что `?folder=comics` учитывает размеры; у каталога `comics`/`comic_pages` размеров НЕТ, и до `/api/gallery` он не доходит |
+| `tag_aliases.py` | 209 | 4 | CRUD + fetch `/api/tag-aliases` |
+| `metrics.py` | 171 | 3 | `/metrics`, `/api/admin/metrics`, history. Также экспортирует `register_metrics_middleware` (вызывается из `app/__init__.py:300-301`) |
+| `admin_vue.py` | 157 | 5 | шелл `/admin`, `/api/admin-vue/{sources,ping-test,source-test}`; SSE-генераторы живут в `services/source_testing_streams.py` |
+| `tagfetch_comics.py` | 120 | 5 | `/api/comics/auto-tagfetch`, enrich-metadata, auto-fetch, auto-fetch-gallery, auto-fetch-all. 5 sync-вызовов `_admin_required(request)` |
 | `tags.py` | 144 | 4 | `/api/tags`, bulk, autocomplete, resolve |
-| `vault.py` | 73 | 3 | Cryptomator supervisor: `/api/vault/{status,unlock,lock}` |
-| `__init__.py` | 4 | 0 | package marker only — no router, re-exports nothing |
+| `vault.py` | 73 | 3 | Супервайзер Cryptomator: `/api/vault/{status,unlock,lock}` |
+| `__init__.py` | 4 | 0 | только маркер пакета — без роутера, ничего не ре-экспортирует |
 
-## CONVENTIONS
+## СОГЛАШЕНИЯ
 
-- `{name}_router = APIRouter()`, no `tags=`. `app.include_router()` inside `create_app()`.
-- **Auth idiom A** — async: `user: dict = Depends(require_auth | require_admin | require_permission('x'))`.
-- **Auth idiom B** — body check: `err = _admin_required(request); if err: return err`. 10 sites total
-  (`tagfetch.py` 5, `tagfetch_comics.py` 5) plus 2 `_auth_required` in `misc.py`.
-- **DB**: `async with get_async_session() as session:` + `text(...)` + explicit `await session.commit()`.
-  Zero `session.query()`, zero ORM entity queries.
-- Permission gates: `require_permission` = 27 `Depends(...)` sites across 6 files (incl. the comics
-  subpackage); god role bypasses at `admin.py:107-108`. `require_any_permission` guards the CM SPA
-  catchall. `require_server_download` guards 8 download endpoints.
-- `spawn_task` is called from routers (16 call sites in 7 files) but almost always wraps a coroutine
-  imported from `tasks/`; the local exceptions are `_run_both` (tagfetch_comics), `_regen_missing_thumbnails`
-  (db_mgmt), `_auto_unlock`/`_auto_lock` (auth), `_broadcast_loop` (realtime). `content_search.py:30`
-  imports `spawn_task` and never calls it (dead import).
+- `{name}_router = APIRouter()`, без `tags=`. `app.include_router()` внутри `create_app()`.
+- **Идиома авторизации A** — async: `user: dict = Depends(require_auth | require_admin | require_permission('x'))`.
+- **Идиома авторизации B** — проверка в теле: `err = _admin_required(request); if err: return err`. Всего 10 мест
+  (`tagfetch.py` 5, `tagfetch_comics.py` 5) плюс 2 `_auth_required` в `misc.py`.
+- **БД**: `async with get_async_session() as session:` + `text(...)` + явный `await session.commit()`.
+  Ноль `session.query()`, ноль ORM-запросов сущностей.
+- Гейты прав: `require_permission` = 27 мест `Depends(...)` в 6 файлах (включая сабпакет comics);
+  роль god обходит на `admin.py:107-108`. `require_any_permission` охраняет catchall CM SPA.
+  `require_server_download` охраняет 8 download-эндпоинтов.
+- `spawn_task` вызывается из роутеров (16 мест вызова в 7 файлах), но почти всегда оборачивает корутину,
+  импортированную из `tasks/`; локальные исключения — `_run_both` (tagfetch_comics),
+  `_regen_missing_thumbnails` (db_mgmt), `_auto_unlock`/`_auto_lock` (auth), `_broadcast_loop` (realtime).
+  `content_search.py:30` импортирует `spawn_task` и никогда не зовёт (мёртвый импорт).
 
-## ANTI-PATTERNS
+## АНТИ-ПАТТЕРНЫ
 
-- **No per-route error rendering.** Never wrap handlers in try/except that returns HTML; the global
-  handlers own that, and there is no `404.html`/`5xx.html` template to fall back to.
-- **No new background coroutines in routers.** Background loops belong in `src/app/tasks/`; a router
-  may only `spawn_task` one. Don't grow the 5 local `_bg`-style loops listed above.
-- **No sync+async mixing in a new router.** Handlers stay `async def`; the sync auth helpers
-  (`_admin_required`/`_auth_required`) are legacy, and new code should use `Depends`.
-- **Don't add an endpoint without an auth dependency.** `GET /api/regenerate_thumbnails_status`
-  (`db_mgmt.py:245`) is the existing unauthenticated leak — copy it only deliberately, and prefer
-  fixing it over mirroring it.
-- Business logic goes to `services/`, not into route bodies. Download + DB indexing live in
-  `services/download_original.py` and `tasks/content_search_dl_*.py`.
-- Never import `get_db()` here; it is DEPRECATED and has exactly one real caller
-  (`app/auth.py:52`, inside `_has_users_sync`).
-- Never mount static files or register middleware from a router. `init_plugins` is the only
-  non-router thing the factory calls.
-- **Never** add a gallery sort param without a `path` tiebreaker. `ORDER BY {name|mtime}` alone is
-  non-unique, so `/api/gallery` paging can drop or repeat a row; the fix is in the shared sort table
-  (`services/media_helpers.py:431-434`), not in the handler.
-- **Never** build a filter the paginator cannot see. `fetched` is a server-computed per-row flag
-  (`media_gallery.py:167`, `_has_non_meta_tags`); for filtering there are now real request params
-  `tagged` / `untagged`, applied as SQL WHERE clauses before the `COUNT(DISTINCT path)` total
-  (`media_gallery.py:135-142`, `:168`), so `total`/`pages` describe the FILTERED set. A client-side
-  filter that leaves the COUNT untouched is what makes the paginator lie.
-- **Never** treat a thumbnail response as aspect-faithful, and never hide the mismatch with CSS. When no
-  thumb can be produced the handler serves the untouched original (`media.py:453-465`), so one URL
-  returns either a `21/9`-cropped AVIF or a full-frame image; a blanket CSS aspect ratio on the card is
-  wrong for some rows by construction, and a container `px` max-width on a full-bleed surface only hides it.
-- The two `pages.py` gallery shells and `media.py:488` are UNCOMMITTED: a clean checkout has 21
-  `pages.py` endpoints, no `fetch_file`, and neither shell. Navigation still links only the legacy gallery.
+- **Никакого per-route рендеринга ошибок.** Никогда не оборачивайте хендлеры в try/except,
+  возвращающий HTML; этим владеют глобальные обработчики, и шаблонов `404.html`/`5xx.html` для
+  fallback нет.
+- **Никаких новых фоновых корутин в роутерах.** Фоновые циклы живут в `src/app/tasks/`; роутер
+  может только `spawn_task` одну. Не разращивайте 5 локальных `_bg`-подобных циклов, перечисленных выше.
+- **Не смешивать sync+async в новом роутере.** Хендлеры остаются `async def`; sync auth-хелперы
+  (`_admin_required`/`_auth_required`) — legacy, и новый код должен использовать `Depends`.
+- **Не добавляйте эндпоинт без auth-зависимости.** `GET /api/regenerate_thumbnails_status`
+  (`db_mgmt.py:245`) — существующая неавторизованная течь; копировать только сознательно, и лучше
+  починить, чем зеркалить.
+- Бизнес-логика идёт в `services/`, не в тела роутов. Загрузка + DB-индексация живут в
+  `services/download_original.py` и `tasks/content_search_dl_*.py`.
+- Никогда не импортируйте здесь `get_db()`; он УСТАРЕВШИЙ (deprecated) и имеет ровно одного
+  реального вызывающего (`app/auth.py:52`, внутри `_has_users_sync`).
+- Никогда не монтируйте статику и не регистрируйте мидлвари из роутера. `init_plugins` —
+  единственный не-роутерный вызов фабрики.
+- **Никогда** не добавляйте галерейный параметр сортировки без `path`-тайбрейкера. Один
+  `ORDER BY {name|mtime}` неуникален, поэтому пейджинг `/api/gallery` может потерять или повторить
+  строку; фикс — в общей таблице сортировки (`services/media_helpers.py:431-434`), не в хендлере.
+- **Никогда** не стройте фильтр, которого пейджинатор не видит. `fetched` — считаемый на сервере
+  построчный флаг (`media_gallery.py:167`, `_has_non_meta_tags`); для фильтрации теперь есть
+  настоящие параметры запроса `tagged` / `untagged`, применяемые как SQL WHERE до итогового
+  `COUNT(DISTINCT path)` (`media_gallery.py:135-142`, `:168`), так что `total`/`pages` описывают
+  ФИЛЬТРОВАННОЕ множество. Клиентский фильтр, не трогающий COUNT, — вот что заставляет пейджинатор лгать.
+- **Никогда** не считайте ответ миниатюры верным по аспекту и никогда не прячьте несовпадение CSS.
+  Когда миниатюру создать нельзя, хендлер отдаёт нетронутый оригинал (`media.py:453-465`), так что
+  один URL возвращает либо AVIF с обрезкой `21/9`, либо изображение полного кадра; безликий CSS-аспект
+  на карточке по построению ошибочен для части строк, а контейнерный `px` max-width на полно-bleed
+  поверхности только прячет это.
+- Две галерейные оболочки `pages.py` и `media.py:488` НЕ ЗАКОММИЧЕНЫ: чистый чекаут имеет 21
+  эндпоинт `pages.py`, без `fetch_file` и без обеих оболочек. Навигация всё ещё ссылается только
+  на legacy-галерею.

@@ -1,24 +1,24 @@
 # content-mgmt SPA (`static/vue/src/content-mgmt/`)
 
-**40 code files / 12863 LOC** (39 `.ts`/`.vue` = 12334 LOC, plus `content-mgmt/style.css` 529), measured with `git ls-files` after the tree was committed, so it equals `find`. Layout: 8 routed views, 15 components, 10 composables (1 under `composables/fx/`), 1 store + 1 co-located store test, 1 api client, 4 root files, 1 stylesheet. Build `vite.content-mgmt.config.ts` -> `dist/content-mgmt/assets/content-mgmt.{js,css}`, served by `templates/content-mgmt.html`. Entry `content-mgmt.ts` (18 lines): `mountLightbox()` FIRST (`:11`, so content-search can drive the shared lightbox), then `createApp(ContentMgmtApp)` -> `createPinia()` -> shared `i18n` -> router -> `MotionPlugin` -> `mount('#app')` (`:18`). Shell `ContentMgmtApp.vue` (494): sidebar + topbar + `BrandWordmark` + `<RouterView/>`. Backend pairing: `routes/tagfetch.py` + `routes/comics/` + `routes/tagfetch_comics.py`.
+**40 код-файлов / 12863 LOC** (39 `.ts`/`.vue` = 12334 LOC, плюс `content-mgmt/style.css` 529), замерено по `git ls-files` после коммита дерева, так что это равно `find`. Раскладка: 8 маршрутизируемых вьюх, 15 компонентов, 10 композаблов (1 под `composables/fx/`), 1 хранилище + 1 со-расположенный тест хранилища, 1 api-клиент, 4 корневых файла, 1 таблица стилей. Сборка `vite.content-mgmt.config.ts` -> `dist/content-mgmt/assets/content-mgmt.{js,css}`, отдаётся через `templates/content-mgmt.html`. Вход `content-mgmt.ts` (18 строк): СНАЧАЛА `mountLightbox()` (`:11`, чтобы content-search мог водить общий лайтбокс), затем `createApp(ContentMgmtApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#app')` (`:18`). Шелл `ContentMgmtApp.vue` (494): сайдбар + топбар + `BrandWordmark` + `<RouterView/>`. Пара с бэкендом: `routes/tagfetch.py` + `routes/comics/` + `routes/tagfetch_comics.py`.
 
-## TOKENS: `content-mgmt/style.css` is the ODD ONE OUT
+## ТОКЕНЫ: `content-mgmt/style.css` — белая ворона
 
-This is one of only two builds on Tailwind v4 (`@import "tailwindcss"` at `content-mgmt/style.css:1`, the `tailwindcss()` plugin in `vite.content-mgmt.config.ts`). There is NO `tailwind.config.*`, NO `postcss.config.*`, NO `@theme` anywhere in the repo: v4 is zero-config and the design tokens are hand-rolled in the SAME file, below the import.
+Это одна из всего лишь двух сборок на Tailwind v4 (`@import "tailwindcss"` в `content-mgmt/style.css:1`, плагин `tailwindcss()` в `vite.content-mgmt.config.ts`). Нигде в репо НЕТ `tailwind.config.*`, НЕТ `postcss.config.*`, НЕТ `@theme`: v4 — zero-config, а дизайн-токены сделаны вручную в ТОМ ЖЕ файле, под импортом.
 
-`content-mgmt/style.css`: `:root` at `:25-69` = **38 vars**, colour-only `[data-theme="light"]` at `:72`. This build's tokens DIVERGE from the other four:
-- `--accent:#f59e0b` (`:32`) - amber, unique in the tree. mediavault / admin / settings are all `#64b5f6`, portal is `#6366f1`. Never copy an accent hex between builds.
-- the ONLY build defining `--shadow` and `--overlay`, and the ONLY one with a z-ladder: `--z-sticky` / `--z-dropdown` / `--z-overlay` / `--z-modal` / `--z-lightbox` / `--z-toast` (`:64-69`).
-- radius is a SCALE, not one value: `--radius-hero:14px` (`:55`), `--radius:8px` (`:56`), panels 12, cards 10, chips 6. `999px` pills are COUNT BADGES ONLY. portal, by contrast, is 20px + `--radius-sm:12px`.
-- text tokens are `--text` / `--text2`; portal alone uses `--fg` / `--fg-dim`.
+`content-mgmt/style.css`: `:root` на `:25-69` = **38 переменных**, только-цветовой `[data-theme="light"]` на `:72`. Токены этой сборки РАСХОДЯТСЯ с остальными четырьмя:
+- `--accent:#f59e0b` (`:32`) — янтарь, единственный в дереве. mediavault / admin / settings все `#64b5f6`, портал `#6366f1`. Никогда не копируй hex акцента между сборками.
+- ЕДИНСТВЕННАЯ сборка, определяющая `--shadow` и `--overlay`, и единственная с z-лестницей: `--z-sticky` / `--z-dropdown` / `--z-overlay` / `--z-modal` / `--z-lightbox` / `--z-toast` (`:64-69`).
+- радиус — ШКАЛА, а не одно значение: `--radius-hero:14px` (`:55`), `--radius:8px` (`:56`), панели 12, карточки 10, чипы 6. «Пилюли» `999px` — ТОЛЬКО СЧЁТНЫЕ БЕЙДЖИ. Портал, напротив, 20px + `--radius-sm:12px`.
+- текстовые токены — `--text` / `--text2`; один лишь портал использует `--fg` / `--fg-dim`.
 
-The `Do not remove.` comment above `:root` is TECHNICAL: views self-reference their own token as `var(--x, fallback)`, so a missing `--x` becomes a CYCLIC `var()` -> guaranteed-invalid -> the declaration is dropped (transparent bg, 0px border). Dark is the base `:root`, light is opt-in `[data-theme="light"]` AFTER it. Never `prefers-color-scheme`.
+Комментарий `Do not remove.` над `:root` — ТЕХНИЧЕСКИЙ: вьюхи сами-ссылаются на собственный токен как `var(--x, fallback)`, поэтому отсутствующий `--x` становится ЦИКЛИЧЕСКИМ `var()` -> гарантированно-невалидным -> объявление выбрасывается (прозрачный фон, рамка 0px). Тёмная — базовый `:root`, светлая — опциональный `[data-theme="light"]` ПОСЛЕ него. Никогда `prefers-color-scheme`.
 
-## GLASS (vision 2f, tagfetch): `--glass-*` + `.glass-panel`
+## GLASS (видение 2f, tagfetch): `--glass-*` + `.glass-panel`
 
-Tagfetch floats its panels as glass cards. The family is APPENDED, not a palette restatement - all 7 values are computed from `--surface` / `--accent` / `--warning` / `--shadow`, so **the accent stays amber** and the gallery's indigo is never ported. Names mirror `portal/style.css:32-33` (`--glass-bg` / `--glass-border`) so the codebase keeps ONE glass vocabulary; `--glass-blur` matches `gallery-mockup/src/styles/tokens.css:89`.
+Tagfetch держит свои панели стеклянными карточками. Семья ДОБАВЛЕНА, это не перекраска палитры — все 7 значений вычислены из `--surface` / `--accent` / `--warning` / `--shadow`, так что **акцент остаётся янтарным**, и индиго галереи никогда не переносится. Имена зеркало `portal/style.css:32-33` (`--glass-bg` / `--glass-border`), чтобы в кодовой базе держался ОДИН словарь glass; `--glass-blur` совпадает с `gallery-mockup/src/styles/tokens.css:89`.
 
-| Token | Dark (`:root`) | Light (`[data-theme="light"]`) |
+| Токен | Тёмная (`:root`) | Светлая (`[data-theme="light"]`) |
 |---|---|---|
 | `--glass-bg` | `--surface` 88% | `--surface` 84% |
 | `--glass-bg-warn` | `--warning` 14% | `--warning` 18% |
@@ -28,17 +28,17 @@ Tagfetch floats its panels as glass cards. The family is APPENDED, not a palette
 | `--glass-shadow` | `0 1px 2px` + `0 4px 12px` | `0 1px 2px` + `0 6px 18px` |
 | `--glass-shadow-lift` | `0 10px 28px` | `0 12px 32px` |
 
-The light column is deliberately NOT the dark ratios: `--accent` there is `#b45309`, and 8% of a near-black amber on white is invisible.
+Светлая колонка намеренно НЕ тёмные пропорции: `--accent` там `#b45309`, и 8% почти чёрного янтаря на белом невидимы.
 
-**One recipe, one class.** `.glass-panel` (end of `style.css`) is the ONLY place the recipe is written; components add the class and drop their own `background`/`border`/`box-shadow`. It carries NO `transition` on purpose - animating a container's own `backdrop-filter` repaints everything behind it every frame, so there is nothing to gate under `prefers-reduced-motion` because nothing moves.
+**Один рецепт, один класс.** `.glass-panel` (конец `style.css`) — ЕДИНСТВЕННОЕ место, где рецепт записан; компоненты добавляют класс и снимают собственные `background`/`border`/`box-shadow`. `transition` на нём НЕТ нарочно — анимация собственного `backdrop-filter` контейнера перекрашивает всё позади него каждый кадр, поэтому гейтить под `prefers-reduced-motion` нечего, потому что ничего не движется.
 
-**Glass goes on CHROME only. `.arg-card` is BANNED.** `AutoResultsGrid.vue` renders a `MasonryWall` of 220px cards that grows without bound during a scan; `static/vue/AGENTS.md:81` bans `backdrop-filter` on grid/tile surfaces because 30-90 blurred tiles over the animated `.tm-blob` is guaranteed jank. Those cards stay flat `--surface` + hairline from `.file-card`. Enforced by `__tests__/AutoResultsGridNoGlass.test.ts` - do not "helpfully" add glass to the results. Chrome that DOES get it: `.asp`, `.afp`, `.fb`, `.fp-dd-list`, `.tf-card`, `.tfm-picker` / `.tfm-file-card` / `.tfm-source` / `.tfm-dbtags` / `.tfm-hpop`, and the warning banners. Inner controls (`.fp-root-btn`, `.fb-toolbar`) take a flat translucent fill instead - they live INSIDE a glass card and must not become a second one.
+**Glass идёт только на ОБВЯЗКУ. `.arg-card` ЗАПРЕЩЁН.** `AutoResultsGrid.vue` рендерит `MasonryWall` из 220-px карточек, растущий без границ, пока идёт скан; `static/vue/AGENTS.md:81` запрещает `backdrop-filter` на поверхностях grid/тайлов, потому что 30-90 размытых плиток поверх анимированного `.tm-blob` — гарантированный джанк. Те карточки остаются плоскими: `--surface` + волосяная линия от `.file-card`. Обеспечено `__tests__/AutoResultsGridNoGlass.test.ts` — не «полезничай», добавляя glass результатам. Chrome, который glass ПОЛУЧАЕТ: `.asp`, `.afp`, `.fb`, `.fp-dd-list`, `.tf-card`, `.tfm-picker` / `.tfm-file-card` / `.tfm-source` / `.tfm-dbtags` / `.tfm-hpop`, и предупреждающие баннеры. Внутренние контролы (`.fp-root-btn`, `.fb-toolbar`) берут вместо этого плоскую полупрозрачную заливку — они живут ВНУТРИ glass-карточки и не должны становиться второй.
 
-## ROUTER: 8 routes + 1 redirect
+## РОУТЕР: 8 маршрутов + 1 редирект
 
-`router.ts` is a FACTORY: `createContentMgmtRouter(history = createWebHistory('/content-mgmt/'))` (`:11`), default export instantiated. All components lazy. No route in ANY app has a `meta` field.
+`router.ts` — ФАБРИКА: `createContentMgmtRouter(history = createWebHistory('/content-mgmt/'))` (`:11`), дефолт-экспорт инстанциирован. Все компоненты ленивые. Ни один маршрут ни в одном приложении не имеет поля `meta`.
 
-| Path | name | View | LOC |
+| Путь | name | Вьюха | LOC |
 |---|---|---|---|
 | `/` | - | redirect -> `/tags` (`:17`) | - |
 | `/tags` | `tags` | `TagManagerView.vue` | 282 |
@@ -50,39 +50,39 @@ The light column is deliberately NOT the dark ratios: `--accent` there is `#b453
 | `/tagfetch/manual` | `tagfetch-manual` | `TagFetchManualView.vue` | 1149 |
 | `/tagfetch/auto` | `tagfetch-auto` | `TagFetchAutoView.vue` | 271 |
 
-**Backend/frontend path lists are ASYMMETRIC.** `router.ts:8-9` says the legacy aliases are removed and they are gone from the router, but `src/app/routes/pages.py:26-30` still lists `tags-manage`, `tags-group` and `comics-edit` in `_LIVE_CM_SPA_PATHS` (3 dead backend entries, 0 dead frontend entries), and its own comment at `:24` still calls them live aliases of `router.ts`. Any NEW path must be added to `_LIVE_CM_SPA_PATHS` or the backend 404s it at `pages.py:315`.
+**Списки путей бэкенда/фронта НЕСИММЕТРИЧНЫ.** `router.ts:8-9` гласит, что легаси-алиасы сняты, и из роутера они ушли, но `src/app/routes/pages.py:26-30` всё ещё перечисляет `tags-manage`, `tags-group` и `comics-edit` в `_LIVE_CM_SPA_PATHS` (3 мёртвые записи бэкенда, 0 мёртвых записей фронта), и его собственный комментарий на `:24` всё ещё зовёт их живыми алиасами `router.ts`. Любой НОВЫЙ путь должен быть добавлен в `_LIVE_CM_SPA_PATHS`, иначе бэкенд отдаст 404 на `pages.py:315`.
 
-## WHERE TO LOOK
+## ГДЕ СМОТРЕТЬ
 
-| Task | Location |
+| Задача | Расположение |
 |---|---|
-| Tags table + tabs | `TagManagerView.vue` + `components/tabs/` (`FilesTab.vue` 775, `ComicsTaggerTab.vue` 338, `TabSwitcher.vue` 123) |
-| Category CRUD / alias merge | `TagCategoriesView.vue` 331 / `TagAliasesView.vue` 243 |
-| Comics grid + editor | `ComicsEditorView.vue` + `ComicPageViewer.vue` 627, `comics/PageFilmstrip.vue` 346, `TagsSidebarPanel.vue` 261 |
-| Ingest wizard | `ComicsWizardView.vue` + `useWizardSteps.ts` (3 steps: source / preview / meta) |
-| Manual fetch | `TagFetchManualView.vue` + `tagfetch/FileBrowser.vue` 444 |
-| Auto batch + SSE | `TagFetchAutoView.vue` + `tagfetch/{AutoResultsGrid,AutoFolderPicker,AutoScanProgress}.vue` 431/399/233 |
-| Typed comics client | `api/comics.ts` 207, 18 endpoints; injects `ComicsApiError extends ApiError` at `:126-136` |
-| Chip colors | `components/tagfetch/categoryColors.ts` re-exports `chipBg`/`chipStyle` from `src/shared/color` |
-| Local helpers | `utils.ts` 62: `errorText`, `notify`, `readApiError`; re-exports `hexToRgba`/`esc`/`parseTags` |
+| Таблица тегов + табы | `TagManagerView.vue` + `components/tabs/` (`FilesTab.vue` 775, `ComicsTaggerTab.vue` 338, `TabSwitcher.vue` 123) |
+| CRUD категорий / слияние алиасов | `TagCategoriesView.vue` 331 / `TagAliasesView.vue` 243 |
+| Сетка комиксов + редактор | `ComicsEditorView.vue` + `ComicPageViewer.vue` 627, `comics/PageFilmstrip.vue` 346, `TagsSidebarPanel.vue` 261 |
+| Визард загрузки (ingest) | `ComicsWizardView.vue` + `useWizardSteps.ts` (3 шага: source / preview / meta) |
+| Ручной fetch | `TagFetchManualView.vue` + `tagfetch/FileBrowser.vue` 444 |
+| Автопакет + SSE | `TagFetchAutoView.vue` + `tagfetch/{AutoResultsGrid,AutoFolderPicker,AutoScanProgress}.vue` 431/399/233 |
+| Типизированный клиент комиксов | `api/comics.ts` 207, 18 эндпоинтов; инжектит `ComicsApiError extends ApiError` на `:126-136` |
+| Цвета чипов | `components/tagfetch/categoryColors.ts` реэкспортирует `chipBg`/`chipStyle` из `src/shared/color` |
+| Локальные хелперы | `utils.ts` 62: `errorText`, `notify`, `readApiError`; реэкспортирует `hexToRgba`/`esc`/`parseTags` |
 
-Composables: `useAutoScan` 377, `useComicsTagging` 333, `useFileFilters` 207, `useFolderTree` 156, `useManualSave` 145, `useComicsJob` 96, `fx/ripple` 69, `useMergeSelection` 55, `useWizardSteps` 46, `useHoverPopup` 42. `fx/ripple.ts` is a near-copy of `admin/composables/fx/ripple.ts`; the files DIFFER, do not assume sync.
+Композаблы: `useAutoScan` 377, `useComicsTagging` 333, `useFileFilters` 207, `useFolderTree` 156, `useManualSave` 145, `useComicsJob` 96, `fx/ripple` 69, `useMergeSelection` 55, `useWizardSteps` 46, `useHoverPopup` 42. `fx/ripple.ts` — почти копия `admin/composables/fx/ripple.ts`; файлы РАЗЛИЧАЮТСЯ, не считай их синхронными.
 
-## CONVENTIONS
+## СОГЛАШЕНИЯ
 
-- Chip colors always via `chipBg` / `chipStyle` from `categoryColors.ts`. Never hardcode a category color, an accent hex, or a radius off the scale.
-- Comics flows go through `api/comics.ts`. Tagfetch and tag flows do NOT (see anti-patterns before "fixing" that).
-- `stores/useComicsStore.ts` is the pattern-setting reference: setup-style `defineStore`, typed `api/` client, no `any`. Read actions record `error` and resolve; mutating actions set `error` AND rethrow.
-- Split at the existing seams: polling into `useComicsJob`, modals into `components/comics/`, wizard steps into `useWizardSteps` + per-source components. `ComicsEditorView` keeps `defineExpose({ openPageViewer, comicThumb })` at `:446` - keep names and modal props stable when extracting.
-- `FileBrowser.vue` stays standalone; `TagFetchManualView` splits only at the hover-popup / save seams. `TagManagerView` is already split into `components/tabs/`; leave it.
+- Цвета чипов всегда через `chipBg` / `chipStyle` из `categoryColors.ts`. Никогда не хардкодь цвет категории, hex акцента или радиус поверх шкалы.
+- Потоки комиксов ходят через `api/comics.ts`. Tagfetch и потоки тегов — НЕ через него (см. анти-паттерны, прежде чем «чинить»).
+- `stores/useComicsStore.ts` — эталон, задающий паттерн: `defineStore` в стиле setup, типизированный клиент `api/`, никакого `any`. Читающие экшены записывают `error` и разруливаются; мутирующие ставят `error` И перебрасывают исключение.
+- Разбивай по существующим швам: поллинг — в `useComicsJob`, модалки — в `components/comics/`, шаги визарда — в `useWizardSteps` + по источникам. `ComicsEditorView` держит `defineExpose({ openPageViewer, comicThumb })` на `:446` — при выносе держи имена и проп-ы модалок стабильными.
+- `FileBrowser.vue` остаётся самостоятельным; `TagFetchManualView` делится только по швам hover-popup / сохранения. `TagManagerView` уже разбит на `components/tabs/`; не трогай.
 
-## ANTI-PATTERNS
+## АНТИ-ПАТТЕРНЫ
 
-- **"No raw `fetch` in views" is FALSE.** ~44 raw `fetch` call sites inside content-mgmt itself (`useComicsTagging` 6, `TagAliasesView` 4, `useManualSave` 4, 2-3 each in `TagManagerView`, `TagFetchManualView`, `TagCategoriesView`, `ComicsEditorView`, `useAutoScan`, `ComicsWizardView`, `useComicsJob`, `FileBrowser`, `AutoFolderPicker`, `FilesTab`). Migrate a flow deliberately; do not assert a blanket rule that isn't true.
-- Do not hardcode chip colors, accent hexes or radii; use `categoryColors.ts` + the amber tokens + the documented radius scale.
-- Do not put `backdrop-filter` / `backdrop-blur` on `.arg-card` or anything inside `AutoResultsGrid.vue` - see the GLASS section above and `__tests__/AutoResultsGridNoGlass.test.ts`.
-- Do not add a router path without syncing `_LIVE_CM_SPA_PATHS`; the gate at `pages.py:315` returns 404.
-- Do not rename `defineExpose` members or modal props when extracting parts of `ComicsEditorView`.
-- Do not import Tailwind v4 into the other four Vue builds: scoped to content-mgmt + lightbox.
-- Do not delete or rename `:root` tokens marked `Do not remove.` (38 vars in `content-mgmt/style.css`; see the cyclic-`var()` reason above).
-- Do not add an npm dependency without explicit user approval.
+- **«Никакого голого `fetch` во вьюхах» — ЛОЖЬ.** ~44 места вызова «голого» `fetch` внутри самого content-mgmt (`useComicsTagging` 6, `TagAliasesView` 4, `useManualSave` 4, по 2-3 в `TagManagerView`, `TagFetchManualView`, `TagCategoriesView`, `ComicsEditorView`, `useAutoScan`, `ComicsWizardView`, `useComicsJob`, `FileBrowser`, `AutoFolderPicker`, `FilesTab`). Переноси поток осознанно; не утверждай blanket-правило, которое не соответствует действительности.
+- Не хардкодь цвета чипов, hex акцентов или радиусы; используй `categoryColors.ts` + янтарные токены + задокументированную шкалу радиусов.
+- Не вешай `backdrop-filter` / `backdrop-blur` на `.arg-card` или что-либо внутри `AutoResultsGrid.vue` — см. секцию GLASS выше и `__tests__/AutoResultsGridNoGlass.test.ts`.
+- Не добавляй путь роутера без синка `_LIVE_CM_SPA_PATHS`; гейт на `pages.py:315` отдаёт 404.
+- Не переименовывай члены `defineExpose` или пропы модалок при выносе частей `ComicsEditorView`.
+- Не импортируй Tailwind v4 в остальные четыре Vue-сборки: скоуп — content-mgmt + lightbox.
+- Не удаляй и не переименовывай токены `:root`, помеченные `Do not remove.` (38 переменных в `content-mgmt/style.css`; см. выше причину с циклическим `var()`).
+- Не добавляй npm-зависимость без явного одобрения пользователя.

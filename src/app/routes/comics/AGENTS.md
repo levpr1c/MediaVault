@@ -1,9 +1,9 @@
-# src/app/routes/comics/ — comics catalog subpackage
+# src/app/routes/comics/ — сабпакет каталога комиксов
 
-## OVERVIEW
-5 tracked `.py` / 885 LOC, 0 subdirs, 16 endpoint decorators (`git ls-files` + `grep -c`). SUBPACKAGE:
-`__init__.py` builds one `comics_router` and re-includes three bare `router = APIRouter()` objects.
-`src/app/routes/AGENTS.md` counts 17 top-level routers and never mentions these three.
+## ОБЗОР
+5 `.py` в git / 885 LOC, 0 подкаталогов, 16 декораторов эндпоинтов (`git ls-files` + `grep -c`). СУБПАКЕТ:
+`__init__.py` строит один `comics_router` и ре-инклюдит три голых `router = APIRouter()`.
+`src/app/routes/AGENTS.md` насчитывает 17 роутеров верхнего уровня и никогда не упоминает эти три.
 
 ```
 src/app/routes/comics/            # 5 tracked .py / 885 LOC (git ls-files)
@@ -14,73 +14,74 @@ src/app/routes/comics/            # 5 tracked .py / 885 LOC (git ls-files)
 └── common.py                     #  48 — 0 endpoints: settings wrappers + filename/caps helpers
 ```
 
-## WHERE TO LOOK
+## ГДЕ ИСКАТЬ
 
-| Want | Where |
+| Ищем | Где |
 |---|---|
-| Catalog: `search` · `list` · `get` · `add` · `delete` · `update` · `split` · `merge` | `crud.py:26`, `:53`, `:128`, `:77`, `:111`, `:161`, `:213`, `:269` |
-| Page tag/untag · comic tags · page reorder | `tags.py:32`, `:120`, `:162`, `:183` |
-| Router assembly + seams · `/upload-file` · `/import-cbz` · `_secure_write_bytes` | `__init__.py:42-45`, `:74`, `:102`, `:48-71` |
-| Upload caps (20 MB/img · 500 entries · 200 MB · 20 MB/entry) · schemas · ORM paths | `config.py:152-155`, `schemas.py:90-124`, `models.py:218`, `:251` |
+| Каталог: `search` · `list` · `get` · `add` · `delete` · `update` · `split` · `merge` | `crud.py:26`, `:53`, `:128`, `:77`, `:111`, `:161`, `:213`, `:269` |
+| Тег/антег страницы · теги комикса · переупорядочивание страниц | `tags.py:32`, `:120`, `:162`, `:183` |
+| Сборка роутера + швы · `/upload-file` · `/import-cbz` · `_secure_write_bytes` | `__init__.py:42-45`, `:74`, `:102`, `:48-71` |
+| Лимиты загрузки (20 MB/img · 500 записей · 200 MB · 20 MB/запись) · схемы · ORM-пути | `config.py:152-155`, `schemas.py:90-124`, `models.py:218`, `:251` |
 
-## ITS OWN TABLES, ITS OWN QUERY PATH
+## СВОИ ТАБЛИЦЫ, СВОЙ ПУТЬ ЗАПРОСА
 
-- The catalog uses `comics` + `comic_pages` and **never** goes through
-  `services/media_gallery.query_gallery`: raw `sqlalchemy.text()` + explicit commit, no ORM query.
-- `cover` is a PATH STRING, not a URL. `cover_path` is nullable, so `search` and `list` each run a
-  correlated subquery for page 1 and fall back to it: `crud.py:36` → `:46`, `:60` → `:68`.
-  `POST /api/comics/get` does NOT fall back — it returns `cover_path` verbatim (`crud.py:154`).
-- **No width/height anywhere in the comics shape.** Neither table has a dimension column and no
-  schema in `schemas.py:90-124` carries one. **BUT** comic pages are also ordinary `files` rows WITH
-  real dimensions: tagging a page for the first time inserts one via `get_image_dimensions()`
-  (`tags.py:79-88`). So `GET /api/gallery?folder=comics` IS dimension-aware; the comics API is not.
-- `folder=comics` resolves by PATH LIKE, never by `folder_type` (`media_helpers.py:132-141`):
+- Каталог использует `comics` + `comic_pages` и **никогда** не идёт через
+  `services/media_gallery.query_gallery`: сырой `sqlalchemy.text()` + явный коммит, без ORM-запросов.
+- `cover` — СТРОКА ПУТИ, не URL. `cover_path` nullable, поэтому `search` и `list` каждый гоняют
+  коррелярованный подзапрос для страницы 1 и откатываются к нему: `crud.py:36` → `:46`, `:60` → `:68`.
+  `POST /api/comics/get` НЕ откатывается — возвращает `cover_path` дословно (`crud.py:154`).
+- **Ни width/height нигде в комиксной форме.** Ни у одной таблицы нет колонки размеров, и ни одна
+  схема в `schemas.py:90-124` её не несёт. **НО** comic-страницы — заодно обычные строки `files` С
+  реальными размерами: первая разметка страницы вставляет её через `get_image_dimensions()`
+  (`tags.py:79-88`). Так что `GET /api/gallery?folder=comics` УЧИТЫВАЕТ размеры; комиксный API — нет.
+- `folder=comics` разрешается по PATH LIKE, никогда по `folder_type` (`media_helpers.py:132-141`):
   `path LIKE '<comics_dir>/%' OR path LIKE '<downloads_dir>/nhentai/%'`.
 
-- The reader pays for that: `static/vue/src/shared/viewer/ComicViewer.vue` (710 LOC, cross-build)
-  has zero `aspect-ratio` and zero `naturalWidth`; pages are `max-width: 100%; height: auto`
-  (`:371-378`, `:455-462`, `:544-551`), and `components/LightboxManga.vue` waits on `img.onload` for
-  EVERY page of a spread before flipping it (`:160`, `:170`, `:175`, via
-  `shared/viewer/spreadLayout.ts:30`). That CLS is what a dimension payload would remove.
-  `window.innerWidth` is banned, so never "fix" it by sniffing widths.
+- Читатель платит за это: `static/vue/src/shared/viewer/ComicViewer.vue` (710 LOC, кросс-билд) не имеет
+  ни одного `aspect-ratio` и ни одного `naturalWidth`; страницы — `max-width: 100%; height: auto`
+  (`:371-378`, `:455-462`, `:544-551`), а `components/LightboxManga.vue` ждёт `img.onload` для
+  КАЖДОЙ страницы разворота перед перелистыванием (`:160`, `:170`, `:175`, через
+  `shared/viewer/spreadLayout.ts:30`). Именно этот CLS уберёт пейлоад с размерами.
+  `window.innerWidth` запрещён, так что не «чините» сниффингом ширин.
 
-## CONVENTIONS
+## СОГЛАШЕНИЯ
 
-- Sub-routers are named `router`; only `__init__.py` builds the public one, so a new endpoint means
-  a decorator in a submodule, not a fourth `include_router`. All handlers are `async def`, session
-  + `text(...)` + explicit commit.
-- Auth is `Depends` only: `require_admin` (crud add/delete/update, all of tags, both metadata
-  endpoints), `require_auth` (search/list/get), `require_permission('comics-edit')` (split, merge,
-  both upload routes). No sync `_admin_required(request)` bodies here.
-- Bodies are read raw (`await request.json()`) and hand-validated; `bool` is rejected where an `int`
-  is required (`crud.py:224`, `:277`), since `isinstance(True, int)`. `common.py` and `__init__.py`
-  hold module-top seams so tests can patch `_settings` and the `_CBZ_*` caps.
+- Саб-роутеры названы `router`; публичный строит только `__init__.py`, значит новый эндпоинт — это
+  декоратор в сабмодуле, а не четвёртый `include_router`. Все хендлеры `async def`, сессия
+  + `text(...)` + явный коммит.
+- Авторизация только через `Depends`: `require_admin` (crud add/delete/update, весь tags, оба
+  metadata-эндпоинта), `require_auth` (search/list/get), `require_permission('comics-edit')` (split, merge,
+  оба upload-роута). Никаких sync-тел `_admin_required(request)` здесь.
+- Тела читаются сырыми (`await request.json()`) и валидируются руками; `bool` отвергается там, где
+  нужен `int` (`crud.py:224`, `:277`), поскольку `isinstance(True, int)`. `common.py` и `__init__.py`
+  держат швы на уровне модуля, чтобы тесты могли патчить `_settings` и лимиты `_CBZ_*`.
 
-## ANTI-PATTERNS (THIS PROJECT)
+## АНТИ-ПАТТЕРНЫ (ЭТОТ ПРОЕКТ)
 
-- **Never route a comics query through `query_gallery`,** and never add a column to `comics` /
-  `comic_pages` without an Alembic revision. Alembic is the only schema owner; never DDL by hand.
-- **Never skip `_secure_write_bytes` for a new write.** It writes, proves containment via
-  `_safe_media_path`, then DELETES the file if the proof fails (`__init__.py:66-70`).
-- **Do not assume DB-stored page paths are safe.** `POST /api/comics/add` inserts `paths` from the
-  body with no traversal or containment check (`crud.py:83`); only the upload routes sanitize.
-  `metadata-export` then writes `metadata.json` into a folder derived from that path (`metadata.py:79-81`).
-- **Never reuse `metadata.py:64-68`'s f-string SQL as a template:** it interpolates only generated
-  `:t0…` placeholder NAMES, values stay bound, and a user-derived NAME would be injection.
-- **Never add a `sync def` handler or a per-route try/except** that renders HTML; the two global
-  handlers in `app/__init__.py` own error output. And `crud.py:89` is dead code — delete or use it.
+- **Никогда** не гоняйте комиксный запрос через `query_gallery`, и никогда не добавляйте колонку в
+  `comics` / `comic_pages` без Alembic-ревизии. Alembic — единственный владелец схемы; никакого ручного DDL.
+- **Никогда** не пропускайте `_secure_write_bytes` для новой записи. Он пишет, доказывает
+  containment через `_safe_media_path`, затем УДАЛЯЕТ файл, если доказательство не прошло (`__init__.py:66-70`).
+- **Не считайте пути страниц из БД безопасными.** `POST /api/comics/add` вставляет `paths` из тела
+  без проверки traversal или containment (`crud.py:83`); санилизируют только upload-роуты.
+  `metadata-export` затем пишет `metadata.json` в папку, выведенную из этого пути (`metadata.py:79-81`).
+- **Никогда** не используйте f-string SQL из `metadata.py:64-68` как шаблон: он интерполирует только
+  ИМЕНА сгенерированных плейсхолдеров `:t0…`, значения остаются bound, а выведенное из пользователя
+  ИМЯ — уже инъекция.
+- **Никогда** не добавляйте `sync def`-хендлер и per-route try/except, рендерящий HTML; ошибками
+  владеют два глобальных обработчика в `app/__init__.py`. А `crud.py:89` — мёртвый код: удалить или использовать.
 
-## COMMANDS
+## КОМАНДЫ
 ```bash
 uv run pytest tests/ -k comics -v   # 4 comics test files; ruff lints tests/ only, src/ is not gated
 ```
 
-## NOTES
+## ЗАМЕТКИ
 
-- `__init__.py:5-9`: the upload routes, `_secure_write_bytes` and the `_CBZ_*`/`_COMICS_IMAGE_EXTS`
-  names must stay resolvable from `__init__` globals at request time — that is what tests patch.
-- CBZ import rejects the WHOLE archive on one bad entry — absolute path, drive letter, `..` or a
-  symlink entry (`__init__.py:135-140`). Partial extraction of a hostile archive is worse.
-- `import-cbz` writes into `cbz-import/<stem>/` (`:148`), `upload-file` into `<comics_dir>/uploads/`
-  (`:94`). `metadata-export` returns `{path}` or `{metadata}` (`metadata.py:83-84`); handle both.
-- Measured 2026-10-03 on a dirty tree at `7704f5d`; counts are `git ls-files`-based.
+- `__init__.py:5-9`: upload-роуты, `_secure_write_bytes` и имена `_CBZ_*`/`_COMICS_IMAGE_EXTS`
+  должны оставаться разрешимыми из глобсов `__init__` в момент запроса — именно это патчат тесты.
+- CBZ-импорт отвергает ВЕСЬ архив на одной плохой записи — абсолютный путь, буква диска, `..` или
+  symlink-запись (`__init__.py:135-140`). Частичное извлечение враждебного архива хуже.
+- `import-cbz` пишет в `cbz-import/<stem>/` (`:148`), `upload-file` — в `<comics_dir>/uploads/`
+  (`:94`). `metadata-export` возвращает `{path}` или `{metadata}` (`metadata.py:83-84`); обрабатывайте оба.
+- Замер 2026-10-03 на грязном дереве, на `7704f5d`; счётчики по `git ls-files`.

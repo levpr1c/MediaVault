@@ -193,8 +193,12 @@ onMounted(() => {
 
 .cr-title {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
+  font-family: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+  color: var(--v2c-on-surface);
+  line-height: 1.2;
 }
 
 .cr-subtitle {
@@ -210,10 +214,13 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
-  height: 48px;
-  padding: 0 14px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  height: 56px;
+  padding: 0 18px;
+  background: color-mix(in srgb, var(--v2c-surface) 92%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--v2c-primary) 8%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 4px 8px rgba(0, 0, 0, 0.15);
 }
 
 .cr-back-btn {

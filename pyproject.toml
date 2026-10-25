@@ -31,6 +31,7 @@ dependencies = [
     # --- 2FA (Phase D) ---
     "pyotp>=2.9,<3",
     "qrcode>=7.4,<9",
+    "structlog>=26.1.0",
 ]
 
 [project.optional-dependencies]

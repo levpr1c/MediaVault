@@ -53,6 +53,7 @@ test.py
 templates/AGENTS.md
 .omo
 .opencode
+.slim/deepwork/
 
 # Docs — теперь в репо (mkdocs)
 site/

@@ -14,8 +14,9 @@ export default defineConfig({
   },
   projects: [
     {
-      name: 'chromium',
-      use: { browserName: 'chromium' },
+      // Владелец работает в Firefox; chromium в кэше Playwright не установлен.
+      name: 'firefox',
+      use: { browserName: 'firefox' },
     },
   ],
 })

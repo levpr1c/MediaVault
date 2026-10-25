@@ -111,11 +111,80 @@ async def api_comics_metadata_import(request: Request, admin_user: dict = Depend
             return JSONResponse(status_code=404, content={'error': 'no_pages'})
 
         media_dir = _settings().get('media_dir', '/')
-        folder = os.path.dirname(os.path.join(media_dir, page[0]))
-        meta_path = os.path.join(folder, 'metadata.json')
+        downloads_dir = _settings().get('downloads_dir', 'Downloads')
+        page_path_str = page[0] if page and page[0] else ''
+        # Resolve folder: try media_dir + path, downloads_dir, absolute path, cryptomator base
+        possible_folders = []
+        if media_dir and page_path_str:
+            possible_folders.append(os.path.dirname(os.path.join(media_dir, page_path_str)))
+        if media_dir and downloads_dir:
+            combined_dir = os.path.join(media_dir, downloads_dir) if not os.path.isabs(downloads_dir) else downloads_dir
+            possible_folders.append(os.path.dirname(os.path.join(combined_dir, page_path_str)))
+        if page_path_str and os.path.isabs(page_path_str):
+            possible_folders.append(os.path.dirname(page_path_str))
+        cryptomator_base = "/home/mediavault/.local/share/Cryptomator/mnt/Encrypted files/Downloads"
+        possible_folders.append(os.path.dirname(os.path.join(cryptomator_base, page_path_str)))
 
-        if not os.path.exists(meta_path):
-            return JSONResponse(status_code=404, content={'error': 'metadata.json not found in ' + folder})
+        meta_path = None
+        folder_path = ''
+        for folder in possible_folders:
+            if folder:
+                candidate = os.path.join(folder, 'metadata.json')
+                if os.path.exists(candidate):
+                    meta_path = candidate
+                    folder_path = folder
+                    break
+
+        # If not found by direct resolution, search broader for metadata that matches
+        if (meta_path is None or not meta_path or not os.path.exists(meta_path)) and page_path_str:
+            page_basename = os.path.basename(page_path_str)
+            search_bases = []
+            if media_dir and media_dir != '/' and media_dir != '':
+                search_bases.append(media_dir)
+            search_bases.append(cryptomator_base)
+            # Also try relative to the DB file path
+            rel_dir = os.path.dirname(page_path_str)
+            if rel_dir and rel_dir != '.' and rel_dir != '':
+                search_bases.append(rel_dir)
+            for base in search_bases:
+                if not base or not os.path.isdir(base):
+                    continue
+                for root, dirs, files in os.walk(base):
+                    for f in files:
+                        if f == 'metadata.json':
+                            meta_path_candidate = os.path.join(root, f)
+                            try:
+                                with open(meta_path_candidate, encoding='utf-8') as mf:
+                                    meta_content = json.load(mf)
+                                    meta_pages = meta_content.get('pages', [])
+                                    # Match: if any page basename equals our file basename
+                                    if page_basename and any(os.path.basename(str(p)) == page_basename for p in meta_pages):
+                                        meta_path = meta_path_candidate
+                                        folder_path = root
+                                        break
+                                    # Also match if the file_path appears directly in pages
+                                    if page_path_str and any(str(p) == page_path_str for p in meta_pages):
+                                        meta_path = meta_path_candidate
+                                        folder_path = root
+                                        break
+                            except Exception:
+                                continue
+                    if meta_path and meta_path != '' and os.path.exists(meta_path):
+                        break
+                if meta_path and meta_path != '' and os.path.exists(meta_path):
+                    break
+
+        if meta_path is None or not meta_path or not os.path.exists(meta_path):
+            # Final fallback: derive from the first page path directly
+            folder_path = os.path.dirname(page_path_str) if page_path_str else '.'
+            meta_path = os.path.join(folder_path, 'metadata.json')
+            # Prepend cryptomator base if path is relative
+            if not meta_path.startswith('/') and page_path_str and not page_path_str.startswith('/'):
+                meta_path = os.path.join(cryptomator_base, page_path_str)
+                meta_path = os.path.join(os.path.dirname(meta_path), 'metadata.json')
+
+        if meta_path is None or not meta_path or not os.path.exists(meta_path):
+            return JSONResponse(status_code=404, content={'error': 'metadata.json not found for comic #' + str(comic_id) + ' (page_path: ' + str(page_path_str) + ')'})
 
         with open(meta_path, encoding='utf-8') as f:
             meta = json.load(f)

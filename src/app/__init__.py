@@ -300,6 +300,10 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.metrics import register_metrics_middleware
     register_metrics_middleware(app)
 
+    # ── Request context + одна строка http.request (P1) ──
+    from .middleware_request import RequestContextMiddleware
+    app.add_middleware(RequestContextMiddleware)
+
     # ── Config shims (for plugins.py) ──
     app.state.config = {
         'DB_DIR': _DB_DIR,

@@ -292,10 +292,51 @@ onMounted(() => {
 
 <style scoped>
 .cc-root {
-  padding: 24px 20px 48px;
+  padding: 32px 20px 64px;
   max-width: 1200px;
   margin: 0 auto;
-  color: var(--text);
+  color: var(--v2c-on-surface);
+  min-height: 100vh;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Vision 2f background blobs */
+.cc-root::before,
+.cc-root::after {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(96px);
+  opacity: 0.35;
+  animation: driftA 28s ease-in-out infinite alternate;
+}
+.cc-root::before {
+  width: 520px;
+  height: 520px;
+  left: -120px;
+  top: -140px;
+  background: radial-gradient(circle at 35% 35%, var(--v2c-primary), transparent 70%);
+  animation-delay: 0s;
+}
+.cc-root::after {
+  width: 580px;
+  height: 580px;
+  right: -140px;
+  bottom: -180px;
+  background: radial-gradient(circle at 55% 45%, #d946ef, transparent 70%);
+  animation-delay: -10s;
+  animation-duration: 32s;
+  animation-name: driftB;
+}
+
+@keyframes driftA {
+  to { transform: translate(70px, 40px) scale(1.08); }
+}
+@keyframes driftB {
+  to { transform: translate(-60px, 50px) scale(1.1); }
 }
 
 /* ─── Шапка ─── */
@@ -316,9 +357,11 @@ onMounted(() => {
 
 .cc-h1 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 600;
   letter-spacing: -0.02em;
+  font-family: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
+  color: var(--v2c-on-surface);
 }
 
 .cc-count {
@@ -339,25 +382,25 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface2);
-  color: var(--text2);
+  width: 38px;
+  height: 38px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary) 8%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--v2c-surface) 92%, transparent);
+  color: var(--v2c-on-surface-variant);
   cursor: pointer;
   font-family: inherit;
-  transition: background var(--transition), color var(--transition), border-color var(--transition);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background 0.25s, color 0.2s, border-color 0.3s, transform 0.2s;
 }
 
 .cc-scan:hover,
 .cc-refresh:hover {
-  background: var(--surface3);
-  color: var(--text);
-}
-
-.cc-scan:hover {
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+  color: var(--v2c-on-surface);
+  border-color: color-mix(in srgb, var(--v2c-primary) 22%, transparent);
+  transform: scale(1.05);
 }
 
 .cc-scan:disabled,
@@ -411,34 +454,47 @@ onMounted(() => {
 }
 
 .cc-card {
+  /* Vision 2f M3 glass-card redesign: rounded 28px, glass surface, tonal border */
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary) 8%, transparent);
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
   overflow: hidden;
   text-decoration: none;
   color: inherit;
   cursor: pointer;
-  transition: border-color var(--transition), transform var(--transition), box-shadow var(--transition);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 4px 8px rgba(0, 0, 0, 0.3);
+  transition: background-color 0.25s, box-shadow 0.3s, border-color 0.3s, transform 0.25s;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
 }
 
 .cc-card:hover {
-  border-color: var(--border-light);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  border-color: color-mix(in srgb, var(--v2c-primary) 22%, transparent);
+  background: color-mix(in srgb, var(--v2c-surface) 92%, transparent);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.24),
+    0 8px 20px rgba(0, 0, 0, 0.18),
+    0 0 0 1px color-mix(in srgb, var(--v2c-primary) 12%, transparent);
+  transform: translateY(-4px);
 }
 
 .cc-card:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--v2c-primary);
   outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--v2c-primary-container);
 }
 
 .cc-cover {
   position: relative;
   aspect-ratio: 3 / 4;
-  background: var(--surface2);
+  background: var(--v2c-surface-container);
   overflow: hidden;
+  border-radius: 16px 16px 0 0;
 }
 
 .cc-cover-img {
@@ -446,11 +502,12 @@ onMounted(() => {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s ease;
+  transition: transform 0.35s ease, filter 0.3s ease;
 }
 
 .cc-card:hover .cc-cover-img {
   transform: scale(1.04);
+  filter: brightness(1.05);
 }
 
 .cc-cover-placeholder {
@@ -484,13 +541,17 @@ onMounted(() => {
 
 .cc-card-title {
   margin: 0;
-  font-size: 14px;
+  font-family: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
   font-weight: 600;
+  font-size: 15.5px;
+  letter-spacing: 0.01em;
   line-height: 1.35;
+  color: var(--v2c-on-surface);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  transition: color 0.4s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cc-card-meta {
@@ -503,11 +564,13 @@ onMounted(() => {
 
 .cc-meta-source {
   font-size: 12px;
-  color: var(--accent);
+  color: var(--v2c-primary);
   font-weight: 500;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  letter-spacing: 0.02em;
 }
 
 .cc-meta-date {
@@ -515,8 +578,9 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: var(--text2);
+  color: var(--v2c-on-surface-variant);
   white-space: nowrap;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
 }
 
 /* ─── Состояния ─── */

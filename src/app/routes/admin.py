@@ -14,7 +14,7 @@ from sqlalchemy import text
 from ..auth import _invalidate_users_cache, require_admin, require_auth
 from ..config import DEFAULT_ROLE_PRESETS, _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
-from ..helpers import log, log
+from ..helpers import log_debug_red, log_error
 from ..schemas import (AdminUsersResponse, DashboardResponse, OkResult, PluginCredentialsResponse,
                        PluginToggleResponse, PluginsResponse, RolePresetsResponse, ScanLaunchResponse,
                        ScanStatusResponse)
@@ -131,7 +131,7 @@ def require_permission(perm: str):
             except Exception:
                 permissions = None
         if not has_permission(user.get('role'), permissions, perm):
-            log('[Auth] require_permission(%s): FORBIDDEN user=%s role=%s',
+            log_debug_red('[Auth] require_permission(%s): FORBIDDEN user=%s role=%s',
                           perm, user.get('username'), user.get('role'))
             raise HTTPException(status_code=403, detail={
                 'error': 'forbidden', 'message': f'{perm} permission required',
@@ -168,7 +168,7 @@ def require_any_permission(*perms: str):
                 permissions = None
         role = user.get('role')
         if not any(has_permission(role, permissions, p) for p in perms):
-            log('[Auth] require_any_permission(%s): FORBIDDEN user=%s role=%s',
+            log_debug_red('[Auth] require_any_permission(%s): FORBIDDEN user=%s role=%s',
                           ','.join(perms), user.get('username'), role)
             raise HTTPException(status_code=403, detail={
                 'error': 'forbidden', 'message': f'any of {", ".join(perms)} permissions required',
@@ -217,7 +217,7 @@ def require_server_download():
             except Exception:
                 permissions = None
         if not can_server_download(user.get('role'), permissions):
-            log('[Auth] require_server_download: FORBIDDEN user=%s role=%s',
+            log_debug_red('[Auth] require_server_download: FORBIDDEN user=%s role=%s',
                           user.get('username'), user.get('role'))
             raise HTTPException(status_code=403, detail={
                 'error': 'forbidden', 'message': 'server download permission required',
@@ -368,7 +368,7 @@ async def api_admin_add_user(request: Request, user: dict = Depends(require_admi
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
-        log('[Admin] create user %r failed: %s', username, e)
+        log_error('[Admin] create user %r failed: %s', username, e)
         return JSONResponse(status_code=400, content={'error': 'user_create_failed'})
 
 
@@ -388,7 +388,7 @@ async def api_admin_delete_user(user_id: int, request: Request, user: dict = Dep
         _invalidate_users_cache()
         return {'ok': True}
     except Exception as e:
-        log('[Admin] delete user %s failed: %s', user_id, e)
+        log_error('[Admin] delete user %s failed: %s', user_id, e)
         return JSONResponse(status_code=400, content={'error': 'user_delete_failed'})
 
 
@@ -484,15 +484,15 @@ async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depen
 @admin_router.post('/api/rescan/full', response_model=ScanLaunchResponse,
                         response_model_exclude_unset=True)
 async def api_rescan_full(request: Request, user: dict = Depends(require_admin)):
-    from ..helpers import log
+    from ..helpers import log_debug
     from ..tasks import scan as scan_module
-    log('rescan_full: full rescan requested')
+    log_debug('rescan_full: full rescan requested')
     media_dir = _settings.get('media_dir', '')
     if not media_dir:
-        log('rescan_full: no media_dir set')
+        log_debug('rescan_full: no media_dir set')
         return JSONResponse(status_code=400, content={'ok': False, 'error': 'no media_dir'})
     if scan_module._scan_in_progress:
-        log('rescan_full: scan already in progress')
+        log_debug('rescan_full: scan already in progress')
         return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
     spawn_task('scan-full', scan_module.full_scan())
     from ..services import metrics
@@ -503,16 +503,16 @@ async def api_rescan_full(request: Request, user: dict = Depends(require_admin))
 @admin_router.post('/api/scan_folder', response_model=ScanLaunchResponse,
                         response_model_exclude_unset=True)
 async def api_scan_folder(request: Request, user: dict = Depends(require_admin)):
-    from ..helpers import log
+    from ..helpers import log_debug
     from ..tasks import scan as scan_module
-    log('scan_folder: manual scan requested')
+    log_debug('scan_folder: manual scan requested')
     media_dir = _settings.get('media_dir', '')
     if not media_dir:
-        log('scan_folder: no media_dir set')
+        log_debug('scan_folder: no media_dir set')
         return JSONResponse(status_code=400, content={'ok': False, 'error': 'no media_dir'})
-    log('scan_folder: media_dir=%s', media_dir)
+    log_debug('scan_folder: media_dir=%s', media_dir)
     if scan_module._scan_in_progress:
-        log('scan_folder: scan already in progress')
+        log_debug('scan_folder: scan already in progress')
         return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
     spawn_task('scan-quick', scan_module.quick_scan(True))
     from ..services import metrics

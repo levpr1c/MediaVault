@@ -1,42 +1,33 @@
-"""create_app() передаёт уровень логирования в единый слой логирования.
+"""create_app() applies settings log_level to the mediavault logger.
 
-Granian workers import `app:create_app` and never execute run.py `__main__`,
-so the level from settings must be applied inside create_app. Уровень живёт на
-хендлерах (см. `app/logging_setup.py`), поэтому здесь проверяется проводка
-«settings → setup_logging», а поведение самого setup_logging — в
-`tests/test_logging_setup.py`.
+Root cause: Granian workers import `app:create_app` and never execute
+run.py `__main__` (the only `_set_log_level()` caller), so the
+`mediavault` logger stayed at NOTSET → effective WARNING in workers and
+every `log_info`/`log_debug` line was silently dropped.
 
-No network. Save/restore `state.settings`: creating the app here MUST NOT leak
-settings into other tests (shared temp-DB conftest).
+No network. Save/restore `state.settings` + logger level: creating the
+app here MUST NOT leak log-level or settings into other tests (shared
+temp-DB conftest).
 """
+
+import logging
 
 import pytest
 
 from app import create_app
 
 
-@pytest.fixture
-def recorded_levels(monkeypatch):
-    """Перехватить вызов setup_logging и сохранить переданный уровень."""
-    import app.logging_setup as logging_setup
-
-    calls: list[str | None] = []
-    monkeypatch.setattr(
-        logging_setup,
-        'setup_logging',
-        lambda level=None, **_kwargs: calls.append(level),
-    )
-    monkeypatch.delenv('MEDIAVAULT_LOG_LEVEL', raising=False)
-    return calls
-
-
 @pytest.fixture(autouse=True)
-def _restore_settings():
+def _restore_settings_and_log_level():
+    """Snapshot shared state before the test, restore after."""
     from app import state as _app_state
+    from app.helpers import LOG_LEVEL, _set_log_level
 
     orig_settings = _app_state.settings
+    orig_level = LOG_LEVEL
     yield
     _app_state.settings = orig_settings
+    _set_log_level(orig_level)
 
 
 def _settings(**overrides):
@@ -45,23 +36,26 @@ def _settings(**overrides):
     return base
 
 
-@pytest.mark.parametrize('level', ['debug', 'info', 'warning'])
-def test_create_app_applies_settings_log_level(recorded_levels, level):
+@pytest.mark.parametrize(
+    ('level', 'expected'),
+    [('debug', logging.DEBUG), ('info', logging.INFO), ('warning', logging.WARNING)],
+)
+def test_create_app_applies_settings_log_level(level, expected):
+    from app.helpers import LOG
+
     create_app(settings=_settings(log_level=level))
+    assert LOG.getEffectiveLevel() == expected
 
-    assert recorded_levels == [level]
 
+def test_create_app_default_log_level_is_info():
+    from app.helpers import LOG
 
-def test_create_app_default_log_level_is_info(recorded_levels):
     create_app(settings=_settings())
+    assert LOG.getEffectiveLevel() == logging.INFO
 
-    assert recorded_levels == ['info']
 
+def test_create_app_invalid_log_level_falls_back_to_info():
+    from app.helpers import LOG
 
-def test_cli_debug_wins_over_settings(recorded_levels, monkeypatch):
-    """--debug ставит MEDIAVAULT_LOG_LEVEL, который читает create_app в воркере."""
-    monkeypatch.setenv('MEDIAVAULT_LOG_LEVEL', 'debug')
-
-    create_app(settings=_settings(log_level='warning'))
-
-    assert recorded_levels == ['debug']
+    create_app(settings=_settings(log_level='verbose'))
+    assert LOG.getEffectiveLevel() == logging.INFO

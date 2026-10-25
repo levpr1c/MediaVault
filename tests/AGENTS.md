@@ -1,97 +1,76 @@
 # tests/
 
-## СФОП ФИКСТУР И ИЗОЛЯЦИЯ (2026-10-25, путь 2)
+## OVERVIEW
 
-`tests/conftest.py`: `app` и `client` теперь `scope="session"` — один сервер на весь прогон. Без этого последовательный прогон занимает ~372 с (1129 стартов `lifespan`). С `scope="session"` и изоляцией (`reset_db_isolation`, `autouse`) ожидаемое время ~15–30 с последовательного прогона (время тестов без повторных `backup`/`upgrade`/`metrics-snapshot`).
+* pytest backend suite, flat, no subpackages.
+* **Tracked (`git ls-files tests/`) = 108 files / 21380 LOC: 106 `.py` (104 `test_*.py`) + this file + one `.css` fixture.** Since the tree was committed on 2026-10-16 that equals what is on disk — `git ls-files` and `find` agree. Before the commit the same line read "62 files / 11590 LOC, 46 `.py` UNTRACKED", which is the number to expect again if the tree goes dirty. Any count that mixes the two states is wrong; say which one you mean.
+* `tests/__init__.py` is 0 lines. `tests/conftest.py` is 183 lines.
+* `tests/e2e/` holds ONLY `__fixtures__/home-freeze/portal.baseline.css`, zero specs. Real Playwright specs are in `static/vue/tests/e2e/`.
+* `pyproject.toml:83-90`: `testpaths=["tests"]`, `pythonpath=["src"]`, `asyncio_mode="auto"`, `addopts="-v --tb=short --cov=src --cov-report=term-missing"`. Coverage unconditional, `--no-cov` forbidden. `[tool.coverage.run]` omits `src/run.py` and `src/alembic/*` (`pyproject.toml:95-98`). Imports read `from app import ...`.
 
-`reset_db_isolation` (`tests/conftest.py:199-218`): `autouse`, `function`-скоп. После каждого теста чистит `file_tags`, `scan_history`, восстанавливает `admin` в `users`, сбрасывает `settings.json`. Это решает 10 из 12 зависимых от порядка падений (`test_auto_scan_*`, `test_security_fixes`). Оставшиеся 2 (`test_vault_settings_keys_accepted` — `cryptomator-cli` установлен; `test_w5_7_download_matrix` — изоляция `pipe` ещё дорабатывается) остаются детерминированными и чинятся отдельно.
+## COMMANDS
 
-**Дискриминация из AGENTS.md старой ревизии:** `tests/AGENTS.md` выше описывал замер на `7704f5d` (785/15, 154 с) для грязного дерева. Текущее дерево (`d24c926`, чистое) даёт **1129 passed / 12 failed / ~362 с** последовательного прогона. Эти цифры — разные состояния репо; при чтении этого файла указывай, какой замер цитируется.
+* `uv run pytest tests/ -q` sequential, source of truth. **154s** measured 2026-10-03.
+* `uv run pytest tests/ -q -n 8 -p xdist` parallel. **70s** measured 2026-10-03.
+* `uv run pytest --collect-only -q -o addopts=""` count only, no coverage, 0.5s: **1128 collected**.
+* xdist: each coverage worker eats 300 to 500 MB, so cap workers at 8 on a 12C/14GB box.
 
-## ОБЗОР
+## FAILURE BASELINE (measured 2026-10-03, commit 7704f5d, dirty tree)
 
-* сюита pytest бэкенда, плоская, без сабпакетов.
-* **В git (`git ls-files tests/`) = 108 файлов / 21380 LOC: 106 `.py` (104 `test_*.py`) + этот файл + одна `.css`-фикстура.** Дерево закоммичено 2026-10-16, значит это равно содержимому диска — `git ls-files` и `find` согласны. До коммита та же строка читалась «62 файла / 11590 LOC, 46 `.py` НЕ В GIT» — это число вернётся, если дерево снова станет грязным. Любой замер, смешивающий оба состояния, неверен; называй, какое из них имеешь в виду.
-* `tests/__init__.py` — 0 строк. `tests/conftest.py` — 183 строки.
-* `tests/e2e/` содержит ТОЛЬКО `__fixtures__/home-freeze/portal.baseline.css`, ноль спеков. Настоящие спеки Playwright лежат в `static/vue/tests/e2e/`.
-* `pyproject.toml:83-90`: `testpaths=["tests"]`, `pythonpath=["src"]`, `asyncio_mode="auto"`, `addopts="-v --tb=short --cov=src --cov-report=term-missing"`. Покрытие безусловно, `--no-cov` запрещён. `[tool.coverage.run]` исключает `src/run.py` и `src/alembic/*` (`pyproject.toml:95-98`). Импорты читаются как `from app import ...`.
+Sequential: **785 passed / 15 failed / 800**, 154.01s. `-n 8`: **795 passed / 5 failed / 800**, 70.40s.
 
-## ПРАВИЛА
+DETERMINISTIC, 5. Fail in isolation. Do NOT chase as flakes:
+* `tests/test_tagfetch_check_status.py`, all 4. `POST /api/check_status` is `Depends(require_auth)` at `src/app/routes/tagfetch.py:101`; the tests use the unauthenticated `client` fixture, so they get 401 and `assert resp.status_code == 200` blows up. Confirmed in isolation: 4x `assert 401 == 200`.
+* `tests/test_vault.py::test_vault_settings_keys_accepted`. `tests/test_vault.py:67` asserts `st['cli_available'] is False`, but `cryptomator-cli` IS installed here. Confirmed in isolation: `assert True is False`.
 
-Жёсткие законы проекта (готовность фичи, тесты, врата, git, проза, замеры) живут в корневом
-`AGENTS.md`, раздел «ЗАКОНЫ ПРОЕКТА». Он источник истины; здесь только устройство каталога.
+ORDER-DEPENDENT, 10, pass in isolation, only fail inside the full run:
+* `tests/test_security_fixes.py` thumbs x3: `test_thumbs_auth_ok`, `test_thumbs_unauth_denied`, `test_thumbs_zero_users_allowed` (FileNotFoundError, thumbs dir not populated yet).
+* `tests/test_auto_scan_folders.py` x3 (`test_auto_scan_filters_by_folder`, `test_auto_scan_empty_folders_walks_all`, `test_auto_scan_root_select_all_walks_all`) and `tests/test_auto_scan_excludes_managed_galleries.py` x3 (all of it): `{'error':'no media dir'}` from a leaked `state.settings`.
+* `tests/test_w5_7_download_matrix.py::test_device_pipe_open_for_user`: 423 Locked instead of 404.
 
-Что это значит на практике для `tests/`:
+Verified 2026-10-03: those 10 pass in isolation (`10 passed in 5.88s`) and the 5 above still fail (`5 failed in 2.18s`). The `-n 8` run this session failed ONLY the 5 deterministic ones, so the order-dependent set did NOT reproduce under xdist. Do not expect a stable xdist count. The only failing set that may vary is the order-dependent one; anything outside it is a real regression.
 
-- тест обязан падать до фикса и проходить после, оба прогона показываются;
-- новая проверка ложится в существующий файл, новый файл — только под новую тему;
-- сеть только через `httpx.MockTransport`, сброс БД только `DELETE` + `VACUUM`;
-- последовательный прогон — истина; порядкозависимое падение чинят, а не записывают в известные;
-- регрессией называют только то, что воспроизвелось после трёх прогонов базы на тихой машине.
+## SACRED ORDER in conftest.py
 
-## КОМАНДЫ
+`src/app/database.py:57-61` builds the async engine at IMPORT time (`async_engine = create_async_engine(_build_async_db_url(), ...)`), so paths must be patched BEFORE any `app` import. Reorder and engine binding breaks; the suite goes red. `pyproject.toml:73` `per-file-ignores = {"tests/conftest.py" = ["E402"]}` exists precisely to permit this.
+1. `:31-32` `tempfile.mkstemp` temp DB, `:34` `tempfile.mkdtemp` settings dir.
+2. `:37-44` `importlib.util.spec_from_file_location` loads `src/app/config.py` DIRECTLY, bypassing `app.__init__`, registered as BOTH `sys.modules['app.config']` and `sys.modules['src.app.config']`.
+3. `:47-50` patch `_DB_PATH`, `_DB_DIR`, `SETTINGS_DIR`, `SETTINGS_FILE`.
+4. `:58-59` temp `media_dir` plus `thumbs/`.
+5. `:67-68` only NOW `from app import create_app`; `:70-87` one module-level `_app = create_app(settings=_TEST_SETTINGS)`.
+6. `:95-101` Alembic `upgrade head` (reads `script_location` before nulling `config_file_name`); `:104-110` raw `sqlite3` INSERT of `admin`/`admin123`; `:113` `_invalidate_users_cache()`.
 
-* `uv run pytest tests/ -q` последовательно, источник истины. **154 с** — замер 2026-10-03.
-* `uv run pytest tests/ -q -n 8 -p xdist` параллельно. **70 с** — замер 2026-10-03.
-* `uv run pytest --collect-only -q -o addopts=""` только счёт, без покрытия, 0.5 с: **собрано 1128**.
-* xdist: каждый воркер покрытия съедает 300–500 МБ, значит на боксе 12C/14GB ограничивай воркеров восемью.
+## FIXTURES
 
-## БАЗОВЫЙ ЗАМЕР ПАДЕНИЙ (замер 2026-10-03, коммит 7704f5d, грязное дерево)
+* `app` (`:137`), `client` (`:143`, no auth), `auth_client` (`:150`, admin/admin123), `user_client` (`:160`, `regular`/`pass123`).
+* ONE shared `_app` and ONE temp DB for the whole run. Tests are NOT isolated. Save/restore `state.settings` when mutating it; that leak is exactly what causes the auto_scan failures. `admin`/`admin123` is a temp-DB seed from raw SQL, NOT the e2e live-DB credential.
 
-Последовательно: **785 passed / 15 failed / 800**, 154.01 с. `-n 8`: **795 passed / 5 failed / 800**, 70.40 с.
+## WHERE TO LOOK
 
-ДЕТЕРМИНИРОВАННЫЕ, 5. Падают в изоляции. НЕ гоняться за ними как за флейками:
-* `tests/test_tagfetch_check_status.py`, все 4. `POST /api/check_status` стоит за `Depends(require_auth)` в `src/app/routes/tagfetch.py:101`; тесты пользуются неаутентифицированной фикстурой `client`, значит получают 401, и `assert resp.status_code == 200` взрывается. Подтверждено в изоляции: 4x `assert 401 == 200`.
-* `tests/test_vault.py::test_vault_settings_keys_accepted`. `tests/test_vault.py:67` утверждает `st['cli_available'] is False`, но `cryptomator-cli` здесь УСТАНОВЛЕН. Подтверждено в изоляции: `assert True is False`.
-
-ЗАВИСИМЫЕ ОТ ПОРЯДКА, 10, в изоляции проходят, падают только внутри полного прогона:
-* `tests/test_security_fixes.py` thumbs x3: `test_thumbs_auth_ok`, `test_thumbs_unauth_denied`, `test_thumbs_zero_users_allowed` (FileNotFoundError, каталог thumbs ещё не заселён).
-* `tests/test_auto_scan_folders.py` x3 (`test_auto_scan_filters_by_folder`, `test_auto_scan_empty_folders_walks_all`, `test_auto_scan_root_select_all_walks_all`) и `tests/test_auto_scan_excludes_managed_galleries.py` x3 (целиком): `{'error':'no media dir'}` из утёкшего `state.settings`.
-* `tests/test_w5_7_download_matrix.py::test_device_pipe_open_for_user`: 423 Locked вместо 404.
-
-Проверено 2026-10-03: эти 10 в изоляции проходят (`10 passed in 5.88s`), а 5 выше всё ещё падают (`5 failed in 2.18s`). Прогон `-n 8` в той сессии уронил ТОЛЬКО 5 детерминированных, значит набор, зависимый от порядка, под xdist НЕ воспроизвёлся. Стабильного счёта xdist не жди. Единственный меняющийся падающий набор — зависимый от порядка; всё вне него — настоящая регрессия.
-
-## СВЯЩЕННЫЙ ПОРЯДОК в conftest.py
-
-`src/app/database.py:57-61` строит async-движок на этапе ИМПОРТА (`async_engine = create_async_engine(_build_async_db_url(), ...)`), значит пути надо патчить ДО любого импорта `app`. Переставишь — привязка движка ломается; сюита краснеет. `pyproject.toml:73` `per-file-ignores = {"tests/conftest.py" = ["E402"]}` существует ровно ради разрешения этого.
-1. `:31-32` временная БД через `tempfile.mkstemp`, `:34` каталог настроек через `tempfile.mkdtemp`.
-2. `:37-44` `importlib.util.spec_from_file_location` грузит `src/app/config.py` НАПРЯМУЮ, минуя `app.__init__`, и регистрируется и КАК `sys.modules['app.config']`, и КАК `sys.modules['src.app.config']`.
-3. `:47-50` патч `_DB_PATH`, `_DB_DIR`, `SETTINGS_DIR`, `SETTINGS_FILE`.
-4. `:58-59` временный `media_dir` плюс `thumbs/`.
-5. `:67-68` только ТЕПЕРЬ `from app import create_app`; `:70-87` один модульный `_app = create_app(settings=_TEST_SETTINGS)`.
-6. `:95-101` Alembic `upgrade head` (читает `script_location` до обнуления `config_file_name`); `:104-110` сырой INSERT `admin`/`admin123` через `sqlite3`; `:113` `_invalidate_users_cache()`.
-
-## ФИКСТУРЫ
-
-* `app` (`:137`), `client` (`:143`, без аутентификации), `auth_client` (`:150`, admin/admin123), `user_client` (`:160`, `regular`/`pass123`).
-* ОДИН общий `_app` и ОДНА временная БД на весь прогон. Тесты НЕ изолированы. Мутируешь `state.settings` — сохрани/верни; именно эта утечка вызывает падения auto_scan. `admin`/`admin123` — сид из сырого SQL во временную БД, а НЕ кред живой БД для e2e.
-
-## ГДЕ ИСКАТЬ
-
-| Файл | Тестов | Покрывает |
+| File | Tests | Covers |
 |---|---|---|
-| `test_unauthorized_access.py` | 85 | Прибивает статик-эллоу-лист: `/static/css/base.css` и `/static/legacy/tagfetch/tagfetch.js` отдают 200, `/static/vue/src/main.ts` и `/static/lib/three.module.js` — 404 (сам файл удалён 2026-10-25, ассерт остаётся стражем против повторного монтирования `/static/lib`) |
-| `test_security_fixes.py` | 65 | traversal в `_safe_media_path` (`src/app/config.py:291`), SSRF, аутентификация thumbs, TOCTOU, утечки ошибок, флаги сессионной куки, security-заголовки. Импортирует хелпер и `app.routes.media`: меняешь одно — меняй другое |
-| `test_misc_remediation.py` | 18 | держит `test_settings_post_keeps_fromimport_references_live` (`:119`), регрессионный тест правки синка настроек на месте (`b7b37ff`) |
-| `test_plugins_security.py` | 6 | AST-защита + SHA-256 манифест + дефолт opt-in. `test_single_instance_lock.py` (2 теста) пользуется только `tmp_path` и никогда не поднимает сервер |
+| `test_unauthorized_access.py` | 85 | Pins the static allow-list: `/static/css/base.css` and `/static/legacy/tagfetch/tagfetch.js` return 200, `/static/vue/src/main.ts` and `/static/lib/three.module.js` return 404 |
+| `test_security_fixes.py` | 65 | `_safe_media_path` (`src/app/config.py:291`) traversal, SSRF, thumbs auth, TOCTOU, error leaks, session-cookie flags, security headers. Imports the helper and `app.routes.media`: change one, change the other |
+| `test_misc_remediation.py` | 18 | holds `test_settings_post_keeps_fromimport_references_live` (`:119`), the regression test for the in-place settings sync fix (`b7b37ff`) |
+| `test_plugins_security.py` | 6 | AST guard + SHA-256 manifest + opt-in default. `test_single_instance_lock.py` (2 tests) uses `tmp_path` only, never boots a server |
 
-## ФИКСАЦИЯ HEAD В ALEMBIC
+## ALEMBIC HEAD-PINNING
 
-Добавление ревизии поверх HEAD ломает 3 сюиты; они хардкодят id ревизий или число шагов.
-* `tests/test_role_migration.py:25` `PREV_REV = '9129b98e22d4'`, используется в `:140`.
-* `tests/test_perf_indexes.py:367` `command.downgrade(cfg, '-3')`, а в `:411` / `:419` утверждается `ver == '2b9efd46e0e3'` / `'9f2c4a1b7e3d'`.
-* `tests/test_migration_source_site.py` держит пин `2b9efd46e0e3` / `9f2c4a1b7e3d` и делает даунгрейд `'-1'` в `:197`.
-* `tests/test_migrations.py:82` — исключение: он вычисляет `get_current_head()` и выживает при новом head.
+Adding a revision at HEAD breaks 3 suites; they hardcode revision ids or step counts.
+* `tests/test_role_migration.py:25` `PREV_REV = '9129b98e22d4'`, used at `:140`.
+* `tests/test_perf_indexes.py:367` `command.downgrade(cfg, '-3')` and `:411` / `:419` assert `ver == '2b9efd46e0e3'` / `'9f2c4a1b7e3d'`.
+* `tests/test_migration_source_site.py` pins `2b9efd46e0e3` / `9f2c4a1b7e3d` and downgrades `'-1'` at `:197`.
+* `tests/test_migrations.py:82` is the exception: it resolves `get_current_head()` and survives a new head.
 
-## КОНВЕНЦИИ
+## CONVENTIONS
 
-* `asyncio_mode=auto`, без марок и декораторов. HTTP-фейки: только `httpx.MockTransport` + `monkeypatch`. `unittest.mock`, `respx`, настоящий HTTP — всё ЗАПРЕЩЕНО. Сброс БД — `DELETE` + `VACUUM`, НИКОГДА `DROP TABLE`, он портит общую временную БД.
-* СФОП ЛИНТА: CI (`.gitea/workflows/ci.yml:36`) гоняет `uv run ruff check tests/` и больше ничего. `pyproject.toml:56-79`: `line-length=120`, `select=["E","F","W","I","UP","B","SIM"]`, `ignore=["E501","B008","SIM108"]`, `quote-style="single"`. Замер 2026-10-16: `tests/` = **0 ошибок** (`All checks passed!`) — последние две с прошлого прохода держали под решение владельца и были исправлены в тот день через `ruff check tests/ --fix`: `F401` неиспользуемый `import json` в `tests/test_vault.py:7` и `W292` нет перевода строки в конце файла в `tests/test_auto_scanned_paths.py:105`. `ruff check src/` в CI НЕ входит и рапортует **127 ошибок**, значит гейтом не является.
-* Зоны «сначала тесты», перед рефакторингом добавляй тест: удалённые загрузчики `src/app/services/tag_resolver.py` (`load_from_e621`, `load_from_danbooru`, `load_from_deepghs`), `src/app/services/tag_extractor.py`, цикл жизни `PluginManager` (его всегда стабят) и `src/app/tasks/{scan_full,scan_quick,tagfetch_gallery,content_search_manager,content_search_jr,tagfetch_comics_enrich}.py`. НЕ весь tasks/: `scan.py`, `scan_helpers.py`, `metrics_snapshot.py`, `find_originals.py`, `tagfetch_comics.py`, `content_search_dl_file.py`, `content_search_dl_manga.py` ПОКРЫТЫ. `workers.py` — НЕ зона «сначала тесты»: `tests/test_workers.py` — 9 тестов с замоканным `ProcessPoolExecutor`.
+* `asyncio_mode=auto`, no marks or decorators. HTTP fakes: `httpx.MockTransport` + `monkeypatch` only. `unittest.mock`, `respx`, real HTTP all BANNED. DB reset is `DELETE` + `VACUUM`, NEVER `DROP TABLE`, it corrupts the shared temp DB.
+* LINT SCOPE: CI (`.gitea/workflows/ci.yml:36`) runs `uv run ruff check tests/` and nothing else. `pyproject.toml:56-79`: `line-length=120`, `select=["E","F","W","I","UP","B","SIM"]`, `ignore=["E501","B008","SIM108"]`, `quote-style="single"`. Measured 2026-10-16: `tests/` = **0 errors** (`All checks passed!`) — the last two had been held for an owner decision since the previous pass and were fixed that day with `ruff check tests/ --fix`: `F401` unused `import json` at `tests/test_vault.py:7` and `W292` no newline at EOF at `tests/test_auto_scanned_paths.py:105`. `ruff check src/` is NOT in CI and reports **127 errors**, so it is not a gate.
+* Tests-first zones, add a test before refactoring: `src/app/services/tag_resolver.py` remote loaders (`load_from_e621`, `load_from_danbooru`, `load_from_deepghs`), `src/app/services/tag_extractor.py`, `PluginManager` lifecycle (only ever stubbed), and `src/app/tasks/{scan_full,scan_quick,tagfetch_gallery,content_search_manager,content_search_jr,tagfetch_comics_enrich}.py`. NOT all of tasks/: `scan.py`, `scan_helpers.py`, `metrics_snapshot.py`, `find_originals.py`, `tagfetch_comics.py`, `content_search_dl_file.py`, `content_search_dl_manga.py` ARE covered. `workers.py` is NOT a tests-first zone: `tests/test_workers.py` has 9 tests with a mocked `ProcessPoolExecutor`.
 
-## АНТИ-ПАТТЕРНЫ
+## ANTI-PATTERNS
 
-* Переставлять импорты `conftest.py`. Ломает привязку движка, вся сюита красная. Мутировать `state.settings` без восстановления — утечка в поздние тесты.
-* `DROP TABLE` в фикстурах или тестах. `unittest.mock`, `respx`, настоящий сетевой доступ. Отключать покрытие ради скорости, `addopts` намеренный.
-* Чинить 5 детерминированных падений мимоходом. Это не флейки, веди их отдельно. Добавление марок `asyncio` или плагинов — чистый шум.
-* Ждать здесь живую БД или сюиту Playwright. Это `static/vue/tests/e2e/` (нужен живущий :5050 и аккаунт ЖИВОЙ БД; спеки расходятся в кредах между собой: `admin/admin` в `admin.spec.ts` против `admin/adminadmin` в `bento-matrix.spec.ts`). Никогда не переиспользовать кред фикстуры pytest `admin/admin123` против живой БД.
+* Reordering `conftest.py`. Breaks engine binding, whole suite red. Mutating `state.settings` without restore leaks into later tests.
+* `DROP TABLE` in fixtures or tests. `unittest.mock`, `respx`, real network. Disabling coverage for speed, `addopts` is intentional.
+* Fixing the 5 deterministic failures as a drive-by. They are not flakes, track separately. Adding `asyncio` marks or plugins is pure noise.
+* Expecting the live DB or the Playwright suite here. That is `static/vue/tests/e2e/` (needs a running :5050 and a LIVE-DB account; its specs disagree with each other on credentials, `admin/admin` in `admin.spec.ts` vs `admin/adminadmin` in `bento-matrix.spec.ts`). Never reuse the pytest `admin/admin123` fixture credential against the live DB.

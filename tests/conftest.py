@@ -18,14 +18,6 @@ from alembic.config import Config
 
 from alembic import command
 
-# ── Логирование: не перетирать хендлеры pytest ──────────────────────────
-#
-# setup_logging() применяет dictConfig, который заменяет хендлеры на
-# перечисленных логгерах. В тестах это отобрало бы записи у caplog и стало
-# бы писать в живой ~/.local/share/MediaVault/mediavault.log. Флаг выключает
-# переконфигурацию целиком; сам setup_logging тестируется отдельно.
-os.environ.setdefault('MEDIAVAULT_LOGGING', 'off')
-
 # ── Patch paths BEFORE any app package import ──────────────────────────
 #
 # This is CRITICAL: importing the `app` package triggers __init__.py,
@@ -142,15 +134,15 @@ atexit.register(_cleanup)
 # ── Fixtures ────────────────────────────────────────────────────────────
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def app():
-    """Return the MediaVault FastAPI application instance (once per suite)."""
+    """Return the MediaVault FastAPI application instance."""
     return _app
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def client(app):
-    """Return a TestClient without authentication (one server, shared)."""
+    """Return a TestClient without authentication."""
     with TestClient(app) as c:
         yield c
 
@@ -189,51 +181,3 @@ def user_client(client):
     assert resp.status_code == 200, f'user login failed: {resp.text}'
     assert resp.json().get('ok') is True, f'unexpected login response: {resp.text}'
     return client
-
-
-# ── Isolation: reset mutations between function-scoped tests ───────────────
-# Session-scoped fixtures share the server; mutations (auto_scan deletes,
-# security_fixes thumbs, settings leaks) must be rolled back. Best-effort:
-# DELETE mutated rows + reset settings file to baseline after each test.
-
-@pytest.fixture(autouse=True)
-def reset_db_isolation(client):
-    yield
-    # Post-test cleanup: rollback DB mutations + reset in-memory auth/state.
-    # Session-scoped fixtures share the server; this prevents leaks from
-    # auth_client/user_client auth cookies and mutation tests.
-    from app.auth import _invalidate_users_cache
-    from app import state as _app_state
-    # Reset auth caches (prevents 401→200 leaks in unauthorized_access tests).
-    _invalidate_users_cache()
-    # Reset plugin manager state (prevents plugin-state leaks).
-    try:
-        _app_state.plugin_manager = None
-        _app_state.plugins_loaded = {}
-    except Exception:
-        pass
-    try:
-        conn = sqlite3.connect(_test_db_path)
-        conn.execute("DELETE FROM file_tags WHERE file_path LIKE '%thumb%'")
-        conn.execute("DELETE FROM scan_history WHERE created_at > '2000-01-01'")
-        conn.execute(
-            "INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-            ['admin', __import__('werkzeug.security').security.generate_password_hash('admin123'), 'admin'],
-        )
-        conn.commit()
-        conn.close()
-    except Exception:
-        pass
-    import json
-    try:
-        with open(os.path.join(_test_settings_dir, 'settings.json'), 'w') as f:
-            json.dump(_TEST_SETTINGS, f)
-    except Exception:
-        pass
-    # Clear any cookies accumulated by auth_client/user_client on the shared client.
-    try:
-        client.cookie_jar.clear()
-        # Force a logout by hitting the logout endpoint (if present) to reset server-side session.
-        client.get('/api/logout', follow_redirects=False)
-    except Exception:
-        pass

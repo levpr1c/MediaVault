@@ -13,9 +13,7 @@ import time
 
 import httpx
 
-from app.logging_setup import get_logger
-
-log = get_logger(__name__)
+from app.helpers import log_debug_red
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +61,7 @@ class JoyReactorHtmlExtractor:
 
     def _log_html_extract_error(self, post_id: int, exc: Exception) -> None:
         """Log a webm-extraction failure (no-login flavor)."""
-        log.debug(
+        log_debug_red(
             "[JoyReactor] webm-экстракция поста %d упала: %s (%s)",
             post_id, type(exc).__name__, exc,
         )
@@ -171,7 +169,7 @@ class JoyReactorHtmlExtractor:
                 if m:
                     image_results.setdefault(int(m.group(1)), {})["preview_url"] = url
             self._image_url_cache[post_id] = image_results
-            log.debug(
+            log_debug_red(
                 "[JoyReactor] webm-экстракция поста %d: найдено URL=%s",
                 post_id, [r["video_url"] for r in result],
             )

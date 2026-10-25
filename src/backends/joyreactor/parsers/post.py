@@ -6,9 +6,7 @@ URLs; the anonymous client keeps the raw text. These helpers implement
 the auth flavor on top of the shared parse_node_common().
 """
 
-from app.logging_setup import get_logger
-
-log = get_logger(__name__)
+from app.helpers import log_debug
 
 from ..models import Post
 from ..transport import JoyReactorTransport, parse_node_common
@@ -103,7 +101,7 @@ def parse_search_post_node(client: JoyReactorTransport, node: dict) -> Post | No
                 if not file_url:
                     # Search не делает HTML-экстракцию: видео-слот остаётся
                     # без file_url, URL видео доступен в file_previews.
-                    log.debug(
+                    log_debug(
                         "[JoyReactor] _parse_search_post_node: видео attr_num=%d не получил file_url (search)",
                         attr_num,
                     )

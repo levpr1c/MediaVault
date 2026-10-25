@@ -22,13 +22,13 @@ from datetime import datetime
 import httpx
 
 from app.config import proxy_client_kwargs
-from app.helpers import log_debug_red, log_error
+from app.logging_setup import get_logger
 
-from .html_extractor import JoyReactorHtmlExtractor, UA
+log = get_logger(__name__)
+
+from .html_extractor import UA, JoyReactorHtmlExtractor
 from .models import Post, PostContent, Tag, User
 from .parsers.image_url import build_full_url, build_preview_url, parse_relay_id
-
-logger = logging.getLogger(__name__)
 
 ENDPOINT = "https://api.joyreactor.cc/graphql"
 MIN_INTERVAL = 0.5  # 500ms between requests
@@ -217,12 +217,12 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
         """
         cause = exc.__cause__
         if cause is not None:
-            log_error(
+            log.error(
                 "[JoyReactor] %s: %s: %r (cause: %s: %r)",
                 ctx, type(exc).__name__, exc, type(cause).__name__, cause,
             )
         else:
-            log_error(
+            log.error(
                 "[JoyReactor] %s: %s: %r",
                 ctx, type(exc).__name__, exc,
             )
@@ -299,7 +299,7 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
                     url = build_full_url(attr_num, img_type, post_slug)
                     pv = build_preview_url(attr_num, img_type, post_slug)
                     if self._LOG_SLUG_FALLBACK:
-                        log_debug_red(
+                        log.debug(
                             '[JoyReactor] slug-fallback url=%s post_id=%s attr=%s',
                             url, numeric_id, attr_num,
                         )
@@ -338,7 +338,7 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
                         url = build_full_url(attr_num, img_type, post_slug)
                         pv = build_preview_url(attr_num, img_type, post_slug)
                         if self._LOG_SLUG_FALLBACK:
-                            log_debug_red(
+                            log.debug(
                                 '[JoyReactor] slug-fallback url=%s post_id=%s attr=%s',
                                 url, numeric_id, attr_num,
                             )

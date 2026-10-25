@@ -300,6 +300,12 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.metrics import register_metrics_middleware
     register_metrics_middleware(app)
 
+    # ── Контекст запроса: request_id + одна строка http.request ──
+    # Регистрируется последним, поэтому оказывается внешним: id привязан
+    # раньше любого другого middleware, а строка пишется после ответа.
+    from .middleware_request import RequestContextMiddleware
+    app.add_middleware(RequestContextMiddleware)
+
     # ── Config shims (for plugins.py) ──
     app.state.config = {
         'DB_DIR': _DB_DIR,
@@ -324,14 +330,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from . import state as _app_state
     _app_state.settings = app.state.settings
 
-    # ── Log level (worker-visible) ──
+    # ── Логирование (worker-visible) ──
     # Granian workers import `app:create_app` and never execute run.py
-    # `__main__`, so a level set only there (incl. `--debug`) never reaches
-    # them and the `mediavault` logger stays at NOTSET → effective WARNING.
-    # Resolve it here from settings so every process logs identically.
-    # Precedence: explicit settings `log_level` wins in workers; CLI
-    # `--debug` affects the main process only unless settings say `debug`.
-    _set_log_level(s.get('log_level', 'info'))
+    # `__main__`, so the logging config must be applied here too. The same
+    # dict is passed to Granian via `log_dictconfig`, so both sides agree.
+    # Precedence: `MEDIAVAULT_LOG_LEVEL` (set by `--debug`) wins; otherwise
+    # the persistent setting decides. Runtime changes go through set_level().
+    from .logging_setup import setup_logging
+    setup_logging(os.environ.get('MEDIAVAULT_LOG_LEVEL') or s.get('log_level', 'info'))
 
     # ── Credential store (Secret Service) ──
     # Реальная инициализация keyring при старте (Phase E): если пользователь
@@ -398,9 +404,13 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception):
-        from .helpers import log_error
+        from .logging_setup import get_logger
         # F-19: never leak str(exc) to /api/ clients — log the traceback instead.
-        log_error('Unhandled exception in %s: %s\n%s', request.url.path, exc, traceback.format_exc())
+        # exc_info=exc рендерит трейсбек рендерером, а не склейкой строк:
+        # строка остаётся полем, а не суррогатом.
+        get_logger(__name__).error(
+            'http.unhandled', path=request.url.path, exc_info=exc,
+        )
         if request.url.path.startswith('/api/'):
             return JSONResponse(
                 status_code=500,
@@ -414,8 +424,9 @@ def create_app(settings: dict | None = None) -> FastAPI:
     # ── Static files ──
     # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
     # (templates/legacy JS/css → /static/{css,dist,favicon,fonts,legacy}).
-    # NOT served: /static/vue (TS/Vue source — build once into dist/) and
-    # /static/lib (vendored three.module.js — dead, no runtime consumers).
+    # NOT served: /static/vue (TS/Vue source — build once into dist/).
+    # /static/lib больше не существует (three.module.js удалён 2026-10-25);
+    # путь остаётся в тесте как страж против повторного монтирования.
     static_dir = os.path.join(_basedir, 'static')
     for sub in ('css', 'dist', 'favicon', 'fonts', 'legacy'):
         sub_dir = os.path.join(static_dir, sub)

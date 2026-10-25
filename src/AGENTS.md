@@ -1,11 +1,11 @@
-# src/ — process entry, packaging boundary, schema
+# src/ — вход в процесс, граница упаковки, схема
 
-`src/` is NOT an importable Python package: `pyproject.toml:51` sets `[tool.uv] package = false`.
-So there is no `src.__init__`, no `src.` prefix anywhere, and pytest puts this directory on the path
-with `pythonpath = ["src"]` (`pyproject.toml:85`). Every import in the tree is `from app import ...`.
-Two files live at this level and only these two; everything else is delegated to a child directory.
+`src/` — НЕ импортируемый Python-пакет: `pyproject.toml:51` ставит `[tool.uv] package = false`.
+Поэтому нет ни `src.__init__`, ни префикса `src.` нигде, а pytest добавляет этот каталог на путь
+через `pythonpath = ["src"]` (`pyproject.toml:85`). Каждый импорт в дереве — `from app import ...`.
+На этом уровне живут два файла и только эти два; всё остальное делегировано дочерним каталогам.
 
-## STRUCTURE
+## СТРУКТУРА
 
 ```
 src/                              # 104 tracked .py / 23114 LOC, 11 subdirs (git ls-files)
@@ -18,57 +18,67 @@ src/                              # 104 tracked .py / 23114 LOC, 11 subdirs (git
 └── plugins/                      # 3 .py / 725 — BasePlugin ABC + PluginManager + AST guard
 ```
 
-## WHERE TO LOOK
+## ГДЕ ИСКАТЬ
 
-| Want | Where |
+| Ищем | Где |
 |---|---|
-| `sys.path.insert()` that makes `app` importable from a bare `python src/run.py` | `run.py:14` |
-| Docstring claims `workers=auto(cpu_count)` and advertises `--workers 4`: **both STALE** | `run.py:5`, `:7` |
-| `--workers` parsed, then discarded; `workers = 1` hard-forced | `run.py:81-82`, `:91-92` |
-| `--port` default 5050 · `--bind` default from `settings['deployment']` | `run.py:74`, `:60-68`, `:94-96` |
-| Exclusive `flock` on `{DB_DIR}/.mediavault.lock`; `SystemExit(2)` on contention | `run.py:20`, `:100`, `:54` |
+| `sys.path.insert()`, делающий `app` импортируемым из голого `python src/run.py` | `run.py:14` |
+| docstring заявляет `workers=auto(cpu_count)` и рекламирует `--workers 4`: **оба пункта УСТАРЕЛИ** | `run.py:5`, `:7` |
+| `--workers` разбирается, затем отбрасывается; `workers = 1` жёстко вменён | `run.py:81-82`, `:91-92` |
+| `--port` по умолчанию 5050 · `--bind` по умолчанию из `settings['deployment']` | `run.py:74`, `:60-68`, `:94-96` |
+| Эксклюзивный `flock` на `{DB_DIR}/.mediavault.lock`; `SystemExit(2)` при конфликте | `run.py:20`, `:100`, `:54` |
 | Granian `Server('app:create_app', factory=True, workers=1)` | `run.py:106-115` |
-| `keyring` import is optional (`_HAVE_KEYRING`); every method swallows exceptions | `credential_store.py:11-15`, `:33-37` |
-| Credential store uses the sanctioned `log_*` facade, not stdlib `logging` | `credential_store.py:9` |
+| импорт `keyring` опционален (`_HAVE_KEYRING`); каждый метод глотает исключения | `credential_store.py:11-15`, `:33-37` |
+| credential store использует санкционированный фасад `log_*`, а не stdlib `logging` | `credential_store.py:9` |
 | `script_location = %(here)s/alembic` · `prepend_sys_path = .` | `alembic.ini:8`, `:21` |
-| `sqlalchemy.url` is a dead placeholder, never read | `alembic.ini:89` |
-| `package = false` · `pythonpath` · coverage always on | `pyproject.toml:51`, `:85`, `:90` |
+| `sqlalchemy.url` — мёртвый placeholder, никогда не читается | `alembic.ini:89` |
+| `package = false` · `pythonpath` · покрытие всегда включено | `pyproject.toml:51`, `:85`, `:90` |
 
-## CONVENTIONS
+## СОГЛАШЕНИЯ
 
-- **This directory owns process lifecycle and nothing else.** No route, no service, no SQL, no ORM
-  model lives here. If a change needs one, it goes in a child; `app/` already has a subdirectory for
-  every kind of work.
-- **`run.py` is the single bootstrap path.** `app:create_app` is handed to Granian as a factory
-  string, so the app is constructed inside the server worker, not at import of `run.py`.
-- **`alembic.ini` stays inside `src/`.** `prepend_sys_path = .` resolves against the ini's own
-  directory, so `python -c "import app"` works only when cwd is `src/`. Moving the ini breaks the CLI
-  without touching a single migration.
-- **Credentials are opt-in hardening, never encryption.** `KeyringStore` needs the `keyring` package;
-  without it every secret is plaintext in `settings.json`. `os.chmod 0600` on that file is
-  best-effort and silently skipped on non-POSIX.
-- **Logging surfaces are split by directory, deliberately.** `app/` and `credential_store.py` use the
-  `log_*` facade; `backends/joyreactor/` uses stdlib `logger.*` (legacy). A new top-level module picks
-  `log_*`, which means importing `app.helpers` from here is correct.
+- **Этот каталог владеет жизненным циклом процесса и больше ничем.** Здесь нет ни роутов, ни
+  сервисов, ни SQL, ни ORM-моделей. Если правке нужен один из них, она идёт в дочерний каталог;
+  у `app/` уже есть подкаталог под каждый вид работы.
+- **`run.py` — единственный путь бутстрапа.** `app:create_app` передаётся в Granian как
+  factory-строка, поэтому приложение конструируется внутри серверного воркера, а не при импорте `run.py`.
+- **`alembic.ini` остаётся внутри `src/`.** `prepend_sys_path = .` разрешается относительно каталога
+  самого ini, так что `python -c "import app"` работает только при cwd=`src/`. Перенос ini ломает CLI,
+  не тронув ни одной миграции.
+- **Учётные данные — opt-in укрепление, но не шифрование.** `KeyringStore` требует пакет `keyring`;
+  без него любой секрет лежит открытым текстом в `settings.json`. `os.chmod 0600` на этом файле —
+  best-effort и молча пропускается на не-POSIX.
+- **Логирование: один конфиг, много поверхностей (P0, 2026-10-25).** Весь конфиг —
+  `app/logging_setup.py`: `setup_logging(level)`, `granian_dictconfig()` для
+  `Server(log_dictconfig=...)`, `get_logger(__name__)`, `set_level(level)`. Это единственный
+  `dictConfig` в приложении; ничего не настраивается на импорте. Формат один для консоли и файла,
+  уровень ставится на хендлерах. `app/helpers.py` — временный адаптер к `mediavault`-логгеру (без ANSI,
+  без `log_request`), он удаляется в фазе P3, когда все вызовы перейдут на
+  `log = get_logger(__name__)`; до тех пор импортировать `app.helpers` корректно.
+  `backends/joyreactor/` всё ещё на stdlib `logger.*` (14 мест) и до P3 теряет `info`/`debug`,
+  потому что его имена (`backends.joyreactor.*`) не висят на ветке `mediavault`.
+  HTTP-запросы обслуживает `app/middleware_request.py`: одна строка `http.request` на запрос,
+  `X-Request-ID` в ответе, id в contextvars — поэтому вложенные записи обработчика подхватывают его
+  сами. Статика логируется на DEBUG.
 
-## ANTI-PATTERNS (THIS PROJECT)
+## АНТИ-ПАТТЕРНЫ (ЭТОТ ПРОЕКТ)
 
-- **Never** add `src/__init__.py` or install `src` as a package. `package = false` and the
-  `from app import ...` idiom depend on `src/` being a plain path root.
-- **Never** let `--workers` take effect. Two workers open two engines on one SQLite file and diverge
-  in WAL state; `run.py:20-38` exists because `:5050` allows `SO_REUSEPORT` co-bind, so the second
-  instance starts silently. The lock file is the guard, the worker count is the mitigation.
-- **Never** touch `alembic.ini:89` or add a second config file. Migration DB redirection goes through
-  `MEDIAVAULT_ALEMBIC_DB_PATH` only (see `src/alembic/AGENTS.md`).
-- **Never** run the alembic CLI from the repo root: `cwd=src` with `-c alembic.ini`, not
-  `-c src/alembic.ini`. See `src/alembic/AGENTS.md` for the full schema rules.
-- **Never** reorder `tests/conftest.py` imports. `app/database.py` builds the async engine at import
-  time (`database.py:57-61`); conftest pre-registers a patched `app.config` via `importlib` before any
-  app import can happen, and the sequence is load-bearing.
-- **Never** put a credential in code, an env var, or a new store. There is no encryption layer to add
-  to; either the OS keyring holds it or `settings.json` does.
+- **Никогда** не добавляйте `src/__init__.py` и не ставьте `src` как пакет. `package = false` и
+  идиома `from app import ...` держатся на том, что `src/` — простой корень путей.
+- **Никогда** не давайте `--workers` подействовать. Два воркера откроют два движка на одном
+  SQLite-файле и разойдутся в WAL-состоянии; `run.py:20-38` существует потому, что `:5050`
+  допускает совместный биндинг через `SO_REUSEPORT`, и второй инстанс стартует молча. Lock-файл —
+  гард, а число воркеров — смягчение.
+- **Никогда** не трогайте `alembic.ini:89` и не добавляйте второй конфиг. Перенаправление БД для
+  миграций идёт только через `MEDIAVAULT_ALEMBIC_DB_PATH` (см. `src/alembic/AGENTS.md`).
+- **Никогда** не запускайте alembic CLI из корня репозитория: `cwd=src` с `-c alembic.ini`, а не
+  `-c src/alembic.ini`. Полные правила схемы — в `src/alembic/AGENTS.md`.
+- **Никогда** не меняйте порядок импортов в `tests/conftest.py`. `app/database.py` строит async-движок
+  при импорте (`database.py:57-61`); conftest через `importlib` заранее регистрирует патченный
+  `app.config` до любого импорта приложения, и эта последовательность несущая.
+- **Никогда** не кладите секрет в код, env-переменную или новый store. Слоя шифрования, к которому
+  можно что-то добавить, нет: секрет держит либо OS keyring, либо `settings.json`.
 
-## COMMANDS
+## КОМАНДЫ
 
 ```bash
 uv run python src/run.py                 # :5050, exclusive flock, SystemExit(2) if already running
@@ -78,25 +88,26 @@ uv run pytest tests/ -q                  # coverage is on by addopts; nothing fo
 uv run ruff check tests/                 # CI lint scope is tests/ only, src/ is not gated
 ```
 
-## NOTES
+## ЗАМЕТКИ
 
-- Only two env vars CONFIGURE the app: `VAULT_PASSWORD`, read once in
-  `app/__init__.py:358`, and `MEDIAVAULT_ALEMBIC_DB_PATH`, read in `alembic/env.py:23`. Neither is a
-  general config mechanism — but the process environment is not otherwise sealed: `app/config.py:98-100`
-  honours `NO_PROXY`/`no_proxy`, `app/services/thumbnail.py:71` reads `FONTCONFIG_PATH`, and
-  `app/config.py:83` copies all of `os.environ`.
-- `run.py:5` and `run.py:7` document a multi-worker CLI that no longer exists. The `:91-92` discard is
-  the truth; if you ever re-enable workers, that lock logic and the docstring both have to change.
-- `credential_store.py` has no test-visible fallback class: the plaintext path is just "keyring absent,
-  read `settings.json`". Treat it as a silent downgrade, and never assume a secret was stored safely.
-- `src/app/AGENTS.md`, `src/backends/AGENTS.md`, `src/app/routes/AGENTS.md` and the two remaining
-  `src/app/*` files own their directories. Schema questions belong to `src/alembic/AGENTS.md`, HTTP to
-  `src/app/routes/AGENTS.md`, and neither is restated here.
-- Measured 2026-10-16 at `e7e60de` + the 13 commits that committed the dirty tree (the earlier 2026-10-02
-  pass cited `7704f5d`, 22 commits behind). The tree is clean now, so these counts are `git ls-files`
-  AND `find` at once — including the head revision
-  `alembic/versions/9f2c4a1b7e3d_add_source_site.py`, which was untracked when it was first measured and
-  used to be excluded.
-- **This file is NOT git-ignored any more.** `.gitignore:53` lists only `templates/AGENTS.md`; the
-  `src/AGENTS.md` entry was removed on 2026-10-03 (see `.gitignore:50-51`), and this file is tracked
-  now, exactly like its 18 sibling KBs. Edit it in place like any other KB.
+- Приложение КОНФИГУРИРУЮТ только две env-переменные: `VAULT_PASSWORD`, читаемая один раз в
+  `app/__init__.py:358`, и `MEDIAVAULT_ALEMBIC_DB_PATH`, читаемая в `alembic/env.py:23`. Универсального
+  механизма конфигурации из них не получается — но и окружение процесса не изолировано: `app/config.py:98-100`
+  чтит `NO_PROXY`/`no_proxy`, `app/services/thumbnail.py:71` читает `FONTCONFIG_PATH`, а
+  `app/config.py:83` копирует весь `os.environ`.
+- `run.py:5` и `run.py:7` документируют много-воркерный CLI, которого больше нет. Отбрасывание на
+  `:91-92` — правда; если когда-нибудь снова включите воркеров, менять нужно и lock-логику, и docstring.
+- В `credential_store.py` нет тест-видимого fallback-класса: plaintext-путь — просто «keyring
+  отсутствует, читай `settings.json`». Считайте это тихим деградированием и никогда не полагайте,
+  что секрет сохранён безопасно.
+- `src/app/AGENTS.md`, `src/backends/AGENTS.md`, `src/app/routes/AGENTS.md` и два оставшихся файла
+  `src/app/*` владеют своими каталогами. Вопросы схемы — к `src/alembic/AGENTS.md`, HTTP — к
+  `src/app/routes/AGENTS.md`; ни то ни другое здесь не повторяется.
+- Замер 2026-10-16 на `e7e60de` + 13 коммитов, закоммитивших грязное дерево (прошедший замер
+  2026-10-02 цитировал `7704f5d`, отставая на 22 коммита). Рабочее дерево теперь чистое, так что эти
+  счётчики — одновременно `git ls-files` И `find` — включая head-ревизию
+  `alembic/versions/9f2c4a1b7e3d_add_source_site.py`, которая при первом замере была не в git и
+  раньше исключалась из счёта.
+- **Этот файл больше НЕ в .gitignore.** `.gitignore:53` перечисляет только `templates/AGENTS.md`;
+  запись про `src/AGENTS.md` удалена 2026-10-03 (см. `.gitignore:50-51`), и этот файл теперь в git,
+  как и его 18 родственных баз знаний. Правьте его на месте, как любую другую базу знаний.

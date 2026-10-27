@@ -115,7 +115,7 @@ function getMoreCount(r: CsResultWithSource): number {
 <template>
   <div
     class="cs-card"
-    :class="{ 'is-entering': entering }"
+    :class="{ 'is-leaving': leaving, 'is-entering': entering }"
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >
@@ -424,9 +424,14 @@ function getMoreCount(r: CsResultWithSource): number {
   animation: cs-card-enter 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
+@keyframes cs-card-leave {
+  0%   { opacity: 1; transform: translateX(0); }
+  100% { opacity: 0; transform: translateX(-40px); }
+}
+
 @keyframes cs-card-enter {
-  0%   { opacity: 0.4; transform: scale(0.9); filter: blur(6px); }
-  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+  0%   { opacity: 0; transform: translateX(40px); }
+  100% { opacity: 1; transform: translateX(0); }
 }
 
 </style>

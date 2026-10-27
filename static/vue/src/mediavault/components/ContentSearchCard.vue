@@ -115,7 +115,6 @@ function getMoreCount(r: CsResultWithSource): number {
 <template>
   <div
     class="cs-card"
-    :class="{ 'is-leaving': leaving, 'is-entering': entering }"
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >

@@ -68,6 +68,7 @@ const loadedImages = ref(new Set<string>())
 const shownItems = ref<CsResultWithSource[]>([])
 const shownPage = ref(1)
 const leaving = ref(false)
+const entering = ref(false)
 const animVariant = ref<'left' | 'right'>(Math.random() < 0.5 ? 'left' : 'right')
 let transitionStart = 0
 
@@ -768,6 +769,8 @@ watch(pageItems, (next) => {
       shownItems.value = [...next]
       shownPage.value = currentPage.value
       leaving.value = false
+      entering.value = true
+      window.setTimeout(() => { entering.value = false }, 800)
     }, wait)
   } else {
     shownItems.value = [...next]
@@ -837,6 +840,7 @@ watch(pageItems, (next) => {
       :page-size="pageSize"
       :current-page="shownPage"
       :leaving="leaving"
+      :entering="entering"
       :anim-variant="animVariant"
       :cat-colors="catColors"
       :source-labels="sourceLabels"

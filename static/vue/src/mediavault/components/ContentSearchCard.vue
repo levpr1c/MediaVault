@@ -13,6 +13,7 @@ import { proxiedCdnUrl } from '../../shared/cdnProxy'
 const props = defineProps<{
   item: CsResultWithSource
   leaving?: boolean
+  entering?: boolean
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
@@ -114,6 +115,7 @@ function getMoreCount(r: CsResultWithSource): number {
 <template>
   <div
     class="cs-card"
+    :class="{ 'is-leaving': leaving, 'is-entering': entering }"
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >
@@ -345,15 +347,11 @@ function getMoreCount(r: CsResultWithSource): number {
 
 .cs-card-thumb img {
   opacity: 0;
-  transform: scale(0.5);
-  filter: blur(8px);
-  transition: transform 0.5s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.5s 0.3s ease, filter 0.5s 0.3s ease;
+  transition: opacity 0.5s 0.3s ease;
 }
 
 .cs-card-thumb img.loaded {
   opacity: 1;
-  transform: scale(1);
-  filter: blur(0);
 }
 
 .cs-card-thumb.is-leaving img {
@@ -414,6 +412,27 @@ function getMoreCount(r: CsResultWithSource): number {
 .cs-card-thumb:not(.anim-right) img.loaded {
   transform: scale(1);
   filter: blur(0);
+}
+
+
+
+.cs-card.is-leaving {
+  animation: cs-card-leave 0.4s ease-in forwards;
+}
+
+.cs-card.is-entering {
+  animation: cs-card-enter 0.8s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes cs-card-leave {
+  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
+  50%  { opacity: 0.6; transform: scale(0.85); filter: blur(4px); }
+  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
+}
+
+@keyframes cs-card-enter {
+  0%   { opacity: 0; transform: scale(0.5); filter: blur(8px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 
 </style>

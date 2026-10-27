@@ -24,6 +24,7 @@ const props = defineProps<{
   pageSize: number
   currentPage: number
   leaving?: boolean
+  animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
   pluginSourceTypes: Record<string, string>
@@ -61,6 +62,7 @@ function onCardImgLoad(id: string | number): void {
         <ContentSearchCard
           :item="item"
           :leaving="props.leaving"
+          :anim-variant="props.animVariant"
           :cat-colors="props.catColors"
           :source-labels="props.sourceLabels"
           :plugin-source-types="props.pluginSourceTypes"

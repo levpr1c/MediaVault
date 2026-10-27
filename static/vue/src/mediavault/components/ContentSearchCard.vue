@@ -13,6 +13,7 @@ import { proxiedCdnUrl } from '../../shared/cdnProxy'
 const props = defineProps<{
   item: CsResultWithSource
   leaving?: boolean
+  animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
   pluginSourceTypes: Record<string, string>
@@ -116,7 +117,7 @@ function getMoreCount(r: CsResultWithSource): number {
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >
-    <div class="cs-card-thumb" :class="{ 'is-leaving': leaving }">
+    <div class="cs-card-thumb" :class="{ 'is-leaving': leaving, 'anim-right': animVariant === 'right' }">
       <div
         v-if="getPreviewUrl(item)"
         :class="['cs-card-skeleton', { loaded }]"
@@ -344,8 +345,8 @@ function getMoreCount(r: CsResultWithSource): number {
 
 .cs-card-thumb img {
   opacity: 0;
-  transform: scale(0.8) rotate(90deg);
-  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.5s ease;
+  transform: scale(0.5) rotate(-45deg);
+  transition: transform 0.5s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.5s 0.3s ease;
 }
 
 .cs-card-thumb img.loaded {
@@ -354,12 +355,13 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 .cs-card-thumb.is-leaving img {
-  animation: cs-leave-hyper 0.3s ease-in forwards;
+  animation: cs-leave-hyper 0.4s ease-in forwards;
 }
 
 @keyframes cs-leave-hyper {
   0%   { opacity: 1; transform: scale(1) rotate(0deg); }
-  100% { opacity: 0; transform: scale(0.8) rotate(-45deg); }
+  50%  { opacity: 0.6; transform: scale(0.65) rotate(-45deg); }
+  100% { opacity: 0; transform: scale(0.5) rotate(90deg); }
 }
 
 .cs-card-thumb.is-leaving .cs-card-skeleton,
@@ -379,6 +381,23 @@ function getMoreCount(r: CsResultWithSource): number {
   .cs-card-thumb.is-leaving .cs-card-skeleton {
     animation: none;
   }
+}
+
+
+
+/* ── Right variant (mirrored) ── */
+.cs-card-thumb.anim-right img {
+  transform: scale(0.5) rotate(45deg);
+}
+
+.cs-card-thumb.anim-right.is-leaving img {
+  animation: cs-leave-hyper-r 0.4s ease-in forwards;
+}
+
+@keyframes cs-leave-hyper-r {
+  0%   { opacity: 1; transform: scale(1) rotate(0deg); }
+  50%  { opacity: 0.6; transform: scale(0.65) rotate(45deg); }
+  100% { opacity: 0; transform: scale(0.5) rotate(-90deg); }
 }
 
 </style>

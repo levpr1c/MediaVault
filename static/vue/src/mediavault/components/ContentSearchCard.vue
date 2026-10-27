@@ -400,4 +400,15 @@ function getMoreCount(r: CsResultWithSource): number {
   100% { opacity: 0; transform: scale(0.5) rotate(-90deg); }
 }
 
+
+
+.cs-card-thumb.anim-right img.loaded {
+  transform: scale(1) rotate(0deg);
+}
+
+.cs-card-thumb.anim-left img.loaded,
+.cs-card-thumb:not(.anim-right) img.loaded {
+  transform: scale(1) rotate(0deg);
+}
+
 </style>

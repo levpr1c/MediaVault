@@ -12,6 +12,7 @@ import { proxiedCdnUrl } from '../../shared/cdnProxy'
  */
 const props = defineProps<{
   item: CsResultWithSource
+  leaving?: boolean
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
   pluginSourceTypes: Record<string, string>
@@ -115,7 +116,7 @@ function getMoreCount(r: CsResultWithSource): number {
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >
-    <div class="cs-card-thumb">
+    <div class="cs-card-thumb" :class="{ 'is-leaving': leaving }">
       <div
         v-if="getPreviewUrl(item)"
         :class="['cs-card-skeleton', { loaded }]"
@@ -123,6 +124,7 @@ function getMoreCount(r: CsResultWithSource): number {
       <img
         v-if="getPreviewUrl(item)"
         :src="getPreviewUrl(item)"
+        :class="{ loaded }"
         alt=""
         loading="lazy"
         @load="emit('img-load', item.id)"
@@ -338,4 +340,45 @@ function getMoreCount(r: CsResultWithSource): number {
   font-size: 10px;
   color: var(--text2, #888);
 }
+
+
+.cs-card-thumb img {
+  opacity: 0;
+  transform: scale(0.8) rotate(90deg);
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.5s ease;
+}
+
+.cs-card-thumb img.loaded {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.cs-card-thumb.is-leaving img {
+  animation: cs-leave-hyper 0.3s ease-in forwards;
+}
+
+@keyframes cs-leave-hyper {
+  0%   { opacity: 1; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(0.8) rotate(-45deg); }
+}
+
+.cs-card-thumb.is-leaving .cs-card-skeleton,
+.cs-card-thumb.is-leaving .cs-card-skeleton.loaded {
+  opacity: 1;
+  pointer-events: auto;
+  animation: cs-rainbow-shimmer 2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-card-thumb img,
+  .cs-card-thumb.is-leaving img {
+    transition: none;
+    transform: none;
+    opacity: 1;
+  }
+  .cs-card-thumb.is-leaving .cs-card-skeleton {
+    animation: none;
+  }
+}
+
 </style>

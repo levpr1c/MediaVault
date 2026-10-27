@@ -39,7 +39,7 @@ interface LbInstance {
 // ── Hooks ───────────────────────────────────────────────────────
 
 const {
-  query, allResults, currentPage, pageSize, hasMore, loading,
+  query, allResults, currentPage, pageSize, loading,
   catColors, nhentaiWarning, error,
   totalPages, pageItems,
   search, goToPage, setPageSize, setSelectedSites,
@@ -55,14 +55,20 @@ const {
 
 const cardSize = ref<CardSize>('m')
 
-/** Dummy items array for skeleton loading state, reactive to pageSize */
-const skeletonItems = computed(() => Array.from({ length: pageSize.value }, (_, i) => i))
-
 // ── Local State ─────────────────────────────────────────────────
 
 const searchInput = ref(query.value)
 const aiFilter = ref(false)
 const loadedImages = ref(new Set<string>())
+
+// ── Page-transition animation state ─────────────────────────────
+// Keep painting the previous page while the next one loads, so the grid
+// never collapses to empty and the leave→enter animation has something
+// to act on.
+const shownItems = ref<CsResultWithSource[]>([])
+const shownPage = ref(1)
+const leaving = ref(false)
+let transitionStart = 0
 
 // ── Source Checkboxes ───────────────────────────────────────────
 
@@ -128,12 +134,12 @@ function onCardSize(s: CardSize): void {
 }
 
 function onPageSizeChange(size: number): void {
+  // Page size only changes how the SAME cached API blocks are sliced, so this
+  // is instant and costs no request unless the new page reaches past what we
+  // have. The hypothetical page count follows the server total, which is why
+  // 30 → 90 no longer collapses it.
   setPageSize(size)
-  // Reset hasMore and refetch because pageSize change may need more results
-  if (query.value.trim()) {
-    hasMore.value = true
-    search(query.value, aiFilter.value)
-  }
+  if (query.value.trim()) void goToPage(currentPage.value)
 }
 
 function onImgLoad(id: string | number): void {
@@ -286,8 +292,11 @@ function serverDownloadItem(item: LightboxFile): void {
 function deviceDownloadItem(item: LightboxFile): void {
   const url = item.path
   if (!url) return
+  // Guard against relative/empty URLs that would trigger
+  // "Request URL is missing an http/https protocol".
+  const href = /^https?:\/\//i.test(url) || url.startsWith('/') ? url : '/' + url
   const a = document.createElement('a')
-  a.href = url
+  a.href = href
   a.download = (item.name || 'download').split('/').pop() || 'download'
   a.rel = 'noopener'
   document.body.appendChild(a)
@@ -299,10 +308,11 @@ function deviceDownloadItem(item: LightboxFile): void {
 
 function showLightbox(index: number): void {
   const { catList, tagToCat } = buildCategoryMaps()
-  const items = allResults.value.map(r => resultToLightboxItem(r))
-  const csPageStart = (currentPage.value - 1) * pageSize.value
-
-  const lbIndex = csPageStart + index
+  // Only the current page is downloaded, so the lightbox navigates within it.
+  // (Previously this indexed into the flat allResults array, which no longer
+  // corresponds to a page — pages are now fetched sparsely.)
+  const items = (shownItems.value.length ? shownItems.value : pageItems.value).map(r => resultToLightboxItem(r))
+  const lbIndex = Math.max(0, Math.min(index, items.length - 1))
 
   // W5-7: permitted roles get the server onDownload; everyone else gets a
   // device onDownload (direct anchor) iff the preset shows it. LightboxPanel
@@ -682,7 +692,7 @@ function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
 
 // ── Pagination Computed ─────────────────────────────────────────
 
-const showPagination = computed(() => allResults.value.length > 0)
+const showPagination = computed(() => totalPages.value > 1 || pageItems.value.length > 0)
 
 // ── Init: Read URL params + fetch plugin sources ────────────────
 
@@ -728,9 +738,40 @@ watch(sources, () => {
   initSourceState()
 })
 
-// Reset loaded images set when page items change
-watch(pageItems, () => {
+// NOTE: We DO NOT reset loadedImages on page change anymore.
+// This was causing skeleton to flash for images that were already loaded.
+// The loadedImages Set now persists across pagination to preserve loaded state.
+// watch(pageItems, () => {
+//   loadedImages.value = new Set()
+// })
+
+// ── Page-transition orchestration ──────────────────────────────
+// 1) page change → leaving=true, keep shownItems (old page) painted.
+watch(currentPage, (n, o) => {
+  if (n === o) return
+  leaving.value = true
+  transitionStart = (typeof performance !== 'undefined' ? performance.now() : Date.now())
+  // Reset loaded state so the incoming page's photos fade in (enter anim)
+  // instead of popping in instantly from the cache.
   loadedImages.value = new Set()
+})
+
+// 2) new page data arrives → hold old items for the leave animation,
+//    then swap to the new items and clear `leaving`.
+watch(pageItems, (next) => {
+  if (!next || next.length === 0) return
+  if (leaving.value) {
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transitionStart
+    const wait = Math.max(0, 300 - elapsed)
+    window.setTimeout(() => {
+      shownItems.value = [...next]
+      shownPage.value = currentPage.value
+      leaving.value = false
+    }, wait)
+  } else {
+    shownItems.value = [...next]
+    shownPage.value = currentPage.value
+  }
 })
 
 // MasonryWall has :key="pageSize" to force full re-render on page size change
@@ -781,19 +822,20 @@ watch(pageItems, () => {
     />
 
     <!-- Empty state -->
-    <div v-if="!loading && allResults.length === 0 && query" class="cs-empty">
+    <div v-if="!loading && pageItems.length === 0 && query" class="cs-empty">
       No results found for "{{ query }}"
     </div>
 
-    <!-- Results (skeleton while loading, cards otherwise) -->
+    <!-- Results (each card manages its own skeleton; navigation is paginated) -->
     <ContentSearchResults
       :loading="loading"
-      :skeleton-items="skeletonItems"
       :column-width="CARD_WIDTHS[cardSize]"
       :gap="10"
       :row-major="true"
-      :page-items="pageItems"
+      :page-items="shownItems"
       :page-size="pageSize"
+      :current-page="shownPage"
+      :leaving="leaving"
       :cat-colors="catColors"
       :source-labels="sourceLabels"
       :plugin-source-types="pluginSourceTypes"

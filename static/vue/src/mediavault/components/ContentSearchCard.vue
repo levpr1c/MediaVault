@@ -426,11 +426,11 @@ function getMoreCount(r: CsResultWithSource): number {
 
 @keyframes cs-card-leave {
   0%   { opacity: 1; transform: translateX(0); }
-  100% { opacity: 0; transform: translateX(-40px); }
+  100% { opacity: 0; transform: translateX(-120px); }
 }
 
 @keyframes cs-card-enter {
-  0%   { opacity: 0; transform: translateX(40px); }
+  0%   { opacity: 0; transform: translateX(120px); }
   100% { opacity: 1; transform: translateX(0); }
 }
 

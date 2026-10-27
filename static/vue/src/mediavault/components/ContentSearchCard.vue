@@ -425,13 +425,13 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 @keyframes cs-card-leave {
-  0%   { opacity: 1; transform: translateX(0); }
-  100% { opacity: 0; transform: translateX(-120px); }
+  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: scale(0.9); filter: blur(6px); }
 }
 
 @keyframes cs-card-enter {
-  0%   { opacity: 0; transform: translateX(120px); }
-  100% { opacity: 1; transform: translateX(0); }
+  0%   { opacity: 0; transform: scale(0.9); filter: blur(6px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 
 </style>

@@ -424,8 +424,8 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 @keyframes cs-card-enter {
-  0%   { opacity: 0.7; transform: scale(0.97); }
-  100% { opacity: 1; transform: scale(1); }
+  0%   { opacity: 0.4; transform: scale(0.9); filter: blur(6px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 
 </style>

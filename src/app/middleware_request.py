@@ -86,12 +86,14 @@ class RequestContextMiddleware:
         try:
             await self.app(scope, receive, send_wrapper)
         except Exception:
-            self._emit('error', method, path, 500, started, exc_info=True)
+            extra = dict((scope.get('state') or {}).get('log_extra') or {})
+            self._emit('error', method, path, 500, started, exc_info=True, **extra)
             raise
         else:
             status = status_box['status']
             if status is not None:
-                self._emit(self._level_for(status), method, path, status, started)
+                extra = dict((scope.get('state') or {}).get('log_extra') or {})
+                self._emit(self._level_for(status), method, path, status, started, **extra)
         finally:
             structlog.contextvars.reset_contextvars(**tokens)
 

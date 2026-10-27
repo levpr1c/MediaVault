@@ -51,7 +51,22 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
     filter_ai = request.query_params.get('filter_ai', '0') == '1'
     log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d sites=%s filter_ai=%d user=%s',
                   q, page, sites_param, filter_ai, user.get('username', ''))
-    return await search_content(q, page, sites_param, filter_ai, request)
+
+    request.state.log_extra = {'sources': sites_param, 'q': q[:80], 'page': page}
+    data = await search_content(q, page, sites_param, filter_ai, request)
+    try:
+        results = data.get('results', {}) if isinstance(data, dict) else {}
+        counts = ','.join(
+            f"{k}:{len((v or {}).get('results') or [])}" for k, v in (results or {}).items()
+        )
+        total = data.get('total') if isinstance(data, dict) else None
+        request.state.log_extra = {
+            'sources': sites_param, 'q': q[:80], 'page': page,
+            'found': counts, 'total': total,
+        }
+    except Exception:
+        pass
+    return data
 
 
 @content_search_router.get('/api/content-mgmt/plugin-sources', response_model=PluginSourcesResponse)

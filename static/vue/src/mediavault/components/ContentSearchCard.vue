@@ -178,7 +178,7 @@ function getMoreCount(r: CsResultWithSource): number {
   background: var(--surface, #1a1a1a);
   border: 1px solid var(--border, #333);
   cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.3s ease, opacity 0.3s ease;
 }
 
 .cs-card:hover {

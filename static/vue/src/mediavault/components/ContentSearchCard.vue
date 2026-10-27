@@ -13,6 +13,7 @@ import { proxiedCdnUrl } from '../../shared/cdnProxy'
 const props = defineProps<{
   item: CsResultWithSource
   leaving?: boolean
+  entering?: boolean
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
@@ -414,6 +415,17 @@ function getMoreCount(r: CsResultWithSource): number {
 .cs-card-thumb:not(.anim-right) img.loaded {
   transform: scale(1);
   filter: blur(0);
+}
+
+
+
+.cs-card.is-entering {
+  animation: cs-card-enter 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes cs-card-enter {
+  0%   { opacity: 0.7; transform: scale(0.97); }
+  100% { opacity: 1; transform: scale(1); }
 }
 
 </style>

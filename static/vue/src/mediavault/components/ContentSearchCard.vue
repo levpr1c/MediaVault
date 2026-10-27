@@ -345,13 +345,15 @@ function getMoreCount(r: CsResultWithSource): number {
 
 .cs-card-thumb img {
   opacity: 0;
-  transform: scale(0.5) rotate(-45deg);
-  transition: transform 0.5s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.5s 0.3s ease;
+  transform: scale(0.5);
+  filter: blur(8px);
+  transition: transform 0.5s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.5s 0.3s ease, filter 0.5s 0.3s ease;
 }
 
 .cs-card-thumb img.loaded {
   opacity: 1;
-  transform: scale(1) rotate(0deg);
+  transform: scale(1);
+  filter: blur(0);
 }
 
 .cs-card-thumb.is-leaving img {
@@ -359,9 +361,9 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 @keyframes cs-leave-hyper {
-  0%   { opacity: 1; transform: scale(1) rotate(0deg); }
-  50%  { opacity: 0.6; transform: scale(0.65) rotate(-45deg); }
-  100% { opacity: 0; transform: scale(0.5) rotate(90deg); }
+  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
+  50%  { opacity: 0.6; transform: scale(0.65); filter: blur(4px); }
+  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
 }
 
 .cs-card-thumb.is-leaving .cs-card-skeleton,
@@ -387,7 +389,8 @@ function getMoreCount(r: CsResultWithSource): number {
 
 /* ── Right variant (mirrored) ── */
 .cs-card-thumb.anim-right img {
-  transform: scale(0.5) rotate(45deg);
+  transform: scale(0.5);
+  filter: blur(8px);
 }
 
 .cs-card-thumb.anim-right.is-leaving img {
@@ -395,20 +398,22 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 @keyframes cs-leave-hyper-r {
-  0%   { opacity: 1; transform: scale(1) rotate(0deg); }
-  50%  { opacity: 0.6; transform: scale(0.65) rotate(45deg); }
-  100% { opacity: 0; transform: scale(0.5) rotate(-90deg); }
+  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
+  50%  { opacity: 0.6; transform: scale(0.65); filter: blur(4px); }
+  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
 }
 
 
 
 .cs-card-thumb.anim-right img.loaded {
-  transform: scale(1) rotate(0deg);
+  transform: scale(1);
+  filter: blur(0);
 }
 
 .cs-card-thumb.anim-left img.loaded,
 .cs-card-thumb:not(.anim-right) img.loaded {
-  transform: scale(1) rotate(0deg);
+  transform: scale(1);
+  filter: blur(0);
 }
 
 </style>

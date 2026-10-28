@@ -132,7 +132,7 @@ import { buildChromeShape, lerpNotch, notchTargetOf, NOTCH_CLOSED, type NotchBox
  * `chrome-shape.spec.ts`'s guard 4 rather than at one, because a guard that has room at
  * 1920 can still fire at 320.
  */
-const TRANSITION = 26
+const TRANSITION = 30
 /**
  * How far the shoulder FALLS, as against how far it sweeps. Split from `TRANSITION`
  * because the owner asked for both a wide droplet and a shallow notch, and one radius
@@ -147,7 +147,7 @@ const TRANSITION = 26
  * spend without being asked.
  */
 const SHOULDER_DROP = 10
-const SOFTNESS = 0.72
+const SOFTNESS = 0.92
 /**
  * The panel's own four corner arcs.
  *

@@ -218,7 +218,7 @@ describe('mediavault corners (D11) — радиусы остались legacy', 
     expect(chip).toContain('border-radius: 4px')
     expect(chip).toContain('padding: 2px 6px')
     expect(chip).toContain('font-size: 12px')
-    expect(chip).toContain('font-weight: 500')
+    expect(chip).toContain('font-weight: 400')
     expect(chip).toContain('margin: 1px')
     expect(chip).toContain('white-space: nowrap')
     expect(chip).toContain('transition: background .15s, color .15s')

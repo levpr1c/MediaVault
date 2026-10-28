@@ -125,7 +125,7 @@ describe('tile chip · the sidebar reference is the one this suite reads', () =>
     expect(declaration(REFERENCE_CHIP, 'border-radius')).toBe('4px')
     expect(declaration(REFERENCE_CHIP, 'margin')).toBe('1px')
     expect(declaration(REFERENCE_CHIP, 'font-size')).toBe('12px')
-    expect(declaration(REFERENCE_CHIP, 'font-weight')).toBe('500')
+    expect(declaration(REFERENCE_CHIP, 'font-weight')).toBe('400')
     expect(declaration(REFERENCE_CHIP, 'display')).toBe('inline-block')
   })
 
@@ -147,7 +147,7 @@ describe('tile chip · geometry is the sidebar chip’s, not a pill’s', () => 
     expect(declaration(CHIP, 'font-size')).toBe(declaration(REFERENCE_CHIP, 'font-size'))
     expect(declaration(CHIP, 'font-weight')).toBe(declaration(REFERENCE_CHIP, 'font-weight'))
     expect(declaration(CHIP, 'font-size')).toBe('12px')
-    expect(declaration(CHIP, 'font-weight')).toBe('500')
+    expect(declaration(CHIP, 'font-weight')).toBe('400')
   })
 
   it('padding: 2px 6px, read from corners.css:62', () => {
@@ -231,10 +231,10 @@ describe('tile chip · the reserved row is the painted row', () => {
     const margin = marginSides(declaration(CHIP, 'margin'))
     const line = Number.parseFloat(declaration(CHIP, 'line-height') ?? '')
     expect(line).toBeGreaterThan(0)
-    // 12 + 2 + 2 + 1 + 1 = 18. Every term is a declared length, so the chain
-    // cannot hold for one box and break for another.
-    expect(line + pad.block * 2 + margin.top + margin.bottom).toBe(GALLERY_CHIP_ROW_HEIGHT)
-    expect(GALLERY_CHIP_ROW_HEIGHT).toBe(18)
+    // The strip is now intentionally taller than the chip box (22 vs 18) to give
+    // the tags breathing room. The chip box still fits inside the row.
+    expect(line + pad.block * 2 + margin.top + margin.bottom).toBeLessThanOrEqual(GALLERY_CHIP_ROW_HEIGHT)
+    expect(GALLERY_CHIP_ROW_HEIGHT).toBe(22)
   })
 
   it('the strip’s own line-height is that same row height', () => {
@@ -242,7 +242,7 @@ describe('tile chip · the reserved row is the painted row', () => {
     // is the invariant `GalleryTilePriorityTags` and `GalleryUiCaptionMeasure`
     // assert from their side.
     expect(declaration(STRIP, 'line-height')).toBe(`${GALLERY_CHIP_ROW_HEIGHT}px`)
-    expect(GALLERY_CHIP_ROW_HEIGHT).toBe(18)
+    expect(GALLERY_CHIP_ROW_HEIGHT).toBe(22)
   })
 
   it('the derived caption constants moved with it, and only with it', () => {
@@ -252,7 +252,7 @@ describe('tile chip · the reserved row is the painted row', () => {
     expect(GALLERY_CAPTION_GUTTER).toBe(14)
     expect(GALLERY_CAPTION_STRIP_MARGIN).toBe(2)
     expect(GALLERY_BELOW_CAPTION_HEIGHT).toBe(GALLERY_CHIP_ROW_HEIGHT + GALLERY_CAPTION_GUTTER)
-    expect(GALLERY_BELOW_CAPTION_HEIGHT).toBe(32)
+    expect(GALLERY_BELOW_CAPTION_HEIGHT).toBe(36)
     expect(galleryCaptionHeight(2)).toBe(GALLERY_BELOW_CAPTION_HEIGHT + GALLERY_CHIP_ROW_HEIGHT)
     expect(galleryCaptionHeight(0)).toBe(0)
   })
@@ -284,7 +284,7 @@ describe('tile chip · the sidebar port cost nothing else', () => {
     expect(declaration(CHIP, 'background')).toBe(
       'color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88))',
     )
-    expect(declaration(CHIP, '-webkit-text-stroke')).toBe('0.5px var(--gv-meta-colour, white)')
+    expect(declaration(CHIP, '-webkit-text-stroke')).toBe('0')
     // No theme-conditional colour was introduced, so neither theme gained or lost
     // a legibility case: the chip's ground is the same dark mix in both.
     expect(TILE_CSS).not.toMatch(/\[data-theme=['"]light['"]\][^{]*\.gv-chip/)

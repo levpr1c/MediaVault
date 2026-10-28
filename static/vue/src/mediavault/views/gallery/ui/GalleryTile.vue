@@ -632,7 +632,7 @@ const metaStyle = computed<CSSProperties>(() =>
      shut. Legacy writes `both` (`mediavault.css:311`) because its cards sit in
      normal flow; here the tile is absolutely placed, so a forwards fill would
      hold every tile at its entrance transform permanently. */
-  animation: gv-page-fade-in 250ms ease backwards;
+  animation: gv-page-fade-in 350ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /*
@@ -1242,8 +1242,8 @@ const metaStyle = computed<CSSProperties>(() =>
    the reservation has to be RAISED when the chip's box grows — the wall repacks
    once (`use-gallery-caption-measure.ts`) and converges. So the chain is one
    chain: chip `line-height: 12px` + 2 + 2 + 1 + 1 = an 18px box →
-   `GALLERY_CHIP_ROW_HEIGHT` 20 → 18 → this `line-height` 20px → 18px →
-   `GALLERY_BELOW_CAPTION_HEIGHT` 34 → 32.
+   `GALLERY_CHIP_ROW_HEIGHT` 20 → 18 → 22 → this `line-height` 20px → 18px → 22px →
+   `GALLERY_BELOW_CAPTION_HEIGHT` 34 → 32 → 36.
    `GALLERY_CAPTION_GUTTER` (14) and `GALLERY_CAPTION_STRIP_MARGIN` (2) describe
    `.gv-meta` and this element, never the chip, so neither moved.
 
@@ -1261,7 +1261,7 @@ const metaStyle = computed<CSSProperties>(() =>
 .gv-chips {
   display: block;
   overflow: hidden;
-  line-height: 18px;
+  line-height: 22px;
   margin-top: 2px;
   min-width: 0;
 }
@@ -1283,7 +1283,7 @@ const metaStyle = computed<CSSProperties>(() =>
   color: color-mix(in srgb, var(--gv-meta-colour, white) 50%, white);
   background: color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88));
 
-  -webkit-text-stroke: 0.5px var(--gv-meta-colour, white);
+  -webkit-text-stroke: 0;
 
   /*
     ── THE CHIP IS THE SIDEBAR'S CHIP ───────────────────────────────────────────
@@ -1338,7 +1338,7 @@ const metaStyle = computed<CSSProperties>(() =>
   border-radius: 4px;
   padding: 2px 6px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
 
   /*
     The chip is an INLINE BLOCK, not a flex item. The 4px `gap` of the sidebar's
@@ -1493,7 +1493,13 @@ const metaStyle = computed<CSSProperties>(() =>
 @keyframes gv-page-fade-in {
   from {
     opacity: 0;
-    transform: translate3d(var(--gv-x), var(--gv-y), 0) translateY(6px);
+    filter: blur(6px);
+    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1);
   }
 }
 

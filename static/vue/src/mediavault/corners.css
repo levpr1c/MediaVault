@@ -63,7 +63,7 @@
   border-radius: 4px;
   margin: 1px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   background: var(--chip-bg, var(--surface2, #2a2a2a));
   color: var(--chip-text, var(--text2, #999));
   white-space: nowrap;

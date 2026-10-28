@@ -360,7 +360,7 @@ onMounted(() => {
   font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  font-family: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: 'Unbounded', 'Medeo Sans', system-ui, sans-serif;
   color: var(--v2c-on-surface);
 }
 
@@ -470,7 +470,7 @@ onMounted(() => {
     0 1px 2px rgba(0, 0, 0, 0.3),
     0 4px 8px rgba(0, 0, 0, 0.3);
   transition: background-color 0.25s, box-shadow 0.3s, border-color 0.3s, transform 0.25s;
-  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: 'Medeo Sans', system-ui, sans-serif;
 }
 
 .cc-card:hover {
@@ -541,7 +541,7 @@ onMounted(() => {
 
 .cc-card-title {
   margin: 0;
-  font-family: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: 'Unbounded', 'Medeo Sans', system-ui, sans-serif;
   font-weight: 600;
   font-size: 15.5px;
   letter-spacing: 0.01em;
@@ -566,7 +566,7 @@ onMounted(() => {
   font-size: 12px;
   color: var(--v2c-primary);
   font-weight: 500;
-  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: 'Medeo Sans', system-ui, sans-serif;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -580,7 +580,7 @@ onMounted(() => {
   font-size: 11px;
   color: var(--v2c-on-surface-variant);
   white-space: nowrap;
-  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: 'Medeo Sans', system-ui, sans-serif;
 }
 
 /* ─── Состояния ─── */

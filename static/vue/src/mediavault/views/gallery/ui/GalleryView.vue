@@ -286,7 +286,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
 
   /* ─── TYPOGRAPHY, BOUND TO THE OWNER'S TWO-FAMILY TOKENS (2026-10-11) ────────
      RESTORED, NOT INVENTED. `mediavault/AGENTS.md` §"TWO OWNED SETTINGS" records
-     this as an owner decision dated 2026-10-08: IBM Plex Sans for body, Unbounded
+     this as an owner decision dated 2026-10-08: Medeo Sans for body, Unbounded
      for headings, ratified and pinned by `__tests__/MediaVaultFonts.test.ts`. The
      gallery port lost it because the mockup ships its own typography, so every
      ported component carries a stack that never asks the host app for a font.
@@ -304,14 +304,14 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
      `--x` is ever removed from `:root`, which is guaranteed-invalid, and the
      browser drops the whole declaration — the gallery would fall back to the UA
      serif with nothing in the console to say why. The literal is `style.css:66`'s
-     own value, `'IBM Plex Sans', sans-serif`.
+     own value, `'Medeo Sans', sans-serif`.
 
      Headings do NOT come from here. Unbounded is for headings and the header
      wordmark ONLY (`style.css:69-76`), and applying it at the root would put
      Unbounded on every chip, button and page number in the app. The two heading
      surfaces in the ported gallery bind it themselves: `.gv-heading`
      (`GallerySidebar.css`) and `.gv-empty__title` (`GalleryEmptyState.css`). */
-  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
 
   /*
     Full-bleed: no `max-width`, no container cap, on any level. The reference bans
@@ -331,7 +331,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
 /* ─── FORM CONTROLS ARE NOT INHERITED, SO THE ROOT SAYS THE FAMILY AGAIN ────────
    THE DEFECT (measured 2026-10-12 in Chromium at 1440px). The inheritance chain
    is unbroken and correct all the way down — `.gv-stack`, `.gv-view`, `.gv-main`,
-   `.gv-wall` each compute `IBM Plex Sans, sans-serif` — and then it BREAKS at
+   `.gv-wall` each compute `Medeo Sans, sans-serif` — and then it BREAKS at
    `BUTTON.gv-tile`, which computes `Noto Sans`. 59 controls: every `.gv-chip` in
    the sidebar, every tile, the scrim, both pagers, the toolbar toggles. A scan of
    all author rules found `directRules: []` for the tile — nothing in this subtree
@@ -341,7 +341,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
    `<select>` / `<textarea>` are FORM CONTROLS. The UA stylesheet hands them the
    platform UI font through a `font` shorthand, and a shorthand assignment beats
    inheritance, so the chain stops at each one. `--font` was never the problem — it
-   is declared once in `mediavault/style.css:66` and resolves, and IBM Plex Sans is
+   is declared once in `mediavault/style.css:66` and resolves, and Medeo Sans is
    genuinely loaded at 6 weights. No correction to the token layer can reach these
    elements, because inheritance is not the mechanism that applies to them at all.
 
@@ -372,7 +372,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
 .gv-view :deep(input),
 .gv-view :deep(select),
 .gv-view :deep(textarea) {
-  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
 }
 
 /* ─── THE STACKING BOUNDARY THAT MAKES THE BACKGROUND VISIBLE ────────────────

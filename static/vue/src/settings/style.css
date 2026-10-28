@@ -5,7 +5,7 @@
    Unbounded: только реально используемые веса — 600 (.st-card-title),
    700 (.st-section-title). Каждый весовой файл включает
    latin/cyrillic/cyrillic-ext сплиты. */
-@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';
+@import 'medeo-font/sans.css';
 @import '@fontsource/unbounded/600.css';
 @import '@fontsource/unbounded/700.css';
 
@@ -41,15 +41,15 @@
   --theme-transition:0.3s ease;
   --danger:#ef5350;
   --success:#66bb6a;
-  --font:'IBM Plex Sans',sans-serif;
-  --font-btn:'IBM Plex Sans',sans-serif;
+  --font:'Medeo Sans',sans-serif;
+  --font-btn:'Medeo Sans',sans-serif;
   --radius:8px;
   --z-toast:10000;
 }
 
 /* ─── M3 Prismatic tokens ─── */
 :root {
-  --font-display:'Unbounded','IBM Plex Sans',sans-serif;
+  --font-display:'Unbounded','Medeo Sans',sans-serif;
   --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
   --ease-out:cubic-bezier(0.22,1,0.36,1);
   --ease-pop:cubic-bezier(0.34,1.56,0.64,1);
@@ -80,10 +80,10 @@ html, body {
   background: var(--bg);
   color: var(--text);
   transition: background var(--theme-transition), color var(--theme-transition);
-  font-family: 'IBM Plex Sans', sans-serif;
+  font-family: 'Medeo Sans', sans-serif;
   font-size: 15px;
   line-height: 1.5;
-  -webkit-font-smoothing: auto;
+  -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 

@@ -181,7 +181,7 @@ function toggleLocale() {
   height: 100vh;
   background: var(--bg);
   color: var(--text);
-  font-family: 'IBM Plex Sans', sans-serif;
+  font-family: 'Medeo Sans', sans-serif;
 }
 
 /* ─── Header (режим <2:1) ─── */

@@ -79,7 +79,7 @@ const typeIcon: Record<string, typeof PhCheckCircle> = {
   background: color-mix(in srgb, var(--surface, #1e1e1e) 85%, transparent);
   /* backdrop-filter removed for testing */
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 13px;
   line-height: 1.45;
   color: var(--text, #e0e0e0);

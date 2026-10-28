@@ -9,7 +9,7 @@ import { readUi, stripComments } from './galleryCss'
  * для лого, а не для писанины». Unbounded is for HEADINGS and the
  * logo; the controls a reader actually reads all day — the strip's
  * pills, the page numbers, the `Prev`/`Next` words, the `7 / 42`
- * badge, the `(N)` on every tag chip — are IBM Plex Sans.
+ * badge, the `(N)` on every tag chip — are Medeo Sans.
  *
  * The scope was agreed EXPLICITLY and narrowly, after the owner was
  * asked whether the sidebar's group titles should move too. They said
@@ -31,7 +31,7 @@ import { readUi, stripComments } from './galleryCss'
  *
  * THE ONE GAP THIS EXISTS FOR. `.gv-chip-count` — the `(363)` on each
  * tag chip, the densest run of small text in the whole control panel —
- * carried NO family declaration of its own. It was IBM Plex Sans only
+ * carried NO family declaration of its own. It was Medeo Sans only
  * because `.gv-view :deep(button)` (`GalleryView.vue:371-376`) reaches
  * `BUTTON.gv-chip`. That is a cross-component coupling resting on a
  * TYPE selector, and `GalleryUiFormControlFonts.test.ts:80-92`
@@ -54,9 +54,9 @@ import { readUi, stripComments } from './galleryCss'
  * ═══════════════════════════════════════════════════════════════ */
 
 /** `mediavault/style.css:66`, quoted. */
-const BODY = "var(--font, 'IBM Plex Sans', sans-serif)"
+const BODY = "var(--font, 'Medeo Sans', sans-serif)"
 /** `mediavault/style.css:76`, quoted, Unbounded FIRST. */
-const DISPLAY = "var(--font-display, 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif)"
+const DISPLAY = "var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif)"
 
 /**
  * Every `font-family` value declared by any rule whose SELECTOR LIST
@@ -131,7 +131,7 @@ describe("owner's 2026-10-14 call · Unbounded is for headings and the logo, not
 
   it('the chip counters state the body token themselves rather than trusting the root rule', () => {
     // The dense run of small text in the panel. `.gv-chip-count` was a span with no
-    // family of its own, IBM Plex Sans purely because `.gv-view :deep(button)`
+    // family of its own, Medeo Sans purely because `.gv-view :deep(button)`
     // reaches `BUTTON.gv-chip` across the component boundary.
     expect(
       familyOf('GallerySidebar.css', '.gv-chip-count'),
@@ -195,7 +195,7 @@ describe('the two families themselves are untouched', () => {
     expect(style, 'mediavault/style.css not readable').not.toBe('')
     // The owner banned a new token, a Google Fonts link and a new `@font-face`; this
     // asserts the imports are still the two ratified npm packages at the same weights.
-    expect(style).toContain("@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';")
+    expect(style).toContain("@import 'medeo-font/sans.css';")
     for (const weight of ['400', '600', '700']) {
       expect(style, `Unbounded ${weight} must still be imported`).toContain(`@import '@fontsource/unbounded/${weight}.css';`)
     }
@@ -204,9 +204,9 @@ describe('the two families themselves are untouched', () => {
     // Both tokens, still declared, still in their recorded order — compared on
     // whitespace-collapsed source because `:root` is written unspaced (`:66`, `:76`).
     const flat = style.replace(/\s+/g, '')
-    expect(flat, '--font must still be the body token (style.css:66)').toContain("--font:'IBMPlexSans',sans-serif")
+    expect(flat, '--font must still be the body token (style.css:66)').toContain("--font:'MedeoSans',sans-serif")
     expect(flat, '--font-display must still be Unbounded FIRST (style.css:76)').toContain(
-      "--font-display:'Unbounded','IBMPlexSans',system-ui,sans-serif",
+      "--font-display:'Unbounded','MedeoSans',system-ui,sans-serif",
     )
   })
 })

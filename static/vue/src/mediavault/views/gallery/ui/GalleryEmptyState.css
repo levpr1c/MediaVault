@@ -56,7 +56,7 @@
    silently kills the heading hierarchy, which is why that comment exists. */
 .gv-empty__title {
   margin: 0;
-  font-family: var(--font-display, 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif);
+  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
   font-size: 20px;
   font-weight: 700;
   color: var(--v2c-on-surface);
@@ -71,7 +71,7 @@
    this gallery: no file ID is ever rendered here, no byte string, no diff, no
    terminal — only a search query the reader typed. So the `mono` had no surface to
    serve, and it was not merely off-system but actively unresolvable: MediaVault
-   loads exactly two families (`style.css:7` IBM Plex Sans, `:15-17` Unbounded at
+   loads exactly two families (`style.css:7` Medeo Sans, `:15-17` Unbounded at
    400/600/700) and NO monospace face at all. `ui-monospace` is a UA keyword, so
    the line rendered in whatever font the OS happened to pick — a THIRD family,
    on ONE line of ONE state, that no other screen in the build shows.
@@ -88,7 +88,7 @@
    token were ever removed, and the browser would drop the declaration. */
 .gv-empty__query {
   margin: 0;
-  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 13px;
   color: var(--v2c-primary, #6366f1);
   overflow-wrap: anywhere;

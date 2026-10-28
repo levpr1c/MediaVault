@@ -509,7 +509,7 @@ function cancelDisable2fa(): void {
   --accent-settings-container: rgba(56, 189, 248, 0.14);
   --accent-account: #6366f1;
   --accent-account-container: rgba(99, 102, 241, 0.14);
-  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
   color: var(--st-text);
   max-width: 1080px;
   margin: 0 auto;

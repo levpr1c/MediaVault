@@ -105,8 +105,8 @@ describe('gallery ui/: no var(--font…) without a fallback literal (Guard C)', 
     // does and why the two suites cannot drift.
     //
     // Compared FAMILY BY FAMILY, not as a string. `style.css:76` writes
-    // `'Unbounded','IBM Plex Sans',…` with no space after the comma while every
-    // consumer writes `'Unbounded', 'IBM Plex Sans',…`; a raw string compare would
+    // `'Unbounded','Medeo Sans',…` with no space after the comma while every
+    // consumer writes `'Unbounded', 'Medeo Sans',…`; a raw string compare would
     // make the suite red for formatting and train everyone to ignore it.
     const style = readFileSync(join(__dirname, '..', 'mediavault', 'style.css'), 'utf8')
     const families = (name: string): string[] =>
@@ -137,7 +137,7 @@ describe('gallery ui/: no var(--font…) without a fallback literal (Guard C)', 
   it('keeps Unbounded FIRST in every display fallback (the reversed-order trap)', () => {
     // `MediaVaultFonts.test.ts:100-105` guards this at the token. This guards it at
     // the CONSUMER, because a consumer that writes
-    // `var(--font-display, 'IBM Plex Sans', 'Unbounded', …)` resolves against the
+    // `var(--font-display, 'Medeo Sans', 'Unbounded', …)` resolves against the
     // token today — so it looks correct — and only falls apart on a token-less
     // render, which is precisely the case the fallback exists for.
     const display = reads.filter((r) => /--font-display/.test(r.value))

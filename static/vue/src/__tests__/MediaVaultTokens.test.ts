@@ -13,7 +13,7 @@ import {
  *   1. десять `--v2c-*`, а также `--glass-*`/`--input-*`, объявлены в `:root`
  *      и сохранили light-override;
  *   2. `--font-display`/`--font` живы в `:root`, без light-override;
- *      `--font-display` = Unbounded первым, IBM Plex Sans фолбэком;
+ *      `--font-display` = Unbounded первым, Medeo Sans фолбэком;
  *   3. light-блок остаётся ТОЛЬКО ЦВЕТОВЫМ;
  *   4. ИНВАРИАНТ САМО-ССЫЛКИ — техническая причина «Do not remove»
  *      (style.css:32-36). Вьюхи/общие компоненты читают `var(--x, <fallback>)`;
@@ -140,16 +140,16 @@ describe('mediavault protected tokens: existence in :root', () => {
 })
 
 describe('mediavault protected tokens: font tokens', () => {
-  it('declares --font-display with Unbounded FIRST and IBM Plex Sans later as fallback', () => {
+  it('declares --font-display with Unbounded FIRST and Medeo Sans later as fallback', () => {
     const stack = required(tokenIn(dark, 'font-display'), '--font-display')
       .split(',').map((p) => p.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
     expect(stack[0], 'Unbounded must be the display face').toBe('Unbounded')
-    expect(stack.indexOf('IBM Plex Sans')).toBeGreaterThan(stack.indexOf('Unbounded'))
+    expect(stack.indexOf('Medeo Sans')).toBeGreaterThan(stack.indexOf('Unbounded'))
   })
 
-  it('REGRESSION GUARD: --font keeps IBM Plex Sans and never leaks Unbounded', () => {
+  it('REGRESSION GUARD: --font keeps Medeo Sans and never leaks Unbounded', () => {
     const body = required(tokenIn(dark, 'font'), '--font')
-    expect(body).toContain('IBM Plex Sans')
+    expect(body).toContain('Medeo Sans')
     expect(body).not.toMatch(/unbounded/i)
   })
 

@@ -639,7 +639,7 @@ function getProgressWidth(id: string): string {
   border-radius: 4px;
   background: var(--surface3);
   color: var(--accent);
-  font-family: 'IBM Plex Sans', monospace;
+  font-family: 'Medeo Sans', monospace;
   font-size: 12px;
   font-weight: 500;
 }
@@ -800,7 +800,7 @@ function getProgressWidth(id: string): string {
 
 .pt-step-tag {
   color: var(--accent);
-  font-family: 'IBM Plex Sans', monospace;
+  font-family: 'Medeo Sans', monospace;
   font-size: 12px;
 }
 

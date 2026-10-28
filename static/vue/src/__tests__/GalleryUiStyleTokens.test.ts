@@ -23,7 +23,7 @@
  *     existed to protect;
  *  3. the light block stays a COLOURS-ONLY override, so it can never fork a
  *     radius, a transition, a font or a status colour;
- *  4. the two families the owner chose (IBM Plex Sans body, Unbounded headings)
+ *  4. the two families the owner chose (Medeo Sans body, Unbounded headings)
  *     stay bound where the owner bound them.
  *
  * Existence, identity and ORDER are owned by `MediaVaultTokens.test.ts`,
@@ -158,19 +158,19 @@ describe('mediavault style.css · the light block stays a COLOURS-ONLY override'
 })
 
 describe('mediavault style.css · the owner\'s two-family decision', () => {
-  it('body is IBM Plex Sans and display is Unbounded FIRST', () => {
+  it('body is Medeo Sans and display is Unbounded FIRST', () => {
     // Owner decision 2026-10-08, ratified and pinned by `MediaVaultFonts.test.ts`.
     // Asserted here as well because the gallery is the one subtree that must NOT
     // carry its own stack: reversing the display order silently kills the heading
     // hierarchy everywhere at once.
     const font = /--font\s*:\s*([^;]+)/.exec(dark)?.[1]?.trim() ?? ''
-    expect(font).toContain('IBM Plex Sans')
+    expect(font).toContain('Medeo Sans')
     expect(font).not.toMatch(/unbounded/i)
 
     const display = /--font-display\s*:\s*([^;]+)/.exec(dark)?.[1]?.trim() ?? ''
     const stack = display.split(',').map((p) => p.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
     expect(stack[0]).toBe('Unbounded')
-    expect(stack.indexOf('IBM Plex Sans')).toBeGreaterThan(stack.indexOf('Unbounded'))
+    expect(stack.indexOf('Medeo Sans')).toBeGreaterThan(stack.indexOf('Unbounded'))
   })
 
   it('the gallery reads both tokens through the fallback-literal contract', () => {

@@ -20,7 +20,7 @@ import { join } from 'node:path'
  *
  *   role                     family          token
  *   ──────────────────────────────────────────────────────────
- *   body / UI / chips / nums IBM Plex Sans    --font
+ *   body / UI / chips / nums Medeo Sans    --font
  *   headings, page header    Unbounded        --font-display
  *
  * ONLY THREE `font-family` VALUES ARE LEGAL IN `ui/`, and this
@@ -31,8 +31,8 @@ import { join } from 'node:path'
  *      stylesheet gives it the system font, so `inherit` is the
  *      only declaration that makes it follow the page. It is not a
  *      third family; it is the absence of one.
- *   2. `var(--font, 'IBM Plex Sans', sans-serif)` — body text.
- *   3. `var(--font-display, 'Unbounded', 'IBM Plex Sans', …)` —
+ *   2. `var(--font, 'Medeo Sans', sans-serif)` — body text.
+ *   3. `var(--font-display, 'Unbounded', 'Medeo Sans', …)` —
  *      headings ONLY.
  *
  * A denylist ("no `-apple-system`", "no Roboto") would go green the
@@ -79,8 +79,8 @@ function normalise(value: string): string {
 /** The three values `ui/` is allowed to declare. */
 const LEGAL = new Set([
   'inherit',
-  "var(--font, 'ibm plex sans', sans-serif)",
-  "var(--font-display, 'unbounded', 'ibm plex sans', system-ui, sans-serif)",
+  "var(--font, 'medeo sans', sans-serif)",
+  "var(--font-display, 'unbounded', 'medeo sans', system-ui, sans-serif)",
 ])
 
 interface Offender {
@@ -119,7 +119,7 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
     ).toEqual([])
   })
 
-  it('binds the gallery root to --font, so every seam inherits IBM Plex Sans', () => {
+  it('binds the gallery root to --font, so every seam inherits Medeo Sans', () => {
     // One declaration on `.gv-view` reaches all eight seams under it. Without it the
     // gallery renders in whatever `mediavault/style.css:201` sets on `html, body` —
     // which happens to be the same family today, but as a LITERAL, so it is not the
@@ -127,7 +127,7 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
     const view = sources.get('GalleryView.vue')!
     const block = view.match(/\.gv-view\s*\{([\s\S]*?)\n\}/)
     expect(block, '.gv-view rule not found in ui/GalleryView.vue').not.toBeNull()
-    expect(block![1]).toMatch(/font-family:\s*var\(--font,\s*'IBM Plex Sans',\s*sans-serif\)/)
+    expect(block![1]).toMatch(/font-family:\s*var\(--font,\s*'Medeo Sans',\s*sans-serif\)/)
   })
 
   it('puts Unbounded on both HEADING surfaces and nowhere else', () => {
@@ -144,7 +144,7 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
       const block = sources.get(file)!.match(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`))
       expect(block, `${selector} rule not found in ${file}`).not.toBeNull()
       expect(block![1], `${selector} must take the display face`).toMatch(
-        /font-family:\s*var\(--font-display,\s*'Unbounded',\s*'IBM Plex Sans',\s*system-ui,\s*sans-serif\)/,
+        /font-family:\s*var\(--font-display,\s*'Unbounded',\s*'Medeo Sans',\s*system-ui,\s*sans-serif\)/,
       )
     }
   })

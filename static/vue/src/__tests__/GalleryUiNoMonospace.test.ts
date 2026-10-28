@@ -59,7 +59,7 @@ const sources = new Map(files.map((f) => [f, declarationsOnly(readFileSync(join(
  * `@font-face`. Both of those were tried and both are wrong here: this build has
  * no `@font-face` rule of its own (Vite inlines the `@fontsource` CSS at build
  * time), and an npm PACKAGE STEM is not a FAMILY NAME — `@ibm/plex-sans` stems to
- * `plex-sans`, not to the `IBM Plex Sans` that `style.css:66` actually declares.
+ * `plex-sans`, not to the `Medeo Sans` that `style.css:66` actually declares.
  * Matching on stems would have reported a set of names the browser has never heard
  * of and passed every assertion over it vacuously.
  *
@@ -130,7 +130,7 @@ describe('gallery ui/: no monospace surface (Guard B)', () => {
     // on the very day someone adds the dependency that makes the port defensible.
     const families = declaredFamilies()
     expect([...families].sort(), 'the owner-ratified two-family system').toEqual([
-      'ibm plex sans',
+      'medeo sans',
       'unbounded',
     ])
     expect(
@@ -145,7 +145,7 @@ describe('gallery ui/: no monospace surface (Guard B)', () => {
     // because "stop using mono" and "render in nothing" are different outcomes.
     const block = sources.get('GalleryEmptyState.css')!.match(/\.gv-empty__query\s*\{([^}]*)\}/)
     expect(block, '.gv-empty__query rule not found').not.toBeNull()
-    expect(block![1]).toMatch(/font-family:\s*var\(--font,\s*'IBM Plex Sans',\s*sans-serif\)/)
+    expect(block![1]).toMatch(/font-family:\s*var\(--font,\s*'Medeo Sans',\s*sans-serif\)/)
     expect(block![1], 'the accent that made mono redundant must stay').toMatch(/color:\s*var\(--v2c-primary/)
   })
 })

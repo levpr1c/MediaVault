@@ -21,6 +21,7 @@
     "@ibm/plex-sans": "^1.1.0",
     "@phosphor-icons/vue": "^2.2.1",
     "echarts": "^6.1.0",
+    "medeo-font": "^1.0.0-rc.4.1",
     "motion-v": "^2.4.2",
     "pinia": "^4.0.3",
     "vue": "^3.5.42",

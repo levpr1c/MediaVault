@@ -5,7 +5,7 @@
    Unbounded: только реально используемые веса — 600 (.v2c-name), 700
    (.v2c-wordmark, .m3p h1), 900 (.v2c-wordmark b). Каждый весовой файл
    включает latin/cyrillic/cyrillic-ext сплиты. */
-@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';
+@import 'medeo-font/sans.css';
 @import '@fontsource/unbounded/600.css';
 @import '@fontsource/unbounded/700.css';
 @import '@fontsource/unbounded/900.css';
@@ -24,7 +24,7 @@
    mirror the approved prototype (v4-css-gradient-mesh), font/tokens mirror
    settings/style.css. Do not remove. */
 :root {
-  --font: 'IBM Plex Sans', sans-serif;
+  --font: 'Medeo Sans', sans-serif;
   --accent: #6366f1;
   --accent-hover: #8b5cf6;
   --fg: #e7e7f5;
@@ -107,7 +107,7 @@ body {
   font-family: var(--font);
   font-size: 15px;
   line-height: 1.5;
-  -webkit-font-smoothing: auto;
+  -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: color var(--theme-transition);
 }
@@ -993,7 +993,7 @@ html[data-no-effects] .portal-collapse-body .portal-field {
    файла — 600/700/900; Vite инлайнит woff2 в бандл) ─── */
 
 :root {
-  --font-display: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
+  --font-display: 'Unbounded', 'Medeo Sans', system-ui, sans-serif;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

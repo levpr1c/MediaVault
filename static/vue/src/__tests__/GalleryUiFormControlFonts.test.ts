@@ -9,7 +9,7 @@ import { atRuleBody, cssBlock, declaration, readUi, readUiDir, stripComments } f
  * THE DEFECT, AS MEASURED IN CHROMIUM AT 1440px: 59 of the gallery's form
  * controls computed `Noto Sans`. The inheritance chain was unbroken and
  * correct the whole way down — `.gv-stack`, `.gv-view`, `.gv-main`,
- * `.gv-wall` each computed `IBM Plex Sans, sans-serif` — and then BROKE at
+ * `.gv-wall` each computed `Medeo Sans, sans-serif` — and then BROKE at
  * `BUTTON.gv-tile`, which computed `Noto Sans`. The worst offender by count
  * is `BUTTON.gv-chip`: every tag chip in the sidebar, dozens of them. Also
  * `BUTTON.gv-scrim`, the pager's step/number buttons and the toolbar
@@ -23,7 +23,7 @@ import { atRuleBody, cssBlock, declaration, readUi, readUiDir, stripComments } f
  * platform UI font through a `font` SHORTHAND, and a shorthand assignment
  * outranks inheritance, so the chain stops dead at each one. `--font` was
  * never the problem — it is declared once (`mediavault/style.css:66`) and it
- * resolves, and IBM Plex Sans is genuinely loaded at six weights. Nothing
+ * resolves, and Medeo Sans is genuinely loaded at six weights. Nothing
  * editable in the token layer can fix this, because inheritance is not the
  * mechanism that applies to these elements at all. A control only follows the
  * page when something SELECTS it and says so.
@@ -74,7 +74,7 @@ describe('gallery ui/: form controls are SELECTED, so they can follow the page',
     expect(
       declaration(controlRule, 'font-family'),
       'the token form, matching what .gv-view declares one rule above',
-    ).toBe("var(--font, 'IBM Plex Sans', sans-serif)")
+    ).toBe("var(--font, 'Medeo Sans', sans-serif)")
   })
 
   it('every arm crosses the child-component boundary, or the rule selects nothing', () => {

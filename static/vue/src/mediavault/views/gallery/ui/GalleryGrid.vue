@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
   The feed seam (ITEM 6): a centred count plus the explicit "Show more" button.
   Plain flow content below the wall — deliberately NOT absolutely positioned and
   carrying NO motion, so this file stays at zero reduced-motion gates. The count
-  inherits the view's IBM Plex Sans; the button reuses the toolbar's `.gv-btn`
+  inherits the view's Medeo Sans; the button reuses the toolbar's `.gv-btn`
   shape contract (8px radius, transparent, outlined when active is N/A here).
 */
 .gv-feed {

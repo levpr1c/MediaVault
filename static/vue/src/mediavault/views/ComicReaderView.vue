@@ -193,7 +193,7 @@ onMounted(() => {
 
 .cr-title {
   margin: 0;
-  font-family: 'Unbounded', 'IBM Plex Sans', system-ui, sans-serif;
+  font-family: 'Unbounded', 'Medeo Sans', system-ui, sans-serif;
   font-weight: 600;
   font-size: 20px;
   letter-spacing: -0.02em;

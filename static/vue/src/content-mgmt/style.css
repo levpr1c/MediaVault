@@ -2,8 +2,8 @@
 
 /* ─── Content Management SPA Global Styles ─── */
 
-/* IBM Plex Sans: woff2 via @ibm/plex-sans npm package (Vite bundles fonts at build time). */
-@import '@ibm/plex-sans/css/ibm-plex-sans-default.min.css';
+/* Medeo Sans: woff2 via medeo-font npm package (Vite bundles fonts at build time). */
+@import 'medeo-font/sans.css';
 
 *,
 *::before,
@@ -58,9 +58,9 @@
      loop when shifting background-position. Re-declared per build because
      BrandWordmark.vue's copy is <style scoped>. */
   --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
-  --font:'IBM Plex Sans',sans-serif;
-  --font-btn:'IBM Plex Sans',sans-serif;
-  --font-heading:'IBM Plex Sans',sans-serif;
+  --font:'Medeo Sans',sans-serif;
+  --font-btn:'Medeo Sans',sans-serif;
+  --font-heading:'Medeo Sans',sans-serif;
   --z-sticky:150;
   --z-dropdown:100;
   --z-overlay:200;
@@ -137,10 +137,10 @@ html, body {
   background: var(--bg);
   color: var(--text);
   transition: background var(--theme-transition), color var(--theme-transition);
-  font-family: 'IBM Plex Sans', sans-serif;
+  font-family: 'Medeo Sans', sans-serif;
   font-size: 15px;
   line-height: 1.5;
-  -webkit-font-smoothing: auto;
+  -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 

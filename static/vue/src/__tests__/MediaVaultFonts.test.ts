@@ -10,13 +10,13 @@ import { join } from 'node:path'
  *
  *   роль                              гарнитура         токен
  *   ─────────────────────────────────────────────────────────────
- *   body / UI / чипы / числа          IBM Plex Sans     --font
+ *   body / UI / чипы / числа          Medeo Sans     --font
  *   заголовки, шапка страницы         Unbounded         --font-display
  *
  * Что держит этот сьюит:
  *   1. три @fontsource/unbounded-импорта на месте (400/600/700) —
  *      без них display-стек висит на несуществующем семействе;
- *   2. Unbounded идёт ПЕРВЫМ в --font-display, IBM Plex Sans — позже
+ *   2. Unbounded идёт ПЕРВЫМ в --font-display, Medeo Sans — позже
  *      фолбэком (обратный порядок тихо убивает иерархию заголовка);
  *   3. IBM Plex Sanс по-прежнему импортируется и сидит в --font;
  *   4. РЕГРЕССИЯ-ЗАЩИТА: Unbounded НЕ появляется в --font — body-текст
@@ -73,7 +73,7 @@ function families(stack: string): string[] {
     .filter((part) => part.length > 0)
 }
 
-describe('mediavault font layer: body = IBM Plex Sans, headings = Unbounded', () => {
+describe('mediavault font layer: body = Medeo Sans, headings = Unbounded', () => {
   it('reads a non-empty style.css (guards the node:fs read, not ?raw)', () => {
     expect(styleCss.length).toBeGreaterThan(0)
     expect(cssFiles.length).toBeGreaterThan(0)
@@ -88,8 +88,8 @@ describe('mediavault font layer: body = IBM Plex Sans, headings = Unbounded', ()
     }
   })
 
-  it('still imports IBM Plex Sans itself (body text must not hang on a missing family)', () => {
-    expect(styleCss).toContain("@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';")
+  it('still imports Medeo Sans itself (body text must not hang on a missing family)', () => {
+    expect(styleCss).toContain("@import 'medeo-font/sans.css';")
   })
 
   it('keeps the --font-display token name (protected self-reference anchor)', () => {
@@ -97,15 +97,15 @@ describe('mediavault font layer: body = IBM Plex Sans, headings = Unbounded', ()
     expect(styleCss).not.toContain('--font-display-title')
   })
 
-  it('puts Unbounded FIRST in --font-display, with IBM Plex Sans as a later fallback', () => {
+  it('puts Unbounded FIRST in --font-display, with Medeo Sans as a later fallback', () => {
     const stack = families(token('font-display'))
     expect(stack[0], 'Unbounded must be the display face').toBe('Unbounded')
-    expect(stack).toContain('IBM Plex Sans')
-    expect(stack.indexOf('IBM Plex Sans')).toBeGreaterThan(stack.indexOf('Unbounded'))
+    expect(stack).toContain('Medeo Sans')
+    expect(stack.indexOf('Medeo Sans')).toBeGreaterThan(stack.indexOf('Unbounded'))
   })
 
-  it('--font keeps body text on IBM Plex Sans', () => {
-    expect(families(token('font'))[0]).toBe('IBM Plex Sans')
+  it('--font keeps body text on Medeo Sans', () => {
+    expect(families(token('font'))[0]).toBe('Medeo Sans')
   })
 
   it('REGRESSION GUARD: Unbounded must never leak into --font (body stays IBM Plex)', () => {

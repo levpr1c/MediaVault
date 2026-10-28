@@ -579,7 +579,7 @@ onBeforeUnmount(cancelPending)
    selector. */
 .gsb-option-count {
   flex-shrink: 0;
-  font-family: var(--font, 'IBM Plex Sans', sans-serif);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 11px;
   opacity: 0.5;
 }

@@ -1,10 +1,10 @@
 /* ─── Admin SPA Global Styles ─── */
 
-/* Шрифт IBM Plex Sans via @ibm/plex-sans npm package (Vite bundles fonts
+/* Шрифт Medeo Sans via medeo-font npm package (Vite bundles fonts
    at build time; content-mgmt pattern). all.min.css covers weights 100-700
    incl. 400/500/600/700 with latin/cyrillic splits (default.min.css has
    only 300/400/600). */
-@import '@ibm/plex-sans/css/ibm-plex-sans-all.min.css';
+@import 'medeo-font/sans.css';
 
 /* Unbounded — ТОЛЬКО заголовки/шапка (решение владельца 2026-10-08:
    «для заголовка (ну в хедере) шрифт Unbounded нужен»). Веса 400/600/700
@@ -63,7 +63,7 @@
   --pt-idle:#4b5563;
   --pt-track:#374151;
   --radius:8px;
-  --font:'IBM Plex Sans',sans-serif;
+  --font:'Medeo Sans',sans-serif;
   /* ─── Шкала мокапа gallery-v3.html:14-45 (T10, только НОВЫЕ имена — общие
      --bg/--surface/--accent/--radius НЕ тронуты: их едят comics/search) ─── */
   /* Display-лицо = Unbounded, ТОЛЬКО для заголовков и шапки (решение
@@ -73,7 +73,7 @@
      как на `var(--font-display, <fallback>)`, то есть само-ссылка:
      переименование делает объявление циклическим и браузер отбрасывает
      его целиком. Шрифты намеренно БЕЗ light-переопределения. */
-  --font-display:'Unbounded','IBM Plex Sans',system-ui,sans-serif;
+  --font-display:'Unbounded','Medeo Sans',system-ui,sans-serif;
   --v2c-primary:#6366f1;
   --v2c-primary-container:rgba(99,102,241,0.12);
   --v2c-bg:#0f1119;
@@ -198,10 +198,10 @@ html, body {
   background: var(--bg);
   color: var(--text);
   transition: background var(--theme-transition), color var(--theme-transition);
-  font-family: 'IBM Plex Sans', sans-serif;
+  font-family: 'Medeo Sans', sans-serif;
   font-size: 15px;
   line-height: 1.5;
-  -webkit-font-smoothing: auto;
+  -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 

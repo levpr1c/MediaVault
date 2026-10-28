@@ -57,7 +57,7 @@ const navLinks: NavLink[] = [
   height: 100vh;
   background: var(--bg);
   color: var(--text);
-  font-family: 'IBM Plex Sans', sans-serif;
+  font-family: 'Medeo Sans', sans-serif;
 }
 
 .mv-main {

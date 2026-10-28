@@ -632,7 +632,7 @@ const metaStyle = computed<CSSProperties>(() =>
      shut. Legacy writes `both` (`mediavault.css:311`) because its cards sit in
      normal flow; here the tile is absolutely placed, so a forwards fill would
      hold every tile at its entrance transform permanently. */
-  animation: gv-page-fade-in 350ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: gv-page-fade-in 250ms ease backwards;
 }
 
 /*
@@ -1495,13 +1495,7 @@ const metaStyle = computed<CSSProperties>(() =>
 @keyframes gv-page-fade-in {
   from {
     opacity: 0;
-    filter: blur(6px);
-    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    filter: blur(0);
-    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1);
+    transform: translate3d(var(--gv-x), var(--gv-y), 0) translateY(6px);
   }
 }
 

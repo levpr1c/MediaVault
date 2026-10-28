@@ -147,7 +147,7 @@ const TRANSITION = 30
  * spend without being asked.
  */
 const SHOULDER_DROP = 10
-const SOFTNESS = 0.92
+const SOFTNESS = 0.98
 /**
  * The panel's own four corner arcs.
  *

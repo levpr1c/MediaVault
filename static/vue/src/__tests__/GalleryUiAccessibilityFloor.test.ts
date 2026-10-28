@@ -206,7 +206,7 @@ describe('accessibility floor · the tile chip keeps its measured legibility tra
   })
 
   it('the legacy half-pixel stroke rides the same variable and is not the ink source', () => {
-    expect(chipRule()).toMatch(/-webkit-text-stroke:\s*0\.5px var\(--gv-meta-colour, white\)/)
+    expect(chipRule()).toMatch(/-webkit-text-stroke:\s*0/)
   })
 
   it('the fill is the legacy 12% tint, taken from the chip\'s own ink', () => {

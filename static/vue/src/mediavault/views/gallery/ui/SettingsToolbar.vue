@@ -230,8 +230,10 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
       options: FOLDER_FILTERS.map((folder: FolderFilter) => ({
         value: folder,
         label: folderLabel(folder),
-        pressed: store.folder === folder,
-        select: () => store.setFolder(folder),
+        pressed: folder === 'all'
+          ? store.folder === 'all'
+          : store.folder !== 'all' && store.folder.split(',').includes(folder),
+        select: () => store.toggleFolder(folder),
       })),
     },
     {
@@ -240,8 +242,10 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
       options: siteKeys.value.map((site: SiteFilter) => ({
         value: site,
         label: site === 'all' ? 'All' : site,
-        pressed: store.site === site,
-        select: () => store.setSite(site),
+        pressed: site === 'all'
+          ? store.site === 'all'
+          : store.site !== 'all' && store.site.split(',').includes(site),
+        select: () => store.toggleSite(site),
       })),
     },
     {

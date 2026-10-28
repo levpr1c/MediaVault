@@ -55,7 +55,7 @@ export type PerPageSetting = PerPage | typeof PER_PAGE_ALL
 export const PER_PAGE_SETTINGS: readonly PerPageSetting[] = [...PER_PAGE_OPTIONS, PER_PAGE_ALL]
 
 /** `FolderKey` plus the backend's "no folder filter" sentinel (`current_folder`). */
-export type FolderFilter = 'all' | FolderKey
+export type FolderFilter = 'all' | FolderKey | (string & {})
 
 /**
  * `source_site` filter. The real endpoint has NO allowlist here — an unknown

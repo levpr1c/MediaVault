@@ -142,16 +142,47 @@ def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple
         )
     if ft == 'downloads':
         dl_dir = settings.get('downloads_dir', 'Downloads')
+        # Динамический список паков: все подпапки первого уровня под
+        # downloads_dir, реально присутствующие в БД. Не хардкодим имена
+        # (Rule34/Danbooru/nhentai/...) — они приходят из структуры папок и
+        # реестра плагинов. Плагины могут добавлять свои download_folder, поэтому
+        # их тоже включаем, но не дублируем.
         seen_folders = set()
         like_patterns = []
-        for builtin in ('Rule34', 'Danbooru'):
-            like_patterns.append(f'{dl_dir}/{builtin}/%')
-            seen_folders.add(builtin)
-        plugin_site_folders = get_plugin_site_folders()
-        for _site_name, dl_folder in plugin_site_folders.items():
+        # 1) плагины (универсальный механизм определения источника)
+        for _site_name, dl_folder in get_plugin_site_folders().items():
             if dl_folder and dl_folder not in seen_folders:
                 like_patterns.append(f'{dl_dir}/{dl_folder}/%')
                 seen_folders.add(dl_folder)
+        # 2) все реально существующие подпапки downloads_dir в БД
+        try:
+            from ..database import get_async_session
+            import asyncio
+        except Exception:
+            pass
+        # Синхронный fallback: собрать префиксы из БД через sync sqlite
+        try:
+            import sqlite3, os as _os
+            from ..config import _DB_PATH
+            if _os.path.exists(_DB_PATH):
+                conn = sqlite3.connect(_DB_PATH)
+                try:
+                    rows = conn.execute(
+                        "SELECT DISTINCT path FROM files WHERE path LIKE ?",
+                        (dl_dir + '/%',),
+                    ).fetchall()
+                finally:
+                    conn.close()
+                for (p,) in rows:
+                    rest = p[len(dl_dir) + 1:]
+                    top = rest.split('/')[0] if '/' in rest else rest
+                    if top and top not in seen_folders:
+                        like_patterns.append(f'{dl_dir}/{top}/%')
+                        seen_folders.add(top)
+        except Exception:
+            pass
+        if not like_patterns:
+            like_patterns.append(f'{dl_dir}/%')
         placeholders = ' OR '.join(f'path LIKE :{prefix}_like{i}' for i in range(1, len(like_patterns) + 1))
         params = {f'{prefix}_like{i}': pat for i, pat in enumerate(like_patterns, start=1)}
         return (f"(folder_type = 'downloads' AND ({placeholders}))", params)

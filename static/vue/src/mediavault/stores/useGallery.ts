@@ -198,9 +198,16 @@ function carriesAllTags(item: GalleryFile, needles: readonly string[]): boolean 
  * substring match against its name.
  */
 function inFolder(item: GalleryFile, folder: FolderFilter): boolean {
-  if (folder === 'all') return true
+  if (!folder || folder === 'all') return true
+  const parts = folder.split(',').map((part) => part.trim()).filter(Boolean)
+  if (parts.length === 0) return true
   const hasDirectory = item.path.includes('/')
-  return folder === 'gallery' ? !hasDirectory : hasDirectory
+  return parts.some((part) => {
+    if (part === 'gallery') return !hasDirectory
+    if (part === 'downloads') return hasDirectory
+    // A named pack (nhentai, hentaichan, rule34 …) — matched as a path segment.
+    return item.path.toLowerCase().includes('/' + part.toLowerCase() + '/')
+  })
 }
 
 /**
@@ -209,8 +216,10 @@ function inFolder(item: GalleryFile, folder: FolderFilter): boolean {
  * it — so `null`-site rows are excluded here too. That is correct, not a bug.
  */
 function onSite(item: GalleryFile, site: SiteFilter): boolean {
-  if (site === 'all') return true
-  return item.source_site === site
+  if (!site || site === 'all') return true
+  const parts = site.split(',').map((part) => part.trim()).filter(Boolean)
+  if (parts.length === 0) return true
+  return item.source_site !== null && parts.includes(item.source_site)
 }
 
 /**
@@ -466,6 +475,22 @@ export const useGalleryStore = defineStore('gallery', () => {
     persist()
   }
 
+  function toggleFolder(next: FolderFilter): void {
+    if (next === 'all') { setFolder('all'); return }
+    const current = folder.value === 'all' ? [] : folder.value.split(',').filter(Boolean)
+    const without = current.filter((part) => part !== next)
+    const parts = without.length === current.length ? [...current, next] : without
+    setFolder((parts.length ? parts.join(',') : 'all') as FolderFilter)
+  }
+
+  function toggleSite(next: SiteFilter): void {
+    if (next === 'all') { setSite('all'); return }
+    const current = site.value === 'all' ? [] : site.value.split(',').filter(Boolean)
+    const without = current.filter((part) => part !== next)
+    const parts = without.length === current.length ? [...current, next] : without
+    setSite((parts.length ? parts.join(',') : 'all') as SiteFilter)
+  }
+
   /** A boolean, so the setter takes the value and never toggles: the control owns
    * the "which way" decision and the store owns nothing it cannot store. */
   function setTaggedOnly(next: boolean): void {
@@ -536,6 +561,8 @@ export const useGalleryStore = defineStore('gallery', () => {
     sort,
     folder,
     site,
+    toggleFolder,
+    toggleSite,
     page,
     perPage,
     gridMode,

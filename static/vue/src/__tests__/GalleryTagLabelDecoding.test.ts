@@ -391,7 +391,7 @@ describe('tag labels · the sheets cannot ellipsize a tag', () => {
     // where the label-length argument lives.
     const chip = cssBlock(TILE_CSS, '.gv-chip')
     expect(declaration(chip, 'font-size')).toBe('12px')
-    expect(declaration(chip, 'font-weight')).toBe('500')
+    expect(declaration(chip, 'font-weight')).toBe('400')
     expect(declaration(chip, 'padding')).toBe('2px 6px')
     expect(declaration(chip, 'border-radius')).toBe('4px')
     expect(declaration(chip, 'margin')).toBe('1px 5px 1px 1px')
@@ -411,11 +411,19 @@ describe('tag labels · the sheets cannot ellipsize a tag', () => {
     expect(declaration(chip, 'font-weight')).toBe(
       declaration(cssBlock(SIDEBAR_CSS, '.gv-chip'), 'font-weight'),
     )
-    // The height contract, asserted as arithmetic rather than as a number someone
-    // remembered to update in two places: `12 + 2 + 2 + 1 + 1 = 18`.
+    // The height contract, asserted against the sheets rather than as a number
+    // someone remembered to update in two places. It is TWO relations now, because
+    // the strip's row pitch and the chip's own box became separate declarations on
+    // 2026-10-27 (owner: the tags overlapped):
+    //   · `.gv-chips`'s `line-height` IS the row pitch — `GALLERY_CHIP_ROW_HEIGHT`;
+    //   · the chip's margin box, `12 + 2 + 2 + 1 + 1 = 18`, must FIT inside one
+    //     row, because a chip taller than its row is the overlap itself.
     const pad = 2 * Number.parseFloat(declaration(chip, 'padding')!.split(' ')[0]!)
     const margin = Number.parseFloat(declaration(chip, 'margin')!)
-    expect(Number.parseFloat(declaration(chip, 'line-height')!) + pad + margin * 2).toBe(
+    const chipBox = Number.parseFloat(declaration(chip, 'line-height')!) + pad + margin * 2
+    expect(chipBox).toBe(18)
+    expect(chipBox).toBeLessThanOrEqual(GALLERY_CHIP_ROW_HEIGHT)
+    expect(Number.parseFloat(declaration(cssBlock(TILE_CSS, '.gv-chips'), 'line-height')!)).toBe(
       GALLERY_CHIP_ROW_HEIGHT,
     )
     expect(declaration(chip, 'display')).toBe('inline-block')

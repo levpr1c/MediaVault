@@ -442,8 +442,8 @@ describe('priority tags · `below` reserves a height computed from (density, ori
     //
     // The caption is MEASURED (`use-gallery-caption-measure.ts`), so the wall repacks
     // once and converges whichever of these three numbers is live.
-    expect(GALLERY_BELOW_CAPTION_HEIGHT).toBe(32)
-    expect(galleryCaptionHeight(1)).toBe(32)
+    expect(GALLERY_BELOW_CAPTION_HEIGHT).toBe(36)
+    expect(galleryCaptionHeight(1)).toBe(36)
     // The array the grid now feeds `extraHeightAt`: a two-line tile beside a
     // one-line tile beside a tile that says nothing.
     const heights = [galleryCaptionHeight(2), galleryCaptionHeight(1), galleryCaptionHeight(0)]
@@ -668,7 +668,7 @@ describe('priority tags · the strip changed no project ban', () => {
     // have taken the 50%-toward-white ink with it.
     const chip = cssBlock(TILE_CSS, '.gv-chip')
     expect(chip).toMatch(/color:\s*color-mix\(in srgb, var\(--gv-meta-colour, white\) 50%, white\)/)
-    expect(chip).toMatch(/-webkit-text-stroke:\s*0\.5px var\(--gv-meta-colour, white\)/)
+    expect(chip).toMatch(/-webkit-text-stroke:\s*0/)
   })
 
   it('the taxonomy really was seeded — an empty family map would make §1 vacuous', async () => {

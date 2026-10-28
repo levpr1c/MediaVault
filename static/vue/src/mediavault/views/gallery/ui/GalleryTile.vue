@@ -1276,9 +1276,15 @@ const metaStyle = computed<CSSProperties>(() =>
     the variable is simply left unset.
 
     The `color` line is NOT legacy's raw category hex (`tags.js:37`). It is the
-    mockup's measured 50%-toward-white legibility transform, and it stays: the
-    legacy transform relies on `-webkit-text-stroke` doing the work that the tint
-    does here, and reverting it would drop the 4.1186:1 floor `seed.ts` derives.
+    mockup's measured 50%-toward-white legibility transform, and it stays: it is
+    what holds the 4.1186:1 floor `seed.ts` derives.
+
+    `-webkit-text-stroke` is explicitly ZEROED (owner decision 2026-10-28): the
+    stroke was painting a ring in the tag's own colour, which on the tile's dark
+    plate read as the wrong-coloured outline the owner rejected
+    («обводка не в тот цвет, либо выруби обводку»). The declaration is kept as an
+    explicit `0` rather than deleted so no UA or later legacy port can reintroduce
+    one silently, and the contrast floor above is carried by the ink alone.
   */
   color: color-mix(in srgb, var(--gv-meta-colour, white) 50%, white);
   background: color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88));
@@ -1308,19 +1314,15 @@ const metaStyle = computed<CSSProperties>(() =>
     `letter-spacing` is GONE rather than reset: `base.css:241` has none, and it was
     one of the two declarations that spent width the strip did not have.
 
-    `-webkit-text-stroke: 0.5px` is legacy's second half (`tags.js:37`) and stays:
-    it fattens a near-threshold glyph without moving a single box, so the measured
-    contrast floor survives while the type gets larger. The variable is unset for an
-    uncategorised tag, which falls back to the same `white` the `color` above falls
-    back to — a stroke in the chip's own ink. At 12px/500 rather than 11px/600 it is
-    doing MORE work than it was: a larger glyph on a lighter stem needs it more, and
-    it costs zero layout.
+    `font-weight: 400` (owner decision 2026-10-28) is one step below the
+    sidebar's 500: the owner asked for «чуть меньше жирным», and the lighter stem
+    still clears the same 4.1186:1 ink floor because the 50%-toward-white colour
+    did not move. The stroke that used to fatten the stem is gone (see above), so
+    the weight is the only thing left controlling the glyph's apparent thickness.
 
-    The 1px VERTICAL margin is also load-bearing now, where under the pill it was
-    zero: at 12px type inside an explicit `line-height: 12px` the glyph ink box is
-    the line box, and the half-pixel stroke overhangs it. The margin box below
-    reserves 18px where the ink needs ~18.25, and the 0.25px overhang lands in the
-    margin instead of in the neighbouring chip's row.
+    The 1px VERTICAL margin stays load-bearing where under the pill it was zero:
+    at 12px type inside an explicit `line-height: 12px` the glyph ink box is the
+    line box, and the margin box below reserves 18px for it.
 
     NOT PORTED, each with its reason: the sidebar's `border: none` and
     `text-align: left` (`GallerySidebar.css:429-436`, `:453-470`) are repairs for a

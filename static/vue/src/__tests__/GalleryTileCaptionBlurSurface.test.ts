@@ -349,7 +349,7 @@ describe('the chip geometry, the counts and the bans are untouched', () => {
     expect(declaration(chip, 'border-radius')).toBe('4px')
     expect(declaration(chip, 'padding')).toBe('2px 6px')
     expect(declaration(chip, 'font-size')).toBe('12px')
-    expect(declaration(chip, 'font-weight')).toBe('500')
+    expect(declaration(chip, 'font-weight')).toBe('400')
     expect(declaration(chip, 'margin')).toBe('1px 5px 1px 1px')
     expect(declaration(chip, 'line-height')).toBe('12px')
     expect(declaration(chip, 'max-width')).toBe('100%')

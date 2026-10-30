@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useSearch, type CsResultWithSource, type CsLightboxItem, type CsTaskStatus } from '../hooks/useSearch'
 import { useDownload, downloadSummary } from '../hooks/useDownload'
 import { usePlugins } from '../hooks/usePlugins'
@@ -67,11 +67,27 @@ const loadedImages = ref(new Set<string>())
 // to act on.
 const shownItems = ref<CsResultWithSource[]>([])
 const shownPage = ref(1)
-const leaving = ref(false)
-const entering = ref(false)
-const blurring = ref(false)
+/**
+ * The page flight, the SAME phase model the gallery wall uses
+ * (`views/gallery/core/transition/`):
+ *
+ *   out     — the photo shrinks, THEN blurs and dims
+ *   reshape — at peak blur the items swap AND the cards slide to their new places
+ *   in      — the photo grows back and unblurs
+ *
+ * A phase ref rather than the three booleans this used to carry: the blur has to
+ * start *after* the shrink has been running for a beat, and three independent
+ * booleans can express neither the order nor the delay between them.
+ */
+const phase = ref<'idle' | 'out' | 'reshape' | 'in'>('idle')
 const animVariant = ref<'left' | 'right'>(Math.random() < 0.5 ? 'left' : 'right')
-let transitionStart = 0
+
+/** The three legs, in ms. Kept in step with `ContentSearchCard.vue`'s CSS. */
+const SEARCH_FLIGHT = { out: 300, reshape: 420, in: 320 } as const
+
+let flight = false
+/** Interruption policy: let the current flight land, remember only the LAST ask. */
+let pendingPage: number | null = null
 
 // ── Source Checkboxes ───────────────────────────────────────────
 
@@ -749,40 +765,134 @@ watch(sources, () => {
 // })
 
 // ── Page-transition orchestration ──────────────────────────────
-// 1) page change → leaving=true, keep shownItems (old page) painted.
-watch(currentPage, (n, o) => {
-  if (n === o) return
-  leaving.value = true
-  blurring.value = false
-  entering.value = false
-  transitionStart = (typeof performance !== 'undefined' ? performance.now() : Date.now())
-  // Reset loaded state so the incoming page's photos fade in (enter anim)
-  // instead of popping in instantly from the cache.
-  loadedImages.value = new Set()
+//
+// WHY THE CARDS SURVIVE. The wall is no longer keyed on `currentPage` (see
+// `ContentSearchResults.vue`), so a page change patches the EXISTING card nodes
+// instead of destroying the grid and building a new one. That is the whole
+// precondition for animating anything: a re-mounted card has no previous box and
+// nothing to animate from, which is exactly the "фотки меняются сразу" defect
+// this page has carried for months. It used to be made worse by
+// `loadedImages.value = new Set()` here: resetting the set forced every card
+// back to its shimmer skeleton on every page change — an empty card, at the exact
+// moment the photograph was supposed to be animating.
+
+const reducedMotion = (): boolean =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => { window.setTimeout(resolve, Math.max(0, ms)) })
+
+/**
+ * Resolve when the requested page's rows have arrived. Never hangs: the grid is
+ * a network surface, and a dead fetch must not leave the wall mid-flight, so the
+ * caller's ceiling wins either way.
+ */
+function waitForPage(page: number): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = watch(
+      [pageItems, currentPage],
+      ([items, current]) => {
+        if (current !== page || items.length === 0) return
+        stop()
+        resolve()
+      },
+      { immediate: true },
+    )
+    window.setTimeout(() => { stop(); resolve() }, 1500)
+  })
+}
+
+/** Under a reduced-motion preference the whole flight is one 200ms crossfade. */
+function crossfade(): Promise<void> {
+  phase.value = 'out'
+  return sleep(120).then(() => {
+    shownItems.value = [...pageItems.value]
+    shownPage.value = currentPage.value
+    phase.value = 'in'
+    return sleep(120).then(() => { phase.value = 'idle' })
+  })
+}
+
+async function flyToPage(page: number): Promise<void> {
+  flight = true
+
+  if (reducedMotion()) {
+    await crossfade()
+    flight = false
+    if (pendingPage !== null) {
+      const queued = pendingPage
+      pendingPage = null
+      void flyToPage(queued)
+    }
+    return
+  }
+
+  // The boxes the cards are painting RIGHT NOW, before anything moves. Held as
+  // element → rect so the FLIP below does not depend on DOM order, which column
+  // masonry does not preserve.
+  const root = document.querySelector<HTMLElement>('.cs-results')
+  const cards = root === null ? [] : Array.from(root.querySelectorAll<HTMLElement>('.cs-card'))
+  const before = new Map<HTMLElement, DOMRect>()
+  for (const card of cards) before.set(card, card.getBoundingClientRect())
+
+  // Phase 1 — shrink, then blur. The items are NOT touched here.
+  phase.value = 'out'
+  await sleep(SEARCH_FLIGHT.out)
+  await waitForPage(page)
+
+  // Peak blur → the swap and the card movement land in the same frame.
+  shownItems.value = [...pageItems.value]
+  shownPage.value = page
+  phase.value = 'reshape'
+  await nextTick()
+
+  // Translate-only FLIP. Column masonry is flow layout, so a card's position is
+  // not a transitionable property; `translate` is. Scale is deliberately NOT
+  // animated — that would stretch the photograph and pull the radius out of
+  // round, which is the defect the gallery's `width`/`height` morph exists to
+  // avoid.
+  for (const [card, from] of before) {
+    if (!card.isConnected) continue
+    const to = card.getBoundingClientRect()
+    const dx = from.left - to.left
+    const dy = from.top - to.top
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue
+    card.animate(
+      [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+      { duration: SEARCH_FLIGHT.reshape, easing: 'cubic-bezier(0.65, 0, 0.35, 1)' },
+    )
+  }
+  await sleep(SEARCH_FLIGHT.reshape)
+
+  // Phase 3 — grow back and unblur.
+  phase.value = 'in'
+  await sleep(SEARCH_FLIGHT.in)
+
+  phase.value = 'idle'
+  flight = false
+  if (pendingPage !== null) {
+    const queued = pendingPage
+    pendingPage = null
+    void flyToPage(queued)
+  }
+}
+
+watch(currentPage, (next, previous) => {
+  if (next === previous) return
+  if (flight) {
+    pendingPage = next
+    return
+  }
+  void flyToPage(next)
 })
 
-// 2) new page data arrives → hold old items for the leave animation,
-//    then swap to the new items and clear `leaving`.
+// The non-flight path: a first search, a filter change, a page-size change —
+// anything that replaces the rows without a page transition.
 watch(pageItems, (next) => {
+  if (flight) return
   if (!next || next.length === 0) return
-  if (leaving.value) {
-    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transitionStart
-    const wait = Math.max(0, 350 - elapsed)
-    window.setTimeout(() => {
-      blurring.value = true
-      window.setTimeout(() => {
-        shownItems.value = [...next]
-        shownPage.value = currentPage.value
-        leaving.value = false
-        blurring.value = false
-        entering.value = true
-        window.setTimeout(() => { entering.value = false }, 500)
-      }, 160)
-    }, wait)
-  } else {
-    shownItems.value = [...next]
-    shownPage.value = currentPage.value
-  }
+  shownItems.value = [...next]
+  shownPage.value = currentPage.value
 })
 
 // MasonryWall has :key="pageSize" to force full re-render on page size change
@@ -846,9 +956,7 @@ watch(pageItems, (next) => {
       :page-items="shownItems"
       :page-size="pageSize"
       :current-page="shownPage"
-      :leaving="leaving"
-      :entering="entering"
-      :blurring="blurring"
+      :phase="phase"
       :anim-variant="animVariant"
       :cat-colors="catColors"
       :source-labels="sourceLabels"

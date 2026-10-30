@@ -12,9 +12,14 @@ import { proxiedCdnUrl } from '../../shared/cdnProxy'
  */
 const props = defineProps<{
   item: CsResultWithSource
-  leaving?: boolean
-  entering?: boolean
-  blurring?: boolean
+  /**
+   * The page-flight phase from `ContentSearch.vue`:
+   * `out` (shrink, then blur) → `reshape` (peak blur, items swap) → `in`
+   * (grow, unblur). One ordered value instead of the three booleans this used to
+   * carry, because the blur must start a beat AFTER the shrink and no combination
+   * of independent booleans can say that.
+   */
+  phase?: 'idle' | 'out' | 'reshape' | 'in'
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
@@ -119,7 +124,11 @@ function getMoreCount(r: CsResultWithSource): number {
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >
-    <div class="cs-card-thumb" :class="{ 'is-leaving': leaving, 'is-blurring': blurring, 'anim-right': animVariant === 'right' }">
+    <div
+      class="cs-card-thumb"
+      :data-phase="phase ?? 'idle'"
+      :class="{ 'anim-right': animVariant === 'right' }"
+    >
       <div
         v-if="getPreviewUrl(item)"
         :class="['cs-card-skeleton', { loaded }]"
@@ -344,12 +353,14 @@ function getMoreCount(r: CsResultWithSource): number {
   color: var(--text2, #888);
 }
 
-
 .cs-card-thumb img {
   opacity: 0;
-  transform: scale(0.5);
-  filter: blur(8px);
-  transition: transform 0.5s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.5s 0.3s ease, filter 0.5s 0.3s ease;
+  transform: scale(0.82);
+  filter: blur(14px);
+  transition:
+    transform 0.5s 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 0.5s 0.3s ease,
+    filter 0.5s 0.3s ease;
 }
 
 .cs-card-thumb img.loaded {
@@ -358,87 +369,69 @@ function getMoreCount(r: CsResultWithSource): number {
   filter: blur(0);
 }
 
-.cs-card-thumb.is-leaving img {
-  animation: cs-leave-hyper 0.35s ease-in forwards;
+/*
+  ── PHASE 1: THE PHOTO SHRINKS, THEN BLURS ──
+  Same order and the same numbers as the gallery wall
+  (`views/gallery/core/transition/page-transition-config.ts`): the scale and the
+  dim start at once, the BLUR starts 130ms later, so the picture is visibly
+  smaller before it goes soft. Only the photo moves in this phase — the frame,
+  the plate and the radius below it stay exactly where they are.
+*/
+.cs-card-thumb[data-phase='out'] img {
+  transform: scale(0.82);
+  opacity: 0.55;
+  filter: blur(12px);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.4, 0, 1, 1),
+    filter 170ms cubic-bezier(0.4, 0, 1, 1) 130ms;
 }
 
-.cs-card-thumb.is-blurring img {
-  filter: blur(14px);
-  transition: filter 0.16s ease;
+/*
+  ── PEAK BLUR, HELD ──
+  The items swap and the cards slide while this state is on. `transition: none`
+  is the whole point: if the out rule simply stopped matching, the photo would
+  snap back to full size and sharpness in the very frame it was replaced, which
+  is the «фотки меняются сразу, а потом анимация» defect this page has carried
+  for months.
+*/
+.cs-card-thumb[data-phase='reshape'] img {
+  transform: scale(0.82);
+  opacity: 0.55;
+  filter: blur(12px);
+  transition: none;
 }
 
-@keyframes cs-leave-hyper {
-  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
-  50%  { opacity: 0.6; transform: scale(0.65); filter: blur(4px); }
-  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
-}
-
-.cs-card-thumb.is-leaving .cs-card-skeleton,
-.cs-card-thumb.is-leaving .cs-card-skeleton.loaded {
+/* ── PHASE 3: GROW BACK AND UNBLUR ── */
+.cs-card-thumb[data-phase='in'] img {
+  transform: scale(1);
   opacity: 1;
-  pointer-events: auto;
-  animation: cs-rainbow-shimmer 2s linear infinite;
+  filter: blur(0);
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/*
+  ONE gate for the whole flight. Reduced motion keeps the ORDER (shrink, swap,
+  grow) but drops the morph and the blur: two 100ms opacity legs.
+*/
 @media (prefers-reduced-motion: reduce) {
   .cs-card-thumb img,
-  .cs-card-thumb.is-leaving img {
-    transition: none;
+  .cs-card-thumb[data-phase='out'] img,
+  .cs-card-thumb[data-phase='reshape'] img {
     transform: none;
+    filter: none;
+    opacity: 0;
+    transition: opacity 100ms linear;
+  }
+
+  .cs-card-thumb[data-phase='in'] img {
+    transform: none;
+    filter: none;
     opacity: 1;
-  }
-  .cs-card-thumb.is-leaving .cs-card-skeleton {
-    animation: none;
+    transition: opacity 100ms linear;
   }
 }
-
-
-
-/* ── Right variant (mirrored) ── */
-.cs-card-thumb.anim-right img {
-  transform: scale(0.5);
-  filter: blur(8px);
-}
-
-.cs-card-thumb.anim-right.is-leaving img {
-  animation: cs-leave-hyper-r 0.35s ease-in forwards;
-}
-
-@keyframes cs-leave-hyper-r {
-  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
-  50%  { opacity: 0.6; transform: scale(0.65); filter: blur(4px); }
-  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
-}
-
-
-
-.cs-card-thumb.anim-right img.loaded {
-  transform: scale(1);
-  filter: blur(0);
-}
-
-.cs-card-thumb.anim-left img.loaded,
-.cs-card-thumb:not(.anim-right) img.loaded {
-  transform: scale(1);
-  filter: blur(0);
-}
-
-
-
-.cs-card.is-entering {
-  animation: cs-card-enter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes cs-card-enter {
-  0%   { opacity: 0.6; transform: scale(0.82); filter: blur(14px); }
-  100% { opacity: 1; transform: scale(1); filter: blur(0); }
-}
-
-@keyframes cs-card-leave {
-  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
-  100% { opacity: 0; transform: scale(0.9); filter: blur(6px); }
-}
-
-
-
 </style>

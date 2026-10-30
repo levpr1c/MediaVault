@@ -23,9 +23,12 @@ const props = defineProps<{
   pageItems: CsResultWithSource[]
   pageSize: number
   currentPage: number
-  leaving?: boolean
-  entering?: boolean
-  blurring?: boolean
+  /**
+   * The page-flight phase, owned by `ContentSearch.vue`. One value instead of
+   * three booleans because the phases are ORDERED and the blur has to start a
+   * beat after the shrink — three flags can express neither.
+   */
+  phase?: 'idle' | 'out' | 'reshape' | 'in'
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
@@ -53,19 +56,24 @@ function onCardImgLoad(id: string | number): void {
   <!-- Result cards. Navigation is pagination-driven only — there is no
        infinite-scroll sentinel, so nothing fetches in the background. -->
   <div v-if="pageItems.length > 0" class="cs-results">
+    <!--
+      Keyed by PAGE SIZE only. `currentPage` used to be in this key, which
+      unmounted and re-created every card on every page change: nothing could
+      animate (a fresh node has no previous box) and the photograph appeared
+      already swapped. The wall now survives the change, the cards keep their
+      nodes and only their `item` moves.
+    -->
     <MasonryWall
       :items="pageItems"
       :column-width="masonryColumnWidth"
       :gap="masonryGap"
       :row-major="masonryRowMajor"
-      :key="'results-' + props.pageSize + '-' + props.currentPage"
+      :key="'results-' + props.pageSize"
     >
       <template #default="{ item, index }">
         <ContentSearchCard
           :item="item"
-          :leaving="props.leaving"
-          :entering="props.entering"
-          :blurring="props.blurring"
+          :phase="props.phase"
           :anim-variant="props.animVariant"
           :cat-colors="props.catColors"
           :source-labels="props.sourceLabels"

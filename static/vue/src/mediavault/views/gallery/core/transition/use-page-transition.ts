@@ -1,37 +1,70 @@
+/**
+ * Page-change flight for the gallery wall.
+ *
+ * ── WHY SLOTS ──
+ * A card's identity across a page change is its SLOT (index in the page), not
+ * the file path. Keyed by slot, the same `<button class="gv-tile">` survives the
+ * change; only its `item` and `placement` props move. The wall therefore renders
+ * `slots`, NOT `store.paged` — which is what makes it structurally impossible for
+ * the photographs to change before the out-phase has played: the new page only
+ * reaches the DOM when `slots` is assigned, and that assignment happens after the
+ * shrink + blur wave has finished.
+ *
+ * ── WHY CSS TRANSITIONS, NOT A HAND-WRITTEN FLIP ──
+ * The morph animates the tile's own `width` / `height` / `transform`, and the
+ * photo animates `transform` / `filter` / `opacity` on `.gv-media`. Driving those
+ * from WAAPI means reading rects, applying a layout and then inverting — and if
+ * the browser paints between the swap and the animation being created, the cards
+ * jump first and animate second. That is precisely the "фотки меняются сразу, а
+ * потом анимация" defect this file has already been rewritten twice for. A CSS
+ * transition has no such window: the browser interpolates from whatever the
+ * tile's CURRENT computed box was to the new one, whenever the patch lands.
+ * `object-fit: cover` keeps the photo undistorted and the radius never scales.
+ *
+ * ── PHASES (see `page-transition-config.ts` for the numbers) ──
+ *  out     — the photo shrinks, THEN dims and blurs. The card stays put.
+ *  reshape — at peak blur: src swaps AND the box morphs to its new placement.
+ *  in      — the photo grows back, unblurs, brightens.
+ */
+
 import { nextTick, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { previewUrl } from '../data/media'
 import type { Placement } from '../layout/masonry'
 import type { GalleryFile } from '../types'
 import {
-  PAGE_TRANSITION,
+  pageTransitionVars,
   resolvePageTransition,
   type PageTransitionConfig,
 } from './page-transition-config'
+
+export type TransitionPhase = 'idle' | 'out' | 'reshape' | 'in'
 
 export interface TransitionSlot {
   readonly key: number
   readonly item: GalleryFile
   readonly placement: Placement
+  /**
+   * The page got SHORTER and this slot has no replacement. The node stays
+   * mounted — same key, same box — so it can fade out, and is dropped when the
+   * flight lands.
+   */
+  readonly leaving: boolean
 }
 
+/**
+ * Module scope on purpose: the wall and BOTH pagination instances (above and
+ * below the wall) read the same flag, so there is no way for the pager to accept
+ * a click the wall is not ready for.
+ */
 export const galleryTransitionBusy = ref(false)
 
 function prefersReducedMotion(): boolean {
-  return (
-    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)))
-}
-
-interface MeasuredBox {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
 }
 
 export interface PageTransitionOptions {
@@ -45,11 +78,14 @@ export interface PageTransitionOptions {
 
 export interface PageTransition {
   readonly slots: Ref<readonly TransitionSlot[]>
-  readonly ghosts: Ref<readonly TransitionSlot[]>
   readonly wallHeight: Ref<number>
   readonly busy: Ref<boolean>
-  readonly phase: Ref<'idle' | 'out' | 'reshape' | 'in'>
-  readonly reshapeMs: number
+  readonly phase: Ref<TransitionPhase>
+  /** Stagger order for a slot: forward on next, reversed on prev. */
+  readonly delayFor: (index: number) => number
+  /** The config projected to CSS custom properties, for the wall's inline style. */
+  readonly vars: Readonly<Record<string, string>>
+  readonly config: PageTransitionConfig
 }
 
 function buildSlots(
@@ -59,222 +95,86 @@ function buildSlots(
   const out: TransitionSlot[] = []
   for (const placement of placements) {
     const item = items[placement.index]
-    if (item !== undefined) out.push({ key: placement.index, item, placement })
+    if (item !== undefined) out.push({ key: placement.index, item, placement, leaving: false })
   }
   return out
-}
-
-function measureTiles(wall: HTMLElement, count: number): MeasuredBox[] {
-  const wallRect = wall.getBoundingClientRect()
-  const tiles = wall.querySelectorAll<HTMLElement>('.gv-tile')
-  const boxes: MeasuredBox[] = []
-  for (let i = 0; i < count && i < tiles.length; i++) {
-    const rect = tiles[i]!.getBoundingClientRect()
-    boxes.push({
-      x: rect.left - wallRect.left,
-      y: rect.top - wallRect.top,
-      width: rect.width,
-      height: rect.height,
-    })
-  }
-  return boxes
 }
 
 export function usePageTransition(options: PageTransitionOptions): PageTransition {
   const config = resolvePageTransition(options.config)
 
   const slots = shallowRef<readonly TransitionSlot[]>([])
-  const ghosts = shallowRef<readonly TransitionSlot[]>([])
   const wallHeight = ref(0)
   const busy = ref(false)
-  const phase = ref<'idle' | 'out' | 'reshape' | 'in'>('idle')
+  const phase = ref<TransitionPhase>('idle')
+
+  const direction = ref(1)
+  const orderCount = ref(0)
 
   let shownPage = options.page.value
   let pendingPage: number | null = null
-  let flightAnimations: Animation[] = []
 
-  function staggerStep(count: number): number {
+  /** 0 for the first card, `count - 1` for the last — reversed on `prev`. */
+  function delayFor(index: number): number {
+    const count = orderCount.value
+    if (count < 2) return 0
+    const order = direction.value >= 0 ? index : count - 1 - index
+    return Math.max(0, order)
+  }
+
+  function stepFor(count: number): number {
     if (count < 2) return 0
     return Math.min(config.stagger, config.staggerMax / (count - 1))
   }
 
-  function delayFor(index: number, count: number, direction: number, step: number): number {
-    const order = direction >= 0 ? index : count - 1 - index
-    return Math.max(0, order) * step
-  }
-
-  function clearAnimations(): void {
-    for (const animation of flightAnimations) {
-      try { animation.cancel() } catch { /* teardown */ }
-    }
-    flightAnimations = []
-  }
-
-  function animateMediaOut(wall: HTMLElement, count: number, direction: number, step: number): void {
-    const media = wall.querySelectorAll<HTMLElement>('.gv-media')
-    for (let i = 0; i < count && i < media.length; i++) {
-      const element = media[i]!
-      const animation = element.animate(
-        [
-          { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1 },
-          {
-            transform: `scale(${config.scaleMin})`,
-            filter: `blur(${config.blurMax}px)`,
-            opacity: 0.6,
-          },
-        ],
-        {
-          duration: config.durations.out,
-          delay: delayFor(i, count, direction, step),
-          easing: config.easing.enter,
-          fill: 'forwards',
-        },
-      )
-      flightAnimations.push(animation)
-    }
-  }
-
-  function animateMorph(wall: HTMLElement, from: readonly MeasuredBox[], count: number, direction: number, step: number): void {
-    const tiles = wall.querySelectorAll<HTMLElement>('.gv-tile')
-    const to = measureTiles(wall, count)
-    const shared = Math.min(from.length, to.length)
-    for (let i = 0; i < shared; i++) {
-      const element = tiles[i]
-      const start = from[i]
-      const end = to[i]
-      if (element === undefined || start === undefined || end === undefined) continue
-      const animation = element.animate(
-        [
-          {
-            width: `${start.width}px`,
-            height: `${start.height}px`,
-            transform: `translate3d(${start.x}px, ${start.y}px, 0)`,
-          },
-          {
-            width: `${end.width}px`,
-            height: `${end.height}px`,
-            transform: `translate3d(${end.x}px, ${end.y}px, 0)`,
-          },
-        ],
-        {
-          duration: config.durations.reshape,
-          delay: delayFor(i, count, direction, step),
-          easing: config.easing.morph,
-          fill: 'both',
-        },
-      )
-      flightAnimations.push(animation)
-    }
-  }
-
-  function animateGhosts(wall: HTMLElement, offset: number, count: number, direction: number, step: number): void {
-    const tiles = wall.querySelectorAll<HTMLElement>('.gv-tile')
-    for (let i = 0; i < count; i++) {
-      const element = tiles[offset + i]
-      if (element === undefined) continue
-      const animation = element.animate(
-        [
-          { opacity: 1, transform: 'scale(1)' },
-          { opacity: 0, transform: `scale(${config.cardEnterScale})` },
-        ],
-        {
-          duration: config.durations.reshape,
-          delay: delayFor(i, count, direction, step),
-          easing: config.easing.morph,
-          fill: 'forwards',
-        },
-      )
-      flightAnimations.push(animation)
-    }
-  }
-
-  function animateEntering(wall: HTMLElement, offset: number, count: number, direction: number, step: number): void {
-    const tiles = wall.querySelectorAll<HTMLElement>('.gv-tile')
-    for (let i = 0; i < count; i++) {
-      const element = tiles[offset + i]
-      if (element === undefined) continue
-      const animation = element.animate(
-        [
-          { opacity: 0, transform: `scale(${config.cardEnterScale})` },
-          { opacity: 1, transform: 'scale(1)' },
-        ],
-        {
-          duration: config.durations.reshape,
-          delay: delayFor(i, count, direction, step),
-          easing: config.easing.morph,
-          fill: 'both',
-        },
-      )
-      flightAnimations.push(animation)
-    }
-  }
-
-  function animateMediaIn(wall: HTMLElement, count: number, direction: number, step: number): void {
-    const media = wall.querySelectorAll<HTMLElement>('.gv-media')
-    for (let i = 0; i < count && i < media.length; i++) {
-      const element = media[i]!
-      const animation = element.animate(
-        [
-          {
-            transform: `scale(${config.scaleMin})`,
-            filter: `blur(${config.blurMax}px)`,
-            opacity: 0.6,
-          },
-          { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1 },
-        ],
-        {
-          duration: config.durations.in,
-          delay: delayFor(i, count, direction, step),
-          easing: config.easing.enter,
-          fill: 'both',
-        },
-      )
-      flightAnimations.push(animation)
-    }
-  }
-
-  function fadeWall(wall: HTMLElement): void {
-    flightAnimations.push(
-      wall.animate([{ opacity: 0.55 }, { opacity: 1 }], {
-        duration: 200,
-        easing: 'ease-out',
-      }),
-    )
-  }
-
-  async function preload(items: readonly GalleryFile[]): Promise<void> {
+  /**
+   * Fire-and-forget. Awaiting `decode()` here used to hold the wall shrunk and
+   * blurred for up to `preloadTimeout` while a dozen decodes hit the main thread;
+   * the browser keeps the previous frame on screen until the new bitmap is ready,
+   * and the swap happens at peak blur, so nothing blank is ever shown.
+   */
+  function preload(items: readonly GalleryFile[]): void {
     const urls = items.slice(0, 12).map((item) => previewUrl(item))
-    const loads = urls.map(
-      (url) =>
-        new Promise<void>((resolve) => {
-          if (typeof Image === 'undefined') { resolve(); return }
-          const image = new Image()
-          const done = (): void => resolve()
-          image.onload = () => {
-            if (typeof image.decode === 'function') {
-              image.decode().then(done, done)
-            } else {
-              done()
-            }
-          }
-          image.onerror = done
-          image.src = url
-        }),
-    )
-    await Promise.race([Promise.all(loads), wait(config.preloadTimeout)])
+    for (const url of urls) {
+      if (typeof Image === 'undefined') return
+      const image = new Image()
+      image.decoding = 'async'
+      image.src = url
+    }
+  }
+
+  function snap(): void {
+    slots.value = buildSlots(options.items.value, options.placements.value)
+    wallHeight.value = options.height.value
   }
 
   function focusFirst(wall: HTMLElement): void {
     if (!config.focus) return
-    const first = wall.querySelector<HTMLElement>('.gv-tile')
-    first?.focus({ preventScroll: true })
+    wall.querySelector<HTMLElement>('.gv-tile')?.focus({ preventScroll: true })
   }
 
-  function snap(): void {
-    clearAnimations()
-    slots.value = buildSlots(options.items.value, options.placements.value)
-    ghosts.value = []
-    wallHeight.value = options.height.value
+  /**
+   * Splice the new page into the existing slot array. Slots the new page still
+   * has are REPLACED IN PLACE (same key → same DOM node → the CSS transition has
+   * a previous box to interpolate from); slots it no longer has keep their old
+   * item and placement and are flagged `leaving`.
+   */
+  function mergeSlots(
+    from: readonly TransitionSlot[],
+    next: readonly TransitionSlot[],
+  ): TransitionSlot[] {
+    const length = Math.max(from.length, next.length)
+    const merged: TransitionSlot[] = []
+    for (let i = 0; i < length; i++) {
+      const incoming = next[i]
+      if (incoming !== undefined) {
+        merged.push(incoming)
+        continue
+      }
+      const outgoing = from[i]
+      if (outgoing !== undefined) merged.push({ ...outgoing, leaving: true })
+    }
+    return merged
   }
 
   async function fly(nextPage: number): Promise<void> {
@@ -287,81 +187,48 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
       return
     }
 
-    if (fromSlots.length === 0 || prefersReducedMotion()) {
-      busy.value = true
-      galleryTransitionBusy.value = true
-      await nextTick()
-      snap()
-      if (fromSlots.length > 0) fadeWall(wall)
-      await wait(200)
-      busy.value = false
-      galleryTransitionBusy.value = false
-      phase.value = 'idle'
-      shownPage = nextPage
-      if (pendingPage !== null) {
-        const queued = pendingPage
-        pendingPage = null
-        void fly(queued)
-      }
-      return
-    }
-
     busy.value = true
     galleryTransitionBusy.value = true
+    direction.value = nextPage >= shownPage ? 1 : -1
+    orderCount.value = fromSlots.length
+
+    const reduced = prefersReducedMotion()
+    const step = stepFor(fromSlots.length)
+    preload(options.items.value)
+
+    // Phase 1 — the photo shrinks, then dims and blurs. No photo is touched here.
     phase.value = 'out'
-
-    const direction = nextPage >= shownPage ? 1 : -1
-    const fromCount = fromSlots.length
-    const fromBoxes = measureTiles(wall, fromCount)
-    const oldStep = staggerStep(fromCount)
-    const outTotal = config.durations.out + oldStep * Math.max(0, fromCount - 1)
-
-    // Phase 1 — уход контента: shrink + blur + dim, staggered. Wait the FULL
-    // wave so no card is still mid-shrink when we swap its photo.
-    animateMediaOut(wall, fromCount, direction, oldStep)
-    // Preload is FIRE-AND-FORGET. Awaiting `decode()` here was the bug behind
-    // the "frozen / janky" flight: `outTotal` is ~650 ms while the preload
-    // timeout is 900 ms, so the wall sat shrunk and blurred for an extra 250 ms
-    // while 24 images decoded on the main thread. The browser already keeps the
-    // old frame on screen until the new one is ready, and the media is at peak
-    // blur when the src swaps, so nothing blank is ever shown.
-    void preload(options.items.value)
-    await wait(outTotal)
-
-    // Phase 2 — смена формы: swap src at peak blur + morph. The media is already
-    // at its most blurred, so the new src lands invisibly.
     await nextTick()
+    await wait(reduced ? 120 : config.durations.out + step * Math.max(0, fromSlots.length - 1))
+
+    // Peak blur → the src swap and the card morph land in the SAME patch.
     const nextSlots = buildSlots(options.items.value, options.placements.value)
-    const nextCount = nextSlots.length
-    const step = staggerStep(Math.max(fromCount, nextCount))
-
-    ghosts.value = fromSlots.slice(nextCount)
-    slots.value = nextSlots
+    const merged = mergeSlots(fromSlots, nextSlots)
+    orderCount.value = Math.max(fromSlots.length, nextSlots.length)
+    slots.value = merged
     wallHeight.value = options.height.value
+    phase.value = 'reshape'
     await nextTick()
 
-    phase.value = 'reshape'
-    animateMorph(wall, fromBoxes, nextCount, direction, step)
-    if (fromCount > nextCount) {
-      animateGhosts(wall, nextCount, fromCount - nextCount, direction, step)
-    } else if (nextCount > fromCount) {
-      animateEntering(wall, fromCount, nextCount - fromCount, direction, step)
+    const morphStep = step * config.morphStagger
+    if (!reduced) {
+      await wait(
+        config.durations.reshape + morphStep * Math.max(0, merged.length - 1),
+      )
     }
 
-    const reshapeTotal = config.durations.reshape + step * Math.max(0, Math.max(fromCount, nextCount) - 1)
-    await wait(reshapeTotal)
-
-    // Phase 3 — приход контента: grow + unblur.
+    // Phase 3 — grow, unblur, brighten.
     phase.value = 'in'
-    const inTotal = config.durations.in + step * Math.max(0, nextCount - 1)
-    animateMediaIn(wall, nextCount + ghosts.value.length, direction, step)
-    await wait(inTotal)
+    const inStep = stepFor(nextSlots.length)
+    await nextTick()
+    await wait(reduced ? 120 : config.durations.in + inStep * Math.max(0, nextSlots.length - 1))
 
-    clearAnimations()
-    ghosts.value = []
+    phase.value = 'idle'
+    // Drop the leaving slots only after they are invisible.
+    slots.value = nextSlots
+    wallHeight.value = options.height.value
     busy.value = false
     galleryTransitionBusy.value = false
-    phase.value = 'idle'
     shownPage = nextPage
     await nextTick()
     focusFirst(wall)
@@ -373,19 +240,45 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     }
   }
 
-  watch(options.page, (next, previous) => {
-    if (next === previous) return
-    if (busy.value) {
-      pendingPage = next
-      return
-    }
-    void fly(next)
-  }, { flush: 'pre' })
+  watch(
+    options.page,
+    (next, previous) => {
+      if (next === previous) return
+      // Interruption policy: let the current flight land, remember only the LAST
+      // request. Restarting mid-air is what produces the torn state this design
+      // exists to avoid.
+      if (busy.value) {
+        pendingPage = next
+        return
+      }
+      void fly(next)
+    },
+    { flush: 'pre' },
+  )
 
-  watch([options.placements, options.items], () => {
-    if (busy.value) return
-    snap()
-  }, { flush: 'pre' })
+  // A filter / density / resize change is NOT a page change: it has no flight,
+  // it re-lays the wall in place. Guarded by `busy` so the packer's own update
+  // during a flight can never snap the photos ahead of the animation.
+  // `flush: 'pre'` and registration ORDER matter: this watcher is created AFTER
+  // the page watcher above, and Vue runs `pre` watchers in creation order, so on
+  // a page change the page watcher has already set `busy` by the time this one
+  // sees the new placements.
+  watch(
+    [options.placements, options.items],
+    () => {
+      if (busy.value) return
+      snap()
+    },
+    { flush: 'pre' },
+  )
 
-  return { slots, ghosts, wallHeight, busy, phase, reshapeMs: config.durations.reshape }
+  return {
+    slots,
+    wallHeight,
+    busy,
+    phase,
+    delayFor,
+    vars: pageTransitionVars(config),
+    config,
+  }
 }

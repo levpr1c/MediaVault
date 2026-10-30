@@ -481,7 +481,7 @@ describe('card style · the gallery’s own geometry inputs are untouched', () =
   })
 
   it('the wall still hands the packer its container height inline', () => {
-    expect(GRID_TEMPLATE).toMatch(/height: `\$\{wallHeight\}px`/)
+    expect(GRID_TEMPLATE).toMatch(/height: `\$\{wallHeight\.value\}px`/)
   })
 })
 

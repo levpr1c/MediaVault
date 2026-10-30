@@ -158,13 +158,23 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
 }
 
-const { slots, ghosts, wallHeight, busy, reshapeMs } = usePageTransition({
+const { slots, wallHeight, busy, phase, delayFor, vars: transitionVars } = usePageTransition({
   containerRef,
   items: computed(() => store.paged),
   placements,
   height: containerHeight,
   page: computed(() => store.page),
 })
+
+/**
+ * The wall's inline style: the packer's height plus every tunable of the flight,
+ * written once as custom properties so the stylesheet below never restates a
+ * number `page-transition-config.ts` owns.
+ */
+const wallStyle = computed<Record<string, string>>(() => ({
+  ...transitionVars,
+  height: `${wallHeight.value}px`,
+}))
 
 /**
  * Above-the-fold priority band. The first screenful is fetched eagerly; every
@@ -255,13 +265,16 @@ onBeforeUnmount(() => {
     class="gv-wall"
     data-slot="wall"
     role="list"
+    :data-phase="phase"
     :aria-busy="busy ? 'true' : 'false'"
     :inert="busy"
-    :style="{ height: `${wallHeight}px`, '--gv-reshape': `${reshapeMs}ms` }"
+    :style="wallStyle"
   >
     <GalleryTile
-      v-for="slot in slots"
+      v-for="(slot, index) in slots"
       :key="slot.key"
+      :class="{ 'gv-tile--ghost': slot.leaving }"
+      :style="{ '--gv-i': String(delayFor(index)) }"
       :item="slot.item"
       :placement="slot.placement"
       :fit="objectFit"
@@ -271,21 +284,6 @@ onBeforeUnmount(() => {
       :density="store.density"
       :strip-height="stripHeightFor(slot.item.path)"
       :strip-ref="cardStyle === 'below' ? registerCaption : null"
-      @open="openAt"
-    />
-    <GalleryTile
-      v-for="slot in ghosts"
-      :key="`ghost-${slot.key}`"
-      class="gv-tile--ghost"
-      :item="slot.item"
-      :placement="slot.placement"
-      :fit="objectFit"
-      :priority="false"
-      :categories="categories"
-      :card-style="cardStyle"
-      :density="store.density"
-      :strip-height="stripHeightFor(slot.item.path)"
-      :strip-ref="null"
       @open="openAt"
     />
   </div>
@@ -353,31 +351,158 @@ onBeforeUnmount(() => {
   overflow-clip-margin: 12px;
 }
 
-.gv-wall[aria-busy='true'] {
-  transition: height var(--gv-reshape, 600ms) cubic-bezier(0.65, 0, 0.35, 1);
+.gv-wall[data-phase='reshape'],
+.gv-wall[data-phase='in'] {
+  /* The wall's own height follows the new packing over the morph, so the page
+     below it never jumps on the swap frame. */
+  transition: height var(--gv-reshape, 420ms) var(--gv-ease-morph, ease-in-out);
 }
 
-.gv-wall[aria-busy='true'] .gv-tile {
-  /* transform/opacity are the only compositor-friendly ones here. Listing
-     `width`/`height` promoted a layer per tile for properties the compositor
-     cannot animate, which is exactly what made the flight feel heavy. */
-  will-change: transform, opacity;
-  /* Keep the size animation from invalidating anything outside the tile. */
+/*
+  ── WHY `:deep()` AND NOT A PLAIN DESCENDANT ────────────────────────────────
+  `data-phase` lives on THIS component's wall element, but `.gv-media` /
+  `.gv-tile` are GalleryTile's internals and carry GalleryTile's scope id, never
+  this one. A scoped SFC appends its own `[data-v-…]` to the LAST compound, so
+  `.gv-wall[data-phase='out'] .gv-media` would compile to
+  `.gv-wall[…] .gv-media[data-v-<grid>]` — a selector no element can ever match,
+  and the whole flight would be silently dead in the real app while every unit
+  test and a plain-CSS harness stayed green. `:deep()` puts the scope id on the
+  wall (which this file does own) and leaves the child's internals alone.
+  GalleryView.vue's form-control rule documents the same mechanic.
+*/
+
+/*
+  ── PHASE 1: THE PHOTO SHRINKS, THEN BLURS ──────────────────────────────────
+  Two different delays, and that is the whole point of this rule: the scale and
+  the dim start at once, the blur starts `--gv-blur-delay` (130ms) later. The
+  owner's order is «уменьшение картинки, ПОТОМ блюр» — a single simultaneous
+  transition reads as a soft fade instead of a shrink followed by a defocus, and
+  the src swap at the end of this phase is only invisible if the blur has
+  ARRIVED by then (`blurDelay + blur <= out` in the config).
+
+  `.gv-media` is the photo box, NOT the card: the card's own border, plate and
+  radius stay exactly where they are, so only the picture moves inside it.
+*/
+.gv-wall[data-phase='out'] :deep(.gv-media) {
+  transform: scale(var(--gv-scale, 0.82));
+  opacity: 0.55;
+  filter: blur(var(--gv-blur, 12px));
+  transition:
+    transform var(--gv-shrink, 200ms) var(--gv-ease-enter, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms)),
+    opacity var(--gv-dim, 200ms) var(--gv-ease-out, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms)),
+    filter var(--gv-blur-dur, 170ms) var(--gv-ease-out, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms) + var(--gv-blur-delay, 130ms));
+  will-change: transform, opacity, filter;
+}
+
+/*
+  ── PEAK BLUR: HELD, WHILE THE SRC SWAPS AND THE CARD MORPHS ────────────────
+  The out rule is gone in this phase, so without that rule the photo would snap
+  back to full size and sharpness the instant the phase flipped — and the swap
+  would be fully visible. `transition` is deliberately absent: nothing may move
+  here. The card owns all the motion in this phase.
+*/
+.gv-wall[data-phase='reshape'] :deep(.gv-media) {
+  transform: scale(var(--gv-scale, 0.82));
+  opacity: 0.55;
+  filter: blur(var(--gv-blur, 12px));
+  will-change: transform, opacity, filter;
+}
+
+/*
+  ── PHASE 2: THE CARD ITSELF CHANGES SHAPE ─────────────────────────────────
+  Keyed by slot, so the SAME node now carries a new width / height / transform
+  and the browser interpolates from whatever box it was painting a frame ago. No
+  FLIP bookkeeping is needed and no frame can slip between "new layout" and
+  "start animating".
+
+  `width` / `height` rather than a parent `scale`: a non-uniform scale would
+  stretch the photo and pull the 8px radius out of shape. `contain: layout
+  paint` keeps each tile's relayout inside its own subtree.
+*/
+.gv-wall[data-phase='reshape'] :deep(.gv-tile) {
+  transition:
+    width var(--gv-reshape, 420ms) var(--gv-ease-morph, ease-in-out)
+      calc(var(--gv-i, 0) * var(--gv-step-morph, 8ms)),
+    height var(--gv-reshape, 420ms) var(--gv-ease-morph, ease-in-out)
+      calc(var(--gv-i, 0) * var(--gv-step-morph, 8ms)),
+    transform var(--gv-reshape, 420ms) var(--gv-ease-morph, ease-in-out)
+      calc(var(--gv-i, 0) * var(--gv-step-morph, 8ms));
   contain: layout paint;
-  transition: none;
+  will-change: transform;
 }
 
-.gv-wall[aria-busy='true'] .gv-media {
-  will-change: filter;
+/*
+  ── PHASE 3: THE PHOTO GROWS BACK AND UNBLURS ──────────────────────────────
+  The rest state, reached through an `enter` easing rather than the morph one so
+  the arrival has a little overshoot-free snap.
+*/
+.gv-wall[data-phase='in'] :deep(.gv-media) {
+  transform: scale(1);
+  opacity: 1;
+  filter: blur(0px);
+  transition:
+    transform var(--gv-in, 320ms) var(--gv-ease-enter, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms)),
+    opacity var(--gv-in, 320ms) var(--gv-ease-enter, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms)),
+    filter var(--gv-in, 320ms) var(--gv-ease-enter, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms));
+  will-change: transform, opacity, filter;
 }
 
+/*
+  A page that got SHORTER. The slot keeps its old node (same key, same box), so
+  this is a plain opacity transition rather than a fresh element appearing and
+  vanishing — which is what a separate `v-for` of "ghosts" would have produced.
+*/
 .gv-tile--ghost {
   pointer-events: none;
 }
 
+.gv-wall[data-phase='reshape'] :deep(.gv-tile--ghost),
+.gv-wall[data-phase='in'] :deep(.gv-tile--ghost) {
+  opacity: 0;
+  transition:
+    opacity var(--gv-reshape, 420ms) var(--gv-ease-morph, ease-in-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 24ms));
+}
+
+/*
+  ONE gate for the whole flight. Reduced motion keeps the ORDER (shrink, swap,
+  grow) but drops the morph and the blur: two 100ms opacity legs, ~200ms total.
+*/
 @media (prefers-reduced-motion: reduce) {
-  .gv-wall[aria-busy='true'] {
+  .gv-wall[data-phase='reshape'],
+  .gv-wall[data-phase='in'] {
     transition: none;
+  }
+
+  .gv-wall[data-phase='out'] :deep(.gv-media),
+  .gv-wall[data-phase='reshape'] :deep(.gv-media) {
+    transform: none;
+    filter: none;
+    opacity: 0;
+    transition: opacity 100ms linear;
+    will-change: opacity;
+  }
+
+  .gv-wall[data-phase='in'] :deep(.gv-media) {
+    transform: none;
+    filter: none;
+    opacity: 1;
+    transition: opacity 100ms linear;
+    will-change: opacity;
+  }
+
+  .gv-wall[data-phase='reshape'] :deep(.gv-tile),
+  .gv-wall[data-phase='reshape'] :deep(.gv-tile--ghost),
+  .gv-wall[data-phase='in'] :deep(.gv-tile--ghost) {
+    transition: none;
+    contain: none;
+    will-change: auto;
   }
 }
 

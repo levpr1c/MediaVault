@@ -48,10 +48,10 @@ export interface PageTransitionConfig {
 }
 
 export const PAGE_TRANSITION: PageTransitionConfig = {
-  durations: { out: 300, blur: 0, reshape: 420, in: 380 },
+  durations: { out: 320, blur: 0, reshape: 600, in: 550 },
   overlap: 90,
-  stagger: 24,
-  staggerMax: 240,
+  stagger: 32,
+  staggerMax: 320,
   blurMax: 14,
   scaleMin: 0.82,
   cardEnterScale: 0.94,

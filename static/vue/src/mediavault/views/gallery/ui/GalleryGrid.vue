@@ -384,6 +384,14 @@ onBeforeUnmount(() => {
   transition: height var(--gv-reshape, 600ms) cubic-bezier(0.65, 0, 0.35, 1);
 }
 
+/* Instant blur/scale guard for the ONE frame between the slot swap and the
+   WAAPI animation taking over. Without it the new src flashes at full size. */
+.gv-wall.gv-swapping .gv-media {
+  filter: blur(14px);
+  transform: scale(0.82);
+  opacity: 0.6;
+}
+
 .gv-wall[aria-busy='true'] .gv-tile {
   will-change: transform, width, height, opacity;
   /* The tile carries a 120ms `transform` hover transition. The inline box style

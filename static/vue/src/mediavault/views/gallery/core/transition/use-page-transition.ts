@@ -343,7 +343,7 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
           duration: config.durations.in,
           delay: delayFor(i, count, direction, step),
           easing: config.easing.enter,
-          fill: 'forwards',
+          fill: 'both',
         },
       )
       flightAnimations.push(animation)
@@ -450,51 +450,46 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
 
     busy.value = true
     galleryTransitionBusy.value = true
-    phase.value = 'out'
+    phase.value = 'reshape'
 
     const direction = nextPage >= shownPage ? 1 : -1
     const fromCount = fromSlots.length
+    // Measure the OLD boxes BEFORE anything moves — the FLIP's "First".
     const fromBoxes = measureTiles(wall, fromCount)
-    const oldStep = staggerStep(fromCount)
-    const outTotal = config.durations.out + oldStep * Math.max(0, fromCount - 1)
-
-    // Phase 1 — shrink (no blur). Wait the FULL wave, including per-card
-    // stagger delays, so no card is still mid-shrink when we swap its photo.
-    animateMediaOut(wall, fromCount, direction, oldStep)
-    await Promise.all([preload(options.items.value), wait(outTotal)])
-
-    // Phase 1b — blur ramps to peak for ALL cards in one common wave.
-    animateBlurUp(wall)
-    await wait(config.durations.blur)
-
-    // Phase 2 — swap at peak blur + morph. The media is already shrunk and
-    // blurred, so the new src lands invisibly and unblurs only in phase 3.
-    await nextTick()
+    // The photo changes IMMEDIATELY: swap slots now. The CSS guard
+    // `.gv-wall.gv-swapping .gv-media` (added below) pins the media to its
+    // blurred/shrunk start state for the one frame until the WAAPI animation
+    // takes over, so the new src never flashes at full size.
+    wall.classList.add('gv-swapping')
     const nextSlots = buildSlots(options.items.value, options.placements.value)
     const nextCount = nextSlots.length
-    const step = staggerStep(Math.max(fromCount, nextCount))
+    const realStep = staggerStep(Math.max(fromCount, nextCount))
 
     ghosts.value = fromSlots.slice(nextCount)
     slots.value = nextSlots
     wallHeight.value = options.height.value
     await nextTick()
 
-    phase.value = 'reshape'
-    animateMorph(wall, fromBoxes, nextCount, direction, step)
+    const toBoxes = measureTiles(wall, nextCount)
+
+    // Remove the CSS guard and let the WAAPI animations own the start state.
+    wall.classList.remove('gv-swapping')
+
+    animateMorph(wall, fromBoxes, nextCount, direction, realStep)
     if (fromCount > nextCount) {
-      animateGhosts(wall, nextCount, fromCount - nextCount, direction, step)
+      animateGhosts(wall, nextCount, fromCount - nextCount, direction, realStep)
     } else if (nextCount > fromCount) {
-      animateEntering(wall, fromCount, nextCount - fromCount, direction, step)
+      animateEntering(wall, fromCount, nextCount - fromCount, direction, realStep)
     }
+    // Media starts blurred/shrunk (fill both, backwards) and unblurs/grows.
+    animateMediaIn(wall, nextCount + ghosts.value.length, direction, realStep)
 
-    const reshapeTotal = config.durations.reshape + step * Math.max(0, Math.max(fromCount, nextCount) - 1)
-    await wait(reshapeTotal)
+    const reshapeTotal = config.durations.reshape + realStep * Math.max(0, Math.max(fromCount, nextCount) - 1)
+    const inTotal = config.durations.in + realStep * Math.max(0, nextCount - 1)
+    await wait(Math.max(reshapeTotal, inTotal))
 
-    // Phase 3 — grow + unblur.
-    phase.value = 'in'
-    const inTotal = config.durations.in + step * Math.max(0, nextCount - 1)
-    animateMediaIn(wall, nextCount + ghosts.value.length, direction, step)
-    await wait(inTotal)
+    // Decode the next page's thumbnails in the background — non-blocking.
+    void preload(options.items.value)
 
     clearAnimations()
     ghosts.value = []

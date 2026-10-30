@@ -359,12 +359,12 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 .cs-card-thumb.is-leaving img {
-  animation: cs-leave-hyper 0.35s ease-in forwards;
+  animation: cs-leave-hyper 0.18s ease-in forwards;
 }
 
 .cs-card-thumb.is-blurring img {
   filter: blur(14px);
-  transition: filter 0.16s ease;
+  transition: filter 0.12s ease;
 }
 
 @keyframes cs-leave-hyper {
@@ -400,7 +400,7 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 .cs-card-thumb.anim-right.is-leaving img {
-  animation: cs-leave-hyper-r 0.35s ease-in forwards;
+  animation: cs-leave-hyper-r 0.18s ease-in forwards;
 }
 
 @keyframes cs-leave-hyper-r {
@@ -424,7 +424,7 @@ function getMoreCount(r: CsResultWithSource): number {
 
 
 .cs-card.is-entering {
-  animation: cs-card-enter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cs-card-enter 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes cs-card-enter {

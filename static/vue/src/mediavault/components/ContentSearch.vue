@@ -769,7 +769,7 @@ watch(pageItems, (next) => {
     const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transitionStart
     // Phase 1 — shrink wave (350ms). Wait it fully so no card is still
     // mid-shrink when we blur + swap.
-    const wait = Math.max(0, 350 - elapsed)
+    const wait = Math.max(0, 180 - elapsed)
     window.setTimeout(() => {
       // Phase 1b — blur up to peak for the old cards.
       blurring.value = true
@@ -781,8 +781,8 @@ watch(pageItems, (next) => {
         blurring.value = false
         // Phase 3 — grow + unblur on the incoming cards.
         entering.value = true
-        window.setTimeout(() => { entering.value = false }, 500)
-      }, 160)
+        window.setTimeout(() => { entering.value = false }, 380)
+      }, 120)
     }, wait)
   } else {
     shownItems.value = [...next]

@@ -99,7 +99,18 @@ const slotName = computed<'pagination-above' | 'pagination-below'>(() =>
  */
 const CHROME_SELECTOR = '.gv-chrome'
 
+/**
+ * THE TOP PAGER NEVER SCROLLS. A reader can only press the above-wall pager while
+ * it is on screen, so the page is already where they chose; moving the window at
+ * all is what the owner saw as «хром всё равно съезжает немного». The chrome
+ * stays perfectly still for that instance.
+ *
+ * The BELOW-wall pager is the one that needs the anchor: the reader is at the foot
+ * of a 3000px wall, and the new page has to begin under the chrome rather than
+ * under their old scroll position.
+ */
 function scrollGridIntoView(): void {
+  if (props.placement === 'above-wall') return
   document.querySelector<HTMLElement>(CHROME_SELECTOR)?.scrollIntoView({ block: 'start' })
 }
 

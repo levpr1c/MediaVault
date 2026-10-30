@@ -358,8 +358,17 @@ onBeforeUnmount(() => {
 }
 
 .gv-wall[aria-busy='true'] .gv-tile {
-  will-change: transform, width, height, opacity;
+  /* transform/opacity are the only compositor-friendly ones here. Listing
+     `width`/`height` promoted a layer per tile for properties the compositor
+     cannot animate, which is exactly what made the flight feel heavy. */
+  will-change: transform, opacity;
+  /* Keep the size animation from invalidating anything outside the tile. */
+  contain: layout paint;
   transition: none;
+}
+
+.gv-wall[aria-busy='true'] .gv-media {
+  will-change: filter;
 }
 
 .gv-tile--ghost {

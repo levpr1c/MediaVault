@@ -243,7 +243,7 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
   }
 
   async function preload(items: readonly GalleryFile[]): Promise<void> {
-    const urls = items.slice(0, 24).map((item) => previewUrl(item))
+    const urls = items.slice(0, 12).map((item) => previewUrl(item))
     const loads = urls.map(
       (url) =>
         new Promise<void>((resolve) => {
@@ -319,7 +319,14 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     // Phase 1 — уход контента: shrink + blur + dim, staggered. Wait the FULL
     // wave so no card is still mid-shrink when we swap its photo.
     animateMediaOut(wall, fromCount, direction, oldStep)
-    await Promise.all([preload(options.items.value), wait(outTotal)])
+    // Preload is FIRE-AND-FORGET. Awaiting `decode()` here was the bug behind
+    // the "frozen / janky" flight: `outTotal` is ~650 ms while the preload
+    // timeout is 900 ms, so the wall sat shrunk and blurred for an extra 250 ms
+    // while 24 images decoded on the main thread. The browser already keeps the
+    // old frame on screen until the new one is ready, and the media is at peak
+    // blur when the src swaps, so nothing blank is ever shown.
+    void preload(options.items.value)
+    await wait(outTotal)
 
     // Phase 2 — смена формы: swap src at peak blur + morph. The media is already
     // at its most blurred, so the new src lands invisibly.

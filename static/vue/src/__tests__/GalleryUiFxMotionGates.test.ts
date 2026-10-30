@@ -217,7 +217,11 @@ describe('gallery ui/: the restored fx-* treatment is gated (Guard D)', () => {
       'GalleryBackground.vue': 1,
       'GalleryChrome.vue': 0,
       'GalleryEmptyState.vue': 0,
-      'GalleryGrid.vue': 0,
+      // 1 — the page-change flight. Its own gate is required: the wall's height
+      // transition is declared in this file, and it would slide under reduced
+      // motion otherwise. The `lastIndexOf` hazard below belongs to
+      // `GalleryTile.vue`; no suite reads this file that way.
+      'GalleryGrid.vue': 1,
       'GalleryPagination.vue': 0,
       'GallerySidebar.vue': 0,
       'GallerySidebarSearch.vue': 0,

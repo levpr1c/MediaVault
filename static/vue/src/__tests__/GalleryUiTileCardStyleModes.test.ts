@@ -480,8 +480,13 @@ describe('card style · the gallery’s own geometry inputs are untouched', () =
     expect(FIXED_GAP).toBe(12)
   })
 
-  it('the wall still hands the packer its container height inline', () => {
-    expect(GRID_TEMPLATE).toMatch(/:style="\{ height: `\$\{containerHeight\}px` \}"/)
+  it('the wall still gets the packer\'s container height inline, through the flight', () => {
+    // The height no longer comes straight from `containerHeight`: the flight HOLDS
+    // the old height through phase 1 and then hands the new one to the wall, so the
+    // pager below it slides with the cards instead of jumping. `wallHeight` is that
+    // resolved number and is 0 only before the first packing.
+    expect(GRID_TEMPLATE).toMatch(/height: `\$\{wallHeight\}px`/)
+    expect(GRID_TEMPLATE).toMatch(/:style="\{ height: `\$\{wallHeight\}px`, '--gv-reshape':/)
   })
 })
 

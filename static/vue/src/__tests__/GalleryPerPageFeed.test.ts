@@ -558,9 +558,9 @@ describe('ITEM 6 · appending must not start a repack storm', () => {
     expect(grid).not.toMatch(/watch\(\[\(\) => store\.density, \(\) => store\.paged\]/)
   })
 
-  it('the wall still keys tiles on `path`, which is what makes an append non-destructive', () => {
+  it('the wall keys tiles on the SLOT index, which keeps an append non-destructive AND a page change morphable', () => {
     const grid = readGrid()
-    expect(grid).toMatch(/:key="entry\.item\.path"/)
+    expect(grid).toMatch(/:key="slot\.key"/)
   })
 })
 

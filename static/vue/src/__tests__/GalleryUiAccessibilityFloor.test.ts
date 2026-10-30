@@ -386,8 +386,10 @@ describe('accessibility floor · the ARIA contract is still declared', () => {
     const p = SHEETS['GalleryPagination.vue'] ?? ''
     expect(p).toMatch(/:aria-current="entry\.page === store\.page \? 'page' : undefined"/)
     expect(p).toMatch(/data-testid="gallery-page-gap"\s*\n\s*aria-hidden="true"/)
-    expect(p).toMatch(/:disabled="!store\.canPrev"/)
-    expect(p).toMatch(/:disabled="!store\.canNext"/)
+    expect(p).toMatch(/:disabled="!store\.canPrev \|\| busy"/)
+    expect(p).toMatch(/:disabled="!store\.canNext \|\| busy"/)
+    expect(p).toMatch(/:aria-busy="busy \? 'true' : 'false'"/)
+    expect(p).toMatch(/aria-live="polite"/)
     expect(p).toMatch(/aria-label="Pagination"/)
     // The pager keeps its navigation and carries no third copy of the page-size
     // setting. Asserted as ABSENCE, which is the only way a duplicated control can

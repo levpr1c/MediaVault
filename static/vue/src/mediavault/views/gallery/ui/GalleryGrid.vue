@@ -40,7 +40,7 @@
 import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 
 import { useGridLayout } from '../core/layout/use-grid-layout'
-import type { Placement } from '../core/layout/masonry'
+import { usePageTransition } from '../core/transition/use-page-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
 import { DENSITY_TARGET_WIDTH, useGalleryStore } from '../../../stores/useGallery'
@@ -158,24 +158,12 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
 }
 
-interface TileEntry {
-  readonly item: GalleryFile
-  readonly placement: Placement
-}
-
-/**
- * `Placement.index` is the index into the ratio array, i.e. into `paged`. The
- * packer guarantees the pairing, and the guard makes that guarantee a
- * type-level fact instead of a non-null assertion.
- */
-const tiles = computed<readonly TileEntry[]>(() => {
-  const items = store.paged
-  const entries: TileEntry[] = []
-  for (const placement of placements.value) {
-    const item = items[placement.index]
-    if (item !== undefined) entries.push({ item, placement })
-  }
-  return entries
+const { slots, ghosts, wallHeight, busy, reshapeMs } = usePageTransition({
+  containerRef,
+  items: computed(() => store.paged),
+  placements,
+  height: containerHeight,
+  page: computed(() => store.page),
 })
 
 /**
@@ -267,20 +255,37 @@ onBeforeUnmount(() => {
     class="gv-wall"
     data-slot="wall"
     role="list"
-    :style="{ height: `${containerHeight}px` }"
+    :aria-busy="busy ? 'true' : 'false'"
+    :inert="busy"
+    :style="{ height: `${wallHeight}px`, '--gv-reshape': `${reshapeMs}ms` }"
   >
     <GalleryTile
-      v-for="entry in tiles"
-      :key="entry.item.path"
-      :item="entry.item"
-      :placement="entry.placement"
+      v-for="slot in slots"
+      :key="slot.key"
+      :item="slot.item"
+      :placement="slot.placement"
       :fit="objectFit"
-      :priority="isPriority(entry.placement.index)"
+      :priority="isPriority(slot.placement.index)"
       :categories="categories"
       :card-style="cardStyle"
       :density="store.density"
-      :strip-height="stripHeightFor(entry.item.path)"
+      :strip-height="stripHeightFor(slot.item.path)"
       :strip-ref="cardStyle === 'below' ? registerCaption : null"
+      @open="openAt"
+    />
+    <GalleryTile
+      v-for="slot in ghosts"
+      :key="`ghost-${slot.key}`"
+      class="gv-tile--ghost"
+      :item="slot.item"
+      :placement="slot.placement"
+      :fit="objectFit"
+      :priority="false"
+      :categories="categories"
+      :card-style="cardStyle"
+      :density="store.density"
+      :strip-height="stripHeightFor(slot.item.path)"
+      :strip-ref="null"
       @open="openAt"
     />
   </div>
@@ -347,6 +352,26 @@ onBeforeUnmount(() => {
   overflow-x: clip;
   overflow-clip-margin: 12px;
 }
+
+.gv-wall[aria-busy='true'] {
+  transition: height var(--gv-reshape, 600ms) cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.gv-wall[aria-busy='true'] .gv-tile {
+  will-change: transform, width, height, opacity;
+  transition: none;
+}
+
+.gv-tile--ghost {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gv-wall[aria-busy='true'] {
+    transition: none;
+  }
+}
+
 
 /*
   The feed seam (ITEM 6): a centred count plus the explicit "Show more" button.

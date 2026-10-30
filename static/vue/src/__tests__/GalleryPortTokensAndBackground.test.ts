@@ -129,6 +129,7 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-chrome-below',
   '--gv-meta-colour',
   '--gv-enter-delay',
+  '--gv-reshape',
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',

@@ -217,7 +217,7 @@ describe('gallery ui/: the restored fx-* treatment is gated (Guard D)', () => {
       'GalleryBackground.vue': 1,
       'GalleryChrome.vue': 0,
       'GalleryEmptyState.vue': 0,
-      'GalleryGrid.vue': 0,
+      'GalleryGrid.vue': 1,
       'GalleryPagination.vue': 0,
       'GallerySidebar.vue': 0,
       'GallerySidebarSearch.vue': 0,

@@ -558,13 +558,9 @@ describe('ITEM 6 · appending must not start a repack storm', () => {
     expect(grid).not.toMatch(/watch\(\[\(\) => store\.density, \(\) => store\.paged\]/)
   })
 
-  it('the wall keys tiles on the SLOT index, which keeps an append non-destructive AND a page change morphable', () => {
+  it('the wall still keys tiles on `path`, which is what makes an append non-destructive', () => {
     const grid = readGrid()
-    // A page change reuses the same slot nodes so the FLIP/morph has something to
-    // animate; an append keeps every existing slot's index, so it is still
-    // append-only. Keying on `path` would satisfy the append half and make the
-    // page-change half impossible.
-    expect(grid).toMatch(/:key="slot\.key"/)
+    expect(grid).toMatch(/:key="entry\.item\.path"/)
   })
 })
 

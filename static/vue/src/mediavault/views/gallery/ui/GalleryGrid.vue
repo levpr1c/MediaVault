@@ -40,10 +40,11 @@
 import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 
 import { useGridLayout } from '../core/layout/use-grid-layout'
-import { usePageTransition } from '../core/transition/use-page-transition'
+import type { Placement } from '../core/layout/masonry'
 import { useLightboxBridge } from '../core/lightbox/bridge'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
 import { DENSITY_TARGET_WIDTH, useGalleryStore } from '../../../stores/useGallery'
+import type { GalleryFile } from '../core/types'
 import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
@@ -157,19 +158,24 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
 }
 
+interface TileEntry {
+  readonly item: GalleryFile
+  readonly placement: Placement
+}
+
 /**
- * The wall's page-change flight. It owns which cards are on screen — SLOT-KEYED,
- * not path-keyed — so one card can morph from its old page shape into its new
- * one while its media swaps underneath. See
- * `core/transition/use-page-transition.ts` for the three-phase argument and
- * `page-transition-config.ts` for every tunable number.
+ * `Placement.index` is the index into the ratio array, i.e. into `paged`. The
+ * packer guarantees the pairing, and the guard makes that guarantee a
+ * type-level fact instead of a non-null assertion.
  */
-const { slots, ghosts, wallHeight, busy, reshapeMs } = usePageTransition({
-  containerRef,
-  items: computed(() => store.paged),
-  placements,
-  height: containerHeight,
-  page: computed(() => store.page),
+const tiles = computed<readonly TileEntry[]>(() => {
+  const items = store.paged
+  const entries: TileEntry[] = []
+  for (const placement of placements.value) {
+    const item = items[placement.index]
+    if (item !== undefined) entries.push({ item, placement })
+  }
+  return entries
 })
 
 /**
@@ -261,48 +267,20 @@ onBeforeUnmount(() => {
     class="gv-wall"
     data-slot="wall"
     role="list"
-    :aria-busy="busy ? 'true' : 'false'"
-    :inert="busy"
-    :style="{ height: `${wallHeight}px`, '--gv-reshape': `${reshapeMs}ms` }"
+    :style="{ height: `${containerHeight}px` }"
   >
-    <!--
-      Slot-keyed, NOT path-keyed. The same `<button>` survives a page change, so
-      the flight has something to morph; keying on `path` would tear the wall down
-      and build a new one with nothing to animate from. An append keeps every
-      existing slot's index, so it stays non-destructive.
-    -->
     <GalleryTile
-      v-for="slot in slots"
-      :key="slot.key"
-      :item="slot.item"
-      :placement="slot.placement"
+      v-for="entry in tiles"
+      :key="entry.item.path"
+      :item="entry.item"
+      :placement="entry.placement"
       :fit="objectFit"
-      :priority="isPriority(slot.placement.index)"
+      :priority="isPriority(entry.placement.index)"
       :categories="categories"
       :card-style="cardStyle"
       :density="store.density"
-      :strip-height="stripHeightFor(slot.item.path)"
+      :strip-height="stripHeightFor(entry.item.path)"
       :strip-ref="cardStyle === 'below' ? registerCaption : null"
-      @open="openAt"
-    />
-    <!--
-      Cards from the previous page with no successor slot. They are rendered for
-      the length of the reshape and then dropped; `pointer-events: none` keeps a
-      leaving card from being clicked mid-flight.
-    -->
-    <GalleryTile
-      v-for="slot in ghosts"
-      :key="`ghost-${slot.key}`"
-      class="gv-tile--ghost"
-      :item="slot.item"
-      :placement="slot.placement"
-      :fit="objectFit"
-      :priority="false"
-      :categories="categories"
-      :card-style="cardStyle"
-      :density="store.density"
-      :strip-height="stripHeightFor(slot.item.path)"
-      :strip-ref="null"
       @open="openAt"
     />
   </div>
@@ -368,54 +346,6 @@ onBeforeUnmount(() => {
   width: 100%;
   overflow-x: clip;
   overflow-clip-margin: 12px;
-}
-
-/*
-  THE FLIGHT'S CSS HALF — only the parts that are not per-frame geometry.
-
-  Height follows the new packing over the reshape duration, so the below-wall
-  pager slides rather than jumping while the cards morph. `will-change` is held
-  ONLY while `aria-busy` is true (the grid writes it at the start of a flight and
-  clears it at the end), so a resting wall pins no compositor layers.
-*/
-.gv-wall[aria-busy='true'] {
-  /* Duration comes from the transition config, threaded down as `--gv-reshape`,
-     so tuning `durations.reshape` moves the cards and the chrome together. */
-  transition: height var(--gv-reshape, 600ms) cubic-bezier(0.65, 0, 0.35, 1);
-}
-
-/* Instant blur/scale guard for the ONE frame between the slot swap and the
-   WAAPI animation taking over. Without it the new src flashes at full size. */
-.gv-wall.gv-swapping .gv-media {
-  filter: blur(14px);
-  transform: scale(0.82);
-  opacity: 0.6;
-}
-
-.gv-wall[aria-busy='true'] .gv-tile {
-  will-change: transform, width, height, opacity;
-  /* The tile carries a 120ms `transform` hover transition. The inline box style
-     changes when a page's placements swap, so that transition could otherwise
-     start on its own and fight the WAAPI morph. Neutralised for the flight only.
-
-     NOT `animation: none` as well, deliberately: the tile's entrance animation is
-     declared on `.gv-tile` itself, so toggling it off and back on re-TRIGGERS it —
-     every card would replay its 460ms fade the instant the flight ended. Script
-     animations created by `element.animate()` outrank CSS animations on the same
-     property, so the WAAPI morph already wins and nothing needs the gate. */
-  transition: none;
-}
-
-/* A card that has no successor slot is decor for the reshape; it is not pressable. */
-.gv-tile--ghost {
-  pointer-events: none;
-}
-
-/* Reduced motion never morphs, so the wall's height must not slide either. */
-@media (prefers-reduced-motion: reduce) {
-  .gv-wall[aria-busy='true'] {
-    transition: none;
-  }
 }
 
 /*

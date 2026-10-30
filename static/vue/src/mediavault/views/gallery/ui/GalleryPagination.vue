@@ -62,7 +62,6 @@
 
 import { computed } from 'vue'
 
-import { galleryTransitionBusy } from '../core/transition/use-page-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
 
 const props = defineProps<{
@@ -71,14 +70,6 @@ const props = defineProps<{
 }>()
 
 const store = useGalleryStore()
-
-/**
- * The wall's flight, shared through the transition module. A pager that accepted
- * a second click mid-flight would queue pages faster than they can be shown;
- * the grid still drains the LAST request, but the controls say so (`aria-busy`)
- * and stop taking new ones for the flight's duration.
- */
-const busy = galleryTransitionBusy
 
 /**
  * `GalleryView.vue:51` / `:64` published `data-slot="pagination-above"` and
@@ -148,7 +139,6 @@ function step(delta: number): void {
     aria-label="Pagination"
     :data-slot="slotName"
     :data-placement="placement"
-    :aria-busy="busy ? 'true' : 'false'"
     data-testid="gallery-pagination"
   >
     <!--
@@ -171,7 +161,7 @@ function step(delta: number): void {
           class="gv-btn gv-pagination__step"
           type="button"
           data-testid="gallery-page-prev"
-          :disabled="!store.canPrev || busy"
+          :disabled="!store.canPrev"
           @click="step(-1)"
         >
           <svg
@@ -217,7 +207,7 @@ function step(delta: number): void {
           it computes `display: none` and leaves the accessibility tree with it, and the
           number row carries the position there through `aria-current="page"`.
         -->
-        <span class="gv-pagination__compact" aria-live="polite">
+        <span class="gv-pagination__compact">
           <b class="gv-pagination__compact-page">{{ store.page }}</b>
           <span>/ {{ store.pageCount }}</span>
         </span>
@@ -263,7 +253,6 @@ function step(delta: number): void {
               data-testid="gallery-page-num"
               :data-page="String(entry.page)"
               :aria-current="entry.page === store.page ? 'page' : undefined"
-              :disabled="busy"
               @click="goTo(entry.page)"
             >{{ entry.page }}</button>
           </template>
@@ -273,7 +262,7 @@ function step(delta: number): void {
           class="gv-btn gv-pagination__step"
           type="button"
           data-testid="gallery-page-next"
-          :disabled="!store.canNext || busy"
+          :disabled="!store.canNext"
           @click="step(1)"
         >
           <span class="gv-pagination__step-label">Next</span>

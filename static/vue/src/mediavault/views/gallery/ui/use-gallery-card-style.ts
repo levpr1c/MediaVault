@@ -111,7 +111,7 @@ export const DEFAULT_CARD_STYLE: GalleryStyleMode = 'simple'
  * `line-height + padding + margin = 18` true, including at density `s`, where the
  * 9px step must not move the box.
  */
-export const GALLERY_CHIP_ROW_HEIGHT = 18
+export const GALLERY_CHIP_ROW_HEIGHT = 22
 
 /**
  * What a caption row spends AROUND its lines: the strip's 2px `margin-top` plus

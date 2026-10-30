@@ -14,7 +14,6 @@ const props = defineProps<{
   item: CsResultWithSource
   leaving?: boolean
   entering?: boolean
-  blurring?: boolean
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
@@ -119,7 +118,7 @@ function getMoreCount(r: CsResultWithSource): number {
     :data-gid="isGallerySource(item) ? item.id : undefined"
     @click="emit('select')"
   >
-    <div class="cs-card-thumb" :class="{ 'is-leaving': leaving, 'is-blurring': blurring, 'anim-right': animVariant === 'right' }">
+    <div class="cs-card-thumb" :class="{ 'is-leaving': leaving, 'anim-right': animVariant === 'right' }">
       <div
         v-if="getPreviewUrl(item)"
         :class="['cs-card-skeleton', { loaded }]"
@@ -359,17 +358,13 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 .cs-card-thumb.is-leaving img {
-  animation: cs-leave-hyper 0.3s ease-in forwards;
-}
-
-.cs-card-thumb.is-blurring img {
-  filter: blur(14px);
-  transition: filter 0.16s ease;
+  animation: cs-leave-hyper 0.4s ease-in forwards;
 }
 
 @keyframes cs-leave-hyper {
-  0%   { opacity: 1; transform: scale(1); }
-  100% { opacity: 0.6; transform: scale(0.82); }
+  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
+  50%  { opacity: 0.6; transform: scale(0.65); filter: blur(4px); }
+  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
 }
 
 .cs-card-thumb.is-leaving .cs-card-skeleton,
@@ -400,12 +395,13 @@ function getMoreCount(r: CsResultWithSource): number {
 }
 
 .cs-card-thumb.anim-right.is-leaving img {
-  animation: cs-leave-hyper-r 0.3s ease-in forwards;
+  animation: cs-leave-hyper-r 0.4s ease-in forwards;
 }
 
 @keyframes cs-leave-hyper-r {
-  0%   { opacity: 1; transform: scale(1); }
-  100% { opacity: 0.6; transform: scale(0.82); }
+  0%   { opacity: 1; transform: scale(1); filter: blur(0); }
+  50%  { opacity: 0.6; transform: scale(0.65); filter: blur(4px); }
+  100% { opacity: 0; transform: scale(0.5); filter: blur(8px); }
 }
 
 
@@ -424,17 +420,17 @@ function getMoreCount(r: CsResultWithSource): number {
 
 
 .cs-card.is-entering {
-  animation: cs-card-enter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes cs-card-enter {
-  0%   { opacity: 0.6; transform: scale(0.82); filter: blur(14px); }
-  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+  animation: cs-card-enter 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
 @keyframes cs-card-leave {
   0%   { opacity: 1; transform: scale(1); filter: blur(0); }
   100% { opacity: 0; transform: scale(0.9); filter: blur(6px); }
+}
+
+@keyframes cs-card-enter {
+  0%   { opacity: 0; transform: scale(0.9); filter: blur(6px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 
 </style>

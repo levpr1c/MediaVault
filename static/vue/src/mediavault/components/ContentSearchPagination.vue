@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { PhCaretLeft, PhCaretRight } from '@phosphor-icons/vue'
 
 /* ───────── Props / Emits ─────────
@@ -47,6 +47,18 @@ const paginationPages = computed(() => {
   }
   return pages
 })
+
+// Manual page jump. Clamped to 1..totalPages; the parent decides whether the
+// page is already loaded or needs a fetch.
+const jumpValue = ref<string>('')
+
+function jumpToPage(): void {
+  const n = Number.parseInt(jumpValue.value, 10)
+  if (!Number.isFinite(n)) { jumpValue.value = ''; return }
+  const clamped = Math.max(1, Math.min(n, props.totalPages))
+  jumpValue.value = String(clamped)
+  emit('page', clamped)
+}
 </script>
 
 <template>
@@ -75,6 +87,19 @@ const paginationPages = computed(() => {
           {{ p.value }}
         </button>
       </template>
+    </span>
+    <span class="cs-page-jump">
+      <input
+        v-model="jumpValue"
+        class="cs-page-jump-input"
+        type="number"
+        min="1"
+        :max="totalPages"
+        placeholder="№"
+        aria-label="Go to page"
+        @keyup.enter="jumpToPage"
+      />
+      <button class="cs-page-jump-go" @click="jumpToPage">Go</button>
     </span>
     <button
       class="cs-page-prev-next"
@@ -158,5 +183,49 @@ const paginationPages = computed(() => {
   padding: 0 4px;
   color: var(--text2, #aaa);
   font-size: 12px;
+}
+
+/* Manual page jump */
+.cs-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.cs-page-jump-input {
+  width: 48px;
+  padding: 4px 6px;
+  border: 1px solid var(--border, #333);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text, #e0e0e0);
+  font-size: 12px;
+  text-align: center;
+  /* Hide native number spinners — the Go button is the affordance. */
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.cs-page-jump-input::-webkit-outer-spin-button,
+.cs-page-jump-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.cs-page-jump-go {
+  padding: 4px 8px;
+  border: 1px solid var(--border, #333);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.cs-page-jump-go:hover {
+  background: var(--surface2, #2a2a2a);
+  color: var(--text, #e0e0e0);
 }
 </style>

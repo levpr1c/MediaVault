@@ -129,9 +129,6 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-chrome-below',
   '--gv-meta-colour',
   '--gv-enter-delay',
-  // The page-change flight's reshape duration, read by the wall's height
-  // transition so tuning the config moves cards and chrome together.
-  '--gv-reshape',
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',

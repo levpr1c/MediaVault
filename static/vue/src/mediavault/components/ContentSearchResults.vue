@@ -25,6 +25,7 @@ const props = defineProps<{
   currentPage: number
   leaving?: boolean
   entering?: boolean
+  blurring?: boolean
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
@@ -64,6 +65,7 @@ function onCardImgLoad(id: string | number): void {
           :item="item"
           :leaving="props.leaving"
           :entering="props.entering"
+          :blurring="props.blurring"
           :anim-variant="props.animVariant"
           :cat-colors="props.catColors"
           :source-labels="props.sourceLabels"

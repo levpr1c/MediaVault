@@ -180,23 +180,41 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     direction: number,
     step: number,
   ): void {
+    // Phase 1 — SHRINK only. Blur is deliberately NOT applied here: the user
+    // wants the photo to shrink first and only blur AT the moment the card
+    // transforms and the image swaps. Applying blur here made the swap happen
+    // mid-blur for late-stagger cards and read as "photos changed too early".
     const media = wall.querySelectorAll<HTMLElement>('.gv-media')
     for (let i = 0; i < count && i < media.length; i++) {
       const element = media[i]!
       const animation = element.animate(
         [
-          { transform: 'scale(1)', filter: 'blur(0px)', opacity: 1 },
-          {
-            transform: `scale(${config.scaleMin})`,
-            filter: `blur(${config.blurMax}px)`,
-            opacity: 0.6,
-          },
+          { transform: 'scale(1)', opacity: 1 },
+          { transform: `scale(${config.scaleMin})`, opacity: 0.6 },
         ],
         {
           duration: config.durations.out,
           delay: delayFor(i, count, direction, step),
           easing: config.easing.enter,
           fill: 'forwards',
+        },
+      )
+      flightAnimations.push(animation)
+    }
+  }
+
+  /** Phase 1b — blur ramps to `blurMax` for EVERY card in one common wave, so
+   *  the swap happens at peak blur regardless of the per-card morph stagger. */
+  function animateBlurUp(wall: HTMLElement): void {
+    const media = wall.querySelectorAll<HTMLElement>('.gv-media')
+    for (let i = 0; i < media.length; i++) {
+      const element = media[i]!
+      const animation = element.animate(
+        [{ filter: 'blur(0px)' }, { filter: `blur(${config.blurMax}px)` }],
+        {
+          duration: config.durations.blur,
+          easing: config.easing.enter,
+          fill: 'both',
         },
       )
       flightAnimations.push(animation)
@@ -438,16 +456,19 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     const fromCount = fromSlots.length
     const fromBoxes = measureTiles(wall, fromCount)
     const oldStep = staggerStep(fromCount)
+    const outTotal = config.durations.out + oldStep * Math.max(0, fromCount - 1)
 
+    // Phase 1 — shrink (no blur). Wait the FULL wave, including per-card
+    // stagger delays, so no card is still mid-shrink when we swap its photo.
     animateMediaOut(wall, fromCount, direction, oldStep)
+    await Promise.all([preload(options.items.value), wait(outTotal)])
 
-    // Phase 1 and the decode of the next page run together; the reshape starts
-    // `overlap` before the media-out wave finishes so the two read as one move.
-    await Promise.all([
-      preload(options.items.value),
-      wait(Math.max(0, config.durations.out - config.overlap)),
-    ])
+    // Phase 1b — blur ramps to peak for ALL cards in one common wave.
+    animateBlurUp(wall)
+    await wait(config.durations.blur)
 
+    // Phase 2 — swap at peak blur + morph. The media is already shrunk and
+    // blurred, so the new src lands invisibly and unblurs only in phase 3.
     await nextTick()
     const nextSlots = buildSlots(options.items.value, options.placements.value)
     const nextCount = nextSlots.length
@@ -469,6 +490,7 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     const reshapeTotal = config.durations.reshape + step * Math.max(0, Math.max(fromCount, nextCount) - 1)
     await wait(reshapeTotal)
 
+    // Phase 3 — grow + unblur.
     phase.value = 'in'
     const inTotal = config.durations.in + step * Math.max(0, nextCount - 1)
     animateMediaIn(wall, nextCount + ghosts.value.length, direction, step)

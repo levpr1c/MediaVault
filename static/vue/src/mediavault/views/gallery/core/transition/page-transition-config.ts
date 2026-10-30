@@ -14,8 +14,10 @@
  */
 export interface PageTransitionConfig {
   readonly durations: {
-    /** Phase 1 — media shrinks, blurs and dims. */
+    /** Phase 1 — media shrinks and dims (NO blur: blur is phase 2's job). */
     readonly out: number
+    /** Phase 1b — media blurs up to `blurMax` right before the swap. */
+    readonly blur: number
     /** Phase 2 — the card box morphs to the new placement. */
     readonly reshape: number
     /** Phase 3 — the new media grows, unblurs and brightens. */
@@ -46,7 +48,7 @@ export interface PageTransitionConfig {
 }
 
 export const PAGE_TRANSITION: PageTransitionConfig = {
-  durations: { out: 350, reshape: 600, in: 500 },
+  durations: { out: 350, blur: 160, reshape: 600, in: 500 },
   overlap: 90,
   stagger: 32,
   staggerMax: 300,

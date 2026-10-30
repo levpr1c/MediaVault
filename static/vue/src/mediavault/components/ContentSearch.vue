@@ -69,6 +69,7 @@ const shownItems = ref<CsResultWithSource[]>([])
 const shownPage = ref(1)
 const leaving = ref(false)
 const entering = ref(false)
+const blurring = ref(false)
 const animVariant = ref<'left' | 'right'>(Math.random() < 0.5 ? 'left' : 'right')
 let transitionStart = 0
 
@@ -752,6 +753,8 @@ watch(sources, () => {
 watch(currentPage, (n, o) => {
   if (n === o) return
   leaving.value = true
+  blurring.value = false
+  entering.value = false
   transitionStart = (typeof performance !== 'undefined' ? performance.now() : Date.now())
   // Reset loaded state so the incoming page's photos fade in (enter anim)
   // instead of popping in instantly from the cache.
@@ -764,13 +767,22 @@ watch(pageItems, (next) => {
   if (!next || next.length === 0) return
   if (leaving.value) {
     const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - transitionStart
-    const wait = Math.max(0, 400 - elapsed)
+    // Phase 1 — shrink wave (350ms). Wait it fully so no card is still
+    // mid-shrink when we blur + swap.
+    const wait = Math.max(0, 350 - elapsed)
     window.setTimeout(() => {
-      shownItems.value = [...next]
-      shownPage.value = currentPage.value
-      leaving.value = false
-      entering.value = true
-      window.setTimeout(() => { entering.value = false }, 600)
+      // Phase 1b — blur up to peak for the old cards.
+      blurring.value = true
+      window.setTimeout(() => {
+        // Phase 2 — swap at peak blur.
+        shownItems.value = [...next]
+        shownPage.value = currentPage.value
+        leaving.value = false
+        blurring.value = false
+        // Phase 3 — grow + unblur on the incoming cards.
+        entering.value = true
+        window.setTimeout(() => { entering.value = false }, 500)
+      }, 160)
     }, wait)
   } else {
     shownItems.value = [...next]
@@ -841,6 +853,7 @@ watch(pageItems, (next) => {
       :current-page="shownPage"
       :leaving="leaving"
       :entering="entering"
+      :blurring="blurring"
       :anim-variant="animVariant"
       :cat-colors="catColors"
       :source-labels="sourceLabels"

@@ -82,23 +82,25 @@ const slotName = computed<'pagination-above' | 'pagination-below'>(() =>
 )
 
 /**
- * The grid root. `GalleryGrid.vue` is a verified, finished file that this task may
- * not modify, so the wall is addressed by its own class (`:124`) — the same seam
- * every other cross-component probe in this build already uses.
- */
-const WALL_SELECTOR = '.gv-wall'
-
-/**
- * The new page's rows must be the first thing on screen, or clicking a page number
- * under a 3000px wall scrolls the reader to a position they chose for the PREVIOUS
- * page. Synchronous, not `nextTick`-deferred: the wall's offset from the
- * document top is set by the toolbar and the pager above it, neither of which
- * changes size with the page, so the target position is already correct when
+ * The chrome silhouette — toolbar + top pager — is the anchor, NOT the wall.
+ *
+ * `GalleryGrid.vue` is a verified, finished file that this task may not modify, so
+ * the chrome is addressed by its own class (`GalleryChrome.css`). Scrolling the
+ * WALL to `start` was the defect the owner reported: the chrome sits ABOVE the
+ * wall, so putting the wall's first row at the viewport top scrolled the toolbar and
+ * the pager that was just pressed out of view («жму на пагинацию и она уезжает
+ * вверх»). Anchoring the chrome keeps the pager on screen and puts the new page's
+ * first row directly beneath it, which is the intent — see the page-change rows.
+ *
+ * Synchronous, not `nextTick`-deferred: the chrome's offset from the document top
+ * does not change with the page, so the target position is already correct when
  * `setPage` returns — and there is no timer, `requestAnimationFrame` or `await` on
  * the click path for a lightbox opening to queue behind.
  */
+const CHROME_SELECTOR = '.gv-chrome'
+
 function scrollGridIntoView(): void {
-  document.querySelector<HTMLElement>(WALL_SELECTOR)?.scrollIntoView({ block: 'start' })
+  document.querySelector<HTMLElement>(CHROME_SELECTOR)?.scrollIntoView({ block: 'start' })
 }
 
 function goTo(page: number): void {

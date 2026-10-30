@@ -347,6 +347,10 @@ const box = computed<Record<string, string>>(() => ({
   height: `${props.placement.height + captionHeight.value}px`,
   '--gv-x': `${props.placement.x}px`,
   '--gv-y': `${props.placement.y}px`,
+  // A short, capped stagger so a page change reads as a wave rather than thirty
+  // tiles snapping at once. It rides the same entrance animation and is gated by
+  // the same reduced-motion block, so it costs no extra behaviour.
+  '--gv-enter-delay': `${Math.min(props.placement.index, 24) * 9}ms`,
 }))
 
 /**
@@ -632,7 +636,7 @@ const metaStyle = computed<CSSProperties>(() =>
      shut. Legacy writes `both` (`mediavault.css:311`) because its cards sit in
      normal flow; here the tile is absolutely placed, so a forwards fill would
      hold every tile at its entrance transform permanently. */
-  animation: gv-page-fade-in 250ms ease backwards;
+  animation: gv-page-fade-in 460ms cubic-bezier(0.16, 1, 0.3, 1) var(--gv-enter-delay, 0ms) backwards;
 }
 
 /*
@@ -1495,7 +1499,16 @@ const metaStyle = computed<CSSProperties>(() =>
 @keyframes gv-page-fade-in {
   from {
     opacity: 0;
-    transform: translate3d(var(--gv-x), var(--gv-y), 0) translateY(6px);
+    filter: blur(14px);
+    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(0.9);
+  }
+  55% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1);
   }
 }
 

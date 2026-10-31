@@ -27,7 +27,7 @@
  *  in      — the photo grows back, unblurs, brightens.
  */
 
-import { nextTick, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 
 import { previewUrl } from '../data/media'
 import type { Placement } from '../layout/masonry'
@@ -83,8 +83,18 @@ export interface PageTransition {
   readonly phase: Ref<TransitionPhase>
   /** Stagger order for a slot: forward on next, reversed on prev. */
   readonly delayFor: (index: number) => number
-  /** The config projected to CSS custom properties, for the wall's inline style. */
-  readonly vars: Readonly<Record<string, string>>
+  /**
+   * The config projected to CSS custom properties, for the wall's inline style.
+   *
+   * COMPUTED, not frozen: the per-tile stagger has to be the CLAMPED one, and the
+   * clamp depends on how many cards are in the wave. Publishing `config.stagger`
+   * (the ceiling) while the JS waited on the clamped value is exactly how the
+   * `prev` flight broke its own order — 29 slots at 24ms is a 696ms delay on tile
+   * 0, but the wall only waited 500ms before swapping, so the photograph changed
+   * before that card had begun to shrink. One number, published once, read by both
+   * sides.
+   */
+  readonly vars: ComputedRef<Readonly<Record<string, string>>>
   readonly config: PageTransitionConfig
 }
 
@@ -126,6 +136,21 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     if (count < 2) return 0
     return Math.min(config.stagger, config.staggerMax / (count - 1))
   }
+
+  /**
+   * THE stagger of the current wave — one number, frozen for the whole flight and
+   * handed to CSS. `orderCount` is set once, BEFORE the `out` phase renders, to
+   * the larger of the two card counts, and is not touched again until the next
+   * flight: changing it mid-flight would rewrite `--gv-step` under a transition
+   * that is already running.
+   */
+  const stepMs = computed(() => stepFor(orderCount.value))
+
+  const vars = computed<Readonly<Record<string, string>>>(() => ({
+    ...pageTransitionVars(config),
+    '--gv-step': `${stepMs.value}ms`,
+    '--gv-step-morph': `${stepMs.value * config.morphStagger}ms`,
+  }))
 
   /**
    * Fire-and-forget. Awaiting `decode()` here used to hold the wall shrunk and
@@ -190,38 +215,40 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     busy.value = true
     galleryTransitionBusy.value = true
     direction.value = nextPage >= shownPage ? 1 : -1
-    orderCount.value = fromSlots.length
+    // BOTH counts, before anything renders: `delayFor` is read by every tile in
+    // the `out` render, and the wave has to be sized for the longer of the two
+    // pages or the incoming extra cards would queue past the end of the phase.
+    orderCount.value = Math.max(fromSlots.length, options.items.value.length)
 
     const reduced = prefersReducedMotion()
-    const step = stepFor(fromSlots.length)
     preload(options.items.value)
 
     // Phase 1 — the photo shrinks, then dims and blurs. No photo is touched here.
     phase.value = 'out'
     await nextTick()
-    await wait(reduced ? 120 : config.durations.out + step * Math.max(0, fromSlots.length - 1))
+    await wait(reduced ? 120 : config.durations.out + stepMs.value * Math.max(0, fromSlots.length - 1))
 
     // Peak blur → the src swap and the card morph land in the SAME patch.
     const nextSlots = buildSlots(options.items.value, options.placements.value)
     const merged = mergeSlots(fromSlots, nextSlots)
-    orderCount.value = Math.max(fromSlots.length, nextSlots.length)
     slots.value = merged
     wallHeight.value = options.height.value
     phase.value = 'reshape'
     await nextTick()
 
-    const morphStep = step * config.morphStagger
     if (!reduced) {
       await wait(
-        config.durations.reshape + morphStep * Math.max(0, merged.length - 1),
+        config.durations.reshape +
+          stepMs.value * config.morphStagger * Math.max(0, merged.length - 1),
       )
     }
 
     // Phase 3 — grow, unblur, brighten.
     phase.value = 'in'
-    const inStep = stepFor(nextSlots.length)
     await nextTick()
-    await wait(reduced ? 120 : config.durations.in + inStep * Math.max(0, nextSlots.length - 1))
+    await wait(
+      reduced ? 120 : config.durations.in + stepMs.value * Math.max(0, nextSlots.length - 1),
+    )
 
     phase.value = 'idle'
     // Drop the leaving slots only after they are invisible.
@@ -257,16 +284,31 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
   )
 
   // A filter / density / resize change is NOT a page change: it has no flight,
-  // it re-lays the wall in place. Guarded by `busy` so the packer's own update
-  // during a flight can never snap the photos ahead of the animation.
-  // `flush: 'pre'` and registration ORDER matter: this watcher is created AFTER
-  // the page watcher above, and Vue runs `pre` watchers in creation order, so on
-  // a page change the page watcher has already set `busy` by the time this one
-  // sees the new placements.
+  // it re-lays the wall in place.
+  //
+  // ── WHY THIS GUARD IS DERIVED FROM STATE AND NOT FROM WATCHER ORDER ─────────
+  // It used to read `if (busy.value) return`, on the theory that the page watcher
+  // above runs first (both are `flush: 'pre'`) and has already set `busy`. That is
+  // FALSE, and it was measured in the live app rather than reasoned about: Vue
+  // sorts pre-flush jobs by `instance.uid`, so every watcher in this component
+  // shares ONE id and the tie breaks on ENQUEUE order — which depends on which
+  // computed notified first, not on which `watch()` call is earlier in the file.
+  // On a page change this watcher therefore ran BEFORE the page watcher, saw
+  // `busy === false` and snapped the new page into `slots`: the photographs
+  // changed on the very first frame of `out`, then shrank, blurred and morph. That
+  // is the reported «фото меняется раньше, чем проходит анимация», and it hit both
+  // directions.
+  //
+  // The guard below cannot lose that race, because it names the thing that is true
+  // for the whole flight: `store.page` and `shownPage` disagree from the moment
+  // the pager is pressed until the flight has landed. A page change owns its own
+  // update; only a change that arrives while the wall is showing the page it asked
+  // for is a relayout.
   watch(
     [options.placements, options.items],
     () => {
       if (busy.value) return
+      if (options.page.value !== shownPage) return
       snap()
     },
     { flush: 'pre' },
@@ -278,7 +320,7 @@ export function usePageTransition(options: PageTransitionOptions): PageTransitio
     busy,
     phase,
     delayFor,
-    vars: pageTransitionVars(config),
+    vars,
     config,
   }
 }

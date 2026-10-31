@@ -172,9 +172,27 @@ const { slots, wallHeight, busy, phase, delayFor, vars: transitionVars } = usePa
  * number `page-transition-config.ts` owns.
  */
 const wallStyle = computed<Record<string, string>>(() => ({
-  ...transitionVars,
+  ...transitionVars.value,
   height: `${wallHeight.value}px`,
 }))
+
+/**
+ * Per-tile variation for the photo's under-blur motion. The stagger order is
+ * stable for a slot across a page change, so a tile keeps its effect while it
+ * morphs rather than re-rolling on every flight.
+ */
+function tileFxStyle(order: number): Record<string, string> {
+  const variants = [
+    'translateX(16px)',
+    'translateX(-16px)',
+    'translateY(12px) rotate(18deg)',
+    'rotateY(180deg)',
+  ]
+  return {
+    '--gv-i': String(order),
+    '--gv-fx': variants[order % variants.length] ?? 'translate(0, 0)',
+  }
+}
 
 /**
  * Above-the-fold priority band. The first screenful is fetched eagerly; every
@@ -274,7 +292,7 @@ onBeforeUnmount(() => {
       v-for="(slot, index) in slots"
       :key="slot.key"
       :class="{ 'gv-tile--ghost': slot.leaving }"
-      :style="{ '--gv-i': String(delayFor(index)) }"
+      :style="tileFxStyle(delayFor(index))"
       :item="slot.item"
       :placement="slot.placement"
       :fit="objectFit"
@@ -384,7 +402,7 @@ onBeforeUnmount(() => {
   radius stay exactly where they are, so only the picture moves inside it.
 */
 .gv-wall[data-phase='out'] :deep(.gv-media) {
-  transform: scale(var(--gv-scale, 0.82));
+  transform: scale(var(--gv-scale, 0.82)) var(--gv-fx, translate(0, 0));
   opacity: 0.55;
   filter: blur(var(--gv-blur, 12px));
   transition:
@@ -405,7 +423,7 @@ onBeforeUnmount(() => {
   here. The card owns all the motion in this phase.
 */
 .gv-wall[data-phase='reshape'] :deep(.gv-media) {
-  transform: scale(var(--gv-scale, 0.82));
+  transform: scale(var(--gv-scale, 0.82)) var(--gv-fx, translate(0, 0));
   opacity: 0.55;
   filter: blur(var(--gv-blur, 12px));
   will-change: transform, opacity, filter;
@@ -440,7 +458,7 @@ onBeforeUnmount(() => {
   the arrival has a little overshoot-free snap.
 */
 .gv-wall[data-phase='in'] :deep(.gv-media) {
-  transform: scale(1);
+  transform: scale(1) translate(0, 0);
   opacity: 1;
   filter: blur(0px);
   transition:

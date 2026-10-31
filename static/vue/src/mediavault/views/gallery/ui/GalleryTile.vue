@@ -612,7 +612,14 @@ const metaStyle = computed<CSSProperties>(() =>
     for it, because it now has a sourced number to reach for instead.
   */
   border-radius: 8px;
-  border: 1px solid var(--border);
+  border: none;
+  /* `outline` instead of `border`: the packer's width/height are the tile's
+     OUTER box, and a border is part of that box under the global
+     `border-box`. Painting it as an outline keeps the reserved geometry exact
+     (no 2px drift into the 8px gutter) while the negative offset keeps the
+     hairline inside the tile. */
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
 
   /*
     Flat surface, and deliberately NO blur of the WALL behind the tile. 30–90
@@ -647,7 +654,7 @@ const metaStyle = computed<CSSProperties>(() =>
 */
 .gv-tile:hover {
   transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1.02);
-  border-color: var(--v2c-primary, #6366f1);
+  outline-color: var(--v2c-primary, #6366f1);
   box-shadow: 0 2px 8px var(--v2c-shadow);
 }
 
@@ -671,6 +678,9 @@ const metaStyle = computed<CSSProperties>(() =>
   width: 100%;
   height: 100%;
   overflow: hidden;
+  /* Base transform so the phase transitions can interpolate it (a `none` start
+     value cannot be animated into a `translate()`/`scale()` end value). */
+  transform: translate(0, 0) scale(1);
 }
 
 /*

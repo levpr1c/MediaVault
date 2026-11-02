@@ -132,7 +132,7 @@ import { buildChromeShape, lerpNotch, notchTargetOf, NOTCH_CLOSED, type NotchBox
  * `chrome-shape.spec.ts`'s guard 4 rather than at one, because a guard that has room at
  * 1920 can still fire at 320.
  */
-const TRANSITION = 30
+const TRANSITION = 80
 /**
  * How far the shoulder FALLS, as against how far it sweeps. Split from `TRANSITION`
  * because the owner asked for both a wide droplet and a shallow notch, and one radius
@@ -370,7 +370,7 @@ const notchTarget = computed<NotchBox>(() =>
     // The bowl's HALF-OPENING, not a margin: the shape now spreads one sweep either
     // side of a floor narrower than the pager. Passing `NOTCH_MARGIN` here is what
     // drew a 32px bowl the first time — the number is now `TRANSITION`.
-    NOTCH_MARGIN,
+    TRANSITION,
     SHOULDER_DROP,
     NOTCH_PAD_BOTTOM,
   ),

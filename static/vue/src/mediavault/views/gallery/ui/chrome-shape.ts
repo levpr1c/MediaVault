@@ -178,12 +178,18 @@ export const NOTCH_CLOSED: NotchBox = { width: 0, depth: 0 }
 export function notchTargetOf(
   pagerWidth: number,
   pagerHeight: number,
-  margin: number,
-  shoulderDrop: number,
+  sweep: number,
+  padTop: number,
   padBottom: number,
 ): NotchBox {
   if (!(pagerWidth > 0) || !(pagerHeight > 0)) return NOTCH_CLOSED
-  return { width: pagerWidth + 2 * margin, depth: shoulderDrop + pagerHeight + padBottom }
+  // The BOWL: the flat floor is narrower than the pager (`BOWL_FLOOR_SHARE`), so the
+  // pager's ends sit ON the slopes instead of inside a rectangle, and the opening is
+  // that floor plus one sweep either side. With the shipped numbers — a 442px card,
+  // a 0.58 floor share and a 210px sweep — the floor is 256 and the opening 676, which
+  // is the 250 / ~700 of the owner's sketch.
+  const floor = pagerWidth * BOWL_FLOOR_SHARE
+  return { width: floor + 2 * sweep, depth: padTop + pagerHeight + padBottom }
 }
 
 /**
@@ -276,9 +282,14 @@ function atLeastZero(value: number): number {
  * ANY curve between these two runs, and a 10px drop cannot spend that turn at one
  * radius. Spreading it is the whole of what "smoother" can mean in this box.
  */
-const SHOULDER_SWEEP_LEG = 0.6
-/** See above. 0.9 of the drop; the last 10% is left so the tangent cannot vanish. */
-const SHOULDER_DROP_LEG = 0.9
+const BOWL_LEG = 0.55
+/**
+ * How much of the pager's own width the FLAT FLOOR keeps. The rest of the card is
+ * carried by the two slopes — the owner's sketch has the pager's ends sitting on the
+ * curve, not inside a rectangle — so this is the number that decides how much bowl is
+ * bowl. 0.58 measured off the sketch: a 250px floor under 430px of content.
+ */
+const BOWL_FLOOR_SHARE = 0.58
 
 /**
  * The reference's four guards, verbatim, and they are all four still.
@@ -335,19 +346,17 @@ export function buildChromeShape(params: ChromeShapeParams): ChromeShapePath {
   // past the panel and `xl - R` went to -6. Clamping first is what makes `R` a
   // function of the final notch rather than of an intermediate one.
   let N = atLeastZero(Math.min(params.notchWidth - 2 * inset, span - 40))
-  let R = Math.min(params.transition - inset, (span - N) / 2 - 4)
+  // `R` is now the BOWL'S HALF-OPENING: how far each S-curve spreads sideways from the
+  // flat floor. Three ceilings, all of them load-bearing:
+  //   · half the notch, or the floor would have negative width and the two slopes cross;
+  //   · the panel's own room outside the notch (`(span − N)/2 − 4`), unchanged;
+  //   · `depth · 3.3`, so a nearly-collapsed notch (a flight frame, or the pager
+  //     disappearing) cannot draw a 210px-wide smear over 4px of drop.
+  let R = Math.max(0, Math.min(params.transition - inset, (span - N) / 2 - 4, N / 2, params.notchDepth * 4))
+  // `S` and `r` are gone: there is no vertical shoulder and no convex bottom corner to
+  // budget for. Kept in the interface so the call site's numbers still mean something.
   let S = Math.min(params.shoulderDrop - inset, innerBottom - panelBottom)
   let r = Math.min(params.corner - inset, N / 2)
-  // The guard is on the VERTICAL budget: the drop and the bottom corners share the
-  // notch's depth, and `R` — which now only sweeps sideways — is not part of it. That
-  // separation is the point of the split; testing `R + r` here would rescale the sweep
-  // for a depth problem it no longer has any part in.
-  if (S + r > innerBottom - panelBottom) {
-    const scale = (innerBottom - panelBottom) / (S + r)
-    S *= scale
-    r *= scale
-    R *= scale
-  }
   R = atLeastZero(R)
   S = atLeastZero(S)
   r = atLeastZero(r)
@@ -363,16 +372,17 @@ export function buildChromeShape(params: ChromeShapeParams): ChromeShapePath {
   const xr = cx + N / 2
   const xl = cx - N / 2
   const yb = innerBottom
-  // The shoulder is not an ellipse and not a circle: `R` is how far it sweeps along the
-  // panel's underside, `S` how far it falls, and each of the two control offsets is a
-  // share of ITS OWN axis — `ax` measured back from the departure along the underside,
-  // `ay` measured up from the wall. The two shares differ because the box is 3:1; see
-  // `SHOULDER_SWEEP_LEG` above for the measurement and for what the 2%-of-axis pair
-  // this replaces actually drew.
-  const ax = R * (1 - SHOULDER_SWEEP_LEG)
-  const ay = S * (1 - SHOULDER_DROP_LEG)
-  // The convex bottom corner still takes the reference's `softness`, unchanged.
-  const b = r * (1 - params.softness)
+  // The BOWL. `xr`/`xl` are where each slope LEAVES the panel's underside; the flat
+  // floor is `R` in from each edge, so its ends are `xr − R` and `xl + R`. Each slope
+  // is ONE cubic that leaves the underside horizontally and arrives at the floor
+  // horizontally — G1 at both joins, and the 90° is spread over the whole reach instead
+  // of being spent in a hook. `BOWL_LEG` is how far each control point reaches into
+  // its own axis: 0.5 is the flattest S that still reads as a curve, 0.6 turns harder
+  // in the middle, and 0.55 is between them.
+  const br = Math.max(xl, xr - R)
+  const bl = Math.min(xr, xl + R)
+  const axR = R * (1 - BOWL_LEG)
+  const axL = R * BOWL_LEG
 
   const d = [
     // The panel, with ALL FOUR corners rounded. The owner asked for «скруглить все углы
@@ -390,15 +400,13 @@ export function buildChromeShape(params: ChromeShapeParams): ChromeShapePath {
     // Down the right wall to the panel's own bottom-right corner, rounded…
     `V${f(panelBottom - radius)}`,
     `A${f(radius)} ${f(radius)} 0 0 1 ${f(right - radius)} ${f(panelBottom)}`,
-    // …then left along the panel's underside to where the notch's right shoulder begins.
-    `H${f(xr + R)}`,
-    `C${f(xr + ax)} ${f(panelBottom)} ${f(xr)} ${f(panelBottom + ay)} ${f(xr)} ${f(panelBottom + S)}`,
-    `V${f(yb - r)}`,
-    `C${f(xr)} ${f(yb - b)} ${f(xr - b)} ${f(yb)} ${f(xr - r)} ${f(yb)}`,
-    `H${f(xl + r)}`,
-    `C${f(xl + b)} ${f(yb)} ${f(xl)} ${f(yb - b)} ${f(xl)} ${f(yb - r)}`,
-    `V${f(panelBottom + S)}`,
-    `C${f(xl)} ${f(panelBottom + ay)} ${f(xl - ax)} ${f(panelBottom)} ${f(xl - R)} ${f(panelBottom)}`,
+    // …then left along the underside to where the bowl's right slope begins.
+    `H${f(xr)}`,
+    `C${f(xr - axR)} ${f(panelBottom)} ${f(br + axL)} ${f(yb)} ${f(br)} ${f(yb)}`,
+    // The floor. It carries the pager, so its width is the pager's own floor share.
+    `H${f(bl)}`,
+    // The left slope, mirrored.
+    `C${f(bl - axL)} ${f(yb)} ${f(xl + axR)} ${f(panelBottom)} ${f(xl)} ${f(panelBottom)}`,
     // …and left along the underside to the panel's bottom-LEFT corner, rounded too.
     `H${f(left + radius)}`,
     `A${f(radius)} ${f(radius)} 0 0 1 ${f(left)} ${f(panelBottom - radius)}`,

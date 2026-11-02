@@ -132,7 +132,7 @@ import { buildChromeShape, lerpNotch, notchTargetOf, NOTCH_CLOSED, type NotchBox
  * `chrome-shape.spec.ts`'s guard 4 rather than at one, because a guard that has room at
  * 1920 can still fire at 320.
  */
-const TRANSITION = 30
+const TRANSITION = 210
 /**
  * How far the shoulder FALLS, as against how far it sweeps. Split from `TRANSITION`
  * because the owner asked for both a wide droplet and a shallow notch, and one radius
@@ -280,6 +280,12 @@ let flight: number | null = null
 let origin: NotchBox = NOTCH_CLOSED
 let destination: NotchBox = NOTCH_CLOSED
 let startedAt = 0
+/**
+ * Whether a real target has been DRAWN yet. The first one is set, not flown: it
+ * arrives ~1.3s after load, when the pager mounts, and nothing the reader did caused
+ * it (see `flyTo`).
+ */
+let drawnOnce = false
 
 function stopFlight(): void {
   if (flight === null) return
@@ -308,8 +314,38 @@ function flyTo(to: NotchBox): void {
   if (reducedMotion()) {
     drawn.value = to
     reach.value = to.depth > 0 ? 1 : 0
+    drawnOnce = true
     return
   }
+
+  /*
+    ── TWO CASES WHERE THE SHAPE IS SET, NOT FLOWN ─────────────────────────────
+    Both were measured in Firefox 1440x900 by tracing the `d` attribute from the
+    first frame: the silhouette was drawn at 281ms, then REDRAWN FIVE TIMES between
+    1596 and 1803ms (path length 209 → 284 → 286 → 290 → 284 → 227). The reader's
+    report was «бровь как хочу, потом она перерисовывается», and this is that.
+
+    1. THE FIRST DRAWN TARGET. The notch starts closed because no pager has been
+       measured yet; the pager mounts when the gallery's first page lands, ~1.3s
+       later, and the flight then animates the shape open over 260ms. Nothing the
+       reader did caused that, so animating it reads as the chrome rebuilding
+       itself after load. The first target is therefore SET.
+    2. A SUB-PIXEL RETARGET. The measurements that arrive around that same moment
+       are the same notch measured again across a font reflow — 2-6px apart. Flying
+       to each of them is the visible jitter. Anything under 4px in both axes is not
+       a state change, it is noise, and it is set too.
+
+    Everything else — the pager disappearing under a filter, a page change widening
+    the card, the sidebar opening — is a change the reader caused and still flies.
+  */
+  const same = Math.abs(to.width - drawn.value.width) < 4 && Math.abs(to.depth - drawn.value.depth) < 4
+  if (!drawnOnce || same) {
+    drawn.value = to
+    reach.value = to.depth > 0 ? 1 : 0
+    drawnOnce = true
+    return
+  }
+
   origin = drawn.value
   flight = requestAnimationFrame(function first(now: number): void {
     startedAt = now
@@ -326,7 +362,10 @@ const notchTarget = computed<NotchBox>(() =>
   notchTargetOf(
     measured.value.pagerWidth,
     measured.value.pagerHeight,
-    NOTCH_MARGIN,
+    // The bowl's HALF-OPENING, not a margin: the shape now spreads one sweep either
+    // side of a floor narrower than the pager. Passing `NOTCH_MARGIN` here is what
+    // drew a 32px bowl the first time — the number is now `TRANSITION`.
+    TRANSITION,
     SHOULDER_DROP,
     NOTCH_PAD_BOTTOM,
   ),

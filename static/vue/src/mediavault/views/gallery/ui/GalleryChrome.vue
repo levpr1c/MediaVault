@@ -204,7 +204,7 @@ const NOTCH_PAD_BOTTOM = 6
  * cut-off control rather than a margin — this is the reference's own relationship, its
  * 120px notch against a 10px dot.
  */
-const NOTCH_MARGIN = 56
+const NOTCH_MARGIN = 16
 /**
  * The convex radius at the notch's bottom corners.
  *

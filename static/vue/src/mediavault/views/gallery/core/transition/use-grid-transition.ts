@@ -45,7 +45,9 @@
  * their `x` and `width` never change. So the invariant is a property of ONE SHARED
  * `t` — and a per-tile geometry delay, `calc(var(--gv-i) * …)` on `width`, `height`
  * or `transform`, is exactly what breaks it. That is the overlap this flight
- * shipped twice before; `stagger` is 0 and stays 0.
+ * shipped twice before; `stagger` is 0 and stays 0. What IS staggered is the
+ * VISIBLE replacement — the ghost's dissolve and the picture's blur resolve, on
+ * ranks the wall computes from what is on screen. See `swapStagger`.
  *
  * The preconditions this rests on, all of them true here:
  *   · both packs share the SAME caption-height map — the settle measures the page
@@ -65,7 +67,6 @@ import type { GalleryFile } from '../types'
 import {
   gridTransitionVars,
   resolveGridTransition,
-  transitionStep,
   type Direction,
   type TransitionConfig,
 } from './grid-transition-config'
@@ -154,6 +155,18 @@ export interface GridTransitionOptions {
    * the pre-settle pack, which is the 46px jump this exists to remove.
    */
   readonly onSettled?: () => void
+  /**
+   * Extra milliseconds the current wave needs beyond the phase duration —
+   * `swapStagger × (visibleCount − 1)`, computed by the wall, because only the wall
+   * knows what is on screen. Read once per flight, at the same moment the ranks are
+   * computed. Absent means `0`.
+   *
+   * It is added to the `morph` and `reveal` waits and NOT to `leave`: the last
+   * visible tile starts its transitions that much later, so without it the phase
+   * would flip to `idle` while the last tiles are still mid-transition and the
+   * picture would snap — the very defect the stagger exists to look like.
+   */
+  readonly waveMs?: () => number
 }
 
 export interface GridTransition {
@@ -164,9 +177,13 @@ export interface GridTransition {
   readonly isAnimating: Ref<boolean>
   readonly phase: Ref<TransitionPhase>
   /**
-   * A slot's DOM ORDER — forward on `next`, reversed on `prev` — published per tile
-   * as `--gv-i`. It is an order, not a time: `--gv-step` is `0`, so anything the
-   * stylesheet multiplies it by resolves to zero.
+   * A slot's DOM ORDER — forward on `next`, reversed on `prev`.
+   *
+   * It WAS what the wall published per tile as `--gv-i`. Since the wave became
+   * VISIBLE-only the wall ranks the tiles on screen itself (it is the only place
+   * that knows which they are), so nothing publishes this any more; it survives as
+   * the direction-aware description of the page change, which is what `--gv-i`
+   * used to mean.
    */
   readonly delayFor: (index: number) => number
   /** The config projected to CSS custom properties, for the wall's inline style. */
@@ -229,12 +246,10 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   let pendingPage: number | null = null
 
   /**
-   * The per-tile DOM order published as `--gv-i`: 0 for the first tile,
-   * `count - 1` for the last — reversed on `prev`.
-   *
-   * NOT a time. The stylesheet multiplies it by `--gv-step`, which is `0`, so it
-   * currently resolves to no delay at all — and it must stay that way: a per-tile
-   * GEOMETRY delay is what breaks the no-overlap invariant (see the file header).
+   * The per-tile DOM order published as `--gv-i` before the wave became
+   * VISIBLE-only: 0 for the first tile, `count - 1` for the last — reversed on
+   * `prev`. Not a time, and not published any more; `GalleryGrid` ranks the tiles
+   * that are on screen.
    */
   function delayFor(index: number): number {
     const count = orderCount.value
@@ -244,21 +259,15 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   }
 
   /**
-   * The margin CSS gets, frozen for the whole flight and handed over as `--gv-step`.
-   * `0` with the shipped config, because a geometry stagger is forbidden.
+   * The gap between two neighbouring VISIBLE tiles, handed to CSS as `--gv-step`.
+   * The wall multiplies its own visible rank by it on the ghost's dissolve and on
+   * the picture's blur resolve — never on geometry (see `swapStagger`).
    *
-   * It is still PUBLISHED, and that is not ceremony: `GalleryGrid.vue`'s surviving
-   * `calc(var(--gv-i, 0) * var(--gv-step, 12ms))` reads fall back to 12ms per tile
-   * when the token is absent, so dropping it would silently re-introduce the
-   * stagger. `orderCount` is set once, BEFORE the first phase renders, to the larger
-   * of the two page sizes: rewriting it mid-flight would rewrite the token under a
-   * transition that is already running.
+   * Still PUBLISHED for the same reason as before: `GalleryGrid.vue`'s
+   * `calc(var(--gv-i, 0) * var(--gv-step, 5ms))` falls back to 5ms per tile when
+   * the token is absent, so dropping it would silently drop the wave.
    */
-  const stepMs = computed(() => transitionStep(config, orderCount.value))
-
-  const vars = computed<Readonly<Record<string, string>>>(() =>
-    gridTransitionVars(config, stepMs.value),
-  )
+  const vars = computed<Readonly<Record<string, string>>>(() => gridTransitionVars(config))
 
   function snap(): void {
     slots.value = buildSlots(options.items.value, options.placements.value, false)
@@ -332,9 +341,9 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     busy.value = true
     galleryTransitionBusy.value = true
     direction.value = nextPage >= shownPage ? 1 : -1
-    // BOTH counts, before anything renders: `delayFor` is read by every tile in the
-    // first phase render, and it has to describe the longer of the two pages or the
-    // incoming extra tiles would come out of DOM order.
+    // BOTH counts: `delayFor` describes the longer of the two pages, so the incoming
+    // extra tiles would not come out of DOM order. Nothing publishes it as `--gv-i`
+    // any more — the wall ranks the tiles ON SCREEN when it sees `busy`.
     orderCount.value = Math.max(fromSlots.length, nextItems.length)
 
     // Started here, awaited only in the tail of `leave` — the picture contracts
@@ -424,15 +433,23 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     wallHeight.value = options.height.value
     await nextTick()
 
-    // 2c · Let the travel finish. The morph transition started on the swap frame, so
-    //      this waits its full duration plus one frame of slack.
-    await wait(config.durations.morph + FRAME_MS)
+    // 2c · Let the travel finish, and give the visible wave its tail. The last
+    //      visible tile starts its ghost dissolve `swapStagger × (visibleCount − 1)`
+    //      late, so the phase is that much longer or it flips to `reveal` — and then
+    //      to `idle` — while the last tiles are still dissolving. The number is read
+    //      ONCE here, from the snapshot the wall took when it saw `busy` (its watcher
+    //      flushes during the first `await nextTick()` above), and reused for the
+    //      reveal wait below.
+    const wave = Math.max(0, options.waveMs?.() ?? 0)
+    await wait(config.durations.morph + FRAME_MS + wave)
 
     // 3 · REVEAL — the picture returns to 1 and the blur lifts to `--gv-reveal-blur`
-    //     while the ghost has already dissolved. The new grid is what is left.
+    //     while the ghost has already dissolved. The new grid is what is left. The
+    //     resolve is staggered the same way, on the same ranks, so it needs the same
+    //     tail.
     phase.value = 'reveal'
     await nextTick()
-    await wait(config.durations.reveal + FRAME_MS)
+    await wait(config.durations.reveal + FRAME_MS + wave)
 
     land(nextSlots, nextPage, wall)
   }

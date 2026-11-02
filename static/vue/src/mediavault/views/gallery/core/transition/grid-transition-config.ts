@@ -8,7 +8,8 @@
  *                 caption row stay exactly where they are and the ring that opens
  *                 around the picture is the card's plate — never a second, dimmer
  *                 copy of the picture itself. Same duration, same curve and no
- *                 per-tile offset for every tile: see `stagger` below.
+ *                 per-tile GEOMETRY offset for every tile: see `stagger` and
+ *                 `swapStagger` below.
  *   2. `morph`  — the swap AND the travel, on ONE frame. The page is replaced
  *                 (photographs AND pack together), the outgoing photograph is kept
  *                 on every slot as `.gv-ghost` under a still-opaque blurred
@@ -83,9 +84,10 @@ export interface TransitionConfig {
    * it can, because the upper tile is still growing while the lower one has already
    * moved up. See the header for the arithmetic.
    *
-   * The key survives because `--gv-step` is published from it and the stylesheet
-   * still multiplies `--gv-i` by that token. Nothing needs a per-tile delay: there
-   * is no other stagger in this design either.
+   * The key survives as the GEOMETRY clamp: nothing reads it to publish a CSS
+   * token any more — `--gv-step` is `swapStagger`'s, below — and nothing needs it
+   * to. The distinction matters: a per-tile delay on the SWAP is the owner's
+   * gesture, a per-tile delay on the PACK is the defect.
    */
   readonly stagger: number
   /**
@@ -94,6 +96,29 @@ export interface TransitionConfig {
    * and a future reader cannot mistake `stagger` for unbounded.
    */
   readonly maxStagger: number
+  /**
+   * THE SWAP STAGGER — milliseconds between two NEIGHBOURING VISIBLE tiles, and
+   * the ONLY stagger in this flight.
+   *
+   * It is for the VISIBLE REPLACEMENT and the BLUR RESOLVE only: the ghost's
+   * dissolve in `morph` and the picture's `filter`/`transform` in `reveal`.
+   * **GEOMETRY IS NEVER STAGGERED** — not `width`, not `height`, not a tile's
+   * `transform`, and not `leave`, which stays one simultaneous gesture. A per-tile
+   * GEOMETRY delay is what produced the overlap/gap defect, twice: with one shared
+   * `t` the gap between two stacked tiles interpolates between two non-negative
+   * numbers and cannot fall below `WALL_GAP`; with a per-tile delay the upper tile
+   * is still growing while the lower one has already moved up. See `stagger` and
+   * the header for the arithmetic.
+   *
+   * The wave spans `swapStagger × (visibleCount − 1)`, and `visibleCount` is what
+   * is ON SCREEN — not what is mounted. The owner's rule is `5 ms × the photo's
+   * number` over the photos the reader can see, so ten tiles span ~45 ms and the
+   * ninety mounted ones do not stretch it. Only the wall knows which tiles those
+   * are, so it computes the span and hands it back through
+   * `GridTransitionOptions.waveMs`, which is what keeps `morph`/`reveal` from
+   * flipping to `idle` while the last tile is still mid-transition.
+   */
+  readonly swapStagger: number
   /**
    * How far the PHOTOGRAPH contracts inside its card — `.gv-media`, which is
    * `inset: 0` in all three card styles.
@@ -154,6 +179,7 @@ export const GRID_TRANSITION: TransitionConfig = {
   durations: { leave: 380, morph: 320, reveal: 320 },
   stagger: 0,
   maxStagger: 0,
+  swapStagger: 5,
   shrinkScale: 0.9,
   blurMax: 16,
   easing: {
@@ -178,13 +204,18 @@ export function resolveGridTransition(override?: Partial<TransitionConfig>): Tra
 }
 
 /**
- * The per-tile stagger actually used for a wave of `count` tiles.
+ * The per-tile GEOMETRY stagger for a wave of `count` tiles.
  *
  * Always `0`, because `stagger` is `0` — a per-tile geometry delay is forbidden
  * (see {@link TransitionConfig.stagger} and the header). The clamp stays so the
  * number has exactly one source: `min(stagger, maxStagger / (n - 1))` is `0` for
  * every page size and every override that keeps `stagger` at its shipped value.
  * `1` or `0` tiles have nothing to stagger against, so the answer is `0` there too.
+ *
+ * THIS IS NOT THE STEP THE STYLESHEET USES. `--gv-step` is
+ * {@link TransitionConfig.swapStagger} — the wave over the visible replacement —
+ * and the two numbers are deliberately separate, because one is legal and the
+ * other is the defect.
  */
 export function transitionStep(config: TransitionConfig, count: number): number {
   if (!Number.isFinite(count) || count < 2) return 0
@@ -194,14 +225,12 @@ export function transitionStep(config: TransitionConfig, count: number): number 
 /**
  * The config projected to CSS custom properties, written inline on the wall.
  *
- * `stepMs` is passed rather than derived: the JS and the CSS must agree on the
- * CLAMPED stagger, and the whole `prev`-direction bug an earlier flight carried
- * came from publishing the ceiling here while the JS waited on the clamped value.
+ * `--gv-step` is `swapStagger` and NOT `transitionStep`: the stylesheet multiplies
+ * a tile's VISIBLE RANK by it, on the ghost's dissolve and on the picture's blur
+ * resolve, and on nothing else. Publishing the geometry clamp here would be the
+ * wrong number under the right name.
  */
-export function gridTransitionVars(
-  config: TransitionConfig,
-  stepMs: number,
-): Record<string, string> {
+export function gridTransitionVars(config: TransitionConfig): Record<string, string> {
   return {
     // FROZEN NAMES. `--gv-shrink` / `--gv-reveal` / `--gv-ease-out` /
     // `--gv-ease-reveal` predate the phase rename and are whitelisted by
@@ -214,12 +243,14 @@ export function gridTransitionVars(
     // curve the JS waits on.
     '--gv-morph': `${config.durations.morph}ms`,
     '--gv-reveal': `${config.durations.reveal}ms`,
-    // Published as the CLAMPED value, which is `0` while `stagger` is `0`. That is
-    // load-bearing: the surviving `calc(var(--gv-i) * var(--gv-step, 12ms))` reads
-    // in `GalleryGrid.vue` fall back to 12ms per tile if this token ever stops being
-    // written, which would silently re-introduce the geometry stagger this design
-    // forbids. Keep writing it, keep it at 0.
-    '--gv-step': `${stepMs}ms`,
+    // The WAVE: `--gv-i` is a tile's rank among the tiles ON SCREEN, and this is
+    // the gap between neighbours — owner's rule, 5 ms × the photo's number. It is
+    // read by EXACTLY two rules: the ghost's dissolve in `morph` and the picture's
+    // `filter`/`transform` in `reveal`. Never by a geometry property, never by
+    // `leave`. Keep writing it: the stylesheet's `calc(var(--gv-i, 0) *
+    // var(--gv-step, 5ms))` falls back to the same 5ms if the token ever stops
+    // being written, and a wall with no step would drop the wave silently.
+    '--gv-step': `${config.swapStagger}ms`,
     // The PICTURE's scale: read by the `leave` / `morph` rules on `.gv-media`, not
     // by `.gv-tile`'s. The card never scales in this flight — scaling it moved the
     // caption and the plate with the photograph instead of opening a ring of the

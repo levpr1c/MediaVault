@@ -37,8 +37,9 @@
 // So it is measured, threaded down per tile, and read here through the same
 // resolver the tile paints from.
 
-import { computed, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 
+import { GRID_TRANSITION } from '../core/transition/grid-transition-config'
 import { useGridLayout } from '../core/layout/use-grid-layout'
 import { useGridTransition } from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
@@ -278,13 +279,17 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
 }
 
-const { slots, wallHeight, busy, phase, delayFor, vars: transitionVars } = useGridTransition({
+const { slots, wallHeight, busy, phase, vars: transitionVars } = useGridTransition({
   containerRef,
   items: computed(() => store.paged),
   placements,
   height: containerHeight,
   page: computed(() => store.page),
   onSettled: settleCaptions,
+  // The wave the flight has to wait out, in milliseconds. Only this component knows
+  // which tiles are on screen, so the span is computed here — and read by the flight
+  // once per page change, right before it starts waiting on `morph`.
+  waveMs: () => GRID_TRANSITION.swapStagger * Math.max(0, visibleRanks.value.size - 1),
 })
 
 /**
@@ -312,8 +317,57 @@ watch(phase, (next) => {
  * phase it was needed for.
  */
 const hasFlown = ref(false)
+
+/**
+ * ── THE WAVE IS VISIBLE-ONLY ────────────────────────────────────────────────
+ * `--gv-i` is a tile's RANK AMONG THE TILES ON SCREEN, not its slot index, and
+ * the owner's rule is why: every photo that is visible changes under the blur
+ * `5 ms × its number`, so ten photos span ~45 ms — while the ninety MOUNTED tiles
+ * must not stretch that into half a second. A mounted tile that is scrolled away
+ * changes nothing the reader can see, so it comes after the whole visible wave
+ * (rank = `visibleCount`, i.e. one step past the last visible tile, `--gv-step`
+ * times).
+ *
+ * RANKED IN DOM ORDER, which is row-major visual order: the wall renders
+ * `v-for="(slot, index) in slots"` straight off the packer's index-ordered array,
+ * so the n-th `.gv-tile` IS slot n. `data-path` is deliberately not the key — a
+ * path can appear twice in a collection and the tile's identity across a page
+ * change is its slot anyway.
+ *
+ * COMPUTED ONCE PER FLIGHT, in the watcher below, on the page that is still on
+ * screen and still painted: `flush: 'pre'` means the callback runs after `busy`
+ * flips and BEFORE the re-render that flips the phase, so the rects read here are
+ * the old pack's real ones. `getBoundingClientRect()` and
+ * `document.documentElement.clientHeight` only — `window.innerWidth` is banned
+ * project-wide and enforced by tests.
+ *
+ * A `shallowRef` so that replacing the map re-renders the tiles that read it: a
+ * plain `Map` mutated in place would hand the stylesheet new ranks without a new
+ * render.
+ */
+const visibleRanks = shallowRef<ReadonlyMap<number, number>>(new Map())
+
+function rankVisibleTiles(): void {
+  const wall = containerRef.value
+  const ranks = new Map<number, number>()
+  if (wall !== null) {
+    const viewport = document.documentElement.clientHeight
+    let rank = 0
+    wall.querySelectorAll<HTMLElement>('.gv-tile').forEach((tile, index) => {
+      const rect = tile.getBoundingClientRect()
+      if (rect.bottom > 0 && rect.top < viewport) {
+        ranks.set(index, rank)
+        rank += 1
+      }
+    })
+  }
+  visibleRanks.value = ranks
+}
+
 watch(busy, (inFlight) => {
-  if (inFlight) hasFlown.value = true
+  if (!inFlight) return
+  hasFlown.value = true
+  rankVisibleTiles()
 })
 
 /**
@@ -327,12 +381,16 @@ const wallStyle = computed<Record<string, string>>(() => ({
 }))
 
 /**
- * Per-tile stagger order. The ORDER is the only thing the tile is told; the
- * delay maths, the duration and the easing all live in the stylesheet and read
- * the wall's own custom properties.
+ * Per-tile position in the visible wave. The RANK is the only thing the tile is
+ * told; the delay maths, the duration and the easing all live in the stylesheet and
+ * read the wall's own custom properties. An off-screen tile, and every tile before
+ * the first flight (when the map is still empty), resolves to `visibleCount` — the
+ * whole visible wave has gone by then, and the value is only read during `morph`
+ * and `reveal`, so before a flight it is harmless.
  */
-function tileStyle(order: number): Record<string, string> {
-  return { '--gv-i': String(order) }
+function tileStyle(index: number): Record<string, string> {
+  const ranks = visibleRanks.value
+  return { '--gv-i': String(ranks.get(index) ?? ranks.size) }
 }
 
 /**
@@ -434,7 +492,7 @@ onBeforeUnmount(() => {
       v-for="(slot, index) in slots"
       :key="slot.key"
       :class="{ 'gv-tile--ghost': slot.leaving }"
-      :style="tileStyle(delayFor(index))"
+      :style="tileStyle(index)"
       :item="slot.item"
       :ghost-src="slot.ghostSrc"
       :placement="slot.placement"
@@ -648,9 +706,10 @@ onBeforeUnmount(() => {
    pack being valid — and a per-tile geometry delay is exactly what breaks it,
    because the upper tile is still growing while the lower one has already moved up.
    That is the overlap this flight shipped twice. There is NO `calc(var(--gv-i) *
-   var(--gv-step))` on any of these three properties and there must never be one:
-   `--gv-i` is a DOM ORDER and `--gv-step` is `0`, so every other phase may read
-   them, this rule may not.
+   var(--gv-step, 5ms))` on any of these three properties and there must never be
+   one: `--gv-i` is a VISIBLE RANK and `--gv-step` is `5ms`, so the two rules that do
+   read them — `morph`'s ghost dissolve and `reveal`'s blur resolve — are staggered
+   while this rule, and only this rule, must not be.
 
    The preconditions, all true in `core/layout` and `mergeSlots`:
      · `columns`, `colWidth` and each slot's column are identical on both pages;
@@ -693,14 +752,25 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
-/* The beautiful fade: the outgoing photograph dissolves 1 → 0 across the whole of
-   `morph`, over the arriving one, under a blur that is already at full strength. One
-   soft picture becoming another soft picture — never a cut, and never a fade from a
-   photograph into itself (which is what pass 2's incoming-sourced ghost did).
-   `crossfade` is fixed at the full phase length; there is no fraction knob. */
+/* The beautiful fade: the outgoing photograph dissolves 1 → 0 across `morph`, over
+   the arriving one, under a blur that is already at full strength. One soft picture
+   becoming another soft picture — never a cut, and never a fade from a photograph
+   into itself (which is what pass 2's incoming-sourced ghost did).
+   `crossfade` is fixed at the full phase length; there is no fraction knob.
+
+   ── THE VISIBLE REPLACEMENT IS THE WAVE ─────────────────────────────────────
+   This is where "each photo changes under the blur" happens, so this is the one
+   place the per-tile delay belongs on the swap: a tile ranked n among the tiles on
+   screen starts its dissolve `n × 5ms` late, and the replacement travels across the
+   screen from the first visible photo to the last — ~45ms over ten photos. Only
+   `opacity` is delayed. Geometry is not, and never may be: the box glide is one
+   shared `t` (see the MORPH rule above). The JS extends the `morph` wait by the
+   same span (`GridTransitionOptions.waveMs`), so the phase cannot flip under the
+   last tile. */
 .gv-wall[data-phase='morph'] :deep(.gv-ghost) {
   opacity: 0;
-  transition: opacity var(--gv-morph, 320ms) var(--gv-ease-morph, ease-in-out);
+  transition: opacity var(--gv-morph, 320ms) var(--gv-ease-morph, ease-in-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 5ms));
 }
 
 /* ── REVEAL: the picture returns and the blur resolves ──────────────────────
@@ -711,7 +781,13 @@ onBeforeUnmount(() => {
    is not symmetric with `leave`: it eases OUT hard so the picture arrives early and
    the last third of the phase is a settle rather than a snap. The ghost is already
    at 0 and stays there (its own rule below) — what grows back is the NEW
-   photograph. */
+   photograph.
+
+   THE RESOLVE IS THE SECOND HALF OF THE WAVE, and the only other delay in the
+   flight: the same visible rank, the same `5ms` step, the same order as the
+   dissolve. One rule per half, and `--gv-i` touches nothing else. The JS extends
+   the `reveal` wait by the span too, or the phase would flip to `idle` with the
+   last tiles still sharpening. */
 .gv-wall[data-phase='reveal'] :deep(.gv-tile) {
   transform: translate3d(var(--gv-x), var(--gv-y), 0);
   transition: none;
@@ -722,8 +798,8 @@ onBeforeUnmount(() => {
   transform: scale(1);
   filter: blur(var(--gv-reveal-blur, 0px));
   transition:
-    transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out),
-    filter var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out);
+    transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out) calc(var(--gv-i, 0) * var(--gv-step, 5ms)),
+    filter var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out) calc(var(--gv-i, 0) * var(--gv-step, 5ms));
 }
 
 /* Unmounted by `land()` at the end of this phase. Stated rather than left to the
@@ -849,7 +925,9 @@ onBeforeUnmount(() => {
   ONE gate for the whole flight. Reduced motion keeps the ORDER — the photograph
   leaves, the page swaps, the next photograph arrives — and drops the SCALE, the
   BLUR, the TRAVEL and the ghost: two 100ms opacity legs, ~200ms total, and the
-  wall's height snaps. There is no `morph` phase in this mode at all
+  wall's height snaps. The VISIBLE WAVE goes with them, structurally: each leg below
+  REPLACES the phase's transition list, so no `calc(var(--gv-i) * var(--gv-step))`
+  delay can survive into this mode. There is no `morph` phase in this mode at all
   (`use-grid-transition.ts`'s reduced branch waits on `leave`, swaps, and goes
   straight to `reveal`), so the state that has to hold is: photo at `0` while the
   page changes underneath, then photo at `1`.

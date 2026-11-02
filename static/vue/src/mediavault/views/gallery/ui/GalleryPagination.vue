@@ -62,7 +62,7 @@
 
 import { computed } from 'vue'
 
-import { galleryTransitionBusy } from '../core/transition/use-page-transition'
+import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
 
 const props = defineProps<{

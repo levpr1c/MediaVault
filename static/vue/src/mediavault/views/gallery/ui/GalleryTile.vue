@@ -108,9 +108,25 @@ const props = withDefaults(defineProps<{
    * Vue call the previous ref with `null`, which unregisters every strip.
    */
   stripRef?: ((element: Element | null, path: string) => void) | null
+  /**
+   * The OUTGOING photo, as a URL — non-null only while a page flight is in the
+   * air. It is a copy of the picture the card is leaving, so the flight's blur can
+   * dissolve from one photograph into the next instead of cutting between them when
+   * `src` swaps underneath.
+   *
+   * It is NO LONGER RENDERED DIRECTLY — there is no `.gv-ghost` element. The veil
+   * on `.gv-tile::after` reads this value as `--gv-veil-image` (the `veilImage`
+   * computed below), which is what lets the blurred copy cover the caption strip
+   * and the format badge as well as the photograph.
+   *
+   * Optional because a tile mounted outside a wall — a unit harness, a future
+   * seam — has no flight and therefore no ghost to keep.
+   */
+  ghostSrc?: string | null
 }>(), {
   cardStyle: DEFAULT_CARD_STYLE,
   density: 'm',
+  ghostSrc: null,
 })
 
 const emit = defineEmits<{
@@ -336,6 +352,33 @@ const mediaBoxHeight = computed<number>(() =>
   captionHeight.value > 0 ? props.placement.height : 0,
 )
 
+/**
+ * The veil's source — the photograph this card is LEAVING, which is the photograph
+ * the blur resolves out of.
+ *
+ * `.gv-tile::after` (further down this file) paints it over the WHOLE card while a
+ * page flight is in the air. `ghostSrc` is stamped by the flight at its first frame
+ * and by `mergeSlots` at the swap; a slot the page has grown INTO has no outgoing
+ * row and falls back to its OWN preview, so its veil is a blur of the arriving
+ * photograph rather than a hole.
+ *
+ * Published as custom properties rather than an inline `background-image`, for the
+ * reason `backdropSource` above records: a custom property is an unparsed token
+ * stream, so a percent-encoded `data:` preview survives, and the value stays
+ * readable from a unit test. Omitted ENTIRELY when there is no URL — `url("")`
+ * resolves against the document URL and would issue a request for the page itself,
+ * which is why `TileBackdrop` mounts behind `v-if="source"` for the same reason.
+ */
+const veilImage = computed<Record<string, string>>(() => {
+  const url = props.ghostSrc ?? source.value
+  if (url === '') return {}
+  const known = orientation.value
+  return {
+    '--gv-veil-image': `url("${url}")`,
+    ...(known === undefined ? {} : { '--gv-bg-pos': BACKDROP_POSITION[known] }),
+  }
+})
+
 const box = computed<Record<string, string>>(() => ({
   width: `${props.placement.width}px`,
   // OCCUPIED height, not the media height: in `below` mode the caption is INSIDE
@@ -351,6 +394,12 @@ const box = computed<Record<string, string>>(() => ({
   // tiles snapping at once. It rides the same entrance animation and is gated by
   // the same reduced-motion block, so it costs no extra behaviour.
   '--gv-enter-delay': `${Math.min(props.placement.index, 24) * 9}ms`,
+  // The veil paints on the TILE, not inside `.gv-media`, so the anchor the blurred
+  // copy crops from has to be published here too: custom properties inherit DOWN the
+  // tree and never back up, and `.gv-media` — which publishes `--gv-bg-pos` for its
+  // own `::before` — sits INSIDE this element. Its value can reach nothing outside
+  // itself, and the pseudo's originating element is the tile.
+  ...veilImage.value,
 }))
 
 /**
@@ -383,6 +432,7 @@ const metaStyle = computed<CSSProperties>(() =>
       }
     : {},
 )
+
 </script>
 
 <template>
@@ -445,6 +495,17 @@ const metaStyle = computed<CSSProperties>(() =>
         :fetchpriority="priority ? 'high' : 'low'"
         :style="{ objectFit: fit }"
       />
+
+      <!--
+        THE GHOST IS NO LONGER AN ELEMENT. The outgoing photograph used to be a
+        second `<img>` here, inside `.gv-media`; it is now `.gv-tile::after`, one
+        layer above the WHOLE card (photograph, caption strip and badge together),
+        fed by `ghostSrc` through `--gv-veil-image`. Two reasons it moved: the
+        caption is INSIDE `.gv-media` in `card` / `simple` and OUTSIDE it in
+        `below`, so no child of that box can cover both, and the flight no longer
+        scales the media box at all — it blurs it in place under a veil that does
+        not move. See the veil rule in the stylesheet below.
+      -->
 
       <!--
         The ORIGINAL layer. Mounted for the life of the tile and never
@@ -577,6 +638,7 @@ const metaStyle = computed<CSSProperties>(() =>
         </span>
       </span>
     </span>
+
   </button>
 </template>
 
@@ -636,6 +698,18 @@ const metaStyle = computed<CSSProperties>(() =>
 
   /* J5 — hover moves `transform` and nothing else. */
   transition: transform 120ms ease-out;
+
+  /*
+    THE FLIGHT VEIL'S STACKING IS LOCAL TO THIS CARD. `.gv-tile::after` carries
+    `z-index: 4` so it paints above the media box (1) and the badge (2), and an
+    isolated stacking context is what stops a LEAVING card's smear from painting
+    over a NEIGHBOURING card's photograph during `arrive` — two absolutely
+    positioned tiles whose `z-index` both resolved against the wall would also
+    order themselves by DOM index, which is a wall-order accident, not a decision.
+    `isolation` rather than `z-index: 0` on the tile: it creates the context
+    WITHOUT claiming a level on the wall, so the tiles keep stacking in DOM order.
+  */
+  isolation: isolate;
 
   /* J6 — entrance. No stagger: 30–90 tiles would each be arriving after their
      own image had already painted. `backwards`, never `both` — a forwards fill
@@ -710,6 +784,61 @@ const metaStyle = computed<CSSProperties>(() =>
 */
 .gv-tile[data-card-style='below'] .gv-media {
   overflow: visible;
+}
+
+/* ---------- the flight veil: the whole card, one surface ---------- */
+/*
+  WHAT THIS IS. A full-bleed, full-strength, blurred copy of the photograph the
+  card is LEAVING, painted over everything in the card for the length of a page
+  change. It is the surface the flight melts into, and the surface the swap happens
+  behind.
+
+  WHY A PSEUDO AND NOT A NODE. It is invisible to `GalleryCoreHoverPreview`'s exact
+  pin on `.gv-media`'s element children, invisible to the accessibility tree, and
+  costs zero nodes on a wall that renders ninety tiles.
+
+  WHY IT SITS ON `.gv-tile` AND NOT INSIDE `.gv-media`. In `card` / `simple` the
+  caption strip is a CHILD of `.gv-media`; in `below` it is a sibling anchored
+  outside it (`.gv-media { overflow: visible }` above). No descendant of the media
+  box can cover both, so the veil lives one level up, where it covers the
+  photograph, the strip and the badge together. It does not blur the caption's
+  glyphs — it ABSORBS them: at 16px on a ≤300px card the glyphs are gone anyway, so
+  "blur the strip" and "cover it with a blur of the same photograph" are the same
+  picture, and the second one costs no text raster per tile.
+
+  WHAT IT DOES *NOT* DO. It declares no `border-radius` and does not clip itself.
+  The tile's own `overflow: hidden` + 8px radius is the single owner of the card's
+  shape: it rounds the smear and eats the bleed below.
+*/
+.gv-tile::after {
+  content: '';
+  position: absolute;
+  /*
+    THE BLEED IS THE BLUR'S RAW MATERIAL. `filter: blur(R)` is a Gaussian with
+    σ = R and samples a disc of radius ≈3σ, so an opaque source only reaches ~97.7%
+    alpha at 2R from its own edge. Sizing this box `2 × --gv-blur` past the card on
+    all four sides — and filling that ring with `background-size: cover`, so it is
+    real thumbnail pixels rather than nothing — is what stops the smear ramping
+    toward transparency INSIDE the card's clip edge. Expressed off `--gv-blur` so a
+    retune of the blur can never leave the bleed behind; if the ring is ever visible
+    at peak, raise this multiplier, not the blur.
+  */
+  inset: calc(var(--gv-blur, 16px) * -2);
+  /* Above `.gv-media` (1) and therefore above the caption strip (1, in that
+     context) and the format badge (2). The tile's own `isolation: isolate` keeps
+     this level inside its own card. */
+  z-index: 4;
+  background-image: var(--gv-veil-image, none);
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-position: var(--gv-bg-pos, center bottom);
+  /* NEVER ANIMATED, by rule. It is `--gv-blur` for the veil's entire life, which is
+     the only reason `cover` over a box ~1.2× the card cannot be compared against
+     the photograph behind it: the veil is never shown sharp enough to be read as a
+     second, larger copy. The wall's phase rules animate `opacity` only. */
+  filter: none;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /*

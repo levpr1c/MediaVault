@@ -129,24 +129,26 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-chrome-below',
   '--gv-meta-colour',
   '--gv-enter-delay',
-  // The page flight, published by `pageTransitionVars()` in
-  // `core/transition/page-transition-config.ts` and written inline on the wall.
+  // The page flight. ONE source: `gridTransitionVars()` in
+  // `core/transition/grid-transition-config.ts` writes the durations, the scale,
+  // the blur and the easings inline on the wall. There is no registered custom
+  // property here any more — the accent colour and its `@property --gv-t`
+  // animatable number are gone, and the flight is transform / opacity / filter.
   '--gv-i',
-  '--gv-out',
-  '--gv-reshape',
-  '--gv-in',
   '--gv-shrink',
-  '--gv-dim',
-  '--gv-blur-delay',
-  '--gv-blur-dur',
+  '--gv-blur-in',
+  '--gv-morph',
+  '--gv-reveal',
+  '--gv-reveal-blur',
   '--gv-blur',
   '--gv-scale',
-  '--gv-card-scale',
   '--gv-step',
-  '--gv-step-morph',
   '--gv-ease-morph',
-  '--gv-ease-enter',
+  '--gv-ease-reveal',
   '--gv-ease-out',
+  // The flight veil's source (`ui/GalleryTile.vue`'s `veilImage` computed). The
+  // outgoing photograph, or this row's own when the page grew into the slot.
+  '--gv-veil-image',
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',

@@ -147,6 +147,15 @@ const TRANSITION = 30
  * spend without being asked.
  */
 const SHOULDER_DROP = 10
+/**
+ * `k`, and it is now the NOTCH'S BOTTOM CORNERS ALONE — the convex pair, not the
+ * shoulder. 0.98 of the reference's `r*(1-k)`, i.e. the corner is drawn as an elbow
+ * whose control points sit on the corner itself. The shoulder used to take this same
+ * `k` and it is what made the brow a kink: 0.98 of each axis is a 2% tangent leg, and a
+ * cubic with 2% legs is a corner. Its two legs are shares of their own axes now, 0.6
+ * and 0.9, measured in `chrome-shape.ts`'s `SHOULDER_SWEEP_LEG` — see there for why the
+ * two numbers cannot be one.
+ */
 const SOFTNESS = 0.98
 /**
  * The panel's own four corner arcs.

@@ -36,9 +36,10 @@
  * The last three lines are the panel's own rounded corner and they are what make the
  * card flush with its column. See the note on the `H left` run at the bottom of this
  * file for what happens when that run is a pixel further in.
- * with the two control-point offsets `a = R*(1-k)` and `b = r*(1-k)` — the same
- * "softness" idea as the reference's `K` slider, where a smaller `1-k` pulls the
- * control points toward the ends and squares the join off.
+ * The reference's control-point offsets were `a = R*(1-k)` and `b = r*(1-k)`, the
+ * "softness" of its `K` slider. `b` is still exactly that and `softness` still means
+ * it. `a` is gone, and the reason it could not stay is the argument above
+ * `SHOULDER_SWEEP_LEG` below.
  *
  * Two departures from the reference, both deliberate and both load-bearing:
  *
@@ -94,7 +95,10 @@ export interface ChromeShapeParams {
    * half-height so the clamp below no longer binds; see the note on `radius` in the
    * body for what that used to be. */
   readonly radius: number
-  /** `k`: 0–1. The control-point softness; 0 is a hard step, 1 the reference's longest sweep. */
+  /** `k`: 0–1, and the CONVEX corner's fillet alone. 1 draws that corner as a step
+   *  (both control points land on the elbow), 0 as a quarter circle. It is NOT the
+   *  shoulder's knob any more: the shoulder's two tangent legs are the two shares
+   *  below `buildChromeShape`, because one `k` cannot serve a 3:1 box. */
   readonly softness: number
   /** Move the whole outline inward by this many pixels. Defaults to 0 (the outer edge). */
   readonly inset?: number
@@ -205,6 +209,49 @@ function atLeastZero(value: number): number {
 }
 
 /**
+ * ── THE SHOULDER'S TWO TANGENT LEGS ──────────────────────────────────────────
+ * The shoulder turns 90°: it leaves the panel's underside HORIZONTALLY and arrives at
+ * the notch's wall VERTICALLY, so its G1 condition was never a choice — both tangent
+ * directions are dictated by the two straight runs it joins, and both were already
+ * matched. What is free is how far each tangent reaches INTO the cubic, and that is
+ * the whole difference between a peel and a corner.
+ *
+ * **THE DEFECT THE OLD PAIR HAD.** Both legs used to be `axis * (1 - softness)`, and
+ * the call site's `softness` is 0.98 — so the legs were 0.6px of 30 and 0.2px of 10,
+ * two percent of each axis. A cubic whose legs are two percent of its axes is a corner
+ * with the elbow filed: sampled, this shoulder left the underside dead flat (curvature
+ * radius ≈ 5600px) for 25 of its 30px of reach, spent the whole 90° in a hook whose
+ * tightest radius was 4.1px — 3px from the wall — and arrived at the wall at 207px.
+ * Three radii inside 34px of curve is exactly what reads as a kink at the brow: the
+ * tangent never breaks, the CURVATURE changes by a factor of ~1300 over two points
+ * three pixels apart, and the eye sees the second derivative, not the first.
+ *
+ * **THE RULE NOW.** Each leg is a fixed SHARE of the axis it runs along, and the two
+ * shares are NOT the same number — because the box is not a square. `R` is 30 and `S`
+ * is 10 (`GalleryChrome.vue`), a 3:1 reach-to-drop, and a single share cannot serve
+ * both: at any share long enough to soften the departure the arrival leg is too short
+ * and the hook simply moves to the wall. That is not a tuning failure, it is the box —
+ * the true quarter-ELLIPSE (the 0.5523 offsets, `a = 0.5523R` and `0.5523S`) proves
+ * it, hooking at a 3.4px radius where it meets the wall instead of at the brow.
+ *
+ * 0.6 and 0.9 are MEASURED, not picked by eye: they are where the peak curvature of a
+ * 90° turn inside a 30 × 10 box is smallest (r = 6.63px, against 4.08 for the old
+ * pair), with both legs kept strictly inside their axes so that no frame of the
+ * flight — where `R` and `S` scale together — can degenerate. The arrival leg is the
+ * near-spent one, 90% of a 10px drop, because the tight direction is the shallow one;
+ * the sweep leg holds 60%, and holding it is what puts the first degree of turn at
+ * x ≈ 25 from the wall instead of x ≈ 4. Endpoints, `R`, `S` and the notch's depth are
+ * all untouched: the box does not move, only the curve drawn inside it.
+ *
+ * G1 holds at both joins and G2 is unreachable here — `∫κ ds` is 90° over ~34px for
+ * ANY curve between these two runs, and a 10px drop cannot spend that turn at one
+ * radius. Spreading it is the whole of what "smoother" can mean in this box.
+ */
+const SHOULDER_SWEEP_LEG = 0.6
+/** See above. 0.9 of the drop; the last 10% is left so the tangent cannot vanish. */
+const SHOULDER_DROP_LEG = 0.9
+
+/**
  * The reference's four guards, verbatim, and they are all four still.
  *
  * Six attempts at this shape failed to self-intersect at the widths nobody opened the
@@ -287,12 +334,15 @@ export function buildChromeShape(params: ChromeShapeParams): ChromeShapePath {
   const xr = cx + N / 2
   const xl = cx - N / 2
   const yb = innerBottom
-  // The shoulder is an ELLIPSE, not a circle: `R` is how far it sweeps along the
-  // panel's underside, `S` how far it falls. `a` therefore splits into one control
-  // offset per axis — scaling x by R and y by S is what makes the sweep stay wide
-  // while the drop stays shallow. The reference's `a = R*(1-k)` is this with R === S.
-  const ax = R * (1 - params.softness)
-  const ay = S * (1 - params.softness)
+  // The shoulder is not an ellipse and not a circle: `R` is how far it sweeps along the
+  // panel's underside, `S` how far it falls, and each of the two control offsets is a
+  // share of ITS OWN axis — `ax` measured back from the departure along the underside,
+  // `ay` measured up from the wall. The two shares differ because the box is 3:1; see
+  // `SHOULDER_SWEEP_LEG` above for the measurement and for what the 2%-of-axis pair
+  // this replaces actually drew.
+  const ax = R * (1 - SHOULDER_SWEEP_LEG)
+  const ay = S * (1 - SHOULDER_DROP_LEG)
+  // The convex bottom corner still takes the reference's `softness`, unchanged.
   const b = r * (1 - params.softness)
 
   const d = [

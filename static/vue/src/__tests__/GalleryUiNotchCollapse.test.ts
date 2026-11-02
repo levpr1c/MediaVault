@@ -63,12 +63,10 @@ const PANEL_WIDTH = 1148
 const CARD = { width: 442, height: 38 }
 
 const SHOULDER_DROP = 10
-/** The bowl's half-opening — `TRANSITION` in the component. */
-const NOTCH_SWEEP = 26
+const NOTCH_MARGIN = 16
 const NOTCH_PAD_BOTTOM = 6
 const NOTCH_DEPTH = SHOULDER_DROP + CARD.height + NOTCH_PAD_BOTTOM
-/** The flat floor (a share of the pager) plus one sweep either side. */
-const NOTCH_WIDTH = CARD.width * 0.58 + 2 * NOTCH_SWEEP
+const NOTCH_WIDTH = CARD.width + 2 * NOTCH_MARGIN
 
 /** A closed path's shape, spelled out so the test reads as the geometry it checks. */
 function shape(notchWidth: number, notchDepth: number, shoulderDrop = SHOULDER_DROP) {
@@ -210,17 +208,16 @@ describe('chrome notch · an absent pager leaves NOTHING below the toolbar', () 
 
 describe('chrome notch · the target is derived from the pager, and zero is an answer', () => {
   it('a measured pager gives the anatomy, unchanged', () => {
-    expect(notchTargetOf(CARD.width, CARD.height, NOTCH_SWEEP, SHOULDER_DROP, NOTCH_PAD_BOTTOM)).toEqual({
+    expect(notchTargetOf(CARD.width, CARD.height, NOTCH_MARGIN, SHOULDER_DROP, NOTCH_PAD_BOTTOM)).toEqual({
       width: NOTCH_WIDTH,
       depth: NOTCH_DEPTH,
     })
-    // 442 × 0.58 = 256.36 of flat floor, plus 26 either side.
-    expect(NOTCH_WIDTH).toBeCloseTo(308.36, 6)
+    expect(NOTCH_WIDTH).toBe(474)
     expect(NOTCH_DEPTH).toBe(54)
   })
 
   it('an absent pager gives the CLOSED box, and a half-measured one does too', () => {
-    const args = [NOTCH_SWEEP, SHOULDER_DROP, NOTCH_PAD_BOTTOM] as const
+    const args = [NOTCH_MARGIN, SHOULDER_DROP, NOTCH_PAD_BOTTOM] as const
     expect(notchTargetOf(0, 0, ...args)).toEqual(NOTCH_CLOSED)
     // Width without height, or the reverse, is a measurement that has not happened
     // yet — not a shape. Letting one through would draw a spike: a full-depth notch

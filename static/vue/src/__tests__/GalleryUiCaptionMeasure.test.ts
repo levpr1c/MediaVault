@@ -542,6 +542,98 @@ describe('caption measure · the feedback loop terminates in ONE pass', () => {
     })
   }
 
+  it('the settle is a READ, not a measurement of its own output — twice is the same map', () => {
+    // §6's guarantee in one assertion. `settleCaptions()` reads the incoming
+    // page's strips synchronously in the swap frame; the observer then delivers
+    // exactly those heights two to four frames later. If the second read produced
+    // a NEW map, `use-grid-layout` would repack the wall after the flight had
+    // landed — the 46px jump this pass exists to delete — and if a caption's
+    // height ever starts depending on something the settle changes, the read
+    // becomes an input to its own answer and the wall can repack forever.
+    //
+    // Identity is the whole contract: `mergeStripHeights` hands back the object
+    // it was given when nothing moved, so an unchanged read is a no-op by
+    // construction rather than by a special case in `measureNow`.
+    harness = mountMeasure()
+    const heights = [56, 28, 42]
+    const strips = heights.map((height, index) => {
+      const strip = document.createElement('span')
+      // happy-dom has no layout engine, so the rect is supplied: this is the same
+      // number a browser's `getBoundingClientRect()` reports for a strip whose
+      // painted rows fill it.
+      strip.getBoundingClientRect = () => ({ height } as DOMRect)
+      harness!.measure.register(strip, `gallery/settled-${index}.jpg`)
+      return strip
+    })
+
+    const settled = harness.measure.measureNow()
+    expect(settled.size).toBe(3)
+    expect(settled.get('gallery/settled-0.jpg')).toBe(56)
+    // Same tick, nothing awaited in between — exactly the settle and the patch
+    // that follows it.
+    expect(harness.measure.measureNow()).toBe(settled)
+    expect(harness.measure.heights.value).toBe(settled)
+
+    // …and the assertion above is not vacuous: a strip that really changed its
+    // height does produce a new map, so this test fails for a reason the moment
+    // the settle stops being a pure read of what it already published.
+    strips[1]!.getBoundingClientRect = () => ({ height: 28 + ROW } as DOMRect)
+    expect(harness.measure.measureNow()).not.toBe(settled)
+  })
+
+  it('the swap frame is SCALED, so the rect is divided by the card\'s transform', () => {
+    // The settle runs inside `peak`, where every card carries
+    // `scale(var(--gv-scale))`. `getBoundingClientRect()` measures the TRANSFORMED
+    // box, so a raw read publishes `0.9 × truth`; the observer then delivers
+    // `truth` at rest, the map changes and the wall repacks after landing —
+    // measured live (Firefox 158, 1440x900, `below`, `l`, 90 tiles): `--gv-y`
+    // moved three times per page change, 46px in `arrive` plus 46px overlap for
+    // four frames after landing. The ONE-PASS INVARIANT is about the LAYOUT box,
+    // so the card's uniform scale is divided out and the published number is the
+    // one the observer will confirm.
+    harness = mountMeasure()
+    const tile = document.createElement('div')
+    tile.className = 'gv-tile'
+    const strip = document.createElement('span')
+    strip.getBoundingClientRect = () => ({ height: 18 } as DOMRect)
+    tile.append(strip)
+    harness.measure.register(strip, 'gallery/scaled.jpg')
+
+    // happy-dom computes no transform from a stylesheet, so the ONE thing faked
+    // here is the card's computed matrix. The rect read, the division, the merge
+    // and the publish are the real code under test.
+    const computed = globalThis.getComputedStyle.bind(globalThis)
+    vi.stubGlobal('getComputedStyle', (element: Element) =>
+      element === tile
+        ? ({ transform: 'matrix(0.9, 0, 0, 0.9, 0, 0)' } as CSSStyleDeclaration)
+        : computed(element),
+    )
+
+    // 18 / 0.9 = 20: the layout height the observer reports once the cards are
+    // back at scale 1.
+    expect(harness.measure.measureNow().get('gallery/scaled.jpg')).toBe(20)
+  })
+
+  it('explicit entries are measured INSTEAD of the registry, not alongside it', () => {
+    // The reason the argument exists. A page change keeps a tile's DOM node
+    // (`:key` is the slot, not the path), so `byPath` still holds the PREVIOUS
+    // page's paths — measuring it would publish heights that describe nothing on
+    // screen while the packer kept the estimate. The wall therefore hands over the
+    // `path → strip` pairs it just rendered, and those must be the ONLY readings.
+    harness = mountMeasure()
+    const previousPage = document.createElement('span')
+    previousPage.getBoundingClientRect = () => ({ height: 56 } as DOMRect)
+    harness.measure.register(previousPage, 'gallery/previous-page.jpg')
+
+    const currentPage = document.createElement('span')
+    currentPage.getBoundingClientRect = () => ({ height: 28 } as DOMRect)
+
+    const published = harness.measure.measureNow([['gallery/current-page.jpg', currentPage]])
+    expect(published.get('gallery/current-page.jpg')).toBe(28)
+    expect(published.has('gallery/previous-page.jpg')).toBe(false)
+    expect(published.size).toBe(1)
+  })
+
   it('the ESTIMATE really was wrong — this is why chips were being clipped', () => {
     // Without this the suite would pass just as happily against a heuristic that
     // happened to agree. Assert the disagreement, using the tag from the report.

@@ -147,6 +147,35 @@ export interface GalleryCaptionMeasure {
    * same call.
    */
   invalidate(): void
+  /**
+   * Read every registered strip RIGHT NOW and publish the map. Returns the map
+   * that is now live.
+   *
+   * `entries`, when given, is measured INSTEAD of the registry: the wall hands
+   * over the `path → strip` pairs it can see in the DOM this instant. See the
+   * argument on the implementation — a page change leaves the registry describing
+   * the page that just left.
+   *
+   * WHY THIS EXISTS. After a page change the strips of the new page have never
+   * been seen by the observer, so the packer has to place it with
+   * `galleryCaptionHeightFor(undefined, lines)` — an estimate. Two to four frames
+   * later the observer delivers the truth and the wall repacks, moving up to 46px
+   * AFTER the flight has already resolved (`below`, `l`, 90 tiles, 1440x900). The
+   * re-pack is not the flight's fault and cannot be hidden behind the veil
+   * either: the card's clip edge is sharp, so a blurred card that jumps is a card
+   * that jumps.
+   *
+   * It can, however, be read in the frame it mounts. `caption height = f(tile
+   * width, this tile's chips)` and a page change changes neither, so the value
+   * read here is the value the observer would have delivered — the reader is not
+   * getting an approximation, it is getting the same number earlier (see the
+   * ONE-PASS INVARIANT at the top of this file).
+   *
+   * COST: one forced layout of the wall. The patch that mounted these strips has
+   * already dirtied style and layout, so the first read flushes it and the other
+   * reads come from that same flush.
+   */
+  measureNow(entries?: Iterable<readonly [string, Element]>): CaptionStripHeights
 }
 
 const EMPTY: CaptionStripHeights = new Map()
@@ -221,6 +250,89 @@ export function useGalleryCaptionMeasure(): GalleryCaptionMeasure {
     for (const element of byPath.values()) observer.observe(element)
   }
 
+  /**
+   * The scale the card owning `element` is currently painted at, as a divisor.
+   *
+   * A strip lives inside `.gv-tile`, and during a flight `.gv-tile` carries ONE
+   * uniform `scale()` (`--gv-scale`). `getComputedStyle(tile).transform` therefore
+   * reports either `none` or a `matrix(a, b, c, d, e, f)` whose first column is
+   * the scaled basis vector, and the uniform factor is `hypot(a, b)` (with `b`
+   * always 0 in this flight, it is `|a|`).
+   *
+   * Everything unrecognised resolves to 1 — a strip with no `.gv-tile` ancestor
+   * (a unit harness), a `none`, a 2D matrix we cannot read, a zero/NaN factor.
+   * Dividing by a bad number is worse than not dividing: it would publish a
+   * height no layout ever had and repack the wall for it.
+   */
+  function scaleOf(element: Element): number {
+    const tile = element.closest('.gv-tile')
+    if (tile === null) return 1
+    const transform = getComputedStyle(tile).transform
+    if (transform === '' || transform === 'none') return 1
+    const body = /^matrix\(([^)]+)\)$/.exec(transform)?.[1]
+    if (body === undefined) return 1
+    const parts = body.split(',').map((part) => Number(part.trim()))
+    const a = parts[0]
+    const b = parts[1]
+    if (a === undefined || b === undefined) return 1
+    const scale = Math.hypot(a, b)
+    return Number.isFinite(scale) && scale > 0 ? scale : 1
+  }
+
+  /**
+   * The synchronous read. Deliberately NOT routed through `schedule()` and it
+   * never touches `staged`: this is a publish NOW, and a later observer delivery
+   * carrying the same numbers folds into a map that already holds them, so
+   * `mergeStripHeights` hands back the same object and nothing repacks.
+   *
+   * ── THE SWAP FRAME IS A SCALED FRAME, SO THE RECT IS DIVIDED ────────────────
+   * This runs inside `peak`, where every card is at `scale(var(--gv-scale))`
+   * (~0.9). `getBoundingClientRect()` returns the TRANSFORMED box, so the strip
+   * on screen is 0.9× its layout height; the observer, which delivers at rest,
+   * reports the layout height. Reading the rect raw therefore publishes
+   * `0.9 × truth`, and the moment the cards expand back to scale 1 the observer
+   * reports the true height, `mergeStripHeights` produces a NEW map and the
+   * packer runs again.
+   *
+   * That is measured, not feared (Firefox 158, 1440x900, `below`, `l`, 90 tiles,
+   * live :5050): with the raw rect the settle did not remove the jump — each
+   * card's `--gv-y` changed THREE times per page change, the wall still moved by
+   * 46px during `arrive`, and tiles overlapped by 46px for four frames after
+   * landing. The ONE-PASS INVARIANT (top of this file) is a statement about the
+   * LAYOUT box; the transformed box is a different quantity, so the scale is
+   * divided out and the number published here is the number the observer will
+   * deliver at rest. Do not delete the division as noise.
+   *
+   * ── WHY IT TAKES ENTRIES: THE REGISTRY IS STALE ON A PAGE CHANGE ────────────
+   * `GalleryGrid` keys its tiles by SLOT (`:key="slot.key"`, the index in the
+   * page), not by path — that is what lets a surviving `<button class="gv-tile">`
+   * keep its DOM node across a page change. The consequence is that the
+   * `:strip-ref` function ref is NOT re-invoked when the page changes, so `byPath`
+   * still maps the PREVIOUS page's paths to these very elements. Measuring it
+   * would file real heights under paths that are no longer on screen, publish a
+   * map that describes nothing visible, and leave the packer on the estimate —
+   * measured live as `--gv-y` taking three distinct values per card per page
+   * change, with 46px of overlap across the whole of `arrive` and four frames
+   * after landing.
+   *
+   * So the wall passes the pairs read from the DOM it has just rendered, and that
+   * argument — not the bookkeeping — is what makes this read exact. The no-argument
+   * form stays as the honest fallback (observer-delivered state, unit harnesses).
+   */
+  function measureNow(entries?: Iterable<readonly [string, Element]>): CaptionStripHeights {
+    const incoming = new Map<string, number>()
+    for (const [path, element] of entries ?? byPath) {
+      // `.gv-chips` has no padding, border or scrollbar, so its border box is its
+      // content box and the rect is the same quantity `contentRect.height`
+      // reports above — once the card's scale is removed.
+      const rect = element.getBoundingClientRect().height
+      incoming.set(path, rect / scaleOf(element))
+    }
+    const next = mergeStripHeights(heights.value, incoming)
+    if (next !== heights.value) heights.value = next
+    return next
+  }
+
   onBeforeUnmount(() => {
     observer.disconnect()
     if (frame !== null) cancelAnimationFrame(frame)
@@ -231,5 +343,5 @@ export function useGalleryCaptionMeasure(): GalleryCaptionMeasure {
     heights.value = EMPTY
   })
 
-  return { heights, register, invalidate }
+  return { heights, register, invalidate, measureNow }
 }

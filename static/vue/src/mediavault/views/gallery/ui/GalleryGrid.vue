@@ -102,20 +102,31 @@ const ratios = computed<readonly number[]>(() =>
  */
 const NO_CAPTION: readonly number[] = Object.freeze([])
 
-const { heights: captionHeights, register: registerCaption, invalidate: invalidateCaptions } =
-  useGalleryCaptionMeasure()
+const {
+  heights: captionHeights,
+  register: registerCaption,
+  invalidate: invalidateCaptions,
+  measureNow,
+} = useGalleryCaptionMeasure()
 
 /**
- * The measurements are FROZEN OUT of the flight. `captionHeights` is invalidated on
- * every page change (`watch(... paged[0].path)` below), so across one flight the
- * packer and the tile would read the map at different moments and reserve/draw two
- * different heights for one card — measured live at 1440x900 (`below`, density `l`,
- * 4 columns, 90 tiles): 260 reserved / 228 painted during `leave`, 414 / 424 during
- * `arrive`, and 31 tile pairs overlapping by 2–24px. Both halves therefore fall
- * back to the same deterministic ESTIMATE (`galleryCaptionHeightFor(undefined,
- * lines)`) while `phase !== 'idle'`: one question, one answer, no overlap possible.
- * The wall repacks once after `land()` when the readings return, by the few pixels
- * between the estimate and the measurement.
+ * The measurements are FROZEN OUT of the wall's flight — but since pass 2 they
+ * are frozen PER PAGE, not for the whole airborne window, and that distinction is
+ * the difference between a wall that settles and a wall that jumps.
+ *
+ * `captionHeights` is invalidated on every page change (`watch(... paged[0].path)`
+ * below), so across one flight the packer and the tile would otherwise read the
+ * map at different moments and reserve/draw two different heights for one card —
+ * measured live at 1440x900 (`below`, density `l`, 4 columns, 90 tiles): 260
+ * reserved / 228 painted during `leave`, 414 / 424 during `arrive`, and 31 tile
+ * pairs overlapping by 2–24px. Both halves therefore read ONE map through the
+ * single predicate below, at every instant.
+ *
+ * The incoming page's own heights are read SYNCHRONOUSLY in the swap frame
+ * (`measureNow` via `settleCaptions`), before its pack is painted for the first
+ * time. So the freeze never has to be lifted after `land()`: the pack that first
+ * reaches the screen is already the measured one, and the observer's later
+ * delivery folds into a map that already holds those exact numbers.
  *
  * One shared frozen map, NOT a fresh `new Map()` per evaluation: `useGridLayout`
  * watches `extraHeights` BY REFERENCE, so a new array every render repacks the wall.
@@ -123,24 +134,81 @@ const { heights: captionHeights, register: registerCaption, invalidate: invalida
 const NO_MEASUREMENTS: ReadonlyMap<string, number> = new Map()
 
 /**
- * THE ONE PREDICATE, one way only.
+ * THE ONE PREDICATE, one way only — and it is PAGE-scoped since pass 2.
  *
- * `peak` and `arrive` read NO measurements: the pack and the tiles must agree about a
- * page neither of them has measured yet.
+ * The packer and the tile must read the SAME map at the same moment, or one card
+ * is reserved at one height and drawn at another (measured live: 31 tile pairs
+ * overlapping by 2–24px). So:
  *
- * `leave` reads the LAST SETTLED MAP (`leaveSnapshot`), not the live one, and this is
- * the second half of the same defect. `invalidateCaptions()` fires on the page change,
- * i.e. BEFORE the flight begins, so on the first `leave` frame the live map is empty
- * and every tile would repaint at the estimate height while the wall is still standing
- * on page N−1's pack — built from the measurements. Measured live: 10 tile pairs
- * overlapping by 4px in `leave`, which is the same defect one phase earlier. The
- * snapshot is taken only while a wall is at rest AND the map is non-empty, so the
- * invalidation itself cannot wipe it.
+ *   idle   — whatever the observer has. The wall is at rest; that is the truth.
+ *   leave  — the LAST SETTLED map, i.e. page N−1's. `invalidateCaptions()` fires
+ *            on the page change BEFORE `leave` renders, so the live map is empty
+ *            on the first `leave` frame and every tile would repaint at the
+ *            estimate while the wall still stands on page N−1's measured pack —
+ *            measured live: 10 tile pairs overlapping by 4px. The snapshot is
+ *            taken only while the wall is at rest AND the map is non-empty, so
+ *            the invalidation itself cannot wipe it.
+ *   peak   — the ESTIMATE until the settle runs, then the page's own measured
+ *            map. Both patches are in the same swap frame (motion spec §6), so no
+ *            frame is ever PAINTED in the first state.
+ *   arrive — the measured map.
+ *
+ * `settledInFlight` MUST be reactive, and the spec that said otherwise was wrong in
+ * a way that cost the whole mechanism its effect. While the predicate takes the
+ * `NO_MEASUREMENTS` branch, `extraHeights` never reads `captionHeights`, so it has
+ * no dependency on the map at all: publishing the settle then re-rendered every TILE
+ * at its measured height while the PACK stayed on the estimate — measured live, a
+ * card reserved at 389px and drawn at 432px, 43px of overlap through the whole of
+ * `arrive`. A `let` flipped the flag without invalidating the computed that needed
+ * to see it; a `ref` is the dependency the packer actually needs. The flip and the
+ * measurement happen in the same tick, so this schedules exactly one recompute.
  */
+const settledInFlight = ref(false)
+
 function flightSafeMeasurements(): ReadonlyMap<string, number> {
   if (phase.value === 'idle') return captionHeights.value
   if (phase.value === 'leave') return leaveSnapshot ?? captionHeights.value
-  return NO_MEASUREMENTS
+  return settledInFlight.value ? captionHeights.value : NO_MEASUREMENTS
+}
+
+/**
+ * The settle. Called by the flight once per page change, from inside the swap
+ * frame, after the new tiles are in the DOM and before `arrive` renders. See
+ * `measureNow` for why reading here is exact and not a guess, and
+ * `use-grid-transition.ts`'s `onSettled` for why it must be synchronous.
+ *
+ * ── IT READS THE WALL, NOT THE REGISTRY ─────────────────────────────────────
+ * The registry is keyed by `path`, and a tile's key is its SLOT (`slot.key`, the
+ * index in the page) — so the `<button class="gv-tile">` node survives a page
+ * change and its `:strip-ref` is never re-invoked. `byPath` therefore still
+ * describes the page that just left, and measuring it filed real heights under
+ * paths that were no longer on screen: the map described nothing visible and the
+ * packer stayed on the estimate. That is the measured failure — `--gv-y` taking
+ * three distinct values per card per page change, 46px of overlap across the
+ * whole of `arrive` and four frames after landing.
+ *
+ * So the pairs come from the DOM this frame just rendered: `data-path` is
+ * stamped by `GalleryTile.vue:457`, `.gv-chips` is the same strip the registry
+ * observes, and one `querySelectorAll` of the wall is the whole bookkeeping.
+ *
+ * The `below` gate stays: the query WOULD find a `.gv-chips` in the overlay modes
+ * too (the strip renders in all three), but nothing there reserves a caption —
+ * `extraHeights` returns the frozen empty array — so measuring it would force a
+ * layout for numbers no consumer reads.
+ */
+function settleCaptions(): void {
+  if (cardStyle.value !== 'below') return
+  const wall = containerRef.value
+  if (wall === null) return
+  const entries: Array<readonly [string, Element]> = []
+  for (const tile of wall.querySelectorAll<HTMLElement>('.gv-tile')) {
+    const path = tile.dataset.path
+    const strip = tile.querySelector('.gv-chips')
+    if (path === undefined || path === '' || strip === null) continue
+    entries.push([path, strip])
+  }
+  settledInFlight.value = true
+  measureNow(entries)
 }
 
 let leaveSnapshot: ReadonlyMap<string, number> | null = null
@@ -166,8 +234,9 @@ const extraHeights = computed<readonly number[]>(() => {
 
 /**
  * A tile's own measured strip height, handed down so the tile paints the number the
- * packer reserved. `undefined` means "not measured yet" — or "in the air", where
- * `flightSafeMeasurements` withholds the map so the tile takes the same ESTIMATE.
+ * packer reserved. `undefined` means "no reading for this path" — the page has just
+ * mounted, or `flightSafeMeasurements` is withholding the map for the two patches
+ * before the settle — and the tile then takes the same ESTIMATE the packer used.
  */
 function stripHeightFor(path: string): number | undefined {
   return flightSafeMeasurements().get(path)
@@ -215,6 +284,20 @@ const { slots, wallHeight, busy, phase, delayFor, vars: transitionVars } = useGr
   placements,
   height: containerHeight,
   page: computed(() => store.page),
+  onSettled: settleCaptions,
+})
+
+/**
+ * A new flight re-freezes the predicate. This MUST sit after the destructure
+ * above: `phase` is a `const` introduced by it, and `<script setup>` is ordinary
+ * top-level code, so a watcher written before it would throw on the TDZ.
+ *
+ * `flush: 'pre'` so the reset lands before `leave` renders, i.e. before the first
+ * `extraHeights`/`stripHeightFor` read of the new flight. One page's measurements
+ * are never the next page's truth.
+ */
+watch(phase, (next) => {
+  if (next === 'leave') settledInFlight.value = false
 })
 
 /**
@@ -451,14 +534,26 @@ onBeforeUnmount(() => {
 
 /*
   ── THE FLIGHT: leave → peak → arrive ───────────────────────────────────────
-  A card is never animated. The box it sits in is written once from one packer
-  output and never touched again until the flight lands, because `width`,
+  ONE uniform `scale()` ON THE CARD, and no box anywhere is interpolated. `width`,
   `height`, `--gv-x` and `--gv-y` are a COUPLED function of the whole array
   (`masonry.ts`: `y` is a running cursor over the occupied heights of the earlier
-  items in the same column) and interpolating one item's box yields a set of boxes
+  items in the same column), so interpolating one item's box yields a set of boxes
   that is the output of no input at any instant — which is exactly the overlap or
-  the gap the reader sees. So the flight animates only PAINT: the veil's opacity,
-  the photograph's own scale and blur, and the WALL's height.
+  the gap the reader sees. The scale is not that: it is a paint transform with one
+  `k(t)` and one timing shared by every card, so it changes no layout box, no DOM
+  order and no hit box, and a uniform contraction cannot make two disjoint boxes
+  intersect — it can only open the gutter, by the same amount on both cards that
+  share it (see the LEAVE rule below).
+
+  So the flight animates the CARD's scale (`.gv-tile`), the veil's opacity
+  (`.gv-tile::after`) and the WALL's height — and the height moves no tile, because
+  a tile is absolutely placed from the wall's top-left. Geometry is therefore
+  simultaneous for every card. `.gv-media`, the photograph's own box, has NO
+  phase rule at all: it is not transformed, not filtered and not hinted, so the
+  picture never re-rasterises during a flight. That deletion is the whole
+  performance answer to "it feels heavier": pass 1 animated a blur radius 0 → 16 → 0
+  on 90 media boxes and bought a fresh Gaussian per box per frame for a second. The
+  veil's radius is now the flight's only blur, and it is constant.
 
   Every duration, delay and easing comes from a custom property the wall's inline
   style carries (`grid-transition-config.ts`), so this stylesheet holds no number
@@ -466,110 +561,127 @@ onBeforeUnmount(() => {
 */
 
 /* ── THE WALL'S OWN HEIGHT ────────────────────────────────────────────────
-   The ONE geometry that moves. A tile is `position: absolute` at `--gv-x`/`--gv-y`
-   from this element's top-left, so a height change moves the bottom edge and the
-   pagination below it and NOTHING else — no tile can move, so no pack can break.
-   Declared from `peak` because the swap lands during `peak`, and kept through
-   `arrive` so the transition is not cancelled mid-curve when the phase flips back
-   to `idle`. Height alone would make `land()` jump if the arriving page is longer
-   or shorter. */
+   The ONE geometry that moves, and it moves because it is not a tile: a tile is
+   `position: absolute` at `--gv-x`/`--gv-y` from this element's top-left, so a
+   height change moves the bottom edge and the pagination below it and NOTHING
+   else — no tile can move, so no pack can break. Declared from `peak` because the
+   swap and the caption settle both land during `peak`, and kept through `arrive` so
+   the transition is not cancelled mid-curve when the phase flips back to `idle`.
+   Height alone would make `land()` jump if the arriving page is longer or shorter. */
 .gv-wall[data-phase='peak'],
 .gv-wall[data-phase='arrive'] {
-  transition: height var(--gv-reveal, 620ms) var(--gv-ease-reveal, ease-out);
+  transition: height var(--gv-reveal, 300ms) var(--gv-ease-reveal, ease-out);
 }
 
-/* ── LEAVE: the whole card melts ──────────────────────────────────────────
-   The veil comes down over the card — photograph, caption strip and format badge
-   together — while the photograph recedes inside it. The two share one duration
-   and one curve, so the ring the recede opens is always narrower than the
-   softening that same curve has already applied to the picture's own edge.
+/* ── LEAVE: the whole card pulls back, and its own surface blurs ──────────────
+   THE SCALE IS ON THE CARD, AND THAT IS THE WHOLE FIX. `.gv-media` is `inset: 0`,
+   so scaling IT pulled the photograph 5 % in from all four edges and exposed the
+   tile's plate and, behind it, `.gv-backdrop` — a second, dimmer, differently
+   blurred copy of the same photograph. The reader saw a picture shrinking inside a
+   frame painted with itself. Scaling the card cannot do that: the card's box IS the
+   clip, so what opens around it is the wall's background and nothing else, and the
+   backdrop's 30px bleed is eaten by the same `overflow: hidden` that is being
+   scaled. It is also the only box that contains the caption in all three modes
+   (inside `.gv-media` as a DOM child, painted outside it in `below`), so the two
+   halves of one card can no longer move apart.
 
-   `filter` here is `--gv-blur` and stays `--gv-blur`: the veil is never animated
-   in sharpness, only in opacity (see the note on `cover` in GalleryTile.vue). */
+   NO DELAY ON THE TRANSFORM. Geometry is simultaneous for every card and identical,
+   so two cards separated by `g` with widths `w₁, w₂` stay separated by
+   `g + (1−k)(w₁ + w₂)/2 ≥ 0` at every instant: a uniform contraction cannot make
+   disjoint boxes intersect, it only opens the gutter. The DEFOCUS is the only thing
+   staggered, which is why the wall reads as one object with a wave of focus rolling
+   across it.
+
+   `animation: none` is not tidying, it is the recorded defect: `gv-page-fade-in`
+   puts `filter: blur(14px)` on the tile (a blurred edge dissolving the hairline and
+   the 8px radius), holds opacity 0 for `--gv-enter-delay` (a hole in the wall
+   exactly when the page grows) and scales from 0.9 (a gap). Surviving slots never
+   remount — the `v-for` key is the slot's own key — so this only ever suppresses
+   the animation for genuinely NEW cards, whose first paint is then the phase's own
+   values.
+
+   `transform` is re-stated so a hovering pointer cannot scale a card out of its pack
+   mid-flight: the wall is `inert`, but geometry is not a thing to leave to an
+   attribute.
+
+   `will-change: transform` HERE IS PAID FOR BY A MEASUREMENT, not by taste. It was
+   withheld while it was an assumption (§4.6.5 predicted 1–2 frames over 32ms *if*
+   Gecko composites the promotion instead of re-rendering the subtree at each new
+   scale). Measured on the live server, Firefox 158, 1440x900, `below`, `l`, 90
+   tiles: `leave` median 33ms with **8 of 16 frames over 32ms** and p95/max 67ms — the
+   raster-re-render signature, not a spurious frame. So the hint is bought for the
+   ~600ms the transform actually runs (`leave` + `arrive`, the only two phases where
+   the scale moves) and it is removed everywhere else: NOT in `peak`, where nothing
+   animates and the hint would cache a raster nobody reads, and never at `idle`,
+   where a permanent hint is the stepping stone `use-grid-layout.ts:359-376` argues
+   against.
+
+   The cost is recorded honestly rather than waved away: ~90 promoted layers, and a
+   promoted layer holds its raster whether or not the browser reuses it, ~0.5–1MB per
+   tile at 277×380, so this is a raster-memory step the size of the wall for the
+   duration of the gesture. That is the trade the measurement bought, and it is
+   reversible: delete these two declarations and the numbers above come back. */
+.gv-wall[data-phase='leave'] :deep(.gv-tile) {
+  transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(var(--gv-scale, 0.9));
+  transition: transform var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out);
+  will-change: transform;
+  animation: none;
+}
+
+/* The veil: a blurred copy of the SAME photograph the card is showing, rising over
+   it — with the contraction, that IS the defocus. The picture is never filtered in
+   place, so no radius re-rasterises per frame: `filter` is `--gv-blur` for the
+   veil's whole life and only `opacity` moves (see the note on `cover` in
+   GalleryTile.vue). */
 .gv-wall[data-phase='leave'] :deep(.gv-tile::after) {
   opacity: 1;
   filter: blur(var(--gv-blur, 16px));
-  transition: opacity var(--gv-shrink, 380ms) var(--gv-ease-out, ease-out)
-    calc(var(--gv-i, 0) * var(--gv-step, 16ms));
+  transition: opacity var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 12ms));
   will-change: opacity;
 }
 
-.gv-wall[data-phase='leave'] :deep(.gv-media) {
-  transform: scale(var(--gv-scale, 0.9));
-  filter: blur(var(--gv-blur, 16px));
-  transition:
-    transform var(--gv-shrink, 380ms) var(--gv-ease-out, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 16ms)),
-    filter var(--gv-shrink, 380ms) var(--gv-ease-out, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 16ms));
-  will-change: transform, filter;
+/* ── PEAK: the hold, the swap and the settle ─────────────────────────────────
+   `transition: none` on every animated property of every element is the whole of
+   what makes the swap invisible: these values are already `leave`'s END state, so
+   entering `peak` freezes them, and the patches that replace the pack, the captions
+   and the veil's own image all land on a frame where nothing on any card can
+   interpolate. Every card is opaque behind its veil, so neither the new boxes nor
+   the new `src` can be read as a shape, an edge or half a photograph. Nothing
+   animates here, so a long frame in this phase is a late frame, not a visible
+   move. */
+.gv-wall[data-phase='peak'] :deep(.gv-tile) {
+  transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(var(--gv-scale, 0.9));
+  transition: none;
+  animation: none;
 }
 
-/* ── PEAK: the hold, and the swap ─────────────────────────────────────────
-   `transition: none` on every animated property of every element is the whole of
-   what makes the swap invisible. The values here are already `leave`'s END values,
-   so entering `peak` freezes them, and the one Vue patch that replaces the pack
-   lands on a frame where nothing on any card can interpolate: every card is
-   opaque behind its veil, and neither the new boxes nor the new `src` can be read
-   as a shape, an edge or half a photograph. */
 .gv-wall[data-phase='peak'] :deep(.gv-tile::after) {
   opacity: 1;
   filter: blur(var(--gv-blur, 16px));
   transition: none;
 }
 
-.gv-wall[data-phase='peak'] :deep(.gv-media) {
-  transform: scale(var(--gv-scale, 0.9));
-  filter: blur(var(--gv-blur, 16px));
-  transition: none;
+/* ── ARRIVE: the cards come back and the new photographs develop ──────────────
+   The scale is gone, so this is the expansion back to the card's own box, with the
+   same zero delay as the contraction: geometry is never staggered, in or out. The
+   veil is a copy of the ARRIVING photograph (`mergeSlots` re-sources it at the
+   swap), so dissolving it reveals the same picture sharp — a focus-pull, not a
+   crossfade between two pictures, and never the photograph the card has left
+   behind. The veil's `filter` is unchanged here: only its opacity moves. */
+.gv-wall[data-phase='arrive'] :deep(.gv-tile) {
+  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  transition: transform var(--gv-reveal, 300ms) var(--gv-ease-reveal, ease-out);
+  will-change: transform;
+  animation: none;
 }
 
-/* ── ARRIVE: the blur resolves ────────────────────────────────────────────
-   The veil fades and the photograph sharpens on the same curve and the same
-   delay, so at every instant the crossfade is between two images of matched
-   softness — the outgoing photograph leaves the screen at exactly the moment its
-   own veil reaches 0. The veil's `filter` is unchanged here: only its opacity
-   moves. */
 .gv-wall[data-phase='arrive'] :deep(.gv-tile::after) {
   opacity: 0;
   filter: blur(var(--gv-blur, 16px));
-  transition: opacity var(--gv-reveal, 620ms) var(--gv-ease-reveal, ease-out)
-    calc(var(--gv-i, 0) * var(--gv-step, 16ms));
+  transition: opacity var(--gv-reveal, 300ms) var(--gv-ease-reveal, ease-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 12ms));
   will-change: opacity;
-}
-
-.gv-wall[data-phase='arrive'] :deep(.gv-media) {
-  transform: scale(1);
-  filter: blur(var(--gv-reveal-blur, 0px));
-  transition:
-    transform var(--gv-reveal, 620ms) var(--gv-ease-reveal, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 16ms)),
-    filter var(--gv-reveal, 620ms) var(--gv-ease-reveal, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 16ms));
-  will-change: transform, filter;
-}
-
-/* ── THE CARD ITSELF: never animates ──────────────────────────────────────
-   Three declarations, three separate defects prevented:
-     `transition: none` — a `--gv-x`/`--gv-y` change at the swap would otherwise
-       ride the base rule's `transform 120ms ease-out` and animate EVERY tile's
-       position, which is the overlap/gap defect returning at a smaller amplitude.
-     `animation: none`   — `gv-page-fade-in` puts `filter: blur(14px)` on the tile
-       (a blurred edge dissolving the hairline and the 8px radius), holds opacity 0
-       for `--gv-enter-delay` (a hole in the wall exactly when the page grows) and
-       scales from 0.9 (a gap). Surviving slots never remount — the `v-for` key is
-       the slot's index in the page — so this only ever suppresses the animation for
-       genuinely NEW cards, whose first paint is then the phase's own values.
-     `transform: …`      — re-stated so a hovering pointer cannot scale a card out
-       of its pack mid-flight; the wall is `inert`, but geometry is not a thing to
-       leave to an attribute.
-   At rest no rule here matches, so the entrance animation runs exactly as before. */
-.gv-wall[data-phase='leave'] :deep(.gv-tile),
-.gv-wall[data-phase='peak'] :deep(.gv-tile),
-.gv-wall[data-phase='arrive'] :deep(.gv-tile) {
-  transition: none;
-  animation: none;
-  transform: translate3d(var(--gv-x), var(--gv-y), 0);
 }
 
 /* ── THE ENTRANCE IS A ONE-SHOT ───────────────────────────────────────────
@@ -588,27 +700,71 @@ onBeforeUnmount(() => {
    The slot keeps its node and its old box, and leaves only as a blur: at the swap
    it is opaque behind its own veil, and from then on its opacity only decreases
    until `land()` unmounts it. Two full-strength smears, one of them disappearing,
-   are not two overlapping cards. The `.gv-tile.gv-tile--ghost` form (two classes)
-   is what outranks the `transition: none` above regardless of source order. */
+   are not two overlapping cards. The `.gv-tile.gv-tile--ghost` form (two classes) is
+   what outranks the phase rules above regardless of source order, and it is why the
+   transition list here is `opacity` and only `opacity`: a leaving slot is not a
+   member of the new pack, so it must not be dragged through the expansion its
+   neighbours are running — it holds its old `--gv-x`/`--gv-y` and fades. */
 .gv-tile--ghost {
   pointer-events: none;
 }
 
 .gv-wall[data-phase='arrive'] :deep(.gv-tile.gv-tile--ghost) {
   opacity: 0;
-  transition: opacity var(--gv-reveal, 620ms) var(--gv-ease-reveal, ease-out)
-    calc(var(--gv-i, 0) * var(--gv-step, 16ms));
+  transition: opacity var(--gv-reveal, 300ms) var(--gv-ease-reveal, ease-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 12ms));
+}
+
+/* ── THE BACKDROP IS NOT PAINTED DURING A FLIGHT ───────────────────────────
+   `.gv-backdrop` is FULLY OCCLUDED in every mode: `.gv-media` is `inset: 0` over it
+   and the `<img>` inside it is opaque. That is measured, and it is why
+   `GalleryTileCaptionBlurSurface`'s header exists at all — the whole mask-image
+   repair exists BECAUSE the blur was fully occluded. It is a decode-window ground,
+   and during a flight the veil is that ground. Not painting it removes 90 filtered
+   surfaces from the very subtree that is being scaled, which is the cheapest frame
+   available anywhere in this design and the one the frame budget is built on.
+
+   The only card that can notice is one whose `<img>` never paints at all (a
+   `/api/thumbnail` that answers with nothing for a row that HAS a preview URL): it
+   shows its plate for the ~1s instead of a blurred copy of the picture that is
+   equally missing. A row with no preview never mounted a backdrop
+   (`TileBackdrop.vue`, `v-if="source"`), so there is nothing to hide there.
+
+   `opacity: 0` and not `visibility: hidden` / `display: none`: opacity cannot change
+   layout, and the element is already at `.85`, so there is a value to animate from
+   if that is ever wanted — with `transition: none` here there is nothing to animate.
+
+   SPECIFICITY IS THE WHOLE POINT OF THE THREE LEGS. `TileBackdrop.vue`'s own
+   `.gv-backdrop` rule is `(0,1,0)` plus its scope attribute = `(0,2,0)`; each leg
+   here is `(0,3,0)` and wins without `!important`. Written as a bare `.gv-backdrop`
+   — or inside a `:deep()` that lands on the wrong compound — it would lose to the
+   child component's declaration, which is exactly the bug class pass 1 shipped when
+   the reduced-motion veil gate lost to the phase rules. Verify in the Styles pane:
+   during a flight, `.gv-backdrop`'s COMPUTED opacity must be `0`.
+
+   `TileBackdrop.vue` is NOT touched: `inset: -30px`, the filter and the opacity all
+   stay, and `GalleryTileBelowCaptionSurface` keeps reading them from that file. */
+.gv-wall[data-phase='leave'] :deep(.gv-backdrop),
+.gv-wall[data-phase='peak'] :deep(.gv-backdrop),
+.gv-wall[data-phase='arrive'] :deep(.gv-backdrop) {
+  opacity: 0;
+  transition: none;
 }
 
 /*
   ONE gate for the whole flight. Reduced motion keeps the ORDER — the photograph
-  leaves, the page swaps, the next photograph arrives — and drops the melt, the
+  leaves, the page swaps, the next photograph arrives — and drops the SCALE, the
   hold and the resolve: two 100ms opacity legs, ~200ms total. The veil never
   appears, the wall's height snaps, and the entrance animation is off.
 
   No gate hides content: `.gv-media`'s two opacity legs are the two halves of one
   crossfade, and the tile itself is never `display: none`, `visibility: hidden` or
   `opacity: 0` at rest.
+
+  `.gv-media`'s `transform: none; filter: none` legs are now REDUNDANT — no phase
+  rule touches the media box any more, so there is nothing to reset — and they are
+  kept on purpose: they document what this mode must never do to the photograph,
+  and deleting them is churn in a rule nobody has to read twice.
 */
 @media (prefers-reduced-motion: reduce) {
   .gv-wall[data-phase='peak'],
@@ -632,11 +788,18 @@ onBeforeUnmount(() => {
   }
 
   /*
-    SPECIFICITY IS LOAD-BEARING HERE. A bare `.gv-wall :deep(.gv-tile::after)` is
-    `(0,2,1)` and the phase rules it must beat are `(0,3,1)`, so it LOSES no matter
-    where it sits in the sheet — the veil ramped to ~9% over the 100ms leave and then
-    snapped, exactly the flicker a reduced-motion reader must not get. The selector
-    therefore names every phase it has to override.
+    SPECIFICITY AND SOURCE ORDER ARE BOTH LOAD-BEARING HERE. A bare
+    `.gv-wall :deep(.gv-tile::after)` is `(0,2,1)` and the phase rules it must beat
+    are `(0,3,1)`, so it LOSES no matter where it sits in the sheet — the veil ramped
+    to ~9% over the 100ms leave and then snapped, exactly the flicker a
+    reduced-motion reader must not get. The selector therefore names every phase it
+    has to override, which is also why each leg below is `(0,3,0)`: exactly the
+    specificity of the phase tile rules, and this block comes later, so it wins.
+
+    THE `transform` LINE IS NOT TIDYING. The phase rules now put
+    `scale(var(--gv-scale))` on `.gv-tile`, and a gate that only wrote
+    `transition: none` would pop the card to 0.9 and back with no transition at all —
+    a visible size jump, in the very mode that exists to have none.
   */
   .gv-wall[data-phase='leave'] :deep(.gv-tile::after),
   .gv-wall[data-phase='peak'] :deep(.gv-tile::after),
@@ -649,6 +812,7 @@ onBeforeUnmount(() => {
   .gv-wall[data-phase='leave'] :deep(.gv-tile),
   .gv-wall[data-phase='peak'] :deep(.gv-tile),
   .gv-wall[data-phase='arrive'] :deep(.gv-tile) {
+    transform: translate3d(var(--gv-x), var(--gv-y), 0);
     animation: none;
     transition: none;
   }

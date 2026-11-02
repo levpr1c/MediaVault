@@ -752,8 +752,12 @@ const metaStyle = computed<CSSProperties>(() =>
   width: 100%;
   height: 100%;
   overflow: hidden;
-  /* Base transform so the phase transitions can interpolate it (a `none` start
-     value cannot be animated into a `translate()`/`scale()` end value). */
+  /* The RESTING transform, and the only one this box ever has. It is no longer an
+     interpolation start value: no phase rule in `GalleryGrid.vue` touches
+     `.gv-media` any more — the CARD is what scales during a flight — so nothing
+     animates this declaration. It stays because it is the resting geometry the media
+     stack is laid out on, and because a `none` start value could not be animated into
+     a `translate()`/`scale()` end value if a flight ever needed it again. */
   transform: translate(0, 0) scale(1);
 }
 

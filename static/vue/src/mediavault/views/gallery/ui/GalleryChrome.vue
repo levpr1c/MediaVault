@@ -148,15 +148,20 @@ const TRANSITION = 30
  */
 const SHOULDER_DROP = 10
 /**
- * `k`, and it is now the NOTCH'S BOTTOM CORNERS ALONE — the convex pair, not the
- * shoulder. 0.98 of the reference's `r*(1-k)`, i.e. the corner is drawn as an elbow
- * whose control points sit on the corner itself. The shoulder used to take this same
- * `k` and it is what made the brow a kink: 0.98 of each axis is a 2% tangent leg, and a
- * cubic with 2% legs is a corner. Its two legs are shares of their own axes now, 0.6
- * and 0.9, measured in `chrome-shape.ts`'s `SHOULDER_SWEEP_LEG` — see there for why the
- * two numbers cannot be one.
+ * `k` for the NOTCH'S BOTTOM CORNERS, and it is now 0: a real quarter-circle, the same
+ * rounding the panel's own edges draw.
+ *
+ * It shipped at 0.98, which is `b = r*(1-k)` = 2% of the radius — both control points
+ * land on the elbow, so the corner was drawn as a sharp step filleted by a hair. Next
+ * to the panel's 13px arcs that read as a CUT rather than as a round, and the owner
+ * circled exactly that junction: «сделай как у краёв закругление». 0 puts the control
+ * points a full radius out, which is the 0.5523-ish cubic a border-radius renders, so
+ * the notch's corners and the card's corners are now the same gesture.
+ *
+ * The SHOULDER still does not use this: its two legs are shares of their own axes
+ * (`SHOULDER_SWEEP_LEG` in `chrome-shape.ts`), because one `k` cannot serve a 3:1 box.
  */
-const SOFTNESS = 0.98
+const SOFTNESS = 0
 /**
  * The panel's own four corner arcs.
  *
@@ -213,7 +218,7 @@ const NOTCH_MARGIN = 16
  * path rather than trusting this comment, which is why the clamp is in the source and not
  * only here.
  */
-const CORNER = Math.min(14, NOTCH_MARGIN)
+const CORNER = Math.min(RADIUS, NOTCH_MARGIN)
 
 /** What the pager publishes as its own surface box, for the notch to be sized around. */
 const PAGER_CARD = '.gv-pagination__card'

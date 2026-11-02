@@ -36,6 +36,7 @@
  * The last three lines are the panel's own rounded corner and they are what make the
  * card flush with its column. See the note on the `H left` run at the bottom of this
  * file for what happens when that run is a pixel further in.
+ *
  * The reference's control-point offsets were `a = R*(1-k)` and `b = r*(1-k)`, the
  * "softness" of its `K` slider. `b` is still exactly that and `softness` still means
  * it. `a` is gone, and the reason it could not stay is the argument above
@@ -43,22 +44,23 @@
  *
  * Two departures from the reference, both deliberate and both load-bearing:
  *
- *   * THE PANEL'S TOP-LEFT CORNER IS ROUNDED; ITS RIGHT EDGE IS SQUARE. The
- *     reference's bar is full-bleed and square at BOTH ends, so the radius here is
- *     already a departure, and it is kept only where the card has one: ours is a
- *     floating glass card inset by `.gv-main`'s own 16px gutter and it has been
- *     carrying `border-radius: 28px` on its left corner all along. The owner's own
- *     instruction was that the right edge is NOT rounded, which is TOWARD the
- *     reference rather than away from it — so the closing `A` arc is gone from the
- *     right and the top edge runs straight to `right` before `V` drops the edge.
- *     The left arc is still an `A` and not a cubic on purpose: a CSS
+ *   * THE PANEL'S CORNERS ARE THE CARD'S OWN `radius` — ALL FOUR OF THEM. The
+ *     reference's bar is full-bleed and square at BOTH ends, so a radius here is
+ *     already a departure, and it is kept because ours is a floating glass card inset
+ *     by `.gv-main`'s own 16px gutter that has been carrying `border-radius` since
+ *     before the silhouette existed. The first version rounded the LEFT corner alone,
+ *     on the owner's instruction that the right edge stay square; that instruction was
+ *     replaced by «скруглить все углы верхней панели», so the closing `A` is back on
+ *     the right and all four corners draw the clamped radius.
+ *     Every one of the four is an `A` and not a cubic on purpose: a CSS
  *     `border-radius` renders as a circular arc, so it is the faithful translation
  *     of what the card already looked like.
  *
  *     One subpath is untouched by that. The outline is opened at `left+r` and
- *     closed by `Z` at the same point, so removing the right arc removes one
- *     segment from a single `M…Z` rather than opening a second one — the shape has
- *     one outline either way, which is the invariant the whole silhouette rests on.
+ *     closed by `Z` at the same point, so adding or dropping any one arc — as the
+ *     right one was dropped and then put back — changes segments of a single `M…Z`
+ *     rather than opening a second one; the shape has one outline either way, which
+ *     is the invariant the whole silhouette rests on.
  *     The same holds for the left: its corner is reached along the panel's own edge,
  *     which changes where the wall is, never how many subpaths there are.
  *   * `inset`. The reference draws a flat fill and no hairline; this app's cards
@@ -88,7 +90,10 @@ export interface ChromeShapeParams {
   /** The shoulder's VERTICAL drop, from the panel's bottom edge to where the wall goes
    *  straight. This is what sets the notch's height; `transition` sets its sweep. */
   readonly shoulderDrop: number
-  /** `r`: the convex radius at the notch's bottom corners. */
+  /** `r`: the notch's bottom corners — how far each one CUTS, in px. At the shipped
+   *  `softness` of 0.98 the corner's control points sit on the elbow, so what is drawn
+   *  is a 14px-extent corner with a sub-pixel fillet and not a 14px arc; `softness`
+   *  below is the number that decides which. */
   readonly corner: number
   /** The panel's own corner radius — all FOUR of the panel's corners, `RADIUS` in
    * `GalleryChrome.vue`. It is 13, the owner's own number, which is under the panel's
@@ -219,12 +224,13 @@ function atLeastZero(value: number): number {
  * **THE DEFECT THE OLD PAIR HAD.** Both legs used to be `axis * (1 - softness)`, and
  * the call site's `softness` is 0.98 — so the legs were 0.6px of 30 and 0.2px of 10,
  * two percent of each axis. A cubic whose legs are two percent of its axes is a corner
- * with the elbow filed: sampled, this shoulder left the underside dead flat (curvature
- * radius ≈ 5600px) for 25 of its 30px of reach, spent the whole 90° in a hook whose
- * tightest radius was 4.1px — 3px from the wall — and arrived at the wall at 207px.
- * Three radii inside 34px of curve is exactly what reads as a kink at the brow: the
- * tangent never breaks, the CURVATURE changes by a factor of ~1300 over two points
- * three pixels apart, and the eye sees the second derivative, not the first.
+ * with the elbow filed, and sampled it draws THREE different radii inside 34px of
+ * curve: it left the underside at r = 6483px (indistinguishable from straight), turned
+ * through a hook whose tightest radius was 4.08px at 1.26px from the wall, and arrived
+ * at the wall at 240px. The tangent never broke — it never does — but the curvature
+ * rose by a factor of ~1600 and then fell by 60, so the eye, which reads the second
+ * derivative, saw a knee at the brow and a second one where the hook relaxed into the
+ * wall. That is precisely "a corner that has been rounded".
  *
  * **THE RULE NOW.** Each leg is a fixed SHARE of the axis it runs along, and the two
  * shares are NOT the same number — because the box is not a square. `R` is 30 and `S`
@@ -233,15 +239,38 @@ function atLeastZero(value: number): number {
  * and the hook simply moves to the wall. That is not a tuning failure, it is the box —
  * the true quarter-ELLIPSE (the 0.5523 offsets, `a = 0.5523R` and `0.5523S`) proves
  * it, hooking at a 3.4px radius where it meets the wall instead of at the brow.
+ * What does NOT move is the two ENDPOINTS: `R`, `S`, the notch's width and its depth are
+ * untouched, so the measured box the shape is sized from does not change by a pixel —
+ * only the curve drawn inside it.
  *
- * 0.6 and 0.9 are MEASURED, not picked by eye: they are where the peak curvature of a
- * 90° turn inside a 30 × 10 box is smallest (r = 6.63px, against 4.08 for the old
- * pair), with both legs kept strictly inside their axes so that no frame of the
- * flight — where `R` and `S` scale together — can degenerate. The arrival leg is the
- * near-spent one, 90% of a 10px drop, because the tight direction is the shallow one;
- * the sweep leg holds 60%, and holding it is what puts the first degree of turn at
- * x ≈ 25 from the wall instead of x ≈ 4. Endpoints, `R`, `S` and the notch's depth are
- * all untouched: the box does not move, only the curve drawn inside it.
+ * 0.6 and 0.9 are MEASURED: they are where the peak curvature of a 90° turn inside a
+ * 30 × 10 box is smallest — 6.63px, against the old pair's 4.08. Both legs stay
+ * strictly inside their axes, so no frame of the flight, where `R` and `S` scale
+ * together but can be as small as 0.6 × 0.2, can degenerate into a reversed edge.
+ *
+ * **THE EVIDENCE.** How far the curve has dropped, at distance from the wall, in the
+ * shipped 30 × 10 box — the old pair above, the new one below:
+ *
+ *       x = wall+    25     20     15     10      5      2      1
+ *       before     0.00   0.03   0.11   0.35   1.03   2.32   3.39
+ *       now        0.03   0.17   0.51   1.22   2.76   4.80   6.09
+ *
+ * The same statement in turn: 1° of the 90° used to arrive 17.1px from the wall and
+ * arrives at 24.5px, 10° at 6.2px and now at 10.9px. The old curve spent most of its
+ * reach being flat and then had to spend the whole turn in what was left; this one
+ * starts turning as soon as it leaves. The tightest point has moved to the wall join
+ * itself (10.1px), where the join is against a straight edge and a curvature step reads
+ * as that edge's own corner instead of as a knee in the middle of a run.
+ *
+ * **THE STATES IT HAS TO SERVE.** 6.63px is the 3:1 case; the hairline's `inset: 0.5`
+ * box (29.5 × 9.5) gives 6.22, and every flight frame is a scaled copy of the same
+ * curve (k = 0.5 → 15 × 5, tightest 3.31, still monotone in both axes). The one state
+ * the two shares do NOT fit is the narrowest wall carrying the widest notch — 552
+ * against 520 at 860px, where `R`'s own guard clamps the sweep to 12 and the box turns
+ * 1.2:1. There the rule gives 6.07px against 9.39 for that box's own optimum. Left
+ * unfitted on purpose: it is a 12px sweep nobody can resolve, it stays well-formed and
+ * monotone, and a share that switched with the aspect would be a second rule to keep
+ * true for a case this file already survives.
  *
  * G1 holds at both joins and G2 is unreachable here — `∫κ ds` is 90° over ~34px for
  * ANY curve between these two runs, and a 10px drop cannot spend that turn at one

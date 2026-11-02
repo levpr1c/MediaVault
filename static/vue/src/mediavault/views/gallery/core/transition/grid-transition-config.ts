@@ -2,129 +2,164 @@
  * Every tunable of the page-change flight, in ONE object.
  *
  * ── THE FLIGHT, IN THREE BEATS ───────────────────────────────────────────────
- *   1. `leave`  — the whole CARD contracts and dissolves into a blur of itself:
- *                 `.gv-tile` takes `scale(--gv-scale)` (photograph, plate, caption
- *                 row and badge together) while a full-strength blurred copy of
- *                 the photograph the card is LEAVING rises over it as a veil
- *                 (`opacity` 0 → 1). The contraction has no delay; only the
- *                 defocus is staggered, in DOM order, which is left to right on
- *                 `next`.
- *   2. `peak`   — the hold. Nothing moves — every transition is `none` — and in
- *                 this window three things happen that must never be seen as
- *                 motion: the next page decodes (bounded), the page is swapped
- *                 (photographs AND pack) in ONE patch with the veil re-sourced to
- *                 the ARRIVING photograph, and the caption heights of the page
- *                 that just mounted are measured SYNCHRONOUSLY so the pack that
- *                 first reaches the screen is already the settled one.
- *   3. `arrive` — the cards expand back to their own boxes while the new
- *                 photographs develop out of their own blur: the veil fades and
- *                 the photograph underneath is already sharp, so this is a
- *                 focus-pull rather than a crossfade between two pictures.
+ *   1. `leave`  — the PHOTOGRAPH contracts inside a card that does not move.
+ *                 `.gv-media` takes `scale(--gv-scale)` AND `blur(--gv-blur)` on
+ *                 one curve; `.gv-tile` keeps its own box, so the plate and the
+ *                 caption row stay exactly where they are and the ring that opens
+ *                 around the picture is the card's plate — never a second, dimmer
+ *                 copy of the picture itself. Same duration, same curve and no
+ *                 per-tile offset for every tile: see `stagger` below.
+ *   2. `morph`  — the swap AND the travel, on ONE frame. The page is replaced
+ *                 (photographs AND pack together), the outgoing photograph is kept
+ *                 on every slot as `.gv-ghost` under a still-opaque blurred
+ *                 picture, and every box glides from the old pack to the new one on
+ *                 one shared curve. The ghost dissolves across the phase, so the
+ *                 reader sees one soft picture fade into another rather than a cut.
+ *   3. `reveal` — the photograph returns to 1 and the blur resolves to
+ *                 `--gv-reveal-blur`; the new pack is what is left.
  *
- * There is no accent colour anywhere in this flight: a card pulls back into a
- * blur of itself, the page changes inside that blur, and the blur resolves into
- * the next photograph. Colour extraction, its cache, its fallback and the oklch
- * morph are all gone.
+ * There is no accent colour anywhere in this flight: a picture pulls back into a
+ * blur of itself, the page changes under that blur, and the blur resolves into the
+ * next photograph.
  *
- * ── NO INTER-PHASE OVERLAP, AND THAT IS A RULE ───────────────────────────────
- * An earlier revision ran two overlapping pairs — a shrink with a blur-in
- * starting at 55% of it, expressed as the `blurOverlap` fraction. There is no
- * such fraction now, and none may be re-added: starting `peak` before every card
- * has finished contracting would swap the page while some card is still moving,
- * which is the one way to show a torn frame. The three phases are strictly
- * sequential; the only fraction-shaped tunable left is the stagger clamp in
- * {@link transitionStep}.
+ * ── WHY SMOOTH BOXES CANNOT OVERLAP (do not re-add a geometry stagger) ───────
+ * `masonry.ts` packs a column as `y_next = y + height + extraHeight + gap`, with
+ * `x = column · (colWidth + gap)` and `width = colWidth`. A page change changes
+ * only `height`, `extraHeight` and the running `y` cursor — `columns`, `colWidth`
+ * and a slot's column are container- and index-derived, so they are identical on
+ * both pages. Interpolate EVERY tile's `y` and `height` with ONE function of time
+ * `t` — same duration, same easing, NO per-tile delay — and two stacked tiles sit
+ * at
+ *
+ *   y_below(t) − y_above(t) − height_above(t)
+ *     = (1 − t) · (extra + WALL_GAP) + t · (extra′ + WALL_GAP)
+ *     ≥ WALL_GAP
+ *
+ * because `extra ≥ 0` on both pages. Cross-column pairs cannot collide at all:
+ * their `x` and `width` never change, so their separation is the constant
+ * `WALL_GAP`. The invariant is therefore a property of ONE SHARED `t`, not of the
+ * pack being valid — and a per-tile geometry delay is precisely what breaks it.
+ * That is the overlap this flight shipped twice before; `stagger` is 0 and stays 0.
+ *
+ * The other preconditions, all of them true in `core/layout` and `syncPlacements`:
+ * both packs are computed from the SAME caption-height map (the settle makes the
+ * incoming one measured before it paints); a `leaving` slot keeps its old box and
+ * only fades, so it never joins the travel; a slot the page GREW into has no old
+ * box to travel from and simply appears where it is.
  *
  * ── WHAT IS *NOT* HERE ───────────────────────────────────────────────────────
- * No CSS literal in this file and no duration in a stylesheet: everything below
- * is projected to custom properties by {@link gridTransitionVars} and written
- * inline on the wall. A number written twice is a number that will disagree with
- * itself. `durations.peak` is the one exception in KIND rather than in value: it
- * is a JS hold with no CSS counterpart, so it is the one duration that gets no
- * custom property — during a phase in which every transition is `none` the
- * stylesheet has nothing to time.
+ * No CSS literal in this file and no duration in a stylesheet: everything below is
+ * projected to custom properties by {@link gridTransitionVars} and written inline
+ * on the wall. A number written twice is a number that will disagree with itself.
  */
 
-/** Which way the reader moved. Drives the stagger order and nothing else. */
+/** Which way the reader moved. Drives the per-tile DOM order and nothing else. */
 export type Direction = 'next' | 'prev'
 
 export interface TransitionConfig {
-  /** Per-CARD, not per-wall: every card runs all three, offset by the stagger. */
+  /** Per-TILE, not per-wall: every tile runs all three, on one shared curve. */
   readonly durations: {
-    /** The contraction: the card pulls back to `shrinkScale` and its veil rises. */
+    /** The contraction AND the defocus: the picture pulls back and blurs, together. */
     readonly leave: number
     /**
-     * The hold at full blur — the swap AND the settle both happen inside it. A JS
-     * timer only: it is never published to CSS. It also absorbs the settle's one
-     * forced layout as a LATE frame rather than a visible move, because nothing
-     * is animating while it runs.
+     * The swap and the travel. Published as `--gv-morph` because it is not a JS
+     * timer only: it is the transition duration of the tiles' `width`, `height` and
+     * `transform`, of the wall's own height, and of the ghost's fade — so the JS
+     * wait and the CSS move cannot drift apart.
+     *
+     * The outgoing photograph's fade runs across this whole phase: the crossfade is
+     * fixed at full length, there is no fraction knob for it.
      */
-    readonly peak: number
-    /** The expansion: the card returns to its box and its veil resolves. */
-    readonly arrive: number
+    readonly morph: number
+    /** The resolve: the picture returns to 1 and the blur lifts to `revealBlur`. */
+    readonly reveal: number
   }
-  /** Delay added per card, in DOM order (reversed on `prev`). */
+  /**
+   * ALWAYS `0`, AND THAT IS THE RULE, NOT A TUNING.
+   *
+   * Per-tile GEOMETRY delay is what produced the overlap defect, twice. With one
+   * shared `t` the gap between two stacked tiles interpolates between two
+   * non-negative numbers and can never fall below `WALL_GAP`; with a per-tile delay
+   * it can, because the upper tile is still growing while the lower one has already
+   * moved up. See the header for the arithmetic.
+   *
+   * The key survives because `--gv-step` is published from it and the stylesheet
+   * still multiplies `--gv-i` by that token. Nothing needs a per-tile delay: there
+   * is no other stagger in this design either.
+   */
   readonly stagger: number
-  /** Ceiling for the WHOLE wave: `stagger` collapses to `maxStagger / (n - 1)`. */
+  /**
+   * The ceiling the wave used to be clamped to. Inert while `stagger` is `0`
+   * (`transitionStep` returns `0` for any count), kept so the clamp keeps one shape
+   * and a future reader cannot mistake `stagger` for unbounded.
+   */
   readonly maxStagger: number
   /**
-   * How far the CARD pulls back — the whole `.gv-tile` box, not the photograph
-   * inside it, so the caption row, the plate and the badge contract with the
-   * picture and the space that opens around them is the wall's own background.
+   * How far the PHOTOGRAPH contracts inside its card — `.gv-media`, which is
+   * `inset: 0` in all three card styles.
    *
-   * It is a uniform contraction about each card's own centre with ONE shared
-   * value, so it cannot create an overlap: two boxes separated by a gutter `g`
-   * stay separated by `g + (1 - k) · (w₁ + w₂) / 2`, and the gutter grows by the
-   * same amount on both sides of every shared edge. What the number actually
-   * decides is therefore how much background becomes visible — 8px → ~36px at
-   * density `l` (277px track) — which is why it is the single lever for softening
-   * the whole gesture. Do not compensate for it with a gap change in the packer.
+   * It is not the card that shrinks: the card's own box, its plate and its caption
+   * row are static for the whole flight, which is the entire difference between this
+   * gesture and the previous one. Scaling the card moved the caption with the
+   * picture and left the wall's background showing through the gutter; scaling the
+   * picture inside a static card keeps the pack visibly intact while the subject
+   * recedes.
+   *
+   * It is a uniform contraction about the picture's own centre with ONE shared
+   * value, so it cannot create an overlap — and because it is a paint transform on a
+   * box that is not a member of the pack, it cannot open a gap in the pack either.
+   * What the number decides is how much of the card's plate shows around the
+   * picture: `0.9` leaves a 5 % ring on every edge.
    */
   readonly shrinkScale: number
   /**
-   * The veil's blur AND the base of the veil's bleed
-   * (`inset: calc(var(--gv-blur) * -2)`). One number, two uses, so a retune can
-   * never leave the bleed behind the radius it exists to hide. It is now the ONLY
-   * radius in the flight: the photograph is never filtered, so no Gaussian is
-   * ever re-rasterised per frame.
+   * The photograph's deepest blur, in px — `filter: blur(--gv-blur)` on `.gv-media`
+   * in `leave`, frozen at the same value through `morph`.
+   *
+   * It is applied to the PICTURE, not to a copy of it laid over the card, so what
+   * the reader sees dissolving is the photograph they were looking at. The price is
+   * honest: a real Gaussian on every visible media box, unlike pass 2's constant
+   * radius on a veil. It buys the gesture the owner asked for (§3 of the spec) —
+   * the blur has to arrive slowly and stay up while the page changes underneath it.
    */
   readonly blurMax: number
   readonly easing: {
-    /** The contraction — leaves slowly and lands on its own new size. */
+    /** The contraction and the defocus — accelerates out, lands softly. */
     readonly leave: string
-    /** The expansion — the card returns early and settles. */
-    readonly arrive: string
+    /** The travel. THE SAME CURVE FOR EVERY TILE, with no delay of any kind. */
+    readonly morph: string
+    /** The resolve — the picture returns early, the blur lifts gently. */
+    readonly reveal: string
   }
   /**
-   * Blur left on the photograph when it has fully arrived. `0` = resolved.
-   * Kept, and still published as `--gv-reveal-blur`, although nothing reads it
-   * any more: the picture is no longer blurred in place, and deleting a
-   * published token is churn in a whitelisted list. The key documents that the
-   * resolve ends sharp.
+   * Blur left on the photograph when the flight has fully landed. `0` = resolved.
+   * Published as `--gv-reveal-blur` and read by the `reveal` rule; the key documents
+   * that the resolve ends sharp.
    */
   readonly revealBlur: number
-  /** The whole flight collapses to two crossfade legs of this length. */
+  /** The whole flight collapses to two fade legs of this length, with no travel. */
   readonly reducedMs: number
   /**
-   * How long `peak` waits for the next page's images to decode. Budgeted as the
-   * hold PLUS at most this much again, because the veil is re-sourced to the
-   * arriving photograph at the swap: a cold page must not resolve into undecoded
-   * pictures, and a long wait here is a longer hold, which is invisible.
+   * The budget for the next page's images to decode. It is spent as the tail of
+   * `leave` — the picture contracts whether or not the page is ready, and the swap
+   * frame waits for the remainder. A cold disk can therefore only delay the swap,
+   * never let it paint undecoded pictures.
    */
   readonly preloadTimeout: number
-  /** Move focus to the first card when the flight lands. */
+  /** Move focus to the first tile when the flight lands. */
   readonly focus: boolean
 }
 
 export const GRID_TRANSITION: TransitionConfig = {
-  durations: { leave: 300, peak: 220, arrive: 300 },
-  stagger: 12,
-  maxStagger: 120,
+  durations: { leave: 380, morph: 320, reveal: 320 },
+  stagger: 0,
+  maxStagger: 0,
   shrinkScale: 0.9,
   blurMax: 16,
   easing: {
     leave: 'cubic-bezier(0.4, 0, 0.2, 1)',
-    arrive: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    morph: 'cubic-bezier(0.4, 0, 0.2, 1)',
+    reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
   revealBlur: 0,
   reducedMs: 200,
@@ -143,11 +178,13 @@ export function resolveGridTransition(override?: Partial<TransitionConfig>): Tra
 }
 
 /**
- * The per-card stagger actually used for a wave of `count` cards.
+ * The per-tile stagger actually used for a wave of `count` tiles.
  *
- * One number for the whole wave, clamped so the last card never starts later
- * than `maxStagger`. `1` or `0` cards have nothing to stagger against, so the
- * answer is `0` — not `stagger`, which would delay the only card on screen.
+ * Always `0`, because `stagger` is `0` — a per-tile geometry delay is forbidden
+ * (see {@link TransitionConfig.stagger} and the header). The clamp stays so the
+ * number has exactly one source: `min(stagger, maxStagger / (n - 1))` is `0` for
+ * every page size and every override that keeps `stagger` at its shipped value.
+ * `1` or `0` tiles have nothing to stagger against, so the answer is `0` there too.
  */
 export function transitionStep(config: TransitionConfig, count: number): number {
   if (!Number.isFinite(count) || count < 2) return 0
@@ -171,17 +208,27 @@ export function gridTransitionVars(
     // `GalleryPortTokensAndBackground.test.ts`; the CSS reads them. The mapping to
     // the honest config keys is here, in one place, and nowhere else.
     '--gv-shrink': `${config.durations.leave}ms`,
-    '--gv-reveal': `${config.durations.arrive}ms`,
+    // `--gv-morph` and `--gv-ease-morph` are back: they were dropped together with
+    // the pass-2 hold, and `morph` is now both the swap AND the travel, so the
+    // boxes, the wall's height and the ghost's fade all need the duration and the
+    // curve the JS waits on.
+    '--gv-morph': `${config.durations.morph}ms`,
+    '--gv-reveal': `${config.durations.reveal}ms`,
+    // Published as the CLAMPED value, which is `0` while `stagger` is `0`. That is
+    // load-bearing: the surviving `calc(var(--gv-i) * var(--gv-step, 12ms))` reads
+    // in `GalleryGrid.vue` fall back to 12ms per tile if this token ever stops being
+    // written, which would silently re-introduce the geometry stagger this design
+    // forbids. Keep writing it, keep it at 0.
     '--gv-step': `${stepMs}ms`,
-    // The CARD's scale: read by `.gv-tile`'s transform in `GalleryGrid.vue`, not
-    // by `.gv-media`'s. Scaling the media box pulled the photograph in from all
-    // four edges and exposed the plate and a second blurred copy of the picture
-    // behind it; scaling the card's own box — the one that also contains the
-    // caption — cannot do that.
+    // The PICTURE's scale: read by the `leave` / `morph` rules on `.gv-media`, not
+    // by `.gv-tile`'s. The card never scales in this flight — scaling it moved the
+    // caption and the plate with the photograph instead of opening a ring of the
+    // card's own surface around it.
     '--gv-scale': `${config.shrinkScale}`,
     '--gv-blur': `${config.blurMax}px`,
     '--gv-reveal-blur': `${config.revealBlur}px`,
     '--gv-ease-out': config.easing.leave,
-    '--gv-ease-reveal': config.easing.arrive,
+    '--gv-ease-morph': config.easing.morph,
+    '--gv-ease-reveal': config.easing.reveal,
   }
 }

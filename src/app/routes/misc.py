@@ -171,11 +171,32 @@ async def similar_page(request: Request):
 
 # ─── Settings ────────────────────────────────
 
+# The keys that never leave the server for a non-admin. `secret_key` is in the list
+# because it signs the session cookie: leaking it is not "revealing a config value",
+# it is handing out the ability to mint `{"authenticated": true, "role": "god"}`.
+_SETTINGS_SECRET_KEYS = ('secret_key', 'credentials', 'plugin_credentials', 'metrics_token')
+
+
+def _settings_for(request: Request, s: dict) -> dict:
+    """The settings object this caller is allowed to see.
+
+    ONE filter, because there used to be two answers to that question and only one of
+    them was safe: `/api/settings` redacted these keys for non-admins while the
+    `/settings` PAGE handed the whole object to `templates/settings.html:12`, which
+    dumps it into `data-settings`. The default `user` role preset carries the
+    `settings` permission (`config.py:208`), so any logged-in user could read every
+    booru API key, the joyreactor password and the session signer out of the HTML —
+    and then forge a god cookie. The two paths now ask the same function.
+    """
+    if request.session.get('role') in ('admin', 'god'):
+        return s
+    return {k: v for k, v in s.items() if k not in _SETTINGS_SECRET_KEYS}
+
 
 @misc_router.get('/settings')
 async def settings_page(request: Request, user: dict = Depends(require_permission('settings'))):
     """Настройки приложения: вкладки Appearance / API Keys / Database / Account."""
-    s = load_settings()
+    s = _settings_for(request, load_settings())
     theme = s.get('theme', 'dark')
     username = request.session.get('username', '')
     return render_template(request, 'settings.html', page='settings', theme=theme, s=s,
@@ -196,10 +217,7 @@ async def api_settings_get(request: Request):
     auth = _auth_required(request)
     if auth:
         return auth
-    s = load_settings()
-    if request.session.get('role') not in ('admin', 'god'):
-        s = {k: v for k, v in s.items() if k not in ('secret_key', 'credentials', 'plugin_credentials', 'metrics_token')}
-    return s
+    return _settings_for(request, load_settings())
 
 
 @misc_router.post('/api/settings', response_model=SettingsUpdateResult)

@@ -152,18 +152,13 @@ async def api_content_search_gallery(request: Request, user: dict = Depends(requ
     return await fetch_gallery(source, gallery_id, gallery_url, site)
 
 
-@content_search_router.get('/api/content-mgmt/search/download', response_model=DownloadContentResult)
-async def api_content_search_download_get(request: Request, user: dict = Depends(require_server_download())):
-    """Download a remote file (GET version)."""
-    url = (request.query_params.get('url') or '').strip()
-    source = (request.query_params.get('source') or '').strip()
-    tags_str = (request.query_params.get('tags') or '').strip()
-    post_id = (request.query_params.get('post_id') or request.query_params.get('id') or '').strip()
-    log_debug_red('[ContentSearch] download(GET): source="%s" url="%s" tags=%d user=%s', source, url[:80], len(tags_str.split(',')) if tags_str else 0, user.get('username', ''))
-    tags_by_category = {}
-    return await _download_content(url, source, tags_str, tags_by_category, post_id)
-
-
+# ПРАВИЛО: GET не меняет состояние. У этого роутера нет CSRF-токена, а сессионная
+# кука уходит с ЛЮБЫМ top-level GET-переходом, поэтому кросс-сайтовая ссылка
+# (<a href>, <img>, window.location) заставила бы браузер аутентифицированного
+# пользователя выполнить запись. Загрузка создаёт каталог и файл в
+# media_dir/downloads_dir/<source>/ и индексирует строку в files, поэтому у неё
+# ровно один метод — POST. GET-вариант удалён; SPA зовёт POST
+# /api/content-mgmt/search/download или download-async.
 @content_search_router.post('/api/content-mgmt/search/download', response_model=DownloadContentResult)
 async def api_content_search_download_post(request: Request, user: dict = Depends(require_server_download())):
     """Download a remote file (POST version)."""

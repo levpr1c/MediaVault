@@ -262,7 +262,7 @@ async def test_gap6_get_download_honors_post_id(install_transport, tmp_path, mon
         'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
         'credentials': {'rule34': {'uid': '1', 'key': 'k'}},
     })
-    resp = auth_client.get('/api/content-mgmt/search/download', params={
+    resp = auth_client.post('/api/content-mgmt/search/download', json={
         'url': 'http://x/r34cg_get.jpg', 'source': 'r34',
         'tags': ','.join(tags), 'post_id': '777',
     })

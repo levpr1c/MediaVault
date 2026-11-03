@@ -289,7 +289,7 @@ const BOWL_LEG = 0.55
  * curve, not inside a rectangle — so this is the number that decides how much bowl is
  * bowl. 0.58 measured off the sketch: a 250px floor under 430px of content.
  */
-const BOWL_FLOOR_SHARE = 0.84
+export const BOWL_FLOOR_SHARE = 0.84
 
 /**
  * The reference's four guards, verbatim, and they are all four still.

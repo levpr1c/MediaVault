@@ -47,6 +47,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GalleryChrome from '../mediavault/views/gallery/ui/GalleryChrome.vue'
 import {
+  BOWL_FLOOR_SHARE,
   buildChromeShape,
   lerpNotch,
   notchTargetOf,
@@ -68,7 +69,7 @@ const NOTCH_SWEEP = 26
 const NOTCH_PAD_BOTTOM = 6
 const NOTCH_DEPTH = SHOULDER_DROP + CARD.height + NOTCH_PAD_BOTTOM
 /** The flat floor (a share of the pager) plus one sweep either side. */
-const NOTCH_WIDTH = CARD.width * 0.58 + 2 * NOTCH_SWEEP
+const NOTCH_WIDTH = CARD.width * BOWL_FLOOR_SHARE + 2 * NOTCH_SWEEP
 
 /** A closed path's shape, spelled out so the test reads as the geometry it checks. */
 function shape(notchWidth: number, notchDepth: number, shoulderDrop = SHOULDER_DROP) {
@@ -214,8 +215,10 @@ describe('chrome notch · the target is derived from the pager, and zero is an a
       width: NOTCH_WIDTH,
       depth: NOTCH_DEPTH,
     })
-    // 442 × 0.58 = 256.36 of flat floor, plus 26 either side.
-    expect(NOTCH_WIDTH).toBeCloseTo(308.36, 6)
+    // The floor is a SHARE of the pager's width and the test derives it from the same
+    // constant the shape does, so retuning the floor (0.58 -> 1 -> 0.84 while the owner
+    // picked the silhouette) cannot leave a stale literal behind.
+    expect(NOTCH_WIDTH).toBeCloseTo(CARD.width * BOWL_FLOOR_SHARE + 2 * NOTCH_SWEEP, 6)
     expect(NOTCH_DEPTH).toBe(54)
   })
 

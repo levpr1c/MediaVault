@@ -6,7 +6,6 @@
 import asyncio
 import json
 import os
-import secrets
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,7 +13,6 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.templating import Jinja2Templates
 
@@ -25,12 +23,14 @@ from .config import (
     SETTINGS_FILE,
     _basedir,
     _ensure_db_dir,
+    ensure_session_secret,
     load_settings,
     save_settings,
 )
 from .database import get_db  # noqa: F401  — re-export for plugins
 from .helpers import LOG, _set_log_level, log_debug, log_error, log_info  # noqa: F401  — re-export
 from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
+from .static_cache import CacheControlledStatic
 
 __all__ = [
     'create_app',
@@ -318,12 +318,15 @@ def create_app(settings: dict | None = None) -> FastAPI:
     else:
         app.state.settings = _load_default_settings()
 
-    # Persist secret_key across restarts (like old Flask code)
+    # ── Session signing key ──
+    # Persisted across restarts in its OWN 0600 file
+    # (~/.config/MediaVault/session.key), never in settings.json: settings are
+    # served to the /settings page and backed up with the config, and the
+    # signer must not travel with them. ensure_session_secret() also migrates
+    # a legacy `secret_key` out of settings.json.
+    session_secret = ensure_session_secret()
+
     s = app.state.settings or {}
-    if not s.get('secret_key'):
-        s['secret_key'] = secrets.token_hex(32)
-        save_settings(s)
-        app.state.settings = s
 
     from . import state as _app_state
     _app_state.settings = app.state.settings
@@ -369,7 +372,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
         _https_only = s.get('deployment') == 'public'
     app.add_middleware(
         SessionMiddleware,
-        secret_key=s.get('secret_key', secrets.token_hex(32)),
+        secret_key=session_secret,
         session_cookie='session',
         max_age=86400,
         same_site='lax',
@@ -420,11 +423,13 @@ def create_app(settings: dict | None = None) -> FastAPI:
     # (templates/legacy JS/css → /static/{css,dist,favicon,fonts,legacy}).
     # NOT served: /static/vue (TS/Vue source — build once into dist/) and
     # /static/lib (vendored three.module.js — dead, no runtime consumers).
+    # CacheControlledStatic: content-hashed chunk -> immutable, everything
+    # else -> no-cache, so a deploy is visible on the next load.
     static_dir = os.path.join(_basedir, 'static')
     for sub in ('css', 'dist', 'favicon', 'fonts', 'legacy'):
         sub_dir = os.path.join(static_dir, sub)
         if os.path.isdir(sub_dir):
-            app.mount(f'/static/{sub}', StaticFiles(directory=sub_dir), name=f'static_{sub}')
+            app.mount(f'/static/{sub}', CacheControlledStatic(directory=sub_dir), name=f'static_{sub}')
 
     # ── Thumbs mount ──
     media_dir = app.state.settings.get('media_dir', '')

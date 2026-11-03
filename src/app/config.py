@@ -7,13 +7,15 @@
          META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA,
          DEFAULT_ROLE_PRESETS,
          is_restricted_path,
-         load_settings, save_settings
+         load_settings, save_settings,
+         session_secret_path, load_session_secret, ensure_session_secret
 """
 
 import contextlib
 import json
 import os
 import re
+import secrets
 import sys
 
 # ── Основная директория проекта ──
@@ -272,6 +274,60 @@ def save_settings(s: dict) -> None:
     with contextlib.suppress(OSError):
         os.chmod(SETTINGS_FILE, 0o600)
     _settings_cache = None
+
+
+# ── Ключ подписи сессии ──
+#
+# Отдельный файл, а НЕ settings.json: настройки уезжают на страницу /settings и
+# в бэкап конфига вместе с booru-ключами, а утечка подписанта сессии — это не
+# «показали значение конфига», а выдали право выпустить cookie
+# {"authenticated": true, "role": "god"}.
+
+
+def session_secret_path() -> str:
+    """Путь к файлу ключа подписи сессии (рядом с settings.json)."""
+    return os.path.join(SETTINGS_DIR, 'session.key')
+
+
+def load_session_secret() -> str | None:
+    """Читает ключ подписи сессии из файла; None, если файла нет или он пуст."""
+    try:
+        with open(session_secret_path()) as f:
+            value = f.read().strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def ensure_session_secret() -> str:
+    """Возвращает ключ подписи сессии, создавая файл при первом запуске.
+
+    Миграция старых установок: ключ жил в settings.json (`secret_key`), откуда
+    уходил в бэкап конфига и на страницу настроек. Если файла ещё нет, но ключ
+    есть в настройках — переносим ЕГО (а не генерируем новый, иначе все живые
+    сессии станут невалидными) и стираем из settings.json. Читает
+    `settings['secret_key']` только эта функция.
+    """
+    secret = load_session_secret()
+    if secret:
+        return secret
+
+    settings = load_settings()
+    exists = bool(settings.get('secret_key'))
+    secret = settings['secret_key'] if exists else secrets.token_hex(32)
+
+    os.makedirs(SETTINGS_DIR, exist_ok=True)
+    with open(session_secret_path(), 'w') as f:
+        f.write(secret)
+    # 0600 — best effort, ровно как у settings.json (:272-273): ФС без
+    # POSIX-режимов не должна ронять старт приложения.
+    with contextlib.suppress(OSError):
+        os.chmod(session_secret_path(), 0o600)
+
+    if exists:
+        settings.pop('secret_key', None)
+        save_settings(settings)
+    return secret
 
 
 # ── Утилиты путей ──

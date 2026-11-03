@@ -11,6 +11,11 @@ Verifies the source_site revision (down_revision 2b9efd46e0e3):
 Uses its own isolated temp DB (NOT conftest._test_db_path) so
 upgrade/downgrade cycles don't affect other tests. The real production DB
 is never touched.
+
+Head is resolved from the script directory, not pinned: the source_site
+revision stopped being head when pass 1c-1 added `sessions` on top of it, and
+relative steps ('-1') therefore no longer land on it. Downgrades here target
+the revision by id, so they keep testing THIS revision as later ones accrue.
 """
 from __future__ import annotations
 
@@ -21,14 +26,19 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from alembic import command
 from app.services.content_classifier import infer_site_from_path
 
 _HERE = Path(__file__).resolve().parent.parent
 
-NEW_HEAD = '9f2c4a1b7e3d'
 PREV_HEAD = '2b9efd46e0e3'
+
+
+def _head_revision(cfg: Config) -> str:
+    """Actual head id (survives new revisions being stacked on top)."""
+    return ScriptDirectory.from_config(cfg).get_current_head()
 
 
 def _make_alembic_cfg(db_path: str, monkeypatch: pytest.MonkeyPatch) -> Config:
@@ -162,7 +172,7 @@ class TestSourceSiteMigration:
             ver = conn.execute('SELECT version_num FROM alembic_version').fetchone()[0]
         finally:
             conn.close()
-        assert ver == NEW_HEAD
+        assert ver == _head_revision(cfg)
 
         cols = _columns(old_db, 'files')
         assert 'source_site' in cols
@@ -194,7 +204,8 @@ class TestSourceSiteMigration:
     ) -> None:
         cfg = _make_alembic_cfg(old_db, monkeypatch)
         command.upgrade(cfg, 'head')
-        command.downgrade(cfg, '-1')
+        # By id, not '-1': later revisions (sessions) sit above this one.
+        command.downgrade(cfg, PREV_HEAD)
 
         cols = _columns(old_db, 'files')
         assert 'source_site' not in cols
@@ -224,7 +235,7 @@ class TestRoundtripOnCopy:
         shutil.copy2(old_db, copy_path)
         try:
             rt_cfg = _make_alembic_cfg(copy_path, monkeypatch)
-            command.downgrade(rt_cfg, '-1')
+            command.downgrade(rt_cfg, PREV_HEAD)
             assert 'source_site' not in _columns(copy_path, 'files')
             command.upgrade(rt_cfg, 'head')
             sites = _site_by_path(copy_path)

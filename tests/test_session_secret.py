@@ -91,15 +91,16 @@ def test_fresh_install_generates_and_does_not_touch_settings(settings_dir):
 
 
 def test_create_app_signs_with_the_key_file_secret(settings_dir):
-    """create_app() takes the signer from the key file, not from settings.
+    """create_app() takes the secret from the key file, not from settings.
 
-    SessionMiddleware is wired into `user_middleware` and instantiated lazily on
-    the first request, so the kwargs are read off the registry entry.
+    The middleware is wired into `user_middleware` and instantiated lazily on
+    the first request, so the kwargs are read off the registry entry. Since
+    pass 1c-1 the value peppers the sessions.ip_hash/ua_hash columns instead of
+    signing a cookie — the key file and its migration path are unchanged.
     """
-    from starlette.middleware.sessions import SessionMiddleware as RealSessionMiddleware
-
     from app import create_app
     from app import state as _app_state
+    from app.session_server import ServerSessionMiddleware
 
     _, settings_file = settings_dir
     _write_settings(settings_file, {'secret_key': _LEGACY, 'media_dir': '', 'log_level': 'info'})
@@ -110,6 +111,6 @@ def test_create_app_signs_with_the_key_file_secret(settings_dir):
     finally:
         _app_state.settings = saved_state
 
-    entry = next(m for m in created.user_middleware if m.cls is RealSessionMiddleware)
+    entry = next(m for m in created.user_middleware if m.cls is ServerSessionMiddleware)
     kwargs = entry.kwargs if getattr(entry, 'kwargs', None) is not None else entry.args[0]
     assert kwargs['secret_key'] == _LEGACY

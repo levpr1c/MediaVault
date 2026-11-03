@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from alembic import command
 
@@ -361,10 +362,10 @@ class TestDowngradeRemovesIndexes:
         Then:  None of the 6 ix_* indexes remain."""
         cfg = _make_alembic_cfg(perf_db, monkeypatch)
         command.upgrade(cfg, 'head')
-        # Head (9f2c4a1b7e3d) добавляет только source_site; TOTP-колонки добавил
-        # 2b9efd46e0e3, а индексы — c7e3a9f1b2d4: чтобы их снять, откатываемся
-        # на 3 шага.
-        command.downgrade(cfg, '-3')
+        # Индексы добавляет c7e3a9f1b2d4. Выше неё лежат 2b9efd46e0e3 (TOTP),
+        # 9f2c4a1b7e3d (source_site) и 7b3e5d2a91c4 (sessions) — чтобы снять
+        # индексы, откатываемся на 4 шага.
+        command.downgrade(cfg, '-4')
 
         conn = sqlite3.connect(perf_db)
         idx_names = {
@@ -403,12 +404,13 @@ class TestRoundtrip:
 
         rt_cfg = _make_alembic_cfg(copy_path, monkeypatch)
 
-        # Downgrade one step
-        command.downgrade(rt_cfg, '-1')
+        # Откат ровно на шаг, по id: '-1' перестал быть безопасным, как только
+        # над ревизией source_site появилась новая head (sessions).
+        command.downgrade(rt_cfg, '9f2c4a1b7e3d')
 
         conn = sqlite3.connect(copy_path)
         ver = conn.execute('SELECT version_num FROM alembic_version').fetchone()[0]
-        assert ver == '2b9efd46e0e3', f'Expected previous head after downgrade, got {ver}'
+        assert ver == '9f2c4a1b7e3d', f'Expected previous head after downgrade, got {ver}'
         conn.close()
 
         # Re-upgrade to head
@@ -416,7 +418,8 @@ class TestRoundtrip:
 
         conn = sqlite3.connect(copy_path)
         ver = conn.execute('SELECT version_num FROM alembic_version').fetchone()[0]
-        assert ver == '9f2c4a1b7e3d', f'Expected head after re-upgrade, got {ver}'
+        head = ScriptDirectory.from_config(rt_cfg).get_current_head()
+        assert ver == head, f'Expected head after re-upgrade, got {ver}'
         idx_names = {
             row[0]
             for row in conn.execute(

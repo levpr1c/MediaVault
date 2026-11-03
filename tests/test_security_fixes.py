@@ -832,16 +832,22 @@ def test_metrics_token_constant_time(monkeypatch):
 
 
 def _session_https_only(app):
-    """Return the https_only option of the app's SessionMiddleware.
+    """Return the https_only option of the app's session middleware.
 
     Version-robust: starlette 1.3.1 stores middleware kwargs on
     `starlette.middleware.Middleware.kwargs`; older starlette exposed them as
     `.options`. Returns None when the middleware is absent.
+
+    The transport is server-side since pass 1c-1 (`app.session_server`), so both
+    the legacy `SessionMiddleware` and its replacement are accepted here: the
+    option being asserted is the same one in both.
     """
     from starlette.middleware.sessions import SessionMiddleware
 
+    from app.session_server import ServerSessionMiddleware
+
     for entry in app.user_middleware:
-        if getattr(entry, 'cls', None) is SessionMiddleware:
+        if getattr(entry, 'cls', None) in (SessionMiddleware, ServerSessionMiddleware):
             kwargs = getattr(entry, 'kwargs', None) or {}
             options = getattr(entry, 'options', None) or {}
             return {**kwargs, **options}.get('https_only', False)

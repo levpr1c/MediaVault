@@ -189,7 +189,7 @@ def test_2fa_completion_rotates_session_id(client):
     creds = {'username': 'rotuser', 'password': 'rotpass123'}
 
     assert client.post('/api/login', json=creds).json().get('ok') is True
-    secret = client.get('/api/auth/2fa/setup').json()['secret']
+    secret = client.post('/api/auth/2fa/setup').json()['secret']
     enable = client.post('/api/auth/2fa/enable', json={'code': pyotp.TOTP(secret).now()})
     assert enable.status_code == 200, enable.text
     client.post('/api/logout')

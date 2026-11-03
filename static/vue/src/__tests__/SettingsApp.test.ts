@@ -265,7 +265,7 @@ describe('SettingsApp', () => {
     await wrapper.find('.st-2fa-row .st-btn-primary').trigger('click')
     await flushPromises()
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/auth/2fa/setup')
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/2fa/setup', { method: 'POST' })
     expect(wrapper.find('.st-2fa-qr').exists()).toBe(true)
 
     await wrapper.find('#st-2fa-code').setValue('123456')

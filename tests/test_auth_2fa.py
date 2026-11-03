@@ -1,7 +1,7 @@
 """TOTP 2FA (Phase D) — полный цикл setup/enable/verify/disable/recovery.
 
 Покрывает D2-D5:
-  - GET /api/auth/2fa/setup → {secret, otpauth_url, qr_svg}, секрет генерируется
+  - POST /api/auth/2fa/setup → {secret, otpauth_url, qr_svg}, секрет генерируется
     при первом запросе и хранится на юзере как pending (totp_enabled=0).
   - POST /api/auth/2fa/enable {code} → проверка TOTP, включение, recovery-коды
     возвращаются ОДИН раз.
@@ -94,7 +94,7 @@ def _login(client, username: str, password: str):
 def test_setup_returns_secret_and_qr(client):
     uid = _insert_user('2fa_setup_user', 'pass123')
     client.post('/api/login', json={'username': '2fa_setup_user', 'password': 'pass123'})
-    resp = client.get('/api/auth/2fa/setup')
+    resp = client.post('/api/auth/2fa/setup')
     assert resp.status_code == 200
     data = resp.json()
     assert data['secret']
@@ -106,11 +106,27 @@ def test_setup_returns_secret_and_qr(client):
     assert row[1] == 0
 
 
+def test_setup_is_not_reachable_by_get(client):
+    """2FA setup WRITES (mints + persists a pending secret), so it may not be a GET.
+
+    A cross-site top-level navigation (``<a>``/``<img>``) carries the session
+    cookie on GET; when this handler was a GET, such a request rotated the
+    user's TOTP secret and locked them out of their own codes. Method is now
+    POST, so GET must not reach it at all — and the secret on the row must be
+    the one the POST returned, not a fresh one a GET generated.
+    """
+    uid = _insert_user('2fa_setup_getguard', 'pass123')
+    client.post('/api/login', json={'username': '2fa_setup_getguard', 'password': 'pass123'})
+    secret = client.post('/api/auth/2fa/setup').json()['secret']
+    assert client.get('/api/auth/2fa/setup').status_code == 405
+    assert _get_user(uid)[0] == secret
+
+
 def test_setup_is_stable_across_requests(client):
     _insert_user('2fa_setup_stable', 'pass123')
     client.post('/api/login', json={'username': '2fa_setup_stable', 'password': 'pass123'})
-    first = client.get('/api/auth/2fa/setup').json()['secret']
-    second = client.get('/api/auth/2fa/setup').json()['secret']
+    first = client.post('/api/auth/2fa/setup').json()['secret']
+    second = client.post('/api/auth/2fa/setup').json()['secret']
     assert first == second
 
 
@@ -118,7 +134,7 @@ def test_status_reports_disabled_then_enabled(client):
     _insert_user('2fa_status_user', 'pass123')
     client.post('/api/login', json={'username': '2fa_status_user', 'password': 'pass123'})
     assert client.get('/api/auth/2fa/status').json() == {'enabled': False}
-    secret = client.get('/api/auth/2fa/setup').json()['secret']
+    secret = client.post('/api/auth/2fa/setup').json()['secret']
     client.post('/api/auth/2fa/enable', json={'code': pyotp.TOTP(secret).now()})
     assert client.get('/api/auth/2fa/status').json() == {'enabled': True}
 
@@ -131,7 +147,7 @@ def test_status_requires_auth(client):
 def test_enable_verifies_totp_and_returns_recovery_codes(client):
     uid = _insert_user('2fa_enable_user', 'pass123')
     client.post('/api/login', json={'username': '2fa_enable_user', 'password': 'pass123'})
-    secret = client.get('/api/auth/2fa/setup').json()['secret']
+    secret = client.post('/api/auth/2fa/setup').json()['secret']
     totp = pyotp.TOTP(secret)
     resp = client.post('/api/auth/2fa/enable', json={'code': totp.now()})
     assert resp.status_code == 200
@@ -146,7 +162,7 @@ def test_enable_verifies_totp_and_returns_recovery_codes(client):
 def test_enable_wrong_code_401(client):
     _insert_user('2fa_enable_wrong', 'pass123')
     client.post('/api/login', json={'username': '2fa_enable_wrong', 'password': 'pass123'})
-    client.get('/api/auth/2fa/setup')
+    client.post('/api/auth/2fa/setup')
     resp = client.post('/api/auth/2fa/enable', json={'code': '000000'})
     assert resp.status_code == 401
     assert resp.json()['error'] == 'invalid_code'

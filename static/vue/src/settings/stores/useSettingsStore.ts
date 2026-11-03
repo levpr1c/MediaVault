@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { errorMessage, mutateJson } from '../../shared/api'
+import { errorMessage, mutateJson, requestJson } from '../../shared/api'
 import {
   isGalleryStyleMode,
   type GalleryStyleMode,
@@ -155,9 +155,9 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function twofaSetup(): Promise<{ secret: string; qr_svg: string }> {
-    const resp = await fetch('/api/auth/2fa/setup')
-    if (!resp.ok) throw new Error(await errorMessage(resp))
-    return (await resp.json()) as { secret: string; qr_svg: string }
+    // POST: the handler mints and persists a pending TOTP secret, so a GET would
+    // be a state change a cross-site navigation could trigger.
+    return requestJson<{ secret: string; qr_svg: string }>('/api/auth/2fa/setup', { method: 'POST' })
   }
 
   async function twofaEnable(code: string): Promise<{ recovery_codes: string[] }> {

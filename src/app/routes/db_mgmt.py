@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import os
+import secrets
 import shutil
 import sqlite3
 import tempfile
@@ -409,9 +410,85 @@ async def _backfill_video_dimensions() -> None:
     )
 
 
+# ── POST-start + GET-observe split for the thumbnail-regeneration SSE ──────
+#
+# The stream used to be a bare GET that regenerated every thumbnail (and
+# ``DELETE FROM thumbnail_cache``). A GET that writes is reachable by a
+# cross-site top-level navigation — the session cookie rides it — and
+# ``EventSource`` cannot POST, so the write moved behind a POST that hands out a
+# one-time token the stream must present. TTL is 60 s: the client opens the
+# EventSource in the same tick as the POST resolves, so the token only has to
+# survive one round trip; keeping it far below a page lifetime means a URL that
+# escapes into history/logs is dead before anyone can replay it. It is single
+# use regardless of the clock — consumed on the first connect.
+REGEN_STREAM_TOKEN_TTL = 60
+_regen_stream_tokens: dict[str, tuple[float, int | None]] = {}
+
+
+def _mint_regen_stream_token(owner: int | None) -> str:
+    now = time.time()
+    for stale in [t for t, (expires, _) in _regen_stream_tokens.items() if expires <= now]:
+        _regen_stream_tokens.pop(stale, None)
+    token = secrets.token_urlsafe(32)
+    _regen_stream_tokens[token] = (now + REGEN_STREAM_TOKEN_TTL, owner)
+    return token
+
+
+def _consume_regen_stream_token(token: str, owner: int | None) -> bool:
+    entry = _regen_stream_tokens.get(token) if token else None
+    if entry is None:
+        return False
+    expires, minted_for = entry
+    if expires <= time.time():
+        _regen_stream_tokens.pop(token, None)
+        return False
+    if minted_for != owner:
+        return False
+    _regen_stream_tokens.pop(token, None)
+    return True
+
+
+@db_mgmt_router.post('/api/regenerate_thumbnails/start', response_model=dict)
+async def api_regenerate_thumbnails_start(request: Request, user: dict = Depends(require_admin)):
+    """Clear the thumbnail cache and prepare a regeneration; returns the token.
+
+    The destructive part lives HERE, not in the stream, so the only request that
+    can wipe ``thumbnail_cache`` is one the admin actually POSTed. The heavy
+    lifting still happens in the stream, which the caller opens immediately.
+    """
+    log_info('regenerate_thumbnails/start')
+    if _state.thumb_regen_progress['running']:
+        started_at = _state.thumb_regen_progress.get('_started_at')
+        if started_at is not None and (time.time() - started_at) > 1800:
+            log_info('regenerate_thumbnails/start: stale lock auto-cleared (running for %.0fs)', time.time() - started_at)
+            _state.thumb_regen_progress['running'] = False
+            _state.thumb_regen_progress['_started_at'] = None
+        else:
+            return JSONResponse(status_code=409, content={'error': 'already running'})
+    async with get_async_session() as session:
+        await session.execute(text('DELETE FROM thumbnail_cache'))
+        await session.commit()
+    token = _mint_regen_stream_token(request.session.get('user_id'))
+    return {'ok': True, 'token': token, 'expires_in': REGEN_STREAM_TOKEN_TTL}
+
+
 @db_mgmt_router.get('/api/regenerate_thumbnails/stream')
-async def api_regen_thumbnails_stream(request: Request, user: dict = Depends(require_admin)):
-    """SSE stream: clear cache + regenerate all thumbnails with live progress."""
+async def api_regen_thumbnails_stream(
+    request: Request,
+    token: str = '',
+    user: dict = Depends(require_admin),
+):
+    """SSE observer of a thumbnail regeneration started by ``.../start``.
+
+    This endpoint WRITES (it regenerates every thumbnail), so it may not be
+    reachable by a bare cross-site GET: the session cookie rides top-level
+    navigations and ``<img>``/``<a>`` alike. ``EventSource`` cannot POST, hence
+    the split — ``POST /api/regenerate_thumbnails/start`` deletes the cache and
+    mints a one-time token, and this stream refuses to run without it. The SSE
+    payloads are byte-for-byte what they were before the split.
+    """
+    if not _consume_regen_stream_token(token, request.session.get('user_id')):
+        return JSONResponse(status_code=403, content={'error': 'invalid_token'})
     log_info('regenerate_thumbnails/stream')
     if _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=409, content={'error': 'already running'})
@@ -421,8 +498,6 @@ async def api_regen_thumbnails_stream(request: Request, user: dict = Depends(req
             s = _load_settings()
             media_dir = s.get('media_dir', '')
             async with get_async_session() as session:
-                await session.execute(text('DELETE FROM thumbnail_cache'))
-                await session.commit()
                 result = await session.execute(text('SELECT path FROM files WHERE type IN ("image", "video")'))
                 files = result.fetchall()
             total = len(files)

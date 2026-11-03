@@ -349,8 +349,16 @@ async def api_2fa_status(request: Request, user: dict = Depends(require_auth)):
         return {'enabled': bool(row[0])}
 
 
-@auth_router.get('/api/auth/2fa/setup', response_model=TwoFASetupResponse)
+@auth_router.post('/api/auth/2fa/setup', response_model=TwoFASetupResponse)
 async def api_2fa_setup(request: Request, user: dict = Depends(require_auth)):
+    """Create (or re-read) the pending TOTP secret — a WRITER, hence POST.
+
+    It used to be a GET, and it writes: the first call generates a secret and
+    ``UPDATE users SET totp_secret = ...``. A cross-site top-level navigation
+    (``<a>``/``<img>``) rides the session cookie on GET, so any page could
+    rotate a user's 2FA secret and lock them out of their own codes. Method
+    changed only: path, auth dependency and response body are unchanged.
+    """
     user_id = request.session['user_id']
     async with get_async_session() as session:
         row = (

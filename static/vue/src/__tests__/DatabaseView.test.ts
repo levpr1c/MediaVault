@@ -65,6 +65,7 @@ function stubFetch(overrides?: { settings?: unknown; mount?: unknown; pickFolder
     if (url === '/api/settings') return Promise.resolve(okJson(overrides?.settings ?? settings))
     if (url === '/api/mount-check') return Promise.resolve(okJson(overrides?.mount ?? { mounted: true, empty: false }))
     if (url === '/api/pick_folder') return Promise.resolve(okJson(overrides?.pickFolder ?? { path: null }))
+    if (url === '/api/regenerate_thumbnails/start') return Promise.resolve(okJson({ ok: true, token: 'test-token', expires_in: 60 }))
     return Promise.resolve(okJson({ ok: true }))
   })
   vi.stubGlobal('fetch', fetchMock)

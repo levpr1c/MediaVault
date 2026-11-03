@@ -17,7 +17,7 @@
 |---|---:|---:|---|
 | `admin.py` | 707 | 18 | `/api/admin/access*`, dashboard, плагины, запуск сканов. Определяет `require_permission:96`, `require_any_permission:133`, `require_server_download:187`. `/api/admin/backends/status:570` ЖИВОЙ (реальный `ApiRawBackend.is_available`, `backends/api_raw.py:40`; откат к `True`, когда у бэкенда нет метода). `/content-mgmnt:271` — ОПЕЧАТКА, мёртвый роут |
 | `auth.py` | 530 | 11 | login/logout, auth_status, set_password, change_username, TOTP 2FA (5 эндпоинтов). Константы троттлинга `:30-36` (5 логин / 20 TOTP неудач, TTL 900 с, 10 recovery-кодов). Единственный файл, трогающий потребителя `get_db()` — `_has_users_sync` |
-| `db_mgmt.py` | 731 | 14 | export/import_db, clear_*, regenerate_thumbnails(+stream), cancel_regen. Единственное место `_db_gate.write()` — `:127`. **У `/api/regenerate_thumbnails_status:245` НЕТ auth-зависимости** |
+| `db_mgmt.py` | 806 | 17 | export/import_db, clear_*, regenerate_thumbnails, `regenerate_thumbnails/start` (POST: чистит кэш + выдаёт одноразовый токен), `/stream` (SSE, только с `?token=`), cancel_regen. Единственное место `_db_gate.write()` — `:127`. `GET /api/regenerate_thumbnails_status` теперь ЗА `require_admin`, утечки без auth нет |
 | `media.py` | 504 | 9 | `/api/gallery:224`, browse, thumbnail:421, fileinfo, cdn, similar, `fetch_file:488` (НЕ ЗАКОММИЧЕНО, `require_admin`, а не `require_auth`), pick_folder. `/api/thumbnail` откатывается к раздаче ОРИГИНАЛА ПОЛНОГО РАЗМЕРА для изображений (`media.py:453-465`; для видео 404 на `:455`) и генерирует СИНХРОННО на холодном кэше (`media.py:440` → PIL/ffmpeg). Граница SSRF через `_safe_media_path()` ↔ `tests/test_security_fixes.py` |
 | `misc.py` | 416 | 17 | `/setup`, `/settings`, `/api/settings`, theme/effects, nhentai+ehentai, credential backend (`POST /api/set_credential_backend:266` строит `KeyringStore()`), find-originals. Использует sync `_auth_required(request)` в 2 телах |
 | `content_search.py` | 389 | 17 | `/api/content-mgmt/search*`, 8 download-эндпоинтов все за `Depends(require_server_download())`. Проверка vault-lock `'Cryptomator' in media_dir:350` только выбирает i18n-ключ; загрузки гейтятся отдельной проверкой истинности `os.listdir(media_dir)` |
@@ -59,9 +59,11 @@
   может только `spawn_task` одну. Не разращивайте 5 локальных `_bg`-подобных циклов, перечисленных выше.
 - **Не смешивать sync+async в новом роутере.** Хендлеры остаются `async def`; sync auth-хелперы
   (`_admin_required`/`_auth_required`) — legacy, и новый код должен использовать `Depends`.
-- **Не добавляйте эндпоинт без auth-зависимости.** `GET /api/regenerate_thumbnails_status`
-  (`db_mgmt.py:245`) — существующая неавторизованная течь; копировать только сознательно, и лучше
-  починить, чем зеркалить.
+- **Не добавляйте эндпоинт без auth-зависимости.** `GET /api/regenerate_thumbnails_status` был такой
+  течью, теперь он за `require_admin`. И **не вешайте запись на GET**: `GET /api/auth/2fa/setup` писал
+  `users.totp_secret`, а `GET /api/regenerate_thumbnails/stream` чистил `thumbnail_cache` — оба были
+  достижимы кросс-сайтовой навигацией, поскольку кука сессии едет на GET. Писатель остаётся POST; если
+  источник не умеет POST (`EventSource`), POST выдаёт одноразовый токен, а GET его требует.
 - Бизнес-логика идёт в `services/`, не в тела роутов. Загрузка + DB-индексация живут в
   `services/download_original.py` и `tasks/content_search_dl_*.py`.
 - Никогда не импортируйте здесь `get_db()`; он УСТАРЕВШИЙ (deprecated) и имеет ровно одного

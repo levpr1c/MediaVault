@@ -455,6 +455,45 @@ def test_regenerate_thumbnails_status_ok_for_admin(auth_client):
     assert 'running' in resp.json()
 
 
+# ── The regen SSE is a WRITER behind a one-time POST token ───────────────
+#
+# `GET /api/regenerate_thumbnails/stream` regenerates every thumbnail, and a GET
+# rides the session cookie on a cross-site top-level navigation. `EventSource`
+# cannot POST, so the write moved to `POST /api/regenerate_thumbnails/start`,
+# which deletes `thumbnail_cache` and mints a token the stream must present.
+
+
+def test_regen_start_requires_auth(client):
+    assert client.post('/api/regenerate_thumbnails/start').status_code == 401
+
+
+def test_regen_start_forbidden_for_plain_user(user_client):
+    assert user_client.post('/api/regenerate_thumbnails/start').status_code == 403
+
+
+def test_regen_stream_rejects_missing_or_bogus_token(auth_client):
+    _state.thumb_regen_progress['running'] = False
+    assert auth_client.get('/api/regenerate_thumbnails/stream').status_code == 403
+    assert auth_client.get('/api/regenerate_thumbnails/stream?token=bogus').status_code == 403
+
+
+def test_regen_stream_consumes_token_once(auth_client):
+    """Single use: the first connect runs, a replay of the same URL does not."""
+    _state.thumb_regen_progress['running'] = False
+    start = auth_client.post('/api/regenerate_thumbnails/start')
+    assert start.status_code == 200, start.text
+    token = start.json()['token']
+    assert token
+
+    first = auth_client.get(f'/api/regenerate_thumbnails/stream?token={token}')
+    assert first.status_code == 200, first.text
+    assert 'text/event-stream' in first.headers['content-type']
+
+    replay = auth_client.get(f'/api/regenerate_thumbnails/stream?token={token}')
+    assert replay.status_code == 403
+    assert replay.json()['error'] == 'invalid_token'
+
+
 # ── GET /api/export_db — WAL data loss ───────────────────────────────────
 
 

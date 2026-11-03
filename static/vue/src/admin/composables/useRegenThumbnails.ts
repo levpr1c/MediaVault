@@ -55,13 +55,17 @@ export function useRegenThumbnails(deps: {
   function startRegen(): void {
     void (async () => {
       try {
-        const resp = await fetch('/api/regenerate_thumbnails', { method: 'POST' })
+        // POST first: it wipes the cache and mints the one-time SSE token. The
+        // stream itself refuses to run without it, which is what keeps a
+        // cross-site GET (EventSource can only GET) from triggering a regen.
+        const resp = await fetch('/api/regenerate_thumbnails/start', { method: 'POST' })
         if (!resp.ok) throw new Error(await readError(resp))
+        const { token } = (await resp.json()) as { token: string }
         regenActive.value = true
         regenError.value = ''
         regenBar.value = 0
         regenText.value = t('admin.database.running')
-        sse.connect('/api/regenerate_thumbnails/stream', {
+        sse.connect(`/api/regenerate_thumbnails/stream?token=${encodeURIComponent(token)}`, {
           onMessage: (d) => handleRegenEvent(d as RegenEvent),
           onError: () => {
             regenActive.value = false

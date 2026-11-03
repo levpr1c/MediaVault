@@ -13,7 +13,6 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from starlette.middleware.sessions import SessionMiddleware
 from starlette.templating import Jinja2Templates
 
 from .config import (
@@ -318,12 +317,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
     else:
         app.state.settings = _load_default_settings()
 
-    # ── Session signing key ──
+    # ── Session key ──
     # Persisted across restarts in its OWN 0600 file
     # (~/.config/MediaVault/session.key), never in settings.json: settings are
-    # served to the /settings page and backed up with the config, and the
-    # signer must not travel with them. ensure_session_secret() also migrates
-    # a legacy `secret_key` out of settings.json.
+    # served to the /settings page and backed up with the config, and this secret
+    # must not travel with them. With server-side sessions it no longer signs a
+    # cookie (the cookie is an opaque token); it peppers the ip_hash/ua_hash
+    # columns so a DB dump cannot be brute-forced back to client addresses.
+    # ensure_session_secret() also migrates a legacy `secret_key` out of settings.json.
     session_secret = ensure_session_secret()
 
     s = app.state.settings or {}
@@ -367,14 +368,20 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     # ── Session middleware ──
     # F-9: Secure cookie default True on public deployments (explicit setting wins).
+    # Cookie carries ONLY an opaque token; the dict the routes read lives in the
+    # `sessions` table (see src/app/session_server.py). Same cookie name, same
+    # flags, same max_age as the old signed-cookie SessionMiddleware, so no route
+    # and no template changes.
     _https_only = s.get('session_https_only')
     if _https_only is None:
         _https_only = s.get('deployment') == 'public'
+    from .session_server import SESSION_TTL_SECONDS, ServerSessionMiddleware
+
     app.add_middleware(
-        SessionMiddleware,
+        ServerSessionMiddleware,
         secret_key=session_secret,
         session_cookie='session',
-        max_age=86400,
+        max_age=SESSION_TTL_SECONDS,
         same_site='lax',
         https_only=bool(_https_only),
     )

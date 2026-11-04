@@ -120,9 +120,12 @@ MediaVault/
   so before that a clean checkout stopped at `2b9efd46e0e3`). Never `metadata.create_all()`.
 - **Tags live in THREE places:** `files.tags` CSV, `tag_category_members` (`tag_name` sole PK → one
   category per tag globally), `file_tags` (written only by `services/db_index.py:177-180`, never read
-  back). Only ONE statement syncs the first two: `services/tagfetch_ops.py:176-179`. Aliases are NOT
-  in the DB path: `services/tag_resolver.py:29` reads `tag_aliases.json` — and a real `tag_aliases`
-  TABLE also exists (`models.py:299`), so the name is overloaded twice over.
+  back). Only ONE statement syncs the first two: `services/tagfetch_ops.py:176-179`. **Tag aliases are
+  gone** (2026-11-04): `services/tag_resolver.py` + `routes/tag_aliases.py` + `/api/tags/resolve` were
+  deleted because nothing functional ever consumed them — the resolver read
+  `~/.config/MediaVault/tag_aliases.json`, a file nothing creates, and the `tag_aliases` table had 0
+  rows. The TABLE and the `models.py` `TagAlias` model stay (never DROP TABLE); both are now unread and
+  unwritten.
 - **`photo` is a META tag, not content.** In the live corpus 2728 of 2832 rows carry no real tag, so
   any UI that renders raw `files.tags` as a chip shows a useless `photo` pill on ~96% of cards.
   Exclude with the `META_TAGS` set (`src/app/config.py:44`) before rendering.

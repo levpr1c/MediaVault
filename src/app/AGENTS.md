@@ -2,10 +2,11 @@
 
 Фабрика приложения, жизненный цикл (lifespan), синглтоны, обвязка БД/сессий, гейты авторизации.
 HTTP живёт в `routes/`, бизнес-логика в `services/`, фоновые задачи (task) в `tasks/`. Схемой
-владеет ТОЛЬКО `src/alembic/`. **82 `.py` в git / 19751 LOC** (перемерено 2026-11-04, после pass 2c) —
-routes 22/6280, services 29/6319, tasks 18/2621, верхний уровень 13/4531. Все счётчики — по
-`git ls-files`; слагаемые сходятся в точности в 19751. До pass 2c было 80/19274: `plugins.py`
-удалён, `tasks/content_search_dl_plugin.py` тоже.
+владеет ТОЛЬКО `src/alembic/`. **84 `.py` / 20436 LOC** (`find` + `wc -l`, перемерено 2026-11-04
+после удаления фичи tag-aliases: `routes/tag_aliases.py` 209 + `services/tag_resolver.py` 324 ушли) —
+routes 23/6340, services 30/6953, tasks 18/2621, верхний уровень 13/4522. Все счётчики — по файлам
+на диске; слагаемые сходятся в точности в 20436. До удаления было 86/20969, до pass 2c — 80/19274
+(`plugins.py` и `tasks/content_search_dl_plugin.py` удалены там).
 
 > **Плагинная система УДАЛЕНА (pass 2c, 2026-11-04), и вот почему.** `plugins.py`, `src/plugins/`
 > (BasePlugin ABC + PluginManager + AST-guard + SHA-256 TOFU) и два атрибута состояния приложения —
@@ -25,7 +26,7 @@ routes 22/6280, services 29/6319, tasks 18/2621, верхний уровень 1
 | Ищем | Где |
 |---|---|
 | `create_app()` — единственная точка входа; импорты роутеров ВНУТРИ неё | `__init__.py:215`, `:452-467` |
-| `include_router` × 17; префикс `prefix='/api'` получает только `realtime` | `__init__.py:469-486` |
+| `include_router` × 18; префикс `prefix='/api'` получает только `realtime` | `__init__.py:473-491` |
 | Старт жизненного цикла (lifespan): каталог БД → бэкап → alembic → seed → задача (task) метрик | `__init__.py:113-187` |
 | Останов lifespan: разбор vault → отмена фона → gather(5 с) → `engine.dispose()` | `__init__.py:188-212` |
 | Мидлварь `auth_redirect` · набор security-заголовков | `__init__.py:233`, `:268-273` |
@@ -40,7 +41,7 @@ routes 22/6280, services 29/6319, tasks 18/2621, верхний уровень 1
 | Открытый доступ при нуле пользователей · `require_auth`/`require_admin` · sync `_admin_required` | `auth.py:25`, `:65`, `:128` |
 | 11 ORM-моделей (импортирует ровно ОДИН файл: `alembic/env.py:8`) | `models.py` |
 | ~~Загрузка плагинов: opt-in + TOFU SHA-256~~ **УДАЛЕНО в pass 2c**: нет `plugins.py`, нет `init_plugins()`, в `app.state` больше нет ни менеджера плагинов, ни карты загруженных; идентичность сайта — `sources/` | `__init__.py` (места вызова больше нет) |
-| Фасад `log_*` (единственная поверхность логирования) · `LOCALE` en/ru 376+376 · 77 response-моделей | `helpers.py:59-112`, `i18n.py:16`, `schemas.py` |
+| Фасад `log_*` (единственная поверхность логирования) · `LOCALE` en/ru 376+376 · 71 класс `BaseModel` (`grep -c 'class .*BaseModel'`; `TagAlias`, `FetchAliasesResult`, `TagsResolveResult` удалены вместе с фичей алиасов — было 74) | `helpers.py:59-112`, `i18n.py:16`, `schemas.py` |
 | `GET /api/gallery` — ЕДИНСТВЕННЫЙ галерейный контракт; SPA-оболочки `gallery-vue`/`gallery-v2` (обе теперь в git; `gallery-vue` — надгробный redirect) | `routes/media.py:224`, `routes/pages.py:180-188`, `:191-199` |
 | 8-колоночный SELECT из `files` (paged `:149` / fetch-all `:155`) → маппинг строк, построчный `fetched` `:167` · `COUNT(DISTINCT path)` `:168` · лимит 200 (`media_helpers.py:430`) · 3 ключа сортировки, БЕЗ `path`-тайбрейкера | `services/media_gallery.py:149`, `schemas.py:11-20`, `services/media_helpers.py:431-434` (применены `media_gallery.py:143-144`) |
 | Обрезка AR миниатюр `_THUMB_RATIO_LIMIT = 21/9` (`config.py:157`, обоснование `:148-156`) · место обрезки `thumbnail.py:34-58` · `get_image_dimensions` → `(0, 0)` только при отказе PIL (`media_helpers.py:245`; 1 живая строка) | `services/thumbnail.py:34-58`, `services/media_helpers.py:231-245` |

@@ -9,16 +9,15 @@ import { createContentMgmtRouter } from '../content-mgmt/router'
  * Роутер content-mgmt после полного рерайта: 7 чистых маршрутов +
  * редирект / → /tags. Легаси-алиасов НЕТ (/tags-manage, /comics-tags,
  * /comics-edit, /tags-group удалены), мёртвых /search и /search-legacy
- * тоже нет. Навигация (сайдбар + хедер) рендерит ссылки на все живые
- * разделы.
+ * тоже нет, /tag-aliases удалён вместе с фичей алиасов. Навигация
+ * (сайдбар + хедер) рендерит ссылки на все живые разделы.
  * ═══════════════════════════════════════════════════════════════ */
 
-/** Все path-записи роутера: 8 чистых маршрутов + редирект корня. */
+/** Все path-записи роутера: 7 чистых маршрутов + редирект корня. */
 const ACTIVE_ROUTES = [
   '/',
   '/tags',
   '/tag-categories',
-  '/tag-aliases',
   '/comics',
   '/comics/wizard',
   '/tagfetch',
@@ -30,7 +29,7 @@ const ACTIVE_ROUTES = [
 const DEAD_ROUTES = ['/search', '/search-legacy', '/tags-manage', '/comics-tags', '/comics-edit', '/tags-group']
 
 /** Пункты навигации (сайдбар/хедер); вложенные /tagfetch/* туда не входят. */
-const NAV_PATHS = ['/tags', '/tag-categories', '/tag-aliases', '/comics', '/tagfetch']
+const NAV_PATHS = ['/tags', '/tag-categories', '/comics', '/tagfetch']
 
 let wrapper: VueWrapper | null = null
 let router: Router | null = null

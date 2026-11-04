@@ -2,23 +2,26 @@
 
 ## ОБЗОР
 
-29 `.py` в git, **6319 LOC** (`git ls-files`; перемерено 2026-11-04 после pass 2c — `wc -l` по всем
-файлам, что сходится с разбивкой `src/app/` по каталогам), плюс новый непроведённый по git
-`replace_original.py` (527). Нет декораторов роутов,
+30 `.py`, **6953 LOC** (`find` + `wc -l`; перемерено 2026-11-04 после удаления фичи tag-aliases: ушёл
+`tag_resolver.py` 324 LOC, так что было 31 файл / 7277 LOC). Нет декораторов роутов,
 нет шаблонов, нет импортов ORM-моделей (весь доступ к БД — сырой `sqlalchemy.text()`). Вызывается
 из `routes/` И `tasks/`; пять модулей намеренно импортируются обоими: `media_helpers`, `tagfetch_helpers`, `metrics`,
 `content_search_download`, `content_search_gallery`. Синхронные PIL/ffmpeg-хелперы остаются синхронными;
 вызывающий делает `asyncio.to_thread`.
+
+`tag_resolver.py` (324, `TagAliasResolver` — чтение `~/.config/MediaVault/tag_aliases.json` и удалённых
+E621/Danbooru/DeepGHS) **УДАЛЁН**: файл конфига никто никогда не создавал, единственным потребителем был
+`/api/tags/resolve`, который не звал ни один UI, а ни один search/filter/tagfetch путь алиасы не читал.
 
 ## ГДЕ ИСКАТЬ
 
 | Файл | LOC | Роль |
 |------|-----|------|
 | `media_helpers.py` | 490 | Узел. Владеет `compute_dhash`, `compute_md5`, `get_image_dimensions` (`:231-245`, возвращает `(0, 0)` только при отказе PIL; видео идут через ffprobe), `get_file_type`, `get_aspect_ratio_tag`, `video_has_audio`, `file_info`, `pick_folder` и контрактом пейджинга/сортировки галереи (`:421-434`). 18 импортёров. Держит 600-секундную негативную мемоизацию неудачных обходов при релокации (`:52`, `:56-63`) — не ходите по `media_dir` без неё |
-| `booru_client.py` | 400 | Клиенты Realbooru / Gelbooru / E621 с токен-вёдровым rate limiter. НЕ rule34/danbooru — те живут в `api_raw.py` |
+| `booru_client.py` | 368 | Клиенты Realbooru / Gelbooru / E621 с токен-вёдровым rate limiter. НЕ rule34/danbooru — те живут в `api_raw.py`. `get_tag_aliases()` (E621 `/tag_aliases.json`) удалён вместе с фичей алиасов: вызывающих было ноль |
 | `content_search_search.py` / `content_search_gallery.py` / `content_search_download.py` | 334 / 261 / 365 | Диспетчер мульти-сайтного поиска (rule34/danbooru/nhentai/ehentai + booru; плагинная ветка удалена в pass 2c, `fetch_plugin_gallery` остался отказником) · геттеры галерей/медиа по источникам · загрузка одиночного файла + nhentai-манги, затем DB-индексация через `db_index` |
 | `source_testing.py` / `source_testing_streams.py` | 290 / 244 | Админский source ping-test: степперы + таблица стратегий и их SSE-генераторы |
-| `tag_resolver.py` | 324 | Разрешение алиасов из `~/.config/MediaVault/tag_aliases.json` (`:29`) и удалённых API. НЕ путь алиасов через БД |
+| ~~`tag_resolver.py`~~ | — | **УДАЛЁН**: резолвер алиасов поверх несуществующего `~/.config/MediaVault/tag_aliases.json` и удалённых API. Таблица `tag_aliases` осталась (0 строк, ни писателя, ни читателя) |
 | `vault_manager.py` | 303 | Супервайзер Cryptomator: lock/unlock, auto-lock по простою, teardown через `fusermount` |
 | `thumbnail.py` | 290 | `_make_thumbnail_bytes` (`:61`) — единственный производитель AVIF-байтов; применяет `21/9` AR-обрезку через `_prepare_image_thumb` на `:34-58` и перекодирует в 600px вместо 360px |
 | `tagfetch_scan.py` | 359 | SSE-генератор `/api/auto_scan`. Владеет единственным в services `Semaphore` (`:153`) и единственным голым `asyncio.create_task` (`:160`) |
@@ -86,8 +89,8 @@
 - Никогда не копируйте `compute_dhash` / `compute_md5` / `get_image_dimensions` / `get_file_type` /
   `get_aspect_ratio_tag` / `video_has_audio` в новый модуль и никогда не обходите
   `_make_thumbnail_bytes` ad-hoc PIL-сохранениями — AVIF-кодирование ломается. Не трогайте remote-загрузчики
-  `tag_resolver.py`, `thumbnail.py`, `tagfetch_save.py` или `download_original.py` без теста заранее;
-  замеренное покрытие — 13%, 35%, 9%, 20% (`tag_extractor.py` — 100%, `workers.py` — 47%).
+  `thumbnail.py`, `tagfetch_save.py` или `download_original.py` без теста заранее; замеренное покрытие —
+  35%, 9%, 20% (`tag_extractor.py` — 100%, `workers.py` — 47%).
 - Никогда не добавляйте шестой вариант `content_search_*` копипастой; направляйте DB-вставку через
   `db_index.index_downloaded_file`. Никогда не сливайте обратно разбивку `tagfetch_{helpers,save,scan,ops}.py`.
   Никогда не пишите вне `media_dir/<downloads_dir>/<Source>/` из `download_original` и никогда не ослабляйте

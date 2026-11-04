@@ -12,7 +12,6 @@ import {
   PhTag,
   PhTagSimple,
   PhSquaresFour,
-  PhLink,
   PhShieldCheck,
   PhGear,
 } from '@phosphor-icons/vue'
@@ -60,7 +59,6 @@ export const SECTIONS: readonly Section[] = [
     routes: [
       { id: 'tags', labelKey: 'portal.items.tags', href: '/content-mgmt/tags', icon: PhTagSimple, perm: 'tag' },
       { id: 'tag-categories', labelKey: 'portal.items.tagCategories', href: '/content-mgmt/tag-categories', icon: PhSquaresFour, perm: 'tag' },
-      { id: 'tag-aliases', labelKey: 'portal.items.tagAliases', href: '/content-mgmt/tag-aliases', icon: PhLink, perm: 'tag' },
       { id: 'comics-edit', labelKey: 'portal.items.comicsEdit', href: '/content-mgmt/comics', icon: PhBookOpen, perm: 'comics-edit' },
       { id: 'tagfetch', labelKey: 'portal.items.tagfetch', href: '/content-mgmt/tagfetch', icon: PhSparkle, perm: 'tag' },
     ],

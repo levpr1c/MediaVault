@@ -5,7 +5,6 @@ import { useI18n } from 'vue-i18n'
 import {
   PhTag,
   PhFolderSimple,
-  PhArrowsLeftRight,
   PhBookOpen,
   PhCloudArrowDown,
   PhPlusCircle,
@@ -80,7 +79,6 @@ const navGroups: NavGroup[] = [
         items: [
           { path: '/tags', labelKey: 'cm.nav.manageTags', icon: PhTag },
           { path: '/tag-categories', labelKey: 'cm.nav.tagCategories', icon: PhFolderSimple },
-          { path: '/tag-aliases', labelKey: 'cm.nav.tagAliases', icon: PhArrowsLeftRight },
         ],
       },
       {

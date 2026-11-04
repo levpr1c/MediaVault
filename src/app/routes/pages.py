@@ -25,7 +25,7 @@ pages_router = APIRouter()
 # /search + /search-legacy намеренно отсутствуют — удалены в C6.
 _LIVE_CM_SPA_PATHS = frozenset({
     '', 'tags', 'tags-manage', 'tag-categories', 'tags-group',
-    'tag-aliases', 'comics', 'comics-edit', 'comics/wizard', 'tagfetch',
+    'comics', 'comics-edit', 'comics/wizard', 'tagfetch',
     'tagfetch/manual', 'tagfetch/auto',
 })
 

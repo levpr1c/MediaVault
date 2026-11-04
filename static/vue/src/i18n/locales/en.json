@@ -447,7 +447,6 @@
       "tags": "Tags",
       "manageTags": "Tags management",
       "tagCategories": "Categories",
-      "tagAliases": "Aliases",
       "comics": "Comics",
       "comicsEditor": "Comics editor",
       "comicsWizard": "Comics wizard",
@@ -549,18 +548,6 @@
       "tagsPlaceholder": "tag1, tag2, …",
       "title": "Create comic",
       "titleLabel": "Title"
-    },
-    "tagAliases": {
-      "alias": "Alias",
-      "aliasPlaceholder": "Alias (e.g. hypno)",
-      "empty": "No aliases found",
-      "fetch": "Import from Danbooru",
-      "fetchOk": "Imported aliases: {n} (pages: {p})",
-      "searchPlaceholder": "Search by alias or tag…",
-      "source": "Source",
-      "tag": "Tag",
-      "tagPlaceholder": "Tag (e.g. hypnotized)",
-      "title": "Tag aliases"
     },
     "tagCategories": {
       "empty": "No tags",
@@ -925,7 +912,6 @@
       "comics": "Comics",
       "tags": "Tags",
       "tagCategories": "Tag categories",
-      "tagAliases": "Tag aliases",
       "comicsEdit": "Comics editor",
       "tagfetch": "Tag fetch",
       "admin": "Admin panel",
@@ -1067,7 +1053,6 @@
       "comics": "Comics",
       "tags": "Tags",
       "tagCategories": "Tag categories",
-      "tagAliases": "Tag aliases",
       "comicsEdit": "Comics editor",
       "tagfetch": "Tag fetch",
       "admin": "Admin panel",

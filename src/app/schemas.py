@@ -175,11 +175,6 @@ class TagsMutateResult(BaseModel):
     tags: str = ''
 
 
-class TagsResolveResult(BaseModel):
-    canonical: str = ''
-    aliases: list = []
-
-
 class AuthStatusResponse(BaseModel):
     authenticated: bool = False
     password_set: bool = False
@@ -430,17 +425,6 @@ class RemoveDuplicatesResult(BaseModel):
 
 class PointsResponse(BaseModel):
     points: list = []
-
-
-class TagAlias(BaseModel):
-    alias: str = ''
-    tag: str = ''
-    source: str | None = None
-
-
-class FetchAliasesResult(BaseModel):
-    inserted: int = 0
-    pages: int = 0
 
 
 class SourceInfo(BaseModel):

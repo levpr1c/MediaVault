@@ -3,16 +3,15 @@ import { createMemoryHistory } from 'vue-router'
 import { createContentMgmtRouter } from '../content-mgmt/router'
 
 /* ═══════════════════════════════════════════════════════════════
- * Роутер content-mgmt: 8 ленивых маршрутов + редирект '/' → '/tags',
+ * Роутер content-mgmt: 7 ленивых маршрутов + редирект '/' → '/tags',
  * база истории /content-mgmt. Статические контракты проверяем через
  * getRoutes()/resolve(); живая навигация — только по лёгкому
- * /tag-aliases и по редиректу (щедрый таймаут на lazy-импорт).
+ * /tag-categories и по редиректу (щедрый таймаут на lazy-импорт).
  * ═══════════════════════════════════════════════════════════════ */
 
 const NAMED_ROUTES: Array<{ path: string; name: string }> = [
   { path: '/tags', name: 'tags' },
   { path: '/tag-categories', name: 'tag-categories' },
-  { path: '/tag-aliases', name: 'tag-aliases' },
   { path: '/comics', name: 'comics' },
   { path: '/comics/wizard', name: 'comics-wizard' },
   { path: '/tagfetch', name: 'tagfetch' },
@@ -21,11 +20,11 @@ const NAMED_ROUTES: Array<{ path: string; name: string }> = [
 ]
 
 describe('content-mgmt router — статические контракты', () => {
-  it('содержит ровно 8 именованных маршрутов + корневой редирект', () => {
+  it('содержит ровно 7 именованных маршрутов + корневой редирект', () => {
     const router = createContentMgmtRouter(createMemoryHistory())
     const records = router.getRoutes()
 
-    expect(records).toHaveLength(9)
+    expect(records).toHaveLength(8)
 
     for (const expected of NAMED_ROUTES) {
       const record = records.find((r) => r.path === expected.path)
@@ -44,7 +43,7 @@ describe('content-mgmt router — статические контракты', ()
     expect(root!.name).toBeUndefined()
   })
 
-  it('все 8 view подключены лениво (component = функция-импорт)', () => {
+  it('все 7 view подключены лениво (component = функция-импорт)', () => {
     const router = createContentMgmtRouter(createMemoryHistory())
 
     for (const { path } of NAMED_ROUTES) {
@@ -55,8 +54,8 @@ describe('content-mgmt router — статические контракты', ()
 
   it('ленивые импорты резолвятся в реальные компоненты вьюх', async () => {
     const router = createContentMgmtRouter(createMemoryHistory())
-    const aliasesRecord = router.getRoutes().find((r) => r.path === '/tag-aliases')!
-    const load = aliasesRecord.components!.default as () => Promise<{ default: unknown }>
+    const categoriesRecord = router.getRoutes().find((r) => r.path === '/tag-categories')!
+    const load = categoriesRecord.components!.default as () => Promise<{ default: unknown }>
     const mod = await load()
 
     expect(mod.default).toBeDefined()
@@ -79,11 +78,11 @@ describe('content-mgmt router — живая навигация', () => {
     expect(router.currentRoute.value.redirectedFrom?.path).toBe('/')
   }, 30000)
 
-  it('/tag-aliases резолвится в именованный маршрут tag-aliases', async () => {
+  it('/tag-categories резолвится в именованный маршрут tag-categories', async () => {
     const router = createContentMgmtRouter(createMemoryHistory())
-    await router.push('/tag-aliases')
+    await router.push('/tag-categories')
     await router.isReady()
 
-    expect(router.currentRoute.value.name).toBe('tag-aliases')
+    expect(router.currentRoute.value.name).toBe('tag-categories')
   }, 30000)
 })

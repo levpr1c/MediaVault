@@ -101,10 +101,6 @@ class BooruClientBase:
         """Получить список тегов. Возвращает list[dict]."""
         return []
 
-    def get_tag_aliases(self) -> list[dict]:
-        """Получить алиасы тегов (только E621). Возвращает list[dict]."""
-        return []
-
 
 # ── Realbooru ───────────────────────────────────────────────────────────────
 
@@ -334,34 +330,6 @@ class E621Client(BooruClientBase):
             except Exception:
                 break
         return all_tags
-
-    def get_tag_aliases(self) -> list[dict]:
-        """Получить алиасы тегов E621."""
-        all_aliases = []
-        page = 1
-        while page <= 50:
-            try:
-                r = self._request(
-                    f'{self.BASE_URL}/tag_aliases.json',
-                    params={'page': str(page), 'limit': '75', 'status': 'active'}
-                )
-                if r.status_code != 200:
-                    break
-                data = r.json()
-                aliases = data if isinstance(data, list) else data.get('tag_aliases', [])
-                if not aliases:
-                    break
-                for a in aliases:
-                    all_aliases.append({
-                        'id': a.get('id', 0),
-                        'antecedent_name': a.get('antecedent_name', ''),
-                        'consequent_name': a.get('consequent_name', ''),
-                        'status': a.get('status', ''),
-                    })
-                page += 1
-            except Exception:
-                break
-        return all_aliases
 
 
 # ── Factory ─────────────────────────────────────────────────────────────────

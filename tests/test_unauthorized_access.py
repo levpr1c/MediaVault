@@ -38,10 +38,9 @@ _ANON_API_DENIED: list[tuple[str, str]] = [
     ('GET', '/api/comics/search'),
     ('GET', '/api/comics/list'),
     ('POST', '/api/comics/get'),
-    # Tags & aliases
+    # Tags
     ('GET', '/api/tags/autocomplete'),
     ('POST', '/api/tags'),
-    ('GET', '/api/tag-aliases'),
     # Misc API
     ('GET', '/api/nhentai/search?q=test'),
     ('GET', '/api/ehentai/gallery?url=test'),
@@ -326,7 +325,8 @@ _USER_CLIENT_ADMIN_DENIED: list[tuple[str, str]] = [
     ('GET', '/api/admin/metrics'),
     ('GET', '/api/admin/metrics/history'),
     ('GET', '/api/tags/autocomplete'),
-    ('GET', '/api/tag-aliases'),
+    ('GET', '/api/admin/metrics'),
+    ('GET', '/api/admin/metrics/history'),
     ('POST', '/api/deduplicate'),
 ]
 

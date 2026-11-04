@@ -447,7 +447,6 @@
       "tags": "Теги",
       "manageTags": "Управление тегами",
       "tagCategories": "Категории",
-      "tagAliases": "Алиасы",
       "comics": "Комиксы",
       "comicsEditor": "Редактор комиксов",
       "comicsWizard": "Мастер комиксов",
@@ -549,18 +548,6 @@
       "tagsPlaceholder": "тег1, тег2, …",
       "title": "Создать комикс",
       "titleLabel": "Название"
-    },
-    "tagAliases": {
-      "alias": "Алиас",
-      "aliasPlaceholder": "Алиас (например: hypno)",
-      "empty": "Алиасы не найдены",
-      "fetch": "Импорт с Danbooru",
-      "fetchOk": "Импортировано алиасов: {n} (страниц: {p})",
-      "searchPlaceholder": "Поиск по алиасу или тегу…",
-      "source": "Источник",
-      "tag": "Тег",
-      "tagPlaceholder": "Тег (например: hypnotized)",
-      "title": "Алиасы тегов"
     },
     "tagCategories": {
       "empty": "Нет тегов",
@@ -925,7 +912,6 @@
       "comics": "Комиксы",
       "tags": "Теги",
       "tagCategories": "Категории тегов",
-      "tagAliases": "Алиасы тегов",
       "comicsEdit": "Редактор комиксов",
       "tagfetch": "Тегфетч",
       "admin": "Админ-панель",
@@ -1067,7 +1053,6 @@
       "comics": "Комиксы",
       "tags": "Теги",
       "tagCategories": "Категории тегов",
-      "tagAliases": "Алиасы тегов",
       "comicsEdit": "Редактор комиксов",
       "tagfetch": "Тегфетч",
       "admin": "Админ-панель",

@@ -3,6 +3,8 @@
 Plan: post-b-fixes-permissions-setup.md, todo 6 (C6 — Удаление мёртвых
 роутов). Removed in C6: /mediavault/view, /nhentai-search,
 /content-mgmt/search, /content-mgmt/search-legacy, /content-mgmt/comics-tags.
+/content-mgmt/tag-aliases joined the dead set when the tag-aliases feature
+(router + view) was deleted; it is no longer in _LIVE_CM_SPA_PATHS.
 
 The catchall at pages.py (content_mgmt_catchall) now serves the SPA shell
 only for a whitelist of live routes and raises HTTP 404 for anything else.
@@ -18,6 +20,7 @@ DEAD_URLS = [
     '/content-mgmt/search',
     '/content-mgmt/search-legacy',
     '/content-mgmt/comics-tags',
+    '/content-mgmt/tag-aliases',
 ]
 
 # ── Live SPA paths that must keep returning the shell (200) ───────────
@@ -28,7 +31,6 @@ LIVE_SPA_PATHS = [
     '/content-mgmt/tags-manage',
     '/content-mgmt/tag-categories',
     '/content-mgmt/tags-group',
-    '/content-mgmt/tag-aliases',
     '/content-mgmt/comics',
     '/content-mgmt/comics-edit',
     '/content-mgmt/tagfetch',

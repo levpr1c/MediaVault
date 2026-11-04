@@ -1,6 +1,8 @@
 # content-mgmt SPA (`static/vue/src/content-mgmt/`)
 
-**40 код-файлов / 12863 LOC** (39 `.ts`/`.vue` = 12334 LOC, плюс `content-mgmt/style.css` 529), замерено по `git ls-files` после коммита дерева, так что это равно `find`. Раскладка: 8 маршрутизируемых вьюх, 15 компонентов, 10 композаблов (1 под `composables/fx/`), 1 хранилище + 1 со-расположенный тест хранилища, 1 api-клиент, 4 корневых файла, 1 таблица стилей. Сборка `vite.content-mgmt.config.ts` -> `dist/content-mgmt/assets/content-mgmt.{js,css}`, отдаётся через `templates/content-mgmt.html`. Вход `content-mgmt.ts` (18 строк): СНАЧАЛА `mountLightbox()` (`:11`, чтобы content-search мог водить общий лайтбокс), затем `createApp(ContentMgmtApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#app')` (`:18`). Шелл `ContentMgmtApp.vue` (494): сайдбар + топбар + `BrandWordmark` + `<RouterView/>`. Пара с бэкендом: `routes/tagfetch.py` + `routes/comics/` + `routes/tagfetch_comics.py`.
+**38 код-файлов / 12084 LOC** (37 `.ts`/`.vue` = 11555 LOC, плюс `content-mgmt/style.css` 529), замерено
+`find` + `wc -l` на диске 2026-11-04 после удаления фичи tag-aliases (`views/TagAliasesView.vue` 243 LOC
+ушёл, было 39 / 12327). Раскладка: 7 маршрутизируемых вьюх, 15 компонентов, 10 композаблов (1 под `composables/fx/`), 1 хранилище + 1 со-расположенный тест хранилища, 1 api-клиент, 4 корневых файла, 1 таблица стилей. Сборка `vite.content-mgmt.config.ts` -> `dist/content-mgmt/assets/content-mgmt.{js,css}`, отдаётся через `templates/content-mgmt.html`. Вход `content-mgmt.ts` (18 строк): СНАЧАЛА `mountLightbox()` (`:11`, чтобы content-search мог водить общий лайтбокс), затем `createApp(ContentMgmtApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#app')` (`:18`). Шелл `ContentMgmtApp.vue` (494): сайдбар + топбар + `BrandWordmark` + `<RouterView/>`. Пара с бэкендом: `routes/tagfetch.py` + `routes/comics/` + `routes/tagfetch_comics.py`.
 
 ## ТОКЕНЫ: `content-mgmt/style.css` — белая ворона
 
@@ -34,16 +36,15 @@ Tagfetch держит свои панели стеклянными карточ�
 
 **Glass идёт только на ОБВЯЗКУ. `.arg-card` ЗАПРЕЩЁН.** `AutoResultsGrid.vue` рендерит `MasonryWall` из 220-px карточек, растущий без границ, пока идёт скан; `static/vue/AGENTS.md:81` запрещает `backdrop-filter` на поверхностях grid/тайлов, потому что 30-90 размытых плиток поверх анимированного `.tm-blob` — гарантированный джанк. Те карточки остаются плоскими: `--surface` + волосяная линия от `.file-card`. Обеспечено `__tests__/AutoResultsGridNoGlass.test.ts` — не «полезничай», добавляя glass результатам. Chrome, который glass ПОЛУЧАЕТ: `.asp`, `.afp`, `.fb`, `.fp-dd-list`, `.tf-card`, `.tfm-picker` / `.tfm-file-card` / `.tfm-source` / `.tfm-dbtags` / `.tfm-hpop`, и предупреждающие баннеры. Внутренние контролы (`.fp-root-btn`, `.fb-toolbar`) берут вместо этого плоскую полупрозрачную заливку — они живут ВНУТРИ glass-карточки и не должны становиться второй.
 
-## РОУТЕР: 8 маршрутов + 1 редирект
+## РОУТЕР: 7 маршрутов + 1 редирект
 
-`router.ts` — ФАБРИКА: `createContentMgmtRouter(history = createWebHistory('/content-mgmt/'))` (`:11`), дефолт-экспорт инстанциирован. Все компоненты ленивые. Ни один маршрут ни в одном приложении не имеет поля `meta`.
+`router.ts` — ФАБРИКА: `createContentMgmtRouter(history = createWebHistory('/content-mgmt/'))` (`:11`), дефолт-экспорт инстанциирован. Все компоненты ленивые. Ни один маршрут ни в одном приложении не имеет поля `meta`. `/tag-aliases` удалён вместе с фичей алиасов — SPA-путь теперь 404 и на бэкенде (убран из `_LIVE_CM_SPA_PATHS`).
 
 | Путь | name | Вьюха | LOC |
 |---|---|---|---|
 | `/` | - | redirect -> `/tags` (`:17`) | - |
 | `/tags` | `tags` | `TagManagerView.vue` | 282 |
 | `/tag-categories` | `tag-categories` | `TagCategoriesView.vue` | 331 |
-| `/tag-aliases` | `tag-aliases` | `TagAliasesView.vue` | 243 |
 | `/comics` | `comics` | `ComicsEditorView.vue` | 1419 |
 | `/comics/wizard` | `comics-wizard` | `ComicsWizardView.vue` | 1197 |
 | `/tagfetch` | `tagfetch` | `TagFetchView.vue` | 136 |
@@ -57,7 +58,7 @@ Tagfetch держит свои панели стеклянными карточ�
 | Задача | Расположение |
 |---|---|
 | Таблица тегов + табы | `TagManagerView.vue` + `components/tabs/` (`FilesTab.vue` 775, `ComicsTaggerTab.vue` 338, `TabSwitcher.vue` 123) |
-| CRUD категорий / слияние алиасов | `TagCategoriesView.vue` 331 / `TagAliasesView.vue` 243 |
+| CRUD категорий | `TagCategoriesView.vue` 331 |
 | Сетка комиксов + редактор | `ComicsEditorView.vue` + `ComicPageViewer.vue` 627, `comics/PageFilmstrip.vue` 346, `TagsSidebarPanel.vue` 261 |
 | Визард загрузки (ingest) | `ComicsWizardView.vue` + `useWizardSteps.ts` (3 шага: source / preview / meta) |
 | Ручной fetch | `TagFetchManualView.vue` + `tagfetch/FileBrowser.vue` 444 |
@@ -78,7 +79,7 @@ Tagfetch держит свои панели стеклянными карточ�
 
 ## АНТИ-ПАТТЕРНЫ
 
-- **«Никакого голого `fetch` во вьюхах» — ЛОЖЬ.** ~44 места вызова «голого» `fetch` внутри самого content-mgmt (`useComicsTagging` 6, `TagAliasesView` 4, `useManualSave` 4, по 2-3 в `TagManagerView`, `TagFetchManualView`, `TagCategoriesView`, `ComicsEditorView`, `useAutoScan`, `ComicsWizardView`, `useComicsJob`, `FileBrowser`, `AutoFolderPicker`, `FilesTab`). Переноси поток осознанно; не утверждай blanket-правило, которое не соответствует действительности.
+- **«Никакого голого `fetch` во вьюхах» — ЛОЖЬ.** ~40 мест вызова «голого» `fetch` внутри самого content-mgmt (`useComicsTagging` 6, `useManualSave` 4, по 2-3 в `TagManagerView`, `TagFetchManualView`, `TagCategoriesView`, `ComicsEditorView`, `useAutoScan`, `ComicsWizardView`, `useComicsJob`, `FileBrowser`, `AutoFolderPicker`, `FilesTab`). Переноси поток осознанно; не утверждай blanket-правило, которое не соответствует действительности.
 - Не хардкодь цвета чипов, hex акцентов или радиусы; используй `categoryColors.ts` + янтарные токены + задокументированную шкалу радиусов.
 - Не вешай `backdrop-filter` / `backdrop-blur` на `.arg-card` или что-либо внутри `AutoResultsGrid.vue` — см. секцию GLASS выше и `__tests__/AutoResultsGridNoGlass.test.ts`.
 - Не добавляй путь роутера без синка `_LIVE_CM_SPA_PATHS`; гейт на `pages.py:315` отдаёт 404.

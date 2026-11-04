@@ -771,9 +771,10 @@ async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
 async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
     """Delete everything except users, comics, comic_pages, tag_aliases. Rescan in background.
 
-    ``tag_aliases`` is user-authored configuration (``~/.config/MediaVault`` is
-    its mirror), not media data, and is deliberately retained alongside the
-    tables the docstring always excepted.
+    ``tag_aliases`` is a legacy table with no writer and no reader since the
+    alias feature was removed; it is still deliberately retained here because
+    the schema rule is never to drop tables, and the SQL below only ever
+    deletes media/tag-index data.
 
     ``file_tags`` is deleted explicitly before ``files`` because its
     ``ON DELETE CASCADE`` never fires — ``PRAGMA foreign_keys`` is OFF. See

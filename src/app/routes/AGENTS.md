@@ -1,16 +1,18 @@
 # src/app/routes/ — HTTP-слой
 
-22 `.py` в git / **6280 LOC** (`git ls-files`; перемерено 2026-11-04 после pass 2c, замер — `wc -l`
-по всем файлам), плюс новый непроведённый по git `samples.py` (235) — итого 23 файла / 6515 LOC.
+**23 `.py` / 6340 LOC** (`find` + `wc -l`, перемерено 2026-11-04 после удаления фичи
+tag-aliases: `tag_aliases.py` 209 LOC ушёл вместе с 4 эндпоинтами, `tags.py` потерял
+`/api/tags/resolve` и 36 LOC, так что до прохода было 24 файла / 6549 LOC).
 Один модуль = один
 `APIRouter()` с именем `{name}_router`; саб-роутеры `comics/` — голые
 `router = APIRouter()`, ре-инклюжены 3× в `comics/__init__.py`.
-21 инстанс `APIRouter()` = 18 верхнего уровня + 3 comics саб-роутера, несущие **170** декораторов
-эндпоинтов (все 170 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170 до pass 2c:
-три плагинных роута в `admin.py` удалены, а `samples.py` вернул три.
+21 инстанс `APIRouter()` = 18 верхнего уровня + 3 comics саб-роутера, несущие **165**
+декораторов эндпоинтов (все 165 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170:
+три плагинных роута в `admin.py` удалены в pass 2c, а `samples.py` вернул три; затем 5 ушло с
+tag-aliases (4 в `tag_aliases.py` + `/api/tags/resolve`).
 Все 18 роутеров верхнего уровня импортируются и `include_router()`ятся ВНУТРИ `create_app()` —
 гард от циклических импортов. Только `realtime_router` получает `prefix='/api'`
-(`app/__init__.py:489`); всякий другой путь абсолютен в
+(`app/__init__.py`); всякий другой путь абсолютен в
 декораторе. Ноль `@app.exception_handler` здесь — единственные обработчики `app/__init__.py:382` и `:399`.
 
 ## ИНВЕНТАРЬ РОУТЕРОВ (замер: `wc -l`, декораторы эндпоинтов)
@@ -29,11 +31,11 @@
 | `samples.py` | 235 | 3 | Превью `sample_<32-hex>` → оригинал с сайта. `GET /api/samples` — только локальный обход ФС + чтение БД, БЕЗ сети; `GET /api/samples/{id}/original` — один удалённый lookup по `tags=md5:<hash>`; `POST /api/samples/{id}/replace` — единственный писатель (превью уезжает в `.mv-trash/`, оригинал занимает его путь, строка `files` пере-сканируется). `{id}` = sha256 пути, НЕ путь: в `files` нет колонки `id` (`path` — PRIMARY KEY), а неявный `rowid` VACUUM вправе перенумеровать. Логика — `services/replace_original.py` |
 | `realtime.py` | 224 | 2 | `/scan-progress` SSE (с `prefix='/api'`) + `/ws/scan` WS. НЕ auth-exempt: у SSE `Depends(require_auth):150`, WS проверяет сессионную куку до `accept()` и закрывает 1008 (`:196-201`). Оба всё ещё наследуют окно открытого доступа при нуле пользователей |
 | `comics/` | 888 | 16 | сабпакет: `__init__` 153/2, `crud` 319/8, `tags` 220/4, `metadata` 148/2, `common` 48/0. `tags.py:79-88` пишет comic-СТРАНИЦЫ в `files` с реальными PIL-размерами (только изображения), так что `?folder=comics` учитывает размеры; у каталога `comics`/`comic_pages` размеров НЕТ, и до `/api/gallery` он не доходит |
-| `tag_aliases.py` | 209 | 4 | CRUD + fetch `/api/tag-aliases` |
+| `tag_aliases.py` ~~209 / 4~~ | — | **УДАЛЁН** вместе с фичей tag-aliases: `GET/POST/DELETE /api/tag-aliases`, `POST /api/tag-aliases/fetch` (импорт с Danbooru), `_ALIAS_SOURCES`, `_MAX_FETCH_PAGES`. Таблица `tag_aliases` и ORM-модель `TagAlias` остались (никогда не DROP TABLE), но в 0 строк и без писателя/читателя |
 | `metrics.py` | 171 | 3 | `/metrics`, `/api/admin/metrics`, history. Также экспортирует `register_metrics_middleware` (вызывается из `app/__init__.py:300-301`) |
 | `admin_vue.py` | 157 | 5 | шелл `/admin`, `/api/admin-vue/{sources,ping-test,source-test}`; SSE-генераторы живут в `services/source_testing_streams.py` |
 | `tagfetch_comics.py` | 120 | 5 | `/api/comics/auto-tagfetch`, enrich-metadata, auto-fetch, auto-fetch-gallery, auto-fetch-all. 5 sync-вызовов `_admin_required(request)` |
-| `tags.py` | 144 | 4 | `/api/tags`, bulk, autocomplete, resolve |
+| `tags.py` | 108 | 3 | `/api/tags`, bulk, autocomplete. `/api/tags/resolve` удалён вместе с `services/tag_resolver.py` |
 | `vault.py` | 73 | 3 | Супервайзер Cryptomator: `/api/vault/{status,unlock,lock}` |
 | `__init__.py` | 4 | 0 | только маркер пакета — без роутера, ничего не ре-экспортирует |
 

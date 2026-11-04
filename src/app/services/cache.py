@@ -126,8 +126,7 @@ def invalidate_tag_read_caches(reason: str = '') -> None:
     """Blanket-clear горячих теговых чтений.
 
     Вызывается из write-путей: routes/tags.py (add/remove/bulk),
-    routes/tag_aliases.py (upsert/delete/fetch), POST /api/categories
-    (routes/tagfetch.py — категории/цвета/rename/delete_all).
+    POST /api/categories (routes/tagfetch.py — категории/цвета/rename/delete_all).
     """
     tag_read_cache.clear()
     log_debug('tag read caches invalidated (%s)', reason or 'unspecified')

@@ -27,11 +27,6 @@ export function createContentMgmtRouter(history: RouterHistory = createWebHistor
         component: () => import('./views/TagCategoriesView.vue'),
       },
       {
-        path: '/tag-aliases',
-        name: 'tag-aliases',
-        component: () => import('./views/TagAliasesView.vue'),
-      },
-      {
         path: '/comics',
         name: 'comics',
         component: () => import('./views/ComicsEditorView.vue'),

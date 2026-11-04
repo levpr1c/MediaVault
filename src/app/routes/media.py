@@ -1,4 +1,4 @@
-"""Media routes: gallery, browse, media file, thumbnail, fileinfo, similar, fetch_file.
+"""Media routes: gallery, browse, media file, thumbnail, fileinfo, fetch_file.
 
 Экспорт: media_router
 """
@@ -30,10 +30,9 @@ from ..schemas import (
     FileInfoResponse,
     GalleryResponse,
     PickFolderResponse,
-    SimilarResponse,
 )
 from ..services.media_fetch import fetch_file_tags
-from ..services.media_gallery import find_similar, query_gallery
+from ..services.media_gallery import query_gallery
 from ..services.media_helpers import (
     _cache_control_header,
     _list_dir_sync,
@@ -478,15 +477,6 @@ async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
     if not safe or not os.path.exists(safe):
         return JSONResponse(status_code=404, content={'error': 'file not found'})
     return await file_info(raw_path, safe, settings)
-
-
-@media_router.get('/api/similar', response_model=SimilarResponse)
-async def api_similar(request: Request, user: dict = Depends(require_auth)):
-    """Find similar images by tag intersection."""
-    path = request.query_params.get('path', '')
-    if not path:
-        return JSONResponse(status_code=400, content={'error': 'no path'})
-    return await find_similar(path)
 
 
 @media_router.get('/api/fetch_file', response_model=FetchFileResponse)

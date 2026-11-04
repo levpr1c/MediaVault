@@ -15,12 +15,10 @@ from ..auth import require_admin, require_auth
 from ..config import load_settings
 from ..helpers import log_debug_red, log_info
 from ..i18n import _t
-from ..schemas import (CheckMangaDirResponse, DownloadContentResult, DownloadMangaResult,
-                       MountCheckResponse, PluginSourcesResponse, TaskIdResponse, TaskStatusResponse)
-from ..services.content_search_download import _download_content, download_manga
+from ..schemas import (CheckMangaDirResponse, MountCheckResponse, PluginSourcesResponse,
+                       TaskIdResponse, TaskStatusResponse)
 from ..services.content_search_manga import check_manga_dir
 from ..services.content_search_gallery import (
-    fetch_gallery,
     fetch_joyreactor_gallery,
     fetch_nhentai_gallery,
     fetch_plugin_gallery,
@@ -104,56 +102,6 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
     return await fetch_plugin_gallery(site, manga_url)
 
 
-@content_search_router.get('/api/content-mgmt/search/gallery', response_model=dict)
-async def api_content_search_gallery(request: Request, user: dict = Depends(require_permission('search'))):
-    """Unified gallery endpoint dispatching to nhentai/joyreactor/plugin sources.
-
-    The ``plugin`` branch is accepted but always refuses (503) since pass 2c
-    removed plugin scrapers; nhentai and joyreactor are unaffected.
-
-    Query params:
-        source (required): nhentai | joyreactor | plugin
-        id    (conditional): gallery/post id for nhentai/joyreactor
-        url   (conditional): manga/gallery URL for plugin
-        type  (optional): manga | gallery | post
-        site  (optional): plugin site name (extracted from url if omitted)
-    """
-    source = (request.query_params.get('source') or '').strip().lower()
-    gallery_id = (request.query_params.get('id') or '').strip()
-    gallery_url = (request.query_params.get('url') or '').strip()
-    gallery_type_param = (request.query_params.get('type') or '').strip()
-
-    log_debug_red('[ContentSearch] gallery: source="%s" id="%s" url="%s" type="%s" user=%s',
-                  source, gallery_id, gallery_url[:80] if gallery_url else '', gallery_type_param, user.get('username', ''))
-
-    site = (request.query_params.get('site') or '').strip()
-    return await fetch_gallery(source, gallery_id, gallery_url, site)
-
-
-# ПРАВИЛО: GET не меняет состояние. У этого роутера нет CSRF-токена, а сессионная
-# кука уходит с ЛЮБЫМ top-level GET-переходом, поэтому кросс-сайтовая ссылка
-# (<a href>, <img>, window.location) заставила бы браузер аутентифицированного
-# пользователя выполнить запись. Загрузка создаёт каталог и файл в
-# media_dir/downloads_dir/<source>/ и индексирует строку в files, поэтому у неё
-# ровно один метод — POST. GET-вариант удалён; SPA зовёт POST
-# /api/content-mgmt/search/download или download-async.
-@content_search_router.post('/api/content-mgmt/search/download', response_model=DownloadContentResult)
-async def api_content_search_download_post(request: Request, user: dict = Depends(require_server_download())):
-    """Download a remote file (POST version)."""
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    url = (data.get('url') or '').strip()
-    source = (data.get('source') or '').strip()
-    tags_str = (data.get('tags') or '').strip()
-    tags_by_category = data.get('tags_by_category') or {}
-    post_id = str(data.get('post_id') or data.get('id') or '').strip()
-    log_debug_red('[ContentSearch] download(POST): source="%s" url="%s" tags=%d cats=%s user=%s',
-                  source, url[:80], len(tags_str.split(',')) if tags_str else 0,
-                  list(tags_by_category.keys()) if tags_by_category else [], user.get('username', ''))
-    return await _download_content(url, source, tags_str, tags_by_category, post_id)
-
-
 @content_search_router.get('/api/content-mgmt/search/check-manga-dir', response_model=CheckMangaDirResponse)
 async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_server_download())):
     """Check if a manga folder already exists for this gid."""
@@ -162,24 +110,6 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
     title = (request.query_params.get('title') or '').strip()
     log_debug_red('[ContentSearch] check_manga_dir: gid="%s" title="%s" user=%s', gid, title, user.get('username', ''))
     return await check_manga_dir(gid, title)
-
-
-@content_search_router.post('/api/content-mgmt/search/download-manga', response_model=DownloadMangaResult)
-async def api_content_search_download_manga(request: Request, user: dict = Depends(require_server_download())):
-    """Download all pages of an NHentai gallery into a subfolder."""
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-
-    (data.get('source') or '').strip()
-    gid = data.get('gid')
-    media_id = data.get('media_id')
-    num_pages = int(data.get('num_pages') or 1)
-    title = (data.get('title') or '').strip()
-    tags_str = (data.get('tags') or '').strip()
-    log_debug_red('[ContentSearch] download_manga: gid=%s media_id=%s pages=%d title="%s" user=%s',
-                  gid, media_id, num_pages, title, user.get('username', ''))
-    return await download_manga(gid, media_id, num_pages, title, tags_str)
 
 
 @content_search_router.post('/api/content-mgmt/search/download-async', response_model=TaskIdResponse)

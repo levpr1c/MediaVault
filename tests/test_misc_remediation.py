@@ -5,7 +5,8 @@ F-1  (HIGH): GET /api/settings leaked secret_key + API credentials to any
       secret_key/credentials/plugin_credentials stripped; admin sees full
       settings (the admin API-keys panel reads credentials from this GET).
 F-4  (HIGH): /api/nhentai/search + /api/ehentai/gallery were fully open.
-      Fix: Depends(require_auth) — 401 for anon, works for authed.
+      Both were later DELETED (no caller in any SPA); the auth gate they got
+      is moot, and the tests now assert the paths are gone (404).
 F-15 (LOW):  /setup password min length 4 → 8 (mirrors admin.py:257,341).
 F-17 (HIGH): /api/theme + /api/effects + /api/credential_status mutated
       settings.json / leaked credential recon without auth. Fix: require_auth.
@@ -141,45 +142,24 @@ def test_settings_post_keeps_fromimport_references_live(auth_client):
         ref.update(load_settings())
 
 
-# ── F-4: nhentai/ehentai endpoints require auth ─────────────────────────────
+# ── F-4: the bare nhentai/ehentai passthroughs are GONE ─────────────────────
 
 
-def test_nhentai_search_requires_auth(client):
-    """(F-4) anon GET /api/nhentai/search → 401."""
-    resp = client.get('/api/nhentai/search', params={'q': 'ladybug'})
-    assert resp.status_code == 401
+def test_nhentai_search_endpoint_is_gone(client, auth_client):
+    """(F-4) /api/nhentai/search was deleted (no caller in any SPA) — path is gone.
+
+    It used to be an auth-gated passthrough over ``backends.search_tags``; the
+    content-mgmt SPA searches nhentai through ``/api/content-mgmt/search``.
+    """
+    assert client.get('/api/nhentai/search', params={'q': 'ladybug'}).status_code == 404
+    assert auth_client.get('/api/nhentai/search', params={'q': 'ladybug'}).status_code == 404
 
 
-def test_nhentai_search_works_authed(auth_client, monkeypatch):
-    """(F-4) authed GET /api/nhentai/search → 200 (network mocked)."""
-    import backends
-
-    async def fake_search(site, query, page, settings):
-        return {'results': [{'id': 1, 'title': 'x'}], 'total': 1}
-
-    monkeypatch.setattr(backends, 'search_tags', fake_search)
-    resp = auth_client.get('/api/nhentai/search', params={'q': 'ladybug'})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()['total'] == 1
-
-
-def test_ehentai_gallery_requires_auth(client):
-    """(F-4) anon GET /api/ehentai/gallery → 401."""
-    resp = client.get('/api/ehentai/gallery', params={'gid': '1', 'token': 'abc'})
-    assert resp.status_code == 401
-
-
-def test_ehentai_gallery_works_authed(auth_client, monkeypatch):
-    """(F-4) authed GET /api/ehentai/gallery → 200 (network mocked)."""
-    from backends.api_raw import ApiRawBackend
-
-    async def fake_fetch(self, key, settings):
-        return {'gid': 1, 'title': 'gallery'}
-
-    monkeypatch.setattr(ApiRawBackend, '_fetch_ehentai', fake_fetch)
-    resp = auth_client.get('/api/ehentai/gallery', params={'gid': '1', 'token': 'abc'})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()['gid'] == 1
+def test_ehentai_gallery_endpoint_is_gone(client, auth_client):
+    """(F-4) /api/ehentai/gallery was deleted (no caller) — path is gone."""
+    params = {'gid': '1', 'token': 'abc'}
+    assert client.get('/api/ehentai/gallery', params=params).status_code == 404
+    assert auth_client.get('/api/ehentai/gallery', params=params).status_code == 404
 
 
 # ── F-15: /setup password min length 8 ──────────────────────────────────────

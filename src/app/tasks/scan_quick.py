@@ -134,12 +134,13 @@ async def quick_scan(force=False):
                                 folder_type = {gallery_dir: 'gallery', comics_dir: 'comics', dl_dir: 'downloads'}.get(first_dir, 'gallery')
                                 phash = await compute_dhash(full) if ftype == 'image' else ''
                                 # site из пути Downloads/<Site>/... (None вне конвенции); rating сканам неизвестен — не выдумываем (ПОЧЕМУ: rating приходит только от источника при скачивании).
+                                # files.content_rating не пишется вовсе: колонка остаётся объявленной и берёт NULL-дефолт.
                                 site = infer_site_from_path(rel)
                                 cf = classify_content_full(site, None, merged)
                                 await session.execute(
                                     # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
-                                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, content_rating, content_class, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :content_rating, :content_class, :source_site)'),
-                                    {'path': rel, 'name': f, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash, 'content_rating': cf['content_rating'], 'content_class': cf['content_class'], 'source_site': cf['source_site']}
+                                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, content_class, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :content_class, :source_site)'),
+                                    {'path': rel, 'name': f, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash, 'content_class': cf['content_class'], 'source_site': cf['source_site']}
                                 )
                                 count += 1
                             except Exception as e:

@@ -16,7 +16,7 @@ from ..config import DEFAULT_ROLE_PRESETS, _DB_PATH, load_settings, save_setting
 from ..database import get_async_session
 from ..helpers import log_debug_red, log_error
 from ..schemas import (AdminUsersResponse, DashboardResponse, OkResult, RolePresetsResponse,
-                       ScanLaunchResponse, ScanStatusResponse)
+                       ScanLaunchResponse)
 
 admin_router = APIRouter()
 
@@ -519,12 +519,6 @@ async def api_scan_folder(request: Request, user: dict = Depends(require_admin))
     return {'ok': True, 'async': True}
 
 
-@admin_router.get('/api/scan_status', response_model=ScanStatusResponse)
-async def api_scan_status(request: Request, user: dict = Depends(require_admin)):
-    from ..tasks import scan as scan_module
-    return {'scan_in_progress': scan_module._scan_in_progress}
-
-
 @admin_router.get('/api/admin/scan-progress', response_model=dict)
 async def api_admin_scan_progress(request: Request, user: dict = Depends(require_admin)):
     from ..tasks import scan as scan_module
@@ -620,20 +614,3 @@ async def api_admin_dashboard(request: Request, user: dict = Depends(require_adm
             'by_date': by_date_list,
             'recent_activity': recent_list,
         }
-
-
-@admin_router.get('/api/admin/backends/status', response_model=dict[str, bool])
-async def api_admin_backends_status(request: Request, user: dict = Depends(require_admin)):
-    from backends import BACKENDS
-    settings = load_settings()
-    result = {}
-    for name, backend in BACKENDS.items():
-        is_available = getattr(backend, 'is_available', None)
-        if is_available is not None:
-            try:
-                result[name] = is_available(settings)
-            except Exception:
-                result[name] = False
-        else:
-            result[name] = True
-    return result

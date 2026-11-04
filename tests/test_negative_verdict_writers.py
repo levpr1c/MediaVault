@@ -10,12 +10,15 @@ future scan with the reason `no_tags_found`, and it is only swept after
 `NEGATIVE_VERDICT_TTL_SECONDS`. One DNS failure therefore outranks the truth
 for a week, and the operator is shown a confident miss instead of an outage.
 
-THE THREE WRITERS THAT HAD NO REACHABILITY GATE
------------------------------------------------
+THE WRITERS THAT HAD NO REACHABILITY GATE
+------------------------------------------
 * `services/media_fetch.fetch_file_tags` — one manual fetch, one verdict.
 * `tasks/tagfetch_comics._comics_auto_tagfetch_bg` — `mark_auto_scanned` was
   called UNCONDITIONALLY, before the `has_tags` test, so a batch run stamped
-  every file as scanned even when both sources were dead.
+  every file as scanned even when both sources were dead. That coroutine is
+  GONE: its only entry point, `POST /api/comics/auto-tagfetch`, had zero callers
+  and was deleted, so its two tests went with it. `POST /api/comics/auto-fetch`
+  is the live comics path and it only creates comics — it fetches no tags.
 * `services/tagfetch_save.save_file` — guarded only by
   `source in ('r34','dan','both')`, which proves the CALLER reached for the
   network, not that the network ANSWERED.
@@ -52,7 +55,6 @@ import app.services.media_helpers as media_helpers_mod
 import app.services.tagfetch_save as save_mod
 import app.services.tagfetch_scan as scan_mod
 import app.state as app_state
-import app.tasks.tagfetch_comics as comics_mod
 from app.config import _DB_PATH
 
 # Unique per test so `api_cache` (a shared 512-entry TTLCache) never serves one
@@ -137,14 +139,12 @@ def _unreachable_answer(site: str, error: str = 'exception') -> dict:
     return payload
 
 
-def _install_fetch(monkeypatch, payloads: dict[str, dict], *, on_comics: bool = False) -> None:
+def _install_fetch(monkeypatch, payloads: dict[str, dict]) -> None:
     """Point `fetch_tags` at fixed per-site payloads.
 
-    `on_comics` selects WHICH module holds the name the caller resolves:
     `media_fetch` does `from backends import fetch_tags` inside the function
-    body, so its patch belongs on `backends`; `tagfetch_comics` binds the name
-    at module scope, so its patch belongs on the task module. Patching the
-    wrong one is a no-op that silently reaches the real network.
+    body, so its patch belongs on `backends`. Patching the wrong module is a
+    no-op that silently reaches the real network.
 
     No marker writer is ever patched. Every "did not write" assertion below
     reads the real DB, because a stubbed `mark_tags_not_found` would make them
@@ -156,7 +156,7 @@ def _install_fetch(monkeypatch, payloads: dict[str, dict], *, on_comics: bool = 
     async def _fake(site, md5, settings):
         return payloads[site]
 
-    monkeypatch.setattr(comics_mod if on_comics else backends, 'fetch_tags', _fake)
+    monkeypatch.setattr(backends, 'fetch_tags', _fake)
 
 
 def _install_probe(monkeypatch, *, unreachable: set[str]) -> None:
@@ -275,69 +275,6 @@ async def test_a_failed_danbooru_lookup_is_not_written_to_the_api_cache(tmp_path
     assert app_state.api_cache.get(f'{_MD5_PARTIAL}_r34') is not None, (
         'the genuine empty rule34 answer was dropped too — the guard is on emptiness, not on error'
     )
-
-
-# ── 3b. the comics batch ──────────────────────────────────────────────────
-
-
-async def test_comics_scan_withholds_a_verdict_and_does_not_stamp_auto_scan(tmp_path, monkeypatch):
-    """A dead source must not create a negative record OR block the retry.
-
-    Red before the fix: `mark_auto_scanned` ran unconditionally, before the
-    `has_tags` test, so a total outage marked every comic file as scanned AND
-    wrote `tags_found = 0` for each. The pair is doubly permanent — the verdict
-    survives `/api/clear_tag_cache` only as long as the `auto_scan` row does.
-
-    `Comics/` is behind `_safe_media_path`'s restricted-path gate; the sibling
-    suite resolves straight through it because neither test is about path
-    gating, and neither is this one.
-    """
-    media = str(tmp_path / 'media')
-    _write(media, _REL_COMICS)
-    monkeypatch.setitem(app_state.settings, 'media_dir', media)
-    monkeypatch.setattr(comics_mod, 'API_DELAY', 0)
-    monkeypatch.setattr(comics_mod, '_safe_media_path',
-                        lambda rel_path, settings: os.path.join(media, rel_path))
-    _install_fetch(monkeypatch, {'rule34': _unreachable_answer('rule34'),
-                                 'danbooru': _unreachable_answer('danbooru')}, on_comics=True)
-    _install_probe(monkeypatch, unreachable={'rule34', 'danbooru'})
-
-    snapshot = dict(app_state.scan_progress)
-    try:
-        await comics_mod._comics_auto_tagfetch_bg(media)
-    finally:
-        app_state.scan_progress.clear()
-        app_state.scan_progress.update(snapshot)
-
-    assert _verdict(_REL_COMICS) is None, (
-        f'the comics batch wrote a verdict for a dead source: {_verdict(_REL_COMICS)}'
-    )
-    assert not _scanned(_REL_COMICS), (
-        'the comics batch stamped auto_scan during an outage — the file would never be retried'
-    )
-
-
-async def test_comics_scan_with_a_reachable_empty_source_still_stamps_auto_scan(tmp_path, monkeypatch):
-    """The over-tightening guard for the comics batch."""
-    media = str(tmp_path / 'media')
-    _write(media, _REL_COMICS)
-    monkeypatch.setitem(app_state.settings, 'media_dir', media)
-    monkeypatch.setattr(comics_mod, 'API_DELAY', 0)
-    monkeypatch.setattr(comics_mod, '_safe_media_path',
-                        lambda rel_path, settings: os.path.join(media, rel_path))
-    _install_fetch(monkeypatch, {'rule34': _genuine_empty('rule34'),
-                                 'danbooru': _genuine_empty('danbooru')}, on_comics=True)
-    _install_probe(monkeypatch, unreachable=set())
-
-    snapshot = dict(app_state.scan_progress)
-    try:
-        await comics_mod._comics_auto_tagfetch_bg(media)
-    finally:
-        app_state.scan_progress.clear()
-        app_state.scan_progress.update(snapshot)
-
-    assert _verdict(_REL_COMICS) == (0,), f'a genuine comics miss stopped being recorded: {_verdict(_REL_COMICS)}'
-    assert _scanned(_REL_COMICS), 'a genuine comics miss did not mark the file scanned'
 
 
 # ── 3c. the manual save ───────────────────────────────────────────────────

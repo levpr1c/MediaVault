@@ -92,8 +92,6 @@ def test_user_server_fetch_403(user_client):
     assert resp.status_code == 403
     resp = user_client.post('/api/content-mgmt/search/download-async', json={})
     assert resp.status_code == 403
-    resp = user_client.post('/api/content-mgmt/search/download-manga', json={})
-    assert resp.status_code == 403
 
 
 def test_moderator_server_fetch_allowed(auth_client):

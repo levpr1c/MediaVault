@@ -1,4 +1,4 @@
-"""Tags routes: autocomplete, add/remove, bulk.
+"""Tags routes: autocomplete, add/remove.
 
 Экспорт: tags_router
 """
@@ -12,7 +12,7 @@ from sqlalchemy import text
 from ..auth import require_admin
 from ..database import get_async_session
 from ..services.cache import invalidate_tag_read_caches
-from ..schemas import OkResult, TagsMutateResult
+from ..schemas import TagsMutateResult
 from ..state import settings
 
 tags_router = APIRouter()
@@ -79,30 +79,3 @@ async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
         await session.commit()
     invalidate_tag_read_caches(reason=f'tags:{action}')
     return {'ok': True, 'tags': ','.join(sorted(tag_set))}
-
-
-# Массовое добавление/удаление тега для всех файлов.
-@tags_router.post('/api/tags/bulk', response_model=OkResult)
-async def api_tags_bulk(request: Request, admin_user: dict = Depends(require_admin)):
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    tag = data.get('tag', '').strip()
-    action = data.get('action', 'add')
-    if not tag:
-        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
-    async with get_async_session() as session:
-        rows = (await session.execute(text('SELECT path, tags FROM files'))).fetchall()
-        for file_path, existing_tags in rows:
-            tag_set = set(t.strip() for t in (existing_tags or '').split(',') if t.strip())
-            if action == 'add':
-                tag_set.add(tag)
-            else:
-                tag_set.discard(tag)
-            await session.execute(
-                text('UPDATE files SET tags = :tags WHERE path = :path'),
-                {'tags': ','.join(sorted(tag_set)), 'path': file_path},
-            )
-        await session.commit()
-    invalidate_tag_read_caches(reason=f'tags_bulk:{action}')
-    return {'ok': True}

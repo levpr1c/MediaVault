@@ -271,8 +271,6 @@ def test_download_endpoint_user_403(user_client):
     resp = user_client.post('/api/content-mgmt/search/download-async', json={})
     assert resp.status_code == 403
 
-    resp = user_client.post('/api/content-mgmt/search/download-manga', json={})
-    assert resp.status_code == 403
 
 
 def test_download_endpoint_admin_200(auth_client):

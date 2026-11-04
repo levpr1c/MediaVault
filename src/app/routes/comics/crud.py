@@ -1,4 +1,4 @@
-"""Comics CRUD routes: search, list, add, delete, get, update, split, merge.
+"""Comics CRUD routes: list, add, delete, get, update, split, merge.
 
 Экспорт: router
 """
@@ -14,38 +14,11 @@ from ...auth import require_admin, require_auth
 from ...database import get_async_session
 from ...helpers import log_error, log_info, log_info
 from ...schemas import (ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult,
-                        ComicSearchHit, ComicSplitResult, OkResult)
+                        ComicSplitResult, OkResult)
 from ..admin import require_permission
 from .common import _settings
 
 router = APIRouter()
-
-
-# ── Поиск комиксов по названию. ──
-
-@router.get('/api/comics/search', response_model=list[ComicSearchHit])
-async def api_comics_search(request: Request, user: dict = Depends(require_auth)):
-    q = (request.query_params.get('q', '') or '').strip().lower()
-    if not q:
-        return []
-    async with get_async_session() as session:
-        rows = (
-            await session.execute(
-                text('''
-                    SELECT c.id, c.title, c.cover_path, c.created_at,
-                      (SELECT file_path FROM comic_pages WHERE comic_id = c.id ORDER BY page_number LIMIT 1) as first_page
-                    FROM comics c
-                    WHERE LOWER(c.title) LIKE :q
-                    ORDER BY c.created_at DESC
-                '''),
-                {'q': '%' + q + '%'},
-            )
-        ).fetchall()
-    return [{
-        'id': r[0], 'title': r[1],
-        'cover': r[2] if r[2] else r[4],
-        'created_at': r[3]
-    } for r in rows]
 
 
 # ── Список всех комиксов. ──

@@ -107,19 +107,13 @@ def test_api_tags_add_remove_by_path(auth_client):
     assert _files_tags(rel) == ''
 
 
-def test_api_tags_bulk_updates_all_by_path(auth_client):
-    """POST /api/tags/bulk adds a tag to every files row by path."""
-    rels = ['comics/b1_bulk/001.jpg', 'comics/b1_bulk/002.jpg']
-    for rel in rels:
-        _seed_file(rel, tags='')
-
+def test_api_tags_bulk_endpoint_is_gone(auth_client):
+    """POST /api/tags/bulk was deleted (no caller in any SPA) — the path is gone."""
     resp = auth_client.post('/api/tags/bulk', json={'tag': 'bulk1', 'action': 'add'})
-    assert resp.status_code == 200, resp.text
-    for rel in rels:
-        assert _files_tags(rel) == 'bulk1'
+    assert resp.status_code == 404
 
 
-# ── B3: comic-level tags + pages reorder (plan phase-b B3) ──────────────
+# ── B3: comic-level tags (plan phase-b B3) ─────────────────────────────
 
 
 def _seed_comic_multi(auth_client, rel_paths: list[str]) -> int:
@@ -135,19 +129,6 @@ def _comic_tags(comic_id: int) -> str | None:
     try:
         row = conn.execute('SELECT tags FROM comics WHERE id = ?', [comic_id]).fetchone()
         return row[0] if row else None
-    finally:
-        conn.close()
-
-
-def _page_numbers(comic_id: int) -> dict[int, int]:
-    """Return {page_id: page_number} for a comic's pages."""
-    conn = _db()
-    try:
-        rows = conn.execute(
-            'SELECT id, page_number FROM comic_pages WHERE comic_id = ? ORDER BY page_number',
-            [comic_id],
-        ).fetchall()
-        return {r[0]: r[1] for r in rows}
     finally:
         conn.close()
 
@@ -175,56 +156,26 @@ def test_comic_tags_404_on_missing_comic(auth_client):
     assert resp.status_code == 404
 
 
-def test_reorder_flips_page_numbers(auth_client):
-    """reorder with reversed page_ids flips the stored page_number values."""
-    rels = [f'comics/b3_reorder/{i:03d}.jpg' for i in range(1, 4)]
+def test_reorder_endpoint_is_gone(auth_client):
+    """POST /api/comics/{id}/pages/reorder was deleted — the path is gone.
+
+    Ordering still persists: the editor reorders client-side (PageFilmstrip)
+    and saves the new order through ``/api/comics/update``, which reassigns
+    ``page_number = index + 1`` from ``paths``. That live path is pinned by
+    ``test_comics_update_diff.py::test_update_preserves_ids_reorder_and_adds``.
+    """
+    rels = [f'comics/b3_reorder_gone/{i:03d}.jpg' for i in range(1, 3)]
     for rel in rels:
         _seed_file(rel, tags='')
     comic_id = _seed_comic_multi(auth_client, rels)
 
-    before = _page_numbers(comic_id)
-    page_ids = list(before.keys())
-
-    resp = auth_client.post(f'/api/comics/{comic_id}/pages/reorder', json={'page_ids': list(reversed(page_ids))})
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {'ok': True}
-
-    after = _page_numbers(comic_id)
-    assert sorted(after.values()) == [1, 2, 3]
-    assert after[page_ids[-1]] == 1
-    assert after[page_ids[0]] == 3
-
-
-def test_reorder_400_on_wrong_id_set(auth_client):
-    """page_ids must equal the comic's page set exactly, else 400."""
-    rels = [f'comics/b3_reorder_bad/{i:03d}.jpg' for i in range(1, 3)]
-    for rel in rels:
-        _seed_file(rel, tags='')
-    comic_id = _seed_comic_multi(auth_client, rels)
-
-    page_ids = list(_page_numbers(comic_id).keys())
-
-    # subset of the real page set
-    resp = auth_client.post(f'/api/comics/{comic_id}/pages/reorder', json={'page_ids': page_ids[:1]})
-    assert resp.status_code == 400
-    # real id + a foreign id
-    resp = auth_client.post(
-        f'/api/comics/{comic_id}/pages/reorder',
-        json={'page_ids': [page_ids[0], 999999]},
-    )
-    assert resp.status_code == 400
-
-
-def test_reorder_404_on_missing_comic(auth_client):
-    """reorder on a nonexistent comic → 404 (comic existence checked first)."""
-    resp = auth_client.post('/api/comics/999999/pages/reorder', json={'page_ids': []})
+    resp = auth_client.post(f'/api/comics/{comic_id}/pages/reorder', json={'page_ids': []})
     assert resp.status_code == 404
 
 
 def test_comics_b3_endpoints_require_admin(client):
-    """Both B3 endpoints are admin-guarded: 401 without a session."""
+    """The comic-tags endpoint is admin-guarded: 401 without a session."""
     assert client.post('/api/comics/1/tags', json={'tags': 'solo'}).status_code == 401
-    assert client.post('/api/comics/1/pages/reorder', json={'page_ids': []}).status_code == 401
 
 
 def test_comics_list_endpoint_responds_and_format_correct(auth_client):

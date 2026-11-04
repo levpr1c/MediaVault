@@ -13,14 +13,16 @@ Endpoints gated:
     POST /api/auto_status      (api_auto_status)      — per-file tag status
     POST /api/check_status     (api_check_status)     — per-file tag status
     GET  /api/popular_tags     (api_popular_tags_get) — global tag counts
-    POST /api/popular_tags     (api_popular_tags_post)— contextual tag counts
     GET  /api/categories       (api_categories_get)   — tag categories/colors
   comics.py:
-    GET  /api/comics/search    (api_comics_search)    — search comics by title
     GET  /api/comics/list      (api_comics_list)      — list all comics
     POST /api/comics/get       (api_comics_get)       — comic detail + pages
 
 PoC: one test per endpoint — anon → 401; authed → works as before.
+
+Two endpoints in this file were DELETED after the F-14 pass because nothing
+called them: `POST /api/popular_tags` (the GET sibling is the live one) and
+`GET /api/comics/search`. Their tests now assert the paths are gone (404).
 """
 
 # ── tagfetch.py: /api/auto_status ────────────────────────────────────────────
@@ -71,20 +73,19 @@ def test_popular_tags_get_works_authed(auth_client):
     assert 'tags' in resp.json()
 
 
-# ── tagfetch.py: POST /api/popular_tags ──────────────────────────────────────
+# ── tagfetch.py: POST /api/popular_tags (DELETED) ────────────────────────────
 
 
-def test_popular_tags_post_requires_auth(client):
-    """(F-14) anon POST /api/popular_tags → 401."""
-    resp = client.post('/api/popular_tags', json={'paths': ['a.png']})
-    assert resp.status_code == 401
+def test_popular_tags_post_endpoint_is_gone(client, auth_client):
+    """(F-14) POST /api/popular_tags was deleted — only the GET sibling remains.
 
-
-def test_popular_tags_post_works_authed(auth_client):
-    """(F-14) authed POST /api/popular_tags → 200 with tags list."""
-    resp = auth_client.post('/api/popular_tags', json={'paths': []})
-    assert resp.status_code == 200, resp.text
-    assert 'tags' in resp.json()
+    The GET is the endpoint the SPA and the legacy gallery actually call; the
+    POST (contextual counts for a path list) had zero callers. The path itself
+    survives as GET-only, so the removed method answers 405, not 404.
+    """
+    assert client.post('/api/popular_tags', json={'paths': ['a.png']}).status_code == 405
+    assert auth_client.post('/api/popular_tags', json={'paths': []}).status_code == 405
+    assert auth_client.get('/api/popular_tags').status_code == 200
 
 
 # ── tagfetch.py: GET /api/categories ─────────────────────────────────────────
@@ -105,20 +106,17 @@ def test_categories_get_works_authed(auth_client):
     assert 'members' in data
 
 
-# ── comics.py: GET /api/comics/search ────────────────────────────────────────
+# ── comics.py: GET /api/comics/search (DELETED) ─────────────────────────────
 
 
-def test_comics_search_requires_auth(client):
-    """(F-14) anon GET /api/comics/search → 401."""
-    resp = client.get('/api/comics/search', params={'q': 'test'})
-    assert resp.status_code == 401
+def test_comics_search_endpoint_is_gone(client, auth_client):
+    """(F-14) /api/comics/search was deleted (no caller) — the path is gone.
 
-
-def test_comics_search_works_authed(auth_client):
-    """(F-14) authed GET /api/comics/search → 200 (empty q → [])."""
-    resp = auth_client.get('/api/comics/search', params={'q': ''})
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == []
+    It was an auth-gated title search; no SPA, `static/legacy/**` or template
+    ever called it, so the endpoint (and its auth contract) went with it.
+    """
+    assert client.get('/api/comics/search', params={'q': 'test'}).status_code == 404
+    assert auth_client.get('/api/comics/search', params={'q': 'test'}).status_code == 404
 
 
 # ── comics.py: GET /api/comics/list ──────────────────────────────────────────

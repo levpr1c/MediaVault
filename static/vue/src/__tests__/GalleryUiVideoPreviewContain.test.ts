@@ -164,15 +164,15 @@ afterEach(() => {
 
 describe('video preview · the box it is fitted into is a guess, and that is measured here', () => {
   it('a MEASURED row packs into the clip\'s own box; only an unmeasured one is square', () => {
-    // Dimensions now reach the DB for clips (`get_image_dimensions` probes ffprobe,
-    // `POST /api/backfill_video_dimensions` repairs the rows indexed before it), so the
-    // packer is handed the clip's real ratio instead of a degraded 1. This is the
+    // Dimensions now reach the DB for clips (`get_image_dimensions` probes ffprobe
+    // and every scan/tagfetch writer persists what it returns), so the packer is
+    // handed the clip's real ratio instead of a degraded 1. This is the
     // property that replaces the old "a 0/0 row packs into a SQUARE box" pin: that
     // square is no longer what a video row produces, it is only what an UNKNOWN
     // measurement still degrades to.
     const measured = packedVideoBox({ ...clip, width: 1920, height: 1080 })
     expect(measured.height / measured.width).toBeCloseTo(9 / 16, 6)
-    // Landscape, because the corpus is. The portrait clips the backfill writes must
+    // Landscape, because the corpus is. The portrait clips a scan writes must
     // land the same way — a packer that hardcoded a landscape ratio would fail here.
     const portrait = packedVideoBox({ ...clip, width: 750, height: 1334 })
     expect(portrait.height / portrait.width).toBeCloseTo(1334 / 750, 6)

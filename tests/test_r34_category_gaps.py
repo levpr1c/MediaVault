@@ -1,11 +1,17 @@
-"""Rule34/E621 category gap closures (GAP-1/2/4/6 audit follow-up).
+"""Rule34/E621 category gap closures (GAP-2/4/6 audit follow-up).
 
-Covers the four backend gaps where fetched tag categories were dropped:
-- GAP-1: comics auto-tagfetch sink stores typed rows (tag_info threaded)
+Covers the backend gaps where fetched tag categories were dropped:
 - GAP-2: find_originals response carries tag_info + rows eagerly stored
-- GAP-4: e621 tags_by_category persisted on download (both twins);
+- GAP-4: e621 tags_by_category persisted on the live bg download;
   realbooru/gelbooru stay heuristic-only (no invented types)
-- GAP-6: GET download honors post_id/id (no md5 re-lookup needed)
+- GAP-6: the download task honors post_id/id (no md5 re-lookup needed)
+
+GAP-1 (`_comics_auto_tagfetch_bg` threading tag_info) lost its subject: the
+endpoint that spawned it, `POST /api/comics/auto-tagfetch`, had zero callers and
+was deleted together with the coroutine, so its test went too. GAP-4/6 were
+retargeted from the deleted synchronous `_download_content` to the live
+`tasks/content_search_dl_file.bg_download_file`, because that is the only
+download path the SPA uses (the `-async` routes).
 
 All HTTP via httpx.MockTransport — no real network, no real keys.
 """
@@ -100,43 +106,6 @@ def _patch_media_settings(tmp_path):
     return media_root, _restore
 
 
-async def test_gap1_comics_sink_stores_typed_rows(install_transport, tmp_path, monkeypatch):
-    """Given r34 fetch with tag_info, When comics bg runs, Then typed rows stored."""
-    from app import state as app_state
-    from app.tasks import tagfetch_comics as comics_mod
-    from app.tasks.tagfetch_comics import _comics_auto_tagfetch_bg
-
-    tags = ['r34cg_comic_a', 'r34cg_comic_b']
-    info = [
-        {'tag': 'r34cg_comic_a', 'type': 'artist', 'count': 5},
-        {'tag': 'r34cg_comic_b', 'type': 'tag', 'count': 9},
-    ]
-    install_transport(_booru_handler(tags, info))
-    media_root, restore = _patch_media_settings(tmp_path)
-    rel = 'Comics/r34cg_comic.jpg'
-    (media_root / 'Comics').mkdir(exist_ok=True)
-    (media_root / rel).write_bytes(b'r34cg-comic-bytes')
-    # Neutralize the unrelated restricted-path gate (config._safe_media_path
-    # rejects ANY path under Comics/ when allow_restricted=False): GAP-1 is
-    # about tag_info threading, not path gating — resolve straight through.
-    monkeypatch.setattr(
-        comics_mod, '_safe_media_path', lambda rel_path, settings: str(media_root / rel_path))
-    try:
-        await _comics_auto_tagfetch_bg(str(media_root))
-    finally:
-        restore()
-        import hashlib
-
-        content_md5 = hashlib.md5(b'r34cg-comic-bytes').hexdigest()
-        app_state.md5_cache.pop(rel, None)
-        app_state.api_cache.pop(f'{content_md5}_r34', None)
-        app_state.api_cache.pop(f'{content_md5}_dan', None)
-    stored = _file_tags(rel)
-    assert stored is not None and all(t in stored for t in tags)
-    assert _row('r34cg_comic_a') == ('artist', 'rule34')
-    assert _row('r34cg_comic_b') == ('general', 'rule34')
-
-
 async def test_gap2_find_originals_carries_tag_info_and_stores(install_transport, tmp_path):
     """Given sample file + r34 tag_info, When task runs, Then result has tag_info + rows."""
     from app import state as app_state
@@ -174,28 +143,6 @@ async def test_gap2_find_originals_carries_tag_info_and_stores(install_transport
     assert _row('r34cg_orig_c') == ('copyright', 'rule34')
 
 
-async def test_gap4_e621_buckets_persisted_on_download(install_transport, tmp_path, monkeypatch):
-    """Given e621 buckets, When _download_content runs, Then source='e621' rows."""
-    from app.services import content_search_download as mod
-
-    def handler(request):
-        return httpx.Response(200, content=b'r34cg-e621-bytes')
-
-    install_transport(handler)
-    tmp_path.joinpath('.keep').write_text('mounted', encoding='utf-8')
-    monkeypatch.setattr(mod, 'load_settings', lambda: {
-        'media_dir': str(tmp_path), 'downloads_dir': 'Downloads',
-        'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
-    })
-    res = await mod._download_content(
-        'http://x/r34cg_e621.jpg', 'e621', 'r34cg_e621_a,r34cg_e621_b',
-        {'artist': ['r34cg_e621_a'], 'general': ['r34cg_e621_b']},
-    )
-    assert res['tags_saved'] is True
-    assert _row('r34cg_e621_a') == ('artist', 'e621')
-    assert _row('r34cg_e621_b') == ('general', 'e621')
-
-
 async def test_gap4_e621_buckets_persisted_on_bg_twin(install_transport, tmp_path, monkeypatch):
     """Given e621 buckets, When bg_download_file runs, Then source='e621' rows."""
     from app.tasks import content_search_dl_file as mod
@@ -218,8 +165,8 @@ async def test_gap4_e621_buckets_persisted_on_bg_twin(install_transport, tmp_pat
 
 
 async def test_gap4_realbooru_stays_heuristic_only(install_transport, tmp_path, monkeypatch):
-    """Given realbooru buckets, When download runs, Then no typed rows invented."""
-    from app.services import content_search_download as mod
+    """Given realbooru buckets, When the live bg download runs, Then no typed rows invented."""
+    from app.tasks import content_search_dl_file as mod
 
     def handler(request):
         return httpx.Response(200, content=b'r34cg-rb-bytes')
@@ -230,7 +177,7 @@ async def test_gap4_realbooru_stays_heuristic_only(install_transport, tmp_path, 
         'media_dir': str(tmp_path), 'downloads_dir': 'Downloads',
         'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
     })
-    res = await mod._download_content(
+    res = await mod.bg_download_file(
         'http://x/r34cg_rb.jpg', 'realbooru', 'r34cg_rb_a',
         {'artist': ['r34cg_rb_a']},
     )
@@ -238,9 +185,9 @@ async def test_gap4_realbooru_stays_heuristic_only(install_transport, tmp_path, 
     assert _row('r34cg_rb_a') is None
 
 
-async def test_gap6_get_download_honors_post_id(install_transport, tmp_path, monkeypatch, auth_client):
-    """Given GET download with post_id, When called, Then by-id lookup categorizes."""
-    from app.services import content_search_download as mod
+async def test_gap6_bg_download_honors_post_id(install_transport, tmp_path, monkeypatch):
+    """Given a post_id, When the live bg download runs, Then by-id lookup categorizes."""
+    from app.tasks import content_search_dl_file as mod
 
     seen_urls = []
     tags = ['r34cg_get_a', 'r34cg_get_c']
@@ -262,11 +209,10 @@ async def test_gap6_get_download_honors_post_id(install_transport, tmp_path, mon
         'gallery_dir': 'Gallery', 'comics_dir': 'Comics',
         'credentials': {'rule34': {'uid': '1', 'key': 'k'}},
     })
-    resp = auth_client.post('/api/content-mgmt/search/download', json={
-        'url': 'http://x/r34cg_get.jpg', 'source': 'r34',
-        'tags': ','.join(tags), 'post_id': '777',
-    })
-    assert resp.status_code == 200
+    res = await mod.bg_download_file(
+        'http://x/r34cg_get.jpg', 'r34', ','.join(tags), {}, '777',
+    )
+    assert res['tags_saved'] is True
     assert any('id=777' in u and 'fields=tag_info' in u for u in seen_urls), seen_urls
     assert _row('r34cg_get_a') == ('artist', 'rule34')
     assert _row('r34cg_get_c') == ('copyright', 'rule34')

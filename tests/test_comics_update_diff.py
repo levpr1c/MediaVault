@@ -1,9 +1,11 @@
 """Tests for differential comic update (task 12) and natural sort.
 
-Pins the existing reorder contract (baseline characterization), then adds
-failing-first tests for:
+Covers the differential update endpoint, which is also where page ORDER
+persists now that ``/api/comics/{id}/pages/reorder`` is gone (the editor
+reorders client-side and saves ``paths`` in its new order):
   - id-stability: surviving pages keep their row ids across update
   - removal: deleted pages are gone, remaining ids stable, numbering compacted
+  - reorder: the incoming ``paths`` order becomes page_number 1..N
   - natural sort: digits-in-string compared numerically (p2 < p10)
 
 Task 12: rewrite comics/update to diff pages instead of DELETE-all + re-INSERT.
@@ -40,87 +42,6 @@ def _page_map(comic_id: int) -> dict[str, tuple[int, int]]:
         return {r[2]: (r[0], r[1]) for r in rows}
     finally:
         conn.close()
-
-
-def _page_ids_ordered(comic_id: int) -> list[int]:
-    """Return [row_id] in current page_number order."""
-    conn = _db()
-    try:
-        rows = conn.execute(
-            'SELECT id FROM comic_pages WHERE comic_id = ? ORDER BY page_number',
-            [comic_id],
-        ).fetchall()
-        return [r[0] for r in rows]
-    finally:
-        conn.close()
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# 1. BASELINE CHARACTERIZATION — reorder contract (passes on unchanged code)
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-def test_reorder_wrong_id_set_returns_400(auth_client):
-    """Reorder with a subset or superset of page ids → 400.
-
-    Baseline characterization: this contract must remain intact after
-    the diff-update rewrite.
-    """
-    rels = [f'comics/diff_baseline/{i:03d}.jpg' for i in range(1, 4)]
-    for rel in rels:
-        conn = _db()
-        try:
-            conn.execute(
-                'INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [rel, os.path.basename(rel), 'image', 100, 0, '', 10, 10, 0],
-            )
-            conn.commit()
-        finally:
-            conn.close()
-    comic_id = _seed_comic(auth_client, rels)
-    all_ids = _page_ids_ordered(comic_id)
-
-    # Subset → 400
-    resp = auth_client.post(
-        f'/api/comics/{comic_id}/pages/reorder',
-        json={'page_ids': all_ids[:1]},
-    )
-    assert resp.status_code == 400
-
-    # Superset with foreign id → 400
-    resp = auth_client.post(
-        f'/api/comics/{comic_id}/pages/reorder',
-        json={'page_ids': all_ids + [999999]},
-    )
-    assert resp.status_code == 400
-
-
-def test_reorder_exact_id_set_succeeds(auth_client):
-    """Reorder with the exact id set in new order → 200, ids stable."""
-    rels = [f'comics/diff_baseline2/{i:03d}.jpg' for i in range(1, 4)]
-    for rel in rels:
-        conn = _db()
-        try:
-            conn.execute(
-                'INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [rel, os.path.basename(rel), 'image', 100, 0, '', 10, 10, 0],
-            )
-            conn.commit()
-        finally:
-            conn.close()
-    comic_id = _seed_comic(auth_client, rels, title='Baseline Reorder')
-    before = _page_map(comic_id)
-    ids_before = [before[p][0] for p in sorted(before.keys())]
-
-    resp = auth_client.post(
-        f'/api/comics/{comic_id}/pages/reorder',
-        json={'page_ids': list(reversed(ids_before))},
-    )
-    assert resp.status_code == 200
-    ids_after = _page_ids_ordered(comic_id)
-    assert ids_after == list(reversed(ids_before))
 
 
 # ═══════════════════════════════════════════════════════════════════════════

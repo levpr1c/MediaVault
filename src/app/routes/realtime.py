@@ -1,22 +1,20 @@
-"""Realtime endpoints: scan-progress streaming (SSE + WebSocket).
+"""Realtime endpoint: scan-progress streaming (SSE).
 
 Экспорт: realtime_router
 
 FastAPI StreamingResponse с Server-Sent Events для live-обновлений
-прогресса сканирования. WebSocket endpoint для альтернативного
-клиента. Поддерживает множественные подключения — каждый клиент
-получает свой progress stream через asyncio.Queue.
+прогресса сканирования. Поддерживает множественные подключения — каждый
+клиент получает свой progress stream через asyncio.Queue.
 """
 
 import asyncio
-import contextlib
 import json
 from collections.abc import AsyncGenerator
 
-from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
-from ..auth import _has_users, require_auth
+from ..auth import require_auth
 from ..helpers import log_error, log_info
 from ..state import spawn_task
 
@@ -172,53 +170,3 @@ async def api_scan_progress_sse(request: Request, user: dict = Depends(require_a
             'X-Accel-Buffering': 'no',
         },
     )
-
-
-# ── WebSocket Endpoint ────────────────────────────────────
-
-
-@realtime_router.websocket('/ws/scan')
-async def websocket_scan_progress(websocket: WebSocket) -> None:
-    """WebSocket endpoint: live scan progress stream.
-
-    Auth: проверка сессионной cookie ДО accept() — неаутентифицированные
-    подключения отклоняются (F-10). При отсутствии пользователей в БД —
-    open-access (как require_auth).
-
-    Альтернатива SSE — отправляет тот же прогресс через WebSocket.
-    Формат сообщений идентичен SSE: JSON dict.
-
-    Usage (JS):
-        const ws = new WebSocket(`ws://${location.host}/api/ws/scan`);
-        ws.onmessage = (e) => { const data = JSON.parse(e.data); ... };
-    """
-    # ── Auth gate (F-10): reject unauthenticated handshakes ─────────────
-    if await _has_users() and not websocket.session.get('authenticated'):
-        log_info('realtime: rejecting unauthenticated ws/scan connection')
-        await websocket.close(code=1008)  # policy violation — handshake denied
-        return
-
-    await websocket.accept()
-    q = await _broadcaster.subscribe()
-    try:
-        # Отправляем текущий статус сразу при подключении
-        current = await _broadcaster._get_progress()
-        await websocket.send_json(current)
-
-        while True:
-            try:
-                progress = await asyncio.wait_for(q.get(), timeout=15.0)
-                await websocket.send_json(progress)
-            except TimeoutError:
-                # Heartbeat — keeps connection alive
-                await websocket.send_json({'status': 'ping'})
-    except WebSocketDisconnect:
-        pass
-    except asyncio.CancelledError:
-        pass
-    except Exception as e:
-        log_error('realtime: websocket error: %s', e)
-        with contextlib.suppress(Exception):
-            await websocket.close()
-    finally:
-        await _broadcaster.unsubscribe(q)

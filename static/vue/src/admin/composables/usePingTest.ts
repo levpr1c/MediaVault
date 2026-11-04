@@ -1,4 +1,4 @@
-// Composable to run ping/source tests via SSE — supports legacy ping-test and new multi-step source-test
+// Composable to run source tests via SSE — the multi-step `/api/admin-vue/source-test` stream.
 
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -109,7 +109,7 @@ type SSEEvent =
 export function usePingTest() {
   const { t } = useI18n()
 
-  // ── Legacy state (backward-compat with old ping-test endpoint) ──
+  // ── Per-source rollup of the source-test stream ──
   const sources = ref<SourceInfo[]>([])
   const results = reactive<Record<string, PingResult>>({})
   const isRunning = ref(false)

@@ -15,32 +15,11 @@ from ..schemas import ScanLaunchResponse
 from ..services.tagfetch_helpers import _check_internet
 from ..state import settings, spawn_task
 from ..tasks.scan import _scan_in_progress, _scan_lock
-from ..tasks.tagfetch_comics import _comics_auto_create_bg, _comics_auto_tagfetch_bg
+from ..tasks.tagfetch_comics import _comics_auto_create_bg
 from ..tasks.tagfetch_comics_enrich import _comics_enrich_metadata_bg
 from ..tasks.tagfetch_gallery import _gallery_auto_tagfetch_bg
 
 tagfetch_comics_router = APIRouter()
-
-
-# Запуск comics auto-tagfetch (POST).
-@tagfetch_comics_router.post('/api/comics/auto-tagfetch', response_model=ScanLaunchResponse,
-                                  response_model_exclude_unset=True)
-async def api_comics_auto_tagfetch(request: Request):
-    auth = _admin_required(request)
-    if auth:
-        return auth
-    if not await _check_internet():
-        return JSONResponse(status_code=503, content={'error': 'No internet connection. Auto-tagfetch requires access to Rule34 and Danbooru APIs.'})
-
-    media_dir = settings.get('media_dir', '')
-    if not media_dir:
-        return JSONResponse(status_code=400, content={'error': 'no media dir'})
-
-    async with _scan_lock:
-        if _scan_in_progress:
-            return {'ok': True, 'async': True, 'skipped': 'scan_in_progress'}
-        spawn_task('comics-auto-tagfetch', _comics_auto_tagfetch_bg(media_dir))
-    return {'ok': True, 'async': True}
 
 
 @tagfetch_comics_router.post('/api/comics/enrich-metadata', response_model=ScanLaunchResponse,

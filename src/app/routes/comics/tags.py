@@ -1,4 +1,4 @@
-"""Comics tag routes: page tag/untag, comic tags, page reorder.
+"""Comics tag routes: page tag/untag, comic tags.
 
 Экспорт: router
 """
@@ -15,7 +15,7 @@ from sqlalchemy.engine import CursorResult
 from ...auth import require_admin
 from ...database import _categorize_r34_tag, get_async_session
 from ...helpers import log_error
-from ...schemas import OkResult, SetTagsResult, TagUntagResult
+from ...schemas import SetTagsResult, TagUntagResult
 from ...services.cache import invalidate_tag_read_caches
 from ...services.media_helpers import (
     _ensure_scan_results_table,
@@ -181,40 +181,8 @@ async def api_comics_set_tags(comic_id: int, request: Request, admin_user: dict 
     return {'ok': True, 'tags': tags}
 
 
-# ── Перестановка страниц комикса (page_number = index). ──
-
-@router.post('/api/comics/{comic_id}/pages/reorder', response_model=OkResult)
-async def api_comics_pages_reorder(comic_id: int, request: Request, admin_user: dict = Depends(require_admin)):
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    page_ids = data.get('page_ids')
-    if not isinstance(page_ids, list) or not all(isinstance(i, int) for i in page_ids):
-        return JSONResponse(status_code=400, content={'error': 'page_ids must be a list of ints'})
-    if len(page_ids) != len(set(page_ids)):
-        return JSONResponse(status_code=400, content={'error': 'page_ids must be unique'})
-    async with get_async_session() as session:
-        comic = (
-            await session.execute(
-                text('SELECT id FROM comics WHERE id = :comic_id'),
-                {'comic_id': comic_id},
-            )
-        ).fetchone()
-        if not comic:
-            return JSONResponse(status_code=404, content={'error': 'not_found'})
-        rows = (
-            await session.execute(
-                text('SELECT id FROM comic_pages WHERE comic_id = :comic_id'),
-                {'comic_id': comic_id},
-            )
-        ).fetchall()
-        db_ids = {r[0] for r in rows}
-        if set(page_ids) != db_ids:
-            return JSONResponse(status_code=400, content={'error': 'page_ids must match the comic page set'})
-        for idx, pid in enumerate(page_ids, start=1):
-            await session.execute(
-                text('UPDATE comic_pages SET page_number = :page_number WHERE id = :pid'),
-                {'page_number': idx, 'pid': pid},
-            )
-        await session.commit()
-    return {'ok': True}
+# ── Перестановка страниц живёт в POST /api/comics/update ──
+# Редактор (ComicsEditorView) сортирует страницы на клиенте (PageFilmstrip,
+# drag-to-reorder) и сохраняет их порядок массивом `paths`; `api_comics_update`
+# присваивает `page_number = index + 1` в порядке этого массива, поэтому
+# выделенный эндпоинт reorder был не нужен и удалён.

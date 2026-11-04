@@ -1,4 +1,4 @@
-"""Misc routes: similar, settings, nhentai, ehentai, credentials, theme/effects, files_without_tags, find_originals, download_original.
+"""Misc routes: settings, nhentai, ehentai, credentials, theme/effects, files_without_tags, find_originals, download_original.
 
 Thin router: business logic lives in services/settings_ops.py and
 services/download_original.py; background coroutine in tasks/find_originals.py.
@@ -159,16 +159,6 @@ async def setup_submit(request: Request):
     return resp
 
 
-# ── Similar ───────────────────────────────────
-
-
-@misc_router.get('/similar')
-async def similar_page(request: Request):
-    """Похожие изображения по пересечению тегов."""
-    s = load_settings()
-    return render_template(request, 'similar.html', page='similar', s=s)
-
-
 # ─── Settings ────────────────────────────────
 
 # The keys that never leave the server for a non-admin. `secret_key` is in the list
@@ -236,42 +226,6 @@ async def api_settings_post(request: Request):
         return JSONResponse(status_code=400, content={'error': 'no data'})
     is_admin = request.session.get('role') in ('admin', 'god')
     return apply_settings_update(data, is_admin=is_admin)
-
-
-# ─── NHentai / E-Hentai ──────────────────────
-
-
-@misc_router.get('/api/nhentai/search', response_model=dict)
-async def api_nhentai_search(request: Request, user: dict = Depends(require_auth)):
-    query = (request.query_params.get('q') or '').strip()
-    page = int(request.query_params.get('page') or '1')
-    if not query:
-        return JSONResponse(status_code=400, content={'error': 'no query'})
-    from backends import search_tags
-    log_debug('[NHentai API] search: query="%s" page=%d', query, page)
-    result = await search_tags('nhentai', query, page, load_settings())
-    n = len(result.get('results', []))
-    total = result.get('total', 0)
-    log_debug('[NHentai API] search: %d results, %d total for query="%s"', n, total, query)
-    if result.get('error'):
-        log_debug_red('[NHentai API] search ERROR: %s', result['error'])
-    return result
-
-
-@misc_router.get('/api/ehentai/gallery', response_model=dict)
-async def api_ehentai_gallery(request: Request, user: dict = Depends(require_auth)):
-    """Get E-Hentai gallery metadata via official API (gdata method)."""
-    gid = (request.query_params.get('gid') or '').strip()
-    token = (request.query_params.get('token') or '').strip()
-    if not gid or not token:
-        return JSONResponse(status_code=400, content={'error': 'Missing gid or token'})
-    from backends.api_raw import ApiRawBackend
-    backend = ApiRawBackend()
-    result = await backend._fetch_ehentai(f'{gid}:{token}', load_settings())
-    return result
-
-
-# ── API: Credentials ─────────────────────────
 
 
 @misc_router.get('/api/credential_status', response_model=CredentialStatusResponse)

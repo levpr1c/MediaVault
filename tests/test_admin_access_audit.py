@@ -431,13 +431,9 @@ def test_dashboard_and_metrics_and_users_list_work(auth_client):
     assert any(u['username'] == 'admin' for u in users.json()['users'])
 
 
-def test_backends_status_reports_every_backend(auth_client):
-    """GET /api/admin/backends/status возвращает bool по каждому бэкенду."""
-    resp = auth_client.get('/api/admin/backends/status')
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body, 'пустой ответ'
-    assert all(isinstance(v, bool) for v in body.values()), body
+def test_backends_status_endpoint_is_gone(auth_client):
+    """GET /api/admin/backends/status was deleted (only tests called it) → 404."""
+    assert auth_client.get('/api/admin/backends/status').status_code == 404
 
 
 # ── D. Аутентификация всех admin-эндпоинтов ────────────────────────────────
@@ -454,7 +450,6 @@ def test_backends_status_reports_every_backend(auth_client):
     ('GET', '/api/admin/role-presets', None),
     ('GET', '/api/admin/dashboard', None),
     ('GET', '/api/admin/metrics', None),
-    ('GET', '/api/admin/backends/status', None),
 ])
 def test_admin_endpoints_reject_anonymous(client, method, path, payload):
     """Ни один admin-эндпоинт не должен отвечать 2xx анонимно."""
@@ -466,7 +461,6 @@ def test_admin_endpoints_reject_anonymous(client, method, path, payload):
 @pytest.mark.parametrize('method,path,payload', [
     ('POST', '/api/admin/access', {'username': 'x_plain', 'password': 'pass1234', 'role': 'admin'}),
     ('DELETE', '/api/admin/access/1', None),
-    ('GET', '/api/admin/backends/status', None),
 ])
 def test_admin_endpoints_reject_non_admin_user(user_client, method, path, payload):
     """Обычный user (не admin) не должен проходить admin-гейт."""

@@ -1,14 +1,14 @@
-"""F-15 + F-33 remediation tests.
+"""F-15 remediation tests.
 
-F-15 (LOW): admin user create/update password min length 4 → 8.
+F-15 (LOW): admin user create/update password min length 4 -> 8.
   - Validation applies ONLY when SETTING a new password (create/update user),
-    NEVER at login — existing short-password users (e.g. fixture regular/pass123,
+    NEVER at login: existing short-password users (e.g. fixture regular/pass123,
     inserted via direct SQL) must still log in.
-F-33 (INFO): /api/admin/backends/status returns the real ApiRawBackend.is_available
-  value instead of a hardwired no-op `true`.
-"""
 
-from app.config import load_settings, save_settings
+F-33 (`/api/admin/backends/status` returning the real `ApiRawBackend.is_available`)
+lost its subject: the endpoint was deleted because only tests called it, so its
+four tests went with it.
+"""
 
 # ── F-15: password min length 8 on admin create/update ──────────────────────
 
@@ -70,49 +70,3 @@ def test_short_password_user_still_logs_in(user_client):
     """
     resp = user_client.get('/api/auth_status')
     assert resp.status_code == 200
-
-
-# ── F-33: real backend availability ─────────────────────────────────────────
-
-
-def _set_credentials(creds):
-    s = load_settings()
-    s['credentials'] = creds
-    save_settings(s)
-
-
-def test_backends_status_no_credentials_false(auth_client):
-    """(F-33) no credentials configured → api_raw reports unavailable."""
-    _set_credentials({})
-    resp = auth_client.get('/api/admin/backends/status')
-    assert resp.status_code == 200
-    data = resp.json()
-    # backward-compatible shape: {backend_name: bool}
-    assert isinstance(data, dict)
-    assert 'api_raw' in data
-    assert data['api_raw'] is False
-
-
-def test_backends_status_rule34_creds_true(auth_client):
-    """(F-33) rule34 uid+key configured → api_raw reports available."""
-    _set_credentials({'rule34': {'uid': 'u', 'key': 'k'}})
-    resp = auth_client.get('/api/admin/backends/status')
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data['api_raw'] is True
-
-
-def test_backends_status_danbooru_creds_true(auth_client):
-    """(F-33) danbooru login+key configured → api_raw reports available."""
-    _set_credentials({'danbooru': {'login': 'l', 'key': 'k'}})
-    resp = auth_client.get('/api/admin/backends/status')
-    assert resp.status_code == 200
-    assert resp.json()['api_raw'] is True
-
-
-def test_backends_status_partial_creds_false(auth_client):
-    """(F-33) partial rule34 creds (uid only) → still unavailable."""
-    _set_credentials({'rule34': {'uid': 'u'}})
-    resp = auth_client.get('/api/admin/backends/status')
-    assert resp.status_code == 200
-    assert resp.json()['api_raw'] is False

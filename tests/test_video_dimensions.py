@@ -1,17 +1,16 @@
 """Real video dimensions persist into ``files.width`` / ``files.height``.
 
 THE DEFECT. ``get_image_dimensions`` was PIL-only, so every clip resolved to
-``(0, 0)`` — and all 85 video rows in the live corpus carry exactly that.
-Downstream, ``getThumbRatio(0, 0)`` degrades to ``DEFAULT_RATIO`` (1), so
-``computeMasonry`` writes ``height = colWidth / 1``: a SQUARE box in which the
-clip's own ratio never appears. The true size was already on this machine —
-``services/thumbnail.py`` parses the real ``WxH`` out of ffmpeg's stderr and
-throws it away into a debug string.
+``(0, 0)``. Downstream, ``getThumbRatio(0, 0)`` degrades to ``DEFAULT_RATIO``
+(1), so ``computeMasonry`` writes ``height = colWidth / 1``: a SQUARE box in
+which the clip's own ratio never appears. The true size was already on this
+machine — ``services/thumbnail.py`` parses the real ``WxH`` out of ffmpeg's
+stderr and throws it away into a debug string.
 
-WHAT IS PINNED HERE, in two layers:
-* the PROBE (``get_image_dimensions`` → ffprobe), including its failure modes;
-* the BACKFILL ``POST /api/backfill_video_dimensions``, whose WHERE clause is
-  the only thing that repairs the 85 existing rows.
+WHAT IS PINNED HERE: the PROBE (``get_image_dimensions`` → ffprobe), including
+its failure modes. The scans and the tagfetch tasks persist what the probe
+returns; the one-shot ``POST /api/backfill_video_dimensions`` repair endpoint
+was deleted because nothing called it.
 
 The probe's contract is one-sided and deliberately so: EVERY failure path
 returns ``(0, 0)``. A hard failure would leak ``0/0`` straight back into the
@@ -24,10 +23,7 @@ garbage — it is GREEN from the first commit and must stay green.
 import subprocess
 
 import pytest
-from sqlalchemy import text
 
-from app.database import get_async_session
-from app.routes import db_mgmt as db_mgmt_mod
 from app.services import media_helpers as media_helpers_mod
 
 # Ground truth measured with ffprobe on the live corpus, in both orientations.
@@ -132,100 +128,3 @@ def test_a_video_ext_that_ffprobe_cannot_read_is_not_an_exception(tmp_path, monk
 
     _ffprobe(monkeypatch, raises=subprocess.SubprocessError('boom'))
     assert media_helpers_mod.get_image_dimensions(_clip(tmp_path)) == (0, 0)
-
-
-# ── the backfill ─────────────────────────────────────────────────────────
-
-_BACKFILL_ROWS = [
-    # path, type, width, height — one row per clause the WHERE has to honour.
-    ('Gallery/no-dims.mp4', 'video', 0, 0),
-    ('Gallery/half-dims.mp4', 'video', 1920, 0),
-    ('Gallery/already-dims.mp4', 'video', 480, 678),
-    ('Gallery/photo.png', 'image', 0, 0),
-]
-
-
-async def _seed(rows):
-    async with get_async_session() as session:
-        for path, ftype, w, h in rows:
-            await session.execute(
-                text('INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
-                     'VALUES (:path, :name, :type, 0, 0, "", :w, :h, 0)'),
-                {'path': path, 'name': path.rsplit('/', 1)[-1], 'type': ftype, 'w': w, 'h': h},
-            )
-        await session.commit()
-
-
-async def _read_dims():
-    async with get_async_session() as session:
-        rows = (await session.execute(text('SELECT path, width, height FROM files ORDER BY path'))).fetchall()
-    return {r[0]: (r[1], r[2]) for r in rows}
-
-
-async def _drop(rows):
-    async with get_async_session() as session:
-        for path, _ftype, _w, _h in rows:
-            await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': path})
-        await session.commit()
-
-
-async def test_the_backfill_updates_only_zero_dimension_video_rows(tmp_path, monkeypatch):
-    """Given a mixed corpus — When the backfill runs — Then only 0-dimension videos move.
-
-    The three untouched rows are the assertion: an already-dimensioned video
-    (its stored ratio is the user's indexed truth), a half-dimensioned video,
-    and an image row that happens to be 0/0 for an unrelated reason.
-    """
-    media_dir = tmp_path / 'vault'
-    for path, _ftype, _w, _h in _BACKFILL_ROWS:
-        f = media_dir / path
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(b'\x00' * 64)
-
-    monkeypatch.setattr(db_mgmt_mod, '_load_settings', lambda: {'media_dir': str(media_dir)})
-    _ffprobe(monkeypatch, _FakeResult(stdout='1920x1080\n'))
-
-    await _seed(_BACKFILL_ROWS)
-    try:
-        await db_mgmt_mod._backfill_video_dimensions()
-        wanted = {r[0] for r in _BACKFILL_ROWS}
-        got = {p: d for p, d in (await _read_dims()).items() if p in wanted}
-    finally:
-        await _drop(_BACKFILL_ROWS)
-
-    assert got['Gallery/no-dims.mp4'] == (1920, 1080)
-    assert got['Gallery/half-dims.mp4'] == (1920, 1080)
-    assert got['Gallery/already-dims.mp4'] == (480, 678)
-    assert got['Gallery/photo.png'] == (0, 0)
-
-
-async def test_the_backfill_skips_a_path_the_vault_gate_refuses_and_counts_it(tmp_path, monkeypatch, caplog):
-    """Given a locked vault — When the backfill walks the corpus — Then it skips and says so.
-
-    ``media_dir`` is a Cryptomator mount: while locked, ``_safe_media_path``
-    resolves nothing. A locked vault must not raise, must not be reported as
-    processed, and must not silently look like success.
-    """
-    media_dir = tmp_path / 'vault_locked'
-    media_dir.mkdir()
-    (media_dir / 'thumbs').mkdir()
-    # Rows exist in the DB, but NO file on disk — exactly the locked-vault shape.
-    rows = [('Gallery/locked-a.mp4', 'video', 0, 0), ('Gallery/locked-b.mp4', 'video', 0, 0)]
-
-    monkeypatch.setattr(db_mgmt_mod, '_load_settings', lambda: {'media_dir': str(media_dir)})
-    _ffprobe(monkeypatch, _FakeResult(stdout='1920x1080\n'))
-
-    await _seed(rows)
-    try:
-        with caplog.at_level('INFO'):
-            await db_mgmt_mod._backfill_video_dimensions()
-        wanted = {r[0] for r in rows}
-        got = {p: d for p, d in (await _read_dims()).items() if p in wanted}
-    finally:
-        await _drop(rows)
-
-    # Not processed, and NOT silently reported as success.
-    assert got == {'Gallery/locked-a.mp4': (0, 0), 'Gallery/locked-b.mp4': (0, 0)}
-    logged = '\n'.join(r.getMessage() for r in caplog.records)
-    assert '2' in logged
-    assert 'backfill_video_dimensions' in logged

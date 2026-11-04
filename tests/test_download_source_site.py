@@ -252,21 +252,12 @@ async def test_update_unknown_source_leaves_column_untouched(tmp_path):
     assert 'source_site' not in sql
 
 
-# ── Twins pass raw source through ────────────────────────────────────────
-
-
-async def test_single_file_sync_passes_raw_source(tmp_path, monkeypatch):
-    from app.services import content_search_download as mod
-
-    captured, fake = _index_capture()
-    monkeypatch.setattr(mod, 'index_downloaded_file', fake)
-    monkeypatch.setattr(mod, 'find_file_in_db', _no_existing)
-    monkeypatch.setattr(mod, 'load_settings', lambda: _tmp_settings(tmp_path))
-    monkeypatch.setattr(mod.httpx, 'AsyncClient', _FakeSingleClient)
-
-    res = await mod._download_content('http://x/f.jpg', 'r34', 'tag1', {})
-    assert not isinstance(res, dict) or res.get('tags_saved') is True
-    assert captured['source'] == 'r34'
+# ── The live tasks pass the raw source through ───────────────────────────
+#
+# The synchronous twins (`services.content_search_download._download_content`
+# and `.download_manga`) and their two tests were deleted with the synchronous
+# `POST /api/content-mgmt/search/download[-manga]` endpoints: the SPA only calls
+# the `-async` routes, which run `tasks/content_search_dl_{file,manga}`.
 
 
 async def test_single_file_async_twin_passes_raw_source(tmp_path, monkeypatch):
@@ -281,22 +272,6 @@ async def test_single_file_async_twin_passes_raw_source(tmp_path, monkeypatch):
     res = await mod.bg_download_file('http://x/f.jpg', 'dan', 'tag1', {})
     assert res['tags_saved'] is True
     assert captured['source'] == 'dan'
-
-
-async def test_manga_sync_passes_nhentai(tmp_path, monkeypatch):
-    from app.services import content_search_download as mod
-
-    captured, fake = _index_capture()
-    fake_session = _FakeSession()
-    monkeypatch.setattr(mod, 'index_downloaded_file', fake)
-    monkeypatch.setattr(mod, 'find_file_in_db', _no_existing)
-    monkeypatch.setattr(mod, 'load_settings', lambda: _tmp_settings(tmp_path))
-    monkeypatch.setattr(mod, 'get_async_session', lambda: _FakeSessionCM(fake_session))
-    monkeypatch.setattr(mod.httpx, 'AsyncClient', _FakeMangaClient)
-
-    res = await mod.download_manga('99', '1', 1, 'T', 'front')
-    assert res['ok'] is True
-    assert captured['source'] == 'nhentai'
 
 
 async def test_manga_async_twin_passes_nhentai(tmp_path, monkeypatch):

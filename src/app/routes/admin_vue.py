@@ -1,4 +1,4 @@
-"""Admin Vue SPA routes: /admin page + Ping Test SSE + Sources API.
+"""Admin Vue SPA routes: /admin page + Sources API + Source Test SSE.
 
 Экспорт: admin_vue_router
 
@@ -25,7 +25,7 @@ from ..services.source_testing import (
     _SOURCE_PING_URLS,
     _VALID_TESTS,
 )
-from ..services.source_testing_streams import ping_stream, source_test_stream
+from ..services.source_testing_streams import source_test_stream
 
 __all__ = ['admin_vue_router', '_SOURCE_BASE_URLS', '_SOURCE_PING_URLS']
 
@@ -88,20 +88,6 @@ async def api_admin_vue_sources(request: Request, user: dict = Depends(require_a
             sources.append({'id': src_id, 'name': src_id.capitalize(), 'type': 'builtin', 'capabilities': caps})
 
     return {'sources': sources}
-
-
-@admin_vue_router.get('/api/admin-vue/ping-test')
-async def api_admin_vue_ping_test(request: Request, user: dict = Depends(require_admin)):
-    """SSE stream: ping each source with a random tag, measure latency + download speed."""
-    return StreamingResponse(
-        ping_stream(request),
-        media_type='text/event-stream',
-        headers={
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
-            'X-Accel-Buffering': 'no',
-        },
-    )
 
 
 @admin_vue_router.get('/api/admin-vue/source-test')

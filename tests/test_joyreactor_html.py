@@ -400,15 +400,18 @@ async def test_gallery_endpoint_writes_prefetch_cache(monkeypatch):
 
 
 async def test_unified_gallery_writes_prefetch_cache(monkeypatch):
-    from app.routes.content_search import api_content_search_gallery
+    from app.routes.content_search import api_content_search_joyreactor_gallery
     from app.services.content_search_gallery import _jr_prefetch_cache, _jr_prefetch_cache_ts
 
     _jr_prefetch_cache.clear()
     _jr_prefetch_cache_ts.clear()
     _patch_jr_gallery_deps(monkeypatch)
 
-    request = SimpleNamespace(query_params={"source": "joyreactor", "id": "42"})
-    result = await api_content_search_gallery(request, user={"username": "admin"})
+    # The unified `/api/content-mgmt/search/gallery` dispatcher was deleted (no
+    # caller — the SPA hits the per-source siblings directly); this is the
+    # joyreactor sibling it delegated to, and the prefetch cache is written there.
+    request = SimpleNamespace(query_params={"id": "42"})
+    result = await api_content_search_joyreactor_gallery(request, user={"username": "admin"})
 
     assert result is not None
     assert result["total_pages"] == 2

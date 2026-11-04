@@ -1,6 +1,6 @@
-"""Media gallery queries: paginated gallery + similar-by-tags.
+"""Media gallery queries: paginated gallery.
 
-Экспорт: query_gallery, find_similar
+Экспорт: query_gallery
 """
 
 import os
@@ -237,33 +237,3 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
     except Exception as e:
         log_error('api_gallery: %s', e)
         return JSONResponse(status_code=500, content={'error': str(e)})
-
-
-async def find_similar(path: str) -> dict | JSONResponse:
-    """Find similar images by tag intersection (api_similar helper)."""
-    if not os.path.exists(_DB_PATH):
-        return {'results': []}
-    # text() с явными колонками, НЕ select(File): живая БД files имеет 11 колонок
-    # без content_rating/content_class/source_site → ORM-запрос упал бы
-    # "no such column". Решение зафиксировано (см. api_gallery).
-    async with get_async_session() as session:
-        row = (await session.execute(text("SELECT tags FROM files WHERE path = :path"), {'path': path})).fetchone()
-        if not row or not row[0]:
-            return {'results': []}
-        tags = [t.strip() for t in row[0].split(',') if t.strip()]
-        if not tags:
-            return {'results': []}
-        similar = {}
-        for tag in tags:
-            result = await session.execute(text("""
-                SELECT path, tags FROM files
-                WHERE (',' || tags || ',') LIKE ('%,' || :tag || ',%')
-                AND path != :path
-            """), {'tag': tag, 'path': path})
-            rows = result.fetchall()
-            for fpath, ftags in rows:
-                if fpath not in similar:
-                    similar[fpath] = {'path': fpath, 'overlap': 0, 'total_tags': len(ftags.split(',')) if ftags else 0}
-                similar[fpath]['overlap'] += 1
-    results = sorted(similar.values(), key=lambda x: x['overlap'], reverse=True)[:50]
-    return {'results': results}

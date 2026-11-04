@@ -157,35 +157,6 @@ async def api_popular_tags_get(request: Request, user: dict = Depends(require_au
     return payload
 
 
-# Популярные теги: POST — по конкретным путям.
-@tagfetch_router.post('/api/popular_tags', response_model=PopularTagsResponse)
-async def api_popular_tags_post(request: Request, user: dict = Depends(require_auth)):
-    """Return contextual tag counts for given paths."""
-    if not os.path.exists(_DB_PATH):
-        return {'tags': []}
-    data = await request.json()
-    paths = data.get('paths', []) if data else []
-    async with get_async_session() as session:
-        if paths:
-            placeholders = ', '.join(f':p{i}' for i in range(len(paths)))
-            params = {f'p{i}': p for i, p in enumerate(paths)}
-            rows = (await session.execute(
-                text(f'SELECT tags FROM files WHERE path IN ({placeholders}) AND tags IS NOT NULL AND tags != ""'),
-                params
-            )).fetchall()
-        else:
-            rows = []
-    counter = {}
-    for r in rows:
-        tag_str = r[0]
-        for t in tag_str.split(','):
-            t = t.strip()
-            if t:
-                counter[t] = counter.get(t, 0) + 1
-    sorted_tags = sorted(counter.items(), key=lambda x: -x[1])
-    return {'tags': [{'name': t, 'count': c} for t, c in sorted_tags]}
-
-
 # ── Единый эндпоинт категорий (GET — чтение) ──
 @tagfetch_router.get('/api/categories', response_model=CategoriesResponse)
 async def api_categories_get(request: Request, user: dict = Depends(require_auth)):

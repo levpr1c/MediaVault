@@ -1031,18 +1031,12 @@ def test_browse_open_access_confined_to_root(client, browse_root, monkeypatch):
     assert resp2.status_code == 200
 
 
-# ── F-4: /api/gallery + /api/similar require auth ───────────────────────
+# ── F-4: /api/gallery requires auth ─────────────────────────────────────
 
 
 def test_gallery_requires_auth(client):
     """F-4: anonymous GET /api/gallery → 401."""
     resp = client.get('/api/gallery', params={'page': 1})
-    assert resp.status_code == 401
-
-
-def test_similar_requires_auth(client):
-    """F-4: anonymous GET /api/similar → 401."""
-    resp = client.get('/api/similar', params={'path': 'x'})
     assert resp.status_code == 401
 
 

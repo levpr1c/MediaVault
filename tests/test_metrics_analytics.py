@@ -6,9 +6,13 @@ paths only — validation failures must NOT increment:
 
 (a) login admin → logins_total{device, role=admin}
 (b) content search → searches_total{source, type=tag|text}
-(c) download → downloads_total{site}; 400 → no increment
 (d) rescan/full → scans_total{kind=full}; media_dir unset → no increment
 (e) regenerate_thumbnails → thumb_regens_total{kind=all}
+
+(c) downloads_total{site} no longer has a caller-side test: its only subject was
+the synchronous `POST /api/content-mgmt/search/download`, which was deleted. The
+counter itself is still incremented by the four `-async` download routes and by
+`download_original`.
 
 Label assertions use ``REGISTRY.get_sample_value`` because
 ``collect_snapshot()`` returns aggregated sums (no per-label breakdown).
@@ -68,51 +72,6 @@ def test_b_searches_total_tag_and_text(auth_client, monkeypatch):
     resp = auth_client.get('/api/content-mgmt/search', params={'q': 'my big query', 'sites': 'r34,dan'})
     assert resp.status_code == 200
     assert _value('searches_total', text_labels) == before_text + 1
-
-
-def test_c_downloads_total_success_only(auth_client, tmp_path):
-    """(c) download → downloads_total{site=danbooru} +1; неудача → без инкремента.
-
-    Happy-path обходится без сети: файл уже существует в
-    media_dir/Downloads/Danbooru/, поэтому httpx-загрузка не выполняется.
-    """
-    labels = {'site': 'danbooru'}
-    before = _value('downloads_total', labels)
-    # media_dir не настроен → 400, счётчик не трогаем
-    orig = app_state.settings.get('media_dir', '')
-    app_state.settings['media_dir'] = ''
-    save_settings(dict(app_state.settings))
-    try:
-        resp = auth_client.post(
-            '/api/content-mgmt/search/download',
-            json={'url': 'http://example.com/pic.jpg', 'source': 'dan'},
-        )
-        assert resp.status_code == 400
-        assert _value('downloads_total', labels) == before
-    finally:
-        app_state.settings['media_dir'] = orig
-        save_settings(dict(app_state.settings))
-
-    media_dir = tmp_path / 'media'
-    target = media_dir / 'Downloads' / 'Danbooru'
-    target.mkdir(parents=True)
-    (target / 'pic.jpg').write_bytes(b'fake-jpeg-bytes')
-
-    orig = app_state.settings.get('media_dir', '')
-    app_state.settings['media_dir'] = str(media_dir)
-    save_settings(dict(app_state.settings))
-    try:
-        before = _value('downloads_total', labels)
-        resp = auth_client.post(
-            '/api/content-mgmt/search/download',
-            json={'url': 'http://example.com/pic.jpg', 'source': 'dan', 'tags': ''},
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json().get('exists') is True
-        assert _value('downloads_total', labels) == before + 1
-    finally:
-        app_state.settings['media_dir'] = orig
-        save_settings(dict(app_state.settings))
 
 
 def test_d_scans_total_full(auth_client, tmp_path):

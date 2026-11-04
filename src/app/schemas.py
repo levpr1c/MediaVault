@@ -59,16 +59,6 @@ class FileInfoResponse(BaseModel):
     tag_categories: dict[str, str] = {}
 
 
-class SimilarHit(BaseModel):
-    path: str = ''
-    overlap: int = 0
-    total_tags: int = 0
-
-
-class SimilarResponse(BaseModel):
-    results: list[SimilarHit] = []
-
-
 class FetchFileResponse(BaseModel):
     r34: list = []
     r34_image: str = ''

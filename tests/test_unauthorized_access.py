@@ -25,25 +25,20 @@ _ANON_API_DENIED: list[tuple[str, str]] = [
     ('GET', '/api/credential_status'),
     # Media
     ('GET', '/api/gallery'),
-    ('GET', '/api/similar?path=x'),
     ('GET', '/api/thumbnail?path=x'),
     ('GET', '/api/fileinfo?path=x'),
     ('GET', '/api/fetch_file?path=x'),
     # Tagfetch
     ('GET', '/api/popular_tags'),
-    ('POST', '/api/popular_tags'),
     ('POST', '/api/auto_status'),
     ('POST', '/api/check_status'),
     # Comics
-    ('GET', '/api/comics/search'),
     ('GET', '/api/comics/list'),
     ('POST', '/api/comics/get'),
     # Tags
     ('GET', '/api/tags/autocomplete'),
     ('POST', '/api/tags'),
     # Misc API
-    ('GET', '/api/nhentai/search?q=test'),
-    ('GET', '/api/ehentai/gallery?url=test'),
     ('POST', '/api/theme'),
     ('POST', '/api/effects'),
     ('GET', '/api/content-mgmt/files-without-tags'),
@@ -58,10 +53,8 @@ _ANON_API_DENIED: list[tuple[str, str]] = [
     ('GET', '/api/admin/role-presets'),
     ('GET', '/api/admin/access'),
     ('GET', '/api/admin/dashboard'),
-    ('GET', '/api/admin/backends/status'),
     ('GET', '/api/admin/scan-progress'),
     ('GET', '/api/admin-vue/sources'),
-    ('GET', '/api/admin-vue/ping-test'),
     # DB management
     ('GET', '/api/export_db'),
     ('POST', '/api/clear_thumb_cache'),
@@ -316,7 +309,6 @@ _USER_CLIENT_ADMIN_DENIED: list[tuple[str, str]] = [
     ('GET', '/api/admin/role-presets'),
     ('GET', '/api/admin/access'),
     ('GET', '/api/admin/dashboard'),
-    ('GET', '/api/admin/backends/status'),
     ('GET', '/api/admin/scan-progress'),
     ('GET', '/api/admin-vue/sources'),
     ('GET', '/api/export_db'),

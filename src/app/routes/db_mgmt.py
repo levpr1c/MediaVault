@@ -24,7 +24,7 @@ from starlette.responses import FileResponse
 
 from .. import state as _state
 from ..auth import _invalidate_users_cache, require_admin
-from ..config import _DB_PATH, _ensure_db_dir, _safe_media_path
+from ..config import _DB_PATH, _ensure_db_dir
 from ..config import load_settings as _load_settings
 from ..config import save_settings as _save_settings
 from ..database import _db_gate, async_engine, get_async_session
@@ -39,7 +39,6 @@ from ..schemas import CacheBusterResult, ImportDbResult, OkResult
 from ..services.backup import create_import_backup
 from ..services.cache import invalidate_tag_read_caches
 from ..services.db_index import meta_only_tags
-from ..services.media_helpers import get_image_dimensions as _get_image_dimensions
 from ..services.thumbnail import _get_thumbnail, _regen_all_thumbnails
 from ..tasks.scan import quick_scan as _quick_scan
 
@@ -336,80 +335,6 @@ async def api_generate_missing_thumbnails(request: Request, user: dict = Depends
     return {'ok': True}
 
 
-@db_mgmt_router.post('/api/backfill_video_dimensions', response_model=OkResult)
-async def api_backfill_video_dimensions(request: Request, user: dict = Depends(require_admin)):
-    """Probe every video row whose dimensions are unknown (async).
-
-    `get_image_dimensions` used to be PIL-only, so all 85 video rows carry
-    `0/0` and the gallery packs each of them into a square box. The scans now
-    persist real dimensions, but that only helps rows written AFTER the fix; this
-    repairs the ones already indexed. Returns immediately — the work is a
-    background task, exactly like its sibling `generate_missing_thumbnails`.
-    """
-    log_info('backfill_video_dimensions')
-    _state.spawn_task('backfill-video-dims', _backfill_video_dimensions())
-    return {'ok': True}
-
-
-# Commit granularity for the backfill: a batch, not the whole corpus, so a
-# cancelled or crashed run keeps what it already measured.
-_VIDEO_DIM_BATCH = 50
-
-
-async def _backfill_video_dimensions() -> None:
-    """Fill `files.width`/`height` for video rows that still read 0/0.
-
-    The WHERE is the whole point: `type='video' AND (width=0 OR height=0)`.
-    A row that already carries dimensions is left alone — that ratio is the
-    indexed truth, not something a re-probe gets to overwrite.
-    """
-    s = _load_settings()
-    async with get_async_session() as session:
-        rows = (
-            await session.execute(text("SELECT path FROM files WHERE type = 'video' AND (width = 0 OR height = 0)"))
-        ).fetchall()
-    total = len(rows)
-    log_info('backfill_video_dimensions: %d video rows with unknown dimensions', total)
-
-    updated = skipped = 0
-    batch: list[dict] = []
-
-    async def _flush() -> None:
-        if not batch:
-            return
-        async with get_async_session() as session:
-            for row in batch:
-                await session.execute(
-                    text('UPDATE files SET width = :w, height = :h WHERE path = :path'),
-                    {'w': row['w'], 'h': row['h'], 'path': row['path']},
-                )
-            await session.commit()
-        batch.clear()
-
-    for row in rows:
-        rel = row[0]
-        # media_dir is a Cryptomator mount: while locked, _safe_media_path
-        # resolves nothing. That is a SKIP to be counted, not an error to raise —
-        # the vault may simply not be mounted right now.
-        safe = _safe_media_path(rel, s)
-        if not safe:
-            skipped += 1
-            continue
-        w, h = await asyncio.to_thread(_get_image_dimensions, safe)
-        if w and h:
-            batch.append({'path': rel, 'w': w, 'h': h})
-            updated += 1
-        else:
-            skipped += 1
-        if len(batch) >= _VIDEO_DIM_BATCH:
-            await _flush()
-    await _flush()
-
-    log_info(
-        'backfill_video_dimensions: %d updated, %d skipped / %d total', updated, skipped, total
-    )
-
-
 # ── POST-start + GET-observe split for the thumbnail-regeneration SSE ──────
 #
 # The stream used to be a bare GET that regenerated every thumbnail (and
@@ -598,71 +523,6 @@ async def api_clear_tag_cache(request: Request, user: dict = Depends(require_adm
             await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
         log_info('clear_tag_cache: cleared api/md5/tag_read caches, scan_results + checkpoint')
     return {'ok': True}
-
-
-@db_mgmt_router.post('/api/reset_negative_verdicts', response_model=dict)
-async def api_reset_negative_verdicts(request: Request, user: dict = Depends(require_admin)):
-    """Drop ONLY the poisoned ``tags_found = 0`` verdicts and their retry latches.
-
-    The scoped sibling of :func:`api_clear_tag_cache`. That handler is unusable
-    for remediation: its ``DELETE FROM scan_results`` is UNSCOPED, so it destroys
-    the positive verdicts (the fetched progress that must survive) AND it never
-    touches ``auto_scan``, so it does not actually unblock the retry latch it was
-    pressed for. :func:`api_clear_tags` is worse for this purpose: it rewrites
-    ``files.tags`` and empties ``file_tags`` + ``tag_category_members``, i.e. the
-    exact data that has to stay.
-
-    ORDER IS THE CONTRACT. ``auto_scan`` is pruned FIRST because its sub-select
-    reads the paths that the second DELETE is about to remove; the other order
-    matches zero rows, leaves the latch engaged and reports a confident
-    ``cleared_auto: 0``. ``files``, ``file_tags``, ``tag_category_members``,
-    ``tag_categories``, ``thumbnail_cache`` and every ``tags_found = 1`` row are
-    never referenced by either statement.
-
-    Deliberately NOT an Alembic revision: a revision owns SCHEMA, while these
-    rows are per-vault DATA whose poisonedness is a property of network history
-    at a moment in time. A migration would fire on every future clone at upgrade
-    time with no way to know which verdicts were poisoned.
-
-    Returns counts rather than a bare ``{'ok': True}``: a destructive action that
-    reports how much it removed and how much it kept is auditable, and one that
-    only says OK is how the unscoped clears became mysteries.
-    """
-    log_info('reset_negative_verdicts')
-    _state.api_cache.clear()
-    _state.md5_cache.clear()
-    cleared_auto = cleared_negative = preserved_positive = 0
-    if os.path.exists(_DB_PATH):
-        async with get_async_session() as session:
-            cleared_auto = cast(
-                CursorResult,
-                await session.execute(
-                    text('DELETE FROM auto_scan WHERE path IN (SELECT path FROM scan_results WHERE tags_found = 0)')
-                ),
-            ).rowcount
-            cleared_negative = cast(
-                CursorResult, await session.execute(text('DELETE FROM scan_results WHERE tags_found = 0'))
-            ).rowcount
-            preserved_positive = (
-                await session.execute(text('SELECT COUNT(*) FROM scan_results WHERE tags_found = 1'))
-            ).scalar_one()
-            await session.commit()
-            # TRUNCATE checkpoint must run outside an open transaction
-            await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
-        log_info(
-            'reset_negative_verdicts: dropped %d negative verdicts + %d auto_scan latches, '
-            'preserved %d positive + checkpoint',
-            cleared_negative,
-            cleared_auto,
-            preserved_positive,
-        )
-    invalidate_tag_read_caches(reason='reset_negative_verdicts')
-    return {
-        'ok': True,
-        'cleared_auto': cleared_auto,
-        'cleared_negative': cleared_negative,
-        'preserved_positive': preserved_positive,
-    }
 
 
 @db_mgmt_router.post('/api/clear_database', response_model=OkResult)

@@ -384,8 +384,6 @@ var _i18nData = {
     settingsCleanDb: "Clean Database",
     settingsCleanDuplicates: "Clean Duplicates",
     settingsCleanTagCache: "Clean Tag Cache",
-    similarTo: "Similar to",
-    similarBtn: "Similar",
     allFiles: "All files",
     noResults: "No results",
 
@@ -719,8 +717,6 @@ var _i18nData = {
     settingsCleanDb: "Очистить БД",
     settingsCleanDuplicates: "Очистить дубликаты",
     settingsCleanTagCache: "Очистить кэш тегов",
-    similarTo: "Похоже на",
-    similarBtn: "Похожие",
     allFiles: "Все файлы",
     noResults: "Нет результатов",
 

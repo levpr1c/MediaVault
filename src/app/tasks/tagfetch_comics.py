@@ -1,225 +1,25 @@
 """Comics tagfetch background tasks — extracted from routes/tagfetch.py.
 
-Background coroutines for comics auto-tagfetch, comics auto-create, and comics
-metadata enrichment. No route handlers here.
+Background coroutine for comics auto-create. No route handlers here.
 """
 
 import asyncio
 import json
 import os
-import re
 import time
 from typing import cast
 
-import httpx
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from backends import fetch_tags
-
-from ..config import (
-    API_DELAY,
-    _MEDIA_EXTS,
-    _safe_media_path,
-    HTTP_TIMEOUT_MEDIUM,
-)
-from ..database import (
-    _NHENTAI_TYPE_MAP,
-    _ensure_categories,
-    _ensure_r34_categories,
-    _has_non_meta_tags,
-    find_file_in_db,
-    get_async_session,
-)
+from ..config import _MEDIA_EXTS
+from ..database import get_async_session
 from ..helpers import log_debug, log_error, log_info
-from ..state import settings
-from ..services.media_helpers import (
-    _md5_from_filename,
-    compute_md5,
-    get_file_type as _get_file_type,
-    get_image_dimensions as _get_image_dimensions,
-)
 from ..services.tagfetch_helpers import (
     _natural_sort_key,
     _walk_tree,
-    merge_tags,
 )
-from ..state import api_cache, md5_cache, scan_progress, scan_progress_lock, settings
-from ..tasks.scan import (
-    ensure_auto_scan_table,
-    ensure_scan_results_table,
-    get_auto_tags,
-    is_auto_scanned,
-    mark_auto_scanned,
-    mark_tags_found,
-    mark_tags_not_found,
-    was_tags_not_found,
-)
-
-
-async def _comics_auto_tagfetch_bg(media_dir):
-    """Walk Comics/ and Downloads/nHentai/, fetch tags via R34+Dan, save to DB."""
-    async with scan_progress_lock:
-        scan_progress['status'] = 'scanning'
-        scan_progress['type'] = 'comics_tagfetch'
-        scan_progress['current_folder'] = 'tagfetch'
-        scan_progress['total_folders'] = 0
-        scan_progress['folders_done'] = 0
-        scan_progress['error'] = ''
-    log_info('comics_auto_tagfetch: starting background task')
-
-    all_files = []
-    for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
-        for f in files:
-            if f.startswith('.'):
-                continue
-            rel = os.path.relpath(os.path.join(root, f), media_dir)
-            if rel.startswith('Comics/') or rel.startswith('Downloads/nHentai/'):
-                all_files.append(rel)
-
-    total = len(all_files)
-    log_info('comics_auto_tagfetch: found %d files', total)
-
-    await ensure_auto_scan_table()
-    await ensure_scan_results_table()
-
-    saved = errors = skipped = 0
-    for idx, rel_path in enumerate(all_files, 1):
-        try:
-            filepath = _safe_media_path(rel_path, settings)
-            if not filepath or not os.path.exists(filepath):
-                skipped += 1
-                continue
-
-            existing = await find_file_in_db(rel_path)
-            if existing and _has_non_meta_tags(existing['tags']):
-                skipped += 1
-                continue
-            # Ленивый импорт: обратное ребро scan_markers → этот модуль на
-            # уровне модуля образовал бы цикл (см. tagfetch_gallery.py).
-            from ..tasks.scan_markers import should_skip_scan
-
-            skip, _reason = await should_skip_scan(rel_path)
-            if skip:
-                skipped += 1
-                continue
-
-            fname_md5 = _md5_from_filename(os.path.basename(rel_path))
-            md5 = md5_cache.get(rel_path)
-            if not md5:
-                md5 = fname_md5 or await asyncio.to_thread(compute_md5, filepath)
-                md5_cache[rel_path] = md5
-
-            r34_result = await fetch_tags('rule34', md5, settings)
-            await asyncio.sleep(API_DELAY)
-            api_cache[f'{md5}_r34'] = r34_result
-            dan_result = await fetch_tags('danbooru', md5, settings)
-            await asyncio.sleep(API_DELAY)
-            api_cache[f'{md5}_dan'] = dan_result
-
-            r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-            dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
-
-            # Content MD5 fallback if filename-MD5 only hit one site
-            if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
-                content_md5 = await asyncio.to_thread(compute_md5, filepath)
-                if content_md5 != fname_md5:
-                    if not r34_tags:
-                        r34_result = await fetch_tags('rule34', content_md5, settings)
-                        await asyncio.sleep(API_DELAY)
-                        api_cache[f'{content_md5}_r34'] = r34_result
-                    if not dan_tags:
-                        dan_result = await fetch_tags('danbooru', content_md5, settings)
-                        await asyncio.sleep(API_DELAY)
-                        api_cache[f'{content_md5}_dan'] = dan_result
-                    r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                    dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
-
-            # Filename MD5 fallback if content MD5 found nothing
-            if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-                r34_result = await fetch_tags('rule34', fname_md5, settings)
-                await asyncio.sleep(API_DELAY)
-                api_cache[f'{fname_md5}_r34'] = r34_result
-                dan_result = await fetch_tags('danbooru', fname_md5, settings)
-                await asyncio.sleep(API_DELAY)
-                api_cache[f'{fname_md5}_dan'] = dan_result
-                r34_tags = r34_result.get('tags', []) if isinstance(r34_result, dict) else []
-                dan_tags = dan_result.get('tags', []) if isinstance(dan_result, dict) else []
-
-            all_tags = list(set(r34_tags + dan_tags))
-            has_tags = bool(all_tags)
-
-            # Пустой ответ может означать недоступность, а не промах. Импорт
-            # ленивый: tagfetch_scan тянет _do_lookup из этого пакета на уровне
-            # модуля, и прямой импорт замкнул бы цикл.
-            unreachable: list[str] = []
-            if not has_tags:
-                from ..services.tagfetch_scan import source_reachable
-
-                if not await source_reachable('rule34'):
-                    unreachable.append('rule34')
-                if not await source_reachable('danbooru'):
-                    unreachable.append('danbooru')
-
-            if has_tags:
-                await mark_auto_scanned(rel_path)
-                await mark_tags_found(rel_path)
-            elif not unreachable:
-                await mark_auto_scanned(rel_path)
-                await mark_tags_not_found(rel_path)
-            else:
-                log_error('comics_auto_tagfetch[%d/%d] %s: source unreachable (%s) — verdict withheld',
-                          idx, total, rel_path, '+'.join(unreachable))
-
-            if has_tags:
-                async with get_async_session() as session:
-                    existing_tags = existing['tags'] if existing else ''
-                    auto_tags_str = await get_auto_tags(filepath)
-                    auto_tags_list = [t for t in auto_tags_str.split(',') if t] if auto_tags_str else []
-                    merged = merge_tags(existing_tags, all_tags + auto_tags_list)
-
-                    if existing:
-                        await session.execute(text('UPDATE files SET tags = :tags WHERE path = :path'), {'tags': merged, 'path': rel_path})
-                    else:
-                        fname = os.path.basename(rel_path)
-                        ext = os.path.splitext(fname)[1].lower()
-                        ftype = _get_file_type(ext)
-                        size = os.path.getsize(filepath)
-                        mtime = int(os.path.getmtime(filepath))
-                        w, h = await asyncio.to_thread(_get_image_dimensions, filepath) if ftype in ('image', 'video') else (0, 0)
-                        await session.execute(
-                            # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
-                            text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) '
-                                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
-                            {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time())}
-                        )
-                    await session.commit()
-
-                if dan_tags:
-                    await _ensure_categories(dan_result)
-                if r34_tags:
-                    r34_info = r34_result.get('tag_info') if isinstance(r34_result, dict) else None
-                    await _ensure_r34_categories(r34_tags, r34_info)
-
-            if total > 0 and idx % 10 == 0:
-                async with scan_progress_lock:
-                    scan_progress['folders_done'] = idx
-                    scan_progress['total_folders'] = total
-                    scan_progress['current_folder'] = rel_path
-
-            saved += 1
-            log_debug('comics_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
-
-        except Exception as e:
-            log_error('comics_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
-            errors += 1
-
-    async with scan_progress_lock:
-        scan_progress['status'] = 'done'
-        scan_progress['folders_done'] = total
-        scan_progress['total_folders'] = total
-        scan_progress['current_folder'] = ''
-    log_info('comics_auto_tagfetch done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
+from ..state import scan_progress, scan_progress_lock, settings
 
 
 async def _comics_auto_create_bg(media_dir):

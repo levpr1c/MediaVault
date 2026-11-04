@@ -44,25 +44,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Bun is the package manager and the script runner; Node stays on PATH only so
+      # node-shebang bins (vite, vue-tsc, concurrently) always resolve. The npm cache
+      # block is gone because package-lock.json is gone.
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: npm
-          cache-dependency-path: static/vue/package-lock.json
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
 
       - name: Install dependencies
-        run: npm ci
+        run: bun install --frozen-lockfile
         working-directory: static/vue
 
+      # Direct equivalent of the old `npm audit --audit-level=high`: same
+      # --audit-level semantics, same npm advisory database. KNOWN RED as of
+      # 2026-11-04 for pre-existing advisories (vite 8.2.2, vue-i18n 11.4.10) —
+      # the npm command it replaced failed identically, so this is not a
+      # migration regression. Clearing it needs dependency bumps that are out of
+      # scope for this change; do not delete the step to "fix" CI.
       - name: Audit dependencies
-        run: npm audit --audit-level=high
+        run: bun audit --audit-level=high
         working-directory: static/vue
 
       - name: Test
-        run: npx vitest run
+        run: bunx vitest run
         working-directory: static/vue
 
       - name: Build
-        run: npm run build
+        run: bun run build
         working-directory: static/vue

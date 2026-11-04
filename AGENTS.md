@@ -251,9 +251,15 @@ Measured from the live DB on 2026-10-16 (`~/.local/share/MediaVault/MediaVaultDa
 
 ## FRONTEND FACTS
 - SIX independent builds: `vite.config.ts` (lightbox, IIFE) plus
-  `vite.{admin,mediavault,content-mgmt,settings,portal}.config.ts`. `npm run build` = `vue-tsc --noEmit`
+  `vite.{admin,mediavault,content-mgmt,settings,portal}.config.ts`. `bun run build` = `vue-tsc --noEmit`
   (gates all six), then the bare `vite build` (lightbox) SERIALLY first, then
   `concurrently --kill-others-on-fail` over the five `build:*` scripts — one SPA failing kills all.
+- **The frontend package manager is BUN (1.4.4), not npm.** `static/vue/bun.lock` (text format,
+  `lockfileVersion: 2`) is the lockfile of record; `bun install` migrated it from npm's
+  `package-lock.json` with an IDENTICAL resolution — 294/294 `name@version` specs, zero drift.
+  `package-lock.json` is still committed on purpose: `src/__tests__/motionPluginSources.ts:88` reads
+  its bytes (`LOCK_PATH`), and deleting it fails 4 assertions in `MotionPluginWiring.test.ts`. Nothing
+  installs from it any more; remove only together with that guard.
 - Tailwind v4 ONLY in lightbox and content-mgmt. **No `tailwind.config.*`, no `postcss.config.*`, no
   `@theme` anywhere.** The other four builds use hand-rolled `:root` blocks.
 - **Token dialects DIVERGE and are not portable.** `--accent`: portal `#6366f1`, mediavault/admin/
@@ -293,8 +299,10 @@ That file was deleted in pass 2c, so there is nothing left to correct.)_
 ## CONVENTIONS
 - **CI lives in `.gitea/workflows/` — there is no `.github/` at all.** `ci.yml` triggers only on the
   `v1.4.7.2-vue-ts` branch: backend = `uv sync` → `uv lock --check` → `uv run ruff check tests/` →
-  `uv run pytest tests/ -v`; frontend = `npm ci` → `npm audit --audit-level=high` → `npx vitest run` →
-  `npm run build`. **Playwright e2e is NOT run in CI.** `docs.yml` rebuilds MkDocs on `docs/**`.
+  `uv run pytest tests/ -v`; frontend = `bun install --frozen-lockfile` → `bun audit --audit-level=high` →
+  `bunx vitest run` → `bun run build`. **Playwright e2e is NOT run in CI.** `docs.yml` rebuilds MkDocs on
+  `docs/**`. The frontend audit gate is RED as of 2026-11-04 (vite 8.2.2, vue-i18n 11.4.10) under BOTH
+  `bun audit` and the `npm audit` it replaced — pre-existing, not a migration regression.
 - Ruff scope is `tests/` ONLY (`src/` is not linted): line-length 120, `select = E,F,W,I,UP,B,SIM`,
   `ignore = E501,B008,SIM108`, `per-file-ignores {"tests/conftest.py"=["E402"]}`. Single quotes come
   from the FORMATTER (`quote-style = "single"`), not the linter.
@@ -342,8 +350,8 @@ uv run python src/run.py                    # :5050, exclusive flock on {DB_DIR}
 uv run pytest tests/ -v                     # sequential = truth; coverage always on
 uv run pytest tests/ -q -n 8 -p xdist       # ~69s parallel, order-dependent failures appear
 uv run ruff check tests/                    # CI lint scope — GREEN as of 2026-10-16; src/ is not linted at all (127 errors if you try)
-cd static/vue && npm run build              # vue-tsc + 6 Vite builds → ../dist/ (lightbox first, then the 5 in parallel)
-cd static/vue && npm run test / test:e2e    # vitest / playwright (e2e needs a live :5050, and is NOT run in CI)
+cd static/vue && bun run build              # vue-tsc + 6 Vite builds → ../dist/ (lightbox first, then the 5 in parallel)
+cd static/vue && bun run test / test:e2e    # vitest / playwright (e2e needs a live :5050, and is NOT run in CI)
 uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site → build from repo ROOT only
 ```
 
@@ -368,8 +376,14 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   `test_auto_scan_excludes_managed_galleries.py` (3), `test_auto_scan_folders.py` (3),
   `test_metrics_endpoint.py` (1), `test_security_fixes.py` (3). The old "4 failures in
   `test_tagfetch_check_status.py`" no longer reproduce at all. Sequential is truth.
-- Frontend baseline **MEASURED 2026-10-16: `npx vitest run` = 132 passed files / 1649 passed tests /
-  0 failed, 2 expected-fail (1651 collected)**; `npm run type-check` exit 0. Still green — and bigger:
+- Frontend baseline **RE-MEASURED 2026-11-04 under bun 1.4.4: `bunx vitest run` = 133 passed files /
+  1662 passed tests / 1 failed, 2 expected-fail (134 files, 1665 collected)**; `bun run type-check`
+  exit 0; `bun run build` exit 0, all six bundles emitted. The one red suite is
+  `ComicViewerSpread.test.ts` and it is a SOURCE/test mismatch, not a toolchain one: `ComicViewer.vue`
+  gained a `Full screen` button inside `.cv-tool-group` (`:304-305`) and the test at `:104-107` still
+  expects exactly three labels. It fails identically under `npx vitest run`. The 2026-10-16 figure
+  (`132 passed files / 1649 passed tests / 0 failed`, `npx vitest run`) predates that button and the
+  two suites that arrived with it — still green — and bigger:
   the 2026-10-12 figure was 116 files / 1269 tests, and the whole growth is the `GalleryUi*` /
   `GalleryCore*` / `GalleryTile*` suites that arrived with the current gallery (untracked until
   `d24c926`, tracked since). There is

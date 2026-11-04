@@ -15,13 +15,13 @@ uv run pytest tests/ -v
 ## Vue unit — Vitest
 
 ```bash
-cd static/vue && npx vitest run
+cd static/vue && bunx vitest run
 ```
 
 ## Vue e2e — Playwright
 
 ```bash
-cd static/vue && npx playwright test
+cd static/vue && bunx playwright test
 ```
 
 ## Линтинг

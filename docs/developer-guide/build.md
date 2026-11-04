@@ -27,7 +27,7 @@ cd src && uv run alembic upgrade head
 ## Сборка фронтенда
 
 ```bash
-cd static/vue && npm run build   # → static/dist/lightbox.js
+cd static/vue && bun run build   # → static/dist/lightbox.js
 ```
 
 Перед релизом не забывай пересобирать фронтенд (`static/dist/`), если менял `static/vue/`.
@@ -35,7 +35,7 @@ cd static/vue && npm run build   # → static/dist/lightbox.js
 ## Чек-лист релиза
 
 - [ ] `uv run pytest tests/ -v` — зелёный
-- [ ] `cd static/vue && npm run build` — свежая сборка
+- [ ] `cd static/vue && bun run build` — свежая сборка
 - [ ] Документация в `docs/` обновлена
 - [ ] Коммиты на русском, теги/релиз на GitHub
 

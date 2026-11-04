@@ -20,7 +20,7 @@
 Сборка (6 независимых Vite-сборок):
 
 ```bash
-cd static/vue && npm run build     # → static/dist/: lightbox.js + admin/ + mediavault/ + content-mgmt/ + settings/ + portal/
+cd static/vue && bun run build     # → static/dist/: lightbox.js + admin/ + mediavault/ + content-mgmt/ + settings/ + portal/
 ```
 
 ## Content Management: архитектура

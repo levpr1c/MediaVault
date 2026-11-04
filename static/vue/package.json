@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build && concurrently --kill-others-on-fail --names admin,mediavault,content-mgmt,settings,portal \"npm:build:admin\" \"npm:build:mediavault\" \"npm:build:content-mgmt\" \"npm:build:settings\" \"npm:build:portal\"",
+    "build": "vue-tsc --noEmit && vite build && concurrently --kill-others-on-fail --names admin,mediavault,content-mgmt,settings,portal \"bun:build:admin\" \"bun:build:mediavault\" \"bun:build:content-mgmt\" \"bun:build:settings\" \"bun:build:portal\"",
     "build:admin": "vite build --config vite.admin.config.ts",
     "build:mediavault": "vite build --config vite.mediavault.config.ts",
     "build:content-mgmt": "vite build --config vite.content-mgmt.config.ts",

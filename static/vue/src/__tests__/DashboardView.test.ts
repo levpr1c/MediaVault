@@ -150,9 +150,13 @@ describe('DashboardView', () => {
     // recent_activity из /api/admin/dashboard
     expect(wrapper.text()).toContain('pic1.jpg')
     expect(wrapper.text()).toContain('vid2.mp4')
-    // грид recent files: карточки + пропорциональные превью + дата добавления
+    // грид recent files: карточки + фиксированный бокс превью + дата добавления
     expect(wrapper.findAll('.dash-recent-item')).toHaveLength(2)
-    expect(wrapper.find('.dash-recent-thumb').attributes('style')).toContain('800 / 600')
+    // бокс превью больше не зависит от width/height из БД (aspect-ratio в CSS, 4:3)
+    expect(wrapper.find('.dash-recent-thumb').attributes('style')).toBeUndefined()
+    // видео (/api/thumbnail для видео = 404) не рендерит <img> — только плейсхолдер
+    expect(wrapper.findAll('.dash-recent-thumb img')).toHaveLength(1)
+    expect(wrapper.find('.dash-recent-video-icon').exists()).toBe(true)
     expect(wrapper.text()).toContain('2026-01-01 12:00')
   })
 

@@ -54,6 +54,21 @@ function thumbnailUrl(path: string): string {
   return window.MediaVaultAPI ? window.MediaVaultAPI.thumbnailUrl(path) : `/api/thumbnail?path=${encodeURIComponent(path)}`
 }
 
+/* Видео: /api/thumbnail для видеофайлов отвечает 404 (`routes/media.py`
+   падает в `if ext in _VIDEO_EXTS: raise HTTPException(404)` после того,
+   как `get_thumbnail` вернул None), поэтому <img> для видео — это гарантированно
+   битая картинка и лишний запрос. Признак берём из payload: `files.type`
+   приходит как `filetype` = 'video' (живая БД), а на случай иного
+   источника — по расширению, как это делает `composables/useReaderMode.ts`
+   (VIDEO_EXTS = список из `src/app/config.py`). */
+const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.avi', '.mkv'])
+
+function isVideoItem(item: RecentActivityItem): boolean {
+  if (item.filetype.toLowerCase().startsWith('video')) return true
+  const dot = item.path.lastIndexOf('.')
+  return dot !== -1 && VIDEO_EXTS.has(item.path.slice(dot).toLowerCase())
+}
+
 /* ids элементов, чьё превью не загрузилось (битая миниатюра) — фолбэк на иконку. */
 const thumbFailed = ref<Set<number>>(new Set())
 
@@ -564,17 +579,15 @@ onUnmounted(() => {
           :class="{ 'dash-recent-item--link': item.path }"
           @click="openActivityFile(item)"
         >
-          <div
-            class="dash-recent-thumb"
-            :style="{ aspectRatio: item.width && item.height ? `${item.width}/${item.height}` : '4/3' }"
-          >
+          <div class="dash-recent-thumb">
             <img
-              v-if="item.path && !thumbFailed.has(item.id)"
+              v-if="item.path && !isVideoItem(item) && !thumbFailed.has(item.id)"
               :src="thumbnailUrl(item.path)"
               :alt="item.filename"
               loading="lazy"
               @error="onThumbError(item.id)"
             />
+            <PhVideo v-else-if="isVideoItem(item)" class="dash-recent-video-icon" aria-hidden="true" />
             <component :is="fileIcon(item.filetype)" v-else class="dash-recent-file-icon" />
           </div>
           <span class="dash-recent-filename" :title="item.filename">{{ item.filename }}</span>
@@ -854,10 +867,19 @@ onUnmounted(() => {
   background: color-mix(in srgb, var(--accent-glow) 60%, var(--surface2));
 }
 
-/* Превью: aspect-ratio задаётся инлайн-стилем из item.width/height (пропорции
-   файла, не квадрат); img вписывается целиком (object-fit: contain — НЕ cover). */
+/* Превью: ФИКСИРОВАННЫЙ бокс 4:3 — НЕ зависит от width/height из БД.
+   Почему так: серверный /api/thumbnail центр-кропит всё, что вне AR
+   [0.4286, 2.3333], до 21:9 (`services/thumbnail.py`), поэтому реальные
+   пропорции отданных байтов не равны item.width/height — бокс по БД
+   («пропорциональный») и картинка в нём расходились, а на 16 живых строках
+   и на видео расхождение было видно как «кривой» леттербокс.
+   Почему 4:3, а не 1:1: карточка грида шире, чем выше (minmax(160px,1fr)),
+   и 4:3 держит ряд компактным (три ряда recent-активности в одном экране),
+   а `contain` вписывает в него и портрет, и квадрат, и 21:9-кроп целиком.
+   Высота карточек при этом одинаковая — грид не «прыгает» при догрузке. */
 .dash-recent-thumb {
   width: 100%;
+  aspect-ratio: 4 / 3;
   border-radius: 6px;
   overflow: hidden;
   display: flex;
@@ -871,6 +893,15 @@ onUnmounted(() => {
   height: 100%;
   object-fit: contain;
   display: block;
+}
+
+/* Видео: плейсхолдер вместо 404-запроса превью. */
+.dash-recent-video-icon {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  color: var(--text2);
+  opacity: 0.9;
 }
 
 .dash-recent-file-icon {

@@ -97,7 +97,7 @@ describe('GAP-2 FilesTab preview chips', () => {
   it('chip color is server-verbatim (displayTags color, not the local map)', async () => {
     const w = mountTab([makeFile()])
     await flushPromises()
-    const chips = w.findAll('.tm-card-chips .tm-chip')
+    const chips = w.findAll('.tm-card-chips .cm-chip')
     expect(chips.length).toBeGreaterThan(0)
     const picasso = chips.find((c) => c.text() === 'picasso')!
     // #0a0b0c → rgb(10, 11, 12); local artist fallback would be 255,68,68.
@@ -109,7 +109,7 @@ describe('GAP-2 FilesTab preview chips', () => {
   it('category missing from displayTags falls back to the local map', async () => {
     const w = mountTab([makeFile()], [], { picasso: 'artist' })
     await flushPromises()
-    const picasso = w.findAll('.tm-card-chips .tm-chip').find((c) => c.text() === 'picasso')!
+    const picasso = w.findAll('.tm-card-chips .cm-chip').find((c) => c.text() === 'picasso')!
     expect(picasso.attributes('style') ?? '').toMatch(/255,\s*68,\s*68/)
     w.unmount()
   })

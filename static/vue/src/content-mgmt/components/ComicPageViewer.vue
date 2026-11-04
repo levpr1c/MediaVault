@@ -202,7 +202,7 @@ watch(() => props.show, (open) => {
                 <span
                   v-for="tag in (currentPageTags ?? [])"
                   :key="tag"
-                  class="cpv-chip cpv-chip--static cpv-tag-chip"
+                  class="cm-chip cm-chip--static cpv-tag-chip"
                   :style="chipStyle(tagColor?.(tag) ?? '#ccc')"
                 >
                   {{ tag }}
@@ -484,41 +484,6 @@ watch(() => props.show, (open) => {
   overflow-y: auto;
 }
 
-.cpv-chip {
-  max-width: 100%;
-  padding: 2px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-chip);
-  background: var(--chip-bg);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: grab;
-  transition: filter var(--transition), transform var(--transition);
-}
-
-.cpv-chip:hover {
-  filter: brightness(1.25);
-}
-
-.cpv-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.cpv-chip--static {
-  cursor: default;
-  font-size: 11px;
-}
-
-.cpv-chip--static:hover {
-  filter: none;
-}
-
 .cpv-tag-chip {
   display: inline-flex;
   align-items: center;
@@ -656,7 +621,6 @@ watch(() => props.show, (open) => {
   .cpv-modal-leave-active .cpv-panel,
   .cpv-btn,
   .cpv-page-nav,
-  .cpv-chip,
   .cpv-tag-input,
   .cpv-tag-suggestion {
     animation: none !important;

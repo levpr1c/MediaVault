@@ -1,8 +1,9 @@
 # content-mgmt SPA (`static/vue/src/content-mgmt/`)
 
-**38 код-файлов / 12084 LOC** (37 `.ts`/`.vue` = 11555 LOC, плюс `content-mgmt/style.css` 529), замерено
-`find` + `wc -l` на диске 2026-11-04 после удаления фичи tag-aliases (`views/TagAliasesView.vue` 243 LOC
-ушёл, было 39 / 12327). Раскладка: 7 маршрутизируемых вьюх, 15 компонентов, 10 композаблов (1 под `composables/fx/`), 1 хранилище + 1 со-расположенный тест хранилища, 1 api-клиент, 4 корневых файла, 1 таблица стилей. Сборка `vite.content-mgmt.config.ts` -> `dist/content-mgmt/assets/content-mgmt.{js,css}`, отдаётся через `templates/content-mgmt.html`. Вход `content-mgmt.ts` (18 строк): СНАЧАЛА `mountLightbox()` (`:11`, чтобы content-search мог водить общий лайтбокс), затем `createApp(ContentMgmtApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#app')` (`:18`). Шелл `ContentMgmtApp.vue` (494): сайдбар + топбар + `BrandWordmark` + `<RouterView/>`. Пара с бэкендом: `routes/tagfetch.py` + `routes/comics/` + `routes/tagfetch_comics.py`.
+**40 код-файлов / 12836 LOC** (39 `.ts`/`.vue` = 12122 LOC, плюс `content-mgmt/style.css` 714), перезамерено
+`find` + `wc -l` на диске 2026-11-04 после прохода «общий хром» (`components/common/GlyphIcon.vue` и
+`glyphs.ts` добавились; до него 38 / 12084, ещё раньше 39 / 12327 до удаления фичи tag-aliases).
+Раскладка: 7 маршрутируемых вьюх, 16 компонентов, 10 композаблов (1 под `composables/fx/`), 1 хранилище + 1 со-расположенный тест хранилища, 1 api-клиент, 4 корневых файла + `glyphs.ts`, 1 таблица стилей. Сборка `vite.content-mgmt.config.ts` -> `dist/content-mgmt/assets/content-mgmt.{js,css}`, отдаётся через `templates/content-mgmt.html`. Вход `content-mgmt.ts` (18 строк): СНАЧАЛА `mountLightbox()` (`:11`, чтобы content-search мог водить общий лайтбокс), затем `createApp(ContentMgmtApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#app')` (`:18`). Шелл `ContentMgmtApp.vue` (524): атмосфера (`.cm-bg` + `.cm-grain`) + сайдбар + стеклянный топбар + `<RouterView/>`. Пара с бэкендом: `routes/tagfetch.py` + `routes/comics/` + `routes/tagfetch_comics.py`.
 
 ## ТОКЕНЫ: `content-mgmt/style.css` — белая ворона
 
@@ -44,6 +45,60 @@ Tagfetch держит свои панели стеклянными карточ�
 **Один рецепт, один класс.** `.glass-panel` (конец `style.css`) — ЕДИНСТВЕННОЕ место, где рецепт записан; компоненты добавляют класс и снимают собственные `background`/`border`/`box-shadow`. `transition` на нём НЕТ нарочно — анимация собственного `backdrop-filter` контейнера перекрашивает всё позади него каждый кадр, поэтому гейтить под `prefers-reduced-motion` нечего, потому что ничего не движется.
 
 **Glass идёт только на ОБВЯЗКУ. `.arg-card` ЗАПРЕЩЁН.** `AutoResultsGrid.vue` рендерит `MasonryWall` из 220-px карточек, растущий без границ, пока идёт скан; `static/vue/AGENTS.md:81` запрещает `backdrop-filter` на поверхностях grid/тайлов, потому что 30-90 размытых плиток поверх анимированного `.tm-blob` — гарантированный джанк. Те карточки остаются плоскими: `--surface` + волосяная линия от `.file-card`. Обеспечено `__tests__/AutoResultsGridNoGlass.test.ts` — не «полезничай», добавляя glass результатам. Chrome, который glass ПОЛУЧАЕТ: `.asp`, `.afp`, `.fb`, `.fp-dd-list`, `.tf-card`, `.tfm-picker` / `.tfm-file-card` / `.tfm-source` / `.tfm-dbtags` / `.tfm-hpop`, и предупреждающие баннеры. Внутренние контролы (`.fp-root-btn`, `.fb-toolbar`) берут вместо этого плоскую полупрозрачную заливку — они живут ВНУТРИ glass-карточки и не должны становиться второй.
+
+## ОБЩИЙ ХРОМ: атмосфера, глифы, чипы, стеклянная шапка, 2026-11-04 (финальный проход)
+
+Четвёртый проход порта мокапа закрыл то, что оставили три предыдущих: обвязку, а не экраны.
+
+**Атмосфера — порт `AppBackground.vue`.** `ContentMgmtApp.vue` теперь рендерит `.cm-bg` (fixed, во весь
+вьюпорт, `z-index:-1`, фон `--bg`) с ДВУМЯ пятнами `.tm-blob--a` / `.tm-blob--b` (420/380px, blur 48px, дрейф
+`--blob-drift-a` 26s / `--blob-drift-b` 34s) и `.cm-grain` (SVG-feTurbulence, `mix-blend-mode: overlay`,
+`--grain-opacity` 0.05 / 0.035 светлая, `--z-grain:175` — НОВАЯ ступень между липким хромом 150 и подложкой
+200). Второе пятно было ИНДИГО `#6366f1`; оно УДАЛЕНО, а не перекрашено: мокап держит один оттенок («no second
+accent blob competing with it»), а индиго — акцент галереи. У `.cm-shell` больше НЕТ `background` (непрозрачный
+фон перекрыл бы fixed-слой); у `.cm-main` снят `isolation: isolate` — он был нужен только ради `z-index:-1`
+внутри main. Пауза дрейфа по `visibilitychange` в `ContentMgmtApp.vue` по-прежнему ищет `.tm-blob`.
+
+**`GlyphIcon` + `glyphs.ts` — порт набора глифов.** `components/common/GlyphIcon.vue` (один `<svg>`, штрих 1.7,
+`currentColor`, сетка 24×24) + `glyphs.ts` (данные; в этой сборке читаются 8 имён: пять пунктов навигации
+`tag`/`folder`/`bookOpen`/`plusCircle`/`cloudDownload` и три кнопки футера рельса `sun`/`moon`/`home`). Заменили
+фосфоровские `PhTag`/`PhFolderSimple`/`PhBookOpen`/`PhCloudArrowDown`/`PhPlusCircle`/`PhSun`/`PhMoon`/`PhHouse`
+в `ContentMgmtApp.vue`; остальные экраны остаются на `@phosphor-icons/vue` — набор расширяется одной строкой в
+`glyphs.ts`. Бренд-книжка в шапке НЕ переведена на глиф: она `fill`, а набор штриховой, и перерисовка сменила
+бы бренд в mediavault и settings тоже.
+
+**Стеклянная шапка — `chrome`-вариант ОБЩЕГО `shared/AppHeader.vue`.** Новый проп `chrome?: boolean` (по
+умолчанию false) навешивает `.app-header--chrome`: `--glass-bg` + хайрлайн `--glass-border` + `blur(--glass-blur)`,
+плашку бренда 32px (`--glass-border-strong` + `--accent-glow`) и display-кегль подписи. Ставит его ТОЛЬКО
+content-mgmt (`<AppHeader app="cm" chrome>`); mediavault и settings рендерятся как раньше. **Высота 56px не
+тронута намеренно**: её читает с диска `__tests__/GalleryUiHeaderClearance.test.ts` и сверяет с отступом фона
+галереи. `backdrop-filter` здесь РАЗРЕШЁН — это хром (одна крупная поверхность), запрет из `static/vue/AGENTS.md`
+касается сеток и плиток. Наведение/активное состояние пунктов навигации — язык мокапа `.sb-item` (одна заливка
+`--accent-glow`, различаются цветом текста и хайрлайном); `fx-underline` с пунктов снят — 2px-полоса рисовалась
+второй линией под хайрлайном пилюли.
+
+**Чипы: один рецепт `.cm-chip` вместо четырёх копий.** `style.css` заводит `.cm-chip` + `--drag` / `--static` /
+`--dense` / `--overflow` + контейнеры `.cm-chips` / `.cm-chips--dense`. Скоупед-копии удалены из
+`TagsSidebarPanel.vue` (`.tm-chip`), `tabs/FilesTab.vue` (`.tm-chip`, вторая копия), `ComicPageViewer.vue`
+(`.cpv-chip`) и `tagfetch/AutoResultsGrid.vue` (`.arg-chip`, плотный ярус 10px/1px 6px — размер чипа самого
+мокапа). Цвет по-прежнему ДАННЫЕ: каждый вызов передаёт `:style="chipStyle(color)"` из `shared/color.ts`.
+Фокус-кольцо чипов — `outline: 2px solid var(--accent)` (не `--focus-ring`: тёмное 2px-кольцо `var(--bg)` на
+`#121212` слабее аутлайна). Тесты, ассертившие старые селекторы, поправлены: `FilesTabCategory` и
+`AutoResultsGridCategory` (`.cm-chip`), `AutoResultsGridVideoBadge` (радиус читается из `.cm-chip` в `style.css`).
+
+**Токены (только добавление, второй `:root` после radius-тиров):** `--transition-fast` 0.15s · `--transition-slow`
+0.3s · `--spin-fast` 0.8s linear · `--sweep` 1.6s linear · `--focus-ring` = прежний литерал
+`.action-btn:focus-visible` (теперь единственное его место) · `--blob-drift-a/-b` · `--grain-opacity` · `--z-grain`.
+`--sweep` и `--spin-fast` пока НИКЕМ не прочитаны: литералы `1.6s`/`0.8s` стоят в файлах вне этого прохода
+(у прогресс-полосы к тому же `ease-in-out`, а не `linear`).
+
+**Замер цены атмосферы** (headless Firefox, программный рендер без GPU, 1440x900, дельты `requestAnimationFrame`,
+180-240 кадров, страница `/content-mgmt/tags`): без дрейфа и без зерна 16.6 ms/кадр; зерно ОДНО — 16.6 ms (то есть
+бесплатно, `mix-blend-mode: overlay` не стоит ничего); прежний рецепт (пятна 320/280 внутри main) 47.1 ms; новый
+(420/380 fixed + зерно) 54-56 ms; дрейф БЕЗ `scale()` 41.2 ms. Отдельно: анимация `BrandWordmark` уже стоила
+~14 ms сама по себе (16.6 → 31.1 ms без неё). Вывод: доминирует перерастеризация размытых пятен при `scale()`,
+а не зерно; `will-change: transform` не помог. Абсолютные числа пессимистичны (софтверный рендер), отношение —
+наблюдение.
 
 ## КОМИКСЫ: vision 2f (порт мокапа tagfetch), 2026-11-04
 

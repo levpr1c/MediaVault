@@ -9,10 +9,11 @@
  * inline markup; only the drag-start handler differs per tab and is
  * delegated to the parent via the `dragStart` emit.
  *
- * Styling note: scoped styles are copied here because parent-scoped CSS
- * does not reach into child component internals. The parent keeps its own
- * `.tm-search` / `.tm-chip` rules — they are still used by the toolbar
- * file search and static card/page-tag chips.
+ * Styling note: `.tm-search` stays local because parent-scoped CSS does not
+ * reach into child internals. The CHIP does not need a local copy any more:
+ * `.cm-chip` lives in `content-mgmt/style.css`, a GLOBAL class, so all four
+ * chip surfaces (this panel, file cards, page viewer, scan results) share one
+ * recipe instead of restating it per component.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -79,12 +80,12 @@ const searchValue = computed<string>({
           <span class="tm-cat-count">{{ cat.members.length }}</span>
         </header>
 
-        <div class="tm-chip-wrap">
+        <div class="cm-chips">
           <button
             v-for="tag in cat.members"
             :key="tag"
             type="button"
-            class="tm-chip"
+            class="cm-chip cm-chip--drag"
             :style="chipStyle(cat.color)"
             draggable="true"
             :title="tag"
@@ -231,46 +232,9 @@ const searchValue = computed<string>({
   flex-shrink: 0;
 }
 
-/* ── Draggable tag chips ── */
-.tm-chip-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.tm-chip {
-  max-width: 100%;
-  padding: 2px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-chip);
-  background: var(--chip-bg);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: grab;
-  transition: filter var(--transition), transform var(--transition), border-color var(--transition);
-}
-
-/* Hover is the only hint that a chip is draggable, so it brightens the fill
-   AND lifts the hairline; the grab cursor alone is easy to miss at this size. */
-.tm-chip:hover {
-  filter: brightness(1.25);
-  border-color: var(--border-light);
-}
-
-.tm-chip:active {
-  cursor: grabbing;
-  transform: scale(0.96);
-}
-
-.tm-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
+/* ── Тег-чипы ──
+   Рецепт — глобальный `.cm-chip` / `.cm-chip--drag` в `content-mgmt/style.css`;
+   здесь остаётся только то, что относится к этой панели. */
 
 /* ═══ Responsive ═══ */
 
@@ -292,12 +256,11 @@ const searchValue = computed<string>({
    brighten; the search ring is a ring, not a movement, but it is gated with
    them so nothing here responds to a pointer under `reduce`. */
 @media (prefers-reduced-motion: reduce) {
-  .tm-chip,
   .tm-search {
     transition: none !important;
   }
 
-  .tm-chip:active {
+  .cm-chip--drag:active {
     transform: none;
   }
 }

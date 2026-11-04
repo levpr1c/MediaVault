@@ -232,16 +232,16 @@ watch(() => props.results.length, () => {
             <div v-if="item.width && item.height" class="arg-dims">{{ item.width }}x{{ item.height }}</div>
 
             <!-- Tag preview chips -->
-            <div v-if="item.tags_by_category" class="arg-chips">
+            <div v-if="item.tags_by_category" class="arg-chips cm-chips cm-chips--dense">
               <span
                 v-for="(chip, ci) in buildChips(item)"
                 :key="ci"
-                class="arg-chip"
+                class="cm-chip cm-chip--dense"
                 :style="{ color: chip.color, background: chip.bg }"
               >
                 {{ chip.label }}
               </span>
-              <span v-if="overflowCount(item) > 0" class="arg-chip arg-chip--overflow">
+              <span v-if="overflowCount(item) > 0" class="cm-chip cm-chip--dense cm-chip--overflow">
                 +{{ overflowCount(item) }}
               </span>
             </div>
@@ -391,28 +391,15 @@ watch(() => props.results.length, () => {
   margin-top: 2px;
 }
 
+/* Тег-чипы: рецепт — глобальные `.cm-chip` / `.cm-chip--dense` в
+   `content-mgmt/style.css`. Здесь остаётся только то, что относится к этому
+   залу: отступ строки чипов и жёсткий потолок ширины плитки 220px. */
 .arg-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
   margin-top: 6px;
 }
 
-.arg-chip {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: var(--radius-chip);
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.arg-chips .cm-chip {
   max-width: 120px;
-}
-
-.arg-chip--overflow {
-  background: var(--surface3);
-  color: var(--text2);
 }
 
 .arg-source {

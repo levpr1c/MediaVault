@@ -13,6 +13,15 @@ import BrandWordmark from './BrandWordmark.vue'
  * (тёмная/светлая тема, токены style.css). Цвет уходит в CSS-переменную --brand
  * на корне хедера, не трогая глобальный токен приложения.
  *
+ * `chrome` — ОПЦИОНАЛЬНЫЙ стеклянный вариант шапки (порт `AppHeader.vue`
+ * мокапа tagfetch): тот же 56px-бар и те же кнопки, но фон — `--glass-bg`
+ * с блюром, бренд получает квадратную плашку 32px под глифом, а подпись
+ * продукта — display-кегль. Ставит его только content-mgmt (там живут
+ * `--glass-*`-токены); по умолчанию false, поэтому mediavault и settings
+ * рендерятся байт-в-байт как раньше. `height` НЕ трогаем: его читает с диска
+ * `__tests__/GalleryUiHeaderClearance.test.ts` и сверяет с отступом фона
+ * галереи.
+ *
  * Слоты:
  *   #nav     — навигация после бренда (MV: переключатель подаппов; CM: табы)
  *   #actions — доп. кнопки справа перед стандартными 3 (MV: «Галерея»;
@@ -28,8 +37,9 @@ const BRAND_COLORS: Record<AppId, string> = {
   cm: 'var(--accent)',
 }
 
-const props = withDefaults(defineProps<{ app: AppId; brand?: string }>(), {
+const props = withDefaults(defineProps<{ app: AppId; brand?: string; chrome?: boolean }>(), {
   brand: undefined,
+  chrome: false,
 })
 
 const { t, locale } = useI18n()
@@ -99,19 +109,21 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="app-header" :style="{ '--brand': brand }">
+  <header class="app-header" :class="{ 'app-header--chrome': chrome }" :style="{ '--brand': brand }">
     <div class="app-brand" role="button" tabindex="0" aria-label="MediaVault" @click="onBrandClick">
-      <svg
-        class="app-brand-icon"
-        :class="brandFx ? `app-brand-fx--${brandFx}` : undefined"
-        viewBox="0 0 24 24"
-        fill="currentColor"
-        aria-hidden="true"
-      >
-        <path
-          d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"
-        />
-      </svg>
+      <span class="app-brand-mark">
+        <svg
+          class="app-brand-icon"
+          :class="brandFx ? `app-brand-fx--${brandFx}` : undefined"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"
+          />
+        </svg>
+      </span>
       <BrandWordmark />
     </div>
 
@@ -165,12 +177,61 @@ onUnmounted(() => {
   -webkit-user-select: none;
 }
 
+.app-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .app-brand-icon {
   width: 22px;
   height: 22px;
   color: var(--brand);
   flex-shrink: 0;
   transition: transform var(--transition);
+}
+
+/* ── Стеклянная шапка (`chrome`) — визуальный паритет с мокапом ──
+   Только фон/хайрлайн/блюр и бренд-плашка: размеры бара (56px) и кнопок
+   остаются прежними. Блюр здесь РАЗРЕШЁН — это хром (одна крупная
+   поверхность), а не сетка/плитки, на которых `backdrop-filter` запрещён. */
+.app-header--chrome {
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--glass-bg);
+  border-bottom-color: var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+.app-header--chrome .app-brand {
+  gap: 10px;
+  padding: 0;
+  border-radius: var(--radius);
+}
+
+.app-header--chrome .app-brand:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Плашка бренда 32px, как `.hd-mark` мокапа: янтарный глиф в стеклянном
+   квадрате на `--accent-glow`. */
+.app-header--chrome .app-brand-mark {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius);
+  background: var(--accent-glow);
+}
+
+/* Подпись продукта — display-кегль мокапа. */
+.app-header--chrome :deep(.brand-wordmark) {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
 }
 
 /* ── Пасхалка: вращение (клики 2–4) ── */

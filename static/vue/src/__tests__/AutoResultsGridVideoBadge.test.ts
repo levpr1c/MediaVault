@@ -27,6 +27,13 @@ const SFC_SOURCE = readFileSync(
   'utf8',
 )
 
+/** The one chip recipe: `.cm-chip` in the build's global stylesheet. */
+const SHARED_CHIP_CSS = (() => {
+  const css = readFileSync(join(process.cwd(), 'src/content-mgmt/style.css'), 'utf8')
+  const m = css.match(/\.cm-chip\s*\{([^}]*)\}/)
+  return m ? m[1]!.replace(/\s+/g, ' ') : ''
+})()
+
 /** Extract a CSS rule block body by selector from the SFC source. */
 function cssBlock(selector: string): string {
   const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -129,9 +136,11 @@ describe('AutoResultsGrid — photo-first cards + VideoBadge', () => {
     expect(skel).toContain('inset: 0')
     expect(skel).toContain('animation: arg-thumb-pulse 1.6s ease-in-out infinite')
 
-    // Radii scale: chips 6px (now spelled with the named tier — same value);
-    // status badge sits top-LEFT (video badge owns top-right).
-    expect(cssBlock('.arg-chip')).toMatch(/border-radius:\s*(6px|var\(--radius-chip\))/)
+    // Radii scale: the chip recipe is the build-wide `.cm-chip` primitive in
+    // `content-mgmt/style.css` (this grid's own `.arg-chip` copy is gone), and
+    // its radius is the named chip tier. Status badge sits top-LEFT (video
+    // badge owns top-right).
+    expect(SHARED_CHIP_CSS).toMatch(/border-radius:\s*(6px|var\(--radius-chip\))/)
     const badgeCss = cssBlock('.arg-badge')
     expect(badgeCss).toContain('top: 6px')
     expect(badgeCss).toContain('left: 6px')

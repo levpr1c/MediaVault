@@ -158,6 +158,37 @@
   --accent-contrast:#ffffff;
 }
 
+/* ═══ Chrome tokens — final port pass (tagfetch mockup) — ADD-ONLY ═══
+   Four motion/state tokens the last lanes reported as MISSING while their
+   components were writing the value by hand, plus the drift durations and the
+   grain rung the atmosphere needs. Nothing here renames or re-values an
+   existing token; every consumer below still resolves to the same pixels.
+
+   `--focus-ring` is the box-shadow `.action-btn:focus-visible` already
+   spelled out literally (`0 0 0 2px var(--bg), 0 0 16px var(--accent-glow)`)
+   — same value, named once so the mockup's ring can be the ring everywhere.
+   `--sweep` / `--spin-fast` are the mockup's progress-sweep and fast-spinner
+   durations; `--transition-slow` the 0.3s tier that stood as a literal in the
+   FX recipes. `--z-grain` is a NEW rung between the sticky tier (150) and the
+   overlay/scrim (200): the grain textures the page, never a dialog. */
+:root {
+  --transition-fast:0.15s ease;
+  --transition-slow:0.3s ease;
+  --spin-fast:0.8s linear;
+  --sweep:1.6s linear;
+  --focus-ring:0 0 0 2px var(--bg), 0 0 16px var(--accent-glow);
+  --blob-drift-a:26s;
+  --blob-drift-b:34s;
+  --grain-opacity:0.05;
+  --z-grain:175;
+}
+
+[data-theme="light"] {
+  /* Grain is a WHITE noise field blended with `overlay`: on white it reads as
+     nothing, so the light theme asks for less of it rather than the same 5%. */
+  --grain-opacity:0.035;
+}
+
 html, body {
   height: 100%;
   overflow: hidden;
@@ -250,7 +281,7 @@ a:hover {
   background: var(--accent);
   transform: scaleX(0);
   transform-origin: left center;
-  transition: transform 0.3s ease;
+  transition: transform var(--transition-slow);
   pointer-events: none;
 }
 
@@ -389,7 +420,7 @@ a:hover {
 }
 .action-btn:focus-visible,
 .action-btn-primary:focus-visible {
-  box-shadow: 0 0 0 2px var(--bg), 0 0 16px var(--accent-glow);
+  box-shadow: var(--focus-ring);
 }
 
 /* ─── FILE CARD (зеркало mediavault.css:73-79) ── */
@@ -400,44 +431,168 @@ a:hover {
 }
 .file-card:hover { border-color: var(--accent); box-shadow: 0 2px 8px var(--shadow); }
 
+/* ═══ CHIP — один рецепт тега на всю сборку ═══
+   Every tag pill in this build (tags sidebar, file cards, page viewer, scan
+   results) is `.cm-chip` plus at most one modifier. The recipe used to be
+   copy-pasted four times — `.tm-chip` twice (TagsSidebarPanel + FilesTab, the
+   second copy explaining that "parent-scoped CSS does not reach into child
+   internals"), `.cpv-chip` and `.arg-chip` — and the copies had already
+   drifted (12px vs 10px type, hover lift with and without the hairline, 6px
+   written both as a literal and as a token). A GLOBAL class reaches every
+   child, so the copies are gone and the drift with them.
+
+   Colour is DATA, not styling: every call site passes
+   `:style="chipStyle(color)"` from `shared/color.ts`, so a chip here is the
+   colour that tag has in MediaVault. The base fill below is only what an
+   unstyled chip gets — the "+N" overflow pill. */
+.cm-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
+  background: var(--chip-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Draggable chips — the tags sidebar is the drag SOURCE for both tag surfaces,
+   and the grab cursor plus the hover lift are the only hint that it is. */
+.cm-chip--drag {
+  cursor: grab;
+  transition: filter var(--transition), transform var(--transition), border-color var(--transition);
+}
+
+.cm-chip--drag:hover {
+  filter: brightness(1.25);
+  border-color: var(--border-light);
+}
+
+.cm-chip--drag:active {
+  cursor: grabbing;
+  transform: scale(0.96);
+}
+
+/* Read-only chips: one step down in size, no hover response. */
+.cm-chip--static {
+  cursor: default;
+  font-size: 11px;
+}
+
+/* Dense tier — the mockup's own chip (10px, 1px 6px). Cards in the scan hall
+   are 220px wide, which is why the tagfetch results need the smaller cut. */
+.cm-chip--dense {
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cm-chip--overflow {
+  background: var(--surface3);
+  color: var(--text2);
+}
+
+/* Rows. 5px for a tag cloud, 4px for the dense grid tier. */
+.cm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cm-chips--dense {
+  gap: 4px;
+}
+
+/* One focus ring for every chip — the ACCENT OUTLINE, not `--focus-ring`.
+   The box-shadow ring is `0 0 0 2px var(--bg)` plus a 14% amber glow: on this
+   build's #121212 base the separation ring reads as a dark edge and the glow
+   all but disappears, which is WEAKER than the outline it would replace. The
+   tagfetch lane already settled chips on `outline: 2px solid var(--accent)`;
+   that is kept, and `--focus-ring` is used where the literal actually stood
+   (`__tests__`-pinned `.action-btn:focus-visible`). */
+.cm-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* ═══ Signature utilities (T13, m3-prismatic-restyle) ═══
    Atmosphere blobs + corner highlights + prism text. Всё движение
    гейтится тройным блоком prefers-reduced-motion в конце файла. */
 
-/* ── Атмосфера: ровно ДВА размытых пятна сверху страницы ──
-   Контейнер (.cm-main) обязан быть stacking context (isolation: isolate),
-   иначе z-index:-1 утянет пятна под фон shell. */
+/* ── Атмосфера: два пятна + зерно — порт AppBackground мокапа ──
+   Блюр 48px, 420/380px, дрейф 26s/34s — рецепт мокапа. Один оттенок: оба
+   размытия — `var(--accent)`. Прежняя пара несла ВТОРОЕ пятно индиго
+   (#6366f1) — это акцент галереи, не этой сборки, и мокап отказывается
+   ровно от такого соседства («no second accent blob competing with it»),
+   поэтому индиго убран, а не перекрашен.
+
+   `.cm-bg` — fixed и во весь вьюпорт, поэтому атмосфера накрывает и полосу
+   под шапкой. Он живёт на z-index:-1 внутри `.cm-shell`, у которого больше
+   НЕТ собственного фона: иначе непрозрачный фон шелла перекрыл бы слой
+   (в мокапе `.app` тоже без фона). Фон страницы по-прежнему рисуют
+   `html, body` и сам `.cm-bg`. */
+.cm-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg);
+  /* Тот же маятник темы, что у `html, body`: в Firefox View Transitions нет,
+     поэтому волна смены темы вырождается в мгновенный toggle, и фон обязан
+     ехать вместе с текстом, а не щёлкать под ним. */
+  transition: background var(--theme-transition);
+}
+
 .tm-blob {
   position: absolute;
-  z-index: -1;
   border-radius: 50%;
   pointer-events: none;
   filter: blur(48px);
-}
-
-.tm-blob--amber {
-  width: 320px;
-  height: 320px;
-  top: -180px;
-  left: -100px;
   background: radial-gradient(circle, var(--accent), transparent 70%);
-  opacity: 0.28;
-  animation: tm-blob-drift-a 26s ease-in-out infinite alternate;
 }
 
-.tm-blob--indigo {
-  width: 280px;
-  height: 280px;
-  top: -160px;
+.tm-blob--a {
+  width: 420px;
+  height: 420px;
+  top: -150px;
+  left: -110px;
+  opacity: 0.3;
+  animation: tm-blob-drift-a var(--blob-drift-a) ease-in-out infinite alternate;
+}
+
+.tm-blob--b {
+  width: 380px;
+  height: 380px;
+  top: -110px;
   right: -120px;
-  background: radial-gradient(circle, #6366f1, transparent 70%);
-  opacity: 0.24;
-  animation: tm-blob-drift-b 34s ease-in-out infinite alternate;
+  opacity: 0.2;
+  animation: tm-blob-drift-b var(--blob-drift-b) ease-in-out infinite alternate;
 }
 
-[data-theme="light"] .tm-blob--amber,
-[data-theme="light"] .tm-blob--indigo {
-  opacity: 0.18;
+[data-theme="light"] .tm-blob {
+  opacity: 0.16;
+}
+
+/* ── Зерно (порт `.grain` мокапа) ──
+   Один fixed-слой шума поверх страницы. `--z-grain` (175) — НОВАЯ ступень
+   между липким хромом (150) и подложкой оверлея (200): зерно текстурирует
+   страницу и никогда не ложится на диалог. Слой статичен, поэтому гейтить
+   под reduced-motion нечего; он без указателя событий и не перехватывает
+   клики. */
+.cm-grain {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-grain);
+  pointer-events: none;
+  opacity: var(--grain-opacity);
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
 }
 
 @keyframes tm-blob-drift-a {
@@ -457,7 +612,7 @@ a:hover {
    через opacity; brightness затемнил бы контент → не используем. */
 .fx-corner {
   position: relative;
-  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  transition: border-color var(--transition-slow), box-shadow var(--transition-slow);
 }
 
 .fx-corner::before {
@@ -470,7 +625,7 @@ a:hover {
     radial-gradient(ellipse 120px 90px at 8% 8%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%),
     radial-gradient(ellipse 100px 80px at 92% 92%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%);
   opacity: 0;
-  transition: opacity 0.35s ease;
+  transition: opacity var(--transition-slow);
   z-index: 1;
 }
 
@@ -496,11 +651,11 @@ a:hover {
   .fx-stagger,
   .fx-stagger > *,
   .fx-ripple-ink,
-  .tm-blob--amber,
-  .tm-blob--indigo,
+  .tm-blob,
   .fx-corner,
   .fx-corner::before,
-  .action-btn {
+  .action-btn,
+  .cm-chip {
     animation: none !important;
     transition: none !important;
   }
@@ -517,19 +672,19 @@ a:hover {
 [data-no-effects="true"] .fx-spring,
 [data-no-effects="true"] .fx-stagger,
 [data-no-effects="true"] .fx-ripple-ink,
-[data-no-effects="true"] .tm-blob--amber,
-[data-no-effects="true"] .tm-blob--indigo,
+[data-no-effects="true"] .tm-blob,
 [data-no-effects="true"] .fx-corner,
 [data-no-effects="true"] .fx-corner::before,
+[data-no-effects="true"] .cm-chip,
 [data-effects-level="0"] .fx-shine,
 [data-effects-level="0"] .fx-underline,
 [data-effects-level="0"] .fx-spring,
 [data-effects-level="0"] .fx-stagger,
 [data-effects-level="0"] .fx-ripple-ink,
-[data-effects-level="0"] .tm-blob--amber,
-[data-effects-level="0"] .tm-blob--indigo,
+[data-effects-level="0"] .tm-blob,
 [data-effects-level="0"] .fx-corner,
-[data-effects-level="0"] .fx-corner::before {
+[data-effects-level="0"] .fx-corner::before,
+[data-effects-level="0"] .cm-chip {
   animation: none !important;
   transition: none !important;
 }
@@ -542,7 +697,10 @@ a:hover {
    a repaint of everything behind it every frame. Nothing to gate under
    prefers-reduced-motion because nothing moves.
 
-   Consumers (chrome only): AutoScanProgress .asp, AutoFolderPicker .afp,
+   Consumers (chrome only): the top bar of `shared/AppHeader.vue` in its
+   `chrome` variant (which cannot take this class — it is a shared component
+   and writes the same four declarations in its own scoped block, because its
+   bar wants a bottom hairline and no shadow), AutoScanProgress .asp, AutoFolderPicker .afp,
    FileBrowser .fb, FolderPicker dropdown, TagFetchAutoView warning,
    TagFetchManualView picker / file card / source cards / DB-tags /
    hover popup, TagFetchView landing cards.

@@ -66,7 +66,7 @@ describe('GAP-4 AutoResultsGrid server-verbatim chip colors', () => {
     )
     const w = mountGrid([makeItem()])
     await flushPromises()
-    const picasso = w.findAll('.arg-chip').find((c) => c.text() === 'picasso')!
+    const picasso = w.findAll('.cm-chip').find((c) => c.text() === 'picasso')!
     // #0a0b0c → rgb(10, 11, 12); local artist fallback would be 255,68,68.
     expect(picasso.attributes('style') ?? '').toMatch(/10,\s*11,\s*12/)
     expect(picasso.attributes('style') ?? '').not.toMatch(/255,\s*68,\s*68/)
@@ -82,7 +82,7 @@ describe('GAP-4 AutoResultsGrid server-verbatim chip colors', () => {
     )
     const w = mountGrid([makeItem()])
     await flushPromises()
-    const picasso = w.findAll('.arg-chip').find((c) => c.text() === 'picasso')!
+    const picasso = w.findAll('.cm-chip').find((c) => c.text() === 'picasso')!
     expect(picasso.attributes('style') ?? '').toMatch(/255,\s*68,\s*68/)
     w.unmount()
   })

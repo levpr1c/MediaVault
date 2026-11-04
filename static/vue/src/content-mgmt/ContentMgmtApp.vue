@@ -1,28 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import {
-  PhTag,
-  PhFolderSimple,
-  PhBookOpen,
-  PhCloudArrowDown,
-  PhPlusCircle,
-  PhSun,
-  PhMoon,
-  PhHouse,
-} from '@phosphor-icons/vue'
 import { useRipple } from '../shared/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 import AppHeader from '../shared/AppHeader.vue'
 import BrandWordmark from '../shared/BrandWordmark.vue'
+import GlyphIcon from './components/common/GlyphIcon.vue'
+import type { GlyphName } from './glyphs'
 
 const route = useRoute()
 const { t, locale } = useI18n()
 
 /* Тема: голый toggle — вызывается из onThemeWavePeak (колбэк startViewTransition). */
 const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light')
-const themeIcon = computed<Component>(() => (theme.value === 'dark' ? PhSun : PhMoon))
+const themeIcon = computed<GlyphName>(() => (theme.value === 'dark' ? 'sun' : 'moon'))
 
 function toggleTheme() {
   const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'
@@ -57,7 +49,7 @@ function toggleLocale() {
 interface NavItem {
   path: string
   labelKey: string
-  icon: Component
+  glyph: GlyphName
 }
 
 interface NavSubgroup {
@@ -77,15 +69,15 @@ const navGroups: NavGroup[] = [
       {
         labelKey: 'cm.nav.tags',
         items: [
-          { path: '/tags', labelKey: 'cm.nav.manageTags', icon: PhTag },
-          { path: '/tag-categories', labelKey: 'cm.nav.tagCategories', icon: PhFolderSimple },
+          { path: '/tags', labelKey: 'cm.nav.manageTags', glyph: 'tag' },
+          { path: '/tag-categories', labelKey: 'cm.nav.tagCategories', glyph: 'folder' },
         ],
       },
       {
         labelKey: 'cm.nav.comics',
         items: [
-          { path: '/comics', labelKey: 'cm.nav.comicsEditor', icon: PhBookOpen },
-          { path: '/comics/wizard', labelKey: 'cm.nav.comicsWizard', icon: PhPlusCircle },
+          { path: '/comics', labelKey: 'cm.nav.comicsEditor', glyph: 'bookOpen' },
+          { path: '/comics/wizard', labelKey: 'cm.nav.comicsWizard', glyph: 'plusCircle' },
         ],
       },
     ],
@@ -95,7 +87,7 @@ const navGroups: NavGroup[] = [
     subgroups: [
       {
         items: [
-          { path: '/tagfetch', labelKey: 'cm.nav.tagfetch', icon: PhCloudArrowDown },
+          { path: '/tagfetch', labelKey: 'cm.nav.tagfetch', glyph: 'cloudDownload' },
         ],
       },
     ],
@@ -133,18 +125,27 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="cm-shell" ref="shellRef">
-    <!-- Header (режим <2:1) — общий AppHeader -->
-    <AppHeader app="cm">
+    <!-- Атмосфера (порт AppBackground мокапа): два пятна + зерно.
+         Fixed-слой во весь вьюпорт, поэтому она накрывает и полосу под
+         шапкой; `.cm-shell` собственного фона не несёт. -->
+    <div class="cm-bg" aria-hidden="true">
+      <div class="tm-blob tm-blob--a"></div>
+      <div class="tm-blob tm-blob--b"></div>
+    </div>
+    <div class="cm-grain" aria-hidden="true"></div>
+
+    <!-- Header (режим <2:1) — общий AppHeader, стеклянный хром -->
+    <AppHeader app="cm" chrome>
       <template #nav>
         <RouterLink
           v-for="item in headerNavItems"
           :key="item.path"
           :to="item.path"
-          class="cm-nav-item cm-nav-item--pill fx-underline"
-          :class="{ 'cm-nav-item--active': isActive(item.path), 'fx-underline--active': isActive(item.path) }"
+          class="cm-nav-item cm-nav-item--pill"
+          :class="{ 'cm-nav-item--active': isActive(item.path) }"
           :title="t(item.labelKey)"
         >
-          <component :is="item.icon" class="cm-nav-icon fx-spring" />
+          <GlyphIcon :name="item.glyph" class="cm-nav-icon fx-spring" :size="18" />
           <span class="cm-nav-label">{{ t(item.labelKey) }}</span>
         </RouterLink>
       </template>
@@ -175,11 +176,11 @@ onBeforeUnmount(() => {
               v-for="item in sub.items"
               :key="item.path"
               :to="item.path"
-              class="cm-nav-item cm-nav-item--pill fx-underline"
-              :class="{ 'cm-nav-item--active': isActive(item.path), 'fx-underline--active': isActive(item.path) }"
+              class="cm-nav-item cm-nav-item--pill"
+              :class="{ 'cm-nav-item--active': isActive(item.path) }"
               :title="t(item.labelKey)"
             >
-              <component :is="item.icon" class="cm-nav-icon fx-spring" />
+              <GlyphIcon :name="item.glyph" class="cm-nav-icon fx-spring" :size="18" />
               <span class="cm-nav-label">{{ t(item.labelKey) }}</span>
             </RouterLink>
           </div>
@@ -195,7 +196,7 @@ onBeforeUnmount(() => {
           ref="themeBtnRef"
           data-ripple
         >
-          <component :is="themeIcon" />
+          <GlyphIcon :name="themeIcon" :size="18" />
         </button>
         <button class="cm-lang-btn" type="button" data-ripple @click="toggleLocale">{{ locale.toUpperCase() }}</button>
         <a
@@ -205,27 +206,27 @@ onBeforeUnmount(() => {
           :aria-label="t('admin.nav.home')"
           data-ripple
         >
-          <PhHouse />
+          <GlyphIcon name="home" :size="18" />
         </a>
       </div>
     </aside>
 
     <!-- Main content -->
     <main class="cm-main">
-      <div class="tm-blob tm-blob--amber" aria-hidden="true"></div>
-      <div class="tm-blob tm-blob--indigo" aria-hidden="true"></div>
       <RouterView />
     </main>
   </div>
 </template>
 
 <style scoped>
-/* ─── Layout (копия паттерна AdminApp.vue, классы cm-*) ─── */
+/* ─── Layout (копия паттерна AdminApp.vue, классы cm-*) ───
+   ФОНА ЗДЕСЬ НЕТ намеренно. Атмосфера — fixed-слой `.cm-bg` с z-index:-1,
+   и непрозрачный фон шелла перекрыл бы её целиком; страницу по-прежнему
+   красят `html, body` и сам `.cm-bg`. */
 .cm-shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--bg);
   color: var(--text);
   font-family: 'Medeo Sans', sans-serif;
 }
@@ -264,8 +265,16 @@ onBeforeUnmount(() => {
 }
 
 .cm-brand-icon {
-  width: 22px;
-  height: 22px;
+  /* Та же плашка, что у бренда в шапке (`.app-header--chrome .app-brand-mark`):
+     32px квадрат со стеклянным хайрлайном на янтарном свечении, 22px глиф
+     внутри. Обе оболочки — альтернативные, поэтому бренд обязан выглядеть
+     одинаково в какой бы из них ни оказался. */
+  width: 32px;
+  height: 32px;
+  padding: 5px;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius);
+  background: var(--accent-glow);
   color: var(--accent);
   flex-shrink: 0;
   transition: transform var(--transition);
@@ -327,27 +336,45 @@ onBeforeUnmount(() => {
   opacity: 0.8;
 }
 
+/* Пункт навигации: язык состояний — из мокапа (`.sb-item`): наведение и
+   активное состояние — ОДНА янтарная заливка `--accent-glow`, различаются
+   только цветом текста и хайрлайном. Раньше наведение было белой
+   полупрозрачной плашкой, что требовало отдельного светлого оверрайда:
+   теперь он не нужен.
+
+   `fx-underline` с пунктов СНЯТ: у активной пилюли уже есть свой хайрлайн,
+   а 2px-полоса FX рисовалась вторым подряд идущим под ним — двойное дно.
+   Состояния теперь: hover = заливка + `--text`, active = заливка + `--accent`
+   + хайрлайн по периметру. */
 .cm-nav-item {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
+  border: 1px solid transparent;
   border-left: 3px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--text2);
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .cm-nav-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--accent-glow);
   color: var(--text);
 }
 
-:root[data-theme='light'] .cm-nav-item:hover {
-  background: rgba(0, 0, 0, 0.06);
+.cm-nav-item:focus-visible {
+  /* Accent outline, inset so it lands on the pill's own edge instead of
+     doubling it from outside — same reason the chips keep the outline form:
+     the dark separation ring of `--focus-ring` is weaker than this on #121212. */
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .cm-nav-item--active {
@@ -356,8 +383,15 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
-.cm-nav-item--pill.cm-nav-item--active {
+/* В шапке пункт — пилюля: вертикальной полосы слева нет, её роль играет
+   хайрлайн по всему периметру. */
+.cm-nav-item--pill {
   border-left-color: transparent;
+  padding: 7px 12px;
+}
+
+.cm-nav-item--pill.cm-nav-item--active {
+  border-color: var(--glass-border-strong);
 }
 
 .cm-nav-icon {
@@ -408,6 +442,7 @@ onBeforeUnmount(() => {
 .cm-theme-btn svg {
   width: 18px;
   height: 18px;
+  display: block;
 }
 
 /* ─── Кнопка языка (паттерн admin) ─── */
@@ -443,9 +478,6 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
   position: relative;
   min-width: 0;
-  /* Stacking context: держит .tm-blob (z-index:-1) над фоном shell,
-     но под контентом RouterView. Убрать — пятна уйдут под фон. */
-  isolation: isolate;
 }
 
 /* ─── Sidebar mode (aspect >= 2:1) ─── */

@@ -344,7 +344,7 @@ function openLightbox(file: GalleryFile): void {
                 <span
                   v-for="tag in fileTagChips(item)"
                   :key="tag"
-                  class="tm-chip tm-chip--static"
+                  class="cm-chip cm-chip--static"
                   :style="chipStyle(tagColor(tag))"
                 >
                   {{ tag }}
@@ -443,43 +443,11 @@ function openLightbox(file: GalleryFile): void {
   color: var(--text2);
 }
 
-/* ── Static (read-only) chips on file cards ── */
-/* Scoped copies of .tm-chip base rules: parent-scoped CSS does not reach
-   into child internals (same precedent as TagsSidebarPanel). */
-.tm-chip {
-  max-width: 100%;
-  padding: 2px 9px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: var(--chip-bg);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: grab;
-  transition: filter var(--transition), transform var(--transition);
-}
-
-.tm-chip:hover {
-  filter: brightness(1.25);
-}
-
-.tm-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.tm-chip--static {
-  cursor: default;
-  font-size: 11px;
-}
-
-.tm-chip--static:hover {
-  filter: none;
-}
+/* ── Static (read-only) chips on file cards ──
+   Recipe: global `.cm-chip` / `.cm-chip--static` in `content-mgmt/style.css`.
+   This block used to be a scoped COPY of the tags panel's rules ("parent-scoped
+   CSS does not reach into child internals") and had already drifted from it
+   (6px literal, no hairline transition). One global class reaches both. */
 
 /* ═══ RIGHT PANEL: files ═══ */
 .tm-files-panel {

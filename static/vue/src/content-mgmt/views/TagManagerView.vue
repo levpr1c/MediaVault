@@ -32,6 +32,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { PhTag } from '@phosphor-icons/vue'
 import TagsSidebarPanel from '../components/TagsSidebarPanel.vue'
 import TabSwitcher from '../components/tabs/TabSwitcher.vue'
 import FilesTab from '../components/tabs/FilesTab.vue'
@@ -133,6 +134,15 @@ const displayTags = computed<CategoryVm[]>(() => {
     .filter(c => c.members.length > 0)
 })
 
+/**
+ * Head readout: the number of tags the sidebar is actually showing right now.
+ * Derived from `displayTags` on purpose — a count that is computed from the
+ * array it summarises cannot disagree with it while the search is narrowing.
+ */
+const shownTagCount = computed<number>(() =>
+  displayTags.value.reduce((sum, cat) => sum + cat.members.length, 0),
+)
+
 // ── Data loading ─────────────────────────────────────────────────────────────
 
 async function fetchJson<T>(resp: Response, fallback: string): Promise<T> {
@@ -190,7 +200,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="tm-page">
+  <section class="tm-page glass-panel">
+    <!-- ═══ Head: caps label + a count that cannot disagree with the list ═══ -->
+    <header class="tm-head">
+      <h1 class="tm-head-title">{{ t('cm.nav.manageTags') }}</h1>
+      <span v-if="shownTagCount > 0" class="tm-head-count">
+        <PhTag :size="12" :aria-hidden="true" />
+        {{ shownTagCount }}
+      </span>
+    </header>
+
     <!-- ═══ FILES TAB: tags sidebar + masonry grid ═══ -->
     <div v-if="isFiles" class="tm-layout">
       <!-- ── LEFT PANEL: tag categories sidebar (shared component) ── -->
@@ -236,25 +255,80 @@ onMounted(() => {
         </template>
       </ComicsTaggerTab>
     </div>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-/* ═══ Page shell ═══ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Tags management — vision 2f, same language as the comics screen.
+
+   No second shell: page navigation is the header the shell already renders
+   (`ContentMgmtApp.vue` `#nav`). What changes here is only the surface the
+   content sits on:
+     • the view is ONE floating glass panel (`.glass-panel` supplies fill,
+       hairline, blur and shadow; this block adds radius and rhythm) on the
+       `.tm-blob` atmosphere the shell paints behind `.cm-main`;
+     • a caps section header closed by a hairline, with a count badge that is
+       a pill on `--surface2` — never accent-filled, because amber under white
+       text is 2.2:1;
+     • everything inside the panel stays FLAT (`--surface` + hairline): glass
+       is chrome, and a wall of blurred tiles over an animated blob is the
+       recorded jank case.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ═══ Page panel ═══
+   `height` (not min-height) on purpose: this page owns its own scrolling —
+   FilesTab keeps its wall in a scroller with the pagination pinned under it —
+   so the panel must be a definite box. 40px = the two 20px margins. */
 .tm-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  height: 100%;
-  min-height: 0;
-  padding: 16px 20px;
+  gap: 12px;
+  height: calc(100% - 40px);
+  margin: 20px;
+  padding: 20px;
+  border-radius: var(--radius-panel);
+}
+
+/* ═══ Head: caps title + count, closed by a hairline ═══ */
+.tm-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tm-head-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.tm-head-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ═══ Two-panel layout ═══ */
 .tm-layout {
   display: flex;
   flex: 1;
-  gap: 14px;
+  gap: 12px;
   min-height: 0;
 }
 
@@ -262,7 +336,7 @@ onMounted(() => {
 .tm-comics {
   display: flex;
   flex: 1;
-  gap: 14px;
+  gap: 12px;
   min-height: 0;
 }
 
@@ -271,7 +345,9 @@ onMounted(() => {
 /* Narrow screens: stack panels vertically */
 @media (max-width: 900px) {
   .tm-page {
+    margin: 12px;
     padding: 12px;
+    height: calc(100% - 24px);
   }
 
   .tm-layout,

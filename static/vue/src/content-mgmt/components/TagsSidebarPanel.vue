@@ -16,7 +16,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { PhMagnifyingGlass, PhTag } from '@phosphor-icons/vue'
 import { chipStyle } from './tagfetch/categoryColors'
 
 /** One category with resolved color + member tags (TagManagerView CategoryVm). */
@@ -68,7 +68,8 @@ const searchValue = computed<string>({
     <!-- Scrollable categories list -->
     <div class="tm-tags-scroll">
       <div v-if="categories.length === 0" class="tm-panel-empty">
-        {{ t('cm.tags.noTags') }}
+        <PhTag :size="18" :aria-hidden="true" />
+        <span>{{ t('cm.tags.noTags') }}</span>
       </div>
 
       <section v-for="cat in categories" :key="cat.name" class="tm-cat">
@@ -98,6 +99,15 @@ const searchValue = computed<string>({
 </template>
 
 <style scoped>
+/* ═══════════════════════════════════════════════════════════════════════════
+   TagsSidebarPanel — the LEFT column of the tags screen, vision 2f.
+
+   Stays FLAT on `--surface` + hairline even though it sits inside the page's
+   glass panel: a translucent surface INSIDE the translucent panel would be a
+   second blur over the same pixels and would read as a lighter rectangle with
+   no depth. Only the chrome is glass; the panels inside it are solid.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
 /* ═══ LEFT PANEL: tags sidebar ═══ */
 .tm-tags-panel {
   display: flex;
@@ -105,7 +115,7 @@ const searchValue = computed<string>({
   width: 250px;
   min-width: 250px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   background: var(--surface);
   overflow: hidden;
 }
@@ -156,9 +166,23 @@ const searchValue = computed<string>({
 }
 
 .tm-panel-empty {
-  padding: 20px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  /* `min-height: 100%` resolves against the scroll box (definite flex item),
+     so the empty state sits in the middle of the panel instead of hugging the
+     search field. Harmless when categories exist — then this rule never runs. */
+  min-height: 100%;
+  padding: 28px 4px;
   color: var(--text2);
   font-size: 13px;
+  text-align: center;
+}
+
+.tm-panel-empty svg {
+  opacity: 0.6;
 }
 
 .tm-cat {
@@ -197,11 +221,12 @@ const searchValue = computed<string>({
 .tm-cat-count {
   margin-left: auto;
   padding: 0 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface2);
   color: var(--text2);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 17px;
   flex-shrink: 0;
 }
@@ -217,7 +242,7 @@ const searchValue = computed<string>({
   max-width: 100%;
   padding: 2px 9px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   background: var(--chip-bg);
   color: var(--text);
   font-family: inherit;
@@ -227,11 +252,14 @@ const searchValue = computed<string>({
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: grab;
-  transition: filter var(--transition), transform var(--transition);
+  transition: filter var(--transition), transform var(--transition), border-color var(--transition);
 }
 
+/* Hover is the only hint that a chip is draggable, so it brightens the fill
+   AND lifts the hairline; the grab cursor alone is easy to miss at this size. */
 .tm-chip:hover {
   filter: brightness(1.25);
+  border-color: var(--border-light);
 }
 
 .tm-chip:active {
@@ -256,6 +284,21 @@ const searchValue = computed<string>({
 
   .tm-tags-scroll {
     padding: 8px 10px 10px;
+  }
+}
+
+/* ═══ Motion gate ═══
+   The only movement in this panel is the chip's press-scale and its hover
+   brighten; the search ring is a ring, not a movement, but it is gated with
+   them so nothing here responds to a pointer under `reduce`. */
+@media (prefers-reduced-motion: reduce) {
+  .tm-chip,
+  .tm-search {
+    transition: none !important;
+  }
+
+  .tm-chip:active {
+    transform: none;
   }
 }
 </style>

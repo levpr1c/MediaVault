@@ -211,8 +211,8 @@ async def full_scan():
                                 cf = classify_content_full(site, None, merged)
                                 await session.execute(
                                     # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
-                                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, content_class, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :content_class, :source_site)'),
-                                    {'path': rel, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash, 'content_class': cf['content_class'], 'source_site': cf['source_site']}
+                                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :source_site)'),
+                                    {'path': rel, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': w, 'height': h, 'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash, 'source_site': cf['source_site']}
                                 )
                                 added += 1
                             except Exception as e:

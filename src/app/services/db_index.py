@@ -175,10 +175,9 @@ async def index_downloaded_file(session, *, rel_path, target_path, ftype, existi
              'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash,
              'source_site': site}
         )
-    if file_tags:
-        for tag, source in file_tags:
-            await session.execute(
-                text('INSERT OR REPLACE INTO file_tags (path, tag, source) VALUES (:path, :tag, :source)'),
-                {'path': rel_path, 'tag': tag, 'source': source}
-            )
+    # `file_tags` is NO LONGER WRITTEN (2026-11-04). Nothing in the app ever read it
+    # back — ten writers, zero SELECTs, and the live table holds 0 rows — so every
+    # insert was work into the void. The TABLE and the `models.py` model stay (schema
+    # rule: never DROP TABLE); only this write path is gone. The `file_tags` argument
+    # is kept in the signature so callers do not change, and is simply unused.
     return {'merged': merged, 'added': added, 'width': w, 'height': h, 'size': stat.st_size}

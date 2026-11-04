@@ -1,15 +1,16 @@
 # src/app/routes/ — HTTP-слой
 
 22 `.py` в git / **6280 LOC** (`git ls-files`; перемерено 2026-11-04 после pass 2c, замер — `wc -l`
-по всем файлам). Один модуль = один
+по всем файлам), плюс новый непроведённый по git `samples.py` (235) — итого 23 файла / 6515 LOC.
+Один модуль = один
 `APIRouter()` с именем `{name}_router`; саб-роутеры `comics/` — голые
 `router = APIRouter()`, ре-инклюжены 3× в `comics/__init__.py`.
-20 инстансов `APIRouter()` = 17 верхнего уровня + 3 comics саб-роутера, несущие **167** декораторов
-эндпоинтов (все 167 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170 до pass 2c:
-три плагинных роута в `admin.py` удалены.
-Все 17 роутеров верхнего уровня импортируются и `include_router()`ятся ВНУТРИ `create_app()` —
+21 инстанс `APIRouter()` = 18 верхнего уровня + 3 comics саб-роутера, несущие **170** декораторов
+эндпоинтов (все 170 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170 до pass 2c:
+три плагинных роута в `admin.py` удалены, а `samples.py` вернул три.
+Все 18 роутеров верхнего уровня импортируются и `include_router()`ятся ВНУТРИ `create_app()` —
 гард от циклических импортов. Только `realtime_router` получает `prefix='/api'`
-(`app/__init__.py:483`); всякий другой путь абсолютен в
+(`app/__init__.py:489`); всякий другой путь абсолютен в
 декораторе. Ноль `@app.exception_handler` здесь — единственные обработчики `app/__init__.py:382` и `:399`.
 
 ## ИНВЕНТАРЬ РОУТЕРОВ (замер: `wc -l`, декораторы эндпоинтов)
@@ -25,6 +26,7 @@
 | `tagfetch.py` | 380 | 10 | `/api/auto_*`, check_status, clear_cache, popular_tags, categories, save_file/save_all. Смешивает `Depends` с 5 sync-вызовами `_admin_required(request)` |
 | `pages.py` | 318 | 23 | Роуты HTML-шеллов; `/content-mgmt/{path:path}:307` отдаёт SPA только для путей из whitelisted, иначе 404. 15 из 23 эндпоинтов — `Depends(require_permission(...))`. НЕ ЗАКОММИЧЕНО: `GET /mediavault/gallery-vue:180-188` и `GET /mediavault/gallery-v2:191-199`, оба `require_permission('view')`, оба рендерят `mediavault.html` — ещё два фронтенда над тем же `/api/gallery` |
 | `dedup.py` | 249 | 5 | deduplicate, rehash(+progress), find/remove-duplicates |
+| `samples.py` | 235 | 3 | Превью `sample_<32-hex>` → оригинал с сайта. `GET /api/samples` — только локальный обход ФС + чтение БД, БЕЗ сети; `GET /api/samples/{id}/original` — один удалённый lookup по `tags=md5:<hash>`; `POST /api/samples/{id}/replace` — единственный писатель (превью уезжает в `.mv-trash/`, оригинал занимает его путь, строка `files` пере-сканируется). `{id}` = sha256 пути, НЕ путь: в `files` нет колонки `id` (`path` — PRIMARY KEY), а неявный `rowid` VACUUM вправе перенумеровать. Логика — `services/replace_original.py` |
 | `realtime.py` | 224 | 2 | `/scan-progress` SSE (с `prefix='/api'`) + `/ws/scan` WS. НЕ auth-exempt: у SSE `Depends(require_auth):150`, WS проверяет сессионную куку до `accept()` и закрывает 1008 (`:196-201`). Оба всё ещё наследуют окно открытого доступа при нуле пользователей |
 | `comics/` | 888 | 16 | сабпакет: `__init__` 153/2, `crud` 319/8, `tags` 220/4, `metadata` 148/2, `common` 48/0. `tags.py:79-88` пишет comic-СТРАНИЦЫ в `files` с реальными PIL-размерами (только изображения), так что `?folder=comics` учитывает размеры; у каталога `comics`/`comic_pages` размеров НЕТ, и до `/api/gallery` он не доходит |
 | `tag_aliases.py` | 209 | 4 | CRUD + fetch `/api/tag-aliases` |

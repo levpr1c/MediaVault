@@ -3,7 +3,8 @@
 ## ОБЗОР
 
 29 `.py` в git, **6319 LOC** (`git ls-files`; перемерено 2026-11-04 после pass 2c — `wc -l` по всем
-файлам, что сходится с разбивкой `src/app/` по каталогам). Нет декораторов роутов,
+файлам, что сходится с разбивкой `src/app/` по каталогам), плюс новый непроведённый по git
+`replace_original.py` (527). Нет декораторов роутов,
 нет шаблонов, нет импортов ORM-моделей (весь доступ к БД — сырой `sqlalchemy.text()`). Вызывается
 из `routes/` И `tasks/`; пять модулей намеренно импортируются обоими: `media_helpers`, `tagfetch_helpers`, `metrics`,
 `content_search_download`, `content_search_gallery`. Синхронные PIL/ffmpeg-хелперы остаются синхронными;
@@ -28,6 +29,7 @@
 | `db_index.py` / `media_fetch.py` | 183 / 175 | Канонический индексатор загрузок `index_downloaded_file` (`:63`), 6 мест вызова · `fetch_file_tags` (`:33`), MD5→теги для r34 + danbooru за `GET /api/fetch_file`, использует копии `find_file_in_db` / `_get_tag_categories` из `media_helpers` |
 | `download_original.py` / `settings_ops.py` / `cache.py` | 129 / 255 / 133 | Единственный писатель оригиналов, свой SSRF-гард · единственный вход мутации настроек `apply_settings_update` (`:85`) · `TTLCache` (`:30`), `tag_read_cache` (`:122`), `invalidate_tag_read_caches` (`:125`) |
 | `backup.py` / `content_search_manga.py` / `content_search_joyreactor.py` / `tag_extractor.py` | 91 / 50 / 49 / 49 | Бэкап `VACUUM INTO` БД + настроек · хелперы NHentai manga · адаптер JoyReactor · извлечение тегов (покрытие 100%) |
+| `replace_original.py` | 527 | Превью `sample_<32-hex>` → оригинал с сайта: `parse_sample_name` (только 32 hex; 40-hex sha1-соседи не матчатся), `sample_id_for` (sha256 пути — `files` без колонки `id`), `find_samples` (обход media-корней в потоке, `.mv-trash` и dot-каталоги пропускаются, размеры через `media_helpers.get_image_dimensions`), `lookup_original` (rule34 `tags=md5:<hash>`; пусто/blank-200/`[]`/HTTP-ошибка/нет кред/не-http `file_url` → `None` + `log_*`, никогда не raise; креды — `ApiRawBackend._creds`), `replace_with_original` (SSRF-гард из `download_original`, кап загрузки 64 MiB, проверка temp-файла, превью в корзину `reason='replaced_by_original'`, затем `os.replace` на его путь и пере-скан строки `files`) |
 
 ## СОГЛАШЕНИЯ
 

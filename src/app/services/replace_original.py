@@ -1,0 +1,531 @@
+"""Local `sample_<HASH>.<ext>` previews → full-quality originals from the source site.
+
+The domain fact this module is built on (owner-provided, measured, do not re-derive):
+a local file named `sample_<HASH>.<ext>` is a DOWNSCALED PREVIEW the source served,
+and `HASH` in the filename is the **source's cache token for the ORIGINAL** — an md5
+for rule34. The local preview's own md5 differs (it is a different resolution), so
+hashing the local file matches nothing. The only path that works is:
+
+    HASH from the filename → source API `tags=md5:<HASH>` → post → full-size URL + tags
+
+Endpoints are deliberately split (see `routes/samples.py`): listing is local-only, the
+remote lookup is its own call per row, and the replacement is an explicit POST.
+
+Boundaries that must not be loosened:
+  * the preview is NEVER deleted — it moves into `<media_dir>/.mv-trash/` through
+    `services/trash.trash_file` (reason `replaced_by_original`), the only removal path
+    in the project;
+  * the remote URL must be http(s) and must resolve to a public address (SSRF gate
+    reused from `services/download_original`), and the download is capped at
+    `_MAX_DOWNLOAD_BYTES` (64 MiB) — a booru original is a few megabytes, and an
+    unbounded stream into `media_dir` is how a disk fills;
+  * verification happens on a temp file inside the media root BEFORE anything moves:
+    non-zero size, decodes as an image, and neither dimension smaller than the
+    preview's. A failed verification removes the temp file and changes NOTHING;
+  * credentials come from `ApiRawBackend._creds('rule34', settings)`, the same helper
+    `src/backends/api_raw.py` uses — not re-implemented here.
+
+Экспорт: SampleCandidate, OriginalInfo, ReplaceOutcome, parse_sample_name,
+         sample_id_for, find_samples, lookup_original, replace_with_original
+"""
+
+import asyncio
+import contextlib
+import hashlib
+import os
+import re
+import tempfile
+from dataclasses import dataclass, field
+
+import httpx
+from PIL import Image
+from sqlalchemy import text
+
+# api_raw owns booru HTTP and the credential shape; only its credential helper and
+# its tag_info normalizer are reused here. `_fetch_rule34` cannot be reused as-is:
+# its success dict is pinned byte-identical by tests/test_booru_fetch_status.py, so
+# it cannot grow the width/height/file_size the right-hand side of the modal shows.
+from backends.api_raw import ApiRawBackend
+
+from ..config import (
+    BACKEND_REQUEST_TIMEOUT,
+    HTTP_TIMEOUT_LONG,
+    UA,
+    _norm_path,
+    _safe_media_path,
+    load_settings,
+    proxy_client_kwargs,
+)
+from ..database import get_async_session
+from ..helpers import log_error, log_info, log_warning
+from .download_original import _validate_download_url
+from .media_helpers import compute_dhash, get_image_dimensions
+from .trash import restore as restore_from_trash
+from .trash import trash_file
+
+# `sample_` + exactly 32 hex + a dot + an extension. 40-hex siblings exist on the live
+# corpus (old sha1-named previews, 24 of 27 rows as of 2026-11-04) and are NOT matched
+# on purpose: there is no md5 to query the API with, so they can never be replaced.
+_SAMPLE_RE = re.compile(r'^sample_([0-9a-fA-F]{32})\.([A-Za-z0-9]{1,8})$')
+
+RULE34_API = 'https://api.rule34.xxx/index.php'
+RULE34_SITE = 'rule34'
+TRASH_REASON = 'replaced_by_original'
+
+#: Hard cap on one downloaded original. 64 MiB: an order of magnitude above the largest
+#: booru original in the live corpus, small enough that a hostile/looping response can
+#: never fill the vault.
+_MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+_DOWNLOAD_CHUNK = 1 << 16
+
+
+@dataclass(frozen=True)
+class SampleCandidate:
+    """One local preview found on disk (and, at route level, indexed in `files`)."""
+
+    rel_path: str
+    abs_path: str
+    hash: str
+    size: int
+    width: int
+    height: int
+    mtime: int
+
+
+@dataclass(frozen=True)
+class OriginalInfo:
+    """What the source API says about the original behind one preview."""
+
+    url: str
+    tags: tuple[str, ...] = ()
+    tag_info: dict[str, str] = field(default_factory=dict)
+    preview_url: str | None = None
+    post_id: str | None = None
+    file_size: int | None = None
+    width: int | None = None
+    height: int | None = None
+    site: str = RULE34_SITE
+
+
+@dataclass(frozen=True)
+class ReplaceOutcome:
+    """Result of a replacement. `ok=False` carries a snake_case reason, nothing moved."""
+
+    ok: bool
+    error: str | None = None
+    path: str = ''
+    size: int = 0
+    width: int = 0
+    height: int = 0
+    tags: str = ''
+    trash_id: int | None = None
+
+
+# ── Имена и идентификаторы ──
+
+
+def parse_sample_name(name: str) -> str | None:
+    """Lowercase HASH out of `sample_<32-hex>.<ext>`, or None when the name is not one.
+
+    Basename in, hash out — never a path. Case-insensitive in, lowercase out, because
+    the value is fed to `tags=md5:<hash>` and every other md5 in the project is lower.
+    """
+    m = _SAMPLE_RE.match(os.path.basename(name or ''))
+    return m.group(1).lower() if m else None
+
+
+def sample_id_for(rel_path: str) -> str:
+    """Stable opaque id for a sample row.
+
+    The URL must not carry a path (a path in a URL invites traversal, and the route
+    resolves the path from the DB anyway). `files` has no `id` column — `path` is the
+    PRIMARY KEY — so the alternative would be SQLite's implicit `rowid`, which
+    `VACUUM` is allowed to renumber and this project vacuums (backup via `VACUUM INTO`,
+    and the DELETE + VACUUM convention). A digest of the path is therefore the only
+    identifier that is both stable and non-navigable.
+    """
+    return hashlib.sha256(rel_path.encode('utf-8', 'surrogatepass')).hexdigest()[:16]
+
+
+# ── Локальный поиск ──
+
+
+def _is_inside(path: str, root: str) -> bool:
+    return path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _media_roots(settings: dict) -> list[str]:
+    """Configured media roots that exist: `media_dir`, plus an absolute `downloads_dir`.
+
+    A nested downloads dir is NOT walked twice; a relative one is already inside
+    media_dir. `.mv-trash` and every dot-directory are pruned by the walker, so files
+    that were already replaced never come back as candidates.
+    """
+    roots: list[str] = []
+    media_dir = str(settings.get('media_dir', '') or '')
+    media = _norm_path(media_dir) if media_dir else ''
+    if media and os.path.isdir(media):
+        roots.append(media)
+    downloads = str(settings.get('downloads_dir', '') or '')
+    if downloads and os.path.isabs(downloads):
+        dl = _norm_path(downloads)
+        if os.path.isdir(dl) and not (media and _is_inside(dl, media)):
+            merged = False
+            for existing in roots:
+                if _is_inside(dl, existing):
+                    merged = True
+                    break
+            if not merged:
+                roots.append(dl)
+    return roots
+
+
+def _scan_roots(roots: list[str], media: str) -> list[SampleCandidate]:
+    """Sync walk + measurement. Runs in a worker thread (`os.walk` + PIL are blocking)."""
+
+    found: list[SampleCandidate] = []
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+            for filename in sorted(filenames):
+                sample_hash = parse_sample_name(filename)
+                if sample_hash is None:
+                    continue
+                full = os.path.join(dirpath, filename)
+                try:
+                    st = os.stat(full)
+                except OSError as e:
+                    log_warning('samples: could not stat %s: %s', full, e)
+                    continue
+                if not os.path.isfile(full):
+                    continue
+                rel = os.path.relpath(full, media) if media and _is_inside(full, media) else full
+                width, height = get_image_dimensions(full)
+                found.append(
+                    SampleCandidate(
+                        rel_path=rel,
+                        abs_path=full,
+                        hash=sample_hash,
+                        size=st.st_size,
+                        width=width,
+                        height=height,
+                        mtime=int(st.st_mtime),
+                    )
+                )
+    found.sort(key=lambda c: c.rel_path)
+    return found
+
+
+async def find_samples(settings: dict | None = None) -> list[SampleCandidate]:
+    """Every `sample_<32-hex>.<ext>` file under the configured media roots.
+
+    Walks the filesystem, not the DB: a preview that exists on disk but was never
+    indexed still shows up (the route drops it, because it has no stable id). Returns
+    `[]` — never raises — when the library is unconfigured or unreadable.
+    """
+    if settings is None:
+        settings = load_settings()
+    roots = _media_roots(settings)
+    if not roots:
+        log_warning('samples: no media root configured')
+        return []
+    media_dir = str(settings.get('media_dir', '') or '')
+    media = _norm_path(media_dir) if media_dir else ''
+    try:
+        return await asyncio.to_thread(_scan_roots, roots, media)
+    except Exception as e:  # a broken mount must not 500 the admin page
+        log_error('samples: scan failed: %s', e)
+        return []
+
+
+# ── Удалённый lookup ──
+
+
+def _as_int(value) -> int | None:
+    """Non-negative int from a wire value, else None (rule34 sends strings sometimes)."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
+def _is_http_url(url: str) -> bool:
+    return isinstance(url, str) and url.lower().startswith(('http://', 'https://'))
+
+
+async def lookup_original(candidate: SampleCandidate, settings: dict | None = None) -> OriginalInfo | None:
+    """Ask the source API for the post whose md5 is the preview's filename token.
+
+    Returns None (with a `log_*` line, never an exception) for: missing credentials,
+    an empty result — rule34 answers a miss with a BLANK 200, not with `[]` — an HTTP
+    error, a non-JSON body, and a payload without a usable `file_url`.
+    """
+    if settings is None:
+        settings = load_settings()
+
+    creds = ApiRawBackend._creds(RULE34_SITE, settings)
+    uid = str(creds.get('uid') or '')
+    key = str(creds.get('key') or '')
+    if not uid or not key:
+        log_warning('samples: rule34 credentials missing, cannot look up md5:%s', candidate.hash)
+        return None
+
+    params = {
+        'page': 'dapi', 's': 'post', 'q': 'index', 'json': '1', 'limit': '1',
+        'tags': f'md5:{candidate.hash}',
+        'user_id': uid, 'api_key': key, 'fields': 'tag_info',
+    }
+    try:
+        async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
+            r = await client.get(
+                RULE34_API, params=params, headers={'User-Agent': UA},
+                timeout=BACKEND_REQUEST_TIMEOUT,
+            )
+    except Exception as e:  # never propagate a network failure into the modal
+        log_error('samples: rule34 lookup failed md5=%s: %r', candidate.hash, e)
+        return None
+
+    if r.status_code != 200:
+        log_error('samples: rule34 lookup md5=%s returned HTTP %d', candidate.hash, r.status_code)
+        return None
+    if not r.text.strip():
+        log_info('samples: no rule34 post for md5:%s (blank 200 = a miss)', candidate.hash)
+        return None
+    try:
+        data = r.json()
+    except ValueError:
+        log_error('samples: rule34 lookup md5=%s returned a non-JSON body', candidate.hash)
+        return None
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        log_info('samples: no rule34 post for md5:%s', candidate.hash)
+        return None
+
+    post = data[0]
+    url = str(post.get('file_url') or '')
+    if not _is_http_url(url):
+        log_warning('samples: rule34 post for md5:%s has no usable file_url', candidate.hash)
+        return None
+
+    raw_tag_info = post.get('tag_info')
+    tag_info = ApiRawBackend._parse_r34_tag_info(raw_tag_info) if raw_tag_info else {}
+    post_id = str(post.get('id') or '')
+    original = OriginalInfo(
+        url=url,
+        tags=tuple(str(post.get('tags') or '').split()),
+        tag_info=tag_info,
+        preview_url=str(post.get('preview_url') or '') or None,
+        post_id=post_id or None,
+        file_size=_as_int(post.get('file_size')),
+        width=_as_int(post.get('width')),
+        height=_as_int(post.get('height')),
+    )
+    log_info('samples: md5:%s → rule34 post %s (%d tags)', candidate.hash, original.post_id or '?', len(original.tags))
+    return original
+
+
+# ── Замена ──
+
+
+class _Refused(Exception):
+    """Internal: a refusal carrying its snake_case reason out of the download block."""
+
+
+def _verify_download(tmp_path: str, preview_width: int, preview_height: int) -> str | None:
+    """Check a downloaded temp file. Returns a snake_case reason, or None when it passes.
+
+    Three rules, in order: non-zero size, decodes as an image (PIL fully decodes the
+    pixels — a truncated response that still carries a valid header must not pass),
+    and neither dimension smaller than the preview's. An unmeasurable preview (0/0,
+    which is normal for a handful of live rows) skips only the dimension rule.
+    """
+    try:
+        size = os.path.getsize(tmp_path)
+    except OSError as e:
+        log_error('samples: could not stat downloaded file: %s', e)
+        return 'download_failed'
+    if size <= 0:
+        return 'empty_file'
+    try:
+        with Image.open(tmp_path) as img:
+            img.load()
+    except Exception as e:
+        log_warning('samples: downloaded file does not decode as an image: %s', e)
+        return 'not_an_image'
+    width, height = get_image_dimensions(tmp_path)
+    if width <= 0 or height <= 0:
+        return 'not_an_image'
+    if preview_width > 0 and preview_height > 0 and (width < preview_width or height < preview_height):
+        log_warning(
+            'samples: refusing %dx%d — smaller than the %dx%d preview',
+            width, height, preview_width, preview_height,
+        )
+        return 'smaller_than_preview'
+    return None
+
+
+def _silent_unlink(path: str) -> None:
+    """Remove a temp file; a missing/already-moved file is not an error."""
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+
+
+async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
+    """Stream *url* into a temp file inside *directory*. Raises `_Refused` on any refusal."""
+    if not (await asyncio.to_thread(_validate_download_url, url)):
+        raise _Refused('blocked_url')
+
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix='.mv-original-', suffix='.part')
+    os.close(fd)
+    written = 0
+    try:
+        async with httpx.AsyncClient(
+            timeout=HTTP_TIMEOUT_LONG, follow_redirects=False, **proxy_client_kwargs(settings)
+        ) as client:
+            async with client.stream('GET', url, headers={'User-Agent': UA}) as response:
+                if response.status_code != 200:
+                    raise _Refused(f'http_{response.status_code}')
+                # Defense in depth: re-check the URL actually being read.
+                if not (await asyncio.to_thread(_validate_download_url, str(response.url))):
+                    raise _Refused('blocked_url')
+                declared = response.headers.get('content-length')
+                if declared and _as_int(declared) is not None and int(declared) > _MAX_DOWNLOAD_BYTES:
+                    raise _Refused('too_large')
+                with open(tmp_path, 'wb') as handle:
+                    async for chunk in response.aiter_bytes(_DOWNLOAD_CHUNK):
+                        written += len(chunk)
+                        if written > _MAX_DOWNLOAD_BYTES:
+                            raise _Refused('too_large')
+                        handle.write(chunk)
+    except _Refused:
+        _silent_unlink(tmp_path)
+        raise
+    except Exception as e:
+        _silent_unlink(tmp_path)
+        log_error('samples: download from %s failed: %r', url, e)
+        raise _Refused('download_failed') from e
+    return tmp_path
+
+
+def _merge_tags(existing: str | None, extra: tuple[str, ...]) -> str:
+    merged = {t.strip() for t in (existing or '').split(',') if t.strip()}
+    merged.update(t for t in extra if t and t.strip())
+    return ','.join(sorted(merged))
+
+
+async def _rescan_row(rel_path: str, target_path: str, extra_tags: tuple[str, ...]) -> dict[str, object]:
+    """Rewrite size/mtime/width/height/tags/phash of the preview's row after the swap."""
+    stat = os.stat(target_path)
+    width, height = await asyncio.to_thread(get_image_dimensions, target_path)
+    phash = await asyncio.to_thread(compute_dhash, target_path)
+    async with get_async_session() as session:
+        row = (
+            await session.execute(text('SELECT tags FROM files WHERE path = :path'), {'path': rel_path})
+        ).fetchone()
+        existing_tags = row[0] if row else ''
+        tags = _merge_tags(existing_tags, extra_tags)
+        await session.execute(
+            text(
+                'UPDATE files SET size = :size, mtime = :mtime, width = :width, height = :height, '
+                'tags = :tags, phash = :phash WHERE path = :path'
+            ),
+            {
+                'size': stat.st_size,
+                'mtime': int(stat.st_mtime),
+                'width': width,
+                'height': height,
+                'tags': tags,
+                'phash': phash or '',
+                'path': rel_path,
+            },
+        )
+        await session.commit()
+    return {'size': stat.st_size, 'width': width, 'height': height, 'tags': tags}
+
+
+async def replace_with_original(
+    candidate: SampleCandidate,
+    original: OriginalInfo,
+    settings: dict | None = None,
+) -> ReplaceOutcome:
+    """Download the original over the preview — with the preview going to trash first.
+
+    Order of operations, and why:
+
+    1. the local path is re-resolved through `_safe_media_path` (containment) and its
+       basename must still carry the same hash — a candidate is not trusted;
+    2. the URL is http(s) and resolves publicly (SSRF gate), the stream is capped;
+    3. the temp file is verified — failing here removes it and changes nothing;
+    4. the preview moves to `.mv-trash/` via `trash_file` (the ONLY removal path in the
+       project), then the verified file is moved onto the preview's path; if that move
+       fails the trashed preview is restored, so a refusal never loses bytes;
+    5. the `files` row is re-scanned in the same request (size/dimensions/tags/phash).
+    """
+    if settings is None:
+        settings = load_settings()
+
+    abs_path = _safe_media_path(candidate.rel_path, settings, allow_restricted=True)
+    if not abs_path or not os.path.isfile(abs_path):
+        log_warning('samples: refusing %s — path does not resolve inside the library', candidate.rel_path)
+        return ReplaceOutcome(ok=False, error='path_not_allowed')
+    if parse_sample_name(os.path.basename(abs_path)) != candidate.hash:
+        log_warning('samples: refusing %s — filename is not the sample %s', candidate.rel_path, candidate.hash)
+        return ReplaceOutcome(ok=False, error='name_mismatch')
+
+    if not _is_http_url(original.url):
+        log_warning('samples: refusing %s — non-http(s) original URL', original.url)
+        return ReplaceOutcome(ok=False, error='blocked_url')
+
+    tmp_path = ''
+    try:
+        tmp_path = await _download_to_temp(original.url, os.path.dirname(abs_path), settings)
+        reason = await asyncio.to_thread(
+            _verify_download, tmp_path, candidate.width, candidate.height
+        )
+        if reason is not None:
+            return ReplaceOutcome(ok=False, error=reason)
+
+        entry = await trash_file(abs_path, reason=TRASH_REASON, settings=settings)
+        if entry is None:
+            log_warning('samples: could not move %s to trash, nothing replaced', candidate.rel_path)
+            return ReplaceOutcome(ok=False, error='trash_failed')
+
+        try:
+            os.replace(tmp_path, abs_path)
+            tmp_path = ''
+        except OSError as e:
+            log_error('samples: could not move %s onto %s: %s', tmp_path, abs_path, e)
+            restored = await restore_from_trash(entry.id, settings=settings)
+            if restored is None:
+                log_error('samples: %s is in trash (id=%d) and could not be restored', candidate.rel_path, entry.id)
+            return ReplaceOutcome(ok=False, error='replace_failed', trash_id=entry.id)
+
+        try:
+            row = await _rescan_row(candidate.rel_path, abs_path, original.tags)
+        except Exception as e:
+            # The bytes are already correct on disk; only the row is stale.
+            log_error('samples: replaced %s but could not re-scan its row: %s', candidate.rel_path, e)
+            return ReplaceOutcome(
+                ok=True, error='row_not_rescanned', path=candidate.rel_path,
+                size=os.path.getsize(abs_path), trash_id=entry.id,
+            )
+
+        log_info(
+            'samples: replaced %s with %s (%dx%d, %d bytes), preview in trash id=%d',
+            candidate.rel_path, original.url, row['width'], row['height'], row['size'], entry.id,
+        )
+        return ReplaceOutcome(
+            ok=True,
+            path=candidate.rel_path,
+            size=int(row['size']),
+            width=int(row['width']),
+            height=int(row['height']),
+            tags=str(row['tags']),
+            trash_id=entry.id,
+        )
+    except _Refused as e:
+        log_warning('samples: replacement of %s refused: %s', candidate.rel_path, e)
+        return ReplaceOutcome(ok=False, error=str(e))
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            _silent_unlink(tmp_path)

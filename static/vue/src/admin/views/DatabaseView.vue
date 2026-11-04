@@ -16,6 +16,7 @@ import { useRegenThumbnails } from '../composables/useRegenThumbnails'
 import { useRehash } from '../composables/useRehash'
 import { useDbTools } from '../composables/useDbTools'
 import DuplicatesModal from '../components/DuplicatesModal.vue'
+import SamplesModal from '../components/SamplesModal.vue'
 import VaultCard from '../components/VaultCard.vue'
 import { useNotify } from '../../shared/notify'
 
@@ -34,8 +35,10 @@ const {
   onStartRegen: () => startRegen(),
   onStartRehash: () => startRehash(),
   onOpenDuplicates: () => dupModalRef.value?.open(),
+  onOpenSamples: () => samplesModalRef.value?.open(),
 })
 const dupModalRef = ref<InstanceType<typeof DuplicatesModal> | null>(null)
+const samplesModalRef = ref<InstanceType<typeof SamplesModal> | null>(null)
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -50,7 +53,7 @@ async function readError(resp: Response): Promise<string> {
   }
 }
 
-// ─── Tools grid (14 tools) ───
+// ─── Tools grid (15 tools) ───
 
 // ─── Folders ───
 const folders = reactive({ media_dir: '', gallery_dir: '', comics_dir: '', downloads_dir: '' })
@@ -250,7 +253,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- Tools grid (14) -->
+    <!-- Tools grid (15) -->
     <div class="db-card">
       <div class="db-card-title">{{ t('admin.database.tools') }}</div>
       <div class="db-tools">
@@ -383,6 +386,9 @@ onBeforeUnmount(() => {
 
     <!-- Find duplicates modal -->
     <DuplicatesModal ref="dupModalRef" />
+
+    <!-- Sample previews → originals modal -->
+    <SamplesModal ref="samplesModalRef" />
 
     <!-- Manual media dir modal (GUI picker unavailable) -->
     <div v-if="manualDirModal" class="db-modal">

@@ -83,12 +83,12 @@ afterEach(() => {
 })
 
 describe('DatabaseView', () => {
-  it('(a) tools grid renders all 14 tools', async () => {
+  it('(a) tools grid renders all 15 tools', async () => {
     stubFetch()
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.findAll('.db-tool')).toHaveLength(14)
+    expect(wrapper.findAll('.db-tool')).toHaveLength(15)
   })
 
   it('(b) clear_database confirm → POST /api/clear_database', async () => {

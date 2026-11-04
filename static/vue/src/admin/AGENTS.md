@@ -28,6 +28,7 @@ Admin НЕ переносим с остальными сборками: `--accen
 | KPI дашборда (ECharts) | `DashboardView.vue` + `useECharts.ts`, `fx/countUp.ts` |
 | Пользователи / роли / deployments | `AccessView.vue` -> `useUserPerms.ts`, `useRolePresets.ts`, `UserAddModal.vue` 69, `DeploymentSelector.vue` 147 |
 | Экспорт/импорт/очистка/реген/рехеш БД | `DatabaseView.vue` -> `useDbTools.ts`, `useRegenThumbnails.ts`, `useRehash.ts`, `useDownloadMatrix.ts`, `DuplicatesModal.vue` 173 |
+| Превью `sample_<md5>` → оригинал с сайта | `DatabaseView.vue` (тул `find_samples` в сетке) -> `useDbTools.ts` (`kind: 'samples'`) -> `SamplesModal.vue` 405: слева файл на диске + метаданные из БД, справа лениво подгруженный (`GET /api/samples/{id}/original`) оригинал с тегами API, кнопка замены в строке |
 | Ping / тестирование источников | `PingTest.vue` -> `usePingTest.ts` 429, `useSourceTestProgress.ts`, `useSSE.ts` 105, `SourceTestBar.vue` 214 (владеет SVG-геометрией) |
 | Превью | `FileViewerModal.vue` 260 — тонкая обёртка над `shared/viewer/ComicViewer.vue` |
 | Карточки vault | `VaultCard.vue` 201, `VaultBadge.vue` 115 |

@@ -8,6 +8,7 @@ import {
   PhGlobe,
   PhImage,
   PhMagnifyingGlass,
+  PhSelection,
   PhTag,
   PhTrash,
   PhTrashSimple,
@@ -20,7 +21,7 @@ export interface DbTool {
   icon: Component
   danger?: boolean
   confirmKey?: string
-  kind: 'post' | 'sse' | 'rehash' | 'findDup' | 'saveFetched'
+  kind: 'post' | 'sse' | 'rehash' | 'findDup' | 'saveFetched' | 'samples'
   endpoint?: string
 }
 
@@ -36,8 +37,9 @@ export function useDbTools(deps: {
   onStartRegen: () => void
   onStartRehash: () => void
   onOpenDuplicates: () => void
+  onOpenSamples: () => void
 }) {
-  const { t, notify, errorText, readError, onStartRegen, onStartRehash, onOpenDuplicates } = deps
+  const { t, notify, errorText, readError, onStartRegen, onStartRehash, onOpenDuplicates, onOpenSamples } = deps
 
   const tools: DbTool[] = [
     { id: 'clear_thumb_cache', labelKey: 'admin.database.clearThumbCache', icon: PhImage, danger: true, confirmKey: 'admin.database.confirmClearThumbCache', kind: 'post', endpoint: '/api/clear_thumb_cache' },
@@ -52,6 +54,7 @@ export function useDbTools(deps: {
     { id: 'deduplicate', labelKey: 'admin.database.deduplicate', icon: PhCopy, danger: true, confirmKey: 'admin.database.confirmDeduplicate', kind: 'post', endpoint: '/api/deduplicate' },
     { id: 'rehash', labelKey: 'admin.database.rehash', icon: PhFingerprint, kind: 'rehash' },
     { id: 'find_duplicates', labelKey: 'admin.database.findDuplicates', icon: PhMagnifyingGlass, kind: 'findDup' },
+    { id: 'find_samples', labelKey: 'admin.database.findSamples', icon: PhSelection, kind: 'samples' },
     { id: 'remove_duplicates', labelKey: 'admin.database.removeDuplicates', icon: PhX, danger: true, kind: 'findDup' },
     { id: 'save_fetched_tags', labelKey: 'admin.database.saveFetchedTags', icon: PhTag, kind: 'saveFetched' },
   ]
@@ -83,6 +86,9 @@ export function useDbTools(deps: {
         break
       case 'findDup':
         onOpenDuplicates()
+        break
+      case 'samples':
+        onOpenSamples()
         break
       case 'saveFetched':
         void saveFetchedTags()

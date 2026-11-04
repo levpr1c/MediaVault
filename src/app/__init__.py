@@ -464,6 +464,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.misc import misc_router
     from .routes.pages import pages_router
     from .routes.realtime import realtime_router
+    from .routes.samples import samples_router
     from .routes.tagfetch import tagfetch_router
     from .routes.tagfetch_comics import tagfetch_comics_router
     from .routes.tag_aliases import tag_aliases_router
@@ -481,6 +482,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(content_search_router)
     app.include_router(db_mgmt_router)
     app.include_router(dedup_router)
+    app.include_router(samples_router)
     app.include_router(comics_router)
     app.include_router(admin_vue_router)
     app.include_router(metrics_router)

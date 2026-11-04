@@ -123,6 +123,7 @@ describe('useDbTools — save fetched tags', () => {
       onStartRegen: () => {},
       onStartRehash: () => {},
       onOpenDuplicates: () => {},
+      onOpenSamples: () => {},
     })
   }
 

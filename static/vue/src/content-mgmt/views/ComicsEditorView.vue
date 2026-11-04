@@ -38,6 +38,7 @@ import {
   PhStack,
   PhTrash,
   PhUploadSimple,
+  PhWarningCircle,
   PhX,
 } from '@phosphor-icons/vue'
 import MasonryWall from '../../components/masonry-wall.vue'
@@ -57,6 +58,13 @@ const { mergeSel, toggleMergeSel, isMergeSel, merging, mergeSelected } =
   useMergeSelection({ t, notify, errorText, mergeComics: (ids) => store.merge(ids) })
 const { jobRunning, jobProgress, startJob, stopJob } =
   useComicsJob({ t, notify, errorText, readApiError, reloadStore: () => { void store.load() } })
+
+/** Progress strip percentage; a zero total deflates to 0, never NaN. */
+const jobPercent = computed(() => {
+  const { done, total } = jobProgress.value
+  if (total <= 0) return 0
+  return Math.min(100, Math.round((done / total) * 100))
+})
 
 // ── Source badges ────────────────────────────────────────────────────────────
 // Badge colors fixed by spec: R34=#4488ff, Dan=#44cc44, NH=#ff8800.
@@ -447,9 +455,15 @@ defineExpose({ openPageViewer, comicThumb })
 </script>
 
 <template>
-  <div class="cm-comics fx-stagger">
+  <section class="cm-comics glass-panel">
     <!-- ── Header + toolbar ── -->
     <div class="cm-comics-head">
+      <h1 class="cm-comics-title">{{ t('cm.nav.comicsEditor') }}</h1>
+      <span v-if="store.comics.length > 0" class="cm-comics-count">
+        <PhStack :size="12" :aria-hidden="true" />
+        {{ store.comics.length }}
+      </span>
+      <span class="cm-comics-spacer" />
       <div class="cm-comics-actions">
         <button
           class="action-btn"
@@ -496,14 +510,26 @@ defineExpose({ openPageViewer, comicThumb })
     <!-- ── Background job progress strip ── -->
     <div v-if="jobRunning" class="cm-comics-job" role="status">
       <PhCircleNotch :size="16" class="cm-comics-job-spin" :aria-hidden="true" />
+      <span class="cm-comics-job-bar" aria-hidden="true">
+        <span class="cm-comics-job-fill" :style="{ width: `${jobPercent}%` }" />
+      </span>
       <span class="cm-comics-job-counter">{{ jobProgress.done }} / {{ jobProgress.total }}</span>
       <span v-if="jobProgress.current" class="cm-comics-job-folder">{{ jobProgress.current }}</span>
     </div>
 
     <!-- ── Grid states ── -->
-    <div v-if="store.error" class="cm-comics-state cm-comics-state--error">{{ store.error }}</div>
-    <div v-else-if="store.loading" class="cm-comics-state">{{ t('cm.common.loading') }}</div>
-    <div v-else-if="store.comics.length === 0" class="cm-comics-state">{{ t('cm.comics.noFiles') }}</div>
+    <div v-if="store.error" class="cm-comics-state cm-comics-state--error">
+      <PhWarningCircle :size="18" :aria-hidden="true" />
+      <span>{{ store.error }}</span>
+    </div>
+    <div v-else-if="store.loading" class="cm-comics-state">
+      <PhCircleNotch :size="18" class="cmce-spin" :aria-hidden="true" />
+      <span>{{ t('cm.common.loading') }}</span>
+    </div>
+    <div v-else-if="store.comics.length === 0" class="cm-comics-state cm-comics-state--empty">
+      <PhBookOpen :size="22" :aria-hidden="true" />
+      <span>{{ t('cm.comics.noFiles') }}</span>
+    </div>
 
     <!-- ── Masonry grid ── -->
     <MasonryWall
@@ -595,9 +621,12 @@ defineExpose({ openPageViewer, comicThumb })
 
           <div class="cm-comic-meta">
             <span class="cm-comic-title" :title="item.title">{{ item.title }}</span>
-            <span class="cm-comic-pages">
-              <PhStack :size="13" :aria-hidden="true" />
-              {{ item.page_count }}
+            <span class="cm-comic-facts">
+              <span class="cm-comic-pages">
+                <PhStack :size="12" :aria-hidden="true" />
+                {{ item.page_count }}
+              </span>
+              <span v-if="item.created_at" class="cm-comic-date">{{ item.created_at.slice(0, 10) }}</span>
             </span>
           </div>
         </article>
@@ -627,7 +656,10 @@ defineExpose({ openPageViewer, comicThumb })
               </button>
             </header>
 
-            <div v-if="detailLoading" class="cmce-loading">{{ t('cm.common.loading') }}</div>
+            <div v-if="detailLoading" class="cmce-loading">
+              <PhCircleNotch :size="18" class="cmce-spin" :aria-hidden="true" />
+              <span>{{ t('cm.common.loading') }}</span>
+            </div>
 
             <div v-else class="cmce-body">
               <!-- Left pane: vertical filmstrip (BINDING layout) + split -->
@@ -741,7 +773,7 @@ defineExpose({ openPageViewer, comicThumb })
                     <img
                       v-if="comicThumb(file.path)"
                       :src="comicThumb(file.path) ?? ''"
-                      :alt="file.name"
+                      alt=""
                       loading="lazy"
                     >
                     <span v-else class="cmce-cell-fallback">
@@ -777,25 +809,82 @@ defineExpose({ openPageViewer, comicThumb })
 
     <!-- ── Single-page preview ── -->
     <ComicPageViewer :page-url="viewerPageUrl" :show="viewerShow" @close="closeViewer" />
-  </div>
+  </section>
 </template>
 
 <style scoped>
-/* ─── Page layout ─── */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Comics — vision 2f (ported from the tagfetch mockup's ComicsView /
+   ComicEditModal). The mockup's RAIL is not ported: this build's page
+   navigation is the header the shell already renders (`ContentMgmtApp.vue`
+   `#nav` over `headerNavItems`), and a second shell here would be a second
+   answer to the same question.
+
+   What IS ported, pattern by pattern:
+     • the view is ONE floating glass panel (`.glass-panel` supplies the fill,
+       hairline and blur; this block supplies only radius and rhythm) sitting
+       on the `.tm-blob` atmosphere the shell paints behind it;
+     • a caps section header with a hairline rule under it;
+     • count badges are pills on `--surface2`, never accent-filled: an amber
+       fill under white text is 2.2:1;
+     • cards stay FLAT (`--surface` + hairline) — glass belongs on chrome, and
+       a wall of blurred tiles over an animated blob is the recorded jank case;
+     • overlay plates (hover toolbar, merge dot) are translucent `--bg` mixes
+       WITHOUT a second `backdrop-filter`;
+     • one motion vocabulary (`--transition`), every moving thing gated at the
+       bottom of this block.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ─── Page panel ─── */
 .cm-comics {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  margin: 20px;
   padding: 20px;
-  min-height: 0;
+  border-radius: var(--radius-panel);
+  /* Fill the shell's main box (definite height, it is a flex item) so a short
+     page — an empty catalog, say — is a panel rather than a strip with a void
+     under it. Content taller than the box still grows and `.cm-main` scrolls. */
+  min-height: calc(100% - 40px);
 }
 
+/* ─── Head: caps title + count + actions, closed by a hairline ─── */
 .cm-comics-head {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cm-comics-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.cm-comics-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-comics-spacer {
+  flex: 1;
 }
 
 .cm-comics-actions {
@@ -827,6 +916,24 @@ defineExpose({ openPageViewer, comicThumb })
   to { transform: rotate(360deg); }
 }
 
+.cm-comics-job-bar {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface3);
+}
+
+.cm-comics-job-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--transition);
+}
+
 .cm-comics-job-counter {
   min-width: 72px;
   font-weight: 700;
@@ -840,35 +947,46 @@ defineExpose({ openPageViewer, comicThumb })
   white-space: nowrap;
 }
 
-/* ─── States ─── */
+/* ─── States: loading / error / empty, stacked and centred ─── */
 .cm-comics-state {
-  padding: 32px 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 16px;
   text-align: center;
   color: var(--text2);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .cm-comics-state--error {
   color: var(--danger);
 }
 
-/* ─── Comic card ─── */
+.cm-comics-state--empty {
+  color: var(--text2);
+}
+
+/* ─── Comic card: flat surface + hairline, lifted on hover ─── */
 .cm-comic-card {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   overflow: hidden;
   background: var(--surface);
   transition: border-color var(--transition), box-shadow var(--transition);
 }
 
-.cm-comic-card:hover {
+.cm-comic-card:hover,
+.cm-comic-card:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 4px 16px var(--shadow);
+  box-shadow: 0 2px 8px var(--shadow);
 }
 
 .cm-comic-card--mergesel {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-glow), 0 4px 16px var(--shadow);
+  box-shadow: 0 0 0 2px var(--accent-glow), 0 2px 8px var(--shadow);
 }
 
 .cm-comic-cover {
@@ -879,6 +997,11 @@ defineExpose({ openPageViewer, comicThumb })
   background: var(--surface2);
   cursor: zoom-in;
   overflow: hidden;
+}
+
+.cm-comic-cover:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .cm-comic-img {
@@ -900,23 +1023,26 @@ defineExpose({ openPageViewer, comicThumb })
     var(--surface2);
 }
 
-/* Source badge (bottom-right corner) */
+/* Source badge (bottom-right corner). Its fill is a FIXED data colour
+   (SOURCE_COLORS: #4488ff / #44cc44 / #ff8800 — fixed by spec, not themed), so
+   the ink is fixed too: dark reads at 5:1+ on all three in BOTH themes, while
+   `--accent-contrast` would flip to white in the light theme and drop to 3:1. */
 .cm-comic-source {
   position: absolute;
   bottom: 8px;
   right: 8px;
   z-index: 2;
   padding: 2px 8px;
-  border-radius: 6px;
-  color: #fff;
+  border-radius: var(--radius-chip);
+  color: #121212;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
   pointer-events: none;
 }
 
-/* Merge-selection circle (top-left corner) */
+/* Merge-selection dot (top-left corner) — a translucent plate, not a blur. */
 .cm-comic-mergesel {
   position: absolute;
   top: 8px;
@@ -928,26 +1054,27 @@ defineExpose({ openPageViewer, comicThumb })
   width: 20px;
   height: 20px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--border-light);
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  color: #fff;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  color: var(--text);
   cursor: pointer;
-  transition: background var(--transition), border-color var(--transition);
+  transition: background var(--transition), border-color var(--transition), color var(--transition);
 }
 
 .cm-comic-mergesel:hover {
-  border-color: #fff;
+  border-color: var(--text2);
 }
 
 .cm-comic-mergesel--on {
   background: var(--accent);
   border-color: var(--accent);
+  color: var(--accent-contrast);
 }
 
-/* Hover toolbar (top-right corner) */
+/* Hover toolbar (top-right corner). Flat translucent plate on purpose: a second
+   backdrop-filtered surface per card is the recorded jank case, and it buys
+   nothing over the cover photo underneath. */
 .cm-comic-toolbar {
   position: absolute;
   top: 6px;
@@ -956,9 +1083,9 @@ defineExpose({ openPageViewer, comicThumb })
   display: flex;
   gap: 4px;
   padding: 4px;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
   opacity: 0;
   transform: translateY(-4px);
   transition: opacity var(--transition), transform var(--transition);
@@ -978,19 +1105,27 @@ defineExpose({ openPageViewer, comicThumb })
   height: 26px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   background: transparent;
-  color: #fff;
+  color: var(--text);
   cursor: pointer;
   transition: background var(--transition), color var(--transition);
 }
 
 .cm-comic-tool:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--surface2);
+}
+
+/* One focus ring, in accent — the brown/blue UA default is not this build's */
+.cm-comic-tool:focus-visible,
+.cm-comic-mergesel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .cm-comic-tool--danger:hover {
-  background: color-mix(in srgb, var(--danger) 70%, transparent);
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
 }
 
 @media (hover: none) {
@@ -1001,41 +1136,53 @@ defineExpose({ openPageViewer, comicThumb })
   }
 }
 
-/* Card meta row */
+/* Card meta: title over a facts line, closed off by a hairline */
 .cm-comic-meta {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
 }
 
 .cm-comic-title {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
+}
+
+.cm-comic-facts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text2);
 }
 
 .cm-comic-pages {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--surface2);
-  color: var(--text2);
-  font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  color: var(--text2);
 }
 
-/* ─── Modal ─── */
+.cm-comic-date {
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ═══ Edit modal ═══
+   Two panes on ONE glass panel: strip + split left, library picker right. The
+   panes are flat translucent surfaces WITHIN the glass, never a second blur. */
+
 .cmce-backdrop {
   position: fixed;
   inset: 0;
@@ -1044,8 +1191,9 @@ defineExpose({ openPageViewer, comicThumb })
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: var(--overlay);
-  backdrop-filter: blur(4px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
 }
 
 .cmce-panel {
@@ -1053,10 +1201,10 @@ defineExpose({ openPageViewer, comicThumb })
   flex-direction: column;
   width: min(1416px, 96vw);
   height: min(760px, 92vh);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow-lift);
   overflow: hidden;
 }
 
@@ -1067,39 +1215,44 @@ defineExpose({ openPageViewer, comicThumb })
   flex-shrink: 0;
   height: 52px;
   padding: 0 12px 0 16px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
   border-bottom: 1px solid var(--border);
 }
 
+/* The title is the PRIMARY editable thing in this modal, so the field is
+   visible at rest (a transparent input that only reveals itself on hover hides
+   the one control the screen is about). */
 .cmce-title-input {
   flex: 1;
   min-width: 0;
   padding: 6px 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: transparent;
+  background: var(--surface);
   color: var(--text);
   font-family: inherit;
   font-size: 15px;
   font-weight: 700;
-  transition: border-color var(--transition), background var(--transition);
+  transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
 }
 
 .cmce-title-input:hover {
-  background: var(--surface2);
+  border-color: var(--border-light);
 }
 
 .cmce-title-input:focus {
   outline: none;
   border-color: var(--accent);
-  background: var(--surface2);
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .cmce-loading {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   color: var(--text2);
   font-size: 13px;
 }
@@ -1110,6 +1263,8 @@ defineExpose({ openPageViewer, comicThumb })
   display: grid;
   /* Strip (filmstrip) on the LEFT, wider; picker on the RIGHT. */
   grid-template-columns: minmax(320px, 7fr) minmax(300px, 5fr);
+  gap: 12px;
+  padding: 12px;
 }
 
 @media (max-width: 900px) {
@@ -1122,28 +1277,20 @@ defineExpose({ openPageViewer, comicThumb })
 .cmce-pane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
-  padding: 14px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
   overflow: hidden;
 }
 
-.cmce-pane + .cmce-pane {
-  border-left: 1px solid var(--border);
-}
-
-@media (max-width: 900px) {
-  .cmce-pane + .cmce-pane {
-    border-left: none;
-    border-top: 1px solid var(--border);
-  }
-}
-
 .cmce-pane-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.07em;
   color: var(--text2);
 }
 
@@ -1179,19 +1326,19 @@ defineExpose({ openPageViewer, comicThumb })
 .cmce-strip-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .cmce-count {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 20px;
   padding: 1px 9px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
+  color: var(--text2);
   font-size: 11px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1203,7 +1350,7 @@ defineExpose({ openPageViewer, comicThumb })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text2);
 }
 
@@ -1219,20 +1366,27 @@ defineExpose({ openPageViewer, comicThumb })
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface2);
+  border-radius: var(--radius-chip);
+  background: transparent;
   color: var(--text2);
   cursor: pointer;
-  transition: background var(--transition), color var(--transition);
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 
 .cmce-icon-btn:hover:not(:disabled) {
-  background: var(--surface3);
+  background: var(--surface2);
   color: var(--text);
+  border-color: var(--border-light);
+}
+
+.cmce-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-glow);
+  border-color: var(--accent);
 }
 
 /* Picker bar */
@@ -1254,11 +1408,12 @@ defineExpose({ openPageViewer, comicThumb })
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  transition: border-color var(--transition);
+  transition: border-color var(--transition), box-shadow var(--transition);
 }
 
 .cmce-search:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .cmce-search-icon {
@@ -1295,28 +1450,37 @@ defineExpose({ openPageViewer, comicThumb })
   font-size: 13px;
 }
 
-/* Gallery grid */
+/* Gallery grid — every cell is the same frame, so rows stop being ragged when
+   thumbnails disagree about their aspect.
+   The frame is an EXPLICIT height, not `aspect-ratio` on the button and not a
+   percentage-height child: measured in Firefox at 1440x900 on this screen, a
+   `<button>` grid item in this pane reports a 137px box to the DOM while
+   painting ~7px per row (and a `padding-top` ratio box inside it contributes
+   no height at all). A fixed frame plus `object-fit: cover` needs no ratio
+   negotiation from the browser and crops the 21:9 thumbnails honestly. */
 .cmce-gallery {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
   align-content: start;
   padding-right: 2px;
 }
 
 .cmce-cell {
   position: relative;
-  min-height: 96px;
+  display: block;
+  width: 100%;
+  min-height: 124px;
   padding: 0;
-  border: 2px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
   background: var(--surface2);
   cursor: pointer;
   overflow: hidden;
-  transition: border-color var(--transition);
+  transition: border-color var(--transition), box-shadow var(--transition);
 }
 
 .cmce-cell:hover {
@@ -1325,12 +1489,14 @@ defineExpose({ openPageViewer, comicThumb })
 
 .cmce-cell--picked {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .cmce-cell img {
   display: block;
   width: 100%;
-  height: auto;
+  height: 124px;
+  object-fit: cover;
 }
 
 .cmce-cell-fallback {
@@ -1353,17 +1519,16 @@ defineExpose({ openPageViewer, comicThumb })
   height: 18px;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
 }
 
-/* Footer */
+/* Footer: a hairline and the two decisions, nothing else */
 .cmce-footer {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
   padding: 10px 14px;
-  background: var(--surface);
   border-top: 1px solid var(--border);
 }
 
@@ -1371,7 +1536,10 @@ defineExpose({ openPageViewer, comicThumb })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  padding: 3px 8px;
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  font-size: 12px;
   color: var(--danger);
 }
 
@@ -1402,6 +1570,7 @@ defineExpose({ openPageViewer, comicThumb })
 
 @media (prefers-reduced-motion: reduce) {
   .cm-comics-job-spin,
+  .cm-comics-job-fill,
   .cmce-spin,
   .cmce-modal-enter-active,
   .cmce-modal-leave-active,
@@ -1411,7 +1580,9 @@ defineExpose({ openPageViewer, comicThumb })
   .cm-comic-toolbar,
   .cm-comic-mergesel,
   .cmce-cell,
-  .cmce-title-input {
+  .cmce-title-input,
+  .cmce-search,
+  .cmce-icon-btn {
     animation: none !important;
     transition: none !important;
   }

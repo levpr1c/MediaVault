@@ -131,6 +131,33 @@
   --glass-shadow-lift:0 12px 32px var(--shadow);
 }
 
+/* ═══ Vision 2f: named radius tiers + on-accent text — ADD-ONLY ═══
+   The scale was already DESCRIBED at :52-54 (hero 14 / panels 12 / cards 10 /
+   buttons 8 / chips 6) but only `--radius-hero` and `--radius` existed as
+   tokens, so every surface below wrote a bare literal. These name the missing
+   four tiers so the comics screens can stop restating the scale by hand.
+   Values are the documented ones, unchanged. Pills (999px) are COUNT BADGES
+   ONLY; dots stay 50%.
+
+   `--accent-contrast` is the text colour that reads ON an accent fill, and it
+   is a token on purpose: amber `#f59e0b` under `#fff` is 2.2:1, so the DARK
+   theme paints accent-filled text with the near-black end, and the LIGHT theme
+   (accent `#b45309`) flips to white. Never `var(--bg)` by coincidence — the
+   background colour only happens to sit at the dark end of amber's range.
+
+   Nothing here is renamed or removed, and no existing value moves. */
+:root {
+  --radius-chip:6px;
+  --radius-card:10px;
+  --radius-panel:12px;
+  --radius-pill:999px;
+  --accent-contrast:#121212;
+}
+
+[data-theme="light"] {
+  --accent-contrast:#ffffff;
+}
+
 html, body {
   height: 100%;
   overflow: hidden;

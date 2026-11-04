@@ -250,6 +250,18 @@ watch(() => props.show, (open) => {
 </template>
 
 <style scoped>
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ComicPageViewer — vision 2f overlay (ported from the mockup's
+   ComicPageViewer.vue). The two modes share one shell: a floating glass panel
+   on a tinted, blurred backdrop.
+
+   The panel USED to be `background: var(--bg)` — the same near-black the
+   backdrop paints — so its edges were invisible and the reader read as a
+   full-bleed frame. Glass fixes that with a hairline and a lifted shadow, which
+   is exactly what the mockup's `.cpv-panel.glass-panel` does.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
 /* ── Base overlay (shared between modes) ── */
 .cpv-backdrop {
   position: fixed;
@@ -258,8 +270,9 @@ watch(() => props.show, (open) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
 }
 
 .cpv-panel {
@@ -267,24 +280,24 @@ watch(() => props.show, (open) => {
   flex-direction: column;
   width: min(96vw, 1400px);
   height: min(92vh, 920px);
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   overflow: hidden;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--glass-shadow-lift);
   color: var(--text);
 }
 
-/* ── Header (preview mode) ── */
+/* ── Header: a caps label, closed by a hairline ── */
 .cpv-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
-  height: 48px;
-  padding: 0 12px 0 16px;
-  background: var(--surface);
+  height: 44px;
+  padding: 0 10px 0 16px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
   border-bottom: 1px solid var(--border);
 }
 
@@ -292,36 +305,45 @@ watch(() => props.show, (open) => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text2);
 }
 
 .cpv-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface2);
-  color: var(--text);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text2);
   cursor: pointer;
-  transition: background var(--transition), color var(--transition);
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 
 .cpv-btn:hover {
-  background: var(--surface3);
+  background: var(--surface2);
   color: var(--text);
+  border-color: var(--border-light);
+}
+
+.cpv-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .cpv-btn--small {
   width: 24px;
   height: 24px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   background: transparent;
   font-size: 13px;
 }
@@ -331,12 +353,16 @@ watch(() => props.show, (open) => {
   color: var(--text);
 }
 
-/* ── Body (preview mode) ── */
+/* ── Body (preview mode) ──
+   A quiet ground of its own: the glass panel is translucent, so without this
+   the reader's gutters would show the catalog wall behind it. The page image
+   stays the only bright thing on screen. */
 .cpv-body {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
 
 .cpv-body :deep(.cv-root) {
@@ -376,17 +402,18 @@ watch(() => props.show, (open) => {
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
   color: var(--text2);
   font-family: inherit;
   font-size: 16px;
   cursor: pointer;
-  transition: background var(--transition), color var(--transition);
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
 }
 
 .cpv-page-nav:hover:not(:disabled) {
   background: var(--surface2);
   color: var(--text);
+  border-color: var(--border-light);
 }
 
 .cpv-page-nav:disabled {
@@ -404,16 +431,17 @@ watch(() => props.show, (open) => {
   min-width: 0;
   max-height: 100%;
   object-fit: contain;
+  border-radius: var(--radius-chip);
 }
 
-/* ── Tag panel ── */
+/* ── Tag panel: a flat surface inside the glass, separated by a hairline ── */
 .cpv-tag-panel {
   display: flex;
   flex-direction: column;
   width: 280px;
   flex-shrink: 0;
   border-left: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 
 .cpv-tag-header {
@@ -422,9 +450,11 @@ watch(() => props.show, (open) => {
   gap: 8px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border);
-  color: var(--text);
-  font-size: 13px;
+  color: var(--text2);
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .cpv-tag-title {
@@ -439,6 +469,8 @@ watch(() => props.show, (open) => {
   color: var(--text2);
   font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
   white-space: nowrap;
 }
 
@@ -456,7 +488,7 @@ watch(() => props.show, (open) => {
   max-width: 100%;
   padding: 2px 9px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   background: var(--chip-bg);
   color: var(--text);
   font-family: inherit;
@@ -512,7 +544,7 @@ watch(() => props.show, (open) => {
 }
 
 .cpv-tag-remove:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: color-mix(in srgb, currentColor 25%, transparent);
 }
 
 .cpv-notags {
@@ -536,11 +568,13 @@ watch(() => props.show, (open) => {
   color: var(--text);
   font-family: inherit;
   font-size: 13px;
+  transition: border-color var(--transition), box-shadow var(--transition);
 }
 
 .cpv-tag-input:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .cpv-tag-suggestions {
@@ -555,15 +589,15 @@ watch(() => props.show, (open) => {
   padding: 6px;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--glass-shadow-lift);
 }
 
 .cpv-tag-suggestion {
   padding: 5px 9px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-chip);
   background: transparent;
   color: inherit;
   font-family: inherit;
@@ -619,7 +653,12 @@ watch(() => props.show, (open) => {
   .cpv-modal-enter-active,
   .cpv-modal-leave-active,
   .cpv-modal-enter-active .cpv-panel,
-  .cpv-modal-leave-active .cpv-panel {
+  .cpv-modal-leave-active .cpv-panel,
+  .cpv-btn,
+  .cpv-page-nav,
+  .cpv-chip,
+  .cpv-tag-input,
+  .cpv-tag-suggestion {
     animation: none !important;
     transition: none !important;
   }

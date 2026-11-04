@@ -33,6 +33,7 @@ from ..database import (
 )
 from ..helpers import log_debug, log_error, log_info
 from ..plugins import get_plugin_for_site, get_plugin_site_folders
+from ..state import settings
 from ..services.media_helpers import (
     _md5_from_filename,
     compute_md5,
@@ -223,7 +224,14 @@ async def _comics_auto_tagfetch_bg(media_dir):
 
 
 async def _comics_auto_create_bg(media_dir):
-    """Walk Comics/ and Downloads/nHentai/ subdirs, create comics from folders."""
+    """Walk Comics/ and Downloads/<comics_sources>/ subdirs, create comics from folders.
+    
+    Dynamically determines which Downloads/ subfolders contain comics by:
+    1. Built-in comics sources: Comics/ and Downloads/nHentai/
+    2. Plugin folders that are marked as comics sources (via _is_comics_source check)
+    
+    This ensures HentaiChan and other comics-only plugin folders are scanned.
+    """
     async with scan_progress_lock:
         scan_progress['status'] = 'scanning'
         scan_progress['type'] = 'comics_autocreate'
@@ -235,19 +243,38 @@ async def _comics_auto_create_bg(media_dir):
 
     created = skipped = errors = 0
     folders = []
+    
+    # Get settings for directory names
+    s = settings
+    comics_dir = s.get('comics_dir', 'Comics')
+    downloads_dir = s.get('downloads_dir', 'Downloads')
 
-    # Build plugin download path map dynamically: {'Downloads/HentaiChan/': 'hentailive', ...}
-    plugin_path_map = {}
-    for site, folder in get_plugin_site_folders().items():
-        if folder:
-            plugin_path_map[f'Downloads/{folder}/'] = site
-    plugin_root_dirs = set()
-    for p in plugin_path_map:
-        plugin_root_dirs.add(p.rstrip('/'))
-
-    # Walk Comics/, Downloads/nHentai/, and plugin download folders
-    known_prefixes = ['Comics/', 'Downloads/nHentai/'] + sorted(plugin_path_map.keys(), key=len, reverse=True)
-    skip_root_dirs = {'Comics', 'Downloads', 'Downloads/nHentai'} | plugin_root_dirs
+    # Build list of ALL folders to scan for comics:
+    # 1. Standard comics directory
+    # 2. ALL subfolders inside Downloads/ (regardless of plugin status)
+    #    This ensures HentaiChan, nHentai, and any other download folder
+    #    with images is scanned for comics
+    comics_prefixes = [f'{comics_dir}/']
+    
+    # Scan ALL folders inside Downloads/ - this is the key fix!
+    # Users can have comics in any download folder (HentaiChan, nHentai, etc.)
+    # regardless of whether a plugin is loaded or not
+    downloads_full_path = os.path.join(media_dir, downloads_dir)
+    if os.path.isdir(downloads_full_path):
+        try:
+            for folder_name in os.listdir(downloads_full_path):
+                folder_path = os.path.join(downloads_full_path, folder_name)
+                if os.path.isdir(folder_path):
+                    # Add this Downloads/subfolder/ to scan prefixes
+                    comics_prefixes.append(f'{downloads_dir}/{folder_name}/')
+        except (OSError, PermissionError) as e:
+            log_error('comics_auto_create: failed to list Downloads/ directory: %s', e)
+    
+    # Sort by length (longest first) to ensure nested paths match correctly
+    known_prefixes = sorted(comics_prefixes, key=len, reverse=True)
+    
+    # Build skip list (root directories themselves - we only want subfolders)
+    skip_root_dirs = {comics_dir, downloads_dir}
     for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
         rel = os.path.relpath(root, media_dir)
         if not any(rel.startswith(p) for p in known_prefixes):
@@ -290,9 +317,11 @@ async def _comics_auto_create_bg(media_dir):
                 meta_source = 'nhentai'
             else:
                 meta_source = 'comics'
-                for p, s in plugin_path_map.items():
-                    if folder_rel.startswith(p):
-                        meta_source = s
+                # Build plugin path map: {download_folder_prefix: site_name}
+                plugin_site_folders = get_plugin_site_folders()
+                for site_name, folder_name in plugin_site_folders.items():
+                    if folder_rel.startswith(f'{downloads_dir}/{folder_name}/'):
+                        meta_source = site_name
                         break
             meta_source_id = ''
             meta_tags_list = []

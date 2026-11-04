@@ -371,8 +371,9 @@ function getMoreCount(r: CsResultWithSource): number {
 
 /*
   ── PHASE 1: THE PHOTO SHRINKS, THEN BLURS ──
-  Same order and the same numbers as the gallery wall
-  (`views/gallery/core/transition/page-transition-config.ts`): the scale and the
+  This card has owned its own flight from the beginning; it is now the ONLY user
+  of these numbers, so they live here and nowhere else (the wall keeps its own in
+  `views/gallery/core/transition/grid-transition-config.ts`). The scale and the
   dim start at once, the BLUR starts 130ms later, so the picture is visibly
   smaller before it goes soft. Only the photo moves in this phase — the frame,
   the plate and the radius below it stay exactly where they are.

@@ -21,3 +21,26 @@ export function proxiedCdnUrl(url: string | undefined | null): string {
   if (!CDN_PROXY_HOSTS.has(host)) return url
   return '/api/cdn?url=' + encodeURIComponent(url)
 }
+
+/* Reverse of the two local proxy forms this repo writes: `/api/cdn?url=` and
+ * `/api/media?path=`. A download goes to the BACKEND, which fetches the remote
+ * URL itself (with the outbound proxy), so handing it either proxy path means
+ * it fetches our own origin and dies on a missing protocol. Anything that is
+ * not one of those two forms is returned untouched.
+ */
+
+const PROXY_PREFIXES: readonly string[] = ['/api/cdn?url=', '/api/media?path=']
+
+export function unwrapProxyUrl(url: string | undefined | null): string {
+  if (!url) return ''
+  for (const prefix of PROXY_PREFIXES) {
+    if (url.startsWith(prefix)) {
+      try {
+        return decodeURIComponent(url.slice(prefix.length))
+      } catch {
+        return url
+      }
+    }
+  }
+  return url
+}

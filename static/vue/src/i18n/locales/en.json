@@ -637,6 +637,7 @@
       "empty": "No comics yet",
       "emptyHint": "Comics added in Content Management will appear here.",
       "loadError": "Failed to load comics",
+      "openInNewTab": "Open in new tab",
       "pages": "{n} p.",
       "refresh": "Refresh",
       "retry": "Retry",

@@ -571,6 +571,29 @@ class ApiRawBackend:
         except (TypeError, ValueError):
             return 0
 
+    async def _rule34_count(self, query, uid, key):
+        """Real result count for a query, via a 1-post XML probe.
+
+        The XML index response carries `count`; the JSON one does not. Returns
+        0 on any failure so callers keep whatever they already had.
+        """
+        url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index'
+               f'&tags={quote(query)}&limit=1&pid=0'
+               f'&user_id={uid}&api_key={key}')
+        try:
+            async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
+                r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
+            if r.status_code != 200 or not r.text.strip():
+                log_debug_red('[Rule34] count probe: HTTP %d', r.status_code)
+                return 0
+            if not r.text.lstrip().startswith('<'):
+                # A JSON-ish body means the probe did not reach the XML endpoint.
+                return 0
+            return int(ET.fromstring(r.text).get('count', '0') or 0)
+        except Exception as e:
+            log_debug_red('[Rule34] count probe exception: %r', e)
+            return 0
+
     async def _search_rule34_json(self, query, pid, uid, key):
         """Keyed JSON search with per-post `tag_info` (mirrors `_fetch_rule34`).
 
@@ -578,6 +601,11 @@ class ApiRawBackend:
         path fails so the caller falls back to the legacy XML behavior
         byte-identically. `type` values stay verbatim wire strings — grouping
         is the card builder's job, never this method's.
+
+        The JSON endpoint has NO count field, so `total` here is the size of
+        this page (≤100). That made the frontend's page counter flip between
+        the real count (XML path) and 100/limit (JSON path); `_search_rule34`
+        now overrides it with `_rule34_count` on the first page.
         """
         url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index&json=1'
                f'&tags={quote(query)}&limit=100&pid={pid}'
@@ -623,8 +651,18 @@ class ApiRawBackend:
         pid = page - 1
         log_debug_red('[Rule34] search: query=%s, page=%d, uid=%s, key=%s', query, page, 'SET' if uid else 'MISSING', 'SET' if key else 'MISSING')
         if uid and key:
-            json_result = await self._search_rule34_json(query, pid, uid, key)
+            # Run the 1-post count probe ALONGSIDE the search so the real total
+            # (which the JSON endpoint omits) costs no extra latency. Only the
+            # first page's total is ever read by the UI.
+            if pid == 0:
+                json_result, count = await asyncio.gather(
+                    self._search_rule34_json(query, pid, uid, key),
+                    self._rule34_count(query, uid, key),
+                )
+            else:
+                json_result, count = await self._search_rule34_json(query, pid, uid, key), 0
             if json_result is not None:
+                json_result['total'] = max(json_result.get('total', 0), count)
                 return json_result
         url = (f'https://api.rule34.xxx/index.php?page=dapi&s=post&q=index'
                f'&tags={quote(query)}&limit=100&pid={pid}')

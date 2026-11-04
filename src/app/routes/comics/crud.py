@@ -12,7 +12,7 @@ from sqlalchemy.engine import CursorResult
 
 from ...auth import require_admin, require_auth
 from ...database import get_async_session
-from ...helpers import log_error, log_info
+from ...helpers import log_error, log_info, log_info
 from ...schemas import (ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult,
                         ComicSearchHit, ComicSplitResult, OkResult)
 from ..admin import require_permission
@@ -63,6 +63,7 @@ async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
                 ''')
             )
         ).fetchall()
+    log_info('[DEBUG /api/comics/list] fetched rows: %d', len(rows))
     return [{
         'id': r[0], 'title': r[1],
         'cover': r[2] if r[2] else r[5],

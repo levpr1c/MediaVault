@@ -97,6 +97,7 @@ export interface CsMangaCheck {
 /** API response from /api/content-mgmt/search */
 interface CsSearchResponse {
   results?: Record<string, { results: CsSearchResult[]; total: number }>
+  total?: number
   cat_colors?: Record<string, string>
   nhentai_warning?: boolean
   error?: string
@@ -116,19 +117,38 @@ const SITE_MAP: Record<string, string> = {
   joyreactor: 'jr',
 }
 
-const FETCH_MULTIPLIER = 3
-/** Backend booru client uses limit=100 per API page */
+/** Backend booru client uses `limit=100` per API page, PER SOURCE. */
 const API_PAGE_SIZE = 100
+
+/**
+ * Hard ceiling on how many API pages a single navigation may fetch.
+ *
+ * The old code walked API pages sequentially until the flat array covered the
+ * target UI page. A jump to page 120 meant ~36 requests of ~1.4 s each — the
+ * "endless /api/content-mgmt/search" storm. A jump now fetches at most this
+ * many pages, in parallel, and renders only the slice it needs.
+ */
+const MAX_API_PAGES_PER_NAV = 4
 
 // ── useSearch ──────────────────────────────────────────────────
 
+/**
+ * Sparse paging model.
+ *
+ * The feed is addressed by API page, not by a flat index: one API page yields up
+ * to `API_PAGE_SIZE` items per selected source, so UI page X maps to API pages
+ * `floor((X-1)*pageSize / perApi) .. floor((X*pageSize-1) / perApi)`.
+ *
+ * `_blocks` caches each API page as it arrives, which is what makes a far jump
+ * cheap: page 300 costs 1–2 requests, not 300. `pageItems` is the slice of the
+ * block range currently on screen; `allResults` is only an accumulated
+ * deduped bag used for tag/category maps.
+ */
 export function useSearch() {
   // ── Reactive State ─────────────────────────────────────────
   const query = ref<string>('')
-  const allResults = ref<CsResultWithSource[]>([])
   const currentPage = ref<number>(1)
   const pageSize = ref<number>(30)
-  const hasMore = ref<boolean>(true)
   const loading = ref<boolean>(false)
   const catColors = ref<Record<string, string>>({})
   const nhentaiWarning = ref<boolean>(false)
@@ -136,44 +156,59 @@ export function useSearch() {
   const sourceTypes = ref<Record<string, string>>({})
   const selectedSites = ref<Set<string>>(new Set<string>())
 
+  /** Items rendered on the current page (only the blocks we actually fetched). */
+  const pageItems = ref<CsResultWithSource[]>([])
+  /** Everything fetched so far, deduped — for tag/category maps only. */
+  const allResults = ref<CsResultWithSource[]>([])
+  /** Server-reported total across all selected sources (hypothetical count). */
+  const remoteTotal = ref<number>(0)
+
   // ── Internal State ─────────────────────────────────────────
+  /** API page number -> items returned by that page. */
+  let _blocks = new Map<number, CsResultWithSource[]>()
+  /** Measured items per API page (all sources combined); 100 until page 1 lands. */
+  let _perApi = API_PAGE_SIZE
   let _ac: AbortController | null = null
-  let _pageAc: AbortController | null = null
-  let _apiPage = 1
   let _filterAi = false
 
-  // ── Computed ───────────────────────────────────────────────
+  // ── Computed ──────────────────────────────────────────────
 
-  const totalPages = computed(() =>
-    Math.max(1, Math.ceil(allResults.value.length / pageSize.value)),
-  )
-
-  const pageItems = computed(() => {
-    const start = (currentPage.value - 1) * pageSize.value
-    const end = Math.min(start + pageSize.value, allResults.value.length)
-    return allResults.value.slice(start, end)
+  const totalPages = computed(() => {
+    const loadedPages = Math.max(1, Math.ceil(pageItems.value.length / pageSize.value))
+    // Prefer the server's reported total: it gives the real (hypothetical)
+    // page count even though only a fraction of the results are downloaded.
+    if (remoteTotal.value > 0) {
+      return Math.max(loadedPages, Math.ceil(remoteTotal.value / pageSize.value))
+    }
+    return loadedPages
   })
 
-  // ── Internal Helpers ───────────────────────────────────────
+  // ── Internal Helpers ──────────────────────────────────────
 
-  async function fetchPage(
-    rawQuery: string,
-    sites: string,
-    pageNum: number,
-    signal: AbortSignal,
-    filterAi = false,
-  ): Promise<void> {
-    if (signal.aborted) return
+  function getActiveSites(): string {
+    return Array.from(selectedSites.value).join(',')
+  }
+
+  /**
+   * Fetch exactly ONE API page and cache it. Returns false when the page came
+   * back empty (feed exhausted at that depth).
+   */
+  async function fetchBlock(pageNum: number, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false
+
+    const rawQuery = query.value
+    const sites = getActiveSites()
+    if (!rawQuery || !sites) return false
 
     try {
-      let url =
+      const url =
         `/api/content-mgmt/search?q=${encodeURIComponent(rawQuery)}` +
         `&sites=${encodeURIComponent(sites)}` +
         `&page=${pageNum}` +
-        (filterAi ? '&filter_ai=1' : '')
+        (_filterAi ? '&filter_ai=1' : '')
 
       const res = await fetch(url, { signal, cache: 'no-store' })
-      if (signal.aborted) return
+      if (signal.aborted) return false
 
       if (!res.ok) {
         const errText = await res.text()
@@ -184,60 +219,113 @@ export function useSearch() {
           errMsg = errText || 'HTTP ' + res.status
         }
         error.value = errMsg
-        return
+        return false
       }
 
       const data: CsSearchResponse = await res.json()
-      if (signal.aborted) return
+      if (signal.aborted) return false
 
       catColors.value = data.cat_colors || {}
       nhentaiWarning.value = data.nhentai_warning || false
 
       if (data.error) {
         error.value = data.error
-        return
+        return false
       }
 
-      const newItems: CsResultWithSource[] = []
+      // One API page = one entry per source; flatten and dedupe inside the block.
+      const block: CsResultWithSource[] = []
+      const seenInBlock = new Set<string>()
       for (const siteKey in data.results || {}) {
         const siteData = data.results![siteKey]
         const shortName = SITE_MAP[siteKey] || siteKey
-        const items = siteData.results || []
-        for (const r of items) {
-          newItems.push({ ...r, _source: shortName })
+        for (const r of siteData.results || []) {
+          const key = shortName + ':' + (r.id ?? '')
+          if (seenInBlock.has(key)) continue
+          seenInBlock.add(key)
+          block.push({ ...r, _source: shortName })
         }
       }
 
-      if (!newItems.length) {
-        hasMore.value = false
-        return
+      _blocks.set(pageNum, block)
+
+      if (pageNum === 1) {
+        // The server total is what the paginator shows as "hypothetical pages".
+        remoteTotal.value = data.total || 0
+        // Measure the true yield of one API page (sources differ, some are dry).
+        _perApi = Math.max(1, block.length)
       }
 
-      _apiPage = pageNum
+      // Accumulate for tag/category maps (dedupe across the whole session).
+      if (block.length) {
+        const seen = new Set(allResults.value.map((r) => r._source + ':' + r.id))
+        const fresh = block.filter((r) => {
+          const key = r._source + ':' + (r.id ?? '')
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+        if (fresh.length) allResults.value = [...allResults.value, ...fresh]
+      }
 
-      // Deduplicate by source:id
-      const seen = new Set(allResults.value.map((r) => r._source + ':' + r.id))
-      const unique = newItems.filter((r) => {
-        const key = r._source + ':' + (r.id || '')
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-
-      allResults.value = [...allResults.value, ...unique]
+      return block.length > 0
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
+      if (e instanceof DOMException && e.name === 'AbortError') return false
       if (!signal.aborted) {
         error.value = e instanceof Error ? e.message : 'Fetch failed'
       }
+      return false
     }
   }
 
-  // ── Methods ────────────────────────────────────────────────
+  /**
+   * Make `page` the visible page, fetching at most `MAX_API_PAGES_PER_NAV`
+   * API pages. Cached blocks cost zero requests; the loop stops as soon as a
+   * block adds nothing new (feed exhausted or provider repeats itself).
+   */
+  async function applyPage(page: number, signal: AbortSignal): Promise<void> {
+    const size = pageSize.value
+    const startIdx = (page - 1) * size
+    const per = Math.max(1, _perApi)
+    const firstApi = Math.floor(startIdx / per) + 1
+    const offset = Math.max(0, startIdx - (firstApi - 1) * per)
 
-  function getActiveSites(): string {
-    return Array.from(selectedSites.value).join(',')
+    let api = firstApi
+    let fetched = 0
+    let collected: CsResultWithSource[] = []
+    const seen = new Set<string>()
+
+    while (fetched < MAX_API_PAGES_PER_NAV) {
+      if (!_blocks.has(api)) {
+        const ok = await fetchBlock(api, signal)
+        if (signal.aborted) return
+        if (!ok && (_blocks.get(api)?.length ?? 0) === 0) {
+          // Empty page: the feed is exhausted at this depth.
+          break
+        }
+      }
+      fetched++
+
+      const block = _blocks.get(api) || []
+      let added = 0
+      for (const r of block) {
+        const key = r._source + ':' + (r.id ?? '')
+        if (seen.has(key)) continue
+        seen.add(key)
+        collected.push(r)
+        added++
+      }
+
+      if (collected.length >= offset + size) break
+      if (added === 0) break // no new material — stop instead of looping
+      if (block.length === 0) break
+      api++
+    }
+
+    pageItems.value = collected.slice(offset, offset + size)
   }
+
+  // ── Methods ────────────────────────────────────────────────
 
   function setSiteTypes(types: Record<string, string>): void {
     sourceTypes.value = types
@@ -248,7 +336,6 @@ export function useSearch() {
   }
 
   async function search(q: string, filterAi = false): Promise<void> {
-    // Abort previous search
     if (_ac) _ac.abort()
     _ac = new AbortController()
     const signal = _ac.signal
@@ -259,34 +346,29 @@ export function useSearch() {
       // Lightbox might not be open
     }
 
-    // Reset state
+    // Reset state — including the API-page cache.
     query.value = q
+    _blocks = new Map<number, CsResultWithSource[]>()
+    _perApi = API_PAGE_SIZE
     allResults.value = []
+    pageItems.value = []
     currentPage.value = 1
-    _apiPage = 1
-    hasMore.value = true
+    remoteTotal.value = 0
     loading.value = true
     error.value = null
     nhentaiWarning.value = false
     _filterAi = filterAi
 
-    const sites = getActiveSites()
-    if (!sites) {
+    if (!getActiveSites()) {
       loading.value = false
       return
     }
 
     try {
-      // Fetch first page
-      await fetchPage(q, sites, 1, signal, filterAi)
-
-      // Auto-fetch more pages until we have enough or no more data
-      const fetchTarget = pageSize.value * FETCH_MULTIPLIER
-      while (allResults.value.length > 0 && allResults.value.length < fetchTarget) {
-        const prevLen = allResults.value.length
-        await fetchPage(q, sites, _apiPage + 1, signal, filterAi)
-        if (allResults.value.length <= prevLen) break
-      }
+      await fetchBlock(1, signal)
+      if (signal.aborted) return
+      // Reuses the cached block — only fetches a second page if page 1 is short.
+      await applyPage(1, signal)
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return
       error.value = e instanceof Error ? e.message : 'Search failed'
@@ -296,62 +378,38 @@ export function useSearch() {
   }
 
   async function goToPage(page: number): Promise<void> {
-    if (_pageAc) _pageAc.abort()
-    const ac = new AbortController()
-    _pageAc = ac
-    const signal = ac.signal
+    if (_ac) _ac.abort()
+    _ac = new AbortController()
+    const signal = _ac.signal
 
-    currentPage.value = Math.max(1, Math.min(page, totalPages.value))
+    const target = Math.max(1, Math.min(Math.trunc(page) || 1, totalPages.value))
+    // Switch immediately so the paginator never looks dead while we fetch.
+    currentPage.value = target
 
-    // Fetch more if needed
-    const fetchTarget =
-      currentPage.value * pageSize.value + (pageSize.value * FETCH_MULTIPLIER) / 2
-    if (allResults.value.length < fetchTarget && hasMore.value) {
-      const q = query.value
-      const sites = getActiveSites()
-      if (q && sites) {
-        const needed = fetchTarget - allResults.value.length
-        const apiPagesNeeded = Math.ceil(needed / API_PAGE_SIZE) + 1
-        for (let i = 0; i < apiPagesNeeded; i++) {
-          if (
-            allResults.value.length >=
-            currentPage.value * pageSize.value + pageSize.value * FETCH_MULTIPLIER
-          )
-            break
-          if (signal.aborted) return
-          const prevLen = allResults.value.length
-          await fetchPage(q, sites, _apiPage + 1, signal, _filterAi)
-          if (allResults.value.length <= prevLen) break
-        }
-      }
+    if (!query.value || !getActiveSites()) {
+      pageItems.value = []
+      return
     }
-  }
 
-  async function loadMore(q: string, sites: string, target: number): Promise<void> {
-    const ac = new AbortController()
-    const signal = ac.signal
+    loading.value = true
+    // Drop the previous page only when its replacement is not cached yet, so
+    // the visible grid never pretends to be page N while showing page N-1.
+    const per = Math.max(1, _perApi)
+    const firstApi = Math.floor(((target - 1) * pageSize.value) / per) + 1
+    if (!_blocks.has(firstApi)) pageItems.value = []
     try {
-      while (allResults.value.length < target && hasMore.value) {
-        const prevLen = allResults.value.length
-        await fetchPage(q, sites, _apiPage + 1, signal, _filterAi)
-        if (allResults.value.length <= prevLen) break
-      }
+      await applyPage(target, signal)
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
+      if (!(e instanceof DOMException && e.name === 'AbortError')) {
+        error.value = e instanceof Error ? e.message : 'Page load failed'
+      }
+    } finally {
+      if (!signal.aborted) loading.value = false
     }
   }
 
   function setPageSize(size: number): void {
     pageSize.value = size
-    currentPage.value = 1
-    const fetchTarget = size * FETCH_MULTIPLIER
-    if (allResults.value.length < fetchTarget && hasMore.value) {
-      const q = query.value
-      const sites = getActiveSites()
-      if (q && sites) {
-        void loadMore(q, sites, fetchTarget)
-      }
-    }
   }
 
   // ── Return ─────────────────────────────────────────────────
@@ -362,7 +420,6 @@ export function useSearch() {
     allResults,
     currentPage,
     pageSize,
-    hasMore,
     loading,
     catColors,
     nhentaiWarning,

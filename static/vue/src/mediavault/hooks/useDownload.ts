@@ -1,4 +1,5 @@
 import type { CsLightboxItem, CsTaskStatus, CsMangaCheck } from './useSearch'
+import { unwrapProxyUrl } from '../../shared/cdnProxy'
 import { useNotify } from '../../shared/notify'
 
 // ── Helpers ────────────────────────────────────────────────────
@@ -76,9 +77,17 @@ function pollTask(
 export function useDownload() {
   /** Download a single R34/Danbooru file */
   async function downloadR34Dan(file: CsLightboxItem): Promise<void> {
+    // `file.path` for Danbooru is the display proxy (`/api/cdn?url=…`), because
+    // cdn.donmai.us is IP-blocked for the browser. The backend downloads the
+    // remote URL itself, so the proxy has to be unwrapped first.
+    const url = unwrapProxyUrl(file.path)
+    if (!url || !/^https?:\/\//i.test(url)) {
+      notify('Download URL is missing or invalid', 'error')
+      return
+    }
     try {
       const payload = {
-        url: file.path,
+        url,
         source: file._source.toLowerCase(),
         tags: file.tags || '',
         tags_by_category: file._tagsByCategory || {},
@@ -189,10 +198,15 @@ export function useDownload() {
     requestComic = false,
     comicTitle?: string,
   ): Promise<void> {
+    const url = unwrapProxyUrl(file._galleryUrl || file.path)
+    if (!url || !/^https?:\/\//i.test(url)) {
+      notify('Download URL is missing or invalid', 'error')
+      return
+    }
     try {
       const payload: Record<string, unknown> = {
         source: file._source,
-        url: file._galleryUrl || file.path,
+        url,
         title: file._galleryTitle || '',
         tags: file.tags || '',
       }

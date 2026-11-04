@@ -58,6 +58,13 @@ import {
  *                                                where the band's percentage
  *                                                arms put the ramp out of
  *                                                reach of the top row
+ *   2026-10-27, the same sheet with `GALLERY_CHIP_ROW_HEIGHT` 18 → 22
+ *             dark  7.37:1   light  5.49:1   ← the floor, re-measured: a taller
+ *                                                strip divides the band's
+ *                                                percentage arms differently,
+ *                                                so the 4-row worst case loses
+ *                                                ~0.1. The 1-row case below is
+ *                                                unchanged.
  *             dark  8.42:1   light  6.23:1   ← one chip row, which is the
  *                                                common case and the one the
  *                                                copy covers at full strength
@@ -499,22 +506,25 @@ describe('caption legibility · the strip sits on a blurred copy, not on the pho
     )
   })
 
-  it('DARK THEME — the shipped design holds 7.47:1 across the whole sweep', () => {
+  it('DARK THEME — the shipped design holds 7.37:1 across the whole sweep', () => {
     // Swept, not assumed: rows × tile heights. The floor is the SHORT tile at four
     // chip rows, where the band's percentage arms have shortened the plateau to
     // 30px and the ramp to 19.6px, so the top row sits past the ramp and reads as
-    // the bare photograph. That is the same 7.47:1 the sheet had with NO blur at
-    // all, so the blurred copy costs nothing at its weakest and gains everywhere
-    // else — the margin points the safe way.
+    // the bare photograph.
+    //
+    // MOVED 2026-10-27, with `GALLERY_CHIP_ROW_HEIGHT` 18 → 22: a taller strip is
+    // a taller band divisor, so the percentage arms shift and the 4-row floor lands
+    // at 7.37:1 instead of 7.47:1. The one-row case (the common one) is unchanged
+    // at 8.42:1 — see the header's measurement block.
     let floor = Number.POSITIVE_INFINITY
     for (const rows of ROWS) for (const h of HEIGHTS) floor = Math.min(floor, worst(DARK_CATS, rows, h).ratio)
-    expect(floor, `dark-theme floor ${floor.toFixed(2)}:1, measured 7.47:1`).toBeGreaterThan(7.4)
+    expect(floor, `dark-theme floor ${floor.toFixed(2)}:1, measured 7.37:1`).toBeGreaterThan(7.35)
   })
 
-  it('LIGHT THEME — 5.56:1 on the same sweep, and 6.23:1 where the band actually reaches', () => {
+  it('LIGHT THEME — 5.49:1 on the same sweep, and 6.23:1 where the band actually reaches', () => {
     let floor = Number.POSITIVE_INFINITY
     for (const rows of ROWS) for (const h of HEIGHTS) floor = Math.min(floor, worst(LIGHT_CATS, rows, h).ratio)
-    expect(floor, `light-theme floor ${floor.toFixed(2)}:1, measured 5.56:1`).toBeGreaterThan(5.5)
+    expect(floor, `light-theme floor ${floor.toFixed(2)}:1, measured 5.49:1`).toBeGreaterThan(5.45)
     // The COMMON case is one chip row, and there the copy is at full strength over
     // the whole strip — the number the owner is actually looking at.
     expect(worst(LIGHT_CATS, 1).ratio, 'light, 1 row').toBeGreaterThan(6.2)

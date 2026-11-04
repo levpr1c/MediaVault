@@ -230,3 +230,43 @@ def test_heuristic_fallback_when_tag_info_absent(auth_client, monkeypatch):
     assert tbc.get('character') == ['character:r34s_fb_y']
     assert tbc.get('copyright') == ['series:r34s_fb_z']
     assert 'r34s_fb_plain' in tbc.get('uncategorized', [])
+
+
+async def test_keyed_first_page_reports_real_total_not_page_size(install_transport):
+    """Given creds + page 1, When the JSON endpoint (which has no count) answers,
+    Then `total` is the REAL count from the 1-post XML probe, not `limit`.
+
+    The page counter in the search UI reads this number: with `total = len(page)`
+    it flipped between the real count and 100/limit depending on which path
+    served the request.
+    """
+    seen_urls = []
+
+    def handler(request):
+        u = str(request.url)
+        seen_urls.append(u)
+        if 'json=1' in u:
+            return httpx.Response(200, json=_json_payload())
+        return httpx.Response(200, text='<posts count="450"></posts>')
+
+    install_transport(handler)
+    out = await ApiRawBackend()._search_rule34('r34s_q', 1, _KEYED)
+
+    assert out['total'] == 450
+    assert len(out['results']) == 1
+    # The probe is a single-post XML request, issued for page 1 only.
+    assert any('&limit=1&' in u and 'json=1' not in u for u in seen_urls), seen_urls
+
+
+async def test_keyed_later_pages_skip_the_count_probe(install_transport):
+    """Given page 3, When searching keyed, Then no count probe is issued."""
+    seen_urls = []
+
+    def handler(request):
+        seen_urls.append(str(request.url))
+        return httpx.Response(200, json=_json_payload())
+
+    install_transport(handler)
+    await ApiRawBackend()._search_rule34('r34s_q', 3, _KEYED)
+
+    assert not any('&limit=1&' in u for u in seen_urls), seen_urls

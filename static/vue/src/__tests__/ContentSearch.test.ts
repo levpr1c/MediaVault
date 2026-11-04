@@ -1156,11 +1156,17 @@ const DAN_FILE = 'https://cdn.donmai.us/original/ab/cd/f.png'
 const R34_PREVIEW = 'https://api-cdn.rule34.xxx/thumbnails/4101.jpg'
 const R34_FILE = 'https://api-cdn.rule34.xxx/images/4101.png'
 
-function cdnStubFetch(): void {
+function cdnStubFetch(): ReturnType<typeof vi.fn> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
     if (u.includes('/api/content-mgmt/plugin-sources')) {
       return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
+    }
+    if (u.includes('/api/content-mgmt/search/download-async')) {
+      return Promise.resolve({ ok: true, json: async () => ({ task_id: 'cdn-task' }) })
+    }
+    if (u.includes('/api/content-mgmt/search/task/')) {
+      return Promise.resolve({ ok: true, json: async () => ({ status: 'running' }) })
     }
     if (u.includes('/api/content-mgmt/search')) {
       return Promise.resolve({
@@ -1183,6 +1189,7 @@ function cdnStubFetch(): void {
     return Promise.resolve({ ok: false, status: 404, json: async () => ({}) })
   })
   vi.stubGlobal('fetch', fn)
+  return fn
 }
 
 describe('ContentSearch.vue Danbooru CDN proxy (/api/cdn)', () => {
@@ -1223,6 +1230,43 @@ describe('ContentSearch.vue Danbooru CDN proxy (/api/cdn)', () => {
     expect(items[0].path).toBe(R34_FILE)
     expect(items[1]._source).toBe('dan')
     expect(items[1].path).toBe('/api/cdn?url=' + encodeURIComponent(DAN_FILE))
+
+    wrapper.unmount()
+  })
+
+  // The backend fetches the URL itself, so it must receive the REAL CDN URL —
+  // not `/api/cdn?url=…`, which made httpx die with "Request URL is missing an
+  // 'http://' or 'https://' protocol" and made every Danbooru download fail.
+  it('server download sends the unwrapped Danbooru URL to download-async', async () => {
+    const fn = cdnStubFetch()
+    const { wrapper } = mountCsJr()
+    await flushPromises()
+
+    await wrapper.find('.cs-input').setValue('cdn')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('.cs-card')[0].trigger('click')
+    await flushPromises()
+
+    const lbOpen = (window as unknown as { Lb: { open: ReturnType<typeof vi.fn> } }).Lb.open
+    const items = lbOpen.mock.calls[0][1] as Array<Record<string, unknown>>
+    const onDownload = lbOpen.mock.calls[0][2].onDownload as (f: Record<string, unknown>) => void
+
+    vi.useFakeTimers()
+    try {
+      onDownload(items[1]) // Danbooru
+      await flushMicrotasks()
+
+      const bodies = fn.mock.calls
+        .filter(c => String(c[0]).includes('download-async'))
+        .map(c => JSON.parse(String((c[1] as { body: string }).body)) as Record<string, unknown>)
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0].url).toBe(DAN_FILE)
+      expect(bodies[0].source).toBe('dan')
+    } finally {
+      vi.useRealTimers()
+    }
 
     wrapper.unmount()
   })

@@ -40,6 +40,7 @@ import {
   PhMagnifyingGlassMinus,
   PhMagnifyingGlassPlus,
   PhX,
+  PhArrowsOut,
 } from '@phosphor-icons/vue'
 import type { ComicPage } from './types'
 import { useReaderMode } from '../../composables/useReaderMode'
@@ -299,6 +300,15 @@ onUnmounted(() => {
         </button>
         <button
           class="cv-tool-btn"
+          type="button"
+          :title="t('mv.viewer.fullscreen', 'Full screen')"
+          :aria-label="t('mv.viewer.fullscreen', 'Full screen')"
+          @click="openZoom"
+        >
+          <PhArrowsOut :size="17" />
+        </button>
+        <button
+          class="cv-tool-btn"
           :class="{ 'cv-tool-btn--active': mode === 'scroll' }"
           type="button"
           :title="t('mv.viewer.scroll', 'Scroll mode')"
@@ -337,13 +347,14 @@ onUnmounted(() => {
 
 <style scoped>
 .cv-root {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+  position: fixed;
+  inset: 0;
+  z-index: 200;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--v2c-bg);
+  color: var(--v2c-on-surface);
+  overflow: hidden;
 }
 
 .cv-stage {
@@ -357,25 +368,27 @@ onUnmounted(() => {
 /* ─── Lightbox-режим ─── */
 .cv-lightbox {
   position: relative;
-  height: 100%;
-  min-height: 320px;
+  height: 100vh;
+  width: 100vw;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 64px;
+  padding: 48px;
   background:
-    radial-gradient(1200px 500px at 50% -10%, var(--accent-glow), transparent 60%),
-    var(--bg);
+    radial-gradient(1200px 700px at 50% -5%, var(--v2c-primary-container), transparent 70%),
+    linear-gradient(135deg, var(--v2c-bg) 25%, var(--v2c-surface-container) 100%);
+  border-radius: 28px;
+  overflow: hidden;
 }
 
 .cv-page-img {
-  max-width: 100%;
-  max-height: 100%;
+  max-width: 95vw;
+  max-height: 85vh;
   width: auto;
   height: auto;
   object-fit: contain;
-  border-radius: 4px;
-  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
+  border-radius: 28px;
+  box-shadow: 0 12px 60px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
   cursor: zoom-in;
   user-select: none;
   animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -384,10 +397,10 @@ onUnmounted(() => {
 /* Видео-страница (F1): та же рамка, что у картинки, но без cursor: zoom-in */
 .cv-page-video {
   max-width: 100%;
-  max-height: 100%;
+  max-height: calc(100vh - 160px);
   width: auto;
   height: auto;
-  border-radius: 4px;
+  border-radius: 28px;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
   background: #000;
   animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);

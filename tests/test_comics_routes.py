@@ -225,3 +225,19 @@ def test_comics_b3_endpoints_require_admin(client):
     """Both B3 endpoints are admin-guarded: 401 without a session."""
     assert client.post('/api/comics/1/tags', json={'tags': 'solo'}).status_code == 401
     assert client.post('/api/comics/1/pages/reorder', json={'page_ids': []}).status_code == 401
+
+
+def test_comics_list_endpoint_responds_and_format_correct(auth_client):
+    """GET /api/comics/list must return 200 with a list array; verifies endpoint integration (not mock)."""
+    resp = auth_client.get('/api/comics/list')
+    # Endpoint must respond (not broken by vision2f redesign)
+    assert resp.status_code == 200, f"Endpoint broken: status={resp.status_code}, body={resp.text}"
+    # Response must be a JSON array
+    data = resp.json()
+    assert isinstance(data, list), f"Expected array from /api/comics/list, got {type(data).__name__}"
+    # Each item, if present, must have required keys (contract from crud.py)
+    for item in data:
+        assert 'id' in item
+        assert 'title' in item
+        assert 'cover' in item
+        assert 'created_at' in item

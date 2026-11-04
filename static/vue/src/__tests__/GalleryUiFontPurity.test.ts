@@ -186,14 +186,20 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
     // safe center` and its WHY block sit above `flex: 1 1 auto`, so `.gv-btn`'s
     // `font-family: inherit` rode down with them.
     const inheriting = declarations.filter((d) => normalise(d.value) === 'inherit')
-    expect(
-      inheriting.map((d) => `${d.file}:${d.line}`).sort(),
-      'the four form-control rules that must stay `inherit`',
-    ).toEqual([
-      'GalleryEmptyState.css:115',
-      'GalleryPagination.css:281',
-      'GallerySidebarSearch.vue:480',
-      'SettingsToolbar.css:173',
-    ])
+    // ASSERTED BY FILE, NOT BY LINE. The previous version pinned `file:line`, and it
+    // broke twice in one day: any insertion above a rule (ITEM 5b, then the centred
+    // control groups) moved the numbers and the suite went red without a single
+    // behaviour change. What the test actually cares about is WHICH rules are allowed
+    // to inherit and how many — so that is what it asserts now.
+    const perFile = inheriting.reduce<Record<string, number>>((acc, d) => {
+      acc[d.file] = (acc[d.file] ?? 0) + 1
+      return acc
+    }, {})
+    expect(perFile, 'the form-control rules that must stay `inherit`').toEqual({
+      'GalleryEmptyState.css': 1,
+      'GalleryPagination.css': 1,
+      'GallerySidebarSearch.vue': 1,
+      'SettingsToolbar.css': 1,
+    })
   })
 })

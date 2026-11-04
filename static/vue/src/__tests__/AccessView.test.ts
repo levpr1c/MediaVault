@@ -298,6 +298,52 @@ describe('AccessView', () => {
     expect(wrapper.findAll('.uv-perm-open')).toHaveLength(0)
   })
 
+  it('(n) reset 2FA: confirmation names the user, POSTs the right path, reloads', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson({ deployment: 'personal' }))
+      .mockResolvedValueOnce(okJson({ users }))
+      .mockResolvedValueOnce(okJson({ presets: defaultPresets }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+      .mockResolvedValueOnce(okJson({ users }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.findAll('.uv-user-row')[1].find('.uv-reset-2fa-btn').trigger('click')
+    await flushPromises()
+
+    // Gate: the dialog names the user and nothing is posted yet.
+    const modal = wrapper.find('.uv-modal-reset-2fa')
+    expect(modal.exists()).toBe(true)
+    expect(modal.text()).toContain('bob')
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('reset-2fa'))).toBe(false)
+
+    await wrapper.find('.uv-reset-2fa-confirm').trigger('click')
+    await flushPromises()
+
+    const calls = fetchMock.mock.calls
+    const post = calls.find((c) => c[0] === '/api/admin/users/2/reset-2fa')
+    expect(post).toBeDefined()
+    expect(post![1]).toMatchObject({ method: 'POST' })
+    // The row must not be trusted after the mutation: the list is re-read.
+    expect(calls[calls.length - 1][0]).toBe('/api/admin/access')
+    expect(wrapper.find('.uv-modal-reset-2fa').exists()).toBe(false)
+    expect(wrapper.find('.mv-toast-success').text()).toContain('2FA reset')
+  })
+
+  it('(o) reset 2FA is disabled for the god/owner row only', async () => {
+    const godUsers: AdminUser[] = [
+      { id: 1, username: 'root', role: 'god', permissions: null, created_at: '2026-01-01 10:00:00' },
+      { id: 2, username: 'bob', role: 'user', permissions: null, created_at: '2026-01-02 10:00:00' },
+    ]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ users: godUsers })))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('.uv-user-row')[0].find('.uv-reset-2fa-btn').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('.uv-user-row')[1].find('.uv-reset-2fa-btn').attributes('disabled')).toBeUndefined()
+  })
+
   it('(h) last-admin guard disables delete and role select for the only admin', async () => {
     const solo: AdminUser[] = [
       { id: 2, username: 'solo', role: 'admin', permissions: null, created_at: '2026-01-01 10:00:00' },

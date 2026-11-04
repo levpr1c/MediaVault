@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  PhArrowsClockwise,
   PhDownload,
   PhFloppyDisk,
   PhFolderOpen,
@@ -192,6 +193,8 @@ function startScanProgress(): void {
     onMessage: (d) => handleScanProgress(d as ScanEvent),
     onError: () => {
       scanError.value = t('admin.database.connectionLost')
+      // Do not let a lost stream pin the full-rescan button shut forever.
+      fullRescanLaunched.value = false
     },
   })
 }
@@ -207,13 +210,58 @@ function handleScanProgress(d: ScanEvent): void {
     scanBar.value = 100
     scanText.value = t('admin.database.scanDone')
     scanActive.value = false
+    fullRescanLaunched.value = false
   } else if (d.status === 'error') {
     scanActive.value = false
+    fullRescanLaunched.value = false
     scanError.value = d.error || t('admin.database.scanError')
   } else if (d.status === 'idle') {
     scanActive.value = false
+    fullRescanLaunched.value = false
     scanBar.value = 0
     scanText.value = ''
+  }
+}
+
+// ─── Full library rescan (POST /api/rescan/full) ───
+// NOT a duplicate of the Scan button: quick_scan(force=True) only ADDS new files,
+// while full_scan() reconciles the whole library — updates changed rows, inserts new
+// ones, follows phash moves and DELETES DB rows for files that are gone from disk.
+// Nothing on disk is deleted. Progress arrives on the same /api/scan-progress SSE
+// (full_scan publishes status 'full_scan'), so no extra stream is opened here.
+const fullRescanModal = ref(false)
+const fullRescanBusy = ref(false)      // POST in flight
+const fullRescanLaunched = ref(false)  // accepted; cleared when the SSE reports done/error/idle
+const scanBusy = computed(() => scanActive.value || fullRescanBusy.value || fullRescanLaunched.value)
+
+function openFullRescan(): void {
+  if (scanBusy.value) return
+  fullRescanModal.value = true
+}
+
+async function confirmFullRescan(): Promise<void> {
+  if (fullRescanBusy.value) return
+  fullRescanModal.value = false
+  fullRescanBusy.value = true
+  try {
+    const resp = await fetch('/api/rescan/full', { method: 'POST' })
+    if (!resp.ok) {
+      // 400 {'ok': false, 'error': 'no media_dir'} — surface it instead of a silent no-op.
+      const msg = await readError(resp)
+      notify(msg === 'no media_dir' ? t('admin.database.fullRescanNoDir') : msg, 'error')
+      return
+    }
+    const data = (await resp.json()) as { ok?: boolean; async?: boolean; skipped?: string }
+    if (data.skipped === 'scan_in_progress') {
+      notify(t('admin.database.scanInProgress'), 'error')
+      return
+    }
+    fullRescanLaunched.value = true
+    notify(t('admin.database.fullRescanStarted'), 'success')
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    fullRescanBusy.value = false
   }
 }
 
@@ -342,6 +390,15 @@ onBeforeUnmount(() => {
           <PhPlay class="db-btn-icon" />
           {{ t('admin.database.scan') }}
         </button>
+        <button
+          class="db-btn db-full-rescan"
+          :disabled="scanBusy"
+          :title="scanBusy ? t('admin.database.scanInProgress') : t('admin.database.fullRescan')"
+          @click="openFullRescan"
+        >
+          <PhArrowsClockwise class="db-btn-icon" />
+          {{ t('admin.database.fullRescan') }}
+        </button>
         <button class="db-btn" @click="createFolders">
           {{ t('admin.database.createFolders') }}
         </button>
@@ -389,6 +446,26 @@ onBeforeUnmount(() => {
 
     <!-- Sample previews → originals modal -->
     <SamplesModal ref="samplesModalRef" />
+
+    <!-- Full rescan confirm modal -->
+    <div v-if="fullRescanModal" class="db-modal db-modal-full-rescan">
+      <div class="db-modal-box">
+        <div class="db-modal-header">
+          <h3 class="db-modal-title">{{ t('admin.database.fullRescanTitle') }}</h3>
+          <button class="db-modal-close" @click="fullRescanModal = false"><PhX /></button>
+        </div>
+        <div class="db-modal-body">
+          <p class="db-modal-text">{{ t('admin.database.fullRescanConfirm') }}</p>
+        </div>
+        <div class="db-modal-actions">
+          <button class="db-btn db-full-cancel" @click="fullRescanModal = false">{{ t('common.cancel') }}</button>
+          <button class="db-btn db-btn-primary db-full-confirm" @click="confirmFullRescan">
+            <PhArrowsClockwise class="db-btn-icon" />
+            {{ t('admin.database.fullRescan') }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- Manual media dir modal (GUI picker unavailable) -->
     <div v-if="manualDirModal" class="db-modal">

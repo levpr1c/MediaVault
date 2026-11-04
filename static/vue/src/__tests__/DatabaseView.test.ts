@@ -3,6 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import i18n from '../i18n'
 import DatabaseView from '../admin/views/DatabaseView.vue'
+import { useNotify } from '../shared/notify'
 
 interface MockResponse {
   ok: boolean
@@ -80,6 +81,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  const { toasts } = useNotify()
+  toasts.splice(0, toasts.length)
 })
 
 describe('DatabaseView', () => {
@@ -235,5 +238,116 @@ describe('DatabaseView', () => {
     expect(wrapper.find('.db-modal').exists()).toBe(false)
     const input = wrapper.find('.db-field-row input')
     expect((input.element as HTMLInputElement).value).toBe('/media')
+  })
+
+  it('(k) full rescan: confirmation gate first, then POST /api/rescan/full', async () => {
+    const fetchMock = stubFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-full-rescan').trigger('click')
+    await flushPromises()
+
+    // Gate: opening the dialog must not fire the request.
+    expect(fetchMock.mock.calls.some((c) => c[0] === '/api/rescan/full')).toBe(false)
+    const modal = wrapper.find('.db-modal-full-rescan')
+    expect(modal.exists()).toBe(true)
+    // The dialog states the truth: DB rows are deleted, disk is not.
+    expect(modal.text()).toContain('Nothing is deleted from disk')
+
+    await wrapper.find('.db-full-confirm').trigger('click')
+    await flushPromises()
+
+    const post = fetchMock.mock.calls.find((c) => c[0] === '/api/rescan/full')
+    expect(post).toBeDefined()
+    expect(post![1]).toMatchObject({ method: 'POST' })
+    expect(wrapper.find('.db-modal-full-rescan').exists()).toBe(false)
+  })
+
+  it('(l) full rescan: cancel closes without calling the endpoint', async () => {
+    const fetchMock = stubFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-full-rescan').trigger('click')
+    await flushPromises()
+    await wrapper.find('.db-full-cancel').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock.mock.calls.some((c) => c[0] === '/api/rescan/full')).toBe(false)
+    expect(wrapper.find('.db-modal-full-rescan').exists()).toBe(false)
+  })
+
+  it('(m) full rescan button is disabled while a scan runs and re-enables on done', async () => {
+    stubFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    const btn = () => wrapper.find('.db-full-rescan')
+    expect(btn().attributes('disabled')).toBeUndefined()
+
+    const scan = MockEventSource.instances.find((es) => es.url.includes('scan-progress'))
+    expect(scan).toBeDefined()
+    scan!.emit({ status: 'full_scan', total_folders: 0, folders_done: 0 })
+    await flushPromises()
+    expect(btn().attributes('disabled')).toBeDefined()
+
+    await btn().trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.db-modal-full-rescan').exists()).toBe(false)
+
+    scan!.emit({ status: 'done' })
+    await flushPromises()
+    expect(btn().attributes('disabled')).toBeUndefined()
+  })
+
+  it('(n) full rescan: {skipped: scan_in_progress} surfaces as an error notice', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/settings') return Promise.resolve(okJson(settings))
+      if (url === '/api/mount-check') return Promise.resolve(okJson({ mounted: true, empty: false }))
+      if (url === '/api/rescan/full') {
+        return Promise.resolve(okJson({ ok: true, async: true, skipped: 'scan_in_progress' }))
+      }
+      return Promise.resolve(okJson({ ok: true }))
+    }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-full-rescan').trigger('click')
+    await flushPromises()
+    await wrapper.find('.db-full-confirm').trigger('click')
+    await flushPromises()
+
+    expect(
+      useNotify().toasts.some((x) => x.message === 'Scan already in progress' && x.type === 'error'),
+    ).toBe(true)
+  })
+
+  it('(o) full rescan: 400 no media_dir surfaces as an error notice', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/settings') return Promise.resolve(okJson(settings))
+      if (url === '/api/mount-check') return Promise.resolve(okJson({ mounted: true, empty: false }))
+      if (url === '/api/rescan/full') {
+        return Promise.resolve({
+          ok: false,
+          status: 400,
+          json: async () => ({ ok: false, error: 'no media_dir' }),
+        } as never)
+      }
+      return Promise.resolve(okJson({ ok: true }))
+    }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('.db-full-rescan').trigger('click')
+    await flushPromises()
+    await wrapper.find('.db-full-confirm').trigger('click')
+    await flushPromises()
+
+    expect(
+      useNotify().toasts.some(
+        (x) => x.message === 'No media directory is set — save a folder first' && x.type === 'error',
+      ),
+    ).toBe(true)
   })
 })

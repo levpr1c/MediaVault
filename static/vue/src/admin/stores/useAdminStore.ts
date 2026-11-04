@@ -161,6 +161,14 @@ export const useAdminStore = defineStore('admin', () => {
     await loadUsers()
   }
 
+  // Lockout escape hatch (POST /api/admin/users/{id}/reset-2fa): clears totp_enabled,
+  // totp_secret and recovery_codes. The backend refuses role 'god' with 400
+  // cannot_modify_god_account and an unknown id with 404 user_not_found.
+  async function resetUser2fa(id: number): Promise<void> {
+    await mutateJson(`/api/admin/users/${id}/reset-2fa`, { method: 'POST' })
+    await loadUsers()
+  }
+
   // ── Role presets (C4) ──
 
   async function fetchRolePresets(): Promise<Record<string, string[]>> {
@@ -205,6 +213,7 @@ export const useAdminStore = defineStore('admin', () => {
     deleteUser,
     updateUserRole,
     setPassword,
+    resetUser2fa,
     fetchRolePresets,
     saveRolePresets,
     saveSettings,

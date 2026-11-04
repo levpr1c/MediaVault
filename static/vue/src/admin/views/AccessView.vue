@@ -10,6 +10,7 @@ import {
   PhFloppyDisk,
   PhKey,
   PhListChecks,
+  PhLockKeyOpen,
   PhShieldCheck,
   PhShieldStar,
   PhTrash,
@@ -98,6 +99,10 @@ const passwordValue = ref('')
 const showDelete = ref(false)
 const deleteTarget = ref<AdminUser | null>(null)
 
+const showReset2fa = ref(false)
+const reset2faTarget = ref<AdminUser | null>(null)
+const reset2faBusy = ref(false)
+
 // ── Error helper ──
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -134,6 +139,35 @@ async function confirmDelete(): Promise<void> {
     deleteTarget.value = null
   } catch (err) {
     notify(errorText(err), 'error')
+  }
+}
+
+// 2FA reset (lockout escape hatch). The access payload does NOT expose
+// totp_enabled, so the button cannot be hidden for accounts without 2FA;
+// the backend refuses role 'god' (400 cannot_modify_god_account) — mirror that gate.
+function canReset2fa(u: AdminUser): boolean {
+  return u.role !== 'god'
+}
+
+function openReset2fa(u: AdminUser): void {
+  if (!canReset2fa(u) || reset2faBusy.value) return
+  reset2faTarget.value = u
+  showReset2fa.value = true
+}
+
+async function confirmReset2fa(): Promise<void> {
+  const target = reset2faTarget.value
+  if (target === null || reset2faBusy.value) return
+  reset2faBusy.value = true
+  try {
+    await store.resetUser2fa(target.id)
+    notify(t('admin.access.reset2faDone'), 'success')
+    showReset2fa.value = false
+    reset2faTarget.value = null
+  } catch (err) {
+    notify(errorText(err), 'error')
+  } finally {
+    reset2faBusy.value = false
   }
 }
 
@@ -234,6 +268,15 @@ async function confirmPassword(): Promise<void> {
                   <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.access.setPassword')" @click="openPassword(u)">
                     <PhKey class="uv-btn-icon" />
                     <span>{{ t('admin.access.setPassword') }}</span>
+                  </button>
+                  <button
+                    class="uv-btn uv-btn-sm uv-reset-2fa-btn"
+                    :disabled="!canReset2fa(u) || reset2faBusy"
+                    :title="canReset2fa(u) ? t('admin.access.reset2fa') : t('admin.access.reset2faGodGuard')"
+                    @click="openReset2fa(u)"
+                  >
+                    <PhLockKeyOpen class="uv-btn-icon" />
+                    <span>{{ t('admin.access.reset2fa') }}</span>
                   </button>
                   <button
                     class="uv-btn uv-btn-sm uv-btn-danger uv-delete-btn"
@@ -432,6 +475,29 @@ async function confirmPassword(): Promise<void> {
           <button class="uv-btn uv-btn-primary uv-password-submit" @click="confirmPassword">
             <PhCheck class="uv-btn-icon" />
             {{ t('common.save') }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- Reset 2FA confirm modal -->
+    <div v-if="showReset2fa && reset2faTarget" class="uv-modal uv-modal-2fa">
+      <div class="uv-modal-box uv-modal-reset-2fa">
+        <div class="uv-modal-header">
+          <h3 class="uv-modal-title">{{ t('admin.access.reset2faTitle') }}</h3>
+          <button class="uv-modal-close" @click="showReset2fa = false"><PhX /></button>
+        </div>
+        <div class="uv-modal-body">
+          <p class="uv-modal-text">{{ t('admin.access.reset2faConfirm', { name: reset2faTarget.username }) }}</p>
+        </div>
+        <div class="uv-modal-actions">
+          <button class="uv-btn uv-modal-cancel" @click="showReset2fa = false">{{ t('common.cancel') }}</button>
+          <button
+            class="uv-btn uv-btn-danger uv-reset-2fa-confirm"
+            :disabled="reset2faBusy"
+            @click="confirmReset2fa"
+          >
+            <PhLockKeyOpen class="uv-btn-icon" />
+            {{ t('admin.access.reset2fa') }}
           </button>
         </div>
       </div>

@@ -181,7 +181,10 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
     // always-rendered mark glyph are all TEMPLATE lines, and the `<style>` block
     // rides down with them. The new CSS went BELOW `.gsb-input` on purpose. The
     // DECLARATION is untouched in all cases — the pin is a line number, so it
-    // follows the line, not the rule.
+    // follows the line, not the rule. `SettingsToolbar.css` moved 150 → 173 on
+    // 2026-11-04 when the strip's CONTROL GROUPS were centred: `justify-content:
+    // safe center` and its WHY block sit above `flex: 1 1 auto`, so `.gv-btn`'s
+    // `font-family: inherit` rode down with them.
     const inheriting = declarations.filter((d) => normalise(d.value) === 'inherit')
     expect(
       inheriting.map((d) => `${d.file}:${d.line}`).sort(),
@@ -190,7 +193,7 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
       'GalleryEmptyState.css:115',
       'GalleryPagination.css:281',
       'GallerySidebarSearch.vue:480',
-      'SettingsToolbar.css:150',
+      'SettingsToolbar.css:173',
     ])
   })
 })

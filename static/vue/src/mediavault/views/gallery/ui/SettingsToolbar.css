@@ -68,6 +68,29 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  /* ---------- THE CONTROL GROUPS ARE CENTRED (owner, 2026-11-04) ----------
+     «кнопки по центру». The seven groups hang off the centre of the strip, which
+     is what makes the row read as a figure on the silhouette rather than as a
+     left-packed list of controls.
+
+     `safe center` AND NOT PLAIN `center`, and this is the whole reason the value
+     is written explicitly: this element is a SCROLL CONTAINER (`overflow-x: auto`
+     below). Centring overflowing flex content pushes the leading edge past the
+     scrollport's origin, where it becomes unreachable — the reader could scroll
+     right but never back to the first group. `safe` is the keyword that makes the
+     engine fall back to `flex-start` exactly when the content does not fit, so the
+     centring is a fits-time behaviour and the scroll behaviour is bit-for-bit what
+     it was. An engine that does not parse `safe` drops the declaration and keeps
+     today's `flex-start` — wrong direction of failure to be a regression.
+
+     Centred in the STRIP's box, which starts after the sidebar toggle. The 42px
+     that control occupies is deliberately NOT mirrored as an inset here: the
+     strip's `3px 10px` padding is pinned (`GalleryUiSidebarToggle`,
+     `GalleryUiSurfaceGeometry`) and any mirror — padding, margin or a spacer
+     pseudo-element — would take 42px off the scroll width at exactly the widths
+     where these groups already overflow. A ~21px offset from the panel's optical
+     centre costs nothing and breaks nothing; a 42px narrower strip does both. */
+  justify-content: safe center;
   /* THE FLEX ITEM SINCE 2026-10-12, and this is the declaration that keeps the
      sidebar toggle from being a defect. The strip used to be the only child of
      `.gv-chrome__panel`, so its sizing came from `width: 100%` alone. It is now the

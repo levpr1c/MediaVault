@@ -63,16 +63,18 @@
  *   → 0        (610 gallery, 2222 downloads, on both sides)
  *
  * KNOWN LIMIT, recorded rather than guessed around: the endpoint's response
- * carries a THIRD key, `comics`, because its branch is a `path LIKE` over
- * settings the client never receives (`_folder_sql_clause`), and
- * `folder_type` is not among the 8 selected columns (`media_gallery.py:135`).
- * Measured live, that branch matches 488 rows — every one of them already
- * `folder_type='downloads'`, all under `Downloads/nhentai/`, so `comics` OVERLAPS
- * `downloads` rather than partitioning it. Those 488 are therefore counted
- * correctly, as `downloads`, by both this classifier and the endpoint. What is
- * unavailable is a `comics` CHIP: `FolderKey` and `FOLDER_FILTERS` are the
- * mockup's own two-value vocabulary, kept verbatim, and neither has a slot for
- * it. Surfacing comics needs a backend contract, which is frozen for this work.
+ * carries a THIRD key, `comics`, whose count is now taken on the SAME axis as the
+ * `comics` chip (see below), so the badge and the filter cannot disagree.
+ *
+ * ── THE COMICS AXIS (owner, 2026-11-04) ─────────────────────────────────────
+ * `All` means «everything that is NOT a comics source», which is the whole point:
+ * comic frames used to appear although no comics source had been selected. A row
+ * is comics when its `source_site` is in `COMICS_SOURCE_IDS`, the mirror of the
+ * backend's `sources.registry.comics_source_ids()` — a NULL `source_site` is NOT
+ * comics, which is 1810 of the live rows and the behaviour that must not move.
+ * `gallery` and `downloads` exclude comics rows as well, so the four chips are
+ * mutually exclusive and no chip overlaps another; `gallery + downloads + comics`
+ * still covers the corpus.
  */
 
 import { defineStore } from 'pinia'
@@ -88,6 +90,7 @@ import {
 } from '../views/gallery/core/pagination/window'
 import type { Density, Fit, GalleryFile, GridMode, SortKey } from '../views/gallery/core/types'
 import {
+  COMICS_SOURCE_IDS,
   type FolderFilter,
   type PerPage,
   PER_PAGE_ALL,
@@ -99,6 +102,7 @@ import {
 } from '../views/gallery/core/store/prefs'
 
 export {
+  COMICS_SOURCE_IDS,
   DENSITIES,
   FITS,
   FOLDER_FILTERS,
@@ -196,19 +200,52 @@ function carriesAllTags(item: GalleryFile, needles: readonly string[]): boolean 
  * stays exact in the mockup's sense: a file NAMED `gallery-night.jpg` has no
  * separator either, so it classifies as `gallery` by POSITION, never by a
  * substring match against its name.
+ *
+ * ── `all` IS «EVERYTHING THAT IS NOT COMICS», NOT «EVERYTHING» ──────────────
+ * The owner's complaint (2026-11-04): comic frames appeared in the gallery
+ * although no comics source had been chosen. So a COMICS row is now excluded
+ * from `all` and from both path chips, and appears only when `comics` is one of
+ * the selected values. `comics` itself is decided by `source_site`, the backend's
+ * own definition (`sources.registry.comics_source_ids()`, mirrored in
+ * `COMICS_SOURCE_IDS`), and a NULL `source_site` is NOT comics — 1810 of 2832
+ * live rows, and they must keep behaving exactly as they did before.
+ *
+ * The union is unchanged in coverage: `gallery + downloads + comics` still
+ * partitions the corpus, and now the three sets are DISJOINT, which is what makes
+ * multi-select (`toggleFolder`) compose honestly instead of double-counting the
+ * 488 nhentai rows under `Downloads/`.
  */
 function inFolder(item: GalleryFile, folder: FolderFilter): boolean {
-  if (!folder || folder === 'all') return true
+  if (!folder || folder === 'all') return !isComicsRow(item)
   const parts = folder.split(',').map((part) => part.trim()).filter(Boolean)
-  if (parts.length === 0) return true
+  if (parts.length === 0) return !isComicsRow(item)
   const hasDirectory = item.path.includes('/')
   return parts.some((part) => {
+    if (part === 'comics') return isComicsRow(item)
+    // Every other value is a NON-comics set by definition, so a comics row can
+    // never be reached without the `comics` chip being on.
+    if (isComicsRow(item)) return false
     if (part === 'gallery') return !hasDirectory
     if (part === 'downloads') return hasDirectory
-    // A named pack (nhentai, hentaichan, rule34 …) — matched as a path segment.
+    // A named pack (rule34, danbooru …) — matched as a path segment.
     return item.path.toLowerCase().includes('/' + part.toLowerCase() + '/')
   })
 }
+
+/**
+ * «Is this row a comic?» — `source_site` membership, never the path.
+ *
+ * The list itself lives in `core/store/prefs.ts` with a parity guard against the
+ * backend registry; this function is the one place the build asks the question,
+ * so `folder=comics`, `folder=all` and the three path chips cannot answer it
+ * differently.
+ */
+function isComicsRow(item: GalleryFile): boolean {
+  const site = item.source_site
+  if (site === null) return false
+  return COMICS_SOURCE_IDS.includes(site.toLowerCase())
+}
+
 
 /**
  * Strict equality, mirroring the backend: the site filter lives in the SQL

@@ -158,6 +158,7 @@ const folderLabels = computed<Readonly<Record<FolderFilter, string>>>(() => ({
   all: t('mv.gallery.folderAll'),
   gallery: t('mv.gallery.folderGallery'),
   downloads: t('mv.gallery.folderDownloads'),
+  comics: t('mv.gallery.folderComics'),
 }))
 
 /**
@@ -236,9 +237,18 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
     {
       key: 'folder',
       label: t('mv.gallery.groupFolder'),
-      // Exactly three. There is no `comics`: the live DB has zero comics rows, so
-      // `folder_counts` omits the key entirely (`media_gallery.py:176-180`) and a
-      // Comics button would filter to nothing.
+      // FOUR, and the fourth is the comics axis (owner, 2026-11-04).
+      //
+      // `All` is «everything that is NOT a comics source», not «everything»:
+      // comic frames appearing although no comics source had been chosen is the
+      // complaint this chip set answers. A row is comics when its `source_site`
+      // is one of `COMICS_SOURCE_IDS` (the mirror of the backend's
+      // `sources.registry.comics_source_ids()`); NULL is NOT comics, and the three
+      // non-comics chips exclude comics rows, so the four are mutually exclusive.
+      //
+      // The badge comes from `folderCounts['comics']`, which the endpoint now
+      // counts on the SAME axis (`media_gallery.py`), so it cannot advertise rows
+      // the chip would then not show.
       options: FOLDER_FILTERS.map((folder: FolderFilter) => ({
         value: folder,
         label: folderLabel(folder),

@@ -96,9 +96,27 @@ export interface GalleryPrefs {
   taggedOnly: boolean
 }
 
+/**
+ * `source_site` values whose downloads are the COMICS surface.
+ *
+ * A mirrored constant, and the only one of its kind in this build — with a
+ * parity guard rather than a promise: `tests/test_gallery_comics_folder.py`
+ * reads this array out of the file and asserts it equals
+ * `sources.registry.comics_source_ids()`, so a new comics source on the backend
+ * that is not added here fails a test instead of silently leaking comic frames
+ * into `All`.
+ *
+ * WHY IT CANNOT COME FROM THE PAYLOAD: `site_counts` carries only the sites that
+ * actually occur, so a freshly installed app with zero comics rows would have no
+ * way to learn which ids are comics — and the vocabulary has to be known BEFORE
+ * the first comic is downloaded, because that is exactly when it matters.
+ */
+export const COMICS_SOURCE_IDS: readonly string[] = ['hentaichan', 'nhentai']
+
 /** Option vocabularies, exported so the toolbar renders from one source of truth. */
 export const SORT_KEYS: readonly SortKey[] = ['name', 'newest', 'oldest']
-export const FOLDER_FILTERS: readonly FolderFilter[] = ['all', 'gallery', 'downloads']
+export const FOLDER_FILTERS: readonly FolderFilter[] = ['all', 'gallery', 'downloads', 'comics']
+
 export const GRID_MODES: readonly GridMode[] = ['masonry', 'fixed']
 export const DENSITIES: readonly Density[] = ['s', 'm', 'l']
 export const FITS: readonly Fit[] = ['cover', 'contain']

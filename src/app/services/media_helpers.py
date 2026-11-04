@@ -1,7 +1,8 @@
 """Media helpers: path normalization, DB lookups, tag categories, scan_results.
 
 Экспорт: _cache_control_header, _relocate_or_clean, _get_tag_categories,
-_folder_sql_clause, find_file_in_db, compute_md5, _md5_from_filename,
+_folder_sql_clause, _comics_sql_clause, _not_comics_sql_clause, find_file_in_db,
+compute_md5, _md5_from_filename,
 compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
 _video_has_audio_sync, video_has_audio, _video_dimensions_sync,
 _ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
@@ -19,6 +20,7 @@ import time
 
 from PIL import Image
 from sqlalchemy import text
+from sources import comics_source_ids
 
 from ..config import (
     _AUDIO_EXTS,
@@ -129,16 +131,59 @@ async def _get_tag_categories() -> tuple[dict, dict]:
         return {}, {}
 
 
+def _comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
+    """«Строка — комикс»: ``files.source_site`` принадлежит комикс-источникам.
+
+    Единственное определение комикс-строки на весь бэкенд, и источник истины у
+    него не здесь: ``sources.registry.comics_source_ids()`` (nhentai, hentaichan)
+    — та же таблица, по которой решается, какой у сайта вьюер. Литералов имён
+    сайтов в SQL нет: id-шники уходят СВЯЗАННЫМИ параметрами (``:comics0``,
+    ``:comics1``), так что подстановки в текст запроса не происходит.
+
+    NULL ``source_site`` сюда не попадает НИКОГДА (``NULL IN (...)`` → NULL, не
+    TRUE), поэтому 1810 живых строк без сайта остаются не-комиксами — см.
+    ``_not_comics_sql_clause``, который именно на этом и построен.
+
+    Пустой реестр даёт ``1 = 0``: «ни одна строка не комикс», а не «все строки
+    комиксы» — иначе инверсия ниже опустошила бы всю галерею.
+    """
+    ids = sorted(comics_source_ids())
+    if not ids:
+        return ('1 = 0', {})
+    placeholders = ', '.join(f':{prefix}{index}' for index in range(len(ids)))
+    params = {f'{prefix}{index}': source_id for index, source_id in enumerate(ids)}
+    return (f'LOWER(source_site) IN ({placeholders})', params)
+
+
+def _not_comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
+    """«Строка — НЕ комикс»: всё, что не попало в ``_comics_sql_clause``.
+
+    ``source_site IS NULL`` выписано ЯВНО, а не оставлено на ``NOT IN``: у NULL
+    ``NOT (NULL IN (...))`` тоже NULL, то есть NULL-строки выпали бы из обоих
+    наборов сразу — а они обязаны остаться видимыми, это 1810 из 2832 живых
+    строк и ровно то поведение, которое было до комикс-оси.
+    """
+    clause, params = _comics_sql_clause(prefix)
+    return (f'(source_site IS NULL OR NOT ({clause}))', params)
+
+
 def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple[str, dict]:
-    if ft == 'gallery':
-        return ("folder_type = 'gallery'", {})
+    """Предикат ОДНОГО значения ``folder``/``folders``, с комикс-осью.
+
+    Комикс-ось — не второй параметр, а часть этого предиката: ``comics`` —
+    только комикс-источники, ``gallery``/``downloads`` — свои строки БЕЗ
+    комикс-источников, ``all`` — «всё, кроме комиксов». Так у чипов нет
+    пересечений, ни одна комикс-строка не просачивается в остальные наборы, и
+    объединение ``gallery + downloads + comics`` по-прежнему покрывает корпус.
+    """
+    if ft == 'all':
+        return _not_comics_sql_clause(f'{prefix}_nc')
     if ft == 'comics':
-        fdir = settings.get('comics_dir', 'Comics')
-        dl_dir = settings.get('downloads_dir', 'Downloads')
-        return (
-            f'(path LIKE :{prefix}_like1 OR path LIKE :{prefix}_like2)',
-            {f'{prefix}_like1': fdir + '/%', f'{prefix}_like2': dl_dir + '/nhentai/%'},
-        )
+        return _comics_sql_clause(prefix)
+    if ft == 'gallery':
+        not_comics, params = _not_comics_sql_clause(f'{prefix}_nc')
+        return (f"(folder_type = 'gallery' AND {not_comics})", params)
+
     if ft == 'downloads':
         dl_dir = settings.get('downloads_dir', 'Downloads')
         # Динамический список паков: все подпапки первого уровня под
@@ -177,7 +222,9 @@ def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple
             like_patterns.append(f'{dl_dir}/%')
         placeholders = ' OR '.join(f'path LIKE :{prefix}_like{i}' for i in range(1, len(like_patterns) + 1))
         params = {f'{prefix}_like{i}': pat for i, pat in enumerate(like_patterns, start=1)}
-        return (f"(folder_type = 'downloads' AND ({placeholders}))", params)
+        not_comics, comics_params = _not_comics_sql_clause(f'{prefix}_nc')
+        params.update(comics_params)
+        return (f"(folder_type = 'downloads' AND ({placeholders}) AND {not_comics})", params)
     return ('1=0', {})
 
 

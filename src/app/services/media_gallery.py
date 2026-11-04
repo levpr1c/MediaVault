@@ -17,6 +17,7 @@ from .media_helpers import (
     _GALLERY_SORT_ORDERS,
     _TAGGED_SQL,
     _UNTAGGED_SQL,
+    _comics_sql_clause,
     _folder_sql_clause,
     _get_tag_categories,
 )
@@ -55,6 +56,16 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
     несёт ``source_site: str | None``; ответ всегда содержит
     ``site_counts: Record<string, number>`` (NULL-группы пропускаются) и
     ``current_site`` (нормализованный фильтр или 'all').
+
+    Комикс-ось (owner, 2026-11-04): у ``folder`` появилось значение ``all``
+    (и оно же — первый аргумент исключения): комикс-строки не показываются, пока
+    не выбран ``folder=comics``. Комикс-строка — та, у которой ``source_site``
+    входит в ``sources.registry.comics_source_ids()``; NULL ``source_site``
+    комиксом НЕ считается (1810 из 2832 живых строк) и ведёт себя как раньше.
+    Ось реализована ВНУТРИ существующего предиката ``folder``
+    (``media_helpers._folder_sql_clause``), а не вторым параметром: id-шники
+    источников уходят связанными параметрами, ``COUNT(DISTINCT path)`` и
+    контракт пейджинга не тронуты.
     """
     if not os.path.exists(_DB_PATH):
         return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}, 'site_counts': {}}
@@ -91,7 +102,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             if to_date is not None:
                 where_clauses.append('mtime <= :to_date')
                 params['to_date'] = to_date
-            _VALID_FOLDERS = ('gallery', 'comics', 'downloads')
+            _VALID_FOLDERS = ('all', 'gallery', 'comics', 'downloads')
             if folders_str:
                 ftypes = [f.strip() for f in folders_str.split(',') if f.strip() in _VALID_FOLDERS]
                 if ftypes:
@@ -167,22 +178,27 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'fetched': _has_non_meta_tags(r[2] or '')})
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
-            comics_dir = settings.get('comics_dir', 'Comics')
             downloads_dir = settings.get('downloads_dir', 'Downloads')
+            # `comics` здесь считается ПО ТОЙ ЖЕ оси, что и фильтр
+            # (`_comics_sql_clause`: source_site ∈ реестр комикс-источников), а не
+            # по `path LIKE`. Иначе бейдж и чип — два разных ответа на один
+            # вопрос: на живом корпусе оба дают 488, но локально просканированный
+            # `Comics/` (без source_site) сделал бы бейдж непустым при пустом
+            # фильтре.
+            comics_count_sql, comics_count_params = _comics_sql_clause('comics_count')
             combined_query = text(
                 "SELECT"
                 "  SUM(CASE WHEN folder_type = 'gallery' THEN 1 ELSE 0 END) AS gallery,"
-                "  SUM(CASE WHEN path LIKE :comics_like1 OR path LIKE :comics_like2 THEN 1 ELSE 0 END) AS comics,"
+                f'  SUM(CASE WHEN {comics_count_sql} THEN 1 ELSE 0 END) AS comics,'
                 "  SUM(CASE WHEN folder_type = 'downloads' AND (path LIKE :dl_like1 OR path LIKE :dl_like2) THEN 1 ELSE 0 END) AS downloads"
                 " FROM files"
             )
             combined_row = (await session.execute(
                 combined_query,
                 {
-                    'comics_like1': comics_dir + '/%',
-                    'comics_like2': downloads_dir + '/nhentai/%',
                     'dl_like1': f'{downloads_dir}/Rule34/%',
                     'dl_like2': f'{downloads_dir}/Danbooru/%',
+                    **comics_count_params,
                 },
             )).one()
             folder_counts = {}

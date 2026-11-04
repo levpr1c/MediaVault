@@ -1,107 +1,45 @@
+/**
+ * galleryV2 i18n — TOMBSTONE, not a catalogue.
+ *
+ * This file used to pin 37 `mv.galleryV2.*` keys by name, because that generation
+ * of the gallery was on disk and the keys were the contract between it and the
+ * locales. The generation is gone (`static/vue/AGENTS.md`: `views/gallery-v2/` was
+ * discarded) and its last consumer was this suite, so the 37 keys were removed from
+ * BOTH locale files in the same pass. Pinning a namespace nothing renders is how a
+ * dead group survives two refactors: the pin keeps it "used".
+ *
+ * What is left is the only assertion that still has a subject: the namespace must
+ * not come back. A new key under `mv.galleryV2` would be dead on arrival — the live
+ * gallery reads `mv.gallery.*` and the settings card-style group reads
+ * `settings.galleryCardStyle.*` — so it fails here instead of shipping as an orphan.
+ */
 import { describe, it, expect } from 'vitest'
 import en from '../i18n/locales/en.json'
 import ru from '../i18n/locales/ru.json'
 
-const EXPECTED_KEYS = [
-  'title',
-  'layoutLabel',
-  'layoutMasonry',
-  'layoutRows',
-  'layoutBento',
-  'tagsPillAll',
-  'tagsPillOnly',
-  'pageSizeLabel',
-  'pageSizeAll',
-  'pagerLabel',
-  'pagerPrev',
-  'pagerNext',
-  'pagerPage',
-  'pagerGoTo',
-  'loadMore',
-  'previewLabel',
-  'sortLabel',
-  'sortName',
-  'sortNewest',
-  'sortOldest',
-  'folderLabel',
-  'folderAll',
-  'folderGallery',
-  'folderComics',
-  'folderDownloads',
-  'folderDownloadsShort',
-  'sideSearchPlaceholder',
-  /* W4-5 footnote-cut + pill-cut: metaNote/folderRules (footnote demo text)
-   * and tileHasTagsYes/tileHasTagsNone/tileTagsCount (pill-only) deleted
-   * en+ru after grep proved zero remaining consumers. */
-  'status',
-  'statusQuery',
-  'gridEmpty',
-  'gridEmptyCta',
-  /* W5-2 chrome: only the reopen + hide VISIBILITY controls remain — the
-   * per-element float/pin toggles (chromeFloat/chromeDock) were cut. */
-  'sidebarReopen',
-  'sidebarHide',
-  /* Sidebar chip expander collapse label (expand reuses mv.gallery.tagsMore). */
-  'tagsLess',
-  /* Tag display mode seg in the toolbar (replaced the settings switch): label
-   * + the two options. W5-7 download labels were deleted en+ru after grep
-   * proved zero remaining consumers — downloads live in the lightbox only. */
-  'tagModeLabel',
-  'tagModeTile',
-  'tagModeHover',
-] as const
+type Tree = Record<string, unknown>
 
-function galleryV2(locale: unknown): unknown {
-  return (locale as { mv: Record<string, unknown> }).mv.galleryV2
+/** Dotted leaf paths, stopping at anything that is not a plain object. */
+function leaves(tree: Tree, prefix = '', out: string[] = []): string[] {
+  for (const [name, value] of Object.entries(tree)) {
+    const path = prefix ? `${prefix}.${name}` : name
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      leaves(value as Tree, path, out)
+    } else {
+      out.push(path)
+    }
+  }
+  return out
 }
 
-describe('galleryV2 i18n parity', () => {
-  it('has mv.galleryV2 in both locales with identical key sets', () => {
-    const enV2 = galleryV2(en) as Record<string, unknown>
-    const ruV2 = galleryV2(ru) as Record<string, unknown>
-    expect(enV2, 'mv.galleryV2 missing in en.json').toBeDefined()
-    expect(ruV2, 'mv.galleryV2 missing in ru.json').toBeDefined()
-    expect(Object.keys(enV2).sort()).toEqual([...EXPECTED_KEYS].sort())
-    expect(Object.keys(ruV2).sort()).toEqual(Object.keys(enV2).sort())
+describe('mv.galleryV2 — deleted with its generation', () => {
+  it('has no mv.galleryV2 leaf in en.json', () => {
+    const dead = leaves(en as Tree).filter((key) => key.startsWith('mv.galleryV2.'))
+    expect(dead, 'mv.galleryV2 keys are dead: the gallery-v2 generation was discarded').toEqual([])
   })
 
-  it('every galleryV2 key resolves to a non-empty string in both locales', () => {
-    const enV2 = galleryV2(en) as Record<string, unknown>
-    const ruV2 = galleryV2(ru) as Record<string, unknown>
-    for (const key of EXPECTED_KEYS) {
-      expect(typeof enV2[key], `en galleryV2.${key}`).toBe('string')
-      expect((enV2[key] as string).length, `en galleryV2.${key} empty`).toBeGreaterThan(0)
-      expect(typeof ruV2[key], `ru galleryV2.${key}`).toBe('string')
-      expect((ruV2[key] as string).length, `ru galleryV2.${key} empty`).toBeGreaterThan(0)
-    }
-  })
-
-  it('RU values are real translations (not English passthrough)', () => {
-    const enV2 = galleryV2(en) as Record<string, string>
-    const ruV2 = galleryV2(ru) as Record<string, string>
-    // Spot-check keys whose RU must differ from EN (proper-noun-free labels)
-    const mustDiffer: Array<(typeof EXPECTED_KEYS)[number]> = [
-      'title',
-      'layoutLabel',
-      'tagsPillAll',
-      'tagsPillOnly',
-      'sortLabel',
-      'gridEmpty',
-      'tagModeLabel',
-      'tagModeTile',
-    ]
-    for (const key of mustDiffer) {
-      expect(ruV2[key], `ru galleryV2.${key} must not equal en`).not.toBe(enV2[key])
-    }
-  })
-
-  it('status slot keeps all interpolation placeholders in both locales', () => {
-    const slots = ['{shown}', '{total}', '{layout}', '{size}', '{folder}', '{sort}', '{tag}', '{query}']
-    const enV2 = galleryV2(en) as Record<string, string>
-    const ruV2 = galleryV2(ru) as Record<string, string>
-    for (const slot of slots) {
-      expect(enV2.status, `en status missing ${slot}`).toContain(slot)
-      expect(ruV2.status, `ru status missing ${slot}`).toContain(slot)
-    }
+  it('has no mv.galleryV2 leaf in ru.json', () => {
+    const dead = leaves(ru as Tree).filter((key) => key.startsWith('mv.galleryV2.'))
+    expect(dead, 'mv.galleryV2 keys are dead: the gallery-v2 generation was discarded').toEqual([])
   })
 })

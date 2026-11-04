@@ -2,7 +2,7 @@
 import { computed, ref, type Component } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhGauge, PhUsers, PhDatabase, PhKey, PhPuzzlePiece, PhPulse, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
+import { PhGauge, PhUsers, PhDatabase, PhKey, PhPulse, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
 import { useRipple } from '../shared/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 import { NotifyHost } from '../shared/notify'
@@ -22,7 +22,6 @@ const navItems: NavItem[] = [
   { path: '/access', labelKey: 'admin.nav.users', icon: PhUsers },
   { path: '/database', labelKey: 'admin.nav.database', icon: PhDatabase },
   { path: '/api-keys', labelKey: 'admin.nav.apiKeys', icon: PhKey },
-  { path: '/plugins', labelKey: 'admin.nav.plugins', icon: PhPuzzlePiece },
   { path: '/ping', labelKey: 'admin.nav.ping', icon: PhPulse },
 ]
 

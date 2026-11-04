@@ -1,6 +1,6 @@
 # Admin SPA (`static/vue/src/admin/`)
 
-**31 код-файл / 8592 LOC** (30 `.ts`/`.vue` = 7766 LOC, плюс `admin/style.css` 826). Теперь `git ls-files` равен `find`, поскольку дерево закоммичено; до 2026-10-16 файл `composables/useDownloadMatrix.ts` (84 строки) был не в git и исключался из этого замера. Раскладка: 6 вьюх, 7 компонентов, 12 композаблов (3 из них под `composables/fx/`), 1 хранилище, 1 util, 3 корневых `.ts`/`.vue`, 1 таблица стилей. Своя сборка (`vite.admin.config.ts` -> `dist/admin/assets/admin.{js,css}`), отдаётся через `templates/admin.html`. Вход `admin.ts` (14 строк): `createApp(AdminApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#mv-admin-app')` (`:14`). Шелл `AdminApp.vue` (386): навигация сайдбаром + `BrandWordmark` + `<RouterView/>` + `<NotifyHost/>`. Хранилище `useAdminStore` (`defineStore('admin')`). Пара с бэкендом: `routes/admin.py` + `routes/admin_vue.py`.
+**30 код-файлов / 8195 LOC** (29 `.ts`/`.vue` = 7369 LOC, плюс `admin/style.css` 826). Страница плагинов (`views/PluginsView.vue` + маршрут `/plugins` + ключи `admin.plugins.*`) удалена 2026-11-04: эндпоинт `GET /api/admin/plugins` всегда отвечает `{"plugins": []}`, потому что `app.state.plugin_manager` в проде `None`. Теперь `git ls-files` равен `find`, поскольку дерево закоммичено; до 2026-10-16 файл `composables/useDownloadMatrix.ts` (84 строки) был не в git и исключался из этого замера. Раскладка: 5 вьюх, 7 компонентов, 12 композаблов (3 из них под `composables/fx/`), 1 хранилище, 1 util, 3 корневых `.ts`/`.vue`, 1 таблица стилей. Своя сборка (`vite.admin.config.ts` -> `dist/admin/assets/admin.{js,css}`), отдаётся через `templates/admin.html`. Вход `admin.ts` (14 строк): `createApp(AdminApp)` -> `createPinia()` -> общий `i18n` -> router -> `MotionPlugin` -> `mount('#mv-admin-app')` (`:14`). Шелл `AdminApp.vue` (385): навигация сайдбаром + `BrandWordmark` + `<RouterView/>` + `<NotifyHost/>`. Хранилище `useAdminStore` (`defineStore('admin')`). Пара с бэкендом: `routes/admin.py` + `routes/admin_vue.py`.
 
 ## ТОКЕНЫ: `admin/style.css`, и только этот файл
 
@@ -8,7 +8,7 @@
 
 Admin НЕ переносим с остальными сборками: `--accent #64b5f6` совпадает с mediavault и settings, но НЕ с порталом (`#6366f1`) и НЕ с content-mgmt (`f59e0b`); admin использует `--text`/`--text2`, как остальные, тогда как портал — `--fg`/`--fg-dim`. Не считай, что имя токена разрулится в этой таблице стилей, потому что разрулится в другой.
 
-## РОУТЕР: 6 маршрутов + 1 редирект
+## РОУТЕР: 5 маршрутов + 1 редирект
 
 `router.ts` — ФАБРИКА: `createAdminRouter(history = createWebHistory('/admin/'))` (`:8`), чтобы тесты инжектили `createMemoryHistory()`; `export default` — инстанциированный роутер. Все компоненты ленивые `() => import(...)`. Ни один маршрут ни в одном приложении не имеет поля `meta` (включая гарды).
 
@@ -19,7 +19,6 @@ Admin НЕ переносим с остальными сборками: `--accen
 | `/access` | `access` | `AccessView.vue` | 916 |
 | `/database` | `database` | `DatabaseView.vue` | 563 |
 | `/api-keys` | `api-keys` | `ApiKeysView.vue` | 639 |
-| `/plugins` | `plugins` | `PluginsView.vue` | 394 |
 | `/ping` | `ping-test` | `PingTest.vue` | 917 |
 
 ## ГДЕ СМОТРЕТЬ

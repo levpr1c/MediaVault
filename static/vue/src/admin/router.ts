@@ -37,12 +37,6 @@ export function createAdminRouter(history: RouterHistory = createWebHistory('/ad
         component: () => import('./views/ApiKeysView.vue'),
       },
       {
-        path: '/plugins',
-        name: 'plugins',
-        // Плейсхолдер — наполняется в W3/W4
-        component: () => import('./views/PluginsView.vue'),
-      },
-      {
         path: '/ping',
         name: 'ping-test',
         component: () => import('./views/PingTest.vue'),

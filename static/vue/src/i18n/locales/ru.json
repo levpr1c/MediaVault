@@ -6,15 +6,13 @@
       "users": "Права доступа",
       "database": "База данных",
       "apiKeys": "API-ключи",
-      "plugins": "Плагины",
       "ping": "Проверка источников"
     },
     "title": {
       "dashboard": "Дашборд",
       "access": "Права доступа",
       "database": "База данных",
-      "apiKeys": "API-ключи",
-      "plugins": "Плагины"
+      "apiKeys": "API-ключи"
     },
     "dashboard": {
       "refresh": "Обновить",
@@ -211,19 +209,6 @@
       "credStatus": "Активное хранилище",
       "reveal": "Показать ключ",
       "hide": "Скрыть ключ"
-    },
-    "plugins": {
-      "name": "Название",
-      "version": "Версия",
-      "author": "Автор",
-      "type": "Тип",
-      "status": "Статус",
-      "enabled": "Включён",
-      "empty": "Плагины не найдены",
-      "statusLoaded": "Загружен",
-      "statusDisabled": "Отключён",
-      "enablePlugin": "Включить плагин {name}",
-      "disablePlugin": "Отключить плагин {name}"
     },
     "ping": {
       "title": "Проверка источников",

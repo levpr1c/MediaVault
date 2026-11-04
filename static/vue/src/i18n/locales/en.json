@@ -6,15 +6,13 @@
       "users": "Access rights",
       "database": "Database",
       "apiKeys": "API Keys",
-      "plugins": "Plugins",
       "ping": "Ping Test"
     },
     "title": {
       "dashboard": "Dashboard",
       "access": "Access rights",
       "database": "Database",
-      "apiKeys": "API Keys",
-      "plugins": "Plugins"
+      "apiKeys": "API Keys"
     },
     "dashboard": {
       "refresh": "Refresh",
@@ -211,19 +209,6 @@
       "credStatus": "Active storage",
       "reveal": "Show key",
       "hide": "Hide key"
-    },
-    "plugins": {
-      "name": "Name",
-      "version": "Version",
-      "author": "Author",
-      "type": "Type",
-      "status": "Status",
-      "enabled": "Enabled",
-      "empty": "No plugins found",
-      "statusLoaded": "Loaded",
-      "statusDisabled": "Disabled",
-      "enablePlugin": "Enable plugin {name}",
-      "disablePlugin": "Disable plugin {name}"
     },
     "ping": {
       "title": "Ping Test",

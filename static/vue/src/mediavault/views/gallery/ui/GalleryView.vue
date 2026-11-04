@@ -28,6 +28,7 @@ import GalleryGrid from './GalleryGrid.vue'
 import GalleryPagination from './GalleryPagination.vue'
 import GallerySidebar from './GallerySidebar.vue'
 import SettingsToolbar from './SettingsToolbar.vue'
+import { t } from './gallery-i18n'
 import { useGallerySidebarToggle } from './use-gallery-sidebar-toggle'
 
 // The sidebar's open state, from its ONE holder. This is the seam's single
@@ -173,7 +174,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
               data-testid="gallery-sidebar-toggle"
               :aria-expanded="sidebarOpen"
               aria-controls="gv-sidebar-panel"
-              :aria-label="sidebarOpen ? 'Hide sidebar' : 'Tags'"
+              :aria-label="sidebarOpen ? t('mv.gallery.sidebarHide') : t('mv.gallery.tagsTitle')"
               @click="toggleSidebar()"
             >
               <PhCaretLeft v-if="sidebarOpen" :size="18" aria-hidden="true" focusable="false" />

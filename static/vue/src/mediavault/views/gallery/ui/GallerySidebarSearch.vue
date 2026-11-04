@@ -67,8 +67,8 @@
 // menu that waited for the store would lag the reader's own typing by 300ms.
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-
 import { useGalleryStore } from '../../../stores/useGallery'
+import { t } from './gallery-i18n'
 import {
   countTags,
   tagDisplayName,
@@ -271,7 +271,7 @@ onBeforeUnmount(cancelPending)
 <template>
   <div class="gsb-block">
     <div class="gsb-field" data-testid="sidebar-search-row">
-      <div class="gsb-row" role="group" aria-label="Search">
+      <div class="gsb-row" role="group" :aria-label="t('mv.gallery.searchLabel')">
         <input
           ref="inputRef"
           class="gsb-input"
@@ -281,12 +281,12 @@ onBeforeUnmount(cancelPending)
           autocomplete="off"
           role="combobox"
           aria-autocomplete="list"
-          aria-label="Search"
+          :aria-label="t('mv.gallery.searchLabel')"
           :value="draft"
           :aria-expanded="panelOpen"
           :aria-controls="LISTBOX_ID"
           :aria-activedescendant="activeId()"
-          placeholder="Search"
+          :placeholder="t('mv.gallery.searchLabel')"
           @input="onInput"
           @keydown="onKeydown"
           @blur="closePanel"
@@ -296,7 +296,7 @@ onBeforeUnmount(cancelPending)
           class="gsb-clear"
           type="button"
           data-testid="sidebar-search-clear"
-          aria-label="Clear search"
+          :aria-label="t('mv.gallery.searchClear')"
           @click="clear"
         >
           <svg
@@ -329,7 +329,7 @@ onBeforeUnmount(cancelPending)
         :id="LISTBOX_ID"
         class="gsb-listbox"
         role="listbox"
-        aria-label="Tag suggestions"
+        :aria-label="t('mv.gallery.searchSuggest')"
       >
         <li
           v-for="(chip, index) in suggestions"
@@ -340,10 +340,10 @@ onBeforeUnmount(cancelPending)
           :aria-selected="index === active"
           :data-tag="chip.tag"
           :data-filtered="isFiltered(chip.tag) ? 'true' : undefined"
-          :title="isFiltered(chip.tag) ? 'Already filtering — choose to remove' : undefined"
-          :aria-label="
-            isFiltered(chip.tag) ? `${chip.label} (${chip.count}), already filtering` : undefined
-          "
+          :title="isFiltered(chip.tag) ? t('mv.gallery.suggestionFiltered') : undefined"
+          :aria-label="isFiltered(chip.tag)
+            ? t('mv.gallery.suggestionFilteredLabel', { label: chip.label, count: chip.count })
+            : undefined"
           data-testid="sidebar-suggestion"
           @mousedown.prevent
           @click="selectSuggestion(chip)"
@@ -405,7 +405,7 @@ onBeforeUnmount(cancelPending)
           class="gsb-chip-x"
           type="button"
           data-testid="sidebar-filter-remove"
-          :aria-label="`Remove tag filter ${chip.label}`"
+          :aria-label="t('mv.gallery.filterRemove', { label: chip.label })"
           @click="store.toggleTag(chip.tag)"
         >
           <svg
@@ -440,9 +440,9 @@ onBeforeUnmount(cancelPending)
         class="gsb-reset"
         type="button"
         data-testid="sidebar-clear-tags"
-        :aria-label="`Clear all tag filters (${selectedCount})`"
+        :aria-label="t('mv.gallery.clearAllTags', { count: selectedCount })"
         @click="store.clearTags()"
-      >Clear all</button>
+      >{{ t('mv.gallery.clearAll') }}</button>
     </div>
   </div>
 </template>

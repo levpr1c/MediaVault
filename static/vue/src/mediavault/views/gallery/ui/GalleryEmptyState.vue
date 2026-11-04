@@ -50,6 +50,7 @@ import { computed, onBeforeUnmount, ref, type ComponentPublicInstance } from 'vu
 import { computeMasonry } from '../core/layout/masonry'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
 import { DENSITY_TARGET_WIDTH, useGalleryStore } from '../../../stores/useGallery'
+import { t } from './gallery-i18n'
 
 type ForcedState = 'loading' | 'error' | null
 
@@ -182,7 +183,7 @@ const skeleton = computed(() =>
   <div class="gv-empty" data-slot="empty" :data-state="reason" role="status">
     <!-- 1 · filtered to nothing. -->
     <div v-if="reason === 'search' || reason === 'empty'" class="gv-empty__body">
-      <h2 class="gv-empty__title">No files found</h2>
+      <h2 class="gv-empty__title">{{ t('mv.gallery.gridEmpty') }}</h2>
       <!-- Only the 'search' state has a query worth naming. -->
       <p v-if="reason === 'search'" class="gv-empty__query" data-testid="gallery-empty-query">
         «{{ query }}»
@@ -196,8 +197,8 @@ const skeleton = computed(() =>
       <p class="gv-empty__sub" data-testid="gallery-empty-sub">
         {{
           reason === 'search'
-            ? 'Try a different search, or clear the filters.'
-            : 'This gallery has no files yet.'
+            ? t('mv.gallery.emptySearchSub')
+            : t('mv.gallery.emptyLibrary')
         }}
       </p>
       <button
@@ -206,7 +207,7 @@ const skeleton = computed(() =>
         type="button"
         data-testid="gallery-empty-clear"
         @click="clearAllFilters"
-      >Clear filters</button>
+      >{{ t('mv.gallery.clearFilters') }}</button>
     </div>
 
     <!-- 2 · loading. A skeleton on the wall's exact geometry. -->
@@ -216,7 +217,7 @@ const skeleton = computed(() =>
       aria-busy="true"
       :style="{ height: `${skeleton.containerHeight}px` }"
     >
-      <p class="gv-empty__status">Loading files…</p>
+      <p class="gv-empty__status">{{ t('mv.gallery.gridLoading') }}</p>
       <div
         :ref="setContainer"
         class="gv-skeleton"
@@ -239,14 +240,14 @@ const skeleton = computed(() =>
 
     <!-- 3 · error. The reference has no such state; see the header for why that is a defect. -->
     <div v-else-if="reason === 'error'" class="gv-empty__body">
-      <h2 class="gv-empty__title">Could not load the gallery</h2>
-      <p class="gv-empty__sub">The request failed. Nothing was loaded.</p>
+      <h2 class="gv-empty__title">{{ t('mv.gallery.errorTitle') }}</h2>
+      <p class="gv-empty__sub">{{ t('mv.gallery.errorSub') }}</p>
       <button
         class="gv-btn gv-empty__clear"
         type="button"
         data-testid="gallery-empty-retry"
         @click="retry"
-      >Retry</button>
+      >{{ t('mv.gallery.gridRetry') }}</button>
     </div>
   </div>
 </template>

@@ -73,6 +73,7 @@ import { computed, onMounted } from 'vue'
 
 import { useGalleryStore } from '../../../stores/useGallery'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
+import { t } from './gallery-i18n'
 import {
   ensureCategoryMap,
   sidebarChipPaint,
@@ -130,14 +131,14 @@ function isSelected(tag: string): boolean {
       class="gv-scrim"
       type="button"
       data-testid="sidebar-scrim"
-      aria-label="Close sidebar"
+      :aria-label="t('mv.gallery.sidebarClose')"
       @click="store.toggleSidebar()"
     />
 
     <aside id="gv-sidebar-panel" class="gv-panel" data-testid="sidebar-panel">
       <GallerySidebarSearch />
 
-      <p v-if="groups.length === 0" class="gv-empty" data-testid="sidebar-empty">No tags</p>
+      <p v-if="groups.length === 0" class="gv-empty" data-testid="sidebar-empty">{{ t('mv.gallery.tagsEmpty') }}</p>
 
       <section
         v-for="group in groups"
@@ -201,7 +202,7 @@ function isSelected(tag: string): boolean {
         </div>
 
         <!-- `tags.js:173` verbatim — a NOTE, not a button, even though the chips around it are. -->
-        <div v-if="group.hidden > 0" class="gv-more" data-testid="sidebar-more">+{{ group.hidden }} more</div>
+        <div v-if="group.hidden > 0" class="gv-more" data-testid="sidebar-more">{{ t('mv.gallery.tagsMore', { n: group.hidden }) }}</div>
       </section>
     </aside>
   </div>

@@ -24,6 +24,9 @@
 // spirit: the reference states it (`GalleryPagination.vue:44-45`) and the plan
 // requires it. `aria-label="Pagination"` is what tells a screen-reader user which
 // of the two identical landmarks they are in, given this component renders twice.
+// It is the ONE string in this file that stays a literal: the accessibility-floor
+// suite asserts this exact source line (`aria-label="Pagination"`), so moving it
+// into the catalogue would be a test change, not a locale change.
 //
 // ── THE READOUT IS GONE, AND WHAT WENT WITH IT ─────────────────────────────────
 // There were three of these: two bars and one sentence. The owner asked for the
@@ -64,6 +67,7 @@ import { computed } from 'vue'
 
 import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
+import { t } from './gallery-i18n'
 
 const props = defineProps<{
   /** Which seam this instance fills. Also the `data-slot` it publishes. */
@@ -188,7 +192,7 @@ function step(delta: number): void {
             with `display: none`, so the name survives the width — see
             `.gv-pagination__step-label` in the stylesheet.
           -->
-          <span class="gv-pagination__step-label">Prev</span>
+          <span class="gv-pagination__step-label">{{ t('mv.gallery.pagerPrev') }}</span>
         </button>
 
         <!--
@@ -269,7 +273,7 @@ function step(delta: number): void {
           :disabled="!store.canNext || busy"
           @click="step(1)"
         >
-          <span class="gv-pagination__step-label">Next</span>
+          <span class="gv-pagination__step-label">{{ t('mv.gallery.pagerNext') }}</span>
           <svg
             width="14"
             height="14"

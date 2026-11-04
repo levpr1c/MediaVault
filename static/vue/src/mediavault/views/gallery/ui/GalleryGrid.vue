@@ -50,6 +50,7 @@ import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
 import { galleryCaptionLinesFor, useGalleryCardStyle } from './use-gallery-card-style'
+import { t } from './gallery-i18n'
 
 const store = useGalleryStore()
 const lightbox = useLightboxBridge()
@@ -529,7 +530,7 @@ onBeforeUnmount(() => {
       type="button"
       data-testid="gallery-feed-more"
       @click="store.appendFeed()"
-    >Show more</button>
+    >{{ t('mv.gallery.feedMore') }}</button>
   </div>
 </template>
 

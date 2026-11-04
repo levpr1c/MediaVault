@@ -106,6 +106,7 @@ import {
   useGalleryStore,
 } from '../../../stores/useGallery'
 import type { Density, Fit, GridMode, SortKey } from '../core/types'
+import { t } from './gallery-i18n'
 
 interface ToolbarOption {
   readonly value: string
@@ -128,28 +129,36 @@ const store = useGalleryStore()
 /** `aria-controls` target while the sort menu is open. One toolbar per screen, so a fixed id cannot collide. */
 const SORT_MENU_ID = 'gv-sort-menu'
 
-/** `GalleryToolbar.vue:74` labels, from `i18n/locales/en.json` — there is no i18n layer here, so the strings are copied. */
-const SORT_LABELS: Readonly<Record<SortKey, string>> = {
-  name: 'Name',
-  newest: 'Newest first',
-  oldest: 'Oldest first',
-}
+/**
+ * `GalleryToolbar.vue:74` labels, resolved through the shared i18n instance since
+ * the gallery's Russian locale pass. The note that used to sit here — «there is no
+ * i18n layer here, so the strings are copied» — described a build that could not
+ * reach `i18n/locales/*.json`; the gallery now ships inside the mediavault build,
+ * which installs that instance (`src/i18n/index.ts`), so the copy is unnecessary.
+ * For an English reader the labels are byte-identical, and `GallerySortMenu`
+ * still sees the same `Name` / `Newest first` / `Oldest first` it pins.
+ */
+const sortLabels = computed<Readonly<Record<SortKey, string>>>(() => ({
+  name: t('mv.gallery.sortNameShort'),
+  newest: t('mv.gallery.sortNewestShort'),
+  oldest: t('mv.gallery.sortOldestShort'),
+}))
 
-const GRID_LABELS: Readonly<Record<GridMode, string>> = {
-  masonry: 'Masonry',
-  fixed: 'Fixed',
-}
+const gridLabels = computed<Readonly<Record<GridMode, string>>>(() => ({
+  masonry: t('mv.gallery.gridMasonry'),
+  fixed: t('mv.gallery.gridFixed'),
+}))
 
-const FIT_LABELS: Readonly<Record<Fit, string>> = {
-  cover: 'Cover',
-  contain: 'Contain',
-}
+const fitLabels = computed<Readonly<Record<Fit, string>>>(() => ({
+  cover: t('mv.gallery.fitCover'),
+  contain: t('mv.gallery.fitContain'),
+}))
 
-const FOLDER_LABELS: Readonly<Record<FolderFilter, string>> = {
-  all: 'All',
-  gallery: 'Gallery',
-  downloads: 'Downloads',
-}
+const folderLabels = computed<Readonly<Record<FolderFilter, string>>>(() => ({
+  all: t('mv.gallery.folderAll'),
+  gallery: t('mv.gallery.folderGallery'),
+  downloads: t('mv.gallery.folderDownloads'),
+}))
 
 /**
  * ONLY the keys the endpoint actually returned. `siteCounts` excludes NULL-site rows
@@ -161,23 +170,26 @@ const siteKeys = computed<readonly SiteFilter[]>(() => ['all', ...Object.keys(st
 
 /** `folderCounts` is the ENDPOINT's, unfiltered (`media_gallery.py:176-180`). A zero count is not shown. */
 function folderLabel(folder: FolderFilter): string {
-  if (folder === 'all') return FOLDER_LABELS.all
+  if (folder === 'all') return folderLabels.value.all
   const count = store.folderCounts[folder] ?? 0
-  return count > 0 ? `${FOLDER_LABELS[folder]} (${count})` : FOLDER_LABELS[folder]
+  return count > 0 ? `${folderLabels.value[folder]} (${count})` : folderLabels.value[folder]
 }
 
 const groups = computed<readonly ToolbarGroup[]>(() => {
   const listed: ToolbarGroup[] = [
     {
       key: 'density',
-      label: 'Density',
+      label: t('mv.gallery.groupDensity'),
       options: DENSITIES.map((density: Density) => ({
         value: density,
         label: density.toUpperCase(),
         pressed: store.density === density,
         select: () => store.setDensity(density),
         // J2's target, read from the store's own table — never a second literal map.
-        title: `${density.toUpperCase()} — ${DENSITY_TARGET_WIDTH[density]}px target column`,
+        title: t('mv.gallery.densityTargetTitle', {
+          density: density.toUpperCase(),
+          width: DENSITY_TARGET_WIDTH[density],
+        }),
       })),
     },
     {
@@ -188,15 +200,15 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
       // below), and the selection lives on `menuitemradio` + `aria-checked`,
       // NOT on `aria-pressed` (a toggle claim, wrong for a menu entry).
       key: 'sort',
-      label: 'Sort',
+      label: t('mv.gallery.groupSort'),
       options: [],
     },
     {
       key: 'grid',
-      label: 'Grid',
+      label: t('mv.gallery.groupGrid'),
       options: GRID_MODES.map((gridMode: GridMode) => ({
         value: gridMode,
-        label: GRID_LABELS[gridMode],
+        label: gridLabels.value[gridMode],
         pressed: store.gridMode === gridMode,
         select: () => store.setGridMode(gridMode),
       })),
@@ -210,10 +222,10 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
   if (store.gridMode === 'fixed') {
     listed.push({
       key: 'fit',
-      label: 'Fit',
+      label: t('mv.gallery.groupFit'),
       options: FITS.map((fit: Fit) => ({
         value: fit,
-        label: FIT_LABELS[fit],
+        label: fitLabels.value[fit],
         pressed: store.fit === fit,
         select: () => store.setFit(fit),
       })),
@@ -223,7 +235,7 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
   listed.push(
     {
       key: 'folder',
-      label: 'Folder',
+      label: t('mv.gallery.groupFolder'),
       // Exactly three. There is no `comics`: the live DB has zero comics rows, so
       // `folder_counts` omits the key entirely (`media_gallery.py:176-180`) and a
       // Comics button would filter to nothing.
@@ -238,10 +250,10 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
     },
     {
       key: 'site',
-      label: 'Site',
+      label: t('mv.gallery.groupSite'),
       options: siteKeys.value.map((site: SiteFilter) => ({
         value: site,
-        label: site === 'all' ? 'All' : site,
+        label: site === 'all' ? t('mv.gallery.siteAll') : site,
         pressed: site === 'all'
           ? store.site === 'all'
           : store.site !== 'all' && store.site.split(',').includes(site),
@@ -250,7 +262,7 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
     },
     {
       key: 'tagged',
-      label: 'Tag filter',
+      label: t('mv.gallery.groupTagged'),
       // ONE button, not a pair. This is a BOOLEAN — the backend's `?tagged=1`
       // (`media_gallery.py:141`) — so an "All / Tagged" set would offer a value the
       // setting does not have, and two buttons for a flag is the one shape a
@@ -266,7 +278,7 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
       options: [
         {
           value: 'tagged',
-          label: 'Tagged',
+          label: t('mv.gallery.tagged'),
           pressed: store.taggedOnly,
           // The live corpus is tagged-majority (2728 of 2832 rows carry no real
           // tag, so most DO), which is exactly why the button needs a sentence
@@ -276,13 +288,17 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
           // advertise rows that are not there. `folderLabel` gets away with `(610)`
           // because that number is the endpoint's. The `title` states the rule and
           // points at the row's own flag instead.
-          title: 'Show only files that carry real tags',
+          title: t('mv.gallery.taggedTitle'),
           select: () => store.setTaggedOnly(!store.taggedOnly),
         },
       ],
     },
     {
       key: 'per-page',
+      // The label stays a LITERAL: `GalleryUiAccessibilityFloor` asserts this exact
+      // source line, and the rendered name ('Items per page') is what
+      // `GalleryUiChromeControls` reads off the group — the one toolbar string this
+      // pass deliberately did not move into the catalogue.
       label: 'Items per page',
       // ITEM 6 (owner, 2026-10-14): the ladder PLUS the "All" sentinel. The
       // `options: PER_PAGE_OPTIONS.map` below is kept verbatim —
@@ -296,7 +312,7 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
         select: () => store.setPerPage(perPage),
       })).concat({
         value: PER_PAGE_ALL,
-        label: 'All',
+        label: t('mv.gallery.pageSizeAll'),
         pressed: store.perPage === PER_PAGE_ALL,
         select: () => store.setPerPage(PER_PAGE_ALL),
       }),
@@ -348,7 +364,7 @@ const SORT_MENU_GAP = 4
 /** Never nearer than this to a viewport edge, so the menu is always wholly visible. */
 const SORT_MENU_EDGE = 8
 
-const sortLabel = computed<string>(() => SORT_LABELS[store.sort])
+const sortLabel = computed<string>(() => sortLabels.value[store.sort])
 
 function sortIndexOf(value: SortKey): number {
   const found = SORT_KEYS.indexOf(value)
@@ -718,7 +734,7 @@ onBeforeUnmount(() => {
     class="gv-toolbar"
     data-slot="toolbar"
     role="toolbar"
-    aria-label="Gallery settings"
+    :aria-label="t('mv.gallery.toolbarLabel')"
     :data-density-width="DENSITY_TARGET_WIDTH[store.density]"
     :data-overflow="stripOverflow"
   >
@@ -847,8 +863,8 @@ onBeforeUnmount(() => {
       class="gv-scroll-cue"
       type="button"
       data-scroll-cue="end"
-      aria-label="Show the rest of the filters"
-      title="Show the rest of the filters"
+      :aria-label="t('mv.gallery.toolbarMore')"
+      :title="t('mv.gallery.toolbarMore')"
       @click="revealStripEnd"
     >
       <svg
@@ -892,7 +908,7 @@ onBeforeUnmount(() => {
       :style="sortMenuStyle"
       class="gv-menu"
       role="menu"
-      aria-label="Sort"
+      :aria-label="t('mv.gallery.groupSort')"
     >
       <button
         v-for="(key, index) in SORT_KEYS"
@@ -906,7 +922,7 @@ onBeforeUnmount(() => {
         :tabindex="index === sortFocusIndex ? 0 : -1"
         @click="selectSort(key)"
         @keydown="onSortItemKeydown($event, index)"
-      >{{ SORT_LABELS[key] }}</button>
+      >{{ sortLabels[key] }}</button>
     </div>
   </Teleport>
 </template>

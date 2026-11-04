@@ -16,17 +16,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.templating import Jinja2Templates
 
 from .config import (
-    _DB_DIR,
-    _DB_PATH,
-    SETTINGS_DIR,
-    SETTINGS_FILE,
     _basedir,
     _ensure_db_dir,
     ensure_session_secret,
     load_settings,
     save_settings,
 )
-from .database import get_db  # noqa: F401  — re-export for plugins
 from .helpers import LOG, _set_log_level, log_debug, log_error, log_info  # noqa: F401  — re-export
 from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
 from .static_cache import CacheControlledStatic
@@ -184,6 +179,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     _app_state.spawn_task('metrics-snapshot', metrics_snapshot_loop())
 
+    # Уборка корзины (retention 30 дней). Планировщика в приложении нет —
+    # единственная периодическая работа это metrics_snapshot_loop — поэтому
+    # purge_expired запускается ОДИН раз за старт, оппортунистически.
+    # Функция тотальна: свои отказы логирует и возвращает 0.
+    from .services.trash import purge_expired
+
+    _app_state.spawn_task('trash-purge', purge_expired())
+
     yield  # ── shutdown below ──
 
     if _app_state.vault_manager is not None:
@@ -303,14 +306,6 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .middleware_request import RequestContextMiddleware
     app.add_middleware(RequestContextMiddleware)
 
-    # ── Config shims (for plugins.py) ──
-    app.state.config = {
-        'DB_DIR': _DB_DIR,
-        'DB_PATH': _DB_PATH,
-        'SETTINGS_DIR': SETTINGS_DIR,
-        'SETTINGS_FILE': SETTINGS_FILE,
-    }
-
     # ── Settings ──
     if settings:
         app.state.settings = settings
@@ -386,10 +381,6 @@ def create_app(settings: dict | None = None) -> FastAPI:
         https_only=bool(_https_only),
     )
 
-    # ── Plugin state (used instead of app.extensions) ──
-    app.state.plugin_manager = None
-    app.state.plugins_loaded = {}
-
     # ── Exception handlers ──
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -460,10 +451,6 @@ def create_app(settings: dict | None = None) -> FastAPI:
                     return FileResponse(resolved)
                 raise StarletteHTTPException(404)
 
-    # ── Инициализация плагинов ──
-    from .plugins import init_plugins
-    init_plugins(app)
-
     # ── Include routers (inside factory to avoid circular imports) ──
     from .routes.admin import admin_router
     from .routes.admin_vue import admin_vue_router
@@ -481,6 +468,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.tagfetch_comics import tagfetch_comics_router
     from .routes.tag_aliases import tag_aliases_router
     from .routes.tags import tags_router
+    from .routes.trash import trash_router
 
     app.include_router(auth_router)
     app.include_router(admin_router)
@@ -498,6 +486,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(realtime_router, prefix='/api')
     app.include_router(tag_aliases_router)
+    app.include_router(trash_router)
     from .routes.vault import vault_router
     app.include_router(vault_router)
 

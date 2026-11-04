@@ -9,7 +9,6 @@ reads `_COMICS_IMAGE_EXTS`): upload-file and import-cbz routes plus
 from `__init__` globals at request time.
 """
 
-import contextlib
 import io
 import os
 import uuid
@@ -28,6 +27,7 @@ from ...config import (
 from ...helpers import log_info
 from ..admin import require_permission
 from ...schemas import ImportCbzResult, UploadResult
+from ...services.trash import trash_file
 from .common import (
     _COMICS_IMAGE_EXTS,
     _natural_key,
@@ -45,12 +45,16 @@ comics_router.include_router(_tags_router)
 comics_router.include_router(_metadata_router)
 
 
-def _secure_write_bytes(rel_path: str, data: bytes) -> str | None:
+async def _secure_write_bytes(rel_path: str, data: bytes) -> str | None:
     """Write bytes to media_dir/rel_path with a _safe_media_path containment proof.
 
     Target is built from sanitized components, then proven to resolve inside
     media_dir via _safe_media_path AFTER writing (catches symlink/realpath escapes).
     Returns the absolute path, or None when containment cannot be proven.
+
+    A failed proof does not unlink the file: it moves to `<media_dir>/.mv-trash/`
+    via `services.trash`, and if even that refuses (the path is outside the media
+    root, so there is nowhere legitimate to move it) the file is left alone.
     """
     settings = _settings()
     media_dir = settings.get('media_dir', '')
@@ -65,8 +69,7 @@ def _secure_write_bytes(rel_path: str, data: bytes) -> str | None:
         f.write(data)
     proven = _config_safe_media_path(target, settings, allow_restricted=True)
     if proven != target:
-        with contextlib.suppress(OSError):
-            os.remove(target)
+        await trash_file(target, reason='containment_failed', settings=settings)
         return None
     return target
 
@@ -92,7 +95,7 @@ async def api_comics_upload_file(
     stem = os.path.splitext(safe_name)[0]
     unique_name = f'{stem}_{uuid.uuid4().hex[:8]}{ext}'
     rel = f"{_settings().get('comics_dir', 'Comics')}/uploads/{unique_name}"
-    abs_path = _secure_write_bytes(rel, data)
+    abs_path = await _secure_write_bytes(rel, data)
     if abs_path is None:
         return JSONResponse(status_code=500, content={'error': 'write_failed'})
     log_info('[Comics] upload-file: %s (%d bytes)', rel, len(data))
@@ -146,7 +149,7 @@ async def api_comics_import_cbz(
         for info in images:
             payload = zf.read(info)
             rel = f"cbz-import/{stem}/{info.filename.replace(chr(92), '/')}"
-            abs_path = _secure_write_bytes(rel, payload)
+            abs_path = await _secure_write_bytes(rel, payload)
             if abs_path is None:
                 return JSONResponse(status_code=500, content={'error': 'write_failed'})
             paths.append(rel.replace(os.sep, '/'))

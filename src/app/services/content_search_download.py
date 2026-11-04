@@ -25,7 +25,6 @@ from ..database import (
 )
 from ..helpers import log_debug, log_debug_red, log_error, log_info
 from ..i18n import _t
-from ..plugins import get_plugin_download_folder
 from .db_index import index_downloaded_file
 from .media_helpers import compute_md5, get_file_type
 
@@ -96,8 +95,7 @@ async def _download_content(url: str, source: str, tags_str: str, tags_by_catego
     if not re.match(r'^[a-zA-Z0-9]+$', source):
         return JSONResponse(status_code=400, content={'error': 'Invalid source name'})
 
-    plugin_folder = get_plugin_download_folder(source)
-    source = plugin_folder or _SOURCE_FOLDER.get(source, source.lower())
+    source = _SOURCE_FOLDER.get(source, source.lower())
     dl_dir = settings.get('downloads_dir', 'Downloads')
     target_dir = os.path.join(media_dir, dl_dir, source)
     try:

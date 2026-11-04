@@ -12,8 +12,9 @@ from sqlalchemy.engine import CursorResult
 
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import _NHENTAI_TYPE_MAP, find_file_in_db, get_async_session
-from ..helpers import log_debug, log_error, log_info
+from ..helpers import log_debug, log_error, log_info, log_warning
 from ..services.db_index import index_downloaded_file
+from ..services.trash import trash_file
 
 
 async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False):
@@ -33,15 +34,15 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
             folder_name = safe_title + '_' + str(gid)
     target_dir = os.path.join(media_dir, dl_dir, 'nHentai', folder_name)
 
-    # If overwrite requested, delete existing files
+    # If overwrite requested, move existing files to trash (never delete outright)
     if overwrite and os.path.isdir(target_dir):
         for f in os.listdir(target_dir):
             fp = os.path.join(target_dir, f)
-            try:
-                if os.path.isfile(fp):
-                    os.remove(fp)
-            except Exception:
-                pass
+            if not os.path.isfile(fp):
+                continue
+            entry = await trash_file(fp, reason='overwrite_redownload', settings=s)
+            if entry is None:
+                log_warning('[BgTask] manga gid=%s: could not trash %s', gid, fp)
         log_info('[BgTask] manga gid=%s: cleared existing files for re-download', gid)
 
     os.makedirs(target_dir, exist_ok=True)

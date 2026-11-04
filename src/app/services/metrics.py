@@ -156,7 +156,7 @@ def normalize_site_name(site: str) -> str:
     """Привести короткий код источника к имени сайта для лейбла.
 
     r34→rule34, dan→danbooru, nh→nhentai, eh→ehentai, jr→joyreactor;
-    остальное — как есть (plugin name и т.п.), пусто — 'unknown'.
+    остальное — как есть (любой другой id источника), пусто — 'unknown'.
     """
     site = (site or '').strip().lower()
     return _SITE_LABEL_MAP.get(site, site or 'unknown')

@@ -67,7 +67,7 @@ async def _current_user_id(request: Request) -> int:
 
 @admin_vue_router.get('/api/admin-vue/sources', response_model=SourcesResponse)
 async def api_admin_vue_sources(request: Request, user: dict = Depends(require_admin)):
-    """Return list of available sources (built-in + plugins)."""
+    """Return list of available built-in sources."""
     from backends import _DEFAULT_BACKEND
 
     sources = []
@@ -86,29 +86,6 @@ async def api_admin_vue_sources(request: Request, user: dict = Depends(require_a
             seen.add(src_id)
             caps = _SOURCE_CAPABILITIES.get(src_id, ['ping'])
             sources.append({'id': src_id, 'name': src_id.capitalize(), 'type': 'builtin', 'capabilities': caps})
-
-    # Plugins with search method
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    if pm:
-        for info in pm.list_loaded():
-            name = info.get('name', '')
-            if name and name not in seen:
-                methods = info.get('methods', [])
-                if 'search' in methods:
-                    seen.add(name)
-                    mirror = (info.get('metadata', {}) or {}).get('mirror', '') or ''
-                    caps = ['ping', 'search', 'preview', 'details']
-                    if mirror:
-                        caps.append('ping_mirror')
-                    sources.append(
-                        {
-                            'id': name,
-                            'name': info.get('display_name', name),
-                            'type': 'plugin',
-                            'capabilities': caps,
-                            'mirror_url': mirror,
-                        }
-                    )
 
     return {'sources': sources}
 

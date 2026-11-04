@@ -560,11 +560,14 @@ def test_export_db_removes_its_snapshot_tempdir(auth_client):
 
 
 def test_remove_duplicates_keeps_db_row_when_unlink_fails(auth_client, tmp_path, monkeypatch):
-    """On OSError the file is still on disk, so the row must stay.
+    """When the file cannot be moved to trash it is still on disk, so the row must stay.
 
     Before the fix the handler logged and fell through to the DELETEs, so a
     permission error produced a green 200 reporting ``removed: 1`` for a file
     that was still on disk and now invisible to the gallery.
+
+    Pass 3a: the handler no longer unlinks — it calls `services.trash.trash_file`.
+    The failure seam moved with it, so the fake is the trash call, not os.remove.
     """
     media_dir = tmp_path / 'media'
     media_dir.mkdir()
@@ -572,7 +575,11 @@ def test_remove_duplicates_keeps_db_row_when_unlink_fails(auth_client, tmp_path,
     target.write_bytes(b'x')
     saved = dict(_state.settings)
     _state.settings['media_dir'] = str(media_dir)
-    monkeypatch.setattr(dedup_module.os, 'remove', _raise_permission_error)
+
+    async def _cannot_trash(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(dedup_module, '_trash_file', _cannot_trash)
     try:
         conn = sqlite3.connect(_DB_PATH)
         try:
@@ -604,5 +611,45 @@ def test_remove_duplicates_keeps_db_row_when_unlink_fails(auth_client, tmp_path,
             conn.close()
 
 
-def _raise_permission_error(*_a, **_kw):
-    raise PermissionError(13, 'Permission denied')
+def test_remove_duplicates_moves_file_to_trash_not_unlink(auth_client, tmp_path, monkeypatch):
+    """Success path: bytes survive under <media>/.mv-trash/ and the DB row goes."""
+    media_dir = tmp_path / 'media'
+    (media_dir / 'Downloads').mkdir(parents=True)
+    target = media_dir / 'Downloads' / 'dup.jpg'
+    target.write_bytes(b'duplicate-bytes')
+    saved = dict(_state.settings)
+    _state.settings['media_dir'] = str(media_dir)
+    try:
+        conn = sqlite3.connect(_DB_PATH)
+        try:
+            conn.execute(
+                'INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags, '
+                'width, height, created_at, folder_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (os.path.join('Downloads', 'dup.jpg'), 'dup.jpg', 'image', 15, 1, 'photo', 1, 1, 1, 'gallery'),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        resp = auth_client.post(
+            '/api/remove-duplicates', json={'paths': [os.path.join('Downloads', 'dup.jpg')]}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['removed'] == 1
+        assert not target.exists(), 'the file must leave the library'
+        assert _count('SELECT COUNT(*) FROM files WHERE path = ?', (os.path.join('Downloads', 'dup.jpg'),)) == 0
+
+        trash_root = media_dir / '.mv-trash'
+        trashed = [p for p in trash_root.rglob('dup.jpg')]
+        assert trashed, 'file must exist inside .mv-trash'
+        assert trashed[0].read_bytes() == b'duplicate-bytes'
+    finally:
+        _state.settings.clear()
+        _state.settings.update(saved)
+        conn = sqlite3.connect(_DB_PATH)
+        try:
+            conn.execute('DELETE FROM files WHERE path = ?', (os.path.join('Downloads', 'dup.jpg'),))
+            conn.execute('DELETE FROM trash WHERE original_path = ?', (os.path.join('Downloads', 'dup.jpg'),))
+            conn.commit()
+        finally:
+            conn.close()

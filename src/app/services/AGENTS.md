@@ -2,8 +2,8 @@
 
 ## ОБЗОР
 
-29 `.py` в git, 6539 LOC (`git ls-files`; равно `find` теперь, когда дерево закоммичено — замерено как `wc -l`, что
-сходится с разбивкой `src/app/` по каталогам). Нет декораторов роутов,
+29 `.py` в git, **6319 LOC** (`git ls-files`; перемерено 2026-11-04 после pass 2c — `wc -l` по всем
+файлам, что сходится с разбивкой `src/app/` по каталогам). Нет декораторов роутов,
 нет шаблонов, нет импортов ORM-моделей (весь доступ к БД — сырой `sqlalchemy.text()`). Вызывается
 из `routes/` И `tasks/`; пять модулей намеренно импортируются обоими: `media_helpers`, `tagfetch_helpers`, `metrics`,
 `content_search_download`, `content_search_gallery`. Синхронные PIL/ffmpeg-хелперы остаются синхронными;
@@ -15,8 +15,8 @@
 |------|-----|------|
 | `media_helpers.py` | 490 | Узел. Владеет `compute_dhash`, `compute_md5`, `get_image_dimensions` (`:231-245`, возвращает `(0, 0)` только при отказе PIL; видео идут через ffprobe), `get_file_type`, `get_aspect_ratio_tag`, `video_has_audio`, `file_info`, `pick_folder` и контрактом пейджинга/сортировки галереи (`:421-434`). 18 импортёров. Держит 600-секундную негативную мемоизацию неудачных обходов при релокации (`:52`, `:56-63`) — не ходите по `media_dir` без неё |
 | `booru_client.py` | 400 | Клиенты Realbooru / Gelbooru / E621 с токен-вёдровым rate limiter. НЕ rule34/danbooru — те живут в `api_raw.py` |
-| `content_search_search.py` / `content_search_gallery.py` / `content_search_download.py` | 385 / 371 / 367 | Диспетчер мульти-сайтного поиска (rule34/danbooru/nhentai/ehentai + booru + плагин) · геттеры галерей/медиа по источникам · загрузка одиночного файла + nhentai-манги, затем DB-индексация через `db_index` |
-| `source_testing.py` / `source_testing_streams.py` | 344 / 279 | Админский source ping-test: степперы + таблица стратегий и их SSE-генераторы |
+| `content_search_search.py` / `content_search_gallery.py` / `content_search_download.py` | 334 / 261 / 365 | Диспетчер мульти-сайтного поиска (rule34/danbooru/nhentai/ehentai + booru; плагинная ветка удалена в pass 2c, `fetch_plugin_gallery` остался отказником) · геттеры галерей/медиа по источникам · загрузка одиночного файла + nhentai-манги, затем DB-индексация через `db_index` |
+| `source_testing.py` / `source_testing_streams.py` | 290 / 244 | Админский source ping-test: степперы + таблица стратегий и их SSE-генераторы |
 | `tag_resolver.py` | 324 | Разрешение алиасов из `~/.config/MediaVault/tag_aliases.json` (`:29`) и удалённых API. НЕ путь алиасов через БД |
 | `vault_manager.py` | 303 | Супервайзер Cryptomator: lock/unlock, auto-lock по простою, teardown через `fusermount` |
 | `thumbnail.py` | 290 | `_make_thumbnail_bytes` (`:61`) — единственный производитель AVIF-байтов; применяет `21/9` AR-обрезку через `_prepare_image_thumb` на `:34-58` и перекодирует в 600px вместо 360px |

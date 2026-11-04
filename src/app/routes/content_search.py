@@ -15,7 +15,6 @@ from ..auth import require_admin, require_auth
 from ..config import load_settings
 from ..helpers import log_debug_red, log_info
 from ..i18n import _t
-from ..plugins import get_plugin_for_site
 from ..schemas import (CheckMangaDirResponse, DownloadContentResult, DownloadMangaResult,
                        MountCheckResponse, PluginSourcesResponse, TaskIdResponse, TaskStatusResponse)
 from ..services.content_search_download import _download_content, download_manga
@@ -32,7 +31,6 @@ from ..tasks.content_search import (
     bg_download_file,
     bg_download_joyreactor,
     bg_download_manga,
-    bg_download_plugin,
     download_tasks,
     download_tasks_lock,
     start_background_task,
@@ -71,37 +69,14 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
 
 @content_search_router.get('/api/content-mgmt/plugin-sources', response_model=PluginSourcesResponse)
 async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_permission('search'))):
-    """Return search sources from loaded plugins that have search() capability."""
+    """Return search sources contributed by plugins — always empty since 2c.
+
+    The plugin loader was removed, so nothing can contribute a search source.
+    The endpoint and its response shape stay: the content-mgmt SPA still asks
+    for the list and expects ``{'sources': []}`` rather than a 404.
+    """
     log_debug_red('[ContentSearch] plugin_sources: user=%s', user.get('username', ''))
-    sources = []
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    loaded_plugins = getattr(request.app.state, 'plugins_loaded', {})
-    if pm:
-        import contextlib
-        for info in pm.list_loaded():
-            if 'search' not in info.get('methods', []):
-                continue
-            name = info['name']
-            instance = loaded_plugins.get(name)
-            instance_meta = {}
-            if instance:
-                with contextlib.suppress(Exception):
-                    instance_meta = instance.get_metadata()
-            meta = {**info['metadata'], **instance_meta}
-            search_sites = meta.get('search_sites', []) or [name]
-            for site_id in search_sites:
-                is_gallery = False
-                if instance:
-                    with contextlib.suppress(Exception):
-                        is_gallery = (hasattr(instance, 'scraper') and hasattr(instance.scraper, 'get_pages')) or hasattr(instance, 'get_pages')
-                sources.append({
-                    'id': site_id,
-                    'label': meta.get('description', site_id),
-                    'type': 'gallery' if is_gallery else 'single',
-                    'gallery_type': meta.get('gallery_type', 'manga') if is_gallery else None,
-                })
-    log_debug_red('[ContentSearch] plugin_sources: %d sources found', len(sources))
-    return {'sources': sources}
+    return {'sources': []}
 
 
 @content_search_router.get('/api/content-mgmt/search/nhentai-gallery', response_model=dict)
@@ -122,7 +97,7 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
 
 @content_search_router.get('/api/content-mgmt/search/plugin-gallery', response_model=dict)
 async def api_content_search_plugin_gallery(request: Request, user: dict = Depends(require_permission('search'))):
-    """Fetch manga gallery pages via plugin scraper."""
+    """Refuse a plugin-scraper gallery — plugin scrapers are gone (pass 2c)."""
     site = (request.query_params.get('site') or request.query_params.get('source') or '')
     manga_url = request.query_params.get('url', '')
     log_debug_red('[ContentSearch] plugin_gallery: site="%s" url="%s" user=%s', site, manga_url, user.get('username', ''))
@@ -132,6 +107,9 @@ async def api_content_search_plugin_gallery(request: Request, user: dict = Depen
 @content_search_router.get('/api/content-mgmt/search/gallery', response_model=dict)
 async def api_content_search_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Unified gallery endpoint dispatching to nhentai/joyreactor/plugin sources.
+
+    The ``plugin`` branch is accepted but always refuses (503) since pass 2c
+    removed plugin scrapers; nhentai and joyreactor are unaffected.
 
     Query params:
         source (required): nhentai | joyreactor | plugin
@@ -291,32 +269,24 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
 
 @content_search_router.post('/api/content-mgmt/search/download-plugin-async', response_model=TaskIdResponse)
 async def api_content_search_download_plugin_async(request: Request, user: dict = Depends(require_server_download())):
-    """Start async download of plugin manga pages. Returns task_id."""
+    """Refuse a plugin-scraper download — plugin scrapers were removed in 2c.
+
+    The endpoint and its refusal keep the shape they had while the loader
+    existed with nothing installed, so the SPA's error path is unchanged.
+    """
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
     site = (data.get('site') or data.get('source') or '').strip()
     manga_url = (data.get('url') or '').strip()
-    title = (data.get('title') or '').strip()
-    tags_str = (data.get('tags') or '').strip()
-    request_comic = data.get('request_comic', True)
-    comic_title = (data.get('comic_title') or '').strip()
-    log_debug_red('[ContentSearch] download_plugin_async: site="%s" url="%s" title="%s" user=%s',
-                  site, manga_url[:80] if manga_url else '', title, user.get('username', ''))
+    log_debug_red('[ContentSearch] download_plugin_async: site="%s" url="%s" user=%s',
+                  site, manga_url[:80] if manga_url else '', user.get('username', ''))
     if not site or not manga_url:
         log_debug_red('[ContentSearch] download_plugin_async: missing site or url, returning 400')
         return JSONResponse(status_code=400, content={'error': 'site and url required'})
 
-    _, instance = get_plugin_for_site(site)
-    if not instance or not hasattr(instance, 'scraper') or not instance.scraper:
-        log_debug_red('[ContentSearch] download_plugin_async: no plugin for site="%s", returning 503', site)
-        return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
-
-    task_id = start_background_task(site, bg_download_plugin, site, manga_url, title, tags_str, instance.scraper, request_comic, comic_title)
-    log_debug_red('[ContentSearch] download_plugin_async: started task_id=%s site="%s"', task_id, site)
-    from ..services import metrics
-    metrics.record_download(site)
-    return {'task_id': task_id}
+    log_debug_red('[ContentSearch] download_plugin_async: no plugin for site="%s", returning 503', site)
+    return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
 
 @content_search_router.get('/api/content-mgmt/search/task/{task_id}', response_model=TaskStatusResponse)

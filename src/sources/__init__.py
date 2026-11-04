@@ -1,4 +1,4 @@
-"""Built-in source registry — replaces plugin discovery (see ``registry``).
+"""Built-in source registry — the plugin loader is gone; this is the table.
 
 Public surface: ``SourceKind``, ``Source``, ``SOURCES`` and the lookup helpers.
 """

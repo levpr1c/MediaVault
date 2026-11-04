@@ -1,11 +1,12 @@
 # src/app/routes/ — HTTP-слой
 
-22 `.py` в git / 6214 LOC (`git ls-files`, что равно `find` теперь, когда дерево закоммичено;
-замерено как `wc -l`). Один модуль = один
+22 `.py` в git / **6280 LOC** (`git ls-files`; перемерено 2026-11-04 после pass 2c, замер — `wc -l`
+по всем файлам). Один модуль = один
 `APIRouter()` с именем `{name}_router`; саб-роутеры `comics/` — голые
 `router = APIRouter()`, ре-инклюжены 3× в `comics/__init__.py`.
-20 инстансов `APIRouter()` = 17 верхнего уровня + 3 comics саб-роутера, несущие 166 декораторов
-эндпоинтов (все 166 хендлеров — `async def`; ни одного sync-эндпоинта).
+20 инстансов `APIRouter()` = 17 верхнего уровня + 3 comics саб-роутера, несущие **167** декораторов
+эндпоинтов (все 167 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170 до pass 2c:
+три плагинных роута в `admin.py` удалены.
 Все 17 роутеров верхнего уровня импортируются и `include_router()`ятся ВНУТРИ `create_app()` —
 гард от циклических импортов. Только `realtime_router` получает `prefix='/api'`
 (`app/__init__.py:483`); всякий другой путь абсолютен в
@@ -15,12 +16,12 @@
 
 | Файл | LOC | Роуты | Содержимое / подводные камни |
 |---|---:|---:|---|
-| `admin.py` | 707 | 18 | `/api/admin/access*`, dashboard, плагины, запуск сканов. Определяет `require_permission:96`, `require_any_permission:133`, `require_server_download:187`. `/api/admin/backends/status:570` ЖИВОЙ (реальный `ApiRawBackend.is_available`, `backends/api_raw.py:40`; откат к `True`, когда у бэкенда нет метода). `/content-mgmnt:271` — ОПЕЧАТКА, мёртвый роут |
+| `admin.py` | 639 | 15 | `/api/admin/access*`, dashboard, запуск сканов (плагинные эндпоинты удалены в pass 2c). Определяет `require_permission:96`, `require_any_permission:133`, `require_server_download:187`. `/api/admin/backends/status:570` ЖИВОЙ (реальный `ApiRawBackend.is_available`, `backends/api_raw.py:40`; откат к `True`, когда у бэкенда нет метода). `/content-mgmnt:271` — ОПЕЧАТКА, мёртвый роут |
 | `auth.py` | 530 | 11 | login/logout, auth_status, set_password, change_username, TOTP 2FA (5 эндпоинтов). Константы троттлинга `:30-36` (5 логин / 20 TOTP неудач, TTL 900 с, 10 recovery-кодов). Единственный файл, трогающий потребителя `get_db()` — `_has_users_sync` |
 | `db_mgmt.py` | 806 | 17 | export/import_db, clear_*, regenerate_thumbnails, `regenerate_thumbnails/start` (POST: чистит кэш + выдаёт одноразовый токен), `/stream` (SSE, только с `?token=`), cancel_regen. Единственное место `_db_gate.write()` — `:127`. `GET /api/regenerate_thumbnails_status` теперь ЗА `require_admin`, утечки без auth нет |
 | `media.py` | 504 | 9 | `/api/gallery:224`, browse, thumbnail:421, fileinfo, cdn, similar, `fetch_file:488` (НЕ ЗАКОММИЧЕНО, `require_admin`, а не `require_auth`), pick_folder. `/api/thumbnail` откатывается к раздаче ОРИГИНАЛА ПОЛНОГО РАЗМЕРА для изображений (`media.py:453-465`; для видео 404 на `:455`) и генерирует СИНХРОННО на холодном кэше (`media.py:440` → PIL/ffmpeg). Граница SSRF через `_safe_media_path()` ↔ `tests/test_security_fixes.py` |
 | `misc.py` | 416 | 17 | `/setup`, `/settings`, `/api/settings`, theme/effects, nhentai+ehentai, credential backend (`POST /api/set_credential_backend:266` строит `KeyringStore()`), find-originals. Использует sync `_auth_required(request)` в 2 телах |
-| `content_search.py` | 389 | 17 | `/api/content-mgmt/search*`, 8 download-эндпоинтов все за `Depends(require_server_download())`. Проверка vault-lock `'Cryptomator' in media_dir:350` только выбирает i18n-ключ; загрузки гейтятся отдельной проверкой истинности `os.listdir(media_dir)` |
+| `content_search.py` | 366 | 17 | `/api/content-mgmt/search*`, 8 download-эндпоинтов все за `Depends(require_server_download())`. Проверка vault-lock `'Cryptomator' in media_dir:350` только выбирает i18n-ключ; загрузки гейтятся отдельной проверкой истинности `os.listdir(media_dir)` |
 | `tagfetch.py` | 380 | 10 | `/api/auto_*`, check_status, clear_cache, popular_tags, categories, save_file/save_all. Смешивает `Depends` с 5 sync-вызовами `_admin_required(request)` |
 | `pages.py` | 318 | 23 | Роуты HTML-шеллов; `/content-mgmt/{path:path}:307` отдаёт SPA только для путей из whitelisted, иначе 404. 15 из 23 эндпоинтов — `Depends(require_permission(...))`. НЕ ЗАКОММИЧЕНО: `GET /mediavault/gallery-vue:180-188` и `GET /mediavault/gallery-v2:191-199`, оба `require_permission('view')`, оба рендерят `mediavault.html` — ещё два фронтенда над тем же `/api/gallery` |
 | `dedup.py` | 249 | 5 | deduplicate, rehash(+progress), find/remove-duplicates |
@@ -68,8 +69,8 @@
   `services/download_original.py` и `tasks/content_search_dl_*.py`.
 - Никогда не импортируйте здесь `get_db()`; он УСТАРЕВШИЙ (deprecated) и имеет ровно одного
   реального вызывающего (`app/auth.py:52`, внутри `_has_users_sync`).
-- Никогда не монтируйте статику и не регистрируйте мидлвари из роутера. `init_plugins` —
-  единственный не-роутерный вызов фабрики.
+- Никогда не монтируйте статику и не регистрируйте мидлвари из роутера. `init_plugins` был
+  единственным не-роутерным вызовом фабрики и удалён в pass 2c вместе с плагинным слоем.
 - **Никогда** не добавляйте галерейный параметр сортировки без `path`-тайбрейкера. Один
   `ORDER BY {name|mtime}` неуникален, поэтому пейджинг `/api/gallery` может потерять или повторить
   строку; фикс — в общей таблице сортировки (`services/media_helpers.py:431-434`), не в хендлере.

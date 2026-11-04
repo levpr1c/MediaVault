@@ -1,6 +1,6 @@
 """SQLite БД: управление соединениями, схема, категоризация тегов.
 
-Экспорт: get_db (deprecated, re-export для плагинов),
+Экспорт: get_db (deprecated),
          _has_non_meta_tags, _ensure_categories, _ensure_r34_categories,
          _ensure_common_meta, _categorize_r34_tag,
          find_file_in_db, _remove_stale_record, _relocate_or_clean, _get_tag_categories,

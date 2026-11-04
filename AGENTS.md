@@ -33,23 +33,26 @@ code files / 83734.
 ## OVERVIEW
 Local single-user web tool (FastAPI 0.141.1 + Starlette 1.6.0 on Granian, Rust ASGI; SQLite via
 aiosqlite; Vue 3.5.42 + TS + Vite 8.2.2 ×6; legacy vanilla JS) for collecting, tagging and viewing
-media with Rule34/Danbooru tags, comics reader, gallery lightbox, plugin system. Subapps:
-**MediaVault** (gallery/comics/search), **Content Mgmt** (tags/tagfetch/content-search), **Admin**
-(access/DB/keys/plugins/metrics), portal (home/login/setup), settings. **554 tracked code files
-(`.py`/`.ts`/`.vue`/`.js`) / 186278 LOC** — every one of them present on disk now that the tree is
-committed; max dir depth **8**; **58 code files >500 lines**. _The old "599 files >500 lines" was a
-dependency leak: it counted `.venv`._
+media with Rule34/Danbooru tags, comics reader, gallery lightbox. The plugin system was **deleted in
+pass 2c** (see the note below) and site identity now comes from a frozen registry in `src/sources/`.
+Subapps: **MediaVault** (gallery/comics/search), **Content Mgmt** (tags/tagfetch/content-search),
+**Admin** (access/DB/keys/metrics), portal (home/login/setup), settings. **563 tracked code files
+(`.py`/`.ts`/`.vue`/`.js`) / 136154 LOC** — every one of them present on disk now that the tree is
+committed; max dir depth **8**; **61 code files >500 lines**. _The old "599 files >500 lines" was a
+dependency leak: it counted `.venv`._ Re-measured 2026-11-04 with `git ls-files` + `cat | wc -l`; the
+earlier "554 / 186278" mixed a tracked file count with a LOC total that included the UNTRACKED
+`static/lib/three.module.js` (53044 lines, zero importers), which is why the two disagreed.
 
 ## STRUCTURE
 ```
 MediaVault/
-├── src/                      # 104 tracked .py / 23114 LOC; NOT a package, package=false
+├── src/                      # 107 tracked .py / 23284 LOC; NOT a package, package=false
 │   ├── run.py                # Granian entry; workers FORCED=1 (:91-92), --workers discarded, docstring :5 STALE
 │   ├── credential_store.py   # KeyringStore (optional OS keyring) + plaintext fallback
 │   ├── alembic.ini + alembic/# schema owner, INSIDE src/ → CLI needs cwd=src/
-│   ├── app/                  # 80 .py / 19274 — create_app + 17 routers + services/(29/6539) + tasks/(19/3008)
-│   ├── backends/             # 12 .py / 2344 — ApiRawBackend + 2 JoyReactor clients on shared transport.py
-│   └── plugins/              # 3 .py / 725 — BasePlugin ABC + PluginManager + ACTIVE AST guard
+│   ├── app/                  # 82 .py / 19751 — create_app + 17 routers + services/(29/6319) + tasks/(18/2621)
+│   ├── backends/             # 13 .py / 2452 — ApiRawBackend + 2 JoyReactor clients on shared transport.py
+│   └── sources/              # 2 .py / 239 — frozen source registry (replaced plugin discovery)
 ├── static/
 │   ├── vue/                  # 325 tracked code files (.ts 243 / .vue 82) / 83734 LOC + 14 .css
 │   │                         #   all present on disk: the 70 tracked-but-deleted and the 105 untracked
@@ -128,10 +131,18 @@ MediaVault/
   → route. No CORS, no GZip, no CSRF anywhere.
 - **Zero users = OPEN ACCESS**: `auth.py` synthesises `{'role':'admin'}` when the `users` table is
   empty. Gate on the table, never on a config flag.
-- **Plugin AST guard is real and active** — block sets at `src/plugins/security.py:49 / :64 / :70 / :83
-  / :99`, invoked from `src/plugins/__init__.py:111`; hard violations refuse exec. Plus a SHA-256 TOFU
-  manifest at `settings.json:plugins_hashes`. It is a **filter, NOT a sandbox**: plugins run with the
-  same privileges as the app process.
+- **The plugin system is GONE (pass 2c, 2026-11-04).** `src/plugins/` (BasePlugin ABC +
+  PluginManager + AST guard + SHA-256 manifest), `src/app/plugins.py`, the two `app.state` attributes
+  they populated (plugin manager + loaded-plugins map, names recoverable from git history) and the
+  `init_plugins()` call in `create_app()` were deleted. Nothing was ever installed, so the manager was
+  always `None` and every consumer already skipped its plugin branch — the path was dead in production, and the admin Plugins View had gone with `ebfd80d`.
+  Consequences to remember: the AST guard and the TOFU manifest no longer exist (nothing to guard —
+  do NOT reintroduce a plugin exec path without them), the plugin-only admin endpoints
+  (`/api/admin/plugins`, `.../{name}/toggle`, `/api/admin/plugin-credentials`) are 404, and three
+  SPA-facing endpoints survive as refusals that return exactly what they returned with no plugin
+  installed: `/api/content-mgmt/plugin-sources` → `{'sources': []}`,
+  `/api/content-mgmt/search/plugin-gallery` and `.../download-plugin-async` → 503
+  `plugin for site "x" not available`. Site identity is `src/sources/` (`get`, `is_comics`).
 - **No credential encryption.** Optional OS keyring (`credential_store.py:18`) else plaintext in
   settings.json; `os.chmod 0600` at `config.py:255` wrapped in `contextlib.suppress(OSError)`.
 - **DB path is hardcoded** `~/.local/share/MediaVault/MediaVaultDataBase.db` (`config.py:27-28`).
@@ -270,13 +281,14 @@ Measured from the live DB on 2026-10-16 (`~/.local/share/MediaVault/MediaVaultDa
 - Portal serves 3 pages from ONE bundle via mount-id sniffing (`src/portal/portal.ts:4`).
   `static/vue/*.html` are build inputs only; production serves `templates/`.
 
-## TWO ERRORS IN THE PREVIOUS KB — corrected here
+## ONE ERROR IN THE PREVIOUS KB — corrected here
 1. **`static/vue/src/style.css` is NOT the live design-token source.** It is **one line**:
    `@import "tailwindcss";` — the lightbox build's stylesheet, containing zero `:root` tokens. The live
    hand-rolled layer for galleries is `static/vue/src/mediavault/style.css`; each other build has its
    own (`admin`, `content-mgmt`, `settings`, `portal`). Per-build `style.css` files hold the blocks.
-2. **The plugin block-set line numbers were wrong**: `:82` and `:97` point at COMMENTS. The real
-   definitions are `security.py:83` (`_FILE_OP_CALLS`) and `:99` (`_DANGEROUS_IMPORT_LEAVES`).
+
+_(A second item here used to correct the plugin block-set line numbers in `src/plugins/security.py`.
+That file was deleted in pass 2c, so there is nothing left to correct.)_
 
 ## CONVENTIONS
 - **CI lives in `.gitea/workflows/` — there is no `.github/` at all.** `ci.yml` triggers only on the
@@ -396,11 +408,11 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   glass). The `--gv4-*` namespace is an orphan from that doc (68 mentions in it, 0 in `src/`).
 - `.gitignore:49-52` — **RESOLVED 2026-10-03.** It listed `src/AGENTS.md` under
   `# AGENTS.md copies (root only)` (added 2026-07-25 in a commit about moving `web_app.py`). It
-  targeted duplicate copies, but the repo has since grown 18 nested knowledge bases under `src/`, so
+  targeted duplicate copies, but the repo has since grown 17 nested knowledge bases under `src/`, so
   the rule silently dropped one maintained KB from every clone. `src/AGENTS.md` was removed from the
   list; only `templates/AGENTS.md` remains. **Measured after the fix, and re-confirmed post-commit:
-  19 real KBs (root + 18 nested) and all 19 are tracked — the 7 that were "awaiting `git add`" were
-  committed in the KB commit.** The 12 `.omo/agents-baseline-*/` snapshots are also ignored, correctly:
+  18 real KBs (root + 17 nested, one fewer after pass 2c deleted `src/plugins/AGENTS.md`) and all 18
+  are tracked — the 7 that were "awaiting `git add`" were committed in the KB commit.** The 12 `.omo/agents-baseline-*/` snapshots are also ignored, correctly:
   they are backups, not source.
   Counting lesson: `git ls-files -co --exclude-standard` **cannot** find ignored files — it filters them
   out by design, so any KB census built on it undercounts (it reported 19 instead of 31 on disk).
@@ -416,7 +428,9 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   references it still has a subject; deleting the file would break that test.
 - `.omo/` is gitignored yet ~958 files are tracked there = **62.0% of the 1544 tracked files in the
   repo**. Never source of truth.
-- **Subdirectory knowledge bases (18):** `src`, `src/alembic`, `src/app`, `src/app/routes`,
-  `src/app/routes/comics`, `src/app/services`, `src/app/tasks`, `src/backends`, `src/plugins`,
+- **Subdirectory knowledge bases (17):** `src`, `src/alembic`, `src/app`, `src/app/routes`,
+  `src/app/routes/comics`, `src/app/services`, `src/app/tasks`, `src/backends`,
   `static/legacy`, `static/vue` (+`src/admin`, +`src/content-mgmt`), `static/vue/src/mediavault`,
   `static/vue/src/portal`, `static/vue/src/shared`, `tests`, `docs`.
+  `src/plugins/AGENTS.md` went with its directory in pass 2c (18 → 17), so `git ls-files | grep -c
+  'AGENTS.md$'` is 18 now (root + 17 nested). No KB covers `src/sources/` yet.

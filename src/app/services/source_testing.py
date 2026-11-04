@@ -93,38 +93,11 @@ async def _step_ping(src_id: str, custom_url: str = '') -> dict:
     }
 
 
-async def _step_search(src_id: str, settings: dict, plugin_names: list[str] | None = None, plugin_manager=None, custom_tag: str = '') -> tuple[dict, dict]:
+async def _step_search(src_id: str, settings: dict, custom_tag: str = '') -> tuple[dict, dict]:
     import time as _time
 
     if src_id == 'joyreactor':
         return await _step_search_joyreactor(settings, custom_tag)
-
-    # Plugin search — call plugin.search() directly
-    if plugin_names and src_id in plugin_names and plugin_manager:
-        plugin = plugin_manager.get_plugin(src_id)
-        if plugin and hasattr(plugin, 'search'):
-            tag = custom_tag or _FALLBACK_TAGS.get(src_id, 'cat')
-            t0 = _time.monotonic()
-            try:
-                result = plugin.search(tag, page=1)
-                latency = (_time.monotonic() - t0) * 1000
-                results_list = result.get('results', [])
-                return (
-                    {
-                        'ok': True,
-                        'latency_ms': round(latency, 1),
-                        'result_count': len(results_list),
-                        'total': result.get('total', 0),
-                        'tag_used': tag,
-                    },
-                    {'tag': tag, 'results': results_list, 'total': result.get('total', 0)},
-                )
-            except Exception as e:
-                latency = (_time.monotonic() - t0) * 1000
-                return (
-                    {'ok': False, 'error': str(e)[:200], 'latency_ms': round(latency, 1)},
-                    {'tag': tag, 'results': [], 'total': 0},
-                )
 
     from backends import search_tags as backend_search_tags
 
@@ -232,37 +205,10 @@ async def _step_preview(src_id: str, settings: dict, cache: dict) -> dict:
     }
 
 
-async def _step_details(src_id: str, settings: dict, search_cache: dict | None = None,
-                        plugin_names: list[str] | None = None, plugin_manager=None) -> dict:
+async def _step_details(src_id: str, settings: dict, search_cache: dict | None = None) -> dict:
     strategy = _DETAILS_STRATEGIES.get(src_id)
     if strategy:
         return await strategy['fetch'](settings, search_cache)
-
-    # Plugin details — call plugin.get_details() directly
-    if plugin_names and src_id in plugin_names and plugin_manager:
-        plugin = plugin_manager.get_plugin(src_id)
-        if plugin and hasattr(plugin, 'get_details'):
-            url = ''
-            if search_cache and search_cache.get('results'):
-                first = search_cache['results'][0]
-                url = first.get('url', '')
-            if not url:
-                return {'ok': False, 'error': 'No URL for details'}
-            import time as _time
-            t0 = _time.monotonic()
-            try:
-                result = plugin.get_details(url)
-                latency = (_time.monotonic() - t0) * 1000
-                details = result.get('details', {})
-                has_tags = bool(details.get('tags'))
-                return {
-                    'ok': has_tags,
-                    'latency_ms': round(latency, 1),
-                    'tags_count': len(details.get('tags', [])),
-                }
-            except Exception as e:
-                latency = (_time.monotonic() - t0) * 1000
-                return {'ok': False, 'error': str(e)[:200], 'latency_ms': round(latency, 1)}
 
     return {'ok': False, 'error': f'Details not supported for {src_id}'}
 

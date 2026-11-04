@@ -149,13 +149,6 @@
 ::: src.backends.joyreactor
 ```
 
-### `src.plugins`
-
-```yaml
-::: src.plugins.interface
-::: src.plugins
-```
-
 ## Как добавлять
 
 1. Открой `api-reference/index.md` (или создай под-страницу `api-reference/<module>.md`)

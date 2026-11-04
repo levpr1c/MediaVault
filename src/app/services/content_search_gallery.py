@@ -1,35 +1,24 @@
 """Content-search gallery fetchers — unified per-source gallery logic.
 
-F-31: unifies the 4 near-identical gallery fetchers (nhentai, joyreactor,
-plugin, and the unified dispatcher) into one module with per-source fetch
+F-31: unifies the gallery fetchers (nhentai, joyreactor, the former plugin
+fetcher, and the unified dispatcher) into one module with per-source fetch
 functions. The router handlers are thin wrappers over these.
+
+Plugin scrapers were removed in pass 2c: ``fetch_plugin_gallery`` survives as a
+refusal because the SPA still calls the endpoint, but no source in the registry
+can supply pages for it yet (``sources.hentaichan`` has ``client=None``).
 
 Export: fetch_nhentai_gallery, fetch_joyreactor_gallery, fetch_plugin_gallery,
 fetch_gallery, _jr_prefetch_cache, _jr_prefetch_cache_ts
 """
 
 import time
-from types import SimpleNamespace
 from urllib.parse import quote, urlparse
 
 from fastapi.responses import JSONResponse
 
 from ..config import load_settings
-from ..helpers import log_debug_red, log_error
-from ..plugins import get_plugin_for_site
 from backends.joyreactor.factory import get_joyreactor_client
-
-# Hosts requiring proxy routing for hotlink prevention (e.g. NHentai blocks hotlinks)
-NEEDS_PROXY: set[str] = {'nhentai.net'}
-
-
-def _safe_get_page_field(page, field, default=''):
-    """Извлечь поле из MangaPage object или dict."""
-    if hasattr(page, field):
-        return getattr(page, field, default)
-    if isinstance(page, dict):
-        return page.get(field, default)
-    return default
 
 
 def _normalize_gallery_url(path: str) -> str:
@@ -217,115 +206,16 @@ async def fetch_joyreactor_gallery(post_id: str) -> dict | JSONResponse:
     return result
 
 
-def _resolve_plugin_fns(instance):
-    """Resolve get_pages/get_details callables from a plugin instance."""
-    get_pages_fn = None
-    get_details_fn = None
-    if hasattr(instance, 'scraper') and instance.scraper and hasattr(instance.scraper, 'get_pages'):
-        get_pages_fn = instance.scraper.get_pages
-        if hasattr(instance.scraper, 'get_details'):
-            get_details_fn = instance.scraper.get_details
-    elif hasattr(instance, 'get_pages'):
-        get_pages_fn = instance.get_pages
-        if hasattr(instance, 'get_details'):
-            get_details_fn = instance.get_details
-    return get_pages_fn, get_details_fn
-
-
-def _build_plugin_gallery_response(site, manga_url, pages, get_details_fn, instance) -> dict:
-    """Build the plugin gallery response dict (shared by both endpoints)."""
-    page_urls = [_normalize_gallery_url(_safe_get_page_field(p, 'image_url', '')) for p in pages]
-    page_types = [_safe_get_page_field(p, 'type', 'image') for p in pages]
-    page_posters = [_normalize_gallery_url(_safe_get_page_field(p, 'preview_url', '')) for p in pages]
-
-    details_obj = None
-    if get_details_fn:
-        try:
-            details = get_details_fn(manga_url)
-            if isinstance(details, dict):
-                inner = details.get('details') or details
-                details_obj = SimpleNamespace(
-                    title=inner.get('title', ''),
-                    tags=inner.get('tags', []),
-                    description=inner.get('description', ''),
-                    author=inner.get('author', ''),
-                    cover_url=inner.get('cover_url', ''),
-                )
-            elif details:
-                details_obj = details
-        except Exception:
-            pass
-
-    meta = instance.get_metadata()
-    gallery_type = meta.get('gallery_type', 'manga')
-
-    need_proxy = any(host in site for host in NEEDS_PROXY) or any(
-        any(host in u for host in NEEDS_PROXY) for u in page_urls
-    )
-    pages_list = [
-        {
-            'page_url': page_urls[i],
-            'poster_url': page_posters[i] if page_posters[i] else None,
-            'file_url': page_urls[i],
-            'type': page_types[i],
-        }
-        for i in range(len(page_urls))
-    ]
-    plugin_tags = details_obj.tags if details_obj else []
-    return {
-        'success': True,
-        'page_urls': page_urls,
-        'page_types': page_types,
-        'page_posters': page_posters,
-        'pages': pages_list,
-        'num_pages': len(pages),
-        'title': details_obj.title if details_obj else '',
-        'tags': plugin_tags,
-        'description': details_obj.description if details_obj else '',
-        'author': details_obj.author if details_obj else '',
-        'cover_url': _normalize_gallery_url(details_obj.cover_url) if details_obj else '',
-        'gallery_type': gallery_type,
-        'need_proxy': need_proxy,
-        # Unified GalleryPage fields (backward-compatible)
-        'total': len(pages),
-        'meta': _make_gallery_page(
-            total=len(pages),
-            pages=pages_list,
-            tags=plugin_tags,
-            meta={
-                'title': details_obj.title if details_obj else '',
-                'artist': details_obj.author if details_obj else '',
-                'type': gallery_type or 'plugin',
-                'source_url': manga_url,
-                'need_proxy': need_proxy,
-            },
-        )['meta'],
-    }
-
-
 async def fetch_plugin_gallery(site: str, manga_url: str) -> dict | JSONResponse:
-    """Fetch manga gallery pages via plugin scraper."""
+    """Refuse a plugin-scraper gallery — the plugin loader was removed in 2c.
+
+    No source in ``sources`` can supply page URLs yet (``hentaichan`` ships
+    ``client=None``), so this keeps the exact 400/503 contract the SPA already
+    handles instead of turning the endpoint into a 404.
+    """
     if not site or not manga_url:
         return JSONResponse(status_code=400, content={'error': 'site and url required'})
-
-    _, instance = get_plugin_for_site(site)
-    if not instance:
-        return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
-
-    get_pages_fn, get_details_fn = _resolve_plugin_fns(instance)
-
-    if not get_pages_fn:
-        return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" does not support gallery'})
-
-    try:
-        pages = get_pages_fn(manga_url)
-        if not pages:
-            return JSONResponse(status_code=404, content={'error': 'no pages found for this manga'})
-        return _build_plugin_gallery_response(site, manga_url, pages, get_details_fn, instance)
-    except Exception as e:
-        import traceback
-        log_error('[plugin-gallery] error site=%s: %s\n%s', site, e, traceback.format_exc())
-        return JSONResponse(status_code=500, content={'error': str(e)})
+    return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
 
 async def fetch_gallery(source: str, gallery_id: str, gallery_url: str, site: str = '') -> dict | JSONResponse:

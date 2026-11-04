@@ -17,6 +17,7 @@ SKIP branch, ``_get_thumbnail`` is never reached). No real DB writes:
 import asyncio
 import inspect
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,8 +67,15 @@ async def test_regen_generate_reraises_cancelled(monkeypatch):
     saved_cancel = _state.thumb_regen_cancel
     _state.thumb_regen_progress['running'] = False
     try:
+        # The stream requires the one-time token minted by POST .../start (the
+        # endpoint must not be reachable by a bare cross-site GET), and the token
+        # is bound to the session's user_id — so the test needs a request-shaped
+        # object and a token for that owner. Before the split this call passed
+        # `request=None`, which is exactly what a GET-with-write used to allow.
+        request = SimpleNamespace(session={'user_id': 7})
+        token = db_mgmt._mint_regen_stream_token(7)
         resp = await db_mgmt.api_regen_thumbnails_stream(
-            request=None, user={'username': 'admin', 'role': 'admin'}
+            request=request, token=token, user={'username': 'admin', 'role': 'admin'}
         )
         it = resp.body_iterator
         try:

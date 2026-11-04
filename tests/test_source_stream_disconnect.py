@@ -21,7 +21,7 @@ from app.services import source_testing_streams as streams
 
 
 class _StubState:
-    plugin_manager = None
+    """`app.state` as the streams see it: nothing (the plugin state was deleted)."""
 
 
 class _StubApp:

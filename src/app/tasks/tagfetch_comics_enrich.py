@@ -4,7 +4,6 @@ Background coroutine that enriches existing comics: creates metadata.json if
 missing and fetches NHentai tags by gid. No route handlers here.
 """
 
-import asyncio
 import json
 import os
 import re
@@ -19,7 +18,6 @@ from ..database import (
     get_async_session,
 )
 from ..helpers import log_debug, log_error, log_info
-from ..plugins import get_plugin_for_site
 from ..state import scan_progress, scan_progress_lock
 
 
@@ -81,8 +79,6 @@ async def _comics_enrich_metadata_bg(media_dir):
 
             nhentai_tags = []
             nhentai_tag_types = {}
-            plugin_extra_tags = {}  # prefixed tag -> category
-            plugin_extra_fields = {}  # author/series/translator/source_url
             if source == 'nhentai' and source_id:
                 try:
                     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_MEDIUM, **proxy_client_kwargs()) as client:
@@ -100,64 +96,9 @@ async def _comics_enrich_metadata_bg(media_dir):
                     log_error('comics_enrich_metadata[%d/%d] NHentai API error for gid=%s: %s',
                               idx, total, source_id, e)
 
-            if source_id:
-                plugin_name, instance = get_plugin_for_site(source)
-                if instance and hasattr(instance, 'scraper') and instance.scraper:
-                    try:
-                        manga_url = None
-                        if os.path.exists(meta_path):
-                            try:
-                                with open(meta_path, encoding='utf-8') as mf:
-                                    old_meta = json.load(mf)
-                                manga_url = old_meta.get('source_url', '')
-                            except Exception:
-                                pass
-                        if not manga_url:
-                            manga_url = source_id
-                        details = await asyncio.to_thread(instance.scraper.get_details, manga_url)
-                        if details:
-                            inner = details.get('details') if isinstance(details, dict) else details
-                            if inner and inner.get('author'):
-                                author_val = inner['author']
-                                if isinstance(author_val, dict):
-                                    author_name = author_val.get('username', '') or author_val.get('name', '')
-                                else:
-                                    author_name = author_val
-                                if author_name:
-                                    plugin_extra_fields['author'] = author_name
-                                    t = 'author:' + author_name
-                                    plugin_extra_tags[t] = 'artist'
-                            if inner and inner.get('series'):
-                                series_val = inner['series']
-                                if isinstance(series_val, dict):
-                                    series_name = series_val.get('name', '') or series_val.get('title', '')
-                                else:
-                                    series_name = series_val
-                                if series_name:
-                                    plugin_extra_fields['series'] = series_name
-                                    t = 'series:' + series_name
-                                    plugin_extra_tags[t] = 'copyright'
-                            if inner and inner.get('translator'):
-                                translator_val = inner['translator']
-                                if isinstance(translator_val, dict):
-                                    translator_name = translator_val.get('name', '') or translator_val.get('username', '')
-                                else:
-                                    translator_name = translator_val
-                                if translator_name:
-                                    plugin_extra_fields['translator'] = translator_name
-                                    t = 'translator:' + translator_name
-                                    plugin_extra_tags[t] = 'translator'
-                            if inner and inner.get('url'):
-                                plugin_extra_fields['source_url'] = inner['url']
-                    except Exception as e:
-                        log_error('comics_enrich_metadata[%d/%d] plugin fetch error for source=%s id=%s: %s',
-                                  idx, total, source, source_id, e)
-
             all_tags_set = set(tag_list)
             if nhentai_tags:
                 all_tags_set.update(nhentai_tags)
-            if plugin_extra_tags:
-                all_tags_set.update(plugin_extra_tags.keys())
             all_tags = sorted(all_tags_set)
 
             tbc = {}
@@ -187,8 +128,6 @@ async def _comics_enrich_metadata_bg(media_dir):
             }
             if source == 'nhentai' and source_id:
                 metadata['source_url'] = f'https://nhentai.net/g/{source_id}/'
-            if plugin_extra_fields:
-                metadata.update(plugin_extra_fields)
             if tbc:
                 metadata['tags_by_category'] = tbc
 
@@ -254,26 +193,6 @@ async def _comics_enrich_metadata_bg(media_dir):
                         await session.commit()
                 except Exception as e:
                     log_error('comics_enrich_metadata[%d/%d] tag_category_members error: %s', idx, total, e)
-
-            if plugin_extra_tags:
-                try:
-                    async with get_async_session() as session:
-                        for cat_name in ('artist', 'character', 'copyright', 'translator', 'general', 'meta'):
-                            await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"),
-                                                  {'name': cat_name, 'color': {'artist':'#ff4444','character':'#44cc44',
-                                                                              'copyright':'#4488ff','translator':'#ff8800',
-                                                                              'general':'#cccccc','meta':'#999999'}.get(cat_name, '#cccccc')})
-                        for tag_name, cat in plugin_extra_tags.items():
-                            await session.execute(text("""INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id)
-                                VALUES (:tag, :cat, :source, :ts, '') ON CONFLICT(tag_name) DO UPDATE SET
-                                    category = excluded.category,
-                                    source = excluded.source,
-                                    last_updated = excluded.last_updated,
-                                    site_id = excluded.site_id"""),
-                                                  {'tag': tag_name, 'cat': cat, 'source': source, 'ts': int(time.time())})
-                        await session.commit()
-                except Exception as e:
-                    log_error('comics_enrich_metadata[%d/%d] plugin tag_category_members error for source=%s: %s', idx, total, source, e)
 
             log_debug('comics_enrich_metadata[%d/%d] OK id=%d title=%s tags=%d nhentai=%d meta=%s',
                      idx, total, comic_id, title, len(all_tags), len(nhentai_tags),

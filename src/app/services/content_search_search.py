@@ -1,12 +1,11 @@
 """Content-search search operations — extracted from routes/content_search.py.
 
 Parallel search across selected sites (Rule34/Danbooru/NHentai/E-Hentai/
-JoyReactor/plugins/booru clients) plus the JoyReactor GraphQL search helper.
+JoyReactor/booru clients) plus the JoyReactor GraphQL search helper.
 No route handlers here — only callable operations.
 """
 
 import asyncio
-import contextlib
 import time
 
 from fastapi.responses import JSONResponse
@@ -54,34 +53,14 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
     site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai', 'jr': 'joyreactor'}
     booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
 
-    plugin_site_map = {}
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    loaded_plugins = getattr(request.app.state, 'plugins_loaded', {})
-    if pm:
-        _loaded = pm.list_loaded()
-        for info in _loaded:
-            if 'search' not in info.get('methods', []):
-                continue
-            instance = loaded_plugins.get(info['name'])
-            instance_meta = {}
-            if instance and hasattr(instance, 'get_metadata'):
-                with contextlib.suppress(Exception):
-                    instance_meta = instance.get_metadata()
-            meta = {**info['metadata'], **instance_meta}
-            search_sites = meta.get('search_sites', []) or [info['name']]
-            if instance and hasattr(instance, 'search'):
-                for sid in search_sites:
-                    plugin_site_map[sid] = instance
-
     requested_sites = sites_param.split(',') if sites_param else []
     standard_sites = [site_map[s] for s in requested_sites if s in site_map]
     booru_sites = [s for s in requested_sites if s in booru_site_map]
-    plugin_sites = [s for s in requested_sites if s in plugin_site_map]
 
     results = {}
     total = 0
     log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d filter_ai=%d', q, page, filter_ai)
-    log_debug_red('[ContentSearch] api_content_search: standard=%s booru=%s plugin=%s', standard_sites, booru_sites, plugin_sites)
+    log_debug_red('[ContentSearch] api_content_search: standard=%s booru=%s', standard_sites, booru_sites)
     settings = load_settings()
     nh_has_key = bool(settings.get('credentials', {}).get('nhentai', {}).get('key', ''))
     nh_key_warning = False
@@ -226,36 +205,6 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
         if jr_post_ids:
             log_debug_red('[ContentSearch] launching JR prefetch for %d posts', len(jr_post_ids))
             spawn_task('content-search-jr-prefetch', _prefetch_jr_pages(jr_post_ids, settings))
-
-    for s in plugin_sites:
-        instance = plugin_site_map[s]
-        log_debug_red('[ContentSearch] plugin %s: searching query="%s" page=%d', s, q, page)
-        t0 = time.monotonic()
-        try:
-            plugin_results = instance.search(q, page=page)
-            raw = plugin_results.get('results', [])
-            results[s] = {
-                'results': [
-                    {
-                        **r,
-                        '_source': s,
-                        '_sourceUrl': r.get('url', ''),
-                        'file_url': r.get('file_url', r.get('url', '')),
-                        'preview_url': r.get('preview_url', r.get('thumbnail', '')),
-                    }
-                    for r in raw
-                ],
-                'total': plugin_results.get('total', 0),
-            }
-            total += results[s]['total']
-            dt = time.monotonic() - t0
-            log_debug('[ContentSearch] timing source=%s dt=%.2fs', s, dt)
-            log_debug_red('[ContentSearch] plugin %s: %d results total=%d', s, results[s]['total'], results[s]['total'])
-        except Exception as e:
-            dt = time.monotonic() - t0
-            log_debug('[ContentSearch] timing source=%s dt=%.2fs ERROR=%s', s, dt, e)
-            results[s] = {'results': [], 'total': 0}
-            log_debug_red('[ContentSearch] plugin %s ERROR: %s', s, e)
 
     cat_fields = {
         'tag_artist': 'artist',

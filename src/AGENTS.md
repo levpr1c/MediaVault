@@ -8,14 +8,29 @@ Two files live at this level and only these two; everything else is delegated to
 ## STRUCTURE
 
 ```
-src/                              # 104 tracked .py / 23114 LOC, 11 subdirs (git ls-files)
+src/                              # 107 tracked .py / 23284 LOC, 11 dirs below src/ (git ls-files,
+                                  #   re-measured 2026-11-04 after pass 2c deleted src/plugins/)
 ├── run.py                        # 116 — the only entry point: flock, bind, Granian, exit
 ├── credential_store.py           # 121 — KeyringStore + plaintext fallback, nothing else
 ├── alembic.ini                   # 149 — Alembic config, lives here on purpose (see below)
 ├── alembic/                      # 6 .py / 426 — the ONLY schema owner
-├── app/                          # 80 .py / 19274 — factory, routes, services, tasks + plugins.py
-├── backends/                     # 12 .py / 2344 — site API clients
-└── plugins/                      # 3 .py / 725 — BasePlugin ABC + PluginManager + AST guard
+├── app/                          # 82 .py / 19751 — factory, routes, services, tasks
+├── backends/                     # 13 .py / 2452 — site API clients
+└── sources/                      # 2 .py / 239 — frozen source registry (replaced plugin discovery)
+
+### The plugin loader was DELETED (pass 2c, 2026-11-04)
+`src/plugins/` (`interface.py` BasePlugin ABC, `__init__.py` PluginManager, `security.py` AST guard
++ SHA-256 manifest) and `src/app/plugins.py` are gone, together with the two `app.state` attributes
+they populated (the plugin manager and the loaded-plugins map) and the `init_plugins()` call in
+`create_app()`. No plugin was ever installed: the manager was always `None`, every consumer already
+guarded the lookup with `getattr(..., None)`, and the admin Plugins View had been deleted from the
+frontend in `ebfd80d`, so the whole path was dead in production. Site identity now comes from
+`sources/` (`from sources import get, is_comics`), and the plugin-only admin endpoints
+(`/api/admin/plugins`, `/api/admin/plugins/{name}/toggle`, `/api/admin/plugin-credentials`) are gone.
+The persisted settings keys `plugins_enabled`, `plugins_hashes` and `plugin_credentials` were
+deliberately LEFT in `config.py` / `settings_ops.py` / the redaction tuple: removing a persisted key
+is a data decision, not that pass's. `plugins_enabled` and `plugins_hashes` are now unread;
+`plugin_credentials` is still written through `apply_settings_update` and redacted in `misc.py`.
 ```
 
 ## WHERE TO LOOK
@@ -99,4 +114,5 @@ uv run ruff check tests/                 # CI lint scope is tests/ only, src/ is
   used to be excluded.
 - **This file is NOT git-ignored any more.** `.gitignore:53` lists only `templates/AGENTS.md`; the
   `src/AGENTS.md` entry was removed on 2026-10-03 (see `.gitignore:50-51`), and this file is tracked
-  now, exactly like its 18 sibling KBs. Edit it in place like any other KB.
+  now, exactly like its 17 sibling KBs (`src/plugins/AGENTS.md` went with that directory in pass 2c).
+  Edit it in place like any other KB.

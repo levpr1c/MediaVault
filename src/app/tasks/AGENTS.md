@@ -2,10 +2,9 @@
 
 ## ОБЗОР
 
-19 `.py` в git, **3008 LOC по `wc -l`**, 0 подкаталогов (`git ls-files`; равно `find` теперь, когда дерево
-закоммичено). Ранняя
-ревизия этого файла заявляла 2888 с суммой `wc -l` 2876 — обе были неверны;
-перемерено 2026-10-16: `wc -l src/app/tasks/*.py` = 3008. Вход всегда `state.spawn_task(name, coro)` (`state.py:82`), он держит
+**18** `.py` в git, **2621 LOC по `wc -l`**, 0 подкаталогов (`git ls-files`; перемерено 2026-11-04 после
+pass 2c). Ранняя ревизия этого файла заявляла 2888 с суммой `wc -l` 2876, ревизия 2026-10-16 — 19 файлов
+/ 3008; 19-м был `content_search_dl_plugin.py`, удалённый в pass 2c. Вход всегда `state.spawn_task(name, coro)` (`state.py:82`), он держит
 сильную ссылку в `_bg_tasks` (`state.py:79`) против GC. Запускатели живут в роутерах, не здесь: `__init__.py:186` (метрики),
 `routes/admin.py:441`/`:461` и `routes/db_mgmt.py:476`/`:522` (сканы), 5 задач tagfetch на
 `routes/tagfetch_comics.py:42`/`:59`/`:76`/`:95`/`:119`, `routes/misc.py:355` и один in-tree вызывающий
@@ -19,7 +18,7 @@
 | `scan_full.py` | 237 | Полный перескан: собрать → diff → phash-move → удалить → обновить → вставить. Гард размонтирования `:105-107`. Без миниатюр |
 | `scan_quick.py` | 187 | Сверка с сохранённым счётчиком файлов. Ранний возврат, когда счётчик не изменился (`:73-77`); гард размонтирования `:149-152` |
 | `scan_helpers.py` / `scan_markers.py` | 96 / 133 | Обход ФС + сайдкар-таблицы `auto_scan`/`scan_results` |
-| `content_search*.py` | 39 / 84 / 212 / 196 / 326 / 52 / 25 / 47 | Фасад над 4 загрузчиками `content_search_dl_*`, `content_search_manager`, хелперы, адаптер JoyReactor. Трое из четырёх веером через `asyncio.gather(..., return_exceptions=True)` (manga `:108`, joyreactor `:143`, plugin `:152`), всего одна задача (task) и один `httpx.AsyncClient` на страницу/ассет. Sync `start_background_task` (`:16`) возвращает id `secrets.token_hex(8)` |
+| `content_search*.py` | 34 / 83 / 212 / 195 / 51 / 24 / 47 (`content_search` / `dl_file` / `dl_manga` / `dl_joyreactor` / `manager` / `helpers` / `jr`; 7 файлов, восьмой — `dl_plugin` — удалён) | Фасад над ТРЕМЯ загрузчиками `content_search_dl_*` (`content_search_dl_plugin.py` удалён в pass 2c — он умел качать только через scraper плагина), `content_search_manager`, хелперы, адаптер JoyReactor. Двое из трёх веером через `asyncio.gather(..., return_exceptions=True)` (manga `:108`, joyreactor `:143`), всего одна задача (task) и один `httpx.AsyncClient` на страницу/ассет. Sync `start_background_task` (`:16`) возвращает id `secrets.token_hex(8)` |
 | `tagfetch_gallery.py` / `tagfetch_comics.py` / `tagfetch_comics_enrich.py` | 253 / 351 / 291 | Задачи MD5→тег для галереи / комиксов / обогащения комиксов |
 | `metrics_snapshot.py` / `find_originals.py` | 177 / 95 | метрики: бесконечный `while True`, пишущий `metrics_history` (живая таблица БЕЗ ORM-модели), `stop()` (`:175-177`) — намеренный no-op. find_originals: разрешает `sample_XXX` по MD5, троттлинг 1 с на итерацию (`:56-57`), проверка отмены (`:58-60`) |
 

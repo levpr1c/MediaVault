@@ -169,7 +169,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
             await session.commit()
         count += 1
 
-    # ── metadata.json for set mode (following bg_download_plugin convention) ──
+    # ── metadata.json for set mode ──
     if mode == 'set':
         try:
             files = [filename for _, (_, filename, _) in sorted(downloaded.items())]

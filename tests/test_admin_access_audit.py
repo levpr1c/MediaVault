@@ -1,23 +1,17 @@
-"""Audit регрессии: access-control / users / plugins / credentials (admin).
+"""Audit регрессии: access-control / users / credentials (admin).
 
-Каждый тест закрывает конкретный дефект, найденный аудитом:
+Каждый тест закрывает конкретный дефект, найденный аудитом.
+Секции A (``/api/admin/plugin-credentials``), B (``/api/admin/plugins``) и
+G (валидация имени в toggle) удалены вместе с самими эндпоинтами в pass 2c:
+плагинная система вырезана, plugin_manager всегда ``None``, а фронтовый
+Plugins View удалён раньше (``ebfd80d``).
 
-A. ``GET /api/admin/plugin-credentials`` — мёртвый endpoint (класс «200, который
-   ничего не делает»): читал ``info['credential_schema']``, а ``PluginManager.
-   list_loaded()`` отдаёт только ``{name, metadata, methods}``, а поле в
-   plugin.json называется ``credential_fields`` и лежит внутри ``metadata``.
-B. ``GET /api/admin/plugins`` — ``status`` выводился из ``plugins_enabled``
-   (конфиг), а не из ``app.state.plugins_loaded`` (реальность): плагин,
-   отклонённый TOFU-хешем или с упавшим ``initialize()``, показывался как
-   «loaded». Тот же класс — враньё пользователю.
 C. Не-dict JSON body на ``POST /api/admin/access`` и ``…/{id}/role`` → 500
    вместо 400 (``.get`` по списку).
 D. Не-строковый ``password`` на ``…/{id}/password`` → 500 вместо 400.
 E. ``POST /api/admin/access/{id}/role`` без поля ``role`` молча демотировал
    цель до ``user`` (``data.get('role', 'user')``).
 F. Само-демоция: админ мог снять роль admin С СЕБЯ.
-G. Валидация имени плагина в toggle: ``re.match(r'…$')`` пропускает хвостовой
-   перевод строки (``$`` матчится перед финальным ``\\n``).
 H. ``has_permission`` — явный (валидный, непустой) набор прав НЕ был
    авторитетным: право, которого нет в словаре, молча доставалось из пресета
    роли. Админ, снявший галочку «search», не мог этого сделать — гейт всё
@@ -35,67 +29,12 @@ import sys
 
 import pytest
 
-from app import state as state_mod
-from app.config import load_settings, save_settings
 from app.routes.admin import KNOWN_PERMS, has_permission
 
 _APP_CONFIG = sys.modules['app.config']
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────
-
-
-@pytest.fixture
-def settings_guard():
-    """Save/restore settings.json + state.settings around a mutating test.
-
-    ONE shared temp settings file for the whole suite; leaking `plugins_enabled`
-    into a later test is exactly the order-dependent-failure trap.
-
-    state.settings восстанавливается МУТАЦИЕЙ НА МЕСТЕ, а не переприсваиванием:
-    модули делают `from ..state import settings` (напр. admin.py `_settings`),
-    и перебинковка атрибута оставила бы у них отброшенный объект.
-    """
-    saved = load_settings()
-    saved_state = dict(state_mod.settings)
-    try:
-        yield
-    finally:
-        save_settings(saved)
-        state_mod.settings.clear()
-        state_mod.settings.update(saved_state)
-
-
-class _StubPluginManager:
-    """Минимальный PluginManager: discover() + list_loaded() как в src/plugins."""
-
-    def __init__(self, metas, loaded):
-        self._metas = metas
-        self._loaded = loaded
-
-    def discover(self):
-        return list(self._metas)
-
-    def list_loaded(self):
-        return list(self._loaded)
-
-
-@pytest.fixture
-def stub_plugins(app):
-    """Install a stub PluginManager + plugins_loaded; restore afterwards."""
-    saved_pm = app.state.plugin_manager
-    saved_loaded = app.state.plugins_loaded
-
-    def _install(metas, loaded):
-        app.state.plugin_manager = _StubPluginManager(metas, loaded)
-        app.state.plugins_loaded = {m['name']: object() for m in loaded}
-        return app.state.plugin_manager
-
-    try:
-        yield _install
-    finally:
-        app.state.plugin_manager = saved_pm
-        app.state.plugins_loaded = saved_loaded
 
 
 def _get_user(client, user_id):
@@ -132,127 +71,6 @@ def _row_id(username):
         return int(row[0])
     finally:
         conn.close()
-
-
-# ── A. GET /api/admin/plugin-credentials — читает несуществующий ключ ──────
-
-
-def test_plugin_credentials_reads_credential_fields_from_metadata(auth_client, stub_plugins):
-    """credential_fields лежит в metadata плагина — endpoint обязан его отдавать.
-
-    RED-баг: admin.py читал `info.get('credential_schema')`, которого в
-    list_loaded() нет НИКОГДА, поэтому ответ всегда был `{'credentials': {}}`.
-    """
-    stub_plugins([], [{
-        'name': 'joyreactor',
-        'metadata': {
-            'name': 'joyreactor',
-            'credential_fields': {
-                'username': {'type': 'string', 'title': 'Логин', 'default': ''},
-                'password': {'type': 'string', 'title': 'Пароль', 'format': 'password', 'default': ''},
-            },
-        },
-        'methods': ['search'],
-    }])
-
-    resp = auth_client.get('/api/admin/plugin-credentials')
-    assert resp.status_code == 200, resp.text
-    creds = resp.json()['credentials']
-    assert creds, 'endpoint вернул пустую карту — schema не прочитана'
-    assert creds['joyreactor']['username']['title'] == 'Логин'
-    assert creds['joyreactor']['password']['format'] == 'password'
-
-
-def test_plugin_credentials_plugin_without_fields_is_omitted(auth_client, stub_plugins):
-    """Плагин без credential_fields не должен попадать в ответ."""
-    stub_plugins([], [
-        {'name': 'naked', 'metadata': {'name': 'naked'}, 'methods': []},
-    ])
-    resp = auth_client.get('/api/admin/plugin-credentials')
-    assert resp.status_code == 200, resp.text
-    assert resp.json()['credentials'] == {}
-
-
-# ── B. GET /api/admin/plugins — status обязан отражать РЕАЛЬНОСТЬ ──────────
-
-
-def test_plugins_status_is_not_loaded_when_not_actually_loaded(auth_client, stub_plugins, settings_guard):
-    """Включён в настройках, но не загружен → status НЕ 'loaded' (нет вранья).
-
-    RED-баг: status выводился из plugins_enabled, поэтому любой гал��ик в
-    админке показывал «loaded» до рестарта и даже после отказа TOFU-хеша.
-    """
-    s = load_settings()
-    s['plugins_enabled'] = {'phantom': True}
-    save_settings(s)
-
-    stub_plugins([{'name': 'phantom', 'version': '1.0.0'}], [])
-
-    resp = auth_client.get('/api/admin/plugins')
-    assert resp.status_code == 200, resp.text
-    plugin = resp.json()['plugins'][0]
-    assert plugin['enabled'] is True, 'должен оставаться включённым в конфиге'
-    assert plugin['status'] != 'loaded', (
-        f"status='loaded' для неисполненного плагина — враньё (got {plugin['status']!r})"
-    )
-
-
-def test_plugins_status_loaded_only_when_in_plugins_loaded(auth_client, stub_plugins, settings_guard):
-    """Реально загруженный плагин → status 'loaded'."""
-    s = load_settings()
-    s['plugins_enabled'] = {'realplug': True}
-    save_settings(s)
-
-    stub_plugins(
-        [{'name': 'realplug', 'version': '2.0.0'}],
-        [{'name': 'realplug', 'metadata': {'name': 'realplug'}, 'methods': ['search']}],
-    )
-
-    resp = auth_client.get('/api/admin/plugins')
-    plugin = resp.json()['plugins'][0]
-    assert plugin['status'] == 'loaded'
-    assert plugin['enabled'] is True
-
-
-def test_plugins_disabled_stays_disabled(auth_client, stub_plugins, settings_guard):
-    """Выключенный плагин → status 'disabled', enabled False."""
-    s = load_settings()
-    s['plugins_enabled'] = {}
-    save_settings(s)
-    stub_plugins([{'name': 'offplug', 'version': '1.0.0'}], [])
-
-    plugin = auth_client.get('/api/admin/plugins').json()['plugins'][0]
-    assert plugin['status'] == 'disabled'
-    assert plugin['enabled'] is False
-
-
-# ── G. Валидация имени плагина в toggle ────────────────────────────────────
-
-
-def test_toggle_rejects_name_with_trailing_newline(auth_client, settings_guard):
-    """`$` в re.match матчится перед финальным \\n — имя с переводом строки проходило.
-
-    RED-баг: `re.match(r'^[a-zA-Z0-9_-]+$', name)` принял 'evil\\n' и записал
-    такой ключ в plugins_enabled.
-    """
-    resp = auth_client.post('/api/admin/plugins/evil%0A/toggle')
-    assert resp.status_code == 400, resp.text
-    assert resp.json().get('error') == 'invalid_plugin_name'
-    assert 'evil\n' not in load_settings().get('plugins_enabled', {})
-
-
-def test_toggle_accepts_plain_name(auth_client, settings_guard):
-    """Нормальное имя по-прежнему принимается и реально пишется в settings."""
-    resp = auth_client.post('/api/admin/plugins/demo_plugin-1/toggle')
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body['enabled'] is True
-    assert load_settings()['plugins_enabled'].get('demo_plugin-1') is True
-
-    resp = auth_client.post('/api/admin/plugins/demo_plugin-1/toggle')
-    assert resp.status_code == 200
-    assert resp.json()['enabled'] is False
-    assert load_settings()['plugins_enabled'].get('demo_plugin-1') is False
 
 
 # ── C/D/E. Валидация тела запроса на users CRUD ────────────────────────────
@@ -637,9 +455,6 @@ def test_backends_status_reports_every_backend(auth_client):
     ('GET', '/api/admin/dashboard', None),
     ('GET', '/api/admin/metrics', None),
     ('GET', '/api/admin/backends/status', None),
-    ('GET', '/api/admin/plugins', None),
-    ('POST', '/api/admin/plugins/x/toggle', None),
-    ('GET', '/api/admin/plugin-credentials', None),
 ])
 def test_admin_endpoints_reject_anonymous(client, method, path, payload):
     """Ни один admin-эндпоинт не должен отвечать 2xx анонимно."""
@@ -651,8 +466,6 @@ def test_admin_endpoints_reject_anonymous(client, method, path, payload):
 @pytest.mark.parametrize('method,path,payload', [
     ('POST', '/api/admin/access', {'username': 'x_plain', 'password': 'pass1234', 'role': 'admin'}),
     ('DELETE', '/api/admin/access/1', None),
-    ('GET', '/api/admin/plugins', None),
-    ('GET', '/api/admin/plugin-credentials', None),
     ('GET', '/api/admin/backends/status', None),
 ])
 def test_admin_endpoints_reject_non_admin_user(user_client, method, path, payload):

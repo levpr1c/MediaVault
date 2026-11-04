@@ -1,7 +1,7 @@
 """DB indexing for downloaded files — canonical home (P2 merge).
 
-Extracted from 6 near-identical blocks: services/content_search_download.py
-(single-file + manga) and tasks/content_search_dl_{file,manga,joyreactor,plugin}.py.
+Extracted from the near-identical download blocks: services/content_search_download.py
+(single-file + manga) and tasks/content_search_dl_{file,manga,joyreactor}.py.
 Behavior preserved exactly per call site via flags.
 
 Also owns ``meta_only_tags`` — the pure CSV filter that ``POST /api/clear_tags``
@@ -83,8 +83,9 @@ def canonical_source_site(raw_source):
     """Map a raw download `source` to canonical `files.source_site`.
 
     Known raws (r34/dan/nhentai/eh/realbooru/gelbooru/e621/joyreactor) map via
-    _RAW_SOURCE_TO_SITE; plugin search_site names pass through as-is,
-    lowercased; anything else (empty/non-string/non-token) is unknown → None
+    _RAW_SOURCE_TO_SITE; any other token-shaped raw (a source id the map does
+    not know) passes through as-is, lowercased; anything else
+    (empty/non-string/non-token) is unknown → None
     (stored as NULL, backfill-at-scan via infer_site_from_path() owns it).
     Idempotent: already-canonical values pass through unchanged.
     """
@@ -106,8 +107,8 @@ async def index_downloaded_file(session, *, rel_path, target_path, ftype, existi
     """Index one downloaded file into files (+ optionally file_tags).
 
     existing: row-mapping with ['tags']/.get('width'/'height'), or None
-        (caller's lookup: find_file_in_db for the 5 twins, SELECT tags
-        wrapped as {'tags','width':0,'height':0} for the plugin twin).
+        (caller's lookup: find_file_in_db for the download twins, or a
+        SELECT tags wrapped as {'tags','width':0,'height':0}).
     extra_tags: CSV string or iterable of tags merged over auto tags.
     file_tags: None (skip) or iterable of (tag, source) rows.
     folder_map: {first_dir: folder_type}; defaults to gallery fallback.
@@ -115,7 +116,7 @@ async def index_downloaded_file(session, *, rel_path, target_path, ftype, existi
     dims_always: measure dimensions even for non-images
         (manga twins hardcode ftype='image').
     source: raw download source token ('r34', 'dan', 'nhentai', 'eh',
-        'realbooru', 'gelbooru', 'e621', 'joyreactor', plugin search_site).
+        'realbooru', 'gelbooru', 'e621', 'joyreactor', or any other source id).
         Canonicalized via canonical_source_site(); None (default) preserves
         the old behavior for callers that don't pass a site.
     """

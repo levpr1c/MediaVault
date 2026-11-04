@@ -18,6 +18,7 @@ from .. import state as _state
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
 from ..database import get_async_session
 from ..helpers import log_error, log_info_green, log_warning
+from ..services.trash import trash_file
 
 
 def _is_private_ip(ip: str) -> bool:
@@ -105,19 +106,26 @@ async def download_and_store_original(
     ftype = 'image'
     mtime = int(time.time())
     async with get_async_session() as session:
-        # Remove sample files from disk first
+        # Remove sample files from disk first — but never outright: they move
+        # into <media_dir>/.mv-trash/. A failed move keeps the file, and with it
+        # the DB row, so nothing disappears from the gallery without a target.
+        trashed_samples: list[str] = []
         sample_rows = (await session.execute(
             text('SELECT path FROM files WHERE name LIKE :pattern'), {'pattern': f'sample_{md5}%'}
         )).fetchall()
         for (spath,) in sample_rows:
             sample_full = os.path.join(media_dir, spath) if media_dir else spath
-            try:
-                if os.path.exists(sample_full):
-                    os.remove(sample_full)
-            except OSError as e:
-                log_warning('download-original: could not delete sample file %s: %s', spath, e)
-        # Remove sample entries for this md5
-        await session.execute(text('DELETE FROM files WHERE name LIKE :pattern'), {'pattern': f'sample_{md5}%'})
+            if not os.path.exists(sample_full):
+                trashed_samples.append(spath)  # already gone — the row can go
+                continue
+            entry = await trash_file(sample_full, reason='superseded_by_original', settings=_state.settings)
+            if entry is None:
+                log_warning('download-original: could not trash sample file %s, keeping DB row', spath)
+                continue
+            trashed_samples.append(spath)
+        # Remove sample entries whose files are either trashed or already gone
+        for spath in trashed_samples:
+            await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': spath})
         # Insert new file
         await session.execute(
             # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)

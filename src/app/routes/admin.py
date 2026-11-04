@@ -15,9 +15,8 @@ from ..auth import _invalidate_users_cache, require_admin, require_auth
 from ..config import DEFAULT_ROLE_PRESETS, _DB_PATH, load_settings, save_settings
 from ..database import get_async_session
 from ..helpers import log_debug_red, log_error
-from ..schemas import (AdminUsersResponse, DashboardResponse, OkResult, PluginCredentialsResponse,
-                       PluginToggleResponse, PluginsResponse, RolePresetsResponse, ScanLaunchResponse,
-                       ScanStatusResponse)
+from ..schemas import (AdminUsersResponse, DashboardResponse, OkResult, RolePresetsResponse,
+                       ScanLaunchResponse, ScanStatusResponse)
 
 admin_router = APIRouter()
 
@@ -638,70 +637,3 @@ async def api_admin_backends_status(request: Request, user: dict = Depends(requi
         else:
             result[name] = True
     return result
-
-
-@admin_router.get('/api/admin/plugin-credentials', response_model=PluginCredentialsResponse)
-async def api_admin_plugin_credentials(request: Request, user: dict = Depends(require_admin)):
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    if not pm:
-        return {'credentials': {}}
-
-    schemas = {}
-    for info in pm.list_loaded():
-        name = info.get('name', '')
-        metadata = info.get('metadata') or {}
-        cred_schema = metadata.get('credential_fields') or {}
-        if name and cred_schema:
-            schemas[name] = cred_schema
-    return {'credentials': schemas}
-
-
-@admin_router.get('/api/admin/plugins', response_model=PluginsResponse)
-async def api_admin_plugins(request: Request, user: dict = Depends(require_admin)):
-    """List discovered plugins with enabled/disabled status."""
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    if not pm:
-        return {'plugins': []}
-
-    settings = load_settings()
-    enabled_map = settings.get('plugins_enabled', {})
-    running = getattr(request.app.state, 'plugins_loaded', None) or {}
-    result = []
-    for meta in pm.discover():
-        name = meta.get('name') or os.path.basename(meta.get('_path', ''))
-        is_enabled = bool(enabled_map.get(name, False))
-        if name in running:
-            status = 'loaded'
-        elif is_enabled:
-            status = 'pending_restart'
-        else:
-            status = 'disabled'
-        result.append({
-            'name': name,
-            'version': meta.get('version', ''),
-            'author': meta.get('author', ''),
-            'description': meta.get('description', ''),
-            'plugin_type': meta.get('plugin_type', 'both'),
-            'status': status,
-            'enabled': is_enabled,
-        })
-    return {'plugins': result}
-
-
-@admin_router.post('/api/admin/plugins/{name}/toggle', response_model=PluginToggleResponse)
-async def api_admin_plugins_toggle(name: str, request: Request, user: dict = Depends(require_admin)):
-    """Toggle plugin enabled/disabled state."""
-    import re
-    if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
-        return JSONResponse(status_code=400, content={'error': 'invalid_plugin_name'})
-    settings = load_settings()
-    enabled_map = settings.get('plugins_enabled', {})
-    current = enabled_map.get(name, False)
-    enabled_map[name] = not current
-    settings['plugins_enabled'] = enabled_map
-    save_settings(settings)
-    return {
-        'name': name,
-        'enabled': not current,
-        'note': 'Restart required to apply changes'
-    }

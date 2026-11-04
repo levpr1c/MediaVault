@@ -36,7 +36,6 @@ from ..helpers import (
     log_info_green,
     log_warning,
 )
-from ..plugins import get_plugin_site_folders
 
 
 def _cache_control_header(settings: dict) -> str:
@@ -144,17 +143,10 @@ def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple
         dl_dir = settings.get('downloads_dir', 'Downloads')
         # Динамический список паков: все подпапки первого уровня под
         # downloads_dir, реально присутствующие в БД. Не хардкодим имена
-        # (Rule34/Danbooru/nhentai/...) — они приходят из структуры папок и
-        # реестра плагинов. Плагины могут добавлять свои download_folder, поэтому
-        # их тоже включаем, но не дублируем.
+        # (Rule34/Danbooru/nhentai/...) — они приходят из структуры папок.
         seen_folders = set()
         like_patterns = []
-        # 1) плагины (универсальный механизм определения источника)
-        for _site_name, dl_folder in get_plugin_site_folders().items():
-            if dl_folder and dl_folder not in seen_folders:
-                like_patterns.append(f'{dl_dir}/{dl_folder}/%')
-                seen_folders.add(dl_folder)
-        # 2) все реально существующие подпапки downloads_dir в БД
+        # все реально существующие подпапки downloads_dir в БД
         try:
             from ..database import get_async_session
             import asyncio

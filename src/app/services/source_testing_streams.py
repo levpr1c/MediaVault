@@ -57,15 +57,7 @@ async def ping_stream(request):
             seen.add(src_id)
             sources.append(src_id)
 
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    plugin_sources = []
-    if pm:
-        for info in pm.list_loaded():
-            name = info.get('name', '')
-            if name and name not in seen and 'search' in info.get('methods', []):
-                plugin_sources.append(name)
-
-    all_sources = sources + plugin_sources
+    all_sources = sources
     sources_count = len(all_sources)
 
     # Send started event
@@ -166,32 +158,11 @@ async def source_test_stream(request, source_ids: list[str], test_names: list[st
     settings = load_settings()
     total_steps = len(test_names)
 
-    all_source_ids: list[str] = []
     seen: set[str] = set()
-    for src_id in _DEFAULT_BACKEND:
-        if src_id not in seen:
-            seen.add(src_id)
-            all_source_ids.append(src_id)
-    for src_id in _EXTRA_SOURCES:
-        if src_id not in seen:
-            seen.add(src_id)
-            all_source_ids.append(src_id)
+    for src_id in (*_DEFAULT_BACKEND, *_EXTRA_SOURCES):
+        seen.add(src_id)
 
-    pm = getattr(request.app.state, 'plugin_manager', None)
-    plugin_names: list[str] = []
-    plugin_mirror_urls: dict[str, str] = {}
-    if pm:
-        for info in pm.list_loaded():
-            name = info.get('name', '')
-            if name and name not in seen and 'search' in info.get('methods', []):
-                plugin_names.append(name)
-                meta = info.get('metadata', {}) or {}
-                mirror = (meta.get('mirror') or '').strip()
-                if mirror:
-                    plugin_mirror_urls[name] = mirror
-
-    all_known = set(all_source_ids) | set(plugin_names)
-    valid_sources = [s for s in source_ids if s in all_known]
+    valid_sources = [s for s in source_ids if s in seen]
 
     yield _sse({'status': 'started', 'sources_count': len(valid_sources), 'tests': test_names})
 
@@ -201,10 +172,6 @@ async def source_test_stream(request, source_ids: list[str], test_names: list[st
             break
 
         src_caps = _SOURCE_CAPABILITIES.get(src_id, ['ping'])
-        if src_id in plugin_names:
-            src_caps = ['ping', 'search', 'preview', 'details']
-            if src_id in plugin_mirror_urls:
-                src_caps.append('ping_mirror')
 
         applicable_tests = sorted(
             (t for t in test_names if t in src_caps),
@@ -240,18 +207,16 @@ async def source_test_stream(request, source_ids: list[str], test_names: list[st
             )
 
             try:
-                if test_name == 'ping':
+                if test_name in ('ping', 'ping_mirror'):
+                    # ping_mirror had a URL only when a plugin carried a mirror;
+                    # no plugin exists now, so it degenerates to a plain ping.
                     result = await _step_ping(src_id, custom_url='')
-                elif test_name == 'ping_mirror':
-                    mirror_url = plugin_mirror_urls.get(src_id, '')
-                    result = await _step_ping(src_id, custom_url=mirror_url)
                 elif test_name == 'search':
-                    result, search_results_cache = await _step_search(src_id, settings, plugin_names=plugin_names, plugin_manager=pm, custom_tag=custom_tag)
+                    result, search_results_cache = await _step_search(src_id, settings, custom_tag=custom_tag)
                 elif test_name == 'preview':
                     result = await _step_preview(src_id, settings, search_results_cache)
                 elif test_name == 'details':
-                    result = await _step_details(src_id, settings, search_results_cache,
-                                                 plugin_names=plugin_names, plugin_manager=pm)
+                    result = await _step_details(src_id, settings, search_results_cache)
                 else:
                     result = {'ok': False, 'error': f'Unknown test: {test_name}'}
             except asyncio.CancelledError:

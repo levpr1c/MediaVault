@@ -263,30 +263,6 @@ class DashboardResponse(BaseModel):
     recent_activity: list[RecentFile] = []
 
 
-class PluginCredentialsResponse(BaseModel):
-    credentials: dict = {}
-
-
-class PluginInfo(BaseModel):
-    name: str = ''
-    version: str = ''
-    author: str = ''
-    description: str = ''
-    plugin_type: str = 'both'
-    status: str = ''
-    enabled: bool = False
-
-
-class PluginsResponse(BaseModel):
-    plugins: list[PluginInfo] = []
-
-
-class PluginToggleResponse(BaseModel):
-    name: str = ''
-    enabled: bool = False
-    note: str = ''
-
-
 class SettingsUpdateResult(BaseModel):
     ok: bool = True
     scan_needed: bool = False

@@ -1,11 +1,12 @@
 """Stamp source_site at download-save time (gallery-vue W5-T20, recon branch A).
 
 Covers the single choke point app.services.db_index.index_downloaded_file
-plus pass-through of the raw `source` at all 5 twin families
-(sync/async single-file, sync/async manga, joyreactor, plugin):
+plus pass-through of the raw `source` at the remaining download twins
+(sync/async single-file, sync/async manga, joyreactor). The plugin twin and its
+test were removed with the plugin system in pass 2c:
 
 - canonical_source_site(): known raws map (r34->rule34, dan->danbooru,
-  nhentai, eh->ehentai, realbooru/gelbooru/e621, joyreactor); plugin site
+  nhentai, eh->ehentai, realbooru/gelbooru/e621, joyreactor); any other raw
   passes through lowercased; unknown -> None (stored as NULL).
 - INSERT branch writes source_site; unknown/absent source -> NULL.
 - UPDATE branch backfills via COALESCE (never clobbers a set value);
@@ -169,7 +170,7 @@ class _FakeMangaClient:
     ('hentailive', 'hentailive'),
     ('SomePlugin9', 'someplugin9'),
 ])
-def test_canonical_maps_known_and_plugin_passthrough(raw, expected):
+def test_canonical_maps_known_and_unknown_passthrough(raw, expected):
     assert canonical_source_site(raw) == expected
 
 
@@ -190,7 +191,7 @@ async def test_insert_carries_canonical_site(tmp_path):
     assert params['source_site'] == 'rule34'
 
 
-async def test_insert_plugin_site_as_is(tmp_path):
+async def test_insert_unknown_site_as_is(tmp_path):
     session, _res = await _run_index(tmp_path, existing=None, source='HentaiLive')
     _sql, params = session.calls[0]
     assert params['source_site'] == 'hentailive'
@@ -222,7 +223,7 @@ async def test_insert_never_writes_content_rating(tmp_path):
 
 
 async def test_update_backfills_null_site(tmp_path):
-    """Given: existing row w/o site (plugin-twin shape) + source='dan'.
+    """Given: existing row w/o site (download-twin shape) + source='dan'.
     When: UPDATE. Then: COALESCE backfill to 'danbooru'."""
     existing = {'tags': '', 'width': 0, 'height': 0}
     session, _res = await _run_index(tmp_path, existing=existing, source='dan')
@@ -332,21 +333,6 @@ async def test_joyreactor_twin_passes_joyreactor(tmp_path, monkeypatch):
     assert captured['source'] == 'joyreactor'
 
 
-async def test_plugin_twin_passes_site_through(tmp_path, monkeypatch):
-    from app.tasks import content_search_dl_plugin as mod
-
-    captured, fake = _index_capture()
-    fake_session = _FakeSession()
-    monkeypatch.setattr(mod, 'index_downloaded_file', fake)
-    monkeypatch.setattr(mod, 'load_settings', lambda: _tmp_settings(tmp_path))
-    monkeypatch.setattr(mod, 'get_async_session', lambda: _FakeSessionCM(fake_session))
-
-    res = await mod.bg_download_plugin('hentailive', 'http://x/m/1', 'T', 'front', _FakeScraper())
-    assert res['ok'] is True
-    assert captured['source'] == 'hentailive'
-    assert canonical_source_site(captured['source']) == 'hentailive'
-
-
 # ── Twin fakes (module-level so tests stay flat) ─────────────────────────
 
 
@@ -401,17 +387,3 @@ class _FakeJRClient(_FakeJoyClient):
 
     async def get_post(self, post_id):
         return _FakeJoyDetails()
-
-
-class _FakeScraper:
-    def get_pages(self, _url):
-        return [{'page_number': 1, 'type': 'image', 'cdn_url': 'http://x/1.jpg'}]
-
-    def get_details(self, _url):
-        return None
-
-    def download_image(self, _url):
-        return b'fake-plugin-bytes'
-
-    def _extract_manga_id(self, _url):
-        return '7'

@@ -1,10 +1,10 @@
 """Static registry of the external sources MediaVault already knows about.
 
-This module is the replacement for plugin discovery: instead of asking every
-importable plugin what sites it registers (``app/plugins.py``, and the dead
-``plugin_manager is None`` path in production), the app will read one frozen
-table. Pass 2a only introduces the table — no call site imports it yet, so the
-plugin loader keeps behaving exactly as before.
+This module replaced plugin discovery: instead of asking every importable
+plugin what sites it registers, the app reads one frozen table. The plugin
+loader itself is gone (pass 2c), so this table is the only source of site
+identity — callers use ``get()``/``is_comics()`` and fall back to their old
+behaviour for ids this registry does not know.
 
 ``kind`` is the split that will change behaviour later:
 
@@ -20,8 +20,8 @@ folder map — they are not invented here. Evidence per id:
 * ``realbooru`` / ``gelbooru`` / ``e621`` — ``services/source_testing._EXTRA_SOURCES``
   and the clients in ``services/booru_client.py``.
 * ``joyreactor`` — ``_EXTRA_SOURCES`` plus its own transport in ``backends/joyreactor/``.
-* ``hentaichan`` — named by ``src/plugins/__init__.py:127`` and by the comics
-  tests; it has never had a packaged client in this tree.
+* ``hentaichan`` — named by the comics tests and by the old plugin loader
+  (deleted in pass 2c); it has never had a packaged client in this tree.
 
 The ``comics`` value written to ``comics.source`` by ``tasks/tagfetch_comics.py``
 is deliberately absent: that is a local folder-provenance marker with no client,
@@ -204,7 +204,7 @@ def is_comics(source_id: str) -> bool:
     """Report whether *source_id* is a comics source.
 
     Unknown ids return False instead of raising: settings files and on-disk
-    paths can still carry ids this registry does not know (for example a plugin
+    paths can still carry ids this registry does not know (for example a source
     name from an older install), and every caller must keep working through that.
     """
     source = SOURCES.get(source_id)

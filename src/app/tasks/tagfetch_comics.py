@@ -32,7 +32,6 @@ from ..database import (
     get_async_session,
 )
 from ..helpers import log_debug, log_error, log_info
-from ..plugins import get_plugin_for_site, get_plugin_site_folders
 from ..state import settings
 from ..services.media_helpers import (
     _md5_from_filename,
@@ -228,9 +227,9 @@ async def _comics_auto_create_bg(media_dir):
     
     Dynamically determines which Downloads/ subfolders contain comics by:
     1. Built-in comics sources: Comics/ and Downloads/nHentai/
-    2. Plugin folders that are marked as comics sources (via _is_comics_source check)
-    
-    This ensures HentaiChan and other comics-only plugin folders are scanned.
+    2. ALL first-level folders inside Downloads/ (folder-driven, no registry)
+
+    This ensures HentaiChan and any other download folder is scanned.
     """
     async with scan_progress_lock:
         scan_progress['status'] = 'scanning'
@@ -251,14 +250,14 @@ async def _comics_auto_create_bg(media_dir):
 
     # Build list of ALL folders to scan for comics:
     # 1. Standard comics directory
-    # 2. ALL subfolders inside Downloads/ (regardless of plugin status)
+    # 2. ALL subfolders inside Downloads/ (regardless of source)
     #    This ensures HentaiChan, nHentai, and any other download folder
     #    with images is scanned for comics
     comics_prefixes = [f'{comics_dir}/']
     
     # Scan ALL folders inside Downloads/ - this is the key fix!
     # Users can have comics in any download folder (HentaiChan, nHentai, etc.)
-    # regardless of whether a plugin is loaded or not
+    # regardless of which source wrote them
     downloads_full_path = os.path.join(media_dir, downloads_dir)
     if os.path.isdir(downloads_full_path):
         try:
@@ -312,17 +311,11 @@ async def _comics_auto_create_bg(media_dir):
 
             meta_path = os.path.join(media_dir, folder_rel, 'metadata.json')
             meta_title = folder_name
-            # Detect source: built-in nhentai, plugin download folders, or comics
+            # Detect source: built-in nhentai, or comics
             if folder_rel.startswith('Downloads/nHentai/'):
                 meta_source = 'nhentai'
             else:
                 meta_source = 'comics'
-                # Build plugin path map: {download_folder_prefix: site_name}
-                plugin_site_folders = get_plugin_site_folders()
-                for site_name, folder_name in plugin_site_folders.items():
-                    if folder_rel.startswith(f'{downloads_dir}/{folder_name}/'):
-                        meta_source = site_name
-                        break
             meta_source_id = ''
             meta_tags_list = []
             meta_tbc = {}

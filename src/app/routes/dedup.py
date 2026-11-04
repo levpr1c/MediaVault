@@ -23,6 +23,7 @@ from ..helpers import (
 from ..schemas import (DeduplicateResult, FindDuplicatesResult, RehashResult, RemoveDuplicatesResult)
 from ..state import settings as _settings, rehash_progress, spawn_task
 from ..services.media_helpers import compute_dhash as _compute_dhash
+from ..services.trash import trash_file as _trash_file
 
 dedup_router = APIRouter()
 
@@ -230,7 +231,6 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
                 if (st.st_ino, st.st_size, st.st_mtime) != (st2.st_ino, st2.st_size, st2.st_mtime):
                     log_warning('remove-duplicates: file changed between stat and remove, skip: %s', p)
                     continue
-                os.remove(full)
             except FileNotFoundError:
                 log_warning('remove-duplicates: file vanished before remove, skip: %s', p)
                 continue
@@ -241,9 +241,15 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
                 # whose file is gone.
                 log_warning('remove-duplicates: could not delete file %s, keeping DB row: %s', p, e)
                 continue
+            # Never unlink a media file: it moves into <media_dir>/.mv-trash/.
+            # A failed move leaves the file where it is, so the row stays too.
+            entry = await _trash_file(full, reason='remove_duplicates', settings=_settings)
+            if entry is None:
+                log_warning('remove-duplicates: could not trash %s, keeping DB row', p)
+                continue
             await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})
             await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': p})
             deleted += 1
         await session.commit()
-    log_info('remove-duplicates: removed %d files from DB + disk', deleted)
+    log_info('remove-duplicates: moved %d files to trash (DB rows removed)', deleted)
     return {'ok': True, 'removed': deleted}

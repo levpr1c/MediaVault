@@ -6,7 +6,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhFolderOpen, PhCaretDown, PhCaretRight } from '@phosphor-icons/vue'
+import { PhFolderOpen, PhCaretDown, PhCaretRight, PhCircleNotch, PhWarningCircle } from '@phosphor-icons/vue'
 
 const props = defineProps<{
   modelValue: string
@@ -125,10 +125,16 @@ watch(showDropdown, (open) => {
         <span class="fp-root-label">{{ basename(mediaDir) || t('cm.tagfetch.local') }}</span>
         <PhCaretDown :size="14" />
       </button>
-      <span v-if="loadError" class="fp-error">{{ t('cm.tagfetch.loadFailed') }}</span>
+      <span v-if="loadError" class="fp-error">
+        <PhWarningCircle :size="13" :aria-hidden="true" />
+        {{ t('cm.tagfetch.loadFailed') }}
+      </span>
 <Transition name="fp-dd">
           <div v-if="showDropdown" class="fp-dd-list glass-panel">
-          <div v-if="loading" class="fp-dd-loading">{{ t('cm.tagfetch.loadingDirs') }}</div>
+          <div v-if="loading" class="fp-dd-loading">
+            <PhCircleNotch :size="14" class="fp-spin" :aria-hidden="true" />
+            <span>{{ t('cm.tagfetch.loadingDirs') }}</span>
+          </div>
           <template v-else>
             <button
               v-for="option in options"
@@ -198,20 +204,43 @@ watch(showDropdown, (open) => {
   border-color: var(--border-light);
 }
 
+.fp-root-btn:focus-visible,
+.fp-crumb:focus-visible,
+.fp-dd-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .fp-root-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
 .fp-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--danger);
   font-size: 12px;
 }
 
 .fp-dd-loading {
-  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
   font-size: 13px;
   color: var(--text2);
+}
+
+.fp-spin {
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: fp-spin 0.8s linear infinite;
+}
+
+@keyframes fp-spin {
+  to { transform: rotate(360deg); }
 }
 
 .fp-root-label {
@@ -229,7 +258,7 @@ watch(showDropdown, (open) => {
   min-width: 200px;
   max-height: 260px;
   overflow-y: auto;
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   box-shadow: var(--glass-shadow-lift);
 }
 
@@ -249,7 +278,9 @@ watch(showDropdown, (open) => {
 }
 
 .fp-dd-item:hover {
-  background: var(--surface2);
+  /* Translucent, like every other wash inside a glass panel: an opaque
+     --surface2 would sit on the blur as a flat block. */
+  background: color-mix(in srgb, var(--surface2) 70%, transparent);
 }
 
 .fp-breadcrumb {
@@ -272,7 +303,7 @@ watch(showDropdown, (open) => {
   font-weight: 500;
   cursor: pointer;
   padding: 4px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-chip);
   white-space: nowrap;
   transition: background var(--transition), color var(--transition);
 }
@@ -295,8 +326,10 @@ watch(showDropdown, (open) => {
 
 @media (prefers-reduced-motion: reduce) {
   .fp-dd-enter-active,
-  .fp-dd-leave-active {
+  .fp-dd-leave-active,
+  .fp-spin {
     transition: none !important;
+    animation: none !important;
   }
 }
 </style>

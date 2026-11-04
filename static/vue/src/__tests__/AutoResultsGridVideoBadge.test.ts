@@ -129,8 +129,9 @@ describe('AutoResultsGrid — photo-first cards + VideoBadge', () => {
     expect(skel).toContain('inset: 0')
     expect(skel).toContain('animation: arg-thumb-pulse 1.6s ease-in-out infinite')
 
-    // Radii scale: chips 6px; status badge sits top-LEFT (video badge owns top-right).
-    expect(cssBlock('.arg-chip')).toContain('border-radius: 6px')
+    // Radii scale: chips 6px (now spelled with the named tier — same value);
+    // status badge sits top-LEFT (video badge owns top-right).
+    expect(cssBlock('.arg-chip')).toMatch(/border-radius:\s*(6px|var\(--radius-chip\))/)
     const badgeCss = cssBlock('.arg-badge')
     expect(badgeCss).toContain('top: 6px')
     expect(badgeCss).toContain('left: 6px')

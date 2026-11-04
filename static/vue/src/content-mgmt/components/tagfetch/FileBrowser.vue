@@ -14,6 +14,7 @@ import {
   PhFile,
   PhFileVideo,
   PhFileImage,
+  PhCircleNotch,
 } from '@phosphor-icons/vue'
 import type { BrowseEntry, BrowseResponse } from './auto-types'
 
@@ -232,7 +233,10 @@ watch(() => props.mediaDir, (dir) => {
     </div>
 
     <!-- Loading -->
-    <div v-if="loading" class="fb-loading">{{ t('cm.tagfetch.loadingDirs') }}</div>
+    <div v-if="loading" class="fb-loading">
+      <PhCircleNotch :size="16" class="fb-spin" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.loadingDirs') }}</span>
+    </div>
 
     <!-- Entries list -->
     <div v-else class="fb-entries">
@@ -275,7 +279,8 @@ watch(() => props.mediaDir, (dir) => {
 
       <!-- Empty state -->
       <div v-if="displayEntries.length === 0 && !loading" class="fb-empty">
-        {{ t('cm.tagfetch.emptyDir') }}
+        <PhFolderOpen :size="20" :aria-hidden="true" />
+        <span>{{ t('cm.tagfetch.emptyDir') }}</span>
       </div>
     </div>
   </div>
@@ -285,7 +290,7 @@ watch(() => props.mediaDir, (dir) => {
 .fb {
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   overflow: hidden;
 }
 
@@ -363,7 +368,7 @@ watch(() => props.mediaDir, (dir) => {
   font-weight: 500;
   cursor: pointer;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-chip);
   white-space: nowrap;
   transition: background var(--transition);
 }
@@ -372,16 +377,35 @@ watch(() => props.mediaDir, (dir) => {
   background: var(--accent-glow);
 }
 
+.fb-crumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .fb-sep {
   color: var(--text2);
   flex-shrink: 0;
 }
 
 .fb-loading {
-  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 24px;
   text-align: center;
   color: var(--text2);
   font-size: 13px;
+}
+
+.fb-spin {
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: fb-spin 0.8s linear infinite;
+}
+
+@keyframes fb-spin {
+  to { transform: rotate(360deg); }
 }
 
 .fb-entries {
@@ -447,10 +471,15 @@ watch(() => props.mediaDir, (dir) => {
 .fb-dot--none { background: var(--surface3); }
 
 .fb-empty {
-  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px;
   text-align: center;
   color: var(--text2);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 /* ── prefers-reduced-motion (idiom B): hover/focus feedback appears
@@ -458,8 +487,10 @@ watch(() => props.mediaDir, (dir) => {
 @media (prefers-reduced-motion: reduce) {
   .fb-search,
   .fb-crumb,
-  .fb-entry {
+  .fb-entry,
+  .fb-spin {
     transition: none !important;
+    animation: none !important;
   }
 }
 </style>

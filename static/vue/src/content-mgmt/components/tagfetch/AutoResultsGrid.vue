@@ -58,7 +58,7 @@ export function ensureServerCats(): Promise<ServerCatItem[]> {
  */
 import { onMounted, reactive, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhFileVideo } from '@phosphor-icons/vue'
+import { PhFileVideo, PhImages } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import VideoBadge from '../common/VideoBadge.vue'
 import { CATEGORY_COLORS, chipBg } from './categoryColors'
@@ -258,7 +258,8 @@ watch(() => props.results.length, () => {
 
     <!-- Empty state -->
     <div v-else class="arg-empty">
-      {{ t('cm.tagfetch.resultsHint') }}
+      <PhImages :size="22" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.resultsHint') }}</span>
     </div>
   </div>
 </template>
@@ -336,7 +337,7 @@ watch(() => props.results.length, () => {
   top: 6px;
   left: 6px;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -400,7 +401,7 @@ watch(() => props.results.length, () => {
 .arg-chip {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-chip);
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
@@ -430,12 +431,23 @@ watch(() => props.results.length, () => {
   max-width: 100px;
 }
 
+/* The wall's own empty slot: a dashed-hairline plate filling the space the
+   results will take, so an idle scan reads as a reserved area instead of a
+   void under the picker. Dashed = the empty-state affordance; the wall itself
+   never gets a panel (see the no-glass ban on .arg-card). */
 .arg-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 200px;
+  gap: 8px;
+  height: 100%;
+  min-height: 240px;
+  padding: 40px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-panel);
+  text-align: center;
   color: var(--text2);
-  font-size: 14px;
+  font-size: 13px;
 }
 </style>

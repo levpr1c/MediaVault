@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhBookOpen, PhImages } from '@phosphor-icons/vue'
+import { PhBookOpen, PhImages, PhWarningCircle } from '@phosphor-icons/vue'
 import AutoFolderPicker from '../components/tagfetch/AutoFolderPicker.vue'
 import AutoScanProgress from '../components/tagfetch/AutoScanProgress.vue'
 import AutoResultsGrid from '../components/tagfetch/AutoResultsGrid.vue'
@@ -139,12 +139,6 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- Folder count badge -->
-      <span class="tfa-folder-count" :title="t('cm.tagfetch.selectedFolders')">
-        {{ t('cm.tagfetch.selectedFolders') }}
-        <span class="tfa-folder-badge">{{ selectedFolders.length }}</span>
-      </span>
-
       <span class="tfa-spacer" />
 
       <!-- Auto-scroll checkbox -->
@@ -155,12 +149,14 @@ onUnmounted(() => {
     </div>
 
     <!-- Settings warnings -->
-    <div v-if="settingsError" class="tfa-warning glass-panel">
-      {{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}
-    </div>
-    <div v-else-if="!mediaDir" class="tfa-warning glass-panel">
-      {{ t('cm.tagfetch.noMediaDir') }}
-    </div>
+    <p v-if="settingsError" class="tfa-warning glass-panel">
+      <PhWarningCircle :size="16" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}</span>
+    </p>
+    <p v-else-if="!mediaDir" class="tfa-warning glass-panel">
+      <PhWarningCircle :size="16" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.noMediaDir') }}</span>
+    </p>
 
     <!-- Progress bar + stats + Start/Cancel/Save/Rescan buttons -->
     <AutoScanProgress
@@ -177,7 +173,12 @@ onUnmounted(() => {
 
     <!-- Folder picker (disabled while scanning/saving) -->
     <section class="tfa-picker-section">
-      <div class="tfa-section-label">{{ t('cm.tagfetch.selectedFolders') }}</div>
+      <!-- Caps section head + count badge, closed by a hairline. The toolbar's
+           copy of this count is gone: it said the same thing 12px higher. -->
+      <div class="tfa-section-head">
+        <h2 class="tfa-section-title">{{ t('cm.tagfetch.selectedFolders') }}</h2>
+        <span class="tfa-folder-badge" :title="t('cm.tagfetch.selectedFolders')">{{ selectedFolders.length }}</span>
+      </div>
       <p class="tfa-scan-hint">{{ t('cm.tagfetch.scanHint') }}</p>
       <AutoFolderPicker
         v-model="selectedFolders"
@@ -214,27 +215,6 @@ onUnmounted(() => {
   gap: 6px;
 }
 
-.tfa-folder-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text2);
-}
-
-.tfa-folder-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-}
-
 .tfa-spacer {
   flex: 1;
 }
@@ -256,8 +236,12 @@ onUnmounted(() => {
 
 /* ── Warnings ── */
 .tfa-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
   padding: 8px 12px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   color: var(--warning);
   font-size: 13px;
 }
@@ -273,19 +257,54 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  /* Sized to its content on purpose: a tree stretched across 1400px reads as a
+     broken table, and the results wall below it wants the full width. */
+  max-width: 620px;
 }
 
-.tfa-section-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text2);
+/* Caps head + count badge, closed by a hairline — the same recipe as the
+   comics catalog head (ComicsEditorView .cm-comics-head). */
+.tfa-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tfa-section-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+/* A count badge is the one place a pill radius is allowed, and it is a pill on
+   --surface2 — NEVER an accent fill. #f59e0b under white ink is 2.2:1, which is
+   exactly the contrast the comics pass had to undo. */
+.tfa-folder-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .tfa-scan-hint {
   margin: 0;
   font-size: 12px;
   color: var(--text2);
+  text-wrap: pretty;
 }
 </style>

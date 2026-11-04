@@ -19,13 +19,16 @@ import { useI18n } from 'vue-i18n'
 import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
   PhCaretDown,
+  PhCircleNotch,
   PhCloudArrowDown,
   PhDatabase,
   PhDownloadSimple,
   PhFileVideo,
+  PhHash,
   PhImage,
   PhMagnifyingGlass,
   PhTrash,
+  PhWarningCircle,
 } from '@phosphor-icons/vue'
 import FolderPicker from '../components/tagfetch/FolderPicker.vue'
 import FileBrowser, { type FilterMode, type SortMode } from '../components/tagfetch/FileBrowser.vue'
@@ -422,12 +425,14 @@ onUnmounted(() => {
     </div>
 
     <!-- ── Settings warnings ── -->
-    <div v-if="settingsError" class="tfm-warning glass-panel">
-      {{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}
-    </div>
-    <div v-else-if="!mediaDir" class="tfm-warning glass-panel">
-      {{ t('cm.tagfetch.noMediaDir') }}
-    </div>
+    <p v-if="settingsError" class="tfm-warning glass-panel">
+      <PhWarningCircle :size="16" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.loadFailed') }} {{ settingsError }}</span>
+    </p>
+    <p v-else-if="!mediaDir" class="tfm-warning glass-panel">
+      <PhWarningCircle :size="16" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.noMediaDir') }}</span>
+    </p>
 
     <!-- ── 3-column layout ── -->
     <div class="tfm-columns">
@@ -562,12 +567,16 @@ onUnmounted(() => {
               :transition="cardTransition(0)"
             >
               <div class="tfm-source-head">
+                <PhHash :size="13" :aria-hidden="true" />
                 <span>{{ t('cm.tagfetch.sourceR34') }}</span>
-                <span v-if="fetchedData" class="tfm-count">({{ r34Tags.length }})</span>
+                <span v-if="fetchedData" class="tfm-count">{{ r34Tags.length }}</span>
               </div>
               <div class="tfm-source-body">
                 <template v-if="fetching">
-                  <div class="tfm-state">{{ t('cm.tagfetch.fetching') }}</div>
+                  <div class="tfm-state">
+                    <PhCircleNotch :size="16" class="tfm-spin" :aria-hidden="true" />
+                    <span>{{ t('cm.tagfetch.fetching') }}</span>
+                  </div>
                 </template>
                 <template v-else-if="!fetchedData">
                   <div class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.notFetched') }}</div>
@@ -607,12 +616,16 @@ onUnmounted(() => {
               :transition="cardTransition(1)"
             >
               <div class="tfm-source-head">
+                <PhDatabase :size="13" :aria-hidden="true" />
                 <span>{{ t('cm.tagfetch.sourceDan') }}</span>
-                <span v-if="fetchedData" class="tfm-count">({{ danTotal }})</span>
+                <span v-if="fetchedData" class="tfm-count">{{ danTotal }}</span>
               </div>
               <div class="tfm-source-body">
                 <template v-if="fetching">
-                  <div class="tfm-state">{{ t('cm.tagfetch.fetching') }}</div>
+                  <div class="tfm-state">
+                    <PhCircleNotch :size="16" class="tfm-spin" :aria-hidden="true" />
+                    <span>{{ t('cm.tagfetch.fetching') }}</span>
+                  </div>
                 </template>
                 <template v-else-if="!fetchedData">
                   <div class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.notFetched') }}</div>
@@ -663,7 +676,7 @@ onUnmounted(() => {
             <div class="tfm-dbtags-head">
               <PhDatabase :size="14" />
               <span>{{ t('cm.tagfetch.dbTags') }}</span>
-              <span v-if="dbChips.length > 0" class="tfm-count">({{ dbChips.length }})</span>
+              <span v-if="dbChips.length > 0" class="tfm-count">{{ dbChips.length }}</span>
             </div>
             <div v-if="dbChips.length > 0" class="tfm-chips">
               <span
@@ -728,7 +741,7 @@ onUnmounted(() => {
 .tfm-filter-chip {
   padding: 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px; /* chip tier */
+  border-radius: var(--radius-chip);
   background: var(--surface2);
   color: var(--text2);
   font-size: 12px;
@@ -741,6 +754,11 @@ onUnmounted(() => {
 .tfm-filter-chip:hover {
   color: var(--text);
   border-color: var(--border-light);
+}
+
+.tfm-filter-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .tfm-filter-chip.active {
@@ -760,7 +778,7 @@ onUnmounted(() => {
   -webkit-appearance: none;
   padding: 4px 26px 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px; /* chip tier */
+  border-radius: var(--radius-chip);
   background: var(--surface2);
   color: var(--text);
   font-size: 12px;
@@ -783,8 +801,12 @@ onUnmounted(() => {
 
 /* ── Warnings ── */
 .tfm-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
   padding: 8px 12px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   color: var(--warning);
   font-size: 13px;
 }
@@ -818,7 +840,7 @@ onUnmounted(() => {
 
 .tfm-picker {
   padding: 8px 10px;
-  border-radius: 12px; /* panel tier */
+  border-radius: var(--radius-panel);
 }
 
 .tfm-left :deep(.fb) {
@@ -862,7 +884,8 @@ onUnmounted(() => {
   .tfm-card-actions .action-btn,
   .tfm-left :deep(.fb-entry--file),
   .tfm-filter-chip,
-  .tfm-sort-select {
+  .tfm-sort-select,
+  .tfm-spin {
     transition: none !important;
     animation: none !important;
   }
@@ -888,7 +911,7 @@ onUnmounted(() => {
   /* Dashed hairline stays: it is the empty-state affordance, while the
      fill/shadow/blur come from .glass-panel. */
   border: 1px dashed var(--border);
-  border-radius: 12px; /* panel tier (empty state inside picker) */
+  border-radius: var(--radius-panel);
   color: var(--text2);
   font-size: 14px;
   min-height: 240px;
@@ -903,7 +926,7 @@ onUnmounted(() => {
   display: flex;
   gap: 12px;
   padding: 12px;
-  border-radius: 10px; /* card tier */
+  border-radius: var(--radius-card);
 }
 
 .tfm-thumb {
@@ -913,9 +936,16 @@ onUnmounted(() => {
   height: auto;
   flex-shrink: 0;
   padding: 0;
+  /* Chip tier, so a square photo corner does not poke out of a 10px card. */
+  border-radius: var(--radius-chip);
   background: var(--surface2);
   overflow: hidden;
   cursor: zoom-in;
+}
+
+.tfm-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Natural-aspect preview: width-driven, no crop (object-fit unset → contain-by-nature). */
@@ -1038,25 +1068,41 @@ onUnmounted(() => {
 .tfm-source {
   display: flex;
   flex-direction: column;
-  border-radius: 10px; /* card tier */
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
+/* Panel head, not a floating label: a translucent wash keeps the card's own
+   blur reading through, and the hairline closes the band. Sentence case here on
+   purpose — these are the two SOURCES, read as names, while the page-level
+   section heads are the caps ones. */
 .tfm-source-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
   font-size: 13px;
   font-weight: 700;
   color: var(--text);
 }
 
+/* A count badge is the one place a pill radius is allowed, and it is a pill on
+   --surface2 — never an accent fill (#f59e0b under white ink is 2.2:1). */
 .tfm-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  margin-left: 2px;
+  padding: 1px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
   color: var(--text2);
+  font-size: 11px;
   font-weight: 600;
-  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .tfm-source-body {
@@ -1075,19 +1121,35 @@ onUnmounted(() => {
 
 .tfm-noimg {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 18px;
+  padding: 28px 18px;
+  text-align: center;
   color: var(--text2);
   font-size: 12px;
 }
 
 .tfm-state {
-  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 14px;
   text-align: center;
   font-size: 13px;
   color: var(--text);
+}
+
+.tfm-spin {
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: tfm-spin 0.8s linear infinite;
+}
+
+@keyframes tfm-spin {
+  to { transform: rotate(360deg); }
 }
 
 .tfm-state--dim {
@@ -1120,7 +1182,7 @@ onUnmounted(() => {
 .tfm-chip {
   display: inline-block;
   padding: 2px 8px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-chip);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -1137,7 +1199,7 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: 10px; /* card tier (content card in center stack) */
+  border-radius: var(--radius-card);
 }
 
 .tfm-dbtags-head {

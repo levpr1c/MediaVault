@@ -68,6 +68,47 @@ Tagfetch держит свои панели стеклянными карточ�
 `padding-top`-ratio-бокс внутри него не даёт высоты вообще. Явная высота + `object-fit: cover` спорит с браузером
 о меньшем и честно кропит 21:9-миниатюры.
 
+## TAGFETCH: тот же словарь 2f, доведённый до уровня комиксов, 2026-11-04
+
+Экраны tagfetch (`views/TagFetch{,Auto,Manual}View.vue` + `components/tagfetch/*`) уже были частично переведены на
+2f раньше; этот проход дотянул их до того же словаря, что и комиксы, **не меняя поведения**: те же эндпоинты,
+`useAutoScan` / `useManualSave`, SSE-прогресс, обход папок. Мокап снова взят как ВИЗУАЛ, не как оболочка — рельс
+`AppSidebar.vue` не портирован.
+
+Что добавлено:
+- **Капсовый заголовок секции над волосяной линией** — `.tfa-section-head` / `.tfa-section-title` в авто-экране
+  (15px, `--font-heading`, `.06em`), ровно рецепт `.cm-comics-head`. Дубликат счётчика в тулбаре удалён: он же
+  стоял на 12px выше. `.tfa-folder-badge` переехал в этот заголовок и стал пилюлей на `--surface2` — раньше это
+  была заливка акцентом с `#fff` (= 2.2:1).
+- **Иконка над текстом** во всех состояниях: loading (`PhCircleNotch` + текст) в `.afp-loading` / `.fb-loading` /
+  `.fp-dd-loading`, empty (`.fb-empty`, `.arg-empty`), предупреждения (`.tfa-warning` / `.tfm-warning` получили
+  `PhWarningCircle` и строковую раскладку), «нет превью» (`.tfm-noimg` — колонка).
+- **Пустой зал скана = пунктирная плита** (`.arg-empty`: `height:100%` + dashed `--border` + `--radius-panel`),
+  иначе под пикером оставалась чёрная пустота.
+- **Пикер папок ограничен 620px** (`.tfa-picker-section`), как `.av-picker` мокапа: дерево во всю ширину 1440
+  читается как сломанная таблица, а зал результатов хочет полную ширину.
+- **Линейка радиусов вместо литералов**: `--radius-chip` / `--radius-card` / `--radius-panel` / `--radius-pill`
+  в `.fb`, `.fp-dd-list`, `.tfm-*`, `.arg-*`, `.asp`, `.afp`, `.tf-card`. Было 4/6/10/12 руками (и `4px` вне шкалы
+  у крошек — теперь chip-ярус). `__tests__/AutoResultsGridVideoBadge.test.ts` ассертил литерал `border-radius: 6px`
+  у `.arg-chip`; теперь он принимает и `var(--radius-chip)` (значение то же).
+- **Одно движение**: полоса прогресса `--working` мазком (`asp-sweep`, 1.6s) пока идёт скан; head-полосы
+  `.tfm-source-head` / `.fb-toolbar` — полупрозрачная заливка `--surface`, чтобы blur панели читался.
+- **Фокус-кольца акцентом** у `.afp-checkbox` / `.afp-expand` / `.fb-crumb` / `.fp-root-btn` / `.fp-crumb` /
+  `.fp-dd-item` / `.tfm-filter-chip` / `.tfm-thumb` / `.tf-card` (`outline: 2px solid var(--accent)`).
+
+НЕ перенесено: нижней панели-каталога нет (стек панелей — форма мокапа и верна для этих экранов); секция
+результатов осталась без капсового заголовка, потому что i18n-ключа под «Results» нет, а словари в этот момент
+чистит другой проход — ключ не заводился.
+
+**Скриншоты до/после (Firefox 1440x900, песочница на :5051):** `.slim/deepwork/foundation/shots/`
+`{before,after}-tagfetch-{auto,manual,manual-selected}.png` (BEFORE снят с HEAD-сборки, восстановленной через
+`git worktree` + отдельная сборка в `dist`, иначе пара «до/после» была бы нечестной) плюс
+`after-tagfetch-{scanning,auto-light,manual-light,landing,landing-light,manual-head-zoom,landing-focus,auto-expanded}.png`.
+Проверено живьём: скан (полоса мазком, класс `--working`),
+фокус-кольцо карточки (тень `0 0 0 2px --bg, 0 0 0 4px --accent`), резолв токенов (6/10/12/999). **Не проверено:**
+загрузочные состояния (нужен медленный `/api/browse`), предупреждающие баннеры (нужен падающий `/api/settings`),
+узкие ширины (900px breakpoint колонок и 640px сетки лендинга).
+
 ## РОУТЕР: 7 маршрутов + 1 редирект
 
 `router.ts` — ФАБРИКА: `createContentMgmtRouter(history = createWebHistory('/content-mgmt/'))` (`:11`), дефолт-экспорт инстанциирован. Все компоненты ленивые. Ни один маршрут ни в одном приложении не имеет поля `meta`. `/tag-aliases` удалён вместе с фичей алиасов — SPA-путь теперь 404 и на бэкенде (убран из `_LIVE_CM_SPA_PATHS`).

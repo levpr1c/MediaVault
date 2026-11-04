@@ -12,6 +12,7 @@ import {
   PhFolder,
   PhCheck,
   PhMinus,
+  PhCircleNotch,
 } from '@phosphor-icons/vue'
 import { useFolderTree, type FolderTreeNode } from '../../composables/useFolderTree'
 import type { BrowseResponse } from './auto-types'
@@ -178,7 +179,8 @@ void loadRoots()
 
     <!-- Loading state -->
     <div v-if="loadingRoots" class="afp-loading">
-      {{ t('cm.tagfetch.loadingDirs') }}
+      <PhCircleNotch :size="16" class="afp-spin" :aria-hidden="true" />
+      <span>{{ t('cm.tagfetch.loadingDirs') }}</span>
     </div>
 
     <!-- Root nodes -->
@@ -244,7 +246,7 @@ void loadRoots()
 
 <style scoped>
 .afp {
-  border-radius: 12px; /* panel scale */
+  border-radius: var(--radius-panel);
   padding: 8px 0;
   max-height: 280px;
   overflow-y: auto;
@@ -278,10 +280,24 @@ void loadRoots()
 }
 
 .afp-loading {
-  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 16px;
   text-align: center;
   color: var(--text2);
   font-size: 13px;
+}
+
+.afp-spin {
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: afp-spin 0.8s linear infinite;
+}
+
+@keyframes afp-spin {
+  to { transform: rotate(360deg); }
 }
 
 .afp-tree {
@@ -344,7 +360,7 @@ void loadRoots()
   width: 18px;
   height: 18px;
   border: 2px solid var(--border-light);
-  border-radius: 6px; /* chip scale */
+  border-radius: var(--radius-chip);
   /* Unchecked box = a hole in the glass. var(--bg) is opaque #121212, so the
      unchecked squares read as dark cut-outs. 55% wash matches .fp-root-btn. */
   background: color-mix(in srgb, var(--bg) 55%, transparent);
@@ -356,6 +372,15 @@ void loadRoots()
 
 .afp-checkbox:hover {
   border-color: var(--accent);
+}
+
+/* Keyboard target: the box, the twisty and the select-all box are real
+   buttons, so they take the accent ring every other control in this build
+   wears. */
+.afp-checkbox:focus-visible,
+.afp-expand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .afp-checkbox--sm {
@@ -397,8 +422,10 @@ void loadRoots()
 @media (prefers-reduced-motion: reduce) {
   .afp-node-row,
   .afp-expand,
-  .afp-checkbox {
+  .afp-checkbox,
+  .afp-spin {
     transition: none !important;
+    animation: none !important;
   }
 }
 </style>

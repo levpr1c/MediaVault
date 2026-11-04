@@ -87,10 +87,20 @@ const statusText = computed(() => {
          NOT — a save-from-cache can run from idle with no scan stats at all,
          and the user must still see what it did. -->
     <div class="asp-progress-wrap">
-      <div v-if="stats" class="asp-progress-bar">
+      <div
+        v-if="stats"
+        class="asp-progress-bar"
+        role="progressbar"
+        :aria-valuenow="percent"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
         <div
           class="asp-progress-fill"
-          :class="{ 'asp-progress-fill--reconnect': isReconnecting }"
+          :class="{
+            'asp-progress-fill--reconnect': isReconnecting,
+            'asp-progress-fill--working': isScanning,
+          }"
           :style="{ width: percent + '%' }"
         />
       </div>
@@ -192,7 +202,7 @@ const statusText = computed(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px 16px;
-  border-radius: 12px; /* panel scale */
+  border-radius: var(--radius-panel);
 }
 
 /* Error / reconnect state = an ALERT surface, not the neutral glass fill.
@@ -217,15 +227,33 @@ const statusText = computed(() => {
      hard hole in the glass and kill the blur. Same 40% wash as
      .fb-toolbar / .fb-breadcrumbs. */
   background: color-mix(in srgb, var(--surface3) 40%, transparent);
-  border-radius: 999px; /* pill */
+  border-radius: var(--radius-chip);
   overflow: hidden;
 }
 
 .asp-progress-fill {
   height: 100%;
   background: var(--accent);
-  border-radius: 999px; /* pill */
+  border-radius: var(--radius-chip);
   transition: width 0.3s ease;
+}
+
+/* The ONE moving thing on this screen: while a scan is live the fill sweeps
+   instead of sitting still, so "running" is legible without reading a number.
+   Idle/done keep the flat amber bar. Gated at the bottom of this block. */
+.asp-progress-fill--working {
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent-hover) 50%,
+    var(--accent) 100%
+  );
+  background-size: 200% 100%;
+  animation: asp-sweep 1.6s linear infinite;
+}
+
+@keyframes asp-sweep {
+  to { background-position: -200% 0; }
 }
 
 .asp-progress-fill--reconnect {
@@ -272,6 +300,7 @@ const statusText = computed(() => {
 @media (prefers-reduced-motion: reduce) {
   .asp-progress-fill,
   .asp-progress-fill--reconnect,
+  .asp-progress-fill--working,
   .asp-spin {
     animation: none !important;
     transition: none !important;

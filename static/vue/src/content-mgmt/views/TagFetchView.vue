@@ -30,12 +30,14 @@ const modes: ModeCard[] = [
         class="tf-card glass-panel fx-corner"
         data-ripple
       >
-        <component :is="mode.icon" class="tf-card-icon fx-spring" :aria-hidden="true" />
-        <div class="tf-card-body">
+        <span class="tf-card-icon" aria-hidden="true">
+          <component :is="mode.icon" class="fx-spring" />
+        </span>
+        <span class="tf-card-head">
           <span class="tf-card-title">{{ t(mode.titleKey) }}</span>
-          <span class="tf-card-desc">{{ t(mode.descKey) }}</span>
-        </div>
-        <PhCaretRight class="tf-card-chevron" :aria-hidden="true" />
+          <PhCaretRight class="tf-card-chevron" :aria-hidden="true" />
+        </span>
+        <span class="tf-card-desc">{{ t(mode.descKey) }}</span>
       </RouterLink>
     </div>
   </div>
@@ -46,35 +48,49 @@ const modes: ModeCard[] = [
   padding: 20px;
 }
 
+/* A readable measure, left-aligned to the same edge as the cards below it. */
 .tf-hint {
+  max-width: 68ch;
   margin-bottom: 20px;
   font-size: 14px;
   color: var(--text2);
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
 .tf-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: stretch;
 }
 
 @media (max-width: 640px) {
   .tf-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 /* Карточка = целиком ссылка (паттерн admin: surface, hover-accent).
    vision 2f: стекло от .glass-panel (style.css), углы — от .fx-corner;
-   radius = карточный ярус 10px, НЕ gallery-ный. */
+   radius = карточный ярус, НЕ gallery-ный.
+
+   Two explicit rows — title row and description row — with the icon plate
+   spanning both, so the two cards' rows line up however the copy wraps. The
+   RU description runs an extra line and a vertically-centred flex row threw
+   the two titles onto different baselines: the ragged card row this screen is
+   judged on. Top-anchored grid, never centring. */
 .tf-card {
-  display: flex;
-  align-items: center;
-  gap: 16px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 16px;
+  row-gap: 4px;
+  align-content: start;
   padding: 24px;
   position: relative;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   color: var(--text);
   text-decoration: none;
   transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
@@ -88,38 +104,63 @@ const modes: ModeCard[] = [
 }
 
 .tf-card:focus-visible {
-  box-shadow: var(--glass-shadow-lift), 0 0 0 2px var(--bg), 0 0 16px var(--accent-glow);
+  outline: none;
+  box-shadow: var(--glass-shadow-lift), 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 }
 
+/* The icon sits in a plate rather than floating: a 48px amber glyph on the
+   glass fill reads as a decoration, while a framed tile reads as the card's
+   leading edge. Grid-placed, so it is the left rail of BOTH rows. */
 .tf-card-icon {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 48px;
   height: 48px;
   flex-shrink: 0;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius);
+  background: var(--accent-glow);
   color: var(--accent);
 }
 
-.tf-card-body {
+.tf-card-icon :deep(svg) {
+  width: 24px;
+  height: 24px;
+}
+
+.tf-card-head {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   min-width: 0;
 }
 
 .tf-card-title {
+  min-width: 0;
   font-size: 17px;
   font-weight: 700;
 }
 
 .tf-card-desc {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
   font-size: 13px;
   color: var(--text2);
+  text-wrap: pretty;
 }
 
 .tf-card-chevron {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  margin-left: auto;
   color: var(--text2);
   transition: color var(--transition), transform var(--transition);
 }

@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { RouterView } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhBookOpen, PhImages, PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { PhBookOpen, PhCompass, PhImages, PhMagnifyingGlass } from '@phosphor-icons/vue'
 import AppHeader from '../shared/AppHeader.vue'
 
 const { t } = useI18n()
 
-/* Навигация MV (C1): три кнопки Галерея | Комиксы | Поиск. Все — обычные <a>,
+/* Навигация MV (C1): четыре кнопки Галерея | Комиксы | Поиск | Новое. Все — обычные <a>,
    не RouterLink: галерея — легаси-страница вне SPA, каталог и поиск живут в
    SPA на /mediavault/, но единый паттерн проще (полная перезагрузка
-   на поиск/каталог допустима, скорость не критична). */
+   на поиск/каталог допустима, скорость не критична).
+   Набор пунктов — это СЛОТ #nav, который заполняет ТОЛЬКО этот файл:
+   AppHeader общий с content-mgmt и settings, но они свой слот не передают,
+   так что четвёртый пункт ни в одну другую сборку не попадает.
+   `/mediavault/new` отдаётся серверной оболочкой (routes/pages.py), поэтому
+   обычный <a> здесь работает так же, как у трёх соседей. */
 interface NavLink {
   href: string
   labelKey: string
@@ -20,6 +25,7 @@ const navLinks: NavLink[] = [
   { href: '/mediavault/gallery', labelKey: 'mv.nav.gallery', icon: PhImages },
   { href: '/mediavault/comics', labelKey: 'mv.nav.comics', icon: PhBookOpen },
   { href: '/mediavault/search', labelKey: 'mv.nav.search', icon: PhMagnifyingGlass },
+  { href: '/mediavault/new', labelKey: 'mv.nav.new', icon: PhCompass },
 ]
 </script>
 

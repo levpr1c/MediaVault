@@ -633,6 +633,7 @@ class ApiRawBackend:
                     'sample_url': p.get('sample_url', ''),
                     'width': self._r34_search_int(p.get('width', 0)),
                     'height': self._r34_search_int(p.get('height', 0)),
+                    'score': self._r34_search_int(p.get('score', 0)),
                     'created_at': p.get('created_at', ''),
                     'owner': p.get('owner', ''),
                     'source': 'rule34',
@@ -685,6 +686,7 @@ class ApiRawBackend:
                         'sample_url': p.get('sample_url', ''),
                         'width': int(p.get('width', 0) or 0),
                         'height': int(p.get('height', 0) or 0),
+                        'score': int(p.get('score', 0) or 0),
                         'created_at': p.get('created_at', ''),
                         'owner': p.get('owner', ''),
                         'source': 'rule34',
@@ -756,6 +758,7 @@ class ApiRawBackend:
                                 'large_file_url': p.get('large_file_url', '') or fu,
                                 'width': p.get('image_width', 0),
                                 'height': p.get('image_height', 0),
+                                'score': int(p.get('score', 0) or 0),
                                 'created_at': p.get('created_at', ''),
                                 'source': 'danbooru',
                             })

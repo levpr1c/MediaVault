@@ -46,7 +46,7 @@ mediavault/
                                      preview/{thumb-ratio,use-hover-preview}.ts, store/prefs.ts, types.ts
 ```
 
-## РОУТЫ — 5 маршрутов, ОДНА галерея
+## РОУТЫ — 6 маршрутов, ОДНА галерея
 
 `router.ts` — фабрика (`createMediaVaultRouter(history = createWebHistory('/mediavault/'))`), все вьюхи ленивые, **ни на одном маршруте нет `meta`**.
 
@@ -55,12 +55,21 @@ mediavault/
 | `/` и `/comics/` | `views/ComicsCatalogView.vue` | live |
 | `/comics/:id` | `views/ComicReaderView.vue` | live |
 | `/search` | `views/search/SearchView.vue` | live |
-| `/gallery-vue` (`router.ts:41-44`) | нет | **`redirect: '/gallery-v2'`** — надгробие удалённой закладки gen1 (так и сказано в комментарии исходника) |
-| `/gallery-v2` (`router.ts:45-49`) | `views/gallery/GalleryView.vue` | единственная Vue-галерея |
+| `/new` (`router.ts:44`) | `views/new/NewSearchView.vue` | live — поиск v2, РЯДОМ с `/search`, не вместо него |
+| `/gallery-vue` (`router.ts:50`) | нет | **`redirect: '/gallery-v2'`** — надгробие удалённой закладки gen1 (так и сказано в комментарии исходника) |
+| `/gallery-v2` (`router.ts:55`) | `views/gallery/GalleryView.vue` | единственная Vue-галерея |
 
-На сервере `src/app/routes/pages.py` отдаёт ТРИ страничные оболочки: `:146` `/mediavault/gallery` (легаси), `:180` `/mediavault/gallery-vue`, `:191` `/mediavault/gallery-v2`. Обе оболочки `/gallery-*` рендерят один и тот же `mediavault.html`, так что то, что появится, решает роутер: `/gallery-vue` приземляется на `/gallery-v2`, который рендерит `GalleryView.vue`. `/gallery-vue` НЕ вторая галерея и НЕ имеет второго бэкенда.
+**`views/new/` — вторая поверхность поиска, и она не трогает первую.** `/search` монтирует
+`components/ContentSearch.vue` и ищет по ЛОКАЛЬНОЙ библиотеке, открывая локальные файлы; `/new` спрашивает
+САЙТЫ (`/api/new/top-tags|tags|posts|advance`) и открывает их страницы. Каталог: `api.ts` (единственное
+место, где живут пути и `fetch`), `types.ts` (только поля контракта), `use-new-search.ts` (состояние +
+sequence-гард от гонки запросов), `advance.ts` (водяной знак — чистая функция), `tags.ts` (набор полосы:
+разные категории, порядок по count), `format.ts`, `views/new/components/*`. Мока нет в `src/` вообще:
+и тесты, и скриншоты подменяют сеть на границе (`globalThis.fetch` / Playwright `page.route`).
 
-`/mediavault/gallery` (легаси vanilla JS) связана только из навигации (`MediaVaultApp.vue:20`). **Её НИКОГДА нельзя удалять** (владелец: «legacy НЕ удалять ни при каких условиях») — она остаётся фолбэком на неопределённый срок. Никогда не добавляй второй `AppHeader`; `MediaVaultApp.vue` владеет единственным.
+На сервере `src/app/routes/pages.py` отдаёт ЧЕТЫРЕ страничные оболочки: `:146` `/mediavault/gallery` (легаси), `:180` `/mediavault/new` (поиск v2, та же `mediavault.html` и то же право `search`, что у `/search`), `:193` `/mediavault/gallery-vue`, `:204` `/mediavault/gallery-v2`. Обе оболочки `/gallery-*` рендерят один и тот же `mediavault.html`, так что то, что появится, решает роутер: `/gallery-vue` приземляется на `/gallery-v2`, который рендерит `GalleryView.vue`. `/gallery-vue` НЕ вторая галерея и НЕ имеет второго бэкенда.
+
+`/mediavault/gallery` (легаси vanilla JS) связана только из навигации (`MediaVaultApp.vue:20`). **Её НИКОГДА нельзя удалять** (владелец: «legacy НЕ удалять ни при каких условиях») — она остаётся фолбэком на неопределённый срок. Никогда не добавляй второй `AppHeader`; `MediaVaultApp.vue` владеет единственным. Слот `#nav` заполняет ТОЛЬКО он (content-mgmt и settings свой слот не передают), поэтому четвёртый пункт «Новое» ни в одну другую сборку не попадает.
 
 ## ШОВ СБОРКИ — `views/gallery/GalleryView.vue` это реэкспорт на 21 строку
 

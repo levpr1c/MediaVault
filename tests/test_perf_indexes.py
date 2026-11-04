@@ -363,9 +363,10 @@ class TestDowngradeRemovesIndexes:
         cfg = _make_alembic_cfg(perf_db, monkeypatch)
         command.upgrade(cfg, 'head')
         # Индексы добавляет c7e3a9f1b2d4. Выше неё лежат 2b9efd46e0e3 (TOTP),
-        # 9f2c4a1b7e3d (source_site), 7b3e5d2a91c4 (sessions) и
-        # c4a8e1f7d2b6 (trash) — чтобы снять индексы, откатываемся на 5 шагов.
-        command.downgrade(cfg, '-5')
+        # 9f2c4a1b7e3d (source_site), 7b3e5d2a91c4 (sessions),
+        # c4a8e1f7d2b6 (trash) и e3a7c9d12f80 (search_watermarks) — чтобы снять
+        # индексы, откатываемся на 6 шагов.
+        command.downgrade(cfg, '-6')
 
         conn = sqlite3.connect(perf_db)
         idx_names = {

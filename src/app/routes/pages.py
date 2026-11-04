@@ -177,6 +177,19 @@ async def mediavault_search_route(request: Request, user: dict = Depends(require
     )
 
 
+@pages_router.get('/mediavault/new')
+async def mediavault_new_route(request: Request, user: dict = Depends(require_permission('search'))):
+    """MV Search-v2 SPA shell («что нового по тегу»). Same bundle and same perm as
+    `/mediavault/search`: it is the same reader asking a different question, and a
+    separate permission would be a second gate for one page pair."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='new', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
+
+
 @pages_router.get('/mediavault/gallery-vue')
 async def mediavault_gallery_vue_route(request: Request, user: dict = Depends(require_permission('view'))):
     """MV Gallery-Vue SPA shell (legacy-gallery parity: perm view)."""

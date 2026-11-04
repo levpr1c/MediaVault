@@ -1,13 +1,14 @@
 # src/app/routes/ — HTTP-слой
 
-**23 `.py` / 6340 LOC** (`find` + `wc -l`, перемерено 2026-11-04 после удаления фичи
+**23 `.py` / 6353 LOC** (`find` + `wc -l`, перемерено 2026-11-04 после удаления фичи
 tag-aliases: `tag_aliases.py` 209 LOC ушёл вместе с 4 эндпоинтами, `tags.py` потерял
-`/api/tags/resolve` и 36 LOC, так что до прохода было 24 файла / 6549 LOC).
+`/api/tags/resolve` и 36 LOC, так что до прохода было 24 файла / 6549 LOC; затем +13 LOC в
+`pages.py` — оболочка `/mediavault/new`).
 Один модуль = один
 `APIRouter()` с именем `{name}_router`; саб-роутеры `comics/` — голые
 `router = APIRouter()`, ре-инклюжены 3× в `comics/__init__.py`.
-21 инстанс `APIRouter()` = 18 верхнего уровня + 3 comics саб-роутера, несущие **165**
-декораторов эндпоинтов (все 165 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170:
+21 инстанс `APIRouter()` = 18 верхнего уровня + 3 comics саб-роутера, несущие **166**
+декораторов эндпоинтов (все 166 хендлеров — `async def`; ни одного sync-эндпоинта). Было 170:
 три плагинных роута в `admin.py` удалены в pass 2c, а `samples.py` вернул три; затем 5 ушло с
 tag-aliases (4 в `tag_aliases.py` + `/api/tags/resolve`).
 Все 18 роутеров верхнего уровня импортируются и `include_router()`ятся ВНУТРИ `create_app()` —
@@ -26,7 +27,7 @@ tag-aliases (4 в `tag_aliases.py` + `/api/tags/resolve`).
 | `misc.py` | 416 | 17 | `/setup`, `/settings`, `/api/settings`, theme/effects, nhentai+ehentai, credential backend (`POST /api/set_credential_backend:266` строит `KeyringStore()`), find-originals. Использует sync `_auth_required(request)` в 2 телах |
 | `content_search.py` | 366 | 17 | `/api/content-mgmt/search*`, 8 download-эндпоинтов все за `Depends(require_server_download())`. Проверка vault-lock `'Cryptomator' in media_dir:350` только выбирает i18n-ключ; загрузки гейтятся отдельной проверкой истинности `os.listdir(media_dir)` |
 | `tagfetch.py` | 380 | 10 | `/api/auto_*`, check_status, clear_cache, popular_tags, categories, save_file/save_all. Смешивает `Depends` с 5 sync-вызовами `_admin_required(request)` |
-| `pages.py` | 318 | 23 | Роуты HTML-шеллов; `/content-mgmt/{path:path}:307` отдаёт SPA только для путей из whitelisted, иначе 404. 15 из 23 эндпоинтов — `Depends(require_permission(...))`. НЕ ЗАКОММИЧЕНО: `GET /mediavault/gallery-vue:180-188` и `GET /mediavault/gallery-v2:191-199`, оба `require_permission('view')`, оба рендерят `mediavault.html` — ещё два фронтенда над тем же `/api/gallery` |
+| `pages.py` | 331 | 24 | Роуты HTML-шеллов; `/content-mgmt/{path:path}:307` отдаёт SPA только для путей из whitelisted, иначе 404. 16 из 24 эндпоинтов — `Depends(require_permission(...))`. `GET /mediavault/new:180` — оболочка поиска v2, то же право `search` и та же `mediavault.html`, что у `/mediavault/search:169`. `GET /mediavault/gallery-vue:193` и `GET /mediavault/gallery-v2:204`, оба `require_permission('view')`, оба рендерят `mediavault.html` — ещё два фронтенда над тем же `/api/gallery` |
 | `dedup.py` | 249 | 5 | deduplicate, rehash(+progress), find/remove-duplicates |
 | `samples.py` | 235 | 3 | Превью `sample_<32-hex>` → оригинал с сайта. `GET /api/samples` — только локальный обход ФС + чтение БД, БЕЗ сети; `GET /api/samples/{id}/original` — один удалённый lookup по `tags=md5:<hash>`; `POST /api/samples/{id}/replace` — единственный писатель (превью уезжает в `.mv-trash/`, оригинал занимает его путь, строка `files` пере-сканируется). `{id}` = sha256 пути, НЕ путь: в `files` нет колонки `id` (`path` — PRIMARY KEY), а неявный `rowid` VACUUM вправе перенумеровать. Логика — `services/replace_original.py` |
 | `realtime.py` | 224 | 2 | `/scan-progress` SSE (с `prefix='/api'`) + `/ws/scan` WS. НЕ auth-exempt: у SSE `Depends(require_auth):150`, WS проверяет сессионную куку до `accept()` и закрывает 1008 (`:196-201`). Оба всё ещё наследуют окно открытого доступа при нуле пользователей |

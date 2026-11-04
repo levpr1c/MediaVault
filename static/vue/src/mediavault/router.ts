@@ -37,6 +37,15 @@ export function createMediaVaultRouter(history: RouterHistory = createWebHistory
         component: () => import('./views/search/SearchView.vue'),
       },
       {
+        // Search v2 — «что нового по тегу». BESIDE `/search`, never a replacement:
+        // `/search` asks the LOCAL library and opens local files, this asks the
+        // SOURCES and opens their pages. The shell is `/mediavault/new`
+        // (`src/app/routes/pages.py`), same `mediavault.html` as `/search`.
+        path: '/new',
+        name: 'new',
+        component: () => import('./views/new/NewSearchView.vue'),
+      },
+      {
         // Старая закладка ген1: роут остаётся, но компонент больше не грузится.
         path: '/gallery-vue',
         name: 'gallery-vue',

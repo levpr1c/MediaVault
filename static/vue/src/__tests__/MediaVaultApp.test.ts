@@ -4,12 +4,15 @@ import i18n from '../i18n'
 import MediaVaultApp from '../mediavault/MediaVaultApp.vue'
 
 /* ═══════════════════════════════════════════════════════════════
- * C1: хедер MV — бренд + 3 навигационные кнопки (Галерея | Комиксы | Поиск),
- * БЕЗ переключателя подаппов (admin / content-mgmt).
- * 1) В #nav ровно 3 ссылки: /mediavault/gallery, /mediavault/comics,
- *    /mediavault/search (все — обычные <a>, не RouterLink).
+ * C1: хедер MV — бренд + 4 навигационные кнопки
+ * (Галерея | Комиксы | Поиск | Новое), БЕЗ переключателя подаппов
+ * (admin / content-mgmt).
+ * 1) В #nav ровно 4 ссылки: /mediavault/gallery, /mediavault/comics,
+ *    /mediavault/search, /mediavault/new (все — обычные <a>, не RouterLink).
+ *    Четвёртая — поиск v2 («что нового по тегу»); она живёт РЯДОМ с /search,
+ *    а не вместо него, поэтому три прежних href остаются на своих местах.
  * 2) Ссылок на /admin и /content-mgmt/ НЕТ (переключатель удалён целиком).
- * 3) Лейблы из mv.nav.* локализованы (en: Gallery / Comics / Search).
+ * 3) Лейблы из mv.nav.* локализованы (en: Gallery / Comics / Search / New).
  * ═══════════════════════════════════════════════════════════════ */
 
 let wrapper: VueWrapper | null = null
@@ -39,11 +42,16 @@ function mountApp(): VueWrapper {
 }
 
 describe('MediaVaultApp — навигация (C1)', () => {
-  it('в #nav ровно 3 ссылки: /mediavault/gallery, /mediavault/comics, /mediavault/search', () => {
+  it('в #nav ровно 4 ссылки: /mediavault/gallery, /mediavault/comics, /mediavault/search, /mediavault/new', () => {
     const w = mountApp()
     const nav = w.get('.app-nav')
     const hrefs = nav.findAll('a').map((a) => a.attributes('href'))
-    expect(hrefs).toEqual(['/mediavault/gallery', '/mediavault/comics', '/mediavault/search'])
+    expect(hrefs).toEqual([
+      '/mediavault/gallery',
+      '/mediavault/comics',
+      '/mediavault/search',
+      '/mediavault/new',
+    ])
   })
 
   it('нет ссылок на /admin и /content-mgmt/ (переключатель подаппов удалён)', () => {
@@ -52,12 +60,13 @@ describe('MediaVaultApp — навигация (C1)', () => {
     expect(w.find('a[href="/content-mgmt/"]').exists()).toBe(false)
   })
 
-  it('лейблы из mv.nav.* локализованы (en: Gallery | Comics | Search)', () => {
+  it('лейблы из mv.nav.* локализованы (en: Gallery | Comics | Search | New)', () => {
     const w = mountApp()
     const navText = w.get('.app-nav').text()
     expect(navText).toContain('Gallery')
     expect(navText).toContain('Comics')
     expect(navText).toContain('Search')
+    expect(navText).toContain('New')
   })
 
   it('стандартные 3 кнопки AppHeader (язык/тема/home) на месте', () => {

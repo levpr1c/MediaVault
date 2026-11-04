@@ -1,9 +1,25 @@
 <script setup lang="ts">
 /**
  * DuplicatesModal — поиск и удаление дубликатов (админка).
- * Extracted from admin/views/DatabaseView.vue verbatim (state + template).
+ *
+ * Группы приходят из `POST /api/find-duplicates` (кладстеринг по phash, кросс-папочный)
+ * и рендерятся как СРАВНЕНИЕ: каждый файл — карточка с картинкой в фиксированном боксе
+ * (`object-fit: contain`, как в SamplesModal) и метаданными. Ни один файл не помечается
+ * к удалению без того, чтобы это было видно: у каждой группы один хранитель (radio) и
+ * чекбокс «в корзину» на каждый файл.
+ *
+ * Хранителя предлагает бэкенд (`DupFile.keeper`): сортировка идёт по
+ * `(is_sample, нет_настоящих_тегов, -size)`, затем keeper = «есть теги», если в группе
+ * есть хоть один файл без тегов, иначе — первый в этом порядке. Отсюда два края:
+ * в группе без единого тега предложенного хранителя НЕТ (предвыбираем первый файл),
+ * а в частично-тегированной группе их НЕСКОЛЬКО (все тегированные остаются по умолчанию,
+ * потому что удаление здесь теги не сливает — они просто исчезнут).
+ *
+ * `POST /api/remove-duplicates` принимает один батч `{ paths: string[] }` и уводит файлы
+ * в `<media_dir>/.mv-trash/` через `services/trash.py`, поэтому текст говорит «в корзину»,
+ * а не «удалить»: файл восстановим со страницы Trash.
  */
-import { ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import { useNotify } from '../../shared/notify'
@@ -21,12 +37,19 @@ interface DupFile {
   tags: string
   is_sample?: boolean
   keeper?: boolean
-  remove?: boolean
 }
 interface DupGroup {
   key: string
   files: DupFile[]
 }
+
+/** Что выбрано в одной группе: путь хранителя + флаги «в корзину» по путям. */
+interface DupChoice {
+  keeper: string
+  remove: Record<string, boolean>
+}
+
+const EMPTY_CHOICE: DupChoice = { keeper: '', remove: {} }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -43,7 +66,102 @@ async function readError(resp: Response): Promise<string> {
 
 const dupModal = ref(false)
 const dupLoading = ref(false)
+const dupSubmitting = ref(false)
 const dupGroups = ref<DupGroup[]>([])
+const choices = reactive<Record<string, DupChoice>>({})
+const brokenThumbs = reactive<Record<string, boolean>>({})
+
+/** Файлы во всех группах, помеченные к отправке в корзину. */
+const pendingPaths = computed(() =>
+  dupGroups.value.flatMap((g) => {
+    const choice = choices[g.key]
+    if (!choice) return []
+    return g.files
+      .filter((f) => choice.remove[f.path] && f.path !== choice.keeper)
+      .map((f) => f.path)
+  }),
+)
+const pendingCount = computed(() => pendingPaths.value.length)
+
+function thumbUrl(f: DupFile): string {
+  return `/api/thumbnail?path=${encodeURIComponent(f.path)}`
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || bytes < 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+}
+
+function tagList(tags: string | null | undefined): string[] {
+  if (!tags) return []
+  return tags
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter((tag) => tag.length > 0)
+}
+
+function isVideo(f: DupFile): boolean {
+  return f.type === 'video'
+}
+
+function stateOf(g: DupGroup): DupChoice {
+  return choices[g.key] ?? EMPTY_CHOICE
+}
+
+function keeperOf(g: DupGroup): string {
+  return stateOf(g).keeper
+}
+
+function isRemoving(g: DupGroup, path: string): boolean {
+  return !!stateOf(g).remove[path]
+}
+
+function keptCount(g: DupGroup): number {
+  return g.files.length - removingCount(g)
+}
+
+function removingCount(g: DupGroup): number {
+  return g.files.filter((f) => isRemoving(g, f.path)).length
+}
+
+/**
+ * Начальное состояние группы из ответа бэкенда: предлагаемый хранитель — первый
+ * из помеченных `keeper`, а файлы без этой пометки по умолчанию идут в корзину.
+ * В группе без тегов бэкенд не помечает никого — тогда хранителем становится
+ * первый файл, чтобы «по умолчанию» никогда не означало «удалить всю группу».
+ */
+function seedChoices(): void {
+  for (const key of Object.keys(choices)) delete choices[key]
+  for (const key of Object.keys(brokenThumbs)) delete brokenThumbs[key]
+  for (const g of dupGroups.value) {
+    const suggested = g.files.filter((f) => f.keeper)
+    const keeper = (suggested[0] ?? g.files[0])?.path ?? ''
+    const remove: Record<string, boolean> = {}
+    for (const f of g.files) remove[f.path] = !f.keeper
+    if (keeper) remove[keeper] = false
+    choices[g.key] = { keeper, remove }
+  }
+}
+
+function chooseKeeper(g: DupGroup, f: DupFile): void {
+  const choice = choices[g.key]
+  if (!choice) return
+  choice.keeper = f.path
+  choice.remove[f.path] = false
+}
+
+function setRemoving(g: DupGroup, f: DupFile, checked: boolean): void {
+  const choice = choices[g.key]
+  if (!choice) return
+  choice.remove[f.path] = checked
+  // Хранитель не может уезжать в корзину: переносим роль на первый оставшийся файл.
+  if (checked && choice.keeper === f.path) {
+    const next = g.files.find((other) => other.path !== f.path && !choice.remove[other.path])
+    choice.keeper = next?.path ?? ''
+  }
+}
 
 function openFindDuplicates(): void {
   dupModal.value = true
@@ -55,6 +173,7 @@ function openFindDuplicates(): void {
       if (!resp.ok) throw new Error(await readError(resp))
       const data = (await resp.json()) as { groups?: DupGroup[] }
       dupGroups.value = data.groups ?? []
+      seedChoices()
       if (dupGroups.value.length === 0) {
         dupModal.value = false
         notify(t('admin.database.noDuplicates'), 'success')
@@ -68,16 +187,13 @@ function openFindDuplicates(): void {
   })()
 }
 
-function toggleDup(f: DupFile): void {
-  f.remove = !f.remove
-}
-
 async function removeSelectedDup(): Promise<void> {
-  const paths = dupGroups.value.flatMap((g) => g.files.filter((f) => f.remove).map((f) => f.path))
+  const paths = pendingPaths.value
   if (paths.length === 0) {
     notify(t('admin.database.noSelection'), 'error')
     return
   }
+  dupSubmitting.value = true
   try {
     const resp = await fetch('/api/remove-duplicates', {
       method: 'POST',
@@ -85,10 +201,17 @@ async function removeSelectedDup(): Promise<void> {
       body: JSON.stringify({ paths }),
     })
     if (!resp.ok) throw new Error(await readError(resp))
+    const data = (await resp.json()) as { removed?: number }
+    const removed = data.removed ?? paths.length
     dupModal.value = false
-    notify(t('admin.database.done'), 'success')
+    notify(
+      t('admin.database.dupTrashed', { count: removed }),
+      removed === paths.length ? 'success' : 'warn',
+    )
   } catch (err) {
     notify(errorText(err), 'error')
+  } finally {
+    dupSubmitting.value = false
   }
 }
 
@@ -96,78 +219,337 @@ defineExpose({ open: openFindDuplicates })
 </script>
 
 <template>
-  <ModalShell v-if="dupModal" overlay-class="db-modal" panel-class="db-modal-box db-modal-wide" @close="dupModal = false">
-      <div class="db-modal-header">
-        <h3 class="db-modal-title">{{ t('admin.database.findDuplicates') }}</h3>
-        <button class="db-modal-close" @click="dupModal = false"><PhX /></button>
-      </div>
-      <div class="db-modal-body">
-        <div v-if="dupLoading" class="db-empty">{{ t('common.loading') }}</div>
-        <div v-else-if="dupGroups.length === 0" class="db-empty">{{ t('admin.database.noDuplicates') }}</div>
-        <div v-else class="db-dup-groups">
-          <div v-for="g in dupGroups" :key="g.key" class="db-dup-group">
-            <div class="db-dup-key">{{ g.key }} ({{ g.files.length }})</div>
-            <div v-for="f in g.files" :key="f.path" class="db-dup-file" @click="toggleDup(f)">
-              <input type="checkbox" class="db-dup-cb" :checked="!!f.remove" @click.stop="toggleDup(f)" />
-              <span class="db-dup-name">{{ f.name }}</span>
+  <ModalShell
+    v-if="dupModal"
+    overlay-class="db-modal"
+    panel-class="db-modal-box db-modal-wide"
+    @close="dupModal = false"
+  >
+    <div class="db-modal-header">
+      <h3 class="db-modal-title">{{ t('admin.database.findDuplicates') }}</h3>
+      <button class="db-modal-close" @click="dupModal = false"><PhX /></button>
+    </div>
+
+    <div class="db-modal-body">
+      <div v-if="dupLoading" class="db-empty">{{ t('common.loading') }}</div>
+      <div v-else-if="dupGroups.length === 0" class="db-empty">{{ t('admin.database.noDuplicates') }}</div>
+      <template v-else>
+        <p class="dp-hint">{{ t('admin.database.dupHint') }}</p>
+        <p class="dp-rule">{{ t('admin.database.dupKeeperRule') }}</p>
+
+        <div class="dp-groups">
+          <section
+            v-for="g in dupGroups"
+            :key="g.key"
+            class="dp-group"
+            :data-dup-group="g.key"
+          >
+            <header class="dp-group-head">
+              <span class="dp-group-key">{{ g.key }}</span>
+              <span class="dp-group-summary">
+                {{ t('admin.database.dupGroupSummary', { keep: keptCount(g), trash: removingCount(g) }) }}
+              </span>
+            </header>
+
+            <div class="dp-files">
+              <article
+                v-for="f in g.files"
+                :key="f.path"
+                class="dp-file"
+                :class="{
+                  'dp-file-keeper': keeperOf(g) === f.path,
+                  'dp-file-removing': isRemoving(g, f.path),
+                }"
+                :data-dup-path="f.path"
+              >
+                <div class="dp-box">
+                  <img
+                    v-if="!isVideo(f) && !brokenThumbs[f.path]"
+                    :src="thumbUrl(f)"
+                    :alt="f.name"
+                    loading="lazy"
+                    @error="brokenThumbs[f.path] = true"
+                  />
+                  <span v-else class="dp-placeholder">{{ f.type || '—' }}</span>
+                </div>
+
+                <div class="dp-meta">
+                  <span class="dp-name" :title="f.path">{{ f.name }}</span>
+                  <!-- Путь обрезается СЛЕВА (direction:rtl), полное значение — в title. -->
+                  <span class="dp-path" :title="f.path"><bdi>{{ f.path }}</bdi></span>
+                  <span class="dp-kv">
+                    {{ t('admin.database.dupSize') }}: {{ formatBytes(f.size) }}
+                  </span>
+                  <span class="dp-kv dp-tags">
+                    {{ t('admin.database.dupTags') }}:
+                    <template v-if="tagList(f.tags).length">
+                      <span v-for="tag in tagList(f.tags)" :key="tag" class="dp-chip">{{ tag }}</span>
+                    </template>
+                    <template v-else>{{ t('admin.database.dupNoTags') }}</template>
+                  </span>
+                </div>
+
+                <div class="dp-controls">
+                  <label class="dp-radio">
+                    <input
+                      type="radio"
+                      :name="`dp-keeper-${g.key}`"
+                      :checked="keeperOf(g) === f.path"
+                      @change="chooseKeeper(g, f)"
+                    />
+                    <span>
+                      {{ t('admin.database.dupKeep') }}
+                      <span v-if="keeperOf(g) === f.path" class="dp-badge dp-badge-keeper">
+                        {{ t('admin.database.dupKeeper') }}
+                      </span>
+                    </span>
+                  </label>
+                  <label class="dp-check">
+                    <input
+                      type="checkbox"
+                      :checked="isRemoving(g, f.path)"
+                      @change="setRemoving(g, f, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>{{ t('admin.database.dupTrash') }}</span>
+                  </label>
+                  <span v-if="f.is_sample" class="dp-badge dp-badge-sample">
+                    {{ t('admin.database.dupSample') }}
+                  </span>
+                </div>
+              </article>
             </div>
-          </div>
+          </section>
         </div>
-      </div>
-      <div class="db-modal-actions">
-        <button class="db-btn" @click="dupModal = false">{{ t('common.cancel') }}</button>
-        <button class="db-btn db-btn-danger" @click="removeSelectedDup">
-          {{ t('admin.database.removeSelected') }}
-        </button>
-      </div>
+      </template>
+    </div>
+
+    <div class="db-modal-actions">
+      <span class="dp-actions-note">{{ t('admin.database.dupRestoreHint') }}</span>
+      <button class="db-btn" @click="dupModal = false">{{ t('common.cancel') }}</button>
+      <button
+        class="db-btn db-btn-danger"
+        :disabled="pendingCount === 0 || dupSubmitting"
+        @click="removeSelectedDup"
+      >
+        {{ t('admin.database.dupConfirm', { count: pendingCount }) }}
+      </button>
+    </div>
   </ModalShell>
 </template>
 
 <style scoped>
-/* Single-use: dup-сет только здесь (из DatabaseView удалён).
-   Shared db-modal/db-btn/db-empty — глобально в admin/style.css. */
-.db-dup-groups {
-  max-height: 50vh;
-  overflow-y: auto;
+/* Single-use: dp-* живёт только здесь. Общие db-modal/db-btn/db-empty — в admin/style.css. */
+.dp-hint,
+.dp-rule {
+  margin: 0;
+  color: var(--text2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.dp-hint {
+  font-size: 13px;
+}
+
+.dp-rule {
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--surface2);
+}
+
+.dp-groups {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-height: 52vh;
+  overflow-y: auto;
 }
 
-.db-dup-group {
+.dp-group {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px;
 }
 
-.db-dup-key {
+.dp-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.dp-group-key {
   font-size: 12px;
   color: var(--text2);
   font-weight: 600;
-  margin-bottom: 8px;
+  font-family: monospace;
 }
 
-.db-dup-file {
+.dp-group-summary {
+  font-size: 12px;
+  color: var(--text2);
+  white-space: nowrap;
+}
+
+.dp-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.dp-file {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  padding: 6px;
-  border-radius: 6px;
-  cursor: pointer;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
 }
 
-.db-dup-file:hover {
+.dp-file-keeper {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--accent-glow);
 }
 
-.db-dup-cb {
-  flex-shrink: 0;
+.dp-file-removing {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
 }
 
-.db-dup-name {
-  font-size: 13px;
+/* Фиксированный бокс, картинка вписывается в него: панели не разъезжаются по высоте. */
+.dp-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 170px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface2);
+}
+
+.dp-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.dp-placeholder {
+  color: var(--text2);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.dp-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text2);
+  min-width: 0;
+}
+
+.dp-name {
   color: var(--text);
+  font-weight: 600;
   word-break: break-all;
+}
+
+/* Обрезка слева: хвост пути (имя файла) всегда виден, начало уезжает в «…». */
+.dp-path {
+  display: block;
+  direction: rtl;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: monospace;
+  font-size: 11px;
+}
+
+.dp-kv {
+  line-height: 1.4;
+}
+
+.dp-tags {
+  word-break: break-word;
+}
+
+.dp-chip {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-glow);
+  color: var(--text);
+}
+
+.dp-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.dp-radio,
+.dp-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+  line-height: 1.35;
+}
+
+.dp-radio input,
+.dp-check input {
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.dp-check input {
+  accent-color: var(--danger);
+}
+
+.dp-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dp-badge-keeper {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+}
+
+.dp-badge-sample {
+  align-self: flex-start;
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+
+.dp-actions-note {
+  margin-right: auto;
+  align-self: center;
+  font-size: 11px;
+  color: var(--text2);
   line-height: 1.3;
+  max-width: 46%;
+}
+
+@media (max-width: 620px) {
+  .dp-files {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dp-actions-note {
+    display: none;
+  }
 }
 </style>

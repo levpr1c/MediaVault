@@ -143,7 +143,7 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
         media_dir = _settings.get('media_dir', '')
         rows = (
             await session.execute(
-                text("SELECT path, name, type, COALESCE(size,0) as sz, COALESCE(phash,'') as phash, COALESCE(folder_type,'') as folder_type, COALESCE(tags,'') as tags FROM files")
+                text("SELECT path, name, type, COALESCE(size,0) as sz, COALESCE(phash,'') as phash, COALESCE(folder_type,'') as folder_type, COALESCE(tags,'') as tags, COALESCE(width,0) as w, COALESCE(height,0) as h FROM files")
             )
         ).fetchall()
 
@@ -173,7 +173,7 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
 
         # Auto-compute phash for files missing it (images only)
         compute_count = 0
-        for i, (path, name, ftype, sz, phash, folder_type, tags) in enumerate(rows):
+        for i, (path, name, ftype, sz, phash, folder_type, tags, w, h) in enumerate(rows):
             if not phash and ftype == 'image':
                 full = _safe_media_path(path, _settings, allow_restricted=True)
                 if full is not None:
@@ -183,16 +183,16 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
                             text('UPDATE files SET phash = :phash WHERE path = :path'),
                             {'phash': ph, 'path': path},
                         )
-                        rows[i] = (path, name, ftype, sz, ph, folder_type, tags)
+                        rows[i] = (path, name, ftype, sz, ph, folder_type, tags, w, h)
                         compute_count += 1
                         if compute_count % 50 == 0:
                             await session.commit()
         await session.commit()
     # Group by phash only (cross-folder by design)
     phash_groups = {}
-    for path, name, ftype, sz, phash, folder_type, tags in rows:
+    for path, name, ftype, sz, phash, folder_type, tags, w, h in rows:
         if phash:
-            phash_groups.setdefault(phash, []).append({'path': path, 'name': name, 'size': sz, 'type': ftype, 'folder_type': folder_type, 'tags': tags})
+            phash_groups.setdefault(phash, []).append({'path': path, 'name': name, 'size': sz, 'type': ftype, 'folder_type': folder_type, 'tags': tags, 'width': w, 'height': h})
     groups = []
     for phash, flist in phash_groups.items():
         if len(flist) > 1:

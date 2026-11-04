@@ -29,6 +29,9 @@ const { t } = useI18n()
 const { notify } = useNotify()
 
 interface DupFile {
+  /** Dimensions from the payload; 0/0 is normal and means "unknown". */
+  width?: number
+  height?: number
   path: string
   name: string
   size: number
@@ -279,6 +282,9 @@ defineExpose({ open: openFindDuplicates })
                   <span class="dp-path" :title="f.path"><bdi>{{ f.path }}</bdi></span>
                   <span class="dp-kv">
                     {{ t('admin.database.dupSize') }}: {{ formatBytes(f.size) }}
+                  </span>
+                  <span v-if="f.width && f.height" class="dp-kv dp-dims">
+                    {{ f.width }}×{{ f.height }}
                   </span>
                   <span class="dp-kv dp-tags">
                     {{ t('admin.database.dupTags') }}:

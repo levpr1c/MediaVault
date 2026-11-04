@@ -396,6 +396,13 @@ class DupFile(BaseModel):
     path: str = ''
     name: str = ''
     size: int = 0
+    # Dimensions as stored in `files`; 0/0 is normal (the column default, and
+    # what `get_image_dimensions` returns when PIL cannot read the file). The
+    # duplicates modal needs them because the served thumbnail is centre-cropped
+    # to 21:9 outside [0.4286, 2.3333] — the box it renders must come from the
+    # payload, not from the picture it happens to receive.
+    width: int = 0
+    height: int = 0
     type: str | None = None
     folder_type: str | None = None
     tags: str | None = None

@@ -6,13 +6,15 @@
       "users": "Access rights",
       "database": "Database",
       "apiKeys": "API Keys",
-      "ping": "Ping Test"
+      "ping": "Ping Test",
+      "trash": "Trash"
     },
     "title": {
       "dashboard": "Dashboard",
       "access": "Access rights",
       "database": "Database",
-      "apiKeys": "API Keys"
+      "apiKeys": "API Keys",
+      "trash": "Trash"
     },
     "dashboard": {
       "refresh": "Refresh",
@@ -132,6 +134,19 @@
       "samplesDims": "Dimensions",
       "samplesTags": "Tags",
       "samplesNoTags": "no tags",
+      "dupHint": "Files are compared by perceptual hash (phash), across folders. Nothing is removed until you confirm, and removed files move to the trash rather than being deleted.",
+      "dupKeeperRule": "Suggested keeper: non-sample_ files first, then files with real tags, then the largest. If part of a group has no tags, every tagged file is suggested; if none has tags, the first file is pre-selected. Every choice below is yours to change.",
+      "dupKeep": "Keep this file",
+      "dupTrash": "Move to trash",
+      "dupKeeper": "Keeper",
+      "dupSample": "sample_ preview",
+      "dupGroupSummary": "keep {keep} · trash {trash}",
+      "dupSize": "Size",
+      "dupTags": "Tags",
+      "dupNoTags": "no tags",
+      "dupRestoreHint": "Moved files land in the trash and can be restored from the Trash page.",
+      "dupConfirm": "Move to trash ({count})",
+      "dupTrashed": "Moved to trash: {count}",
       "confirmTitle": "Confirm action",
       "confirmClearThumbCache": "Clear the thumbnail cache?",
       "confirmRegenerateThumbnails": "Regenerate all thumbnails? This clears the cache.",
@@ -265,6 +280,36 @@
         "search": "Search",
         "preview": "Preview",
         "details": "Details"
+      }
+    },
+    "trash": {
+      "desc": "Files deleted from the library are kept here until they are purged.",
+      "summary": "In trash: {count}",
+      "refresh": "Refresh",
+      "purgeExpired": "Purge expired",
+      "purgeConfirmTitle": "Purge expired entries",
+      "purgeConfirm": "Permanently deletes every file in the trash older than {days} days. The files are removed from disk and cannot be restored afterwards.",
+      "purgeConfirmAction": "Purge now",
+      "purged": "Entries purged: {count}",
+      "restore": "Restore",
+      "restored": "Restored {path}",
+      "colPath": "Original path",
+      "colDeleted": "Deleted",
+      "colSize": "Size",
+      "colReason": "Reason",
+      "colActions": "Actions",
+      "empty": "The trash is empty",
+      "emptyHint": "Files land here when they are deleted and are kept for {days} days before they are purged automatically.",
+      "loadError": "Could not load the trash.",
+      "reasonUnknown": "not recorded",
+      "errNotFound": "That trash entry no longer exists.",
+      "errRefused": "Restore refused: the original path is already taken or the file is missing from the trash.",
+      "reason": {
+        "replacedByOriginal": "replaced by its original",
+        "supersededByOriginal": "superseded by its original",
+        "removeDuplicates": "removed as a duplicate",
+        "overwriteRedownload": "overwritten by a re-download",
+        "containmentFailed": "removed by a containment check"
       }
     }
   },

@@ -29,6 +29,8 @@ import { useTilt } from '../composables/fx/tilt'
 import { useCountUp } from '../composables/fx/countUp'
 import FileViewerModal, { type ViewerFile } from '../components/FileViewerModal.vue'
 import VaultBadge from '../components/VaultBadge.vue'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 
 const { t, locale } = useI18n()
 const store = useAdminStore()
@@ -91,6 +93,33 @@ function openActivityFile(item: RecentActivityItem): void {
   const idx = recentActivity.value.indexOf(item)
   if (idx === -1) return
   viewerIndex.value = idx
+}
+
+/* ── SFW mode ──────────────────────────────────────────────────────────────
+   The card is the SAME control in both states (the gallery tile's rule): while
+   masked, activating it reveals THIS thumbnail and stops — it must not open the
+   full-size viewer, because that would hand the photo over in one click. The
+   second activation opens the viewer exactly as before.
+
+   Only rows that actually paint a picture are masked: a video or a failed
+   thumbnail renders an icon placeholder (`/api/thumbnail` 404s for video), and
+   blurring an icon hides nothing. `item.path` is the reveal key the gallery and
+   the lightbox both use. */
+function showsPicture(item: RecentActivityItem): boolean {
+  return !!item.path && !isVideoItem(item) && !thumbFailed.value.has(item.id)
+}
+
+function isMasked(item: RecentActivityItem): boolean {
+  return showsPicture(item) && isSfwMasked(item.path)
+}
+
+function activateRecent(item: RecentActivityItem): void {
+  if (!item.path) return
+  if (isMasked(item)) {
+    revealFile(item.path)
+    return
+  }
+  openActivityFile(item)
 }
 
 // ── Recent files grid ──
@@ -577,7 +606,13 @@ onUnmounted(() => {
           :key="item.id"
           class="dash-recent-item"
           :class="{ 'dash-recent-item--link': item.path }"
-          @click="openActivityFile(item)"
+          :data-path="item.path"
+          :data-sfw-mask="isMasked(item) ? 'true' : 'false'"
+          :role="item.path ? 'button' : undefined"
+          :tabindex="item.path ? 0 : undefined"
+          @click="activateRecent(item)"
+          @keydown.enter.prevent="activateRecent(item)"
+          @keydown.space.prevent="activateRecent(item)"
         >
           <div class="dash-recent-thumb">
             <img
@@ -589,6 +624,9 @@ onUnmounted(() => {
             />
             <PhVideo v-else-if="isVideoItem(item)" class="dash-recent-video-icon" aria-hidden="true" />
             <component :is="fileIcon(item.filetype)" v-else class="dash-recent-file-icon" />
+            <span v-if="isMasked(item)" class="dash-recent-sfw">
+              <SfwPlate :interactive="false" />
+            </span>
           </div>
           <span class="dash-recent-filename" :title="item.filename">{{ item.filename }}</span>
           <span class="dash-recent-meta">{{ t('admin.dashboard.addedAt') }}: {{ item.added_at }}</span>
@@ -886,6 +924,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: var(--surface3);
+  position: relative;
 }
 
 .dash-recent-thumb img {
@@ -893,6 +932,31 @@ onUnmounted(() => {
   height: 100%;
   object-fit: contain;
   display: block;
+  transition: filter 160ms ease;
+}
+
+/* SFW: the PICTURE is blurred, not the 4:3 box. `filter` keeps the element's
+   layout box, so `contain` still letterboxes exactly as before and the grid does
+   not reflow when the mask lifts. */
+.dash-recent-item[data-sfw-mask='true'] .dash-recent-thumb img {
+  filter: blur(18px) saturate(0.75);
+}
+
+/* The plate is a HINT on a control that already exists (the card itself), so it
+   must not swallow the click that reveals. */
+.dash-recent-sfw {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  pointer-events: none;
+}
+
+.dash-recent-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Видео: плейсхолдер вместо 404-запроса превью. */

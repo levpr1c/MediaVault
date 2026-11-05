@@ -15,6 +15,8 @@ import { useI18n } from 'vue-i18n'
 import { PhArrowsClockwise, PhX } from '@phosphor-icons/vue'
 import { useNotify } from '../../shared/notify'
 import ModalShell from '../../shared/modal/ModalShell.vue'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 
 const { t } = useI18n()
 const { notify } = useNotify()
@@ -106,6 +108,25 @@ function originalOf(item: SampleItem): OriginalItem | undefined {
   return state?.status === 'ok' ? state.original : undefined
 }
 
+/* ── SFW mode ──────────────────────────────────────────────────────────────
+   Both halves of the row are the same comparison, so both are masked by the
+   SAMPLE's own path: revealing one side reveals the pair, and there is exactly
+   one reveal to perform. The box is the reveal (role + keydown on the box, no
+   nested confirm button). The remote box is only masked once its picture has
+   arrived — before that it holds the lookup button, and masking a loading state
+   would hide nothing while making that button unreachable. */
+function isMasked(item: SampleItem): boolean {
+  return isSfwMasked(item.path)
+}
+
+function remoteMasked(item: SampleItem): boolean {
+  return isMasked(item) && !!originalOf(item)
+}
+
+function revealSample(item: SampleItem): void {
+  if (isMasked(item)) revealFile(item.path)
+}
+
 async function load(): Promise<void> {
   loading.value = true
   try {
@@ -194,8 +215,19 @@ defineExpose({ open: openSamples })
           <!-- Left: the file that is on disk right now -->
           <section class="sm-side">
             <div class="sm-side-label">{{ t('admin.database.samplesLocal') }}</div>
-            <div class="sm-box">
+            <div
+              class="sm-box"
+              :data-sfw-mask="isMasked(item) ? 'true' : 'false'"
+              :role="isMasked(item) ? 'button' : undefined"
+              :tabindex="isMasked(item) ? 0 : undefined"
+              @click="revealSample(item)"
+              @keydown.enter.prevent="revealSample(item)"
+              @keydown.space.prevent="revealSample(item)"
+            >
               <img :src="thumbUrl(item)" :alt="item.name" loading="lazy" />
+              <span v-if="isMasked(item)" class="sm-sfw">
+                <SfwPlate :interactive="false" />
+              </span>
             </div>
             <div class="sm-meta">
               <span class="sm-name" :title="item.path">{{ item.name }}</span>
@@ -211,7 +243,12 @@ defineExpose({ open: openSamples })
               <span class="sm-kv">
                 {{ t('admin.database.samplesTags') }}:
                 <template v-if="tagList(item.tags).length">
-                  <span v-for="tag in tagList(item.tags)" :key="tag" class="sm-chip">{{ tag }}</span>
+                  <span
+                    v-for="tag in tagList(item.tags)"
+                    :key="tag"
+                    class="sm-chip"
+                    :data-sfw-mask="isMasked(item) ? 'true' : 'false'"
+                  >{{ tag }}</span>
                 </template>
                 <template v-else>{{ t('admin.database.samplesNoTags') }}</template>
               </span>
@@ -221,7 +258,15 @@ defineExpose({ open: openSamples })
           <!-- Right: the original on the site, fetched on demand -->
           <section class="sm-side">
             <div class="sm-side-label">{{ t('admin.database.samplesRemote') }}</div>
-            <div class="sm-box">
+            <div
+              class="sm-box"
+              :data-sfw-mask="remoteMasked(item) ? 'true' : 'false'"
+              :role="remoteMasked(item) ? 'button' : undefined"
+              :tabindex="remoteMasked(item) ? 0 : undefined"
+              @click="revealSample(item)"
+              @keydown.enter.prevent="revealSample(item)"
+              @keydown.space.prevent="revealSample(item)"
+            >
               <img
                 v-if="originalOf(item)"
                 :src="originalOf(item)!.preview_url || originalOf(item)!.url"
@@ -240,6 +285,9 @@ defineExpose({ open: openSamples })
               <button v-else class="db-btn db-btn-sm sm-lookup" @click="lookup(item)">
                 {{ t('admin.database.samplesLookup') }}
               </button>
+              <span v-if="remoteMasked(item)" class="sm-sfw">
+                <SfwPlate :interactive="false" />
+              </span>
             </div>
             <div v-if="originalOf(item)" class="sm-meta">
               <span class="sm-kv">
@@ -252,7 +300,12 @@ defineExpose({ open: openSamples })
               <span class="sm-kv">
                 {{ t('admin.database.samplesTags') }}:
                 <template v-if="originalOf(item)!.tags.length">
-                  <span v-for="tag in originalOf(item)!.tags" :key="tag" class="sm-chip">{{ tag }}</span>
+                  <span
+                    v-for="tag in originalOf(item)!.tags"
+                    :key="tag"
+                    class="sm-chip"
+                    :data-sfw-mask="remoteMasked(item) ? 'true' : 'false'"
+                  >{{ tag }}</span>
                 </template>
                 <template v-else>{{ t('admin.database.samplesNoTags') }}</template>
               </span>
@@ -332,12 +385,43 @@ defineExpose({ open: openSamples })
   border-radius: 8px;
   overflow: hidden;
   background: var(--surface2);
+  position: relative;
 }
 
 .sm-box img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  transition: filter 160ms ease;
+}
+
+/* SFW: blur the picture and keep the box, so neither pane changes height. */
+.sm-box[data-sfw-mask='true'] img {
+  filter: blur(18px) saturate(0.75);
+}
+
+.sm-box[data-sfw-mask='true'] {
+  cursor: pointer;
+}
+
+.sm-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sm-sfw {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  pointer-events: none;
+}
+
+.sm-chip[data-sfw-mask='true'] {
+  filter: blur(6px);
+  user-select: none;
 }
 
 .sm-placeholder {

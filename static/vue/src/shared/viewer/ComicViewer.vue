@@ -28,7 +28,7 @@
  * POST /api/comics/get как [{page_number, path}], а сами файлы сервит
  * GET /api/media?path=… (SSRF-защищённый SafeFileResponse).
  */
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhBookOpen,
@@ -45,6 +45,8 @@ import {
 import type { ComicPage } from './types'
 import { useReaderMode } from '../../composables/useReaderMode'
 import { useReaderZoom } from '../../composables/useReaderZoom'
+import { isSfwMasked, revealFile } from '../sfw'
+import SfwPlate from '../sfw/SfwPlate.vue'
 
 const props = defineProps<{
   /** Страницы комикса (уже смапленные из ответа /api/comics/get). */
@@ -81,7 +83,71 @@ const {
   onZoomDown, onZoomMove, onZoomUp, onZoomWheel,
 } = useReaderZoom({ currentPageData, isVideoPage, pageUrl })
 
+// ─── SFW mode ───
+/*
+ * The reader is the FULL-SIZE preview, and in admin it sits inside a modal that
+ * opens on a click (`DashboardView` → `FileViewerModal`). It follows the SAME
+ * shared preference the gallery writes, so no second switch exists here.
+ *
+ * ── THE REVEAL IS THE MEDIA ITSELF, PLUS ONE CONFIRM ────────────────────────
+ * A blurred page is not wrapped in a button: the page's own activation already
+ * exists (click → zoom), so a masked click lifts the mask instead of opening the
+ * zoom — the gallery tile's rule. Scroll mode has no per-page activation at all,
+ * so the plate carries the confirm button the shared `Lightbox` also uses; that
+ * is the one keyboard-reachable path, and it lifts the mask on every page the
+ * reader is currently showing.
+ */
+function pageMasked(page: ComicPage | null | undefined): boolean {
+  return isSfwMasked(page?.file_path)
+}
 
+/** The pages on screen right now — lightbox: one; spread: the pair; scroll: all. */
+const sfwPages = computed<ComicPage[]>(() => {
+  if (mode.value === 'scroll') return props.pages
+  if (mode.value === 'spread') return currentSpread.value.map((i) => props.pages[i]).filter(Boolean)
+  return currentPageData.value ? [currentPageData.value] : []
+})
+
+const sfwMasked = computed<boolean>(() => sfwPages.value.some((page) => pageMasked(page)))
+
+function revealSfw(): void {
+  for (const page of sfwPages.value) revealFile(page.file_path)
+}
+
+/** Lightbox page click: reveal first, zoom only once the mask is theirs again. */
+function onPageActivate(): void {
+  if (sfwMasked.value) {
+    revealSfw()
+    return
+  }
+  openZoom()
+}
+
+/** Spread page click: reveal that page instead of zooming it. */
+function onSpreadActivate(page: ComicPage): void {
+  if (pageMasked(page)) {
+    revealFile(page.file_path)
+    return
+  }
+  openZoomFor(page)
+}
+
+/** Every zoom entry point goes through this, so a blurred page cannot be enlarged. */
+function requestZoom(): void {
+  if (sfwMasked.value) {
+    revealSfw()
+    return
+  }
+  openZoom()
+}
+
+function requestZoomIn(): void {
+  if (sfwMasked.value) {
+    revealSfw()
+    return
+  }
+  zoomIn()
+}
 
 // ─── Клавиатура ───
 function onKeydown(e: KeyboardEvent): void {
@@ -113,7 +179,7 @@ function onKeydown(e: KeyboardEvent): void {
     stepBack()
   } else if (e.key === '+' || e.key === '=') {
     e.preventDefault()
-    zoomIn()
+    requestZoomIn()
   } else if (e.key === '-' || e.key === '_') {
     e.preventDefault()
     zoomOut()
@@ -131,7 +197,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="cv-root" :class="`cv-mode-${mode}`">
+  <div class="cv-root" :class="`cv-mode-${mode}`" :data-sfw-mask="sfwMasked ? 'true' : 'false'">
     <div class="cv-stage" @scroll.passive="onStageScroll">
       <!-- ── Навигация (lightbox + spread) ── -->
       <button
@@ -161,6 +227,7 @@ onUnmounted(() => {
             :key="`v-${currentPage}`"
             :src="pageUrl(currentPageData)"
             class="cv-page-video"
+            :data-sfw-mask="pageMasked(currentPageData) ? 'true' : 'false'"
             controls
             preload="metadata"
             @loadedmetadata="onPageImgLoad"
@@ -172,10 +239,11 @@ onUnmounted(() => {
             :src="pageUrl(currentPageData)"
             :alt="t('mv.viewer.pageAlt', 'Page {n}', { named: { n: currentPage } })"
             class="cv-page-img"
+            :data-sfw-mask="pageMasked(currentPageData) ? 'true' : 'false'"
             draggable="false"
             @load="onPageImgLoad"
             @error="onPageImgLoad"
-            @click="openZoom"
+            @click="onPageActivate"
           />
           <div v-else class="cv-no-pages">
             <PhBookOpen :size="40" />
@@ -194,6 +262,7 @@ onUnmounted(() => {
             v-if="isVideoPage(props.pages[pageIdx])"
             :src="pageUrl(props.pages[pageIdx])"
             :class="{ 'cv-spread-video': true, 'cv-spread-video--single': currentSpread.length === 1 }"
+            :data-sfw-mask="pageMasked(props.pages[pageIdx]) ? 'true' : 'false'"
             controls
             preload="metadata"
             @loadedmetadata="onSpreadPageLoad(props.pages[pageIdx])"
@@ -204,10 +273,11 @@ onUnmounted(() => {
             :src="pageUrl(props.pages[pageIdx])"
             :alt="t('mv.viewer.pageAlt', 'Page {n}', { named: { n: pageIdx + 1 } })"
             :class="{ 'cv-spread-img': true, 'cv-spread-img--single': currentSpread.length === 1 }"
+            :data-sfw-mask="pageMasked(props.pages[pageIdx]) ? 'true' : 'false'"
             draggable="false"
             @load="onSpreadPageLoad(props.pages[pageIdx])"
             @error="onSpreadPageLoad(props.pages[pageIdx])"
-            @click="openZoomFor(props.pages[pageIdx])"
+            @click="onSpreadActivate(props.pages[pageIdx])"
           />
         </template>
         <div v-if="pageLoading" class="cv-page-shimmer">
@@ -227,6 +297,7 @@ onUnmounted(() => {
             v-if="isVideoPage(page)"
             :src="pageUrl(page)"
             class="cv-scroll-video"
+            :data-sfw-mask="pageMasked(page) ? 'true' : 'false'"
             controls
             preload="metadata"
             @loadedmetadata="onScrollImgLoad(page.file_path)"
@@ -238,12 +309,26 @@ onUnmounted(() => {
             :alt="t('mv.viewer.pageAlt', 'Page {n}', { named: { n: i + 1 } })"
             loading="lazy"
             class="cv-scroll-img"
+            :data-sfw-mask="pageMasked(page) ? 'true' : 'false'"
             draggable="false"
             @load="onScrollImgLoad(page.file_path)"
             @error="onScrollImgLoad(page.file_path)"
           />
         </div>
       </div>
+    </div>
+
+    <!--
+      ── SFW plate ──
+      The reader's media is not a button, and scroll mode has no per-page
+      activation, so the confirm lives here — the same answer the shared
+      `Lightbox` uses for its full-size preview. The layer itself is inert, so it
+      can never swallow a click meant for the page beneath it.
+    -->
+    <div v-if="sfwMasked" class="cv-sfw" data-testid="cv-sfw">
+      <span class="cv-sfw__plate">
+        <SfwPlate @reveal="revealSfw" />
+      </span>
     </div>
 
     <!-- ── Зум-оверлей ── -->
@@ -262,6 +347,7 @@ onUnmounted(() => {
         :src="zoomImgSrc"
         :style="zoomStyle"
         class="cv-zoom-img"
+        :data-sfw-mask="sfwMasked ? 'true' : 'false'"
         draggable="false"
         alt=""
       />
@@ -303,7 +389,7 @@ onUnmounted(() => {
           type="button"
           :title="t('mv.viewer.fullscreen', 'Full screen')"
           :aria-label="t('mv.viewer.fullscreen', 'Full screen')"
-          @click="openZoom"
+          @click="requestZoom"
         >
           <PhArrowsOut :size="17" />
         </button>
@@ -336,7 +422,7 @@ onUnmounted(() => {
           type="button"
           :title="t('mv.viewer.zoomIn', 'Zoom in')"
           :aria-label="t('mv.viewer.zoomIn', 'Zoom in')"
-          @click="zoomIn"
+          @click="requestZoomIn"
         >
           <PhMagnifyingGlassPlus :size="17" />
         </button>
@@ -355,6 +441,37 @@ onUnmounted(() => {
   background: var(--v2c-bg);
   color: var(--v2c-on-surface);
   overflow: hidden;
+}
+
+/* ─── SFW mode ───
+   The PICTURE is blurred and the box it lives in is untouched, so `max-width` /
+   `max-height` still resolve and the stage cannot reflow when the mask lifts.
+   `blur` is used rather than `opacity` because the media must stay recognizable
+   as "a photo is here" without being readable. */
+.cv-page-img[data-sfw-mask='true'],
+.cv-page-video[data-sfw-mask='true'],
+.cv-spread-img[data-sfw-mask='true'],
+.cv-spread-video[data-sfw-mask='true'],
+.cv-scroll-img[data-sfw-mask='true'],
+.cv-scroll-video[data-sfw-mask='true'],
+.cv-zoom-img[data-sfw-mask='true'] {
+  filter: blur(26px) saturate(0.8);
+}
+
+/* Above the stage, below `.cv-toolbar` (9999): the reader's own controls stay
+   reachable while the mask is up. The layer itself is inert so it cannot swallow
+   a click meant for the page; only the plate inside is interactive. */
+.cv-sfw {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.cv-sfw__plate {
+  pointer-events: auto;
 }
 
 .cv-stage {

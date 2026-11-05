@@ -24,6 +24,8 @@ import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import { useNotify } from '../../shared/notify'
 import ModalShell from '../../shared/modal/ModalShell.vue'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 
 const { t } = useI18n()
 const { notify } = useNotify()
@@ -107,6 +109,27 @@ function tagList(tags: string | null | undefined): string[] {
 
 function isVideo(f: DupFile): boolean {
   return f.type === 'video'
+}
+
+/* ── SFW mode ──────────────────────────────────────────────────────────────
+   Both sides of a comparison are masked: the vision of this modal is two
+   pictures side by side, and masking only one side would show the same explicit
+   photo through its duplicate. The box itself is the reveal — there is no nested
+   confirm button, because the box is not a button and the gallery's rule is the
+   one that applies here too: first activation reveals, keyboard included.
+   A video renders a text placeholder (`/api/thumbnail` has no video path), so
+   there is no picture to hide and nothing is masked. */
+function showsThumb(f: DupFile): boolean {
+  return !isVideo(f) && !brokenThumbs[f.path]
+}
+
+function isMasked(f: DupFile): boolean {
+  return showsThumb(f) && isSfwMasked(f.path)
+}
+
+function revealDup(f: DupFile): void {
+  if (!isMasked(f)) return
+  revealFile(f.path)
 }
 
 function stateOf(g: DupGroup): DupChoice {
@@ -265,7 +288,15 @@ defineExpose({ open: openFindDuplicates })
                 }"
                 :data-dup-path="f.path"
               >
-                <div class="dp-box">
+                <div
+                  class="dp-box"
+                  :data-sfw-mask="isMasked(f) ? 'true' : 'false'"
+                  :role="isMasked(f) ? 'button' : undefined"
+                  :tabindex="isMasked(f) ? 0 : undefined"
+                  @click="revealDup(f)"
+                  @keydown.enter.prevent="revealDup(f)"
+                  @keydown.space.prevent="revealDup(f)"
+                >
                   <img
                     v-if="!isVideo(f) && !brokenThumbs[f.path]"
                     :src="thumbUrl(f)"
@@ -274,6 +305,9 @@ defineExpose({ open: openFindDuplicates })
                     @error="brokenThumbs[f.path] = true"
                   />
                   <span v-else class="dp-placeholder">{{ f.type || '—' }}</span>
+                  <span v-if="isMasked(f)" class="dp-sfw">
+                    <SfwPlate :interactive="false" />
+                  </span>
                 </div>
 
                 <div class="dp-meta">
@@ -289,7 +323,12 @@ defineExpose({ open: openFindDuplicates })
                   <span class="dp-kv dp-tags">
                     {{ t('admin.database.dupTags') }}:
                     <template v-if="tagList(f.tags).length">
-                      <span v-for="tag in tagList(f.tags)" :key="tag" class="dp-chip">{{ tag }}</span>
+                      <span
+                        v-for="tag in tagList(f.tags)"
+                        :key="tag"
+                        class="dp-chip"
+                        :data-sfw-mask="isMasked(f) ? 'true' : 'false'"
+                      >{{ tag }}</span>
                     </template>
                     <template v-else>{{ t('admin.database.dupNoTags') }}</template>
                   </span>
@@ -433,12 +472,46 @@ defineExpose({ open: openFindDuplicates })
   border-radius: 6px;
   overflow: hidden;
   background: var(--surface2);
+  position: relative;
 }
 
 .dp-box img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  transition: filter 160ms ease;
+}
+
+/* SFW: the picture, not the box. `filter` keeps the box, so the row's height is
+   unchanged and only the content is hidden. */
+.dp-box[data-sfw-mask='true'] img {
+  filter: blur(18px) saturate(0.75);
+}
+
+.dp-box[data-sfw-mask='true'] {
+  cursor: pointer;
+}
+
+.dp-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dp-sfw {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  pointer-events: none;
+}
+
+/* Tags are blurred with `filter`, not removed: the metrics survive, so the row
+   cannot reflow, and `user-select` stops a masked label being copied out. */
+.dp-chip[data-sfw-mask='true'] {
+  filter: blur(6px);
+  user-select: none;
 }
 
 .dp-placeholder {

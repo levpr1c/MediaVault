@@ -27,6 +27,8 @@ import { useI18n } from 'vue-i18n'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import type { LightboxFile } from '../../../components/Lightbox.vue'
+import { isSfwMasked, revealFile } from '../../../shared/sfw'
+import SfwVeil from '../../../shared/sfw/SfwVeil.vue'
 import VideoBadge from '../common/VideoBadge.vue'
 import { CATEGORY_COLORS, chipStyle } from '../tagfetch/categoryColors'
 import { errorText, notify, parseTags, readApiError } from '../../utils'
@@ -251,6 +253,25 @@ function openLightbox(file: GalleryFile): void {
     // lightbox not available on this page
   }
 }
+
+/**
+ * ── SFW: THE CARD IS ITS OWN REVEAL ──────────────────────────────────────────
+ * While the shared switch is on and this path has not been opened yet, a click
+ * LIFTS THE MASK and opens nothing — the second click opens the lightbox exactly
+ * as it always did. The card is an `<article>` with no nested button, so unlike
+ * the gallery tile there is no "button in a button" trap to dodge; the veil
+ * (`SfwVeil`) is `pointer-events: none` and this handler is the only activation.
+ *
+ * Drop-to-tag still works while masked: dragging a chip onto a card writes tags
+ * through `/api/tags` and is not a reveal, so it is left untouched.
+ */
+function activateCard(file: GalleryFile): void {
+  if (isSfwMasked(file.path)) {
+    revealFile(file.path)
+    return
+  }
+  openLightbox(file)
+}
 </script>
 
 <template>
@@ -318,7 +339,8 @@ function openLightbox(file: GalleryFile): void {
         <template #default="{ item }">
           <article
             class="tm-card fx-corner"
-            @click="openLightbox(item)"
+            :data-sfw-mask="isSfwMasked(item.path) ? 'true' : 'false'"
+            @click="activateCard(item)"
             @dragover.prevent="onDragOver"
             @drop="onDrop($event, item.path)"
           >
@@ -335,6 +357,7 @@ function openLightbox(file: GalleryFile): void {
                 @error="markThumbLoaded(item.path)"
               >
               <VideoBadge v-if="isVideo(item)" />
+              <SfwVeil v-if="isSfwMasked(item.path)" />
             </div>
 
             <div class="tm-card-info">

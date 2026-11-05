@@ -406,6 +406,10 @@
       "internet": "Internet",
       "tagfetch": "Tag Fetch"
     },
+    "sfw": {
+      "label": "SFW mode",
+      "hint": "Hides media previews and tag names until you reveal them"
+    },
     "common": {
       "all": "All",
       "cancel": "Cancel",
@@ -651,7 +655,7 @@
       "sidebarHide": "Hide sidebar",
       "tagsEmpty": "No tags",
       "tagsMore": "+{n} more",
-      "sfwLabel": "Hide previews",
+      "sfwLabel": "SFW mode",
       "toolbarLabel": "Gallery settings",
       "toolbarMore": "Show the rest of the filters",
       "groupDensity": "Density",

@@ -23,8 +23,11 @@ import { useI18n } from 'vue-i18n'
 import { PhPlusCircle } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import ComicPageViewer from '../ComicPageViewer.vue'
+import { isSfwMasked, revealFile } from '../../../shared/sfw'
+import SfwVeil from '../../../shared/sfw/SfwVeil.vue'
 import { CATEGORY_COLORS } from '../tagfetch/categoryColors'
 import { useComicsTagging } from '../../composables/useComicsTagging'
+import type { ComicListItem } from '../../composables/useComicsTagging'
 import type { CategoryVm } from './tab-types'
 
 const props = defineProps<{
@@ -115,6 +118,23 @@ function onTagSearchUpdate(value: string): void {
   tagSearch.value = value
 }
 
+/**
+ * ── SFW: cover first, viewer second ─────────────────────────────────────────
+ * A masked cover reveals on this card's own activation and the page viewer does
+ * NOT open; the next activation (click or Enter on the card's `role="button"`)
+ * behaves exactly as before. The veil is `pointer-events: none`, so no second
+ * activation target is layered onto the card and its hover toolbar / merge
+ * control keep their own clicks. Identity is the cover path, because that is
+ * the only path this row carries.
+ */
+function onComicActivate(comic: ComicListItem): void {
+  if (isSfwMasked(comic.cover)) {
+    revealFile(comic.cover ?? '')
+    return
+  }
+  openComic(comic)
+}
+
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
 // Component mounts only while the comics tab is active → lazy-load here
@@ -150,8 +170,9 @@ onMounted(() => {
             role="button"
             tabindex="0"
             :aria-label="comic.title"
-            @click="openComic(comic)"
-            @keydown.enter.prevent="openComic(comic)"
+            :data-sfw-mask="isSfwMasked(comic.cover) ? 'true' : 'false'"
+            @click="onComicActivate(comic)"
+            @keydown.enter.prevent="onComicActivate(comic)"
             @dragover.prevent="onComicsDragOver"
             @drop="onComicsDrop($event, comic)"
           >
@@ -172,6 +193,7 @@ onMounted(() => {
               >
                 {{ comic.source }}
               </span>
+              <SfwVeil v-if="isSfwMasked(comic.cover)" />
             </div>
 
             <div class="tm-comic-info">

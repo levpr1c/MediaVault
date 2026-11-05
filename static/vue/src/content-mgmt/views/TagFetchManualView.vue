@@ -34,6 +34,8 @@ import FolderPicker from '../components/tagfetch/FolderPicker.vue'
 import FileBrowser, { type FilterMode, type SortMode } from '../components/tagfetch/FileBrowser.vue'
 import { CATEGORY_COLORS, CATEGORY_LABELS, chipBg } from '../components/tagfetch/categoryColors'
 import type { BrowseEntry } from '../components/tagfetch/auto-types'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 import { esc, notify, errorText, readApiError } from '../utils'
 import { useHoverPopup } from '../composables/useHoverPopup'
 import { useManualSave, type FetchFileResponse } from '../composables/useManualSave'
@@ -326,6 +328,27 @@ function openInLightbox(): void {
   }
 }
 
+/**
+ * ── SFW: ONE REVEAL PER FILE, AND IT OPENS NOTHING ──────────────────────────
+ * `selected` is this page's unit: the thumb, both site previews and the DB tag
+ * panel all describe the SAME file, so they share one mask key (`rel_path`) and
+ * one reveal. The thumb is already a `<button>`, so it is the reveal — first
+ * press lifts the mask, second press opens the lightbox as before. The site
+ * previews have no control of their own (they are remote images, not files in
+ * the library), which is why they carry the passive `SfwVeil`: a second button
+ * inside a panel that already has five would be one confirm dialogue per card.
+ */
+const selectedMasked = computed<boolean>(() => isSfwMasked(selected.value?.rel_path))
+
+function onThumbActivate(): void {
+  const path = selected.value?.rel_path
+  if (isSfwMasked(path)) {
+    revealFile(path ?? '')
+    return
+  }
+  openInLightbox()
+}
+
 // ── Actions ──────────────────────────────────────────────────────────────────
 
 /** GET /api/fetch_file — look up tags by MD5 on Rule34 and Danbooru. */
@@ -456,6 +479,7 @@ onUnmounted(() => {
             v-if="hoverPath"
             key="tfm-hpop"
             class="tfm-hpop glass-panel"
+            :data-sfw-mask="isSfwMasked(hoverPath) ? 'true' : 'false'"
             :style="{ top: `${hoverTop}px` }"
             :initial="{ opacity: 0, scale: 0.92 }"
             :animate="{ opacity: 1, scale: 1 }"
@@ -469,6 +493,7 @@ onUnmounted(() => {
               :alt="esc(hoverName)"
               class="tfm-hpop-img"
             />
+            <SfwVeil v-if="isSfwMasked(hoverPath)" />
           </motion.div>
         </AnimatePresence>
       </aside>
@@ -483,7 +508,12 @@ onUnmounted(() => {
         <template v-else>
           <!-- Selected file card (actions live inside, under the meta) -->
           <div class="tfm-file-card glass-panel">
-            <button type="button" class="tfm-thumb" @click="openInLightbox">
+            <button
+              type="button"
+              class="tfm-thumb"
+              :data-sfw-mask="selectedMasked ? 'true' : 'false'"
+              @click="onThumbActivate"
+            >
               <img
                 v-if="!isVideoSelected"
                 :src="thumbUrl"
@@ -495,6 +525,7 @@ onUnmounted(() => {
                 <PhFileVideo :size="96" />
                 <span class="tfm-video-badge">{{ t('cm.tagfetch.video') }}</span>
               </div>
+              <SfwVeil v-if="selectedMasked" />
             </button>
             <div class="tfm-file-body">
               <div class="tfm-file-meta">
@@ -571,7 +602,7 @@ onUnmounted(() => {
                 <span>{{ t('cm.tagfetch.sourceR34') }}</span>
                 <span v-if="fetchedData" class="tfm-count">{{ r34Tags.length }}</span>
               </div>
-              <div class="tfm-source-body">
+              <div class="tfm-source-body" :data-sfw-mask="selectedMasked ? 'true' : 'false'">
                 <template v-if="fetching">
                   <div class="tfm-state">
                     <PhCircleNotch :size="16" class="tfm-spin" :aria-hidden="true" />
@@ -582,6 +613,7 @@ onUnmounted(() => {
                   <div class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.notFetched') }}</div>
                 </template>
                 <template v-else>
+                  <SfwVeil v-if="selectedMasked" />
                   <img
                     v-if="r34Image && !r34ImgBroken"
                     :src="r34Image"
@@ -620,7 +652,7 @@ onUnmounted(() => {
                 <span>{{ t('cm.tagfetch.sourceDan') }}</span>
                 <span v-if="fetchedData" class="tfm-count">{{ danTotal }}</span>
               </div>
-              <div class="tfm-source-body">
+              <div class="tfm-source-body" :data-sfw-mask="selectedMasked ? 'true' : 'false'">
                 <template v-if="fetching">
                   <div class="tfm-state">
                     <PhCircleNotch :size="16" class="tfm-spin" :aria-hidden="true" />
@@ -631,6 +663,7 @@ onUnmounted(() => {
                   <div class="tfm-state tfm-state--dim">{{ t('cm.tagfetch.notFetched') }}</div>
                 </template>
                 <template v-else>
+                  <SfwVeil v-if="selectedMasked" />
                   <img
                     v-if="danImage && !danImgBroken"
                     :src="danImage"
@@ -1110,6 +1143,8 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 10px;
   padding: 12px;
+  /* Positioned box for the SFW veil (`SfwVeil` is `inset: 0` absolute). */
+  position: relative;
 }
 
 .tfm-preview-img {

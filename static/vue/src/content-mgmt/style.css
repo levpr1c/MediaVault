@@ -520,6 +520,39 @@ a:hover {
   outline-offset: 1px;
 }
 
+/* ═══ SFW mode — the client-side mask ═══
+   One rule per surface family, because every masked thing in this build is
+   already a class: `.cm-chip` (tags sidebar, file cards, page viewer, scan
+   results) and `.tfm-chip` (manual-fetch tag lists, which never adopted the
+   global recipe). The media rule keys on a `data-sfw-mask` attribute the
+   component puts on the BOX it owns, so a card can be masked while the panel
+   around it is not.
+
+   Both are `filter`, not `display` / `visibility`: the box survives, so a
+   masonry card does not collapse and re-flow the wall, the tag list does not
+   jump under the pointer, and the text stays in the DOM (screen-reader order
+   and copy-paste targets are unchanged). `user-select: none` keeps a frosted
+   label from being scraped out of the page anyway.
+
+   Rooted at `<html>` rather than at `.cm-shell` because `ComicPageViewer` and
+   the comic edit modal Teleport to `<body>` — a shell-scoped selector would
+   leave exactly those surfaces unmasked. `ContentMgmtApp.vue` owns the
+   attribute; nothing else writes it.
+
+   Literal 22px / 6px mirror the gallery's two mask depths: the preview is a
+   photograph (heavy), a tag is text (light enough to keep its shape). */
+html[data-sfw='true'] .cm-chip,
+html[data-sfw='true'] .tfm-chip,
+html[data-sfw='true'] .tc-chip {
+  filter: blur(6px);
+  user-select: none;
+}
+
+html[data-sfw='true'] [data-sfw-mask='true'] img,
+html[data-sfw='true'] [data-sfw-mask='true'] video {
+  filter: blur(22px) saturate(0.75);
+}
+
 /* ═══ Signature utilities (T13, m3-prismatic-restyle) ═══
    Atmosphere blobs + corner highlights + prism text. Всё движение
    гейтится тройным блоком prefers-reduced-motion в конце файла. */

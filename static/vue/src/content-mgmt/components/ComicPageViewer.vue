@@ -18,6 +18,8 @@ import { useI18n } from 'vue-i18n'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import ModalShell from '../../shared/modal/ModalShell.vue'
+import { isSfwMasked, revealFile, sfwCopy } from '../../shared/sfw'
+import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 import { chipStyle } from './tagfetch/categoryColors'
 import type { ComicPage } from '../../shared/viewer/types'
 
@@ -103,6 +105,29 @@ const currentPagePath = computed(() => {
   return page ? (props.thumbnailUrl?.(page.path) ?? '') : ''
 })
 
+/**
+ * ── SFW: THE TAGGER'S PAGE, NOT THE READER'S ────────────────────────────────
+ * Only TAGGER mode is masked. Its page is a plain `<img>` between two nav
+ * buttons: nothing zooms it, nothing pans it, so a mask over it cannot fight a
+ * gesture that is not there. PREVIEW mode wraps the shared `ComicViewer`, whose
+ * zoom / pan / spread flow belongs to the reader and to four other builds — a
+ * filter injected from here would land on that component's own layout, so the
+ * mask stops at the catalog cover that opened it (see `ComicsEditorView.vue`).
+ *
+ * The reveal is ONE extra control over the page, only while masked: the page has
+ * no button of its own and the nav buttons must stay reachable, so the overlay
+ * is a sibling of the image, not a wrapper around the nav. `SfwPlate` is the
+ * passive variant inside it — a plate with its own confirm button would be a
+ * button inside this button.
+ */
+const currentPageFile = computed<string>(() => props.pages?.[props.currentPageIndex]?.path ?? '')
+
+const currentPageMasked = computed<boolean>(() => isSfwMasked(currentPageFile.value))
+
+function revealCurrentPage(): void {
+  revealFile(currentPageFile.value)
+}
+
 function onTagInput(event: Event): void {
   emit('update:tagSearch', (event.target as HTMLInputElement).value)
 }
@@ -165,12 +190,33 @@ watch(() => props.show, (open) => {
               >
                 {{ t('cm.tags.prevPage') }}
               </button>
-              <img
-                v-if="currentPagePath"
-                :src="currentPagePath"
-                class="cpv-page-image"
-                :alt="title"
+              <div
+                class="cpv-page-frame"
+                :data-sfw-mask="currentPageMasked ? 'true' : 'false'"
               >
+                <img
+                  v-if="currentPagePath"
+                  :src="currentPagePath"
+                  class="cpv-page-image"
+                  :alt="title"
+                >
+                <!--
+                  The reveal. A sibling of the image, never a wrapper around the
+                  two nav buttons: those must keep their own activation. The
+                  plate inside is the passive variant, so this button holds text
+                  and no second button.
+                -->
+                <button
+                  v-if="currentPageMasked"
+                  type="button"
+                  class="cpv-page-reveal"
+                  data-testid="cpv-sfw-reveal"
+                  :aria-label="sfwCopy().label"
+                  @click="revealCurrentPage"
+                >
+                  <SfwPlate :interactive="false" />
+                </button>
+              </div>
               <button
                 type="button"
                 class="cpv-page-nav"
@@ -426,12 +472,43 @@ watch(() => props.show, (open) => {
   outline-offset: 1px;
 }
 
+.cpv-page-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+}
+
 .cpv-page-image {
   flex: 1;
   min-width: 0;
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--radius-chip);
+}
+
+/* SFW: the page's reveal. It sits OVER the photograph only, so the two nav
+   buttons beside the frame keep their own hit areas. Transparent by design —
+   the visible stamp is the passive `SfwPlate` it centres. */
+.cpv-page-reveal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.cpv-page-reveal:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* ── Tag panel: a flat surface inside the glass, separated by a hairline ── */

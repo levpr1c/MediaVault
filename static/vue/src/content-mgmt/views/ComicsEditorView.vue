@@ -47,6 +47,8 @@ import PageFilmstrip from '../components/comics/PageFilmstrip.vue'
 import type { FilmstripItem } from '../components/comics/PageFilmstrip.vue'
 import { getComic } from '../api/comics'
 import type { ComicDetail, ComicListItem } from '../api/comics'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 import { useComicsStore } from '../stores/useComicsStore'
 import { useComicsJob } from '../composables/useComicsJob'
 import { useMergeSelection } from '../composables/useMergeSelection'
@@ -110,6 +112,27 @@ function openPageViewer(path: string): void {
   if (!url) return
   viewerPageUrl.value = url
   viewerShow.value = true
+}
+
+/**
+ * ── SFW: the cover reveals before the preview opens ─────────────────────────
+ * The card's activation normally opens the single-page preview, which is the
+ * `ComicViewer` wrapper — it has its own zoom / pan / page flow, so the mask
+ * stops HERE, at the cover, rather than inside the reader. A masked cover lifts
+ * on the card's own activation (the cover is already `role="button"`; the veil
+ * never takes the pointer) and the next activation opens the preview as before.
+ *
+ * The page-picker cells in the edit modal are deliberately NOT masked: they are
+ * a selection surface whose whole job is "which of these do I add", and a mask
+ * that must be lifted per cell before the cell can be judged makes the picker
+ * unusable. Recorded as a known gap rather than half-done.
+ */
+function onCoverActivate(cover: string | null): void {
+  if (isSfwMasked(cover)) {
+    revealFile(cover ?? '')
+    return
+  }
+  openPageViewer(cover ?? '')
 }
 
 function closeViewer(): void {
@@ -546,8 +569,9 @@ defineExpose({ openPageViewer, comicThumb })
             role="button"
             tabindex="0"
             :aria-label="item.title"
-            @click="openPageViewer(item.cover ?? '')"
-            @keydown.enter.prevent="openPageViewer(item.cover ?? '')"
+            :data-sfw-mask="isSfwMasked(item.cover) ? 'true' : 'false'"
+            @click="onCoverActivate(item.cover)"
+            @keydown.enter.prevent="onCoverActivate(item.cover)"
           >
             <img
               v-if="comicThumb(item.cover)"
@@ -559,6 +583,8 @@ defineExpose({ openPageViewer, comicThumb })
             <div v-else class="cm-comic-fallback">
               <PhBookOpen :size="36" :aria-hidden="true" />
             </div>
+
+            <SfwVeil v-if="isSfwMasked(item.cover)" />
 
             <span
               v-if="sourceColor(item.source)"

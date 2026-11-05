@@ -595,6 +595,30 @@
   opacity: 1;
 }
 
+/* ---------- SFW mode: THE PANEL'S OWN CHIPS ----------
+   `GalleryTile.vue` blurs `.gv-chip` with `.gv-tile[data-sfw-mask='true'] .gv-chip`
+   and the lightbox does the same with `.shared-lightbox[data-sfw-mask='true']
+   .tag-chip`. Those two selectors reach a tile's caption strip and the lightbox's
+   tag row — and NOT this file, because these chips have no tile and no
+   `data-sfw-mask` ancestor: `GallerySidebar.vue` renders them itself, from the
+   store, which is why the sidebar's tags stayed legible in the SFW screenshot
+   while every caption behind the panel was frosted.
+
+   The state therefore rides the panel's ROOT (`:data-sfw` in the SFC), and the
+   mask is the same `filter` the other two use: it keeps the chip's box, so
+   `.gv-chips` does not reflow and the panel does not jump under the pointer when
+   the switch flips. `user-select: none` is the second half — a frosted label
+   could otherwise still be copied out of the DOM.
+
+   No hover/focus exception: the mode's whole contract is "nothing is legible
+   until you turn it off", and the switch that turns it off sits five rows above
+   these chips in the same panel. A chip that unblurred on hover would unmask the
+   tag to anyone who simply rested the pointer on the panel. */
+.gv-sidebar[data-sfw='true'] .gv-chip {
+  filter: blur(6px);
+  user-select: none;
+}
+
 /* ── THE COUNTER TAKES THE BODY FACE, AND SAYS SO ITSELF (2026-10-14) ────────────
    The owner's call: «Unvounded для ЗАГОЛОВКА ТАМ, для лого, а не для писанины».
    The `(N)` on every chip is the densest run of small text in the control panel, so

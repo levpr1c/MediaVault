@@ -61,6 +61,8 @@ import { useI18n } from 'vue-i18n'
 import { PhFileVideo, PhImages } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import VideoBadge from '../common/VideoBadge.vue'
+import { isSfwMasked, revealFile } from '../../../shared/sfw'
+import SfwVeil from '../../../shared/sfw/SfwVeil.vue'
 import { CATEGORY_COLORS, chipBg } from './categoryColors'
 import type { AutoResultItem } from './auto-types'
 
@@ -177,6 +179,22 @@ function openLightbox(item: AutoResultItem): void {
   }
 }
 
+/**
+ * ── SFW: the scan card reveals before it opens ──────────────────────────────
+ * Same answer as the gallery tile and the files grid: while the shared switch is
+ * on and this file has not been opened yet, an activation lifts the mask and
+ * opens nothing. The card is a plain `<div>` (not a button), so there is no
+ * nested-control trap; the plate is the passive `SfwVeil`, which never takes the
+ * pointer. Identity is `file_path` — the same path the lightbox is opened with.
+ */
+function activateCard(item: AutoResultItem): void {
+  if (isSfwMasked(item.file_path)) {
+    revealFile(item.file_path)
+    return
+  }
+  openLightbox(item)
+}
+
 /** Auto-scroll to bottom when enabled. */
 watch(() => props.results.length, () => {
   if (!props.autoScroll) return
@@ -199,7 +217,11 @@ watch(() => props.results.length, () => {
       append
     >
       <template #default="{ item }">
-        <div class="arg-card file-card fx-corner" @click="openLightbox(item)">
+        <div
+          class="arg-card file-card fx-corner"
+          :data-sfw-mask="isSfwMasked(item.file_path) ? 'true' : 'false'"
+          @click="activateCard(item)"
+        >
           <!-- Thumbnail / video badge -->
           <div class="arg-thumb">
             <div v-show="item.thumbUrl && !isThumbLoaded(item.rel_path)" class="arg-thumb-skeleton"></div>
@@ -222,6 +244,8 @@ watch(() => props.results.length, () => {
 
             <!-- Status badge -->
             <span class="arg-badge" :class="statusClass(item)">{{ statusLabel(item) }}</span>
+
+            <SfwVeil v-if="isSfwMasked(item.file_path)" />
           </div>
 
           <!-- Info -->

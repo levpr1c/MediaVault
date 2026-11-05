@@ -129,6 +129,7 @@ function isSelected(tag: string): boolean {
     :class="{ 'gv-sidebar--collapsed': !open }"
     data-slot="sidebar"
     :data-open="open"
+    :data-sfw="sfwOn ? 'true' : 'false'"
   >
     <!--
       Drawer scrim. `display: none` above 600px — the sidebar is a column beside

@@ -1,16 +1,38 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useRipple } from '../shared/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 import AppHeader from '../shared/AppHeader.vue'
 import BrandWordmark from '../shared/BrandWordmark.vue'
+import { sfwEnabled } from '../shared/sfw'
+import SfwToggle from './components/SfwToggle.vue'
 import GlyphIcon from './components/common/GlyphIcon.vue'
 import type { GlyphName } from './glyphs'
 
 const route = useRoute()
 const { t, locale } = useI18n()
+
+/* ── SFW mode, as an ATTRIBUTE ON <html> ──────────────────────────────────────
+   The mask is CSS (`content-mgmt/style.css`), and the only selectors that can
+   reach EVERY masked surface are rooted at the document, not at `.cm-shell`:
+   `ComicPageViewer` and the comic edit modal `Teleport to="body"`, so a rule
+   scoped to the shell would leave the page viewer's photograph and chips
+   unmasked — the screen where masking matters most.
+
+   `<html>` already carries the build's two other global display attributes
+   (`data-theme`, and the legacy `data-effects-level` switch), so the mode joins
+   that vocabulary instead of inventing a second one. It is written from ONE
+   place — this shell — and removed on unmount, and nothing reads it except the
+   stylesheet. No request, no settings key: `sfwEnabled` is the shared module's
+   `ref`, persisted as one `localStorage` byte by `@/shared/sfw`.
+*/
+const sfwOn = computed<boolean>(() => sfwEnabled.value)
+
+watchEffect(() => {
+  document.documentElement.dataset.sfw = sfwOn.value ? 'true' : 'false'
+})
 
 /* Тема: голый toggle — вызывается из onThemeWavePeak (колбэк startViewTransition). */
 const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light')
@@ -120,6 +142,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  // The shell owns the mode's stylesheet hook; leave no attribute behind.
+  delete document.documentElement.dataset.sfw
 })
 </script>
 
@@ -148,6 +172,16 @@ onBeforeUnmount(() => {
           <GlyphIcon :name="item.glyph" class="cm-nav-icon fx-spring" :size="18" />
           <span class="cm-nav-label">{{ t(item.labelKey) }}</span>
         </RouterLink>
+      </template>
+      <!--
+        SFW mode sits in the header ACTIONS, not the nav: it is not a
+        destination, and the nav slot is what this app seizes for its five
+        routes. This header is only rendered below a 2:1 aspect ratio, so the
+        SAME control is mounted again in the sidebar footer below — exactly how
+        theme / language / home already exist once per chrome variant.
+      -->
+      <template #actions>
+        <SfwToggle />
       </template>
     </AppHeader>
 
@@ -188,6 +222,10 @@ onBeforeUnmount(() => {
       </nav>
 
       <div class="cm-sidebar-footer">
+        <!-- Same control as the header's: this rail is the chrome above 2:1,
+             where the header is hidden. Icon-only here — the footer is three
+             32px buttons wide. -->
+        <SfwToggle icon-only />
         <button
           class="cm-theme-btn"
           type="button"

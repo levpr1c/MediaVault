@@ -20,23 +20,27 @@
 // `useGalleryWallTags.ts` was written to prevent. There is no downloads control
 // either: `GalleryView.vue:56` bans it from this view, twice, by name.
 //
-// ── WHY THE ACTIVE STATE IS OUTLINED, NOT FILLED ──────────────────────────────
-// `GalleryToolbar.vue:193-198`, verbatim and deliberate. A filled pill per group
-// turns a hairline strip into a row of lozenges, and the reference's own header
-// (`GalleryToolbar.vue:1-17`) calls the surface "a hairline". The transparent
-// resting border is what keeps every button the same box whether or not it is the
-// active one, so choosing a value cannot reflow the row — also `:172-171`.
+// ── WHY THE ACTIVE STATE IS A PLATE (owner, 2026-11-05) ────────────────────────
+// It used to be an accent OUTLINE on a transparent ground, transcribed from the
+// deleted `GalleryToolbar.vue:193-198`. The owner replaced that call: the selected
+// control now wears the same 12% `--v2c-primary-container` plate the pager's current
+// page wears, and the argument for the outline ("a hairline, not a row of lozenges")
+// went with the file it came from. The plate is right here for a reason the outline
+// could not answer: the strip and the top pager are ONE silhouette fill, so they are
+// literally the same surface, and they were stating the same claim in two dialects.
+// The resting box is unchanged — `border: 1px solid transparent` is still there and
+// only its COLOUR is repainted — so choosing a value cannot reflow the row. Measured
+// ink: 10.9:1 dark, 8.4:1 light (`SettingsToolbar.css`, at the rule).
 //
-// ── THE SECOND PRISM CARRIER ──────────────────────────────────────────────────
-// The ACTIVE DENSITY button. Density is this strip's primary control — it is the
-// first group, it is the one that decides the wall's own geometry, and it is what
-// the whole mockup exists to show. Exactly one toolbar control carries
-// `v2f-prism-shift`, which is what makes the app-wide total exactly two prism
-// elements (`<b>Vault</b>` + this one) as the design contract requires.
-//
-// The gradient is clipped to the BUTTON'S OWN TEXT, not painted as a background:
-// the active state must stay an outline on a transparent background, and a filled
-// gradient would be exactly the filled pill the reference rejects.
+// ── DENSITY IS PRIMARY IN MOTION, NOT IN FILL ─────────────────────────────────
+// The active density button used to be the build's second prism carrier — a
+// `background-clip: text` rainbow. It is gone: a decorative gradient on a selection
+// is the one thing that would re-fork the language the plate just unified, and it is
+// technically exclusive with the plate (that clip applies to the colour layer too, so
+// the wash would be clipped to the glyphs). Density still announces itself as the
+// strip's primary control with `.fx-spring` on its toggles and `.fx-shine` on the
+// pressed one, both gated by the layer at `mediavault/style.css:462-489` — motion is
+// where a 33px control can afford to differ, and fill is where it cannot.
 //
 // ── WHY THE STRIP SCROLLS AND NEVER WRAPS ─────────────────────────────────────
 // `flex-wrap` is left undeclared (nowrap is the default) because a declared wrap is
@@ -784,21 +788,23 @@ onBeforeUnmount(() => {
         seven bouncing labels competing with each other, and none of them decides
         the wall's geometry.
 
-        `fx-shine` on the ACTIVE DENSITY CONTROL, and only there. This is the
-        strip's own declared primary control (this file's header, "THE SECOND PRISM
-        CARRIER": "the whole mockup exists to show" it) and the single most
-        prominent action surface in the gallery, which is precisely where
-        `style.css:394-395` puts the shine. The class is applied only while the
-        option is pressed, because a shine on every density button would be a
-        highlight with no meaning; on the active one it marks the selection that
-        is already the only prism carrier in the build.
+        `fx-shine` on the ACTIVE DENSITY CONTROL, and only there. Density is the
+        strip's primary control — the first group, and the one that decides the
+        wall's geometry — and this is the single most prominent action surface in
+        the gallery, which is precisely where `style.css:394-395` puts the shine.
+        The class is applied only while the option is pressed, because a shine on
+        every density button would be a highlight with no meaning. It is also what
+        is left of density's specialness as a SELECTION: the rainbow prism that used
+        to ride this button is gone, and the pressed fill is now the pager's plate on
+        every group alike (this file's header). A hover glint differs; a state
+        language must not.
 
         ZERO new CSS, and ZERO new `@media` blocks, ship with either class.
         `.fx-shine`, `.fx-shine::after`, `.fx-spring` are all already inside the
         single reduced-motion gate at `mediavault/style.css:462-489`, so nothing
-        here can animate for a reader who asked it not to. The toolbar's own two
-        gates (`SettingsToolbar.css:204-215`) are untouched and still gate exactly
-        the two behaviours they gated before.
+        here can animate for a reader who asked it not to. The toolbar's own single
+        remaining gate (`SettingsToolbar.css`, "reduced motion") gates the strip's
+        colour/plate transition; the second one went with the prism.
       -->
       <!--
         ITEM 5: the `sort` group is ONE button + a menu, not a button set.

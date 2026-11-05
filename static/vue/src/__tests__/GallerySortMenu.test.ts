@@ -551,9 +551,10 @@ describe('ITEM 5 · the change was MINIMAL', () => {
   })
 
   it('ships NO animation, so it adds NO reduced-motion gate', () => {
-    // `GalleryUiFxMotionGates` pins `SettingsToolbar.css` to exactly two gates and
+    // `GalleryUiFxMotionGates` pins `SettingsToolbar.css` to exactly ONE gate (two
+    // until the density prism went, 2026-11-05) and
     // `SettingsToolbar.vue` to zero. A caret that rotated, a menu that faded, or a
-    // list that slid in would be a third gate in the sheet or a first one in the
+    // list that slid in would be a second gate in the sheet or a first one in the
     // component. The menu opens instantly instead, which is also the honest answer:
     // a menu whose arrival is animated is a menu a screen reader may announce late.
     const view = mountToolbar()
@@ -561,7 +562,12 @@ describe('ITEM 5 · the change was MINIMAL', () => {
     wrapper = null
 
     const css = readToolbarCss()
-    expect(css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).toHaveLength(2)
+    // 1, not 2 since 2026-11-05: the density prism (and the gate that existed only
+    // for it) was removed when the pressed state became the pager's plate. The
+    // assertion's POINT is unchanged — the menu itself still contributes no gate and
+    // declares no transition, so this sheet's count can only move when something
+    // other than the menu does.
+    expect(css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).toHaveLength(1)
     expect(/transition[^;]*;/g.test(css.match(/\.gv-menu[^{]*\{[^}]*\}/g)?.join('') ?? '')).toBe(false)
   })
 })

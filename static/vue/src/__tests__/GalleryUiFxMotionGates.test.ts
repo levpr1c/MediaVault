@@ -213,7 +213,14 @@ describe('gallery ui/: the restored fx-* treatment is gated (Guard D)', () => {
       // `:464-469` — the step/number hover transitions. Predates this work.
       'GalleryPagination.css': 1,
       'GallerySidebar.css': 1,
-      'SettingsToolbar.css': 2,
+      // 2 → 1 on 2026-11-05: the density prism's gate went WITH its animation when
+      // the pressed state became the pager's plate. `background-clip: text` clips
+      // every background layer, so the gradient and the plate cannot coexist and the
+      // decoration was dropped — see `SettingsToolbar.css`, "WHY THE DENSITY PRISM IS
+      // GONE". The strip's remaining gate is its colour/plate transition, and no
+      // other block was added: the count is still asserted exactly, for the reason
+      // this test's header gives.
+      'SettingsToolbar.css': 1,
       'GalleryBackground.vue': 1,
       'GalleryChrome.vue': 0,
       'GalleryEmptyState.vue': 0,

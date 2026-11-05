@@ -180,8 +180,13 @@
   white-space: nowrap;
   cursor: pointer;
   /* `GalleryToolbar.vue:184` — `var(--transition, 0.2s ease)` written out, because
-     this project ships no `--transition` token. */
-  transition: color 0.2s ease, border-color 0.2s ease;
+     this project ships no `--transition` token.
+
+     `background-color` joined the list with the plate (2026-11-05) so a selection
+     FADES in rather than snapping, which is the same three-property list the pager's
+     own number buttons transition (`GalleryPagination.css:304` / `:337`). It needs no
+     gate of its own: the gate below already sets `transition: none` on `.gv-btn`. */
+  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
 }
 
 .gv-btn:hover {
@@ -189,15 +194,46 @@
   color: var(--v2c-on-surface);
 }
 
-/* OUTLINED, NEVER FILLED — `GalleryToolbar.vue:193-198`, verbatim in intent. An
-   accent border on a TRANSPARENT background; `background: transparent` is restated
-   rather than omitted, because the whole rule is the statement. A filled pill per
-   group would turn the hairline strip into a row of lozenges, which is what the
-   reference's header (`GalleryToolbar.vue:1-17`) is explicitly against. */
+/* ---------- THE SELECTED CONTROL WEARS THE PAGER'S PLATE (owner, 2026-11-05) ---
+   One state language in the whole figure. The strip and the top pager are not two
+   surfaces: they are ONE SVG silhouette (`GalleryChrome.css:88` — the same
+   `color-mix(surface 88%)` fill under both), so a 12% plate on the page number and
+   an outline 10px above it on the same material was the last place the gallery
+   spoke two dialects about the same claim.
+
+   This REPLACES the old "outlined, never filled" rule, and the reference it was
+   transcribed from (`GalleryToolbar.vue:193-198`) is deleted, so the argument that
+   produced it has no source left to obey. The owner's call is the plate.
+
+   Token for token, this is `GalleryPagination.css:423-428`:
+
+     · `--v2c-primary-container` — the 12% wash. On BOTH themes it is
+       `rgba(99,102,241,0.12)`; only `--v2c-primary` itself differs.
+     · the 22%-mix hairline — the exact mix `.gv-btn:hover` already spends (`:188`)
+       and the exact one the pager's current page spends, so "an edge is showing" has
+       one value in the file, not two.
+     · `--v2c-on-primary-container` — the ink the M3 pair ships for this surface.
+     · `font-weight: 600` — the pager's, and inside `medeo-font/sans.css`'s 100-700
+       range, so the face is the real weight and not a synthesised bold.
+
+   MEASURED CONTRAST of that ink on that plate, composited through the silhouette
+   fill exactly as painted (surface 88% over `--bg`, then the 12% wash):
+   **10.9:1 dark** (`#d6d7ff` on ≈`#22243c`) and **8.4:1 light** (`#2f31a8` on
+   ≈`#ebecfd`) — both far above the 4.5:1 floor `MediaVaultLightContrast.test.ts`
+   holds this pair to. The wash gives up findability to the hairline, never to the
+   ink.
+
+   NOTHING CAN REFLOW. `background` and `border-color` are paint; the box is still
+   the resting `1px solid transparent` and still `flex: none`, so the 33px line and
+   the 41px strip (`--gsb-top` is derived from it) are untouched. 600 does widen a
+   label by a pixel or two, which can only move the strip's own SCROLL width — the
+   strip is already a scroller at 1440 (`scrollWidth` 1164 vs `clientWidth` 1088) and
+   the cue is already shown, so no new overflow appears and the row cannot wrap. */
 .gv-btn[aria-pressed='true'] {
-  border-color: var(--v2c-primary, #6366f1);
-  background: transparent;
-  color: var(--v2c-on-surface);
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+  background: var(--v2c-primary-container);
+  color: var(--v2c-on-primary-container);
+  font-weight: 600;
 }
 
 /* `GalleryToolbar.vue:200-203`, verbatim. */
@@ -206,60 +242,32 @@
   outline-offset: 1px;
 }
 
-/* ---------- the SECOND prism carrier ----------
-   The ACTIVE DENSITY control. Prism site 2/2, alongside `<b>Vault</b>` in
-   `AppHeader.vue`; the keyframes are declared once, globally, in that file.
-
-   Ported verbatim from `HomeVision2f.vue:758-773` (`.v2c-pill-label`), which is the
-   text-clipped variant — the `blur(12px)` filled variant at `:544-563` would be a
-   filled background, which is precisely what the outlined-active rule forbids.
-
-   `background-color` stays `transparent` (inherited from `.gv-btn`): only the
-   background IMAGE is set, and `background-clip: text` paints it inside the glyphs
-   only. The accent BORDER still reads, so the control announces itself as active
-   exactly as the reference's outlined rule requires.
-
-   `--glow-accent` is left unset, as in `AppHeader.css`: it is the reference's
-   per-tile accent hook and there is no per-group accent in this design, so the
-   gradient runs on the `--v2c-primary` fallback the reference itself specifies. */
-.gv-group[data-group='density'] .gv-btn[aria-pressed='true'] {
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 30%, #ff8c00),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 25%, #40e0d0),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #6366f1),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 35%, #a855f7),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080)
-  );
-  background-size: 300% 300%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: v2f-prism-shift 4s ease-in-out infinite alternate;
-}
-
-/*
-  The active density button is the one control whose text is `transparent`, so the
-  strip's own `transition: color` would animate an invisible colour there. Its
-  animation is the gradient shift; nothing else about it moves.
-*/
-
 /* ---------- reduced motion ----------
-   Gate 1/2 — the prism shift. Its OWN block, in this component, so removing it
-   disables exactly one behaviour and nothing else.
+   ONE gate, not two since 2026-11-05. It gates the strip's own colour / plate
+   transition, and nothing else in this file moves.
 
-   It never sets `display`, `visibility` or `opacity`. A motion gate that hides
-   content would leave a reduced-motion reader with an active density button whose
-   label has been made invisible and never repainted — the worst possible outcome,
-   because the control would still be there and still say nothing. */
-@media (prefers-reduced-motion: reduce) {
-  .gv-group[data-group='density'] .gv-btn[aria-pressed='true'] {
-    animation: none;
-  }
-}
+   ── WHY THE DENSITY PRISM IS GONE ─────────────────────────────────────────────
+   The active density button used to carry `v2f-prism-shift` (`HomeVision2f.vue:758-773`,
+   the `background-clip: text` variant). Two reasons it could not survive the plate,
+   and the second is not a matter of taste:
 
-/* Gate 2/2 — the hover tint, separately, for the same reason. */
+     1. ONE STATE LANGUAGE. Density was the only control in the gallery with a
+        decorative gradient on its selection. Now that every group — and the pager
+        above it, on the SAME silhouette fill — says "selected" with the same 12%
+        plate, a rainbow label is a second answer to a question the row has already
+        answered once.
+     2. IT IS TECHNICALLY EXCLUSIVE WITH THE PLATE. `background-clip: text` clips
+        EVERY background layer to the glyphs, the colour as well as the image, so the
+        wash would have been clipped away with the gradient and the control would have
+        lost its plate entirely. Keeping both would mean a nested span — a new element
+        and a new selector — to decorate one button.
+
+   Density is still the strip's primary control; it now says so with MOTION, not with
+   fill: `.fx-spring` on its three toggles and `.fx-shine` on the pressed one
+   (`SettingsToolbar.vue`), both gated by the layer at `mediavault/style.css:462-489`.
+   Its gate here went with its animation, which is why this file counts one
+   `@media` block instead of two; the two suites that assert the count were updated
+   with the removal. */
 @media (prefers-reduced-motion: reduce) {
   .gv-btn {
     transition: none;
@@ -270,9 +278,11 @@
    The `sort` group is ONE button + a menu, not a button set (owner 2026-10-14).
    It opens INSTANTLY — deliberately NO `transition` and NO `animation` on any
    `.gv-menu*` rule (`GallerySortMenu.test.ts` asserts the absence), so there is
-   nothing to gate and the file stays at exactly two reduced-motion blocks. The
-   checked entry reuses the strip's own outlined
-   treatment (`.gv-btn[aria-pressed='true']`), restated for `aria-checked`.
+   nothing to gate and the file keeps exactly ONE reduced-motion block. The checked
+   entry reuses the strip's own selected plate (`.gv-btn[aria-pressed='true']`),
+   restated for `aria-checked` — the trigger keeps a menu's vocabulary
+   (`aria-haspopup` / `aria-expanded`) and is never itself painted as a selection,
+   because the value it would claim is not the one it shows.
 
    `position: relative` IS GONE from `.gv-sort-wrap`, because the wrap is no
    longer the menu's positioning context: the menu is TELEPORTED to `<body>`
@@ -316,6 +326,31 @@
    context rather than from inside the strip, which is the only place it can
    count at all: the strip establishes none, so inside the old subtree this value
    competed only with siblings. */
+/* ---------- the menu's MATERIAL (owner, 2026-11-05) ----------
+   The panel used to be `background: var(--bg)` behind a 1px FULL-STRENGTH
+   `--v2c-primary` outline — the raw accent used as a border, which the project's own
+   token rules never do (the accent is an accent, not a line colour: the silhouette's
+   own edge is an 8% mix, `GalleryChrome.css:92-95`). Floating over the wall, it read
+   as a second design rather than as a plate belonging to this figure.
+
+   So the panel now takes the gallery's ONE floating-plate recipe — the pager card's,
+   token for token (`GalleryPagination.css:114-121`): the surface fill, an 8%-mix
+   hairline, `--radius-md`, and the two-layer `--v2c-shadow` stack. Interior 4px
+   padding plus `12 - 4 = 8` is why the panel's outer arc and each item's 8px arc are
+   CONCENTRIC rather than two arcs at odds — the item radius is `.gv-btn`'s, unchanged.
+
+   OPAQUE, where the pager card is `color-mix(surface 88%)` — and the difference is
+   placement, not taste: that card sits BELOW the wall, in a gutter, so its 12%
+   translucency almost never has a photograph behind it. This menu opens OVER the
+   wall, and 12% of a bright photo through a menu's own text is a legibility bug that
+   a pager can afford and a menu cannot. On the page background the two are within six
+   of 255 per channel (opaque `--v2c-surface` `#1a1c26` vs the composited `#191b24`
+   in dark; `#ffffff` vs `#fefefe` in light), so nothing about the material changes
+   where it does not matter.
+
+   `border-radius` and `background` are the only paint that moved; `position: fixed`,
+   `z-index: 30`, `gap: 2px`, `padding: 4px` and the absent `min-width` are pinned by
+   `GallerySortMenu.test.ts:712-716` and are untouched. */
 .gv-menu {
   position: fixed;
   z-index: 30;
@@ -323,9 +358,12 @@
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--v2c-primary, #6366f1);
-  border-radius: 8px;
-  background: var(--bg, #121212);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: var(--radius-md, 12px);
+  background: var(--v2c-surface);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
 }
 
 .gv-menu-item {
@@ -333,10 +371,52 @@
   width: 100%;
 }
 
+/* ITEM HOVER — the same 8% primary wash a strip button's hover would need if it had
+   one, and the 22% hairline plus `--v2c-on-surface` ink `.gv-btn:hover` already
+   spends on every control in the strip (`:188`). Only `background` is declared here,
+   because those two properties already arrive from that rule; what a menu row needs
+   and a strip button does not is a FILL, so that the row reads as a hit target
+   across its whole 100% width rather than only at its label. Declared BEFORE the
+   checked rule: both are (0,2,0), so the checked plate must come second or hovering
+   the current sort would strip its own selection.
+
+   The fade is `.gv-btn`'s `background-color 0.2s`, inherited — no `transition` is
+   declared on any `.gv-menu*` rule, which `GallerySortMenu.test.ts:571` asserts. */
+.gv-menu-item:hover {
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+}
+
+/* THE SAME PLATE AS A PRESSED STRIP BUTTON — `aria-checked` is the ONLY thing that
+   paints it, so the visual state and the announced state are one fact (the item is
+   a `menuitemradio`, `SettingsToolbar.vue:935-937`, not a toggle: `aria-checked`,
+   never `aria-selected`).
+
+   Ink on plate, over the menu's own opaque surface: 10.7:1 dark (`#d6d7ff` on
+   `#23253e`) and 8.5:1 light (`#2f31a8` on `#ecedfd`) — the same pair the pager's
+   current page measures, because it is the same pair of tokens. The resting row's
+   label is `--v2c-on-surface-variant` at 5.7:1 dark / 5.9:1 light, and 5.3:1 on the
+   hover wash, so no state of any row is under AA. */
 .gv-menu-item[aria-checked='true'] {
-  border-color: var(--v2c-primary, #6366f1);
-  background: transparent;
-  color: var(--v2c-on-surface);
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+  background: var(--v2c-primary-container);
+  color: var(--v2c-on-primary-container);
+  font-weight: 600;
+}
+
+/* CHECKED + HOVER — it must stay distinguishable, which means it cannot swap to the
+   hover wash. It stays the plate and the plate deepens: 12% → 18% of the same
+   primary, the same construction the container token is made of, so the row is
+   still "selected" and still answers the pointer. Ink 10.0:1 / 7.9:1. */
+.gv-menu-item[aria-checked='true']:hover {
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 18%, transparent);
+}
+
+/* FOCUS ON THE CHECKED ROW — the strip's 2px primary ring (`.gv-btn:focus-visible`)
+   would be primary ink on a primary wash. The M3 pair exists for exactly this, so
+   the ring switches to the plate's own ink: 10.7:1 / 8.5:1 instead of two indigos
+   sitting on top of each other. Every other row keeps the shared ring untouched. */
+.gv-menu-item[aria-checked='true']:focus-visible {
+  outline-color: var(--v2c-on-primary-container);
 }
 
 /* ---------- ITEM 5 · THE STRIP'S OVERFLOW CUE ----------

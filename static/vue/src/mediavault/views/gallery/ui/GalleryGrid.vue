@@ -37,7 +37,10 @@
 // So it is measured, threaded down per tile, and read here through the same
 // resolver the tile paints from.
 
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
+
+import { isSfwMasked, revealFile } from '@/shared/sfw'
+import SfwPlate from '@/shared/sfw/SfwPlate.vue'
 
 import { GRID_TRANSITION } from '../core/transition/grid-transition-config'
 import { useGridLayout } from '../core/layout/use-grid-layout'
@@ -46,6 +49,7 @@ import { useLightboxBridge } from '../core/lightbox/bridge'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
 import { DENSITY_TARGET_WIDTH, useGalleryStore } from '../../../stores/useGallery'
 import type { GalleryFile } from '../core/types'
+import type { Placement } from '../core/layout/masonry'
 import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
@@ -416,6 +420,67 @@ function openAt(index: number): void {
   lightbox.open([...store.paged], index)
 }
 
+/**
+ * ── THE SFW REVEAL PLATE ────────────────────────────────────────────────────
+ * `sfwMasked` / `revealTile` name the surface explicitly (`'tile'`) because the
+ * mask has two independent sets and this is the in-place one: revealing here
+ * must NOT unblur the same file in the lightbox, or clicking the picture would
+ * open a viewer that was already uncovered. See `shared/sfw`'s surface rule.
+ *
+ * Both are plain functions reading the module's `ref` inside the render, so a
+ * reveal (or a flip of the header's switch) repaints the wall — thirty tiles do
+ * not each hold a copy of a global value.
+ */
+function sfwMasked(path: string): boolean {
+  return isSfwMasked(path, 'tile')
+}
+
+/**
+ * Reveal one tile — and HAND THE FOCUS TO IT.
+ *
+ * The plate is the control that disappears when it succeeds, and a focused
+ * element that is removed takes the focus with it: without this, a keyboard
+ * reader presses Enter on «Show photo» and lands on `<body>`, with the whole
+ * wall behind them and no way back to the picture they just uncovered. The tile
+ * is the element that remains, it is already focusable and already carries the
+ * reveal in its accessible name, so it is where the focus belongs.
+ *
+ * By `path`, never by index: `data-path` is the wall's identity contract, and a
+ * page change can renumber everything between the click and the tick below.
+ */
+async function revealTile(path: string): Promise<void> {
+  revealFile(path, 'tile')
+  await nextTick()
+  const wall = containerRef.value
+  if (wall === null) return
+  for (const tile of wall.querySelectorAll<HTMLElement>('.gv-tile')) {
+    if (tile.dataset.path === path) {
+      tile.focus()
+      return
+    }
+  }
+}
+
+/**
+ * The plate's box: the SAME `Placement` the tile is positioned by, expressed as
+ * the tile expresses it — `--gv-x` / `--gv-y` plus an inline size, with the
+ * transform declared in the stylesheet. Not a second geometry: `placement` is
+ * the packer's answer for this slot and nothing here recomputes it.
+ *
+ * It is the MEDIA box (`placement.width` × `placement.height`), which is the
+ * whole tile in `card` / `simple` and only the photograph in `below`, where the
+ * caption band hangs beneath. The plate belongs over the picture, not over the
+ * tags.
+ */
+function sfwCellStyle(placement: Placement): Record<string, string> {
+  return {
+    '--gv-x': `${placement.x}px`,
+    '--gv-y': `${placement.y}px`,
+    width: `${placement.width}px`,
+    height: `${placement.height}px`,
+  }
+}
+
 // ── THE "All" FEED SEAM ─────────────────────────────────────────────────────
 // Rendered ONLY while the feed is active, and suppressed otherwise so nothing
 // shadows the pager in ordinary mode. It carries the honest numbers — `loaded`
@@ -489,23 +554,75 @@ onBeforeUnmount(() => {
     :inert="busy"
     :style="wallStyle"
   >
-    <GalleryTile
-      v-for="(slot, index) in slots"
-      :key="slot.key"
-      :class="{ 'gv-tile--ghost': slot.leaving }"
-      :style="tileStyle(index)"
-      :item="slot.item"
-      :ghost-src="slot.ghostSrc"
-      :placement="slot.placement"
-      :fit="objectFit"
-      :priority="isPriority(slot.placement.index)"
-      :categories="categories"
-      :card-style="cardStyle"
-      :density="store.density"
-      :strip-height="stripHeightFor(slot.item.path)"
-      :strip-ref="cardStyle === 'below' ? registerCaption : null"
-      @open="openAt"
-    />
+    <template v-for="(slot, index) in slots" :key="slot.key">
+      <GalleryTile
+        :class="{ 'gv-tile--ghost': slot.leaving }"
+        :style="tileStyle(index)"
+        :item="slot.item"
+        :ghost-src="slot.ghostSrc"
+        :placement="slot.placement"
+        :fit="objectFit"
+        :priority="isPriority(slot.placement.index)"
+        :categories="categories"
+        :card-style="cardStyle"
+        :density="store.density"
+        :strip-height="stripHeightFor(slot.item.path)"
+        :strip-ref="cardStyle === 'below' ? registerCaption : null"
+        @open="openAt"
+      />
+
+      <!--
+        ── THE SFW REVEAL PLATE ────────────────────────────────────────────────
+        A REAL `<button>`, and it is a SIBLING of the tile rather than a child of
+        it: the tile is already a `<button role="listitem">`, so a button inside
+        it would be invalid HTML with no tab stop of its own, and a
+        `<span role="button">` is a fake control. Only the GRID can host it,
+        because the grid is what knows each slot's packed box — the plate is
+        positioned from the SAME `Placement` the tile is translated by, so the two
+        cannot drift apart while the wall is at rest.
+
+        THE INTERACTION IT SPLITS (owner, verbatim): «при нажатии на фото, не на
+        кнопку show foto, открывается лайтбокс, но фото в нём тоже блюр». The
+        PICTURE keeps the tile's own activation — click it and the viewer opens,
+        masked inside. The PLATE is the reveal, and it reveals THIS tile in place
+        without opening anything.
+
+        So the cell is `pointer-events: none` and only the plate takes the pointer:
+        every pixel of the photograph that is not the stamp falls through to the
+        tile underneath, which is what keeps the picture the door. (It also keeps
+        the hover preview alive on a masked tile — nothing is covering it.)
+
+        THE CELL CARRIES NO ROLE, deliberately. The wall is `role="list"` and its
+        items are its PHOTOGRAPHS; a reveal control is not a second photograph, so
+        promoting this box to `listitem` would tell a screen reader the collection
+        is twice its size. It is a layout box: the button inside is announced as a
+        button, adjacent to the tile it belongs to.
+
+        Hidden while the wall is in flight (`busy`): the wall is `inert` then, the
+        tiles travel on their own transforms, and a plate left standing at the old
+        box would hang over a photograph that had moved.
+
+        `data-path` is the identity, exactly as it is on the tile — never the
+        sibling index.
+      -->
+      <div
+        v-if="sfwMasked(slot.item.path) && !busy"
+        :key="`sfw-${slot.item.path}`"
+        class="gv-sfw-cell"
+        :style="sfwCellStyle(slot.placement)"
+        :data-path="slot.item.path"
+        data-testid="sfw-cell"
+      >
+        <button
+          class="gv-sfw-reveal"
+          type="button"
+          data-testid="sfw-reveal"
+          @click.stop="revealTile(slot.item.path)"
+        >
+          <SfwPlate :interactive="false" />
+        </button>
+      </div>
+    </template>
   </div>
   <!--
     The feed seam — ITEM 6. Mounted ONLY while the "All" feed is active; in
@@ -812,6 +929,91 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
+/*
+  ── THE SFW REVEAL PLATE, AND WHY IT IS POSITIONED FROM THE PACKER ──────────
+  The cell repeats the tile's own box contract: `--gv-x` / `--gv-y` plus an
+  inline width/height, with the transform declared HERE rather than inline, for
+  the same reason `GalleryTile.vue`'s header gives (an inline transform outranks
+  every stylesheet rule and makes any future hover a silent no-op).
+
+  `pointer-events: none` on the cell and `auto` on the button is the interaction,
+  not a tidiness pass: the photograph under it must keep receiving clicks, so the
+  tile still opens the viewer, and only the stamp takes the pointer for the
+  in-place reveal. `z-index: 1` puts the stamp above its own tile, which paints
+  in DOM order just before it.
+
+  `transition: transform` is the SMALLEST amount of motion that reads as a
+  control — 120ms, the tile's own hover duration — and it is gated in the single
+  reduced-motion block below (this file has exactly one, and the gate count is
+  asserted).
+*/
+.gv-sfw-cell {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.gv-sfw-reveal {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 120ms var(--ease-out, ease-out);
+}
+
+.gv-sfw-reveal:hover {
+  transform: translateY(-1px);
+}
+
+.gv-sfw-reveal:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.gv-sfw-reveal:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 3px;
+}
+
+/*
+  ── THE MASK'S BLUR ARRIVES AND LEAVES ──────────────────────────────────────
+  The SFW blur is declared in `GalleryTile.vue` (`.gv-tile[data-sfw-mask='true']
+  .gv-img` and friends); its TRANSITION lives here, for two reasons that are both
+  about this file already owning the property:
+
+    · every other `filter` transition on these layers is a rule in THIS sheet —
+      `leave`'s defocus and `reveal`'s resolve on `.gv-media` — so the mask's
+      ramp sits beside them instead of inventing a third place to look;
+    · `GalleryTile.vue`'s motion and gate counts are pinned EXACTLY by three
+      suites (`GalleryTileCaption{,BlurSurface,Legibility}`), including
+      `motions(TILE_CSS) === 4`. A rule added there would fail them for a
+      reason that has nothing to do with what they guard.
+
+  THE BASE SELECTOR IS THE POINT: no `[data-sfw-mask]` in it. A transition
+  declared only on the masked state would animate the blur IN and then snap it
+  OUT when the mask lifts, because CSS reads the transition from the
+  after-change style. Declared on the layer itself, it runs both ways.
+
+  `.gv-original` is deliberately absent — it already declares its own
+  `transition: opacity …`, extended in place with the same `filter` leg.
+*/
+.gv-wall :deep(.gv-img),
+.gv-wall :deep(.gv-ghost),
+.gv-wall :deep(.gv-video),
+.gv-wall :deep(.gv-chip) {
+  transition: filter 180ms var(--ease-out, ease-out);
+}
+
 /* ── THE ENTRANCE IS A ONE-SHOT ───────────────────────────────────────────
    `animation: none` above covers the flight and CANNOT cover the landing: those
    selectors stop matching the moment `phase` returns to `idle`, so the tile's
@@ -1007,6 +1209,22 @@ onBeforeUnmount(() => {
   .gv-wall[data-phase='reveal'] :deep(.gv-tile.gv-tile--ghost) {
     opacity: 0;
     transition: opacity 100ms linear;
+  }
+
+  /* The reveal plate. Its 1px hover lift and its 120ms ramp are the only motion
+     it declares; here the control still answers, it just does not move. */
+  .gv-sfw-reveal {
+    transform: none;
+    transition: none;
+  }
+
+  /* The mask's ramp. The mask itself still applies — reduced motion is about
+     motion, not about function — it simply arrives and leaves in one frame. */
+  .gv-wall :deep(.gv-img),
+  .gv-wall :deep(.gv-ghost),
+  .gv-wall :deep(.gv-video),
+  .gv-wall :deep(.gv-chip) {
+    transition: none;
   }
 }
 

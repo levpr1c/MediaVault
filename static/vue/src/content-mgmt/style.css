@@ -540,7 +540,29 @@ a:hover {
    attribute; nothing else writes it.
 
    Literal 22px / 6px mirror the gallery's two mask depths: the preview is a
-   photograph (heavy), a tag is text (light enough to keep its shape). */
+   photograph (heavy), a tag is text (light enough to keep its shape).
+
+   THE BLUR RAMP. The rules directly below declare the blur; the pair before them
+   declares the TRANSITION, and the split is deliberate. The base selectors carry
+   no `html[data-sfw]`, because CSS reads a transition from the AFTER-change
+   style: a transition declared only while the mask is on would animate the blur
+   in and snap it out the instant the mode was switched off. 180ms is the same
+   number `SfwPlate.vue` uses for its own entrance, so the stamp arrives and the
+   blur leaves on one beat.
+
+   `.cm-chip:not(.cm-chip--drag)` is not fussiness: `.cm-chip--drag` already
+   declares its own `transition` list (filter, transform, border-color) and a
+   plain `.cm-chip` rule here would replace it wholesale — the drag chip would
+   stop lifting under the pointer. Its own `filter var(--transition)` already
+   animates the mask leg at 0.2s, which is close enough to the same beat. */
+.cm-chip:not(.cm-chip--drag),
+.tfm-chip,
+.tc-chip,
+[data-sfw-mask] img,
+[data-sfw-mask] video {
+  transition: filter 180ms ease-out;
+}
+
 html[data-sfw='true'] .cm-chip,
 html[data-sfw='true'] .tfm-chip,
 html[data-sfw='true'] .tc-chip {
@@ -688,7 +710,11 @@ html[data-sfw='true'] [data-sfw-mask='true'] video {
   .fx-corner,
   .fx-corner::before,
   .action-btn,
-  .cm-chip {
+  .cm-chip,
+  .tfm-chip,
+  .tc-chip,
+  [data-sfw-mask] img,
+  [data-sfw-mask] video {
     animation: none !important;
     transition: none !important;
   }

@@ -31,8 +31,7 @@
 import { computed, type ComponentPublicInstance, type CSSProperties } from 'vue'
 
 import type { GalleryStyleMode } from '@/shared/galleryCardStyle'
-import { isSfwMasked, revealFile } from '@/shared/sfw'
-import SfwPlate from '@/shared/sfw/SfwPlate.vue'
+import { isSfwMasked } from '@/shared/sfw'
 
 import { originalUrl, previewUrl } from '../core/data/media'
 import type { Placement } from '../core/layout/masonry'
@@ -244,36 +243,33 @@ const extension = computed(() => (props.item.name.match(/\.([^.]+)$/)?.[1] ?? 'E
 const source = computed(() => previewUrl(props.item))
 
 /**
- * ── SFW MODE: THE TILE IS ITS OWN REVEAL ────────────────────────────────────
- * When the shared switch is on and THIS path has not been opened yet, the tile
- * draws a plate over its media and its first activation LIFTS THE MASK instead
- * of opening the lightbox — the second activation behaves exactly as it always
- * did.
+ * ── SFW MODE: THE TILE IS THE VIEWER'S DOOR, NOT ITS OWN REVEAL ─────────────
+ * When the shared switch is on and THIS path has not been revealed on the TILE
+ * surface, the tile draws no plate of its own and its activation is UNCHANGED:
+ * it opens the lightbox, exactly as it always did, and the photograph inside
+ * that viewer is masked in turn (the viewer has its own surface — see
+ * `shared/sfw`).
  *
- * WHY THE TILE'S OWN CLICK AND NOT AN OVERLAY BUTTON: this element is already a
- * `<button type="button">` (the template comment below explains why), and HTML
- * forbids a button inside a button. A second focusable node over every one of
- * thirty tiles would also double the wall's tab stops for a confirm dialogue
- * the reader is already standing on. So the reveal rides the button that exists,
- * Enter/Space included, and the plate carries no button of its own — its text is
- * the hint.
+ * WHY THE REVEAL IS NOT HERE ANY MORE. It used to be: the first activation
+ * lifted the mask instead of opening the viewer. Two consequences killed that.
+ * The owner's report — «при нажатии на фото открывается лайтбокс, но фото в нём
+ * тоже блюр» — is the interaction: the PICTURE is the door to the viewer and the
+ * «Show photo» plate is the thing that reveals the tile in place. And a plate
+ * with its own `<button>` cannot live inside this element: this is already a
+ * `<button>` (the template comment below explains why), HTML forbids a button
+ * inside a button, and a `<span role="button">` would be a fake control with no
+ * keyboard activation and no tab stop. So the plate is a real button rendered by
+ * `GalleryGrid.vue` over the packed cell, OUTSIDE this element and keyed by
+ * `path`, and this file keeps only the mask it paints.
  *
- * This is read from the shared module directly (not a prop) for the same reason
+ * Read from the shared module directly (not a prop) for the same reason
  * `density` / `cardStyle` are threaded and the store is not: the switch is one
  * global value, and thirty tiles must not each hold a stale copy of it.
  */
-const sfwMasked = computed<boolean>(() => isSfwMasked(props.item.path))
+const sfwMasked = computed<boolean>(() => isSfwMasked(props.item.path, 'tile'))
 
-/**
- * One activation handler for both states. Masked: reveal this path and stop —
- * no lightbox, no index emitted, no selection moved. Unmasked: the old
- * behaviour, byte for byte.
- */
+/** One activation, one meaning: open this tile in the shared lightbox. */
 function onActivate(): void {
-  if (sfwMasked.value) {
-    revealFile(props.item.path)
-    return
-  }
   emit('open', props.placement.index)
 }
 
@@ -391,16 +387,6 @@ function setStrip(element: Element | ComponentPublicInstance | null): void {
  */
 const mediaBoxHeight = computed<number>(() =>
   captionHeight.value > 0 ? props.placement.height : 0,
-)
-
-/**
- * The SFW plate's box. It covers the MEDIA box — the whole tile in `card` /
- * `simple` (where `.gv-media` IS the tile) and only the photograph in `below`,
- * where the caption band sits underneath. Same `mediaBoxHeight` answer the
- * backdrop is bounded by, read once more rather than re-derived.
- */
-const sfwPlateStyle = computed<CSSProperties>(() =>
-  mediaBoxHeight.value > 0 ? { height: `${props.placement.height}px` } : {},
 )
 
 /**
@@ -702,24 +688,16 @@ const metaStyle = computed<CSSProperties>(() =>
     </span>
 
     <!--
-      THE SFW PLATE. A SIBLING of `.gv-media`, never a child: the hover
-      crossfade's contract asserts that box's element children EXACTLY
-      (`GalleryCoreHoverPreview`), and a fourth layer in there would join the
-      layers that composable orders.
+      THE SFW PLATE IS NOT HERE ANY MORE — `GalleryGrid.vue` renders it, one real
+      `<button>` per masked cell, OUTSIDE this element and keyed by `path`.
 
-      It is also NOT a button. The tile is one already, and the reveal is the
-      tile's own activation (see `onActivate`), so this is the hint the reader
-      clicks — no second focus stop, no button inside a button, Enter/Space work
-      because the tile is the control.
-
-      It is drawn over the media box only. `sfwPlateStyle` bounds it to the
-      photograph in `below` mode, where the chip band is a sibling below the
-      picture rather than an overlay on it.
+      It has to be outside: this element is a `<button>`, so a plate button
+      inside it would be invalid HTML with no tab stop of its own, and a
+      `<span role="button">` is a fake control. Keeping the plate out here also
+      leaves THIS button meaning exactly one thing — open the viewer — which is
+      the interaction the owner asked for: the picture is the door, the plate is
+      the reveal. See the `sfwMasked` note in the script.
     -->
-    <span v-if="sfwMasked" class="gv-sfw" :style="sfwPlateStyle">
-      <SfwPlate :interactive="false" />
-    </span>
-
   </button>
 </template>
 
@@ -1011,15 +989,27 @@ const metaStyle = computed<CSSProperties>(() =>
   object-fit: cover;
   opacity: 0;
   /* J8 — 180ms. Shorter than J5's 120ms would feel, longer than J5's would
-     finish before the tile has finished growing, which reads as a stutter. */
-  transition: opacity 180ms var(--ease-out);
+     finish before the tile has finished growing, which reads as a stutter.
+
+     `filter` rides the SAME declaration because the SFW mask blurs this layer
+     too (it is the full-resolution copy the hover mounts over the preview), and
+     the mask has to arrive and leave on a short transition instead of a pop. It
+     is an extension of an existing declaration rather than a new rule: this
+     file's motion count is pinned at 4 by three suites. */
+  transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
 }
 
 .gv-original {
   opacity: 0;
   /* J8 — 180ms. Shorter than J5's 120ms would feel, longer than J5's would
-     finish before the tile has finished growing, which reads as a stutter. */
-  transition: opacity 180ms var(--ease-out);
+     finish before the tile has finished growing, which reads as a stutter.
+
+     `filter` rides the SAME declaration because the SFW mask blurs this layer
+     too (it is the full-resolution copy the hover mounts over the preview), and
+     the mask has to arrive and leave on a short transition instead of a pop. It
+     is an extension of an existing declaration rather than a new rule: this
+     file's motion count is pinned at 4 by three suites. */
+  transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
 }
 
 /* The single condition for showing the original. Everything else — a failed
@@ -1751,19 +1741,13 @@ const metaStyle = computed<CSSProperties>(() =>
   `filter: blur()` keeps the element's layout box, which is why the caption does
   not reflow: the chip still occupies exactly the rows `data-chip-lines` reserved
   and `use-gallery-caption-measure` measured.
-*/
-.gv-sfw {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* The plate is a HINT on the tile's own button: every click belongs to the
-     tile, so it must not be swallowed by the overlay. */
-  pointer-events: none;
-}
 
+  THE TRANSITION IS NOT DECLARED HERE. `GalleryGrid.vue` owns it, with `:deep()`,
+  for the same reason it owns every other `filter` transition on these layers
+  (the flight's `leave` / `reveal`), and because the three suites that count this
+  file's motion declarations (`GalleryTileCaption{,BlurSurface,Legibility}`) pin
+  that count exactly. It is one 180ms `filter` transition, gated there.
+*/
 .gv-tile[data-sfw-mask='true'] .gv-img,
 .gv-tile[data-sfw-mask='true'] .gv-ghost,
 .gv-tile[data-sfw-mask='true'] .gv-original,

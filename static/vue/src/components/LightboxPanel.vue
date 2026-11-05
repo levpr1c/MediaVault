@@ -490,7 +490,11 @@ function handleDownload(): void {
   font-size: 13px;
   line-height: 1.6;
   cursor: pointer;
-  transition: opacity 0.15s;
+  /* `filter` is the SFW mask's leg (`Lightbox.vue`'s global block declares the
+     blur itself). It is appended HERE, beside the opacity fade, because a
+     transition list in another sheet would either be overridden by this one or
+     override it — and the fade is not this change's to lose. */
+  transition: opacity 0.15s, filter 180ms ease-out;
 }
 
 .tag-chip:hover {

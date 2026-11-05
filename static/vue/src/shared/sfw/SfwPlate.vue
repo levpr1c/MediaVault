@@ -3,16 +3,19 @@
  * SfwPlate — the plate drawn over a masked preview.
  *
  * ── WHY THE ROOT IS A `<span>` AND THE BUTTON IS OPTIONAL ───────────────────
- * A gallery tile is ALREADY a `<button>` (`GalleryTile.vue`), and nesting a
- * second button inside it is invalid HTML that also wrecks the tab order. So the
- * SAME plate serves two callers with one difference:
+ * The plate is drawn INSIDE a control the caller already owns, and that control
+ * is a `<button>` in both places it appears, so a second button in here would be
+ * invalid HTML with no tab stop of its own. The SAME plate therefore serves two
+ * callers with one difference:
  *
- *   · `interactive` (default) — the lightbox, where the plate sits in a plain
- *     `<div>` and carries its own «ОК» button. This is the owner's literal
- *     request: click the photo, press OK.
- *   · `:interactive="false"` — the gallery tile, where the TILE's own click is
- *     the reveal. The plate is then pure text; it adds no focus stop, and the
- *     tile's accessible name gains the hint.
+ *   · `interactive` (default) — the lightbox and the comic reader, where the
+ *     plate sits in a plain `<div>` and carries its own «ОК» button. This is the
+ *     owner's literal request: click the photo, press OK.
+ *   · `:interactive="false"` — the label of a control somebody else made a real
+ *     button: the gallery wall's reveal (`GalleryGrid.vue`'s `.gv-sfw-reveal`,
+ *     which is a sibling of the tile, never a child of it) and content-mgmt's
+ *     `SfwVeil`. Here the plate is pure text: it adds no focus stop, and the
+ *     button around it takes its accessible name from this label.
  *
  * ── THE COPY IS LANGUAGE-AWARE, NOT i18n ─────────────────────────────────────
  * This file is compiled into the lightbox IIFE build, which registers NO i18n
@@ -108,6 +111,19 @@ const emit = defineEmits<{
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+/* `nowrap`, and it is a MEASURED fix rather than tidying. The gallery renders
+   this plate inside a shrink-to-fit button (the reveal control is only as big as
+   the stamp, so the rest of the picture stays clickable), and `max-width` above
+   is a percentage of a width that is itself derived from this text — a cyclic
+   dependency the browser settles at MIN-CONTENT, which wrapped the hint onto two
+   lines ("Show" / "photo") in Firefox at 1440x900. With the label's max-content
+   equal to its min-content there is nothing to break, so the stamp stays one
+   line. The label is always this short hint; a caller with a long override still
+   gets the 200px cap and can wrap by overriding this. */
+.sfw-plate--passive .sfw-plate__label {
+  white-space: nowrap;
 }
 
 .sfw-plate__label {

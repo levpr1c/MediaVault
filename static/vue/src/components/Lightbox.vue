@@ -116,22 +116,28 @@ const currentFile = computed<LightboxFile | null>(() => {
 /**
  * ───────── SFW MODE ─────────
  * The shared client-side preference (`src/shared/sfw`). When it is on and the
- * CURRENT file has not been opened yet, the media is blurred, the tag chips in
- * the panel are blurred, and a plate offers the confirm button.
+ * CURRENT file has not been revealed on the LIGHTBOX surface, the media is
+ * blurred, the tag chips in the panel are blurred, and a plate offers the
+ * confirm button.
  *
- * This is the SAME key the gallery tile uses — `file.path` — so revealing a tile
- * on the wall also opens it here, and revealing here also clears that tile. The
- * lightbox build has no Pinia and no i18n, which is why the state is a module
- * ref and the copy comes from `<html lang>` (see `SfwPlate.vue`).
+ * THE SURFACE IS NAMED, AND IT IS NOT THE TILE'S. A reveal is scoped to the
+ * surface that was revealed (`shared/sfw`'s rule): opening «Show photo» on the
+ * wall uncovers that ONE card in place, and the picture in here stays masked
+ * until this viewer's own «ОК» is pressed. The two sets share the `file.path`
+ * key but never each other's answers — which is what makes "click the picture,
+ * get a masked viewer" true even for a tile that was just revealed.
+ *
+ * The lightbox build has no Pinia and no i18n, which is why the state is a
+ * module ref and the copy comes from `<html lang>` (see `SfwPlate.vue`).
  *
  * Blur is CSS over bytes that are already loaded; nothing about `mediaUrl` or
  * the API changes.
  */
-const sfwMasked = computed<boolean>(() => isSfwMasked(currentFile.value?.path))
+const sfwMasked = computed<boolean>(() => isSfwMasked(currentFile.value?.path, 'lightbox'))
 
 function revealCurrent(): void {
   const path = currentFile.value?.path
-  if (path) revealFile(path)
+  if (path) revealFile(path, 'lightbox')
 }
 
 const positionText = computed(() => {
@@ -1316,6 +1322,30 @@ onUnmounted(() => {
 .shared-lightbox[data-sfw-mask='true'] .zoom-overlay img,
 .shared-lightbox[data-sfw-mask='true'] .zoom-overlay video{filter:blur(26px) saturate(.8)}
 .shared-lightbox[data-sfw-mask='true'] .tag-chip{filter:blur(6px);user-select:none}
+
+/* The mask's blur ARRIVES AND LEAVES on one short ramp instead of popping. The
+   base selectors carry no `[data-sfw-mask]`, and that is the whole mechanism:
+   CSS reads the transition from the AFTER-change style, so a transition declared
+   only on the masked state would animate the blur in and snap it out again the
+   moment the mask lifts.
+
+   The image leg restates `opacity .3s` because `.lb-img-wrap img` (below) is the
+   lightbox's load fade, and a shorter property list here would silently replace
+   it — the picture would pop in on decode exactly where it used to fade. 180ms
+   matches the plate's own entrance (`SfwPlate.vue`), so the stamp arrives and
+   the blur leaves on one beat. The chip's ramp is declared on `.tag-chip` itself
+   in `LightboxPanel.vue`, beside its existing opacity transition. */
+.shared-lightbox .lightbox-media img{transition:filter 180ms ease-out,opacity .3s ease}
+.shared-lightbox .lightbox-media video,
+.shared-lightbox .zoom-overlay img,
+.shared-lightbox .zoom-overlay video{transition:filter 180ms ease-out}
+
+@media (prefers-reduced-motion: reduce){
+  .shared-lightbox .lightbox-media img,
+  .shared-lightbox .lightbox-media video,
+  .shared-lightbox .zoom-overlay img,
+  .shared-lightbox .zoom-overlay video{transition:none}
+}
 
 /* The plate layer: transparent to clicks except for its own card, above the zoom
    overlay (9998/9999) and below the shortcuts sheet (10002). */

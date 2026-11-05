@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhHouse, PhMoonStars, PhSunDim } from '@phosphor-icons/vue'
+import { PhEye, PhEyeSlash, PhHouse, PhMoonStars, PhSunDim } from '@phosphor-icons/vue'
 import { useThemeWave } from './fx/themeWave'
+import { sfwEnabled, toggleSfwEnabled } from './sfw'
 import BrandWordmark from './BrandWordmark.vue'
 
 /* ─────────────────────────────────────────────────────────────
@@ -27,6 +28,12 @@ import BrandWordmark from './BrandWordmark.vue'
  *   #actions — доп. кнопки справа перед стандартными 3 (MV: «Галерея»;
  *              CM: легаси-ссылки comics-tags/tagfetch)
  * Стандартные 3 кнопки справа: язык RU/EN, тема (themeWave), home → /.
+ *
+ * `sfw` — ЧЕТВЁРТАЯ кнопка, и она выключена по умолчанию. SFW-режим существует
+ * только в mediavault (галерея, комиксы, поиск), поэтому mediavault её заказывает
+ * пропом, а settings и content-mgmt — нет: у content-mgmt свой `SfwToggle` в
+ * слоте #actions, а второй тумблер одного флага в одной шапке — это два хозяина
+ * одного состояния. settings не рисует медиа вовсе.
  * ───────────────────────────────────────────────────────────── */
 
 type AppId = 'mv' | 'cm'
@@ -37,14 +44,26 @@ const BRAND_COLORS: Record<AppId, string> = {
   cm: 'var(--accent)',
 }
 
-const props = withDefaults(defineProps<{ app: AppId; brand?: string; chrome?: boolean }>(), {
+const props = withDefaults(defineProps<{ app: AppId; brand?: string; chrome?: boolean; sfw?: boolean }>(), {
   brand: undefined,
   chrome: false,
+  sfw: false,
 })
 
 const { t, locale } = useI18n()
 
 const brand = computed(() => props.brand ?? BRAND_COLORS[props.app])
+
+/* ── SFW: the mask's switch, and its icon names the CURRENT state ─────────────
+   `PhEyeSlash` while the wall is masked, `PhEye` while it is legible. The
+   neighbouring theme button draws the state it would switch TO (a sun on a dark
+   page); this one draws the state the page is IN — because `aria-pressed` is
+   already reporting the state, and an eye-slash that means "press to hide" reads
+   as "hidden" beside `aria-pressed="true"`. `--on` is the whole of the on-state
+   styling: same 32px button, same radius and hover, tinted to the brand.
+   The name comes from i18n (`mv.gallery.sfwLabel`) — one label for one flag, and
+   the sidebar that used to carry it is gone. */
+const sfwIcon = computed<Component>(() => (sfwEnabled.value ? PhEyeSlash : PhEye))
 
 /* ── Тема: голый toggle внутри onWavePeak (колбэк startViewTransition).
    Состояние читается с documentElement, сохраняется через POST /api/theme. ── */
@@ -133,6 +152,20 @@ onUnmounted(() => {
 
     <div class="app-actions">
       <slot name="actions" />
+      <button
+        v-if="sfw"
+        class="app-btn"
+        :class="{ 'app-btn--on': sfwEnabled }"
+        type="button"
+        :title="t('mv.gallery.sfwLabel')"
+        :aria-label="t('mv.gallery.sfwLabel')"
+        :aria-pressed="sfwEnabled ? 'true' : 'false'"
+        data-testid="sfw-toggle"
+        data-ripple
+        @click="toggleSfwEnabled()"
+      >
+        <component :is="sfwIcon" />
+      </button>
       <button
         class="app-btn"
         type="button"
@@ -299,6 +332,22 @@ onUnmounted(() => {
   background: var(--surface3);
   color: var(--text);
   text-decoration: none;
+}
+
+/* The on state of the SFW switch: the SAME button, tinted. No new geometry, no
+   new control shape — a pressed mode beside the theme toggle that also carries
+   state. `--brand` resolves to the section's own colour (#6366f1 in mediavault,
+   the only build that renders this button). */
+.app-btn--on {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
+  background: color-mix(in srgb, var(--brand) 18%, var(--surface2));
+  color: var(--brand);
+}
+
+.app-btn--on:hover {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 28%, var(--surface3));
+  color: var(--brand);
 }
 
 .app-btn svg {

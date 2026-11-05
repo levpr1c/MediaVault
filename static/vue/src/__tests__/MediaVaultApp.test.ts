@@ -72,7 +72,9 @@ describe('MediaVaultApp — навигация (C1)', () => {
   it('стандартные 3 кнопки AppHeader (язык/тема/home) на месте', () => {
     const w = mountApp()
     const actions = w.get('.app-actions')
-    expect(actions.findAll('button').length).toBe(2) // тема + язык
+    // тема + язык + четвёртая, SFW (единственный тумблер маски — в шапке)
+    expect(actions.findAll('button').length).toBe(3)
+    expect(actions.find('[data-testid="sfw-toggle"]').exists()).toBe(true)
     expect(actions.find('a[href="/"]').exists()).toBe(true)
   })
 })

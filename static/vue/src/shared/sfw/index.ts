@@ -7,11 +7,32 @@
  * memory only.
  *
  * ── WHAT IS PERSISTED AND WHAT IS NOT ───────────────────────────────────────
- * Only the switch survives a reload. The REVEALED set deliberately does not:
+ * Only the switch survives a reload. The REVEALED sets deliberately do not:
  * a mask you can permanently peel off once is not a mode, it is a one-time
  * click, and the next reload would hand the whole wall back. So a reload puts
- * every tile back under the plate, while the switch stays where the reader left
- * it. That asymmetry is the feature.
+ * every surface back under its plate — both sets — while the switch stays where
+ * the reader left it. That asymmetry is the feature.
+ *
+ * ── TWO SURFACES, AND A REVEAL NEVER CROSSES THEM ───────────────────────────
+ * THE RULE, and the whole of it: **revealing one surface never reveals the
+ * other.** The state is two independent sets, keyed on the surface a component
+ * is drawing:
+ *
+ *   · `'tile'` — an IN-PLACE surface. The gallery wall's picture, a
+ *     content-mgmt card or scan result, a page in the comic reader. Revealing
+ *     here means "let me see this one card where it stands", and it is the
+ *     DEFAULT argument, because every caller that predates this split meant
+ *     exactly that.
+ *   · `'lightbox'` — the full-size viewer. Revealing here means "let me see
+ *     this one file at full size".
+ *
+ * They used to share one set, and the owner found the consequence in use: press
+ * «Show photo» on the wall, then click the same picture to open it, and the
+ * lightbox was already unblurred — the tile's reveal had silently answered the
+ * viewer's question too. That contradicts the interaction the wall now has
+ * (clicking the PICTURE opens the viewer masked, clicking the PLATE reveals the
+ * tile in place), so the two answers are two sets. Both reset on reload; a
+ * caller that forgets the argument gets `'tile'`, never a cross-surface leak.
  *
  * ── A MISSING OR GARBAGE VALUE IS OFF ───────────────────────────────────────
  * `readStoredSfw` returns `true` for exactly one stored byte, `'1'`. `'0'`,
@@ -30,9 +51,13 @@
  * stored switch at import time, which is exactly the value the gallery wrote.
  *
  * The reveal is keyed by `file.path` — the same identity the gallery resolves a
- * tile by (`data-path`) and the lightbox carries on `currentFile.path`.
+ * tile by (`data-path`) and the lightbox carries on `currentFile.path` — and by
+ * the SURFACE it was drawn on (see above).
  */
 import { reactive, ref, type Ref } from 'vue'
+
+/** Where a masked copy is being drawn. See the surface rule in the header. */
+export type SfwSurface = 'tile' | 'lightbox'
 
 /** Legacy-parity key style (`mediavault_thumb_size`, `mv-mockup-settings`). */
 export const SFW_STORAGE_KEY = 'mediavault_sfw_mode'
@@ -66,11 +91,18 @@ export function writeStoredSfw(on: boolean): void {
 export const sfwEnabled: Ref<boolean> = ref(readStoredSfw())
 
 /**
- * Files the reader has explicitly revealed in THIS session. `reactive` (not a
- * plain `Set`) so a `computed` over `isSfwMasked()` re-evaluates when a path is
- * added — Vue tracks `Set.prototype.has`.
+ * Files the reader has explicitly revealed, PER SURFACE, in THIS session.
+ * `reactive` (not plain `Set`s) so a `computed` over `isSfwMasked()`
+ * re-evaluates when a path is added — Vue tracks `Set.prototype.has`.
+ *
+ * Two sets and not one: see the surface rule in the header. Collapsing them
+ * again reintroduces the defect the owner reported (a tile reveal unblurring
+ * the viewer).
  */
-const revealed = reactive(new Set<string>())
+const revealed: Readonly<Record<SfwSurface, Set<string>>> = {
+  tile: reactive(new Set<string>()),
+  lightbox: reactive(new Set<string>()),
+}
 
 /** Turn the mask on or off and persist the choice. */
 export function setSfwEnabled(on: boolean): void {
@@ -83,33 +115,45 @@ export function toggleSfwEnabled(): void {
   setSfwEnabled(!sfwEnabled.value)
 }
 
-/** Has this exact file been revealed this session? */
-export function isRevealed(path: string): boolean {
-  return revealed.has(path)
-}
-
-/** Reveal one file. Empty paths are ignored — there would be nothing to key on. */
-export function revealFile(path: string): void {
-  if (path) revealed.add(path)
+/** Has this exact file been revealed on this surface? */
+export function isRevealed(path: string, surface: SfwSurface = 'tile'): boolean {
+  return revealed[surface].has(path)
 }
 
 /**
- * Should this file's preview and tags be hidden right now?
+ * Reveal one file on ONE surface. Empty paths are ignored — there would be
+ * nothing to key on — and the surface defaults to `'tile'`, which is what every
+ * in-place caller means.
+ */
+export function revealFile(path: string, surface: SfwSurface = 'tile'): void {
+  if (path) revealed[surface].add(path)
+}
+
+/**
+ * Should this file's preview and tags be hidden right now — ON THIS SURFACE?
  *
  * `false` when the switch is off, and `false` for a row with no path — a mask
  * that cannot be lifted is worse than no mask. Everything else is masked until
- * its own path lands in {@link revealed}.
+ * its own path lands in the set for the surface being drawn.
  */
-export function isSfwMasked(path: string | null | undefined): boolean {
+export function isSfwMasked(
+  path: string | null | undefined,
+  surface: SfwSurface = 'tile',
+): boolean {
   if (!sfwEnabled.value) return false
   if (typeof path !== 'string' || path.length === 0) return false
-  return !revealed.has(path)
+  return !revealed[surface].has(path)
 }
 
 /** Forget every reveal — the reload path, exposed for tests and for a future
- *  "hide everything again" control. */
-export function resetRevealed(): void {
-  revealed.clear()
+ *  "hide everything again" control. Pass a surface to clear only that one. */
+export function resetRevealed(surface?: SfwSurface): void {
+  if (surface === undefined) {
+    revealed.tile.clear()
+    revealed.lightbox.clear()
+    return
+  }
+  revealed[surface].clear()
 }
 
 /**
@@ -166,7 +210,7 @@ export function sfwCopy(): SfwCopy {
 /** Put the module back to its import-time shape. Test helper only. */
 export function resetSfwForTests(): void {
   sfwEnabled.value = false
-  revealed.clear()
+  resetRevealed()
   uiLang.value = detectLang()
   try {
     localStorage.removeItem(SFW_STORAGE_KEY)

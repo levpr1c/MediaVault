@@ -71,6 +71,8 @@
 
 import { computed, onMounted } from 'vue'
 
+import { sfwEnabled, toggleSfwEnabled } from '@/shared/sfw'
+
 import { useGalleryStore } from '../../../stores/useGallery'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
@@ -84,6 +86,15 @@ import {
 const store = useGalleryStore()
 const open = computed<boolean>(() => store.sidebarOpen)
 const groups = computed(() => sidebarGroups(store.items, store.categories))
+
+/**
+ * SFW mode's switch. The READER'S home for it is here because this panel is
+ * already open in the gallery and a display preference that requires leaving
+ * the wall to change is one a reader will not use. The value is the shared
+ * module's `ref`, so flipping it repaints every mounted tile at once; the module
+ * persists only the switch, never the per-file reveals.
+ */
+const sfwOn = computed<boolean>(() => sfwEnabled.value)
 
 // THE VOCABULARY SEAM'S ONLY CALL SITE. The mockup read `tag -> family` out of
 // the seed's closed vocabulary, which needs no request; the live taxonomy comes
@@ -137,6 +148,43 @@ function isSelected(tag: string): boolean {
 
     <aside id="gv-sidebar-panel" class="gv-panel" data-testid="sidebar-panel">
       <GallerySidebarSearch />
+
+      <!--
+        SFW SWITCH. A `<button role="switch">` and not a checkbox: this is a
+        display preference with an immediate visual effect behind the panel, and
+        a switch is the control that means "on/off, right now". `aria-checked`
+        is the state, `aria-labelledby` names it, and the label is a real text
+        node so it is read and can be clicked — the label toggles too, because a
+        row that looks like one control and only responds on the 38px half of it
+        is a hit target, not an affordance.
+
+        It sits BELOW the search field, never above it: `GalleryUiChromeControls`
+        pins the panel's first element child to the search row, and the search is
+        the panel's primary control — the mask is a display preference, not a
+        filter, so it does not earn the top slot.
+
+        The value comes from `@/shared/sfw` — one module-level ref shared by the
+        tiles, the lightbox and this panel, persisted as one `localStorage` byte.
+        Nothing here reaches the server.
+      -->
+      <div class="gv-sfw-row" data-testid="sidebar-sfw">
+        <span
+          id="gv-sfw-label"
+          class="gv-sfw-row__label"
+          @click="toggleSfwEnabled()"
+        >{{ t('mv.gallery.sfwLabel') }}</span>
+        <button
+          class="gv-switch"
+          type="button"
+          role="switch"
+          data-testid="sidebar-sfw-switch"
+          :aria-checked="sfwOn ? 'true' : 'false'"
+          aria-labelledby="gv-sfw-label"
+          @click="toggleSfwEnabled()"
+        >
+          <span class="gv-switch__knob" />
+        </button>
+      </div>
 
       <p v-if="groups.length === 0" class="gv-empty" data-testid="sidebar-empty">{{ t('mv.gallery.tagsEmpty') }}</p>
 

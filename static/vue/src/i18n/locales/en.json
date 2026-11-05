@@ -651,6 +651,7 @@
       "sidebarHide": "Hide sidebar",
       "tagsEmpty": "No tags",
       "tagsMore": "+{n} more",
+      "sfwLabel": "Hide previews",
       "toolbarLabel": "Gallery settings",
       "toolbarMore": "Show the rest of the filters",
       "groupDensity": "Density",

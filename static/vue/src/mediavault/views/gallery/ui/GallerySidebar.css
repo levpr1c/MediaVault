@@ -294,6 +294,82 @@
   transition-delay: 0s;
 }
 
+/* ---------- SFW switch ----------
+   The panel's first row: a label and a switch, both body text (11-12px) so the
+   panel's one heading surface (`<h3>`, `--font-display`) stays the only heading.
+
+   The row is a tinted slab rather than a bare line because it is a MODE, not a
+   filter: the chips under it are the panel's content, and this changes what the
+   wall behind them shows. The vertical margins are the same 12px step the groups
+   use between themselves, so the row does not read as a group header.
+
+   The switch is a `<button role="switch">`, so it carries no UA checkbox and no
+   UA border to repair — but it DOES carry a UA `padding` and `font`, both zeroed
+   here for the same reason the chip's own rule repairs them. */
+.gv-sfw-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 0 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+}
+
+.gv-sfw-row__label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text);
+  cursor: pointer;
+  /* The label is a real hit target beside the switch: the row reads as one
+     control, so both halves of it answer. */
+  user-select: none;
+}
+
+.gv-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text2) 35%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text2) 18%, transparent);
+  cursor: pointer;
+  transition:
+    background-color 0.18s var(--ease-out),
+    border-color 0.18s var(--ease-out);
+}
+
+.gv-switch[aria-checked='true'] {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 70%, transparent);
+  background: var(--v2c-primary, #6366f1);
+}
+
+.gv-switch:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+
+.gv-switch__knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s var(--ease-out);
+}
+
+.gv-switch[aria-checked='true'] .gv-switch__knob {
+  transform: translateX(16px);
+}
+
 /* ---------- the desktop collapse ----------
    TWO halves of one gesture, both on the same 0.35s curve, and they are the two
    halves of this file's whole contract:
@@ -751,6 +827,15 @@ It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
 @media (prefers-reduced-motion: reduce) {
   .gv-sidebar,
   .gv-panel {
+    transition: none;
+  }
+
+  /* The SFW switch's own two transitions ride this block rather than adding a
+     second gate: `GalleryUiFxMotionGates` pins the per-file gate COUNT, and a
+     new local gate would read as a locally re-implemented animation. The switch
+     still flips — it just arrives without motion. */
+  .gv-switch,
+  .gv-switch__knob {
     transition: none;
   }
 }

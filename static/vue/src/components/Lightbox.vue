@@ -6,6 +6,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useViewportSize } from '../composables/useViewportSize'
 import { hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
+import { isSfwMasked, revealFile } from '../shared/sfw'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
 
@@ -14,6 +15,7 @@ import LightboxManga from './LightboxManga.vue'
 import LightboxGallery from './LightboxGallery.vue'
 import LightboxToolbar from './LightboxToolbar.vue'
 import LightboxPanel from './LightboxPanel.vue'
+import SfwPlate from '../shared/sfw/SfwPlate.vue'
 
 /* ───────── Types ───────── */
 export interface LightboxFile {
@@ -110,6 +112,28 @@ const currentFile = computed<LightboxFile | null>(() => {
   }
   return null
 })
+
+/**
+ * ───────── SFW MODE ─────────
+ * The shared client-side preference (`src/shared/sfw`). When it is on and the
+ * CURRENT file has not been opened yet, the media is blurred, the tag chips in
+ * the panel are blurred, and a plate offers the confirm button.
+ *
+ * This is the SAME key the gallery tile uses — `file.path` — so revealing a tile
+ * on the wall also opens it here, and revealing here also clears that tile. The
+ * lightbox build has no Pinia and no i18n, which is why the state is a module
+ * ref and the copy comes from `<html lang>` (see `SfwPlate.vue`).
+ *
+ * Blur is CSS over bytes that are already loaded; nothing about `mediaUrl` or
+ * the API changes.
+ */
+const sfwMasked = computed<boolean>(() => isSfwMasked(currentFile.value?.path))
+
+function revealCurrent(): void {
+  const path = currentFile.value?.path
+  if (path) revealFile(path)
+}
+
 const positionText = computed(() => {
   // Волна D: manga/gallery — диапазон разворота {start}-{end} / {n} вместо позиции файла
   if (mode.value === 'manga' || mode.value === 'gallery') {
@@ -883,6 +907,7 @@ onUnmounted(() => {
       ref="overlayRef"
       class="shared-lightbox"
       :class="{ open: isOpenReady }"
+      :data-sfw-mask="sfwMasked ? 'true' : 'false'"
       role="dialog"
       aria-modal="true"
       :aria-label="ariaLabel"
@@ -1113,6 +1138,32 @@ onUnmounted(() => {
         @video-volume="setVideoVolume"
       />
 
+      <!--
+        SFW PLATE. One plate for the whole overlay, not one per media branch:
+        it is above the zoom layer too (`z-index` 10000 against 9998/9999), so a
+        reader who zooms while masked still gets the confirm button instead of a
+        blurred dead end — the zoom overlay covers the media area it was mounted
+        in, and a plate inside `.lightbox-media` would be under it.
+
+        `pointer-events: none` on the layer and `auto` on the card is what keeps
+        the close button, the arrows and the toolbar clickable around it. The
+        padding class centres the CARD over the media column rather than over the
+        media+tag-panel row, and drops that offset for the mobile stack and for
+        zoom (where the media is viewport-centred again).
+
+        The plate carries the button; the media behind it does not — a click on
+        the photograph is not a second, invisible reveal path, so there is exactly
+        one control that says «ОК» and `LightboxShell`'s Tab trap reaches it.
+      -->
+      <div
+        v-if="sfwMasked"
+        class="lb-sfw-layer"
+        :class="{ 'lb-sfw-layer--panel': tagPanel && isDesktop && !isZoomed }"
+        data-testid="lightbox-sfw"
+      >
+        <SfwPlate @reveal="revealCurrent" />
+      </div>
+
       <!-- Keyboard shortcuts help -->
       <div v-if="showShortcutsHelp" class="lb-shortcuts-overlay" @click.self="showShortcutsHelp = false">
         <div class="lb-shortcuts-panel">
@@ -1249,4 +1300,26 @@ onUnmounted(() => {
 .lb-shortcut{display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(255,255,255,.7)}
 .lb-shortcut span{flex:1}
 .lb-shortcut kbd{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:2px 7px;font-family:inherit;font-size:12px;color:#e0e0e0;min-width:24px;text-align:center}
+
+/* ─── SFW mask (purely client-side) ───
+   Blur is applied to the MEDIA nodes that are already loaded, and to the tag
+   chips in the panel. The API payload, the URLs and the decode path are
+   untouched: this hides what is in the DOM, it does not fetch different bytes.
+
+   `.tag-chip` lives in the scoped `LightboxPanel.vue`, but this stylesheet is
+   the lightbox's non-scoped global block, so a class selector still matches. No
+   filter or transition is declared on that chip elsewhere, so nothing is being
+   overridden: `blur` keeps the chip's box, which is why the panel does not
+   reflow when the mask lifts. */
+.shared-lightbox[data-sfw-mask='true'] .lightbox-media img,
+.shared-lightbox[data-sfw-mask='true'] .lightbox-media video,
+.shared-lightbox[data-sfw-mask='true'] .zoom-overlay img,
+.shared-lightbox[data-sfw-mask='true'] .zoom-overlay video{filter:blur(26px) saturate(.8)}
+.shared-lightbox[data-sfw-mask='true'] .tag-chip{filter:blur(6px);user-select:none}
+
+/* The plate layer: transparent to clicks except for its own card, above the zoom
+   overlay (9998/9999) and below the shortcuts sheet (10002). */
+.lb-sfw-layer{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;pointer-events:none}
+.lb-sfw-layer--panel{padding-right:320px}
+.lb-sfw-layer .sfw-plate{pointer-events:auto}
 </style>

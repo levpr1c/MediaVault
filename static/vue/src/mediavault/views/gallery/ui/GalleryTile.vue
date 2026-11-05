@@ -31,6 +31,8 @@
 import { computed, type ComponentPublicInstance, type CSSProperties } from 'vue'
 
 import type { GalleryStyleMode } from '@/shared/galleryCardStyle'
+import { isSfwMasked, revealFile } from '@/shared/sfw'
+import SfwPlate from '@/shared/sfw/SfwPlate.vue'
 
 import { originalUrl, previewUrl } from '../core/data/media'
 import type { Placement } from '../core/layout/masonry'
@@ -242,6 +244,40 @@ const extension = computed(() => (props.item.name.match(/\.([^.]+)$/)?.[1] ?? 'E
 const source = computed(() => previewUrl(props.item))
 
 /**
+ * ── SFW MODE: THE TILE IS ITS OWN REVEAL ────────────────────────────────────
+ * When the shared switch is on and THIS path has not been opened yet, the tile
+ * draws a plate over its media and its first activation LIFTS THE MASK instead
+ * of opening the lightbox — the second activation behaves exactly as it always
+ * did.
+ *
+ * WHY THE TILE'S OWN CLICK AND NOT AN OVERLAY BUTTON: this element is already a
+ * `<button type="button">` (the template comment below explains why), and HTML
+ * forbids a button inside a button. A second focusable node over every one of
+ * thirty tiles would also double the wall's tab stops for a confirm dialogue
+ * the reader is already standing on. So the reveal rides the button that exists,
+ * Enter/Space included, and the plate carries no button of its own — its text is
+ * the hint.
+ *
+ * This is read from the shared module directly (not a prop) for the same reason
+ * `density` / `cardStyle` are threaded and the store is not: the switch is one
+ * global value, and thirty tiles must not each hold a stale copy of it.
+ */
+const sfwMasked = computed<boolean>(() => isSfwMasked(props.item.path))
+
+/**
+ * One activation handler for both states. Masked: reveal this path and stop —
+ * no lightbox, no index emitted, no selection moved. Unmasked: the old
+ * behaviour, byte for byte.
+ */
+function onActivate(): void {
+  if (sfwMasked.value) {
+    revealFile(props.item.path)
+    return
+  }
+  emit('open', props.placement.index)
+}
+
+/**
  * `--gv-bg-pos` per orientation, verbatim from `mediavault.css:138-140` — the same
  * three positions `TileBackdrop` publishes for the layer beneath the photograph.
  *
@@ -358,6 +394,16 @@ const mediaBoxHeight = computed<number>(() =>
 )
 
 /**
+ * The SFW plate's box. It covers the MEDIA box — the whole tile in `card` /
+ * `simple` (where `.gv-media` IS the tile) and only the photograph in `below`,
+ * where the caption band sits underneath. Same `mediaBoxHeight` answer the
+ * backdrop is bounded by, read once more rather than re-derived.
+ */
+const sfwPlateStyle = computed<CSSProperties>(() =>
+  mediaBoxHeight.value > 0 ? { height: `${props.placement.height}px` } : {},
+)
+
+/**
  * The tile's own box: the Placement's geometry, and the two custom properties the
  * stylesheet reads off this element.
  *
@@ -441,9 +487,10 @@ const metaStyle = computed<CSSProperties>(() =>
     :data-orientation="orientation ?? 'unknown'"
     :data-chip-lines="captionLines"
     :data-path="item.path"
+    :data-sfw-mask="sfwMasked ? 'true' : 'false'"
     :style="box"
     :ref="setTile"
-    @click="emit('open', placement.index)"
+    @click="onActivate"
   >
     <!--
       The blurred backdrop, FIRST so it paints first. A sibling of `.gv-media`,
@@ -652,6 +699,25 @@ const metaStyle = computed<CSSProperties>(() =>
           >{{ chip.label }}</span>
         </span>
       </span>
+    </span>
+
+    <!--
+      THE SFW PLATE. A SIBLING of `.gv-media`, never a child: the hover
+      crossfade's contract asserts that box's element children EXACTLY
+      (`GalleryCoreHoverPreview`), and a fourth layer in there would join the
+      layers that composable orders.
+
+      It is also NOT a button. The tile is one already, and the reveal is the
+      tile's own activation (see `onActivate`), so this is the hint the reader
+      clicks — no second focus stop, no button inside a button, Enter/Space work
+      because the tile is the control.
+
+      It is drawn over the media box only. `sfwPlateStyle` bounds it to the
+      photograph in `below` mode, where the chip band is a sibling below the
+      picture rather than an overlay on it.
+    -->
+    <span v-if="sfwMasked" class="gv-sfw" :style="sfwPlateStyle">
+      <SfwPlate :interactive="false" />
     </span>
 
   </button>
@@ -1665,6 +1731,52 @@ const metaStyle = computed<CSSProperties>(() =>
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
+}
+
+/* ---------- SFW mode ---------- */
+/*
+  The mask is CSS over ALREADY-LOADED bytes. Nothing about the request changes:
+  the preview `<img>` is the same `/api/thumbnail` URL, the backdrop copy and the
+  hover original are the same files they always were, so this adds no fetch and
+  no API branch — it hides what is already in the DOM.
+
+  The blur goes on the LAYERS, not on `.gv-media`. That box is the flight's
+  subject: `GalleryGrid.vue` writes `filter: blur(var(--gv-blur))` on it during
+  `leave` / `morph`, so a resting declaration here would either fight the phase
+  rules or be silently replaced by them exactly when the picture is in the air.
+  Blurring `.gv-img` / `.gv-original` / `.gv-video` individually also keeps the
+  mask on the hover original and the hover clip, which mount on top of the
+  preview and would otherwise show the file unobscured under a pointer.
+
+  `filter: blur()` keeps the element's layout box, which is why the caption does
+  not reflow: the chip still occupies exactly the rows `data-chip-lines` reserved
+  and `use-gallery-caption-measure` measured.
+*/
+.gv-sfw {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The plate is a HINT on the tile's own button: every click belongs to the
+     tile, so it must not be swallowed by the overlay. */
+  pointer-events: none;
+}
+
+.gv-tile[data-sfw-mask='true'] .gv-img,
+.gv-tile[data-sfw-mask='true'] .gv-ghost,
+.gv-tile[data-sfw-mask='true'] .gv-original,
+.gv-tile[data-sfw-mask='true'] .gv-video {
+  filter: blur(22px) saturate(0.75);
+}
+
+/* Tags are blurred, not replaced with glyph soup: `blur` keeps the metrics, so
+   the strip cannot reflow under the caption the packer reserved. `user-select`
+   is off so the masked text cannot be copied out of the DOM. */
+.gv-tile[data-sfw-mask='true'] .gv-chip {
+  filter: blur(6px);
+  user-select: none;
 }
 
 /* ---------- entrance (J6) ---------- */

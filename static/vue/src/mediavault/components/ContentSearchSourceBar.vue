@@ -1,18 +1,16 @@
 <script setup lang="ts">
-import { PhChecks, PhPuzzlePiece } from '@phosphor-icons/vue'
-import type { CsPluginSource } from '../hooks/useSearch'
+import { PhChecks } from '@phosphor-icons/vue'
 import { PAGE_SIZES, type CardSize, type CsSourceDef } from '../views/search/ContentSearchShared'
 
 /* ───────── Props / Emits ─────────
  * All state stays owned by the orchestrator; this component only re-emits
  * user intent. Pills are checkboxes (toggle), not exclusive tabs:
  *  - "All" toggles every source (active while all are checked)
- *  - each static/plugin source pill toggles that source on/off
+ *  - each source pill toggles that source on/off
  *  - AI filter / card size / page size are one-shot selectors
  */
 defineProps<{
   staticSources: CsSourceDef[]
-  pluginSources: CsPluginSource[]
   sourceState: Record<string, boolean>
   allChecked: boolean
   aiFilter: boolean
@@ -58,18 +56,6 @@ function onAiChange(e: Event): void {
     >
       <component :is="s.icon" :size="14" weight="bold" />
       <span>{{ s.label }}</span>
-    </button>
-
-    <!-- Plugin sources -->
-    <button
-      v-for="ps in pluginSources"
-      :key="ps.id"
-      class="cs-source-pill"
-      :class="{ active: sourceState[ps.id] }"
-      @click="emit('toggle-source', ps.id)"
-    >
-      <PhPuzzlePiece :size="14" weight="bold" />
-      <span>{{ ps.label || ps.id }}</span>
     </button>
 
     <!-- AI filter toggle (R34 only) -->

@@ -112,9 +112,6 @@ function stubFetch(settingsPayload?: Record<string, unknown>): ReturnType<typeof
     if (u.includes('/api/settings')) {
       return Promise.resolve({ ok: true, json: async () => settingsPayload ?? {} })
     }
-    if (u.includes('/api/content-mgmt/plugin-sources')) {
-      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
-    }
     if (u.includes('/api/tags/autocomplete')) {
       return Promise.resolve({ ok: true, json: async () => [] })
     }
@@ -155,7 +152,7 @@ describe('ContentSearch.vue grid card DOM behavior', () => {
   it('happy path: preview box keeps min-height, skeleton below badges, fades on load', async () => {
     stubFetch()
     const wrapper = mountCs()
-    await flushPromises() // onMounted: fetchSources + initSourceState
+    await flushPromises() // onMounted: initSourceState
 
     // trigger search → renders one cs-card with full preview/badges set
     await wrapper.find('.cs-input').setValue('test')
@@ -201,9 +198,6 @@ describe('ContentSearch.vue grid card DOM behavior', () => {
     }
     const fn = vi.fn((url: string | URL | Request) => {
       const u = String(url)
-      if (u.includes('/api/content-mgmt/plugin-sources')) {
-        return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
-      }
       if (u.includes('/api/content-mgmt/search')) {
         return Promise.resolve({ ok: true, json: async () => noPreviewPayload })
       }
@@ -273,9 +267,6 @@ function jrGalleryMeta() {
 function jrStubFetch(searchPayload: Record<string, unknown>): ReturnType<typeof vi.fn> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
-    if (u.includes('/api/content-mgmt/plugin-sources')) {
-      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
-    }
     if (u.includes('/api/tags/autocomplete')) {
       return Promise.resolve({ ok: true, json: async () => [] })
     }
@@ -384,9 +375,6 @@ describe('ContentSearch.vue SITE_MAP: joyreactor → jr (T4)', () => {
 async function mountWithPayload(payload: Record<string, unknown>): Promise<VueWrapper> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
-    if (u.includes('/api/content-mgmt/plugin-sources')) {
-      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
-    }
     if (u.includes('/api/content-mgmt/search')) {
       return Promise.resolve({ ok: true, json: async () => payload })
     }
@@ -656,9 +644,6 @@ function jrDlStubFetch(
 ): ReturnType<typeof vi.fn> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
-    if (u.includes('/api/content-mgmt/plugin-sources')) {
-      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
-    }
     if (u.includes('/api/tags/autocomplete')) {
       return Promise.resolve({ ok: true, json: async () => [] })
     }
@@ -1011,20 +996,13 @@ describe('ContentSearch.vue D1: фронт-гейт download (data-role #app)', 
 function gap5StubFetch(
   searchPayload: Record<string, unknown>,
   galleryMeta: Record<string, unknown>,
-  pluginSources: Record<string, unknown> = { sources: [] },
 ): ReturnType<typeof vi.fn> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
-    if (u.includes('/api/content-mgmt/plugin-sources')) {
-      return Promise.resolve({ ok: true, json: async () => pluginSources })
-    }
     if (u.includes('/api/tags/autocomplete')) {
       return Promise.resolve({ ok: true, json: async () => [] })
     }
     if (u.includes('/api/content-mgmt/search/joyreactor-gallery')) {
-      return Promise.resolve({ ok: true, json: async () => galleryMeta })
-    }
-    if (u.includes('/api/content-mgmt/search/plugin-gallery')) {
       return Promise.resolve({ ok: true, json: async () => galleryMeta })
     }
     if (u.includes('/api/content-mgmt/search')) {
@@ -1090,57 +1068,6 @@ describe('GAP-5 ContentSearch gallery fetches preserve _tagsByCategory', () => {
 
     wrapper.unmount()
   })
-
-  it('plugin-gallery: известный тег держит категорию, новый → uncategorized', async () => {
-    gap5StubFetch(
-      {
-        results: {
-          myplugin: {
-            results: [
-              {
-                id: 'g1',
-                url: 'https://plugin.example/g1',
-                title: 'Plugin Gallery',
-                tags: ['a'],
-                tags_by_category: { artist: ['a'] },
-                page_urls: [],
-              },
-            ],
-            total: 1,
-          },
-        },
-        cat_colors: {},
-      },
-      {
-        page_urls: ['https://plugin.example/g1/p1.jpg'],
-        page_types: ['image'],
-        page_posters: [''],
-        num_pages: 2,
-        title: 'Plugin Meta',
-        tags: ['a', 'c'],
-        gallery_type: 'manga',
-      },
-      { sources: [{ id: 'myplugin', label: 'My Plugin', type: 'gallery' }] },
-    )
-    const { wrapper, state } = mountCsJr()
-    await flushPromises()
-
-    await wrapper.find('.cs-input').setValue('plug')
-    await wrapper.find('.cs-search-btn').trigger('click')
-    await flushPromises()
-
-    await wrapper.findAll('.cs-card')[0].trigger('click')
-    await vi.waitFor(() => {
-      const file = state.data[0] as unknown as Record<string, unknown>
-      expect(file['_pageUrls']).toEqual(['https://plugin.example/g1/p1.jpg'])
-    })
-
-    const file = state.data[0] as unknown as Record<string, unknown>
-    expect(file['tags']).toBe('a, c')
-    expect(file['_tagsByCategory']).toEqual({ artist: ['a'], uncategorized: ['c'] })
-
-    wrapper.unmount()
-  })
 })
 
 /* ═══════════════════════════════════════════════════════════════ */
@@ -1159,9 +1086,6 @@ const R34_FILE = 'https://api-cdn.rule34.xxx/images/4101.png'
 function cdnStubFetch(): ReturnType<typeof vi.fn> {
   const fn = vi.fn((url: string | URL | Request) => {
     const u = String(url)
-    if (u.includes('/api/content-mgmt/plugin-sources')) {
-      return Promise.resolve({ ok: true, json: async () => ({ sources: [] }) })
-    }
     if (u.includes('/api/content-mgmt/search/download-async')) {
       return Promise.resolve({ ok: true, json: async () => ({ task_id: 'cdn-task' }) })
     }

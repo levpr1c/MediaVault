@@ -15,13 +15,12 @@ from ..auth import require_admin, require_auth
 from ..config import load_settings
 from ..helpers import log_debug_red, log_info
 from ..i18n import _t
-from ..schemas import (CheckMangaDirResponse, MountCheckResponse, PluginSourcesResponse,
-                       TaskIdResponse, TaskStatusResponse)
+from ..schemas import (CheckMangaDirResponse, MountCheckResponse, TaskIdResponse,
+                       TaskStatusResponse)
 from ..services.content_search_manga import check_manga_dir
 from ..services.content_search_gallery import (
     fetch_joyreactor_gallery,
     fetch_nhentai_gallery,
-    fetch_plugin_gallery,
 )
 from ..services.content_search_search import search_content
 from ..state import spawn_task
@@ -65,18 +64,6 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
     return data
 
 
-@content_search_router.get('/api/content-mgmt/plugin-sources', response_model=PluginSourcesResponse)
-async def api_content_mgmt_plugin_sources(request: Request, user: dict = Depends(require_permission('search'))):
-    """Return search sources contributed by plugins — always empty since 2c.
-
-    The plugin loader was removed, so nothing can contribute a search source.
-    The endpoint and its response shape stay: the content-mgmt SPA still asks
-    for the list and expects ``{'sources': []}`` rather than a 404.
-    """
-    log_debug_red('[ContentSearch] plugin_sources: user=%s', user.get('username', ''))
-    return {'sources': []}
-
-
 @content_search_router.get('/api/content-mgmt/search/nhentai-gallery', response_model=dict)
 async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
@@ -91,15 +78,6 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     post_id = (request.query_params.get('id') or '').strip()
     log_debug_red('[ContentSearch] joyreactor_gallery: post_id="%s" user=%s', post_id, user.get('username', ''))
     return await fetch_joyreactor_gallery(post_id)
-
-
-@content_search_router.get('/api/content-mgmt/search/plugin-gallery', response_model=dict)
-async def api_content_search_plugin_gallery(request: Request, user: dict = Depends(require_permission('search'))):
-    """Refuse a plugin-scraper gallery — plugin scrapers are gone (pass 2c)."""
-    site = (request.query_params.get('site') or request.query_params.get('source') or '')
-    manga_url = request.query_params.get('url', '')
-    log_debug_red('[ContentSearch] plugin_gallery: site="%s" url="%s" user=%s', site, manga_url, user.get('username', ''))
-    return await fetch_plugin_gallery(site, manga_url)
 
 
 @content_search_router.get('/api/content-mgmt/search/check-manga-dir', response_model=CheckMangaDirResponse)
@@ -195,28 +173,6 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     from ..services import metrics
     metrics.record_download('joyreactor')
     return {'task_id': task_id}
-
-
-@content_search_router.post('/api/content-mgmt/search/download-plugin-async', response_model=TaskIdResponse)
-async def api_content_search_download_plugin_async(request: Request, user: dict = Depends(require_server_download())):
-    """Refuse a plugin-scraper download — plugin scrapers were removed in 2c.
-
-    The endpoint and its refusal keep the shape they had while the loader
-    existed with nothing installed, so the SPA's error path is unchanged.
-    """
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
-    site = (data.get('site') or data.get('source') or '').strip()
-    manga_url = (data.get('url') or '').strip()
-    log_debug_red('[ContentSearch] download_plugin_async: site="%s" url="%s" user=%s',
-                  site, manga_url[:80] if manga_url else '', user.get('username', ''))
-    if not site or not manga_url:
-        log_debug_red('[ContentSearch] download_plugin_async: missing site or url, returning 400')
-        return JSONResponse(status_code=400, content={'error': 'site and url required'})
-
-    log_debug_red('[ContentSearch] download_plugin_async: no plugin for site="%s", returning 503', site)
-    return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
 
 
 @content_search_router.get('/api/content-mgmt/search/task/{task_id}', response_model=TaskStatusResponse)

@@ -313,10 +313,6 @@ class AutoScannedPathsResponse(BaseModel):
     paths: list[str] = []
 
 
-class PluginSourcesResponse(BaseModel):
-    sources: list = []
-
-
 class DownloadContentResult(BaseModel):
     path: str = ''
     exists: bool = False

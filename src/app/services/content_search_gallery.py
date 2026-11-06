@@ -1,19 +1,19 @@
 """Content-search gallery fetchers — unified per-source gallery logic.
 
-F-31: unifies the gallery fetchers (nhentai, joyreactor, the former plugin
-fetcher, and the unified dispatcher) into one module with per-source fetch
-functions. The router handlers are thin wrappers over these.
+F-31: unifies the gallery fetchers (nhentai and joyreactor) into one module
+with per-source fetch functions. The router handlers are thin wrappers over
+these.
 
-Plugin scrapers were removed in pass 2c: ``fetch_plugin_gallery`` survives as a
-refusal because the SPA still calls the endpoint, but no source in the registry
-can supply pages for it yet (``sources.hentaichan`` has ``client=None``).
+The plugin fetcher went with the plugin system in pass 2c; the refusal stub
+that outlived it, and the dispatcher that routed to it, are gone too — no
+endpoint and no SPA call site remains.
 
-Export: fetch_nhentai_gallery, fetch_joyreactor_gallery, fetch_plugin_gallery,
-fetch_gallery, _jr_prefetch_cache, _jr_prefetch_cache_ts
+Export: fetch_nhentai_gallery, fetch_joyreactor_gallery,
+_jr_prefetch_cache, _jr_prefetch_cache_ts
 """
 
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 from fastapi.responses import JSONResponse
 
@@ -205,57 +205,3 @@ async def fetch_joyreactor_gallery(post_id: str) -> dict | JSONResponse:
 
     return result
 
-
-async def fetch_plugin_gallery(site: str, manga_url: str) -> dict | JSONResponse:
-    """Refuse a plugin-scraper gallery — the plugin loader was removed in 2c.
-
-    No source in ``sources`` can supply page URLs yet (``hentaichan`` ships
-    ``client=None``), so this keeps the exact 400/503 contract the SPA already
-    handles instead of turning the endpoint into a 404.
-    """
-    if not site or not manga_url:
-        return JSONResponse(status_code=400, content={'error': 'site and url required'})
-    return JSONResponse(status_code=503, content={'error': f'plugin for site "{site}" not available'})
-
-
-async def fetch_gallery(source: str, gallery_id: str, gallery_url: str, site: str = '') -> dict | JSONResponse:
-    """Unified gallery endpoint dispatching to nhentai/joyreactor/plugin sources.
-
-    Args:
-        source (required): nhentai | joyreactor | plugin
-        gallery_id: gallery/post id for nhentai/joyreactor
-        gallery_url: manga/gallery URL for plugin
-        site: plugin site name (extracted from url if omitted)
-    """
-    if not source:
-        return JSONResponse(status_code=400, content={'error': 'source is required (nhentai, joyreactor, or plugin)'})
-
-    # ── NHentai ───────────────────────────────────────────────────────────
-    if source == 'nhentai':
-        if not gallery_id or not gallery_id.isdigit():
-            return JSONResponse(status_code=400, content={'error': 'invalid id for nhentai gallery'})
-        return await fetch_nhentai_gallery(gallery_id)
-
-    # ── JoyReactor ────────────────────────────────────────────────────────
-    if source == 'joyreactor':
-        if not gallery_id:
-            return JSONResponse(status_code=400, content={'error': 'id is required for joyreactor gallery'})
-        return await fetch_joyreactor_gallery(gallery_id)
-
-    # ── Plugin ────────────────────────────────────────────────────────────
-    if source == 'plugin':
-        if not gallery_url:
-            return JSONResponse(status_code=400, content={'error': 'url is required for plugin gallery'})
-
-        # Determine site from optional site param or extract from URL hostname
-        if not site:
-            try:
-                parsed = urlparse(gallery_url)
-                hostname = parsed.hostname or ''
-                site = hostname.split('.')[0] if hostname else ''
-            except Exception:
-                site = ''
-        return await fetch_plugin_gallery(site, gallery_url)
-
-    # ── Unknown source ────────────────────────────────────────────────────
-    return JSONResponse(status_code=400, content={'error': f'unknown source: {source}. Supported: nhentai, joyreactor, plugin'})

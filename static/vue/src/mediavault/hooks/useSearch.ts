@@ -71,13 +71,6 @@ export interface CsLightboxItem {
   _createdAt?: string
 }
 
-/** Plugin source from API */
-export interface CsPluginSource {
-  id: string
-  label?: string
-  type?: string
-}
-
 /** Download task status */
 export interface CsTaskStatus {
   status: 'running' | 'completed' | 'failed'

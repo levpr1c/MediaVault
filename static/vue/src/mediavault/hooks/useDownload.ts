@@ -192,64 +192,8 @@ export function useDownload() {
     }
   }
 
-  /** Download from a plugin source (optionally as art pack/comic) */
-  async function downloadPlugin(
-    file: CsLightboxItem,
-    requestComic = false,
-    comicTitle?: string,
-  ): Promise<void> {
-    const url = unwrapProxyUrl(file._galleryUrl || file.path)
-    if (!url || !/^https?:\/\//i.test(url)) {
-      notify('Download URL is missing or invalid', 'error')
-      return
-    }
-    try {
-      const payload: Record<string, unknown> = {
-        source: file._source,
-        url,
-        title: file._galleryTitle || '',
-        tags: file.tags || '',
-      }
-
-      if (requestComic) {
-        payload.request_comic = true
-        if (comicTitle) {
-          payload.comic_title = comicTitle
-        }
-      }
-
-      const res = await fetch('/api/content-mgmt/search/download-plugin-async', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const data = await res.json()
-
-      if (data.error) {
-        notify(data.error, 'error')
-        return
-      }
-
-      notify('Download started', 'info')
-      pollTask(data.task_id, (err, result) => {
-        if (err) {
-          notify(err, 'error')
-          return
-        }
-        let msg = downloadSummary(file, result?.count || 0)
-        if (result?.comics_id) {
-          msg += ` — View comics: /comics/view?id=${result.comics_id}`
-        }
-        notify(msg, 'success')
-      })
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Download failed', 'error')
-    }
-  }
-
   return {
     downloadR34Dan,
     downloadNhentai,
-    downloadPlugin,
   }
 }

@@ -117,7 +117,6 @@ function mountResult(item: CsResultWithSource = RESULT): VueWrapper {
         item,
         catColors: {},
         sourceLabels: { r34: 'Rule34' },
-        pluginSourceTypes: {},
         loaded: true,
       },
       global: { plugins: [i18n] },

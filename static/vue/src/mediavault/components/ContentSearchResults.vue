@@ -32,7 +32,6 @@ const props = defineProps<{
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
-  pluginSourceTypes: Record<string, string>
   loadedImages: Set<string>
 }>()
 
@@ -77,7 +76,6 @@ function onCardImgLoad(id: string | number): void {
           :anim-variant="props.animVariant"
           :cat-colors="props.catColors"
           :source-labels="props.sourceLabels"
-          :plugin-source-types="props.pluginSourceTypes"
           :loaded="props.loadedImages.has(String(item.id))"
           @select="emit('select-card', index)"
           @img-load="onCardImgLoad"

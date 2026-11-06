@@ -2,7 +2,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useSearch, type CsResultWithSource, type CsLightboxItem, type CsTaskStatus } from '../hooks/useSearch'
 import { useDownload, downloadSummary } from '../hooks/useDownload'
-import { usePlugins } from '../hooks/usePlugins'
+import { SITE_LABELS, SOURCE_LABELS } from '../hooks/sourceLabels'
 import { canServerDownload, deviceDownloadEnabled, readShellAuth, useDownloadGates } from '../utils/shellAuth'
 import type { LightboxFile } from '../../components/Lightbox.vue'
 import { PhWarning } from '@phosphor-icons/vue'
@@ -45,11 +45,7 @@ const {
   search, goToPage, setPageSize, setSelectedSites,
 } = useSearch()
 
-const { downloadR34Dan, downloadNhentai, downloadPlugin } = useDownload()
-
-const {
-  sources, sourceTypes: pluginSourceTypes, sourceLabels, siteLabels, fetchSources,
-} = usePlugins()
+const { downloadR34Dan, downloadNhentai } = useDownload()
 
 // ── Card Size ──────────────────────────────────────────────────
 
@@ -91,11 +87,7 @@ let pendingPage: number | null = null
 
 // ── Source Checkboxes ───────────────────────────────────────────
 
-const allSourceIds = computed(() => {
-  const staticIds = STATIC_SOURCES.map(s => s.id)
-  const pluginIds = sources.value.map(s => s.id)
-  return [...staticIds, ...pluginIds]
-})
+const allSourceIds = computed(() => STATIC_SOURCES.map(s => s.id))
 
 const sourceState = ref<Record<string, boolean>>({})
 const allChecked = computed(() => allSourceIds.value.every(id => sourceState.value[id]))
@@ -104,9 +96,6 @@ function initSourceState(): void {
   const state: Record<string, boolean> = {}
   for (const s of STATIC_SOURCES) {
     state[s.id] = s.checked
-  }
-  for (const p of sources.value) {
-    state[p.id] = false
   }
   sourceState.value = state
   syncSelectedSites()
@@ -202,18 +191,12 @@ function buildLightboxPath(r: CsResultWithSource): string {
   } else {
     path = r.file_url || r.sample_url || r.preview_url || r.thumbnail || ''
   }
-  if (!path && pluginSourceTypes.value[r._source] === 'gallery') {
-    path = r.url || ' '
-  }
-  if (pluginSourceTypes.value[r._source] === 'gallery' && path && path.startsWith('http') && !path.startsWith('/api/')) {
-    path = '/api/media?path=' + encodeURIComponent(path)
-  }
   return proxiedCdnUrl(path)
 }
 
 function resultToLightboxItem(r: CsResultWithSource): LightboxFile {
   const path = buildLightboxPath(r)
-  const srcSite = siteLabels.value[r._source] || r._source
+  const srcSite = SITE_LABELS[r._source] || r._source
   const srcUrl = buildSourceUrl(r)
 
   const item: LightboxFile & Record<string, unknown> = {
@@ -233,12 +216,6 @@ function resultToLightboxItem(r: CsResultWithSource): LightboxFile {
     item._gid = r.id
     item._mid = r.mid
     item._numPages = r.pages || 1
-    item._galleryTitle = r.title || ''
-    item._pageUrls = r.page_urls || []
-  } else if (pluginSourceTypes.value[r._source] === 'gallery') {
-    item._gid = r.id
-    item._galleryUrl = r.url || ''
-    item._numPages = r.chapters_count || 1
     item._galleryTitle = r.title || ''
     item._pageUrls = r.page_urls || []
   } else if (r._source === 'eh') {
@@ -302,8 +279,6 @@ function serverDownloadItem(item: LightboxFile): void {
     downloadNhentai(f)
   } else if (f._source === 'jr') {
     downloadJoyreactor(f)
-  } else {
-    downloadPlugin(f)
   }
 }
 
@@ -406,7 +381,7 @@ function fetchNhentaiGallery(file: CsLightboxItem): void {
     .catch(() => { /* noop */ })
 }
 
-// ── Gallery tag preserve (plugin/JR meta carries flat tags only) ─────────
+// ── Gallery tag preserve (JR meta carries flat tags only) ─────────
 // The search payload already grouped this file (resultToLightboxItem); a
 // gallery fetch that overwrites file.tags must not drop the grouping.
 // Known tags keep their category, new tags land in `uncategorized` (the
@@ -428,29 +403,6 @@ function preserveTagsByCategory(file: CsLightboxItem, tags: Array<string | { nam
     else tbc[cat] = [t]
   }
   file._tagsByCategory = tbc
-}
-
-// ── Plugin Gallery Fetch ────────────────────────────────────────
-
-function fetchPluginGallery(file: CsLightboxItem): void {
-  fetch('/api/content-mgmt/search/plugin-gallery?site=' + encodeURIComponent(file._source) + '&url=' + encodeURIComponent(file._galleryUrl || ''))
-    .then(r => r.json())
-    .then(meta => {
-      if (!meta || meta.error) return
-      file._galleryTitle = meta.title || file._galleryTitle
-      file._displayName = meta.title || file._displayName
-      if (meta.page_urls && meta.page_urls.length) {
-        file._pageUrls = meta.page_urls
-        file._pageTypes = meta.page_types || []
-        file._pagePosters = meta.page_posters || []
-        file._numPages = meta.num_pages || meta.page_urls.length
-        if (meta.tags && meta.tags.length) {
-          preserveTagsByCategory(file, meta.tags as Array<string | { name: string }>)
-        }
-      }
-      file._galleryType = meta.gallery_type || 'manga'
-    })
-    .catch(() => { /* noop */ })
 }
 
 // ── JoyReactor Gallery Fetch ────────────────────────────────────
@@ -513,15 +465,6 @@ watch(lbCurrentFile, (file: LightboxFile | null) => {
     csFile._galleryFetched = true
     fetchNhentaiGallery(csFile)
     return
-  }
-  // Plugin gallery — async fetch pages
-  if (pluginSourceTypes.value[csFile._source] === 'gallery' && csFile._gid && csFile._galleryUrl) {
-    if (!csFile._pageUrls || csFile._pageUrls.length === 0) {
-      if (csFile._galleryFetched) return
-      csFile._galleryFetched = true
-      fetchPluginGallery(csFile)
-      return
-    }
   }
   // JoyReactor — async fetch pages
   if (csFile._source === 'jr' && csFile._gid) {
@@ -713,10 +656,9 @@ function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
 
 const showPagination = computed(() => totalPages.value > 1 || pageItems.value.length > 0)
 
-// ── Init: Read URL params + fetch plugin sources ────────────────
+// ── Init: Read URL params ──────────────────────────────────────
 
 onMounted(async () => {
-  await fetchSources()
   initSourceState()
 
   const params = new URLSearchParams(window.location.search)
@@ -750,11 +692,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('jr-video-error', onJrVideoError)
-})
-
-// Re-init source state when plugin sources change
-watch(sources, () => {
-  initSourceState()
 })
 
 // NOTE: We DO NOT reset loadedImages on page change anymore.
@@ -920,7 +857,6 @@ watch(pageItems, (next) => {
     <!-- SourceBar -->
     <ContentSearchSourceBar
       :static-sources="STATIC_SOURCES"
-      :plugin-sources="sources"
       :source-state="sourceState"
       :all-checked="allChecked"
       :ai-filter="aiFilter"
@@ -959,8 +895,7 @@ watch(pageItems, (next) => {
       :phase="phase"
       :anim-variant="animVariant"
       :cat-colors="catColors"
-      :source-labels="sourceLabels"
-      :plugin-source-types="pluginSourceTypes"
+      :source-labels="SOURCE_LABELS"
       :loaded-images="loadedImages"
       @select-card="showLightbox"
       @img-load="onImgLoad"

@@ -26,7 +26,6 @@ const props = defineProps<{
   animVariant?: string
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
-  pluginSourceTypes: Record<string, string>
   loaded: boolean
 }>()
 
@@ -66,8 +65,6 @@ function getPreviewUrl(r: CsResultWithSource): string {
     raw = r.file_url || r.thumbnail || (r.mid ? 'https://t.nhentai.net/galleries/' + r.mid + '/thumb.jpg' : '')
   } else if (r._source === 'eh') {
     raw = r.thumbnail || r.preview_url || ''
-  } else if ((props.pluginSourceTypes[r._source] === 'gallery') && r.file_previews && r.file_previews.length > 0) {
-    raw = r.file_previews[0].preview_url || r.file_previews[0].url || ''
   } else if (isVideoUrl(r.file_url || '')) {
     // For video posts, use preview_url/thumbnail (not the video file_url)
     raw = r.preview_url || r.thumbnail || r.sample_url || ''
@@ -106,10 +103,6 @@ function getSourceLabel(r: CsResultWithSource): string {
   return props.sourceLabels[r._source] || r._source
 }
 
-function isGallerySource(r: CsResultWithSource): boolean {
-  return props.pluginSourceTypes[r._source] === 'gallery'
-}
-
 function isVideoUrl(url: string): boolean {
   if (!url) return false
   return /\.(mp4|webm|mov|avi|mkv)(\?|$)/i.test(url)
@@ -137,17 +130,11 @@ function getAiDegree(r: CsResultWithSource): 'generated' | 'assisted' | 'both' |
 function getFileCount(r: CsResultWithSource): number {
   return r.file_count || (r.file_previews ? r.file_previews.length : 1)
 }
-
-function getMoreCount(r: CsResultWithSource): number {
-  if (!r.file_previews || !isGallerySource(r)) return 0
-  return r.file_previews.length - 1
-}
 </script>
 
 <template>
   <div
     class="cs-card"
-    :data-gid="isGallerySource(item) ? item.id : undefined"
     :data-sfw-mask="sfwMasked ? 'true' : 'false'"
     @click="onActivate"
   >
@@ -169,7 +156,7 @@ function getMoreCount(r: CsResultWithSource): number {
         @load="emit('img-load', item.id)"
         @error="(e: Event) => { (e.target as HTMLImageElement).style.display = 'none' }"
       />
-      <span v-if="!isGallerySource(item) && getFileCount(item) > 1" class="cs-fc-badge">
+      <span v-if="getFileCount(item) > 1" class="cs-fc-badge">
         {{ getFileCount(item) }} files
       </span>
       <span v-if="getAiDegree(item)" :class="['cs-ai-badge', 'cs-ai-badge--' + getAiDegree(item)]">
@@ -201,9 +188,6 @@ function getMoreCount(r: CsResultWithSource): number {
         <div v-else class="cs-card-tags">
           <span class="cs-tag-chip">{{ getTruncatedTags(item) }}</span>
         </div>
-      </div>
-      <div v-if="getMoreCount(item) > 0" class="cs-more-files">
-        +{{ getMoreCount(item) }} more files
       </div>
     </div>
   </div>
@@ -375,12 +359,6 @@ function getMoreCount(r: CsResultWithSource): number {
   font-size: 9px;
   color: var(--text2, #888);
   padding: 0 2px;
-}
-
-.cs-more-files {
-  margin-top: 4px;
-  font-size: 10px;
-  color: var(--text2, #888);
 }
 
 .cs-card-thumb img {

@@ -9,10 +9,12 @@ import time
 import httpx
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import find_file_in_db, get_async_session
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..services.db_index import index_downloaded_file
 from ..services.media_helpers import get_file_type
 from backends.joyreactor.factory import get_joyreactor_client
+
+log = get_logger(__name__)
 
 
 def _joyreactor_slug(client, post, title=''):
@@ -119,7 +121,11 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     for i, content in enumerate(contents):
         url = content.url
         if not url:
-            log_error('[BgTask] joyreactor post=%s: content %d has no url, skipping', post_id, i + 1)
+            log.error(
+                '[BgTask] joyreactor: content has no url, skipping',
+                post=post_id,
+                index=i + 1,
+            )
             errors += 1
             continue
 
@@ -144,16 +150,20 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     for (n, filename, ext), result in zip(dl_meta, dl_results):
         target_path = os.path.join(target_dir, filename)
         if isinstance(result, Exception):
-            log_error('[BgTask] joyreactor post=%s: file %d FAILED: %s', post_id, n + 1, result)
+            log.error('[BgTask] joyreactor: file FAILED', post=post_id, file_number=n + 1, error=result)
             errors += 1
         else:
             downloaded[n] = (target_path, filename, ext)
-            log_debug('[BgTask] joyreactor post=%s: file %d/%d downloaded',
-                      post_id, n + 1, len(contents))
+            log.debug(
+                '[BgTask] joyreactor: file downloaded',
+                post=post_id,
+                file_number=n + 1,
+                count_1=len(contents),
+            )
 
     # ── Index downloaded files in DB ──
     count = 0
-    log_debug('[BgTask] joyreactor post=%s: saving %d files to DB...', post_id, len(downloaded))
+    log.debug('[BgTask] joyreactor: saving files to DB', post=post_id, count=len(downloaded))
     for n in sorted(downloaded):
         target_path, filename, ext = downloaded[n]
         rel_path = os.path.relpath(target_path, media_dir)
@@ -189,8 +199,8 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
             }
             with open(os.path.join(target_dir, 'metadata.json'), 'w', encoding='utf-8') as mf:
                 json.dump(metadata, mf, ensure_ascii=False, indent=2)
-            log_info('[BgTask] joyreactor post=%s: metadata.json created', post_id)
+            log.info('[BgTask] joyreactor: metadata.json created', post=post_id)
         except Exception as e:
-            log_error('[BgTask] joyreactor post=%s: metadata.json creation failed: %s', post_id, e)
+            log.error('[BgTask] joyreactor: metadata.json creation failed', post=post_id, error=e)
 
     return {'ok': True, 'count': count, 'errors': errors, 'dir': '' if mode == 'files' else target_dir}

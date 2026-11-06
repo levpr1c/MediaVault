@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from ..auth import require_admin, require_auth
 from ..config import load_settings
-from ..helpers import log_debug_red, log_info
+from ..logging_setup import get_logger
 from ..i18n import _t
 from ..schemas import (CheckMangaDirResponse, MountCheckResponse, TaskIdResponse,
                        TaskStatusResponse)
@@ -34,6 +34,8 @@ from ..tasks.content_search import (
 )
 from .admin import require_permission, require_server_download
 
+log = get_logger(__name__)
+
 content_search_router = APIRouter()
 
 
@@ -44,8 +46,14 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
     page = int(request.query_params.get('page') or '1')
     sites_param = request.query_params.get('sites', 'r34,dan,nhentai,eh')
     filter_ai = request.query_params.get('filter_ai', '0') == '1'
-    log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d sites=%s filter_ai=%d user=%s',
-                  q, page, sites_param, filter_ai, user.get('username', ''))
+    log.debug(
+        '[ContentSearch] api_content_search',
+        query=q,
+        page=page,
+        sites=sites_param,
+        filter_ai=filter_ai,
+        user=user.get('username', ''),
+    )
 
     request.state.log_extra = {'sources': sites_param, 'q': q[:80], 'page': page}
     data = await search_content(q, page, sites_param, filter_ai, request)
@@ -68,7 +76,7 @@ async def api_content_search(request: Request, user: dict = Depends(require_perm
 async def api_content_search_nhentai_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
     gid = (request.query_params.get('gid') or '').strip()
-    log_debug_red('[ContentSearch] nhentai_gallery: gid="%s" user=%s', gid, user.get('username', ''))
+    log.debug('[ContentSearch] nhentai_gallery', gid=gid, user=user.get('username', ''))
     return await fetch_nhentai_gallery(gid)
 
 
@@ -76,7 +84,7 @@ async def api_content_search_nhentai_gallery(request: Request, user: dict = Depe
 async def api_content_search_joyreactor_gallery(request: Request, user: dict = Depends(require_permission('search'))):
     """Fetch JoyReactor post gallery pages."""
     post_id = (request.query_params.get('id') or '').strip()
-    log_debug_red('[ContentSearch] joyreactor_gallery: post_id="%s" user=%s', post_id, user.get('username', ''))
+    log.debug('[ContentSearch] joyreactor_gallery', post_id=post_id, user=user.get('username', ''))
     return await fetch_joyreactor_gallery(post_id)
 
 
@@ -86,7 +94,12 @@ async def api_content_search_check_manga_dir(request: Request, user: dict = Depe
     gid = (request.query_params.get('gid') or '').strip()
     (request.query_params.get('media_id') or '').strip()
     title = (request.query_params.get('title') or '').strip()
-    log_debug_red('[ContentSearch] check_manga_dir: gid="%s" title="%s" user=%s', gid, title, user.get('username', ''))
+    log.debug(
+        '[ContentSearch] check_manga_dir',
+        gid=gid,
+        title=title,
+        user=user.get('username', ''),
+    )
     return await check_manga_dir(gid, title)
 
 
@@ -101,13 +114,18 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
     post_id = str(data.get('post_id') or data.get('id') or '').strip()
-    log_debug_red('[ContentSearch] download_async: source="%s" url="%s" user=%s', source, url[:80] if url else '', user.get('username', ''))
+    log.debug(
+        '[ContentSearch] download_async',
+        source=source,
+        url=url[:80] if url else '',
+        user=user.get('username', ''),
+    )
     if not url or not source:
-        log_debug_red('[ContentSearch] download_async: missing url or source, returning 400')
+        log.debug('[ContentSearch] download_async: missing url or source, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
     task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category, post_id)
-    log_debug_red('[ContentSearch] download_async: started task_id=%s source="%s"', task_id, source)
+    log.debug('[ContentSearch] download_async: started', task_id=task_id, source=source)
     from ..services import metrics
     metrics.record_download(source)
     return {'task_id': task_id}
@@ -125,14 +143,21 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     overwrite = data.get('overwrite') is True
-    log_debug_red('[ContentSearch] download_manga_async: gid=%s media_id=%s pages=%d title="%s" overwrite=%s user=%s',
-                  gid, media_id, num_pages, title, overwrite, user.get('username', ''))
+    log.debug(
+        '[ContentSearch] download_manga_async',
+        gid=gid,
+        media_id=media_id,
+        pages=num_pages,
+        title=title,
+        overwrite=overwrite,
+        user=user.get('username', ''),
+    )
     if not gid or not media_id:
-        log_debug_red('[ContentSearch] download_manga_async: missing gid or media_id, returning 400')
+        log.debug('[ContentSearch] download_manga_async: missing gid or media_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
 
     task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
-    log_debug_red('[ContentSearch] download_manga_async: started task_id=%s gid=%s', task_id, gid)
+    log.debug('[ContentSearch] download_manga_async: started', task_id=task_id, gid=gid)
     from ..services import metrics
     metrics.record_download('nhentai')
     return {'task_id': task_id}
@@ -150,13 +175,18 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     tags_str = (data.get('tags') or '').strip()
     mode = (data.get('mode') or 'set').strip()
     if mode not in ('files', 'set'):
-        log_debug_red('[ContentSearch] download_joyreactor: invalid mode="%s", returning 400', mode)
+        log.debug('[ContentSearch] download_joyreactor: invalid, returning 400', mode=mode)
         return JSONResponse(status_code=400, content={'error': 'invalid mode'})
-    log_debug_red('[ContentSearch] download_joyreactor: post_id="%s" title="%s" mode="%s" user=%s',
-                  post_id, title, mode, user.get('username', ''))
+    log.debug(
+        '[ContentSearch] download_joyreactor',
+        post_id=post_id,
+        title=title,
+        mode=mode,
+        user=user.get('username', ''),
+    )
 
     if not post_id:
-        log_debug_red('[ContentSearch] download_joyreactor: missing post_id, returning 400')
+        log.debug('[ContentSearch] download_joyreactor: missing post_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'missing post id'})
 
     settings = load_settings()
@@ -169,7 +199,7 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
 
     task_id = start_background_task('joyreactor_download', bg_download_joyreactor,
                                     post_id, title, tags_str, settings, mode)
-    log_debug_red('[ContentSearch] download_joyreactor: started task_id=%s post_id=%s', task_id, post_id)
+    log.debug('[ContentSearch] download_joyreactor: started', task_id=task_id, post_id=post_id)
     from ..services import metrics
     metrics.record_download('joyreactor')
     return {'task_id': task_id}
@@ -178,14 +208,21 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
 @content_search_router.get('/api/content-mgmt/search/task/{task_id}', response_model=TaskStatusResponse)
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""
-    log_debug_red('[ContentSearch] task_status: task_id="%s" user=%s', task_id, user.get('username', ''))
+    log.debug('[ContentSearch] task_status', task_id=task_id, user=user.get('username', ''))
     async with download_tasks_lock:
         t = download_tasks.get(task_id)
         if not t:
-            log_debug_red('[ContentSearch] task_status: task_id="%s" not found', task_id)
+            log.debug('[ContentSearch] task_status: not found', task_id=task_id)
             return JSONResponse(status_code=404, content={'error': 'task not found'})
-        log_debug_red('[ContentSearch] task_status: task_id="%s" type=%s status=%s progress=%d/%d errors=%d',
-                      task_id, t['type'], t['status'], t['progress'], t['total'], t['errors'])
+        log.debug(
+            '[ContentSearch] task_status',
+            task_id=task_id,
+            type=t['type'],
+            status=t['status'],
+            progress=t['progress'],
+            t_total=t['total'],
+            errors=t['errors'],
+        )
         return {
             'type': t['type'], 'status': t['status'],
             'progress': t['progress'], 'total': t['total'], 'errors': t['errors'],
@@ -199,12 +236,12 @@ async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
     """Check if media_dir is mounted (has files)."""
     settings = load_settings()
     media_dir = settings.get('media_dir', '')
-    log_debug_red('[ContentSearch] mount_check: media_dir="%s"', media_dir)
+    log.debug('[ContentSearch] mount_check', media_dir=media_dir)
     if not media_dir:
-        log_debug_red('[ContentSearch] mount_check: no media_dir configured')
+        log.debug('[ContentSearch] mount_check: no media_dir configured')
         return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
     if not os.path.isdir(media_dir):
-        log_debug_red('[ContentSearch] mount_check: media_dir="%s" does not exist', media_dir)
+        log.debug('[ContentSearch] mount_check: does not exist', media_dir=media_dir)
         return {'mounted': False, 'empty': True, 'message': _t('contentSearchStorageEmpty')}
     try:
         entries = os.listdir(media_dir)
@@ -217,12 +254,16 @@ async def api_mount_check(request: Request, user: dict = Depends(require_auth)):
                 msg = _t('storageEmptyVaultLocked')
             else:
                 msg = _t('contentSearchStorageEmpty')
-            log_debug_red('[ContentSearch] mount_check: mounted but empty media_dir="%s"', media_dir)
+            log.debug('[ContentSearch] mount_check: mounted but empty', media_dir=media_dir)
             return {'mounted': True, 'empty': True, 'message': msg}
-        log_debug_red('[ContentSearch] mount_check: mounted, has content media_dir="%s" entries=%d', media_dir, len(entries))
+        log.debug(
+            '[ContentSearch] mount_check: mounted, has content',
+            media_dir=media_dir,
+            entries=len(entries),
+        )
         return {'mounted': True, 'empty': False}
     except Exception as e:
-        log_debug_red('[ContentSearch] mount_check: ERROR media_dir="%s" error=%s', media_dir, e)
+        log.debug('[ContentSearch] mount_check: ERROR', media_dir=media_dir, error=e)
         return {'mounted': False, 'empty': True, 'message': str(e)}
 
 
@@ -231,12 +272,12 @@ async def api_content_search_create_folders(request: Request, user: dict = Depen
     """Create Gallery/, Comics/, Downloads/ subdirs in media_dir."""
     settings = load_settings()
     media_dir = settings.get('media_dir', '')
-    log_debug_red('[ContentSearch] create_folders: media_dir="%s" user=%s', media_dir, user.get('username', ''))
+    log.debug('[ContentSearch] create_folders', media_dir=media_dir, user=user.get('username', ''))
     if not media_dir:
-        log_debug_red('[ContentSearch] create_folders: no media_dir configured, returning 400')
+        log.debug('[ContentSearch] create_folders: no media_dir configured, returning 400')
         return JSONResponse(status_code=400, content={'error': 'media_dir not configured'})
     if not os.path.isdir(media_dir):
-        log_debug_red('[ContentSearch] create_folders: media_dir="%s" does not exist', media_dir)
+        log.debug('[ContentSearch] create_folders: does not exist', media_dir=media_dir)
         return JSONResponse(status_code=400, content={'error': 'media_dir does not exist'})
     created = []
     existing = []
@@ -250,6 +291,10 @@ async def api_content_search_create_folders(request: Request, user: dict = Depen
                 created.append(sub)
         except Exception as e:
             return JSONResponse(status_code=500, content={'error': 'Cannot create ' + sub + ': ' + str(e)})
-    log_info('[ContentSearch] Folders: created=%s existing=%s', ', '.join(created) or '-', ', '.join(existing) or '-')
-    log_debug_red('[ContentSearch] create_folders: done created=%s existing=%s', created, existing)
+    log.info(
+        '[ContentSearch] Folders',
+        created=', '.join(created) or '-',
+        existing=', '.join(existing) or '-',
+    )
+    log.debug('[ContentSearch] create_folders: done', created=created, existing=existing)
     return {'ok': True, 'created': created, 'existing': existing}

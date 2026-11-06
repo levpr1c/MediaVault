@@ -34,7 +34,7 @@ from sqlalchemy import text
 
 from ..config import _safe_media_path
 from ..database import get_async_session
-from ..helpers import log_warning
+from ..logging_setup import get_logger
 from ..services.media_helpers import get_image_dimensions
 from ..services.replace_original import (
     REASON_BAD_PAYLOAD,
@@ -51,6 +51,8 @@ from ..services.replace_original import (
 )
 from ..state import settings as _settings
 from .admin import require_permission
+
+log = get_logger(__name__)
 
 samples_router = APIRouter()
 
@@ -134,7 +136,7 @@ async def _candidate_for(row: dict[str, object]) -> SampleCandidate | None:
         return None
     abs_path = _safe_media_path(rel_path, _settings, allow_restricted=True)
     if not abs_path or not os.path.isfile(abs_path):
-        log_warning('samples: %s is indexed but not on disk', rel_path)
+        log.warning('samples: is indexed but not on disk', rel_path=rel_path)
         return None
     width, height = await asyncio.to_thread(get_image_dimensions, abs_path)
     try:

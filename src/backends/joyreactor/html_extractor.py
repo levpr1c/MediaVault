@@ -7,15 +7,14 @@ extraction logic is shared via the JoyReactorHtmlExtractor mixin; the
 per-client behavioral differences are preserved via class-level knobs.
 """
 
-import logging
 import re
 import time
 
 import httpx
 
-from app.helpers import log_debug_red
+from app.logging_setup import get_logger
 
-logger = logging.getLogger(__name__)
+log = get_logger(__name__)
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -61,9 +60,11 @@ class JoyReactorHtmlExtractor:
 
     def _log_html_extract_error(self, post_id: int, exc: Exception) -> None:
         """Log a webm-extraction failure (no-login flavor)."""
-        log_debug_red(
-            "[JoyReactor] webm-экстракция поста %d упала: %s (%s)",
-            post_id, type(exc).__name__, exc,
+        log.debug(
+            '[JoyReactor] webm-экстракция поста упала',
+            post_id=post_id,
+            error_type=type(exc).__name__,
+            error=exc,
         )
 
     async def _get_webm_content_urls(self, post_id: int) -> list[dict]:
@@ -169,9 +170,10 @@ class JoyReactorHtmlExtractor:
                 if m:
                     image_results.setdefault(int(m.group(1)), {})["preview_url"] = url
             self._image_url_cache[post_id] = image_results
-            log_debug_red(
-                "[JoyReactor] webm-экстракция поста %d: найдено URL=%s",
-                post_id, [r["video_url"] for r in result],
+            log.debug(
+                '[JoyReactor] webm-экстракция поста: найдено',
+                post_id=post_id,
+                urls=[r["video_url"] for r in result],
             )
 
         except Exception as e:

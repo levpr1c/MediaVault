@@ -23,7 +23,9 @@ import time
 
 from fastapi.responses import JSONResponse
 
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 MOUNT_TIMEOUT = 30
 MOUNT_POLL_INTERVAL = 0.5
@@ -126,7 +128,7 @@ class VaultManager:
             try:
                 pw = self._credential_getter()
             except Exception as e:
-                log_error('vault: credential lookup failed: %s', e)
+                log.error('vault: credential lookup failed', error=e)
                 pw = None
             if pw:
                 return pw
@@ -154,7 +156,7 @@ class VaultManager:
                 raise RuntimeError('no mountpoint (vault_mountpoint/media_dir)')
             os.makedirs(mountpoint, exist_ok=True)
             self._state = 'mounting'
-            log_info('vault: unlocking (FUSE) -> %s', mountpoint)
+            log.info('vault: unlocking (FUSE) ->', mountpoint=mountpoint)
             try:
                 self._process = await asyncio.create_subprocess_exec(
                     cli, 'unlock', '--password:stdin',
@@ -184,7 +186,7 @@ class VaultManager:
             self._state = 'ready'
             self._touch()
             self._arm_idle()
-            log_info('vault: ready at %s', mountpoint)
+            log.info('vault: ready at', mountpoint=mountpoint)
             return True
 
     async def lock(self):
@@ -196,18 +198,18 @@ class VaultManager:
             self._cancel_idle()
             grace = self._grace_seconds()
             if grace > 0:
-                log_info('vault: grace %ds for open handles', grace)
+                log.info('vault: grace for open handles', grace=grace)
                 await asyncio.sleep(grace)
             await self._terminate_process()
             mountpoint = self._mountpoint()
             if mountpoint and self.is_mounted():
-                log_error('vault: stale mount, fusermount -u %s', mountpoint)
+                log.error('vault: stale mount, fusermount -u', mountpoint=mountpoint)
                 proc = await asyncio.create_subprocess_exec(
                     'fusermount', '-u', mountpoint,
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
                 await proc.wait()
             self._state = 'locked'
-            log_info('vault: locked')
+            log.info('vault: locked')
             return True
 
     async def ensure_ready(self, timeout=MOUNT_TIMEOUT):
@@ -239,7 +241,7 @@ class VaultManager:
         except VaultLocked:
             return JSONResponse(status_code=423, content={'error': 'locked_no_password'})
         except Exception as e:
-            log_error('vault gate: unlock failed: %s', e)
+            log.error('vault gate: unlock failed', error=e)
             return JSONResponse(status_code=503, content={'error': 'vault_unavailable'})
         return None
 
@@ -249,7 +251,7 @@ class VaultManager:
         try:
             await self.lock()
         except Exception as e:
-            log_error('vault teardown failed: %s', e)
+            log.error('vault teardown failed', error=e)
             await self._terminate_process()
             self._state = 'locked'
 
@@ -266,7 +268,7 @@ class VaultManager:
         async def _watchdog():
             try:
                 await asyncio.sleep(idle_min * 60)
-                log_info('vault: idle %d min reached, auto-locking', idle_min)
+                log.info('vault: idle min reached, auto-locking', idle_min=idle_min)
                 await self.lock()
             except asyncio.CancelledError:
                 pass
@@ -295,7 +297,7 @@ class VaultManager:
         try:
             await asyncio.wait_for(proc.wait(), timeout=10)
         except asyncio.TimeoutError:
-            log_error('vault: SIGINT ignored, SIGKILL')
+            log.error('vault: SIGINT ignored, SIGKILL')
             try:
                 proc.kill()
             except ProcessLookupError:

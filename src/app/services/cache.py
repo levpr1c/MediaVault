@@ -13,7 +13,9 @@ import time
 from collections.abc import Callable
 from typing import Generic, TypeVar, cast
 
-from ..helpers import log_debug
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 K = TypeVar('K')
 V = TypeVar('V')
@@ -54,14 +56,14 @@ class TTLCache(Generic[K, V]):
             return False, cast(V, None)
         if self._clock() >= entry[0]:
             del self._data[key]
-            log_debug('cache expired key=%r', key)
+            log.debug('cache expired', cache_key=key)
             return False, cast(V, None)
         return True, entry[1]
 
     def get(self, key: K, default: V | None = None) -> V | None:
         found, value = self._fresh_entry(key)
         if not found:
-            log_debug('cache miss key=%r', key)
+            log.debug('cache miss', cache_key=key)
             return default
         return value
 
@@ -69,11 +71,11 @@ class TTLCache(Generic[K, V]):
         """Read-through: hit → значение из кэша; miss/expire → loader() + запись."""
         found, value = self._fresh_entry(key)
         if found:
-            log_debug('cache hit key=%r', key)
+            log.debug('cache hit', cache_key=key)
             return value
         loaded = loader()
         self[key] = loaded
-        log_debug('cache miss key=%r → loaded', key)
+        log.debug('cache miss → loaded', cache_key=key)
         return loaded
 
     def __setitem__(self, key: K, value: V) -> None:
@@ -97,14 +99,14 @@ class TTLCache(Generic[K, V]):
 
     def clear(self) -> None:
         if self._data:
-            log_debug('cache cleared n=%d', len(self._data))
+            log.debug('cache cleared', n=len(self._data))
         self._data.clear()
 
     def _sweep_expired(self, now: float) -> None:
         expired = [k for k, (expires_at, _) in self._data.items() if expires_at <= now]
         for k in expired:
             del self._data[k]
-            log_debug('cache sweep expired key=%r', k)
+            log.debug('cache sweep expired', cache_key=k)
 
     def _enforce_cap(self) -> None:
         overflow = len(self._data) - self._max_entries
@@ -113,7 +115,7 @@ class TTLCache(Generic[K, V]):
         ordered = sorted(self._data.items(), key=lambda item: item[1][0])
         for k, _ in ordered[:overflow]:
             del self._data[k]
-            log_debug('cache cap evict key=%r', k)
+            log.debug('cache cap evict', cache_key=k)
 
 
 # ── Общий кэш горячих теговых чтений ────────────────────────────────────
@@ -129,4 +131,4 @@ def invalidate_tag_read_caches(reason: str = '') -> None:
     POST /api/categories (routes/tagfetch.py — категории/цвета/rename/delete_all).
     """
     tag_read_cache.clear()
-    log_debug('tag read caches invalidated (%s)', reason or 'unspecified')
+    log.debug('tag read caches invalidated', reason=reason or 'unspecified')

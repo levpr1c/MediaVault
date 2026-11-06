@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from ...auth import require_admin
 from ...database import get_async_session
-from ...helpers import log_error
+
 from ...schemas import MetadataExportResult, MetadataImportResult
 from .common import _settings
 

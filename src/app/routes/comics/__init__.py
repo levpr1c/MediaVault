@@ -24,7 +24,7 @@ from ...config import (
     _COMICS_UPLOAD_MAX_BYTES,
     _safe_media_path as _config_safe_media_path,
 )
-from ...helpers import log_info
+from ...logging_setup import get_logger
 from ..admin import require_permission
 from ...schemas import ImportCbzResult, UploadResult
 from ...services.trash import trash_file
@@ -38,6 +38,8 @@ from .common import (
 from .crud import router as _crud_router
 from .metadata import router as _metadata_router
 from .tags import router as _tags_router
+
+log = get_logger(__name__)
 
 comics_router = APIRouter()
 comics_router.include_router(_crud_router)
@@ -98,7 +100,7 @@ async def api_comics_upload_file(
     abs_path = await _secure_write_bytes(rel, data)
     if abs_path is None:
         return JSONResponse(status_code=500, content={'error': 'write_failed'})
-    log_info('[Comics] upload-file: %s (%d bytes)', rel, len(data))
+    log.info('[Comics] upload-file', rel=rel, count=len(data))
     return {'path': rel.replace(os.sep, '/'), 'name': safe_name}
 
 
@@ -153,5 +155,5 @@ async def api_comics_import_cbz(
             if abs_path is None:
                 return JSONResponse(status_code=500, content={'error': 'write_failed'})
             paths.append(rel.replace(os.sep, '/'))
-    log_info('[Comics] import-cbz: %s → %d pages', filename, len(paths))
+    log.info('[Comics] import-cbz: → pages', filename=filename, count=len(paths))
     return {'paths': paths}

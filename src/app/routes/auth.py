@@ -19,11 +19,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_async_session
-from ..helpers import log_debug, log_error
+from ..logging_setup import get_logger
 from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
                        TwoFASetupResponse, TwoFAStatusResponse)
 from .. import state as _state
 from ..state import LOGIN_FAIL_TTL, login_failures, spawn_task
+
+log = get_logger(__name__)
 
 auth_router = APIRouter()
 
@@ -150,7 +152,7 @@ async def _complete_login(request: Request, user_id: int, username: str, role: s
             try:
                 await vm.unlock()
             except Exception as e:
-                log_debug('vault auto-unlock skipped: %s', e)
+                log.debug('vault auto-unlock skipped', error=e)
         try:
             spawn_task('vault-auto-unlock', _auto_unlock())
         except RuntimeError:

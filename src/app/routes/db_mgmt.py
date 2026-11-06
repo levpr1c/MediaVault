@@ -28,19 +28,15 @@ from ..config import _DB_PATH, _ensure_db_dir
 from ..config import load_settings as _load_settings
 from ..config import save_settings as _save_settings
 from ..database import _db_gate, async_engine, get_async_session
-from ..helpers import (
-    log_debug,
-    log_debug_green,
-    log_debug_red,
-    log_error,
-    log_info,
-)
+from ..logging_setup import get_logger
 from ..schemas import CacheBusterResult, ImportDbResult, OkResult
 from ..services.backup import create_import_backup
 from ..services.cache import invalidate_tag_read_caches
 from ..services.db_index import meta_only_tags
 from ..services.thumbnail import _get_thumbnail, _regen_all_thumbnails
 from ..tasks.scan import quick_scan as _quick_scan
+
+log = get_logger(__name__)
 
 db_mgmt_router = APIRouter()
 
@@ -185,7 +181,7 @@ async def _swap_db_file(tmp: str, backup_path: str) -> None:
             os.replace(backup_path, _DB_PATH)
             _remove_db_sidecars()
             await async_engine.dispose()
-            log_error('import_db: swap failed, restored pre-import backup (%s)', backup_path)
+            log.error('import_db: swap failed, restored pre-import backup', backup_path=backup_path)
             raise
 
 
@@ -215,7 +211,7 @@ async def api_import_db(file: UploadFile = File(...), user: dict = Depends(requi
                 f.write(chunk)
         if written == 0:
             raise ValueError('empty file')
-        log_info('import_db: received %d bytes', written)
+        log.info('import_db: received bytes', written=written)
 
         ok, err = await asyncio.to_thread(_validate_db_file, tmp, written)
         if not ok:
@@ -234,10 +230,10 @@ async def api_import_db(file: UploadFile = File(...), user: dict = Depends(requi
         _state.api_cache.clear()
         _state.md5_cache.clear()
         invalidate_tag_read_caches(reason='import_db')
-        log_info('import_db: swap OK, backup=%s', os.path.basename(backup_path))
+        log.info('import_db: swap OK', backup=os.path.basename(backup_path))
         return {'ok': True, 'backup': os.path.basename(backup_path)}
     except ValueError as e:
-        log_error('import_db rejected: %s', e)
+        log.error('import_db rejected', error=e)
         return JSONResponse(status_code=400, content={'error': str(e)})
     finally:
         _state.db_import_in_progress = False
@@ -248,7 +244,7 @@ async def api_import_db(file: UploadFile = File(...), user: dict = Depends(requi
 
 @db_mgmt_router.post('/api/clear_thumb_cache', response_model=OkResult)
 async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_admin)):
-    log_debug('clear_thumb_cache')
+    log.debug('clear_thumb_cache')
     if os.path.exists(_DB_PATH):
         async with get_async_session() as session:
             result = await session.execute(text('DELETE FROM thumbnail_cache'))
@@ -256,18 +252,21 @@ async def api_clear_thumb_cache(request: Request, user: dict = Depends(require_a
             await session.commit()
             # TRUNCATE checkpoint must run outside an open transaction
             await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
-        log_info('clear_thumb_cache removed %d entries + checkpoint', count)
+        log.info('clear_thumb_cache removed entries + checkpoint', count=count)
     return {'ok': True}
 
 
 @db_mgmt_router.post('/api/regenerate_thumbnails', response_model=OkResult)
 async def api_regenerate_thumbnails(request: Request, user: dict = Depends(require_admin)):
     """Regenerate all thumbnails in background thread."""
-    log_info('regenerate_thumbnails')
+    log.info('regenerate_thumbnails')
     if _state.thumb_regen_progress['running']:
         started_at = _state.thumb_regen_progress.get('_started_at')
         if started_at is not None and (time.time() - started_at) > 1800:
-            log_info('regenerate_thumbnails: stale lock auto-cleared (running for %.0fs)', time.time() - started_at)
+            log.info(
+                'regenerate_thumbnails: stale lock auto-cleared',
+                duration=time.time() - started_at,
+            )
             _state.thumb_regen_progress['running'] = False
             _state.thumb_regen_progress['_started_at'] = None
         else:
@@ -303,7 +302,7 @@ async def _regen_missing_thumbnails():
         skipped = 0
         _state.thumb_regen_progress.clear()
         _state.thumb_regen_progress.update({'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'missing'})
-        log_debug('_regen_missing_thumbnails: checking %d files', total)
+        log.debug('_regen_missing_thumbnails: checking files', total=total)
         for i, row in enumerate(files):
             full = os.path.join(media_dir, row[0]) if media_dir else row[0]
             if os.path.exists(full):
@@ -316,9 +315,14 @@ async def _regen_missing_thumbnails():
                 skipped += 1
             _state.thumb_regen_progress['current'] = i + 1
             _state.thumb_regen_progress['skipped'] = skipped
-        log_debug('_regen_missing_thumbnails: %d generated, %d skipped / %d total', generated, skipped, total)
+        log.debug(
+            '_regen_missing_thumbnails: generated, skipped total',
+            generated=generated,
+            skipped=skipped,
+            total=total,
+        )
     except Exception as e:
-        log_error('_regen_missing_thumbnails error: %s', e)
+        log.error('_regen_missing_thumbnails error', error=e)
     finally:
         _state.thumb_regen_progress['running'] = False
 
@@ -326,7 +330,7 @@ async def _regen_missing_thumbnails():
 @db_mgmt_router.post('/api/generate_missing_thumbnails', response_model=OkResult)
 async def api_generate_missing_thumbnails(request: Request, user: dict = Depends(require_admin)):
     """Generate thumbnails for files that don't have one yet (async)."""
-    log_info('generate_missing_thumbnails')
+    log.info('generate_missing_thumbnails')
     if _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=409, content={'error': 'already running'})
     _state.spawn_task('regen-missing', _regen_missing_thumbnails())
@@ -381,11 +385,14 @@ async def api_regenerate_thumbnails_start(request: Request, user: dict = Depends
     can wipe ``thumbnail_cache`` is one the admin actually POSTed. The heavy
     lifting still happens in the stream, which the caller opens immediately.
     """
-    log_info('regenerate_thumbnails/start')
+    log.info('regenerate_thumbnails/start')
     if _state.thumb_regen_progress['running']:
         started_at = _state.thumb_regen_progress.get('_started_at')
         if started_at is not None and (time.time() - started_at) > 1800:
-            log_info('regenerate_thumbnails/start: stale lock auto-cleared (running for %.0fs)', time.time() - started_at)
+            log.info(
+                'regenerate_thumbnails/start: stale lock auto-cleared',
+                duration=time.time() - started_at,
+            )
             _state.thumb_regen_progress['running'] = False
             _state.thumb_regen_progress['_started_at'] = None
         else:
@@ -414,7 +421,7 @@ async def api_regen_thumbnails_stream(
     """
     if not _consume_regen_stream_token(token, request.session.get('user_id')):
         return JSONResponse(status_code=403, content={'error': 'invalid_token'})
-    log_info('regenerate_thumbnails/stream')
+    log.info('regenerate_thumbnails/stream')
     if _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=409, content={'error': 'already running'})
 
@@ -433,13 +440,13 @@ async def api_regen_thumbnails_stream(
             _state.thumb_regen_progress.update({'running': True, 'current': 0, 'total': total, 'skipped': 0, 'mode': 'all'})
             _state.thumb_regen_cancel = False
 
-            log_debug('regen_thumbnails/stream: regenerating %d thumbnails', total)
+            log.debug('regen_thumbnails/stream: regenerating thumbnails', total=total)
             yield f'data: {json.dumps({"type": "start", "total": total})}\n\n'
 
             for i, row in enumerate(files):
                 if _state.thumb_regen_cancel:
                     yield f'data: {json.dumps({"type": "cancelled", "current": i, "total": total, "generated": generated, "skipped": skipped, "failed": failed})}\n\n'
-                    log_debug('regen_thumbnails/stream: cancelled at %d/%d', i, total)
+                    log.debug('regen_thumbnails/stream: cancelled at', index=i, total=total)
                     return
 
                 full = os.path.join(media_dir, row[0]) if media_dir else row[0]
@@ -453,20 +460,45 @@ async def api_regen_thumbnails_stream(
                         if data:
                             status = 'generated'
                             generated += 1
-                            log_debug_green('regen_thumbnails [%d/%d] GENERATED (%.2fs) %s', i + 1, total, elapsed, row[0])
+                            log.debug(
+                                'regen_thumbnails GENERATED',
+                                index=i + 1,
+                                total=total,
+                                elapsed=elapsed,
+                                row=row[0],
+                            )
                         else:
                             status = 'failed'
                             failed += 1
-                            log_debug_red('regen_thumbnails [%d/%d] FAILED (%.2fs) %s', i + 1, total, elapsed, row[0])
+                            log.debug(
+                                'regen_thumbnails FAILED',
+                                index=i + 1,
+                                total=total,
+                                elapsed=elapsed,
+                                row=row[0],
+                            )
                     except Exception as e:
                         elapsed = time.time() - t0
                         status = 'failed'
                         failed += 1
-                        log_debug_red('regen_thumbnails [%d/%d] ERROR (%.2fs) %s: %s', i + 1, total, elapsed, row[0], e)
+                        log.debug(
+                            'regen_thumbnails ERROR',
+                            index=i + 1,
+                            total=total,
+                            elapsed=elapsed,
+                            row=row[0],
+                            error=e,
+                        )
                 else:
                     elapsed = time.time() - t0
                     skipped += 1
-                    log_debug('regen_thumbnails [%d/%d] SKIP (not found) (%.2fs) %s', i + 1, total, elapsed, row[0])
+                    log.debug(
+                        'regen_thumbnails SKIP (not found)',
+                        index=i + 1,
+                        total=total,
+                        elapsed=elapsed,
+                        row=row[0],
+                    )
 
                 _state.thumb_regen_progress['current'] = i + 1
                 _state.thumb_regen_progress['skipped'] = skipped
@@ -474,13 +506,19 @@ async def api_regen_thumbnails_stream(
                 yield f'data: {json.dumps({"type": "progress", "current": i + 1, "total": total, "status": status, "path": row[0], "generated": generated, "skipped": skipped, "failed": failed})}\n\n'
 
             yield f'data: {json.dumps({"type": "done", "total": total, "generated": generated, "skipped": skipped, "failed": failed})}\n\n'
-            log_debug('regen_thumbnails/stream: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
+            log.debug(
+                'regen_thumbnails/stream: generated, skipped, failed total',
+                generated=generated,
+                skipped=skipped,
+                failed=failed,
+                total=total,
+            )
         except asyncio.CancelledError:
             raise
         except GeneratorExit:
             pass
         except Exception as e:
-            log_error('regen_thumbnails/stream error: %s', e)
+            log.error('regen_thumbnails/stream error', error=e)
             yield f'data: {json.dumps({"type": "error", "message": str(e)})}\n\n'
         finally:
             _state.thumb_regen_progress['running'] = False
@@ -495,7 +533,7 @@ async def api_cancel_regen(request: Request, user: dict = Depends(require_admin)
     if not _state.thumb_regen_progress['running']:
         return JSONResponse(status_code=400, content={'error': 'not running'})
     _state.thumb_regen_cancel = True
-    log_info('cancel_regen: cancellation requested')
+    log.info('cancel_regen: cancellation requested')
     return {'ok': True}
 
 
@@ -504,14 +542,14 @@ async def api_clear_browser_cache(request: Request, user: dict = Depends(require
     s = _load_settings()
     s['cache_buster'] = s.get('cache_buster', 0) + 1
     _save_settings(s)
-    log_info('clear_browser_cache: busted to %d', s['cache_buster'])
+    log.info('clear_browser_cache: busted to', s_cache_buster=s['cache_buster'])
     return {'ok': True, 'cache_buster': s['cache_buster']}
 
 
 @db_mgmt_router.post('/api/clear_tag_cache', response_model=OkResult)
 async def api_clear_tag_cache(request: Request, user: dict = Depends(require_admin)):
     """Clear API cache, MD5 cache, tag read caches, and scan_results table."""
-    log_info('clear_tag_cache')
+    log.info('clear_tag_cache')
     _state.api_cache.clear()
     _state.md5_cache.clear()
     invalidate_tag_read_caches(reason='clear_tag_cache')
@@ -521,7 +559,7 @@ async def api_clear_tag_cache(request: Request, user: dict = Depends(require_adm
             await session.commit()
             # TRUNCATE checkpoint must run outside an open transaction
             await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
-        log_info('clear_tag_cache: cleared api/md5/tag_read caches, scan_results + checkpoint')
+        log.info('clear_tag_cache: cleared api/md5/tag_read caches, scan_results + checkpoint')
     return {'ok': True}
 
 
@@ -538,7 +576,7 @@ async def api_clear_database(request: Request, user: dict = Depends(require_admi
     the same pair: dedup.py:77-78 / :239-240, media_helpers.py:99,
     database.py:435 and :484, scan_markers.py:149.
     """
-    log_info('clear_database')
+    log.info('clear_database')
     _state.api_cache.clear()
     _state.md5_cache.clear()
     if not os.path.exists(_DB_PATH):
@@ -555,7 +593,7 @@ async def api_clear_database(request: Request, user: dict = Depends(require_admi
     s = _load_settings()
     s['startup_scan_count'] = 0
     _save_settings(s)
-    log_info('clear_database: cleared files, file_tags, thumb_cache, scan_results, auto_scan + checkpoint')
+    log.info('clear_database: cleared files, file_tags, thumb_cache, scan_results, auto_scan + checkpoint')
     return {'ok': True}
 
 
@@ -568,7 +606,7 @@ async def api_clear_all(request: Request, user: dict = Depends(require_admin)):
     and each swallowed its exception into a green 200 — the exact "button said
     OK and nothing was cleared" failure. A DB error now propagates.
     """
-    log_info('clear_all: starting')
+    log.info('clear_all: starting')
     _state.api_cache.clear()
     _state.md5_cache.clear()
     await api_clear_tag_cache(request=request, user=user)
@@ -576,7 +614,7 @@ async def api_clear_all(request: Request, user: dict = Depends(require_admin)):
     await api_clear_database(request=request, user=user)
     if _state.settings.get('media_dir'):
         _state.spawn_task('scan-quick', _quick_scan())
-    log_info('clear_all: done, background scan started')
+    log.info('clear_all: done, background scan started')
     return {'ok': True}
 
 
@@ -597,7 +635,7 @@ async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
     renders identically after a reset. tag_category_members IS deleted: the
     palette is the categories, not the assignments, which are the tags.
     """
-    log_info('clear_tags: starting')
+    log.info('clear_tags: starting')
     _state.api_cache.clear()
     _state.md5_cache.clear()
     if os.path.exists(_DB_PATH):
@@ -617,11 +655,10 @@ async def api_clear_tags(request: Request, user: dict = Depends(require_admin)):
             await session.commit()
             # TRUNCATE checkpoint must run outside an open transaction
             await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
-        log_info(
-            'clear_tags: reset files.tags on %d/%d rows, cleared file_tags, '
-            'tag_category_members, scan_results, auto_scan + checkpoint',
-            len(updates),
-            len(rows),
+        log.info(
+            'clear_tags: reset files.tags on rows, cleared file_tags, tag_category_members, scan_results, auto_scan + checkpoint',
+            updated=len(updates),
+            rows=len(rows),
         )
     invalidate_tag_read_caches(reason='clear_tags')
     return {'ok': True}
@@ -640,7 +677,7 @@ async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
     ``ON DELETE CASCADE`` never fires — ``PRAGMA foreign_keys`` is OFF. See
     ``api_clear_database``.
     """
-    log_info('delete_all: starting')
+    log.info('delete_all: starting')
     _state.api_cache.clear()
     _state.md5_cache.clear()
     if os.path.exists(_DB_PATH):
@@ -656,12 +693,12 @@ async def api_delete_all(request: Request, user: dict = Depends(require_admin)):
             await session.commit()
             # TRUNCATE checkpoint must run outside an open transaction
             await session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)'))
-        log_info('delete_all: cleared files, file_tags, categories, scan data, thumbs + checkpoint')
+        log.info('delete_all: cleared files, file_tags, categories, scan data, thumbs + checkpoint')
     s = _load_settings()
     s['startup_scan_count'] = 0
     _save_settings(s)
     invalidate_tag_read_caches(reason='delete_all')
     if _state.settings.get('media_dir'):
         _state.spawn_task('scan-quick', _quick_scan())
-    log_info('delete_all: done, background scan started')
+    log.info('delete_all: done, background scan started')
     return {'ok': True}

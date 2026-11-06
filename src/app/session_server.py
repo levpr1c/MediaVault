@@ -45,7 +45,9 @@ from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .database import get_async_session
-from .helpers import log_error, log_warning
+from .logging_setup import get_logger
+
+log = get_logger(__name__)
 
 #: Имя cookie не менялось — иначе разом отвалились бы и живые клиенты, и тесты.
 SESSION_COOKIE = 'session'
@@ -379,7 +381,7 @@ class ServerSessionMiddleware:
         try:
             row = await _load_row(row_id)
         except Exception as exc:
-            log_error('server session load failed (treated as anonymous): %s', exc)
+            log.error('server session load failed (treated as anonymous)', exc=exc)
             session = ServerSession()
             session.db_ok = False
             return session
@@ -394,7 +396,7 @@ class ServerSessionMiddleware:
             try:
                 await _delete_row(row_id)
             except Exception as exc:
-                log_warning('server session expired-row cleanup failed: %s', exc)
+                log.warning('server session expired-row cleanup failed', exc=exc)
             session = ServerSession()
             session.expired_cookie = True
             return session
@@ -463,7 +465,7 @@ class ServerSessionMiddleware:
             return None
         except Exception as exc:
             session.db_ok = False
-            log_error('server session persist failed (session not saved): %s', exc)
+            log.error('server session persist failed (session not saved)', exc=exc)
             return None
 
     # ── cookie ──

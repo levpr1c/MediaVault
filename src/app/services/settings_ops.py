@@ -16,7 +16,10 @@ from ..config import (
     load_settings,
     save_settings,
 )
-from ..helpers import _set_log_level, log_warning
+from ..helpers import _set_log_level
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 _SETUP_DEPLOYMENT_MODES = frozenset({'personal', 'public'})
 
@@ -246,7 +249,7 @@ def apply_settings_update(data: dict[str, Any], *, is_admin: bool) -> dict[str, 
         save_settings(s)
     if rejected:
         for key in rejected:
-            log_warning('settings: refused %s (%s) — previous value kept', key, rejected[key])
+            log.warning('settings: refused — previous value kept', setting=key, rejected=rejected[key])
         return JSONResponse(status_code=400, content={
             'error': 'invalid_setting_value',
             'rejected': rejected,

@@ -11,7 +11,7 @@ from sqlalchemy import text
 
 from ..config import _DB_PATH
 from ..database import _has_non_meta_tags, get_async_session
-from ..helpers import log_debug, log_error
+from ..logging_setup import get_logger
 from .media_helpers import (
     _GALLERY_PER_PAGE_CAP,
     _GALLERY_SORT_ORDERS,
@@ -21,6 +21,8 @@ from .media_helpers import (
     _folder_sql_clause,
     _get_tag_categories,
 )
+
+log = get_logger(__name__)
 
 
 async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse:
@@ -219,8 +221,15 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             for srow in site_rows:
                 if srow[0]:
                     site_counts[srow[0]] = srow[1]
-            log_debug('api_gallery: folder=%s site=%s page=%d per_page=%d → %d files, %d total',
-                      folder or 'all', site or 'all', page, per_page, len(files), total)
+            log.debug(
+                'api_gallery: → files, total',
+                folder=folder or 'all',
+                site=site or 'all',
+                page=page,
+                per_page=per_page,
+                count=len(files),
+                total=total,
+            )
             return {
                 'files': files,
                 'categories': categories,
@@ -235,5 +244,5 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 'current_site': site or 'all'
             }
     except Exception as e:
-        log_error('api_gallery: %s', e)
+        log.error('api_gallery', error=e)
         return JSONResponse(status_code=500, content={'error': str(e)})

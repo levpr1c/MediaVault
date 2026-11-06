@@ -44,7 +44,7 @@ is a data decision, not that pass's. `plugins_enabled` and `plugins_hashes` are 
 | Exclusive `flock` on `{DB_DIR}/.mediavault.lock`; `SystemExit(2)` on contention | `run.py:20`, `:100`, `:54` |
 | Granian `Server('app:create_app', factory=True, workers=1)` | `run.py:106-115` |
 | `keyring` import is optional (`_HAVE_KEYRING`); every method swallows exceptions | `credential_store.py:11-15`, `:33-37` |
-| Credential store uses the sanctioned `log_*` facade, not stdlib `logging` | `credential_store.py:9` |
+| Credential store logs through `get_logger(__name__)`, never stdlib `logging` | `credential_store.py:9` |
 | `script_location = %(here)s/alembic` · `prepend_sys_path = .` | `alembic.ini:8`, `:21` |
 | `sqlalchemy.url` is a dead placeholder, never read | `alembic.ini:89` |
 | `package = false` · `pythonpath` · coverage always on | `pyproject.toml:51`, `:85`, `:90` |
@@ -62,9 +62,10 @@ is a data decision, not that pass's. `plugins_enabled` and `plugins_hashes` are 
 - **Credentials are opt-in hardening, never encryption.** `KeyringStore` needs the `keyring` package;
   without it every secret is plaintext in `settings.json`. `os.chmod 0600` on that file is
   best-effort and silently skipped on non-POSIX.
-- **Logging surfaces are split by directory, deliberately.** `app/` and `credential_store.py` use the
-  `log_*` facade; `backends/joyreactor/` uses stdlib `logger.*` (legacy). A new top-level module picks
-  `log_*`, which means importing `app.helpers` from here is correct.
+- **One logging stack, no per-directory dialects.** `app/`, `backends/` (joyreactor included) and
+  `credential_store.py` all use `from app.logging_setup import get_logger`; `logger.*` survives nowhere.
+  The `log_*` facade left in `app/helpers.py` is a shim for `tagfetch_*` only — do not pick it for a new
+  module (`tests/test_logging_migration.py` fails if a migrated module imports it).
 
 ## ANTI-PATTERNS (THIS PROJECT)
 

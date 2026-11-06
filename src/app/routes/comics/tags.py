@@ -14,7 +14,7 @@ from sqlalchemy.engine import CursorResult
 
 from ...auth import require_admin
 from ...database import _categorize_r34_tag, get_async_session
-from ...helpers import log_error
+
 from ...schemas import SetTagsResult, TagUntagResult
 from ...services.cache import invalidate_tag_read_caches
 from ...services.media_helpers import (

@@ -13,9 +13,11 @@ from fastapi.responses import JSONResponse
 
 from .. import state as _state
 from ..auth import require_admin, require_auth
-from ..helpers import log_error
+from ..logging_setup import get_logger
 from ..schemas import VaultLockResult, VaultStatusResponse, VaultUnlockResult
 from ..services.vault_manager import VaultLocked
+
+log = get_logger(__name__)
 
 vault_router = APIRouter()
 
@@ -50,7 +52,7 @@ async def api_vault_unlock(request: Request, user: dict = Depends(require_admin)
     except VaultLocked:
         return JSONResponse(status_code=423, content={'error': 'locked_no_password'})
     except RuntimeError as e:
-        log_error('vault unlock failed: %s', e)
+        log.error('vault unlock failed', error=e)
         return JSONResponse(status_code=500, content={'error': 'unlock_failed'})
     # Клюринг заполняется ПОСЛЕ успеха, а не до попытки. Иначе опечатка
     # permanently затирала верный пароль: `_password` спрашивает клюринг первым,
@@ -60,7 +62,7 @@ async def api_vault_unlock(request: Request, user: dict = Depends(require_admin)
         try:
             _state.credential_store.set('vault_password', password)
         except Exception as e:
-            log_error('vault: keyring save failed: %s', e)
+            log.error('vault: keyring save failed', error=e)
     return {'ok': True, 'state': vm.state}
 
 

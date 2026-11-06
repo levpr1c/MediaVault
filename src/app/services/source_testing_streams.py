@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from ..config import proxy_client_kwargs
 from ..database import get_async_session
-from ..helpers import log_error
+from ..logging_setup import get_logger
 from .source_testing import (
     _EXTRA_SOURCES,
     _FALLBACK_TAGS,
@@ -26,6 +26,8 @@ from .source_testing import (
     _step_preview,
     _step_search,
 )
+
+log = get_logger(__name__)
 
 
 def _sse(data: dict) -> str:
@@ -142,7 +144,7 @@ async def ping_stream(request):
         except Exception as e:
             result['status'] = 'error'
             result['error'] = str(e)[:200]
-            log_error('ping-test: error pinging %s: %s', src, e)
+            log.error('ping-test: error pinging', src=src, error=e)
 
         yield _sse(result)
 
@@ -223,7 +225,7 @@ async def source_test_stream(request, source_ids: list[str], test_names: list[st
                 raise
             except Exception as e:
                 result = {'ok': False, 'error': str(e)[:200]}
-                log_error('source-test: %s/%s error: %s', src_id, test_name, e)
+                log.error('source-test: error', src_id=src_id, test_name=test_name, error=e)
 
             if not result.get('ok', False):
                 source_ok = False

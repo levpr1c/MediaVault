@@ -30,7 +30,9 @@ from sqlalchemy import text
 
 from ..config import _norm_path, load_settings
 from ..database import get_async_session
-from ..helpers import log_error, log_info, log_warning
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 TRASH_DIRNAME = '.mv-trash'
 DEFAULT_RETENTION_DAYS = 30
@@ -143,30 +145,33 @@ async def trash_file(
 
     root = _media_root(settings)
     if root is None:
-        log_warning('trash: refused %s — media_dir not configured', abs_path)
+        log.warning('trash: refused — media_dir not configured', abs_path=abs_path)
         return None
 
     source = _norm_path(abs_path)
     if not _is_inside(source, root):
-        log_warning('trash: refused %s — outside media root %s', abs_path, root)
+        log.warning('trash: refused — outside media root', abs_path=abs_path, root=root)
         return None
 
     # Разрешённый путь корзины: если `.mv-trash` окажется симлинком за пределы
     # библиотеки, переезд «наружу» состояться не должен.
     trash_root = _norm_path(os.path.join(root, TRASH_DIRNAME))
     if not _is_inside(trash_root, root):
-        log_error('trash: refused %s — trash dir resolves outside media root', abs_path)
+        log.error('trash: refused — trash dir resolves outside media root', abs_path=abs_path)
         return None
     if _is_inside(source, trash_root):
-        log_warning('trash: refused %s — already inside trash', abs_path)
+        log.warning('trash: refused — already inside trash', abs_path=abs_path)
         return None
     if not os.path.isfile(source):
-        log_warning('trash: refused %s — not a regular file', abs_path)
+        log.warning('trash: refused — not a regular file', abs_path=abs_path)
         return None
 
     rel = os.path.relpath(source, root)
     if rel.startswith('..') or os.path.isabs(rel):
-        log_warning('trash: refused %s — cannot express path relative to media root', abs_path)
+        log.warning(
+            'trash: refused — cannot express path relative to media root',
+            abs_path=abs_path,
+        )
         return None
 
     day = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%d')
@@ -177,18 +182,18 @@ async def trash_file(
         size = os.path.getsize(source)
         digest = await asyncio.to_thread(_sha256_file, source)
     except OSError as e:
-        log_error('trash: could not read %s: %s', source, e)
+        log.error('trash: could not read', source=source, error=e)
         return None
 
     try:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         if not _is_inside(_norm_path(os.path.dirname(dest)), trash_root):
-            log_error('trash: refused %s — destination resolves outside trash', abs_path)
+            log.error('trash: refused — destination resolves outside trash', abs_path=abs_path)
             return None
         os.replace(source, dest)
     except OSError as e:
         # EXDEV/ROFS/etc: файл обязан остаться на месте. Никакого copy+delete.
-        log_error('trash: could not move %s → %s: %s', source, dest, e)
+        log.error('trash: could not move →', source=source, dest=dest, error=e)
         return None
 
     deleted_at = _utcnow_iso()
@@ -213,14 +218,18 @@ async def trash_file(
     except Exception as e:
         # Без строки в БД файл стал бы невидимым для restore(). Возвращаем его
         # на место: лучше не тронуть, чем потерять.
-        log_error('trash: DB insert failed for %s: %s', source, e)
+        log.error('trash: DB insert failed for', source=source, error=e)
         try:
             os.replace(dest, source)
         except OSError as move_back_error:
-            log_error('trash: could not move %s back after DB failure: %s', dest, move_back_error)
+            log.error(
+                'trash: could not move back after DB failure',
+                dest=dest,
+                move_back_error=move_back_error,
+            )
         return None
 
-    log_info('trash: moved %s → %s (id=%d)', rel, stored_path, entry_id)
+    log.info('trash: moved →', rel=rel, stored_path=stored_path, entry_id=entry_id)
     return TrashEntry(
         id=entry_id,
         path=stored_path,
@@ -243,7 +252,7 @@ async def get_entry(trash_id: int) -> TrashEntry | None:
                 )
             ).fetchone()
     except Exception as e:
-        log_error('trash: could not read entry %s: %s', trash_id, e)
+        log.error('trash: could not read entry', trash_id=trash_id, error=e)
         return None
     return _row_to_entry(row) if row is not None else None
 
@@ -263,7 +272,7 @@ async def list_entries(limit: int = _LIST_LIMIT) -> list[TrashEntry]:
                 )
             ).fetchall()
     except Exception as e:
-        log_error('trash: could not list entries: %s', e)
+        log.error('trash: could not list entries', error=e)
         return []
     return [_row_to_entry(r) for r in rows]
 
@@ -280,7 +289,7 @@ async def restore(trash_id: int, settings: dict | None = None) -> TrashEntry | N
 
     root = _media_root(settings)
     if root is None:
-        log_warning('trash: restore %s refused — media_dir not configured', trash_id)
+        log.warning('trash: restore refused — media_dir not configured', trash_id=trash_id)
         return None
 
     trash_root = _norm_path(os.path.join(root, TRASH_DIRNAME))
@@ -292,36 +301,62 @@ async def restore(trash_id: int, settings: dict | None = None) -> TrashEntry | N
             )
         ).fetchone()
         if row is None:
-            log_warning('trash: restore %s refused — entry not found', trash_id)
+            log.warning('trash: restore refused — entry not found', trash_id=trash_id)
             return None
 
         entry = _row_to_entry(row)
         if entry.restored_at:
-            log_warning('trash: restore %s refused — already restored at %s', trash_id, entry.restored_at)
+            log.warning(
+                'trash: restore refused — already restored at',
+                trash_id=trash_id,
+                restored_at=entry.restored_at,
+            )
             return None
 
         source = _norm_path(os.path.join(root, entry.path))
         if not _is_inside(source, trash_root):
-            log_error('trash: restore %s refused — recorded path escapes trash: %s', trash_id, entry.path)
+            log.error(
+                'trash: restore refused — recorded path escapes trash',
+                trash_id=trash_id,
+                path=entry.path,
+            )
             return None
 
         destination = _norm_path(os.path.join(root, entry.original_path))
         if not _is_inside(destination, root) or _is_inside(destination, trash_root):
-            log_error('trash: restore %s refused — original_path escapes media root: %s', trash_id, entry.original_path)
+            log.error(
+                'trash: restore refused — original_path escapes media root',
+                trash_id=trash_id,
+                original_path=entry.original_path,
+            )
             return None
 
         if not os.path.isfile(source):
-            log_warning('trash: restore %s refused — file missing in trash: %s', trash_id, source)
+            log.warning(
+                'trash: restore refused — file missing in trash',
+                trash_id=trash_id,
+                source=source,
+            )
             return None
         if os.path.exists(destination):
-            log_warning('trash: restore %s refused — destination already exists: %s', trash_id, destination)
+            log.warning(
+                'trash: restore refused — destination already exists',
+                trash_id=trash_id,
+                destination=destination,
+            )
             return None
 
         try:
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             os.replace(source, destination)
         except OSError as e:
-            log_error('trash: restore %s failed moving %s → %s: %s', trash_id, source, destination, e)
+            log.error(
+                'trash: restore failed moving →',
+                trash_id=trash_id,
+                source=source,
+                destination=destination,
+                error=e,
+            )
             return None
 
         restored_at = _utcnow_iso()
@@ -331,7 +366,12 @@ async def restore(trash_id: int, settings: dict | None = None) -> TrashEntry | N
         )
         await session.commit()
 
-    log_info('trash: restored %s → %s (id=%d)', entry.path, entry.original_path, trash_id)
+    log.info(
+        'trash: restored →',
+        path=entry.path,
+        original_path=entry.original_path,
+        trash_id=trash_id,
+    )
     return replace(entry, restored_at=restored_at)
 
 
@@ -351,7 +391,7 @@ async def purge_expired(
 
     root = _media_root(settings)
     if root is None:
-        log_warning('trash: purge skipped — media_dir not configured')
+        log.warning('trash: purge skipped — media_dir not configured')
         return 0
 
     try:
@@ -379,13 +419,17 @@ async def purge_expired(
         for entry_id, stored_path in rows:
             target = _norm_path(os.path.join(root, stored_path or ''))
             if not _is_inside(target, trash_root):
-                log_error('trash: purge skipped id=%s — path outside trash: %s', entry_id, stored_path)
+                log.error(
+                    'trash: purge skipped — path outside trash',
+                    id=entry_id,
+                    stored_path=stored_path,
+                )
                 continue
             if os.path.isfile(target):
                 try:
                     os.remove(target)
                 except OSError as e:
-                    log_error('trash: purge could not remove %s: %s', target, e)
+                    log.error('trash: purge could not remove', target=target, error=e)
                     continue
             await session.execute(text('DELETE FROM trash WHERE id = :id'), {'id': entry_id})
             purged += 1
@@ -393,5 +437,9 @@ async def purge_expired(
 
     if purged:
         _prune_empty_trash_dirs(trash_root)
-        log_info('trash: purged %d expired entr(y/ies) older than %d day(s)', purged, retention)
+        log.info(
+            'trash: purged expired entr(y/ies) older than day(s)',
+            purged=purged,
+            retention=retention,
+        )
     return purged

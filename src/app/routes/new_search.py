@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import require_auth
-from ..helpers import log_debug_red
+from ..logging_setup import get_logger
 from ..services.search_v2 import (
     DEFAULT_TAG_SEARCH,
     DEFAULT_TOP_TAGS,
@@ -30,6 +30,8 @@ from ..services.search_v2 import (
     search_local_tags,
     top_tags,
 )
+
+log = get_logger(__name__)
 
 new_search_router = APIRouter()
 
@@ -50,7 +52,7 @@ def _int_param(request: Request, name: str, default: int, low: int, high: int) -
 async def api_new_top_tags(request: Request, user: dict = Depends(require_auth)):
     """Most frequent local tags, spaced across categories; ``photo`` excluded."""
     limit = _int_param(request, 'limit', DEFAULT_TOP_TAGS, 1, MAX_TOP_TAGS)
-    log_debug_red('[SearchV2] top_tags limit=%d user=%s', limit, user.get('username', ''))
+    log.debug('[SearchV2] top_tags', limit=limit, user=user.get('username', ''))
     return {'tags': await top_tags(limit)}
 
 
@@ -59,7 +61,7 @@ async def api_new_tags(request: Request, user: dict = Depends(require_auth)):
     """Case-insensitive tag search over the local index, with local counts."""
     query = (request.query_params.get('q') or '').strip()
     limit = _int_param(request, 'limit', DEFAULT_TAG_SEARCH, 1, MAX_TAG_SEARCH)
-    log_debug_red('[SearchV2] tags q="%s" limit=%d user=%s', query[:80], limit, user.get('username', ''))
+    log.debug('[SearchV2] tags', q=query[:80], limit=limit, user=user.get('username', ''))
     return {'tags': await search_local_tags(query, limit)}
 
 
@@ -86,8 +88,15 @@ async def api_new_posts(request: Request, user: dict = Depends(require_auth)):
         return JSONResponse(status_code=400, content={'error': 'invalid_mode'})
 
     source_ids = normalize_source_ids(request.query_params.get('sources') or 'rule34,danbooru')
-    log_debug_red('[SearchV2] posts tag="%s" sources=%s period=%s ai=%s mode=%s user=%s',
-                  tag[:80], source_ids, period, ai_mode, mode, user.get('username', ''))
+    log.debug(
+        '[SearchV2] posts',
+        tag=tag[:80],
+        sources=source_ids,
+        period=period,
+        ai=ai_mode,
+        mode=mode,
+        user=user.get('username', ''),
+    )
     return await fetch_new_posts(tag, source_ids, period=period, ai_mode=ai_mode, mode=mode)
 
 
@@ -113,6 +122,11 @@ async def api_new_advance(request: Request, user: dict = Depends(require_auth)):
         return JSONResponse(status_code=400, content={'error': 'invalid_last_id'})
 
     await advance_watermark(tag, source, last_id)
-    log_debug_red('[SearchV2] advance tag="%s" source=%s last_id=%d user=%s',
-                  tag[:80], source, last_id, user.get('username', ''))
+    log.debug(
+        '[SearchV2] advance',
+        tag=tag[:80],
+        source=source,
+        last_id=last_id,
+        user=user.get('username', ''),
+    )
     return {'ok': True}

@@ -14,13 +14,7 @@ from sqlalchemy import text
 from .. import state as _state
 from ..config import _MEDIA_EXTS, load_settings, save_settings
 from ..database import get_async_session
-from ..helpers import (
-    log_debug,
-    log_debug_yellow,
-    log_error,
-    log_info,
-    log_warning,
-)
+from ..logging_setup import get_logger
 from ..services.content_classifier import classify_content_full, infer_site_from_path
 from .scan_helpers import (
     _walk_media_tree,
@@ -33,6 +27,8 @@ from .scan_helpers import (
 )
 from .scan_markers import remove_stale_record
 
+log = get_logger(__name__)
+
 
 async def quick_scan(force=False):
     from . import scan as _scan_mod
@@ -41,7 +37,7 @@ async def quick_scan(force=False):
     _scan_progress = _scan_mod._scan_progress
 
     if _scan_lock.locked():
-        log_debug('quick_scan: scan already in progress, skipping')
+        log.debug('quick_scan: scan already in progress, skipping')
         return (0, 0)
     async with _scan_lock:
         _scan_mod._scan_in_progress = True
@@ -61,7 +57,7 @@ async def quick_scan(force=False):
             s = load_settings()
             media_dir = s.get('media_dir', '')
             if not media_dir:
-                log_debug('quick_scan: no media_dir set')
+                log.debug('quick_scan: no media_dir set')
                 async with _scan_progress_lock:
                     _scan_progress['status'] = 'idle'
                 return (0, 0)
@@ -71,12 +67,17 @@ async def quick_scan(force=False):
             prev_dir = s.get('startup_scan_dir', '')
 
             if not force and prev_dir == media_dir and current_count == prev_count:
-                log_debug('quick_scan: file count unchanged (%d), skipping', current_count)
+                log.debug('quick_scan: file count unchanged, skipping', current_count=current_count)
                 async with _scan_progress_lock:
                     _scan_progress['status'] = 'idle'
                 return (0, 0)
 
-            log_info('quick_scan: scanning %s (force=%s, count=%d)', media_dir, force, current_count)
+            log.info(
+                'quick_scan: scanning',
+                media_dir=media_dir,
+                force=force,
+                current_count=current_count,
+            )
 
             try:
                 first_level = [
@@ -144,15 +145,22 @@ async def quick_scan(force=False):
                                 )
                                 count += 1
                             except Exception as e:
-                                log_error('_quick_scan error path=%s: %s', rel, e)
+                                log.error('_quick_scan error', path=rel, error=e)
                                 errors += 1
 
                     stale = all_db_paths - seen_paths
                     if stale and await is_dir_empty(media_dir):
-                        log_warning('quick_scan: media_dir "%s" appears empty/unmounted — skip stale record deletion (preserving %d DB records)', media_dir, len(stale))
+                        log.warning(
+                            'quick_scan: media_dir appears empty/unmounted — skip stale record deletion',
+                            media_dir=media_dir,
+                            count=len(stale),
+                        )
                         stale = set()
                     if stale:
-                        log_debug_yellow('quick_scan: %d stale DB records (files not on disk); trying relocate first', len(stale))
+                        log.debug(
+                            'quick_scan: stale DB records (files not on disk); trying relocate first',
+                            count=len(stale),
+                        )
                         for path in stale:
                             basename = os.path.basename(path)
                             new_rel = name_to_rel.get(basename)
@@ -160,7 +168,7 @@ async def quick_scan(force=False):
                                 try:
                                     await session.execute(text('UPDATE files SET path = :new_path WHERE path = :path'),
                                                           {'new_path': new_rel, 'path': path})
-                                    log_debug('[Relocate quick_scan] %s → %s', path, new_rel)
+                                    log.debug('[Relocate quick_scan] →', path=path, new_rel=new_rel)
                                 except Exception:
                                     await remove_stale_record(session, path, 'quick_scan: relocation target already in DB')
                             else:
@@ -174,11 +182,16 @@ async def quick_scan(force=False):
             s['startup_scan_dir'] = media_dir
             save_settings(s)
 
-            log_info('quick_scan done: %d new, %d errors (total %d files in dir)', count, errors, current_count)
+            log.info(
+                'quick_scan done: new, errors',
+                count=count,
+                errors=errors,
+                current_count=current_count,
+            )
             async with _scan_progress_lock:
                 _scan_progress['status'] = 'done'
         except Exception as e:
-            log_error('quick_scan error: %s', e)
+            log.error('quick_scan error', error=e)
             async with _scan_progress_lock:
                 _scan_progress['status'] = 'error'
                 _scan_progress['error'] = str(e)

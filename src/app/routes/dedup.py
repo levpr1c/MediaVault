@@ -13,17 +13,13 @@ from sqlalchemy import text
 from ..auth import require_admin
 from ..config import _DB_PATH, _safe_media_path
 from ..database import get_async_session, _relocate_or_clean
-from ..helpers import (
-    log_debug,
-    log_debug_yellow,
-    log_error,
-    log_info,
-    log_warning,
-)
+from ..logging_setup import get_logger
 from ..schemas import (DeduplicateResult, FindDuplicatesResult, RehashResult, RemoveDuplicatesResult)
 from ..state import settings as _settings, rehash_progress, spawn_task
 from ..services.media_helpers import compute_dhash as _compute_dhash
 from ..services.trash import trash_file as _trash_file
+
+log = get_logger(__name__)
 
 dedup_router = APIRouter()
 
@@ -66,7 +62,7 @@ async def api_deduplicate(request: Request, admin_user: dict = Depends(require_a
                         merged = ','.join(sorted(set(merged.split(',') + dup_tags.split(','))))
                     else:
                         merged = dup_tags
-                log_debug('dedup: merging %s -> %s', path, prev_path)
+                log.debug('dedup: merging ->', path=path, prev_path=prev_path)
                 await session.execute(
                     text('UPDATE files SET tags = :tags WHERE path = :path'),
                     {'tags': merged, 'path': prev_path},
@@ -78,7 +74,7 @@ async def api_deduplicate(request: Request, admin_user: dict = Depends(require_a
             await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})
             await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': p})
         await session.commit()
-    log_info('dedup: removed %d duplicates', len(remove))
+    log.info('dedup: removed duplicates', count=len(remove))
     return {'ok': True, 'removed': len(remove)}
 
 
@@ -122,7 +118,7 @@ async def api_rehash(request: Request, admin_user: dict = Depends(require_admin)
                 await session.commit()
                 rehash_progress['status'] = 'done'
         except Exception as e:
-            log_error('rehash error: %s', e)
+            log.error('rehash error', error=e)
             rehash_progress['status'] = 'error'
             rehash_progress['error'] = str(e)
 
@@ -166,9 +162,12 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
                 else:
                     stale_found += 1
         if relocated:
-            log_debug_yellow('find-duplicates: relocated %d files by basename', relocated)
+            log.debug('find-duplicates: relocated files by basename', relocated=relocated)
         if stale_found:
-            log_debug_yellow('find-duplicates: removed %d stale DB records (not found anywhere)', stale_found)
+            log.debug(
+                'find-duplicates: removed stale DB records (not found anywhere)',
+                stale_found=stale_found,
+            )
         rows = valid_rows
 
         # Auto-compute phash for files missing it (images only)
@@ -223,33 +222,40 @@ async def api_remove_duplicates(request: Request, admin_user: dict = Depends(req
         for p in paths:
             full = _safe_media_path(p, _settings, allow_restricted=True)
             if full is None:
-                log_warning('remove-duplicates: skip path outside allowed roots: %s', p)
+                log.warning('remove-duplicates: skip path outside allowed roots', path=p)
                 continue
             try:
                 st = os.stat(full)
                 st2 = os.stat(full)
                 if (st.st_ino, st.st_size, st.st_mtime) != (st2.st_ino, st2.st_size, st2.st_mtime):
-                    log_warning('remove-duplicates: file changed between stat and remove, skip: %s', p)
+                    log.warning(
+                        'remove-duplicates: file changed between stat and remove, skip',
+                        path=p,
+                    )
                     continue
             except FileNotFoundError:
-                log_warning('remove-duplicates: file vanished before remove, skip: %s', p)
+                log.warning('remove-duplicates: file vanished before remove, skip', path=p)
                 continue
             except OSError as e:
                 # The file is still on disk, so the DB row must stay too: dropping
                 # it would hide a real file from the gallery with no way back
                 # short of a rescan. Only FileNotFoundError above removes a row
                 # whose file is gone.
-                log_warning('remove-duplicates: could not delete file %s, keeping DB row: %s', p, e)
+                log.warning(
+                    'remove-duplicates: could not delete file, keeping DB row',
+                    path=p,
+                    error=e,
+                )
                 continue
             # Never unlink a media file: it moves into <media_dir>/.mv-trash/.
             # A failed move leaves the file where it is, so the row stays too.
             entry = await _trash_file(full, reason='remove_duplicates', settings=_settings)
             if entry is None:
-                log_warning('remove-duplicates: could not trash %s, keeping DB row', p)
+                log.warning('remove-duplicates: could not trash, keeping DB row', path=p)
                 continue
             await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': p})
             await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': p})
             deleted += 1
         await session.commit()
-    log_info('remove-duplicates: moved %d files to trash (DB rows removed)', deleted)
+    log.info('remove-duplicates: moved files to trash (DB rows removed)', deleted=deleted)
     return {'ok': True, 'removed': deleted}

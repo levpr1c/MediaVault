@@ -13,7 +13,9 @@ from sqlalchemy import text
 
 from ..config import UA, _DB_PATH, load_settings, proxy_client_kwargs
 from ..database import get_async_session
-from ..helpers import log_debug, log_error
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 _snapshot_running = False
 
@@ -46,7 +48,7 @@ async def _collect_db_counts() -> dict[str, float]:
                 (await session.execute(text("SELECT COUNT(*) FROM files WHERE tags IS NULL OR tags = ''"))).scalar() or 0
             )
     except Exception as e:
-        log_error('metrics_snapshot: DB counts failed: %s', e)
+        log.error('metrics_snapshot: DB counts failed', error=e)
     with contextlib.suppress(OSError):
         counts['db_size_bytes'] = float(os.path.getsize(_DB_PATH))
     # Ключи dict совпадают с именами гейджей в services/metrics.py —
@@ -130,7 +132,7 @@ async def _check_source_availability() -> None:
             ok = 200 <= resp.status_code < 400
             metrics.record_source_status(site, ok, (_time.monotonic() - t0) * 1000)
         except Exception as e:
-            log_debug('metrics_snapshot: source %s unavailable: %s', site, e)
+            log.debug('metrics_snapshot: source unavailable', site=site, error=e)
             metrics.record_source_status(site, False, None)
 
     async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers, **proxy_client_kwargs()) as client:
@@ -149,7 +151,7 @@ async def metrics_snapshot_loop() -> None:
     """Бесконечный цикл: интервал из настроек (clamp ≥30), снапшот + retention в итерации."""
     global _snapshot_running
     if _snapshot_running:
-        log_debug('metrics_snapshot_loop: already running, skipping duplicate start')
+        log.debug('metrics_snapshot_loop: already running, skipping duplicate start')
         return
     _snapshot_running = True
     try:
@@ -157,17 +159,17 @@ async def metrics_snapshot_loop() -> None:
         try:
             await _write_snapshot()
             await _check_source_availability()
-            log_debug('metrics_snapshot: warmup snapshot written')
+            log.debug('metrics_snapshot: warmup snapshot written')
         except Exception as e:
-            log_error('metrics_snapshot: warmup failed: %s', e)
+            log.error('metrics_snapshot: warmup failed', error=e)
         while True:
             interval = await _wait_interval()
             try:
                 await _check_source_availability()
                 await _write_snapshot()
-                log_debug('metrics_snapshot: snapshot written (interval=%ds)', interval)
+                log.debug('metrics_snapshot: snapshot written', interval=interval)
             except Exception as e:
-                log_error('metrics_snapshot: iteration failed: %s', e)
+                log.error('metrics_snapshot: iteration failed', error=e)
     finally:
         _snapshot_running = False
 

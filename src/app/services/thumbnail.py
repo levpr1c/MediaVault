@@ -27,8 +27,10 @@ from ..config import (
     load_settings,
 )
 from ..database import get_async_session
-from ..helpers import log_debug, log_debug_green, log_debug_red, log_error
+from ..logging_setup import get_logger
 from .media_helpers import compute_dhash as _compute_dhash
+
+log = get_logger(__name__)
 
 
 def _prepare_image_thumb(img: Image.Image) -> tuple[Image.Image, bool]:
@@ -87,13 +89,19 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
                 data = f.read()
             os.unlink(tmp)
             if data:
-                log_debug('_make_thumbnail VIDEO  path=%s res=%s thumb=%d time=%.2fs', filepath, vid_res, len(data), elapsed)
+                log.debug(
+                    '_make_thumbnail VIDEO',
+                    path=filepath,
+                    res=vid_res,
+                    thumb=len(data),
+                    time=elapsed,
+                )
                 return data
-            log_debug('_make_thumbnail VIDEO EMPTY  path=%s res=%s time=%.2fs', filepath, vid_res, elapsed)
+            log.debug('_make_thumbnail VIDEO EMPTY', path=filepath, res=vid_res, time=elapsed)
         except subprocess.TimeoutExpired:
-            log_debug('_make_thumbnail VIDEO TIMEOUT  path=%s', filepath)
+            log.debug('_make_thumbnail VIDEO TIMEOUT', path=filepath)
         except Exception as e:
-            log_debug('_make_thumbnail VIDEO ERROR  path=%s: %s', filepath, e)
+            log.debug('_make_thumbnail VIDEO ERROR', path=filepath, error=e)
         return None
     try:
         t0 = time.time()
@@ -105,11 +113,19 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
         img.save(buf, 'AVIF', quality=quality)
         data = buf.getvalue()
         elapsed = time.time() - t0
-        log_debug('_make_thumbnail IMAGE  path=%s orig=%s thumb=%dx%d q=%d bytes=%d time=%.2fs',
-                  filepath, orig_res, img.size[0], img.size[1], quality, len(data), elapsed)
+        log.debug(
+            '_make_thumbnail IMAGE',
+            path=filepath,
+            orig=orig_res,
+            width=img.size[0],
+            height=img.size[1],
+            q=quality,
+            bytes=len(data),
+            time=elapsed,
+        )
         return data
     except Exception as e:
-        log_debug('_make_thumbnail IMAGE ERROR  path=%s: %s', filepath, e)
+        log.debug('_make_thumbnail IMAGE ERROR', path=filepath, error=e)
         return None
 
 
@@ -121,7 +137,7 @@ def get_thumbnail(filepath: str) -> bytes | None:
     (паттерн db_mgmt.py), т.к. sync-путь get_db упразднён в B7.
     """
     if not filepath or not os.path.exists(filepath):
-        log_debug('_get_thumbnail: path missing or not exists: %s', filepath)
+        log.debug('_get_thumbnail: path missing or not exists', filepath=filepath)
         return None
     h = hashlib.md5(filepath.encode('utf-8')).hexdigest()
     file_mtime = int(os.path.getmtime(filepath))
@@ -135,20 +151,36 @@ def get_thumbnail(filepath: str) -> bytes | None:
             ).fetchone()
             if row and row[1] == file_mtime:
                 conn.close()
-                log_debug('_get_thumbnail CACHE HIT  path=%s size=%d thumb_bytes=%d', filepath, fsize, len(row[0]))
+                log.debug(
+                    '_get_thumbnail CACHE HIT',
+                    path=filepath,
+                    size=fsize,
+                    thumb_bytes=len(row[0]),
+                )
                 return row[0]
             conn.close()
             if row:
-                log_debug('_get_thumbnail CACHE STALE path=%s (mtime changed: cached=%d current=%d)', filepath, row[1], file_mtime)
+                log.debug(
+                    '_get_thumbnail CACHE STALE',
+                    path=filepath,
+                    row=row[1],
+                    file_mtime=file_mtime,
+                )
             else:
-                log_debug('_get_thumbnail CACHE MISS  path=%s size=%d', filepath, fsize)
+                log.debug('_get_thumbnail CACHE MISS', path=filepath, size=fsize)
         except Exception as e:
-            log_debug('_get_thumbnail cache read error path=%s: %s', filepath, e)
+            log.debug('_get_thumbnail cache read error', path=filepath, error=e)
     t0 = time.time()
     data = _make_thumbnail_bytes(filepath)
     elapsed = time.time() - t0
     if data:
-        log_debug('_get_thumbnail GENERATED  path=%s size=%d thumb_bytes=%d time=%.2fs', filepath, fsize, len(data), elapsed)
+        log.debug(
+            '_get_thumbnail GENERATED',
+            path=filepath,
+            size=fsize,
+            thumb_bytes=len(data),
+            time=elapsed,
+        )
         try:
             conn = sqlite3.connect(_DB_PATH, timeout=30)
             conn.execute(
@@ -157,11 +189,11 @@ def get_thumbnail(filepath: str) -> bytes | None:
             )
             conn.commit()
             conn.close()
-            log_debug('_get_thumbnail SAVED TO DB  path=%s thumb_bytes=%d', filepath, len(data))
+            log.debug('_get_thumbnail SAVED TO DB', path=filepath, thumb_bytes=len(data))
         except Exception as e:
-            log_debug('_get_thumbnail db write error path=%s: %s', filepath, e)
+            log.debug('_get_thumbnail db write error', path=filepath, error=e)
     else:
-        log_debug('_get_thumbnail FAILED  path=%s size=%d', filepath, fsize)
+        log.debug('_get_thumbnail FAILED', path=filepath, size=fsize)
     return data
 
 
@@ -177,7 +209,7 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
     from .workers import generate_thumbnail_async
 
     if not filepath or not os.path.exists(filepath):
-        log_debug('_get_thumbnail_async: path missing or not exists: %s', filepath)
+        log.debug('_get_thumbnail_async: path missing or not exists', filepath=filepath)
         return None
     h = hashlib.md5(filepath.encode('utf-8')).hexdigest()
     file_mtime = int(os.path.getmtime(filepath))
@@ -194,17 +226,28 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
                     )
                 ).fetchone()
                 if row and row[1] == file_mtime:
-                    log_debug('_get_thumbnail_async CACHE HIT  path=%s size=%d thumb_bytes=%d', filepath, fsize, len(row[0]))
+                    log.debug(
+                        '_get_thumbnail_async CACHE HIT',
+                        path=filepath,
+                        size=fsize,
+                        thumb_bytes=len(row[0]),
+                    )
                     return row[0]
         except Exception as e:
-            log_debug('_get_thumbnail_async cache read error path=%s: %s', filepath, e)
+            log.debug('_get_thumbnail_async cache read error', path=filepath, error=e)
 
     # CPU-bound генерация в ProcessPoolExecutor
     t0 = time.time()
     data = await generate_thumbnail_async(filepath)
     elapsed = time.time() - t0
     if data:
-        log_debug('_get_thumbnail_async GENERATED  path=%s size=%d thumb_bytes=%d time=%.2fs', filepath, fsize, len(data), elapsed)
+        log.debug(
+            '_get_thumbnail_async GENERATED',
+            path=filepath,
+            size=fsize,
+            thumb_bytes=len(data),
+            time=elapsed,
+        )
         # Кэш-запись — async сессия
         try:
             async with get_async_session() as session:
@@ -217,9 +260,9 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
                 )
                 await session.commit()
         except Exception as e:
-            log_debug('_get_thumbnail_async db write error path=%s: %s', filepath, e)
+            log.debug('_get_thumbnail_async db write error', path=filepath, error=e)
     else:
-        log_debug('_get_thumbnail_async FAILED  path=%s size=%d', filepath, fsize)
+        log.debug('_get_thumbnail_async FAILED', path=filepath, size=fsize)
     return data
 
 
@@ -249,10 +292,10 @@ def _regen_all_thumbnails() -> None:
             '_started_at': time.time(),
         }
         app.state.thumb_regen_cancel = False
-        log_debug('_regen_all_thumbnails: regenerating %d thumbnails', total)
+        log.debug('_regen_all_thumbnails: regenerating thumbnails', total=total)
         for i, row in enumerate(files):
             if app.state.thumb_regen_cancel:
-                log_debug('_regen_all_thumbnails: cancelled at %d/%d', i, total)
+                log.debug('_regen_all_thumbnails: cancelled at', index=i, total=total)
                 break
             full = os.path.join(media_dir, row[0]) if media_dir else row[0]
             t0 = time.time()
@@ -262,23 +305,54 @@ def _regen_all_thumbnails() -> None:
                     elapsed = time.time() - t0
                     if data:
                         generated += 1
-                        log_debug_green('_regen_all_thumbnails [%d/%d] GENERATED (%.2fs) %s', i + 1, total, elapsed, row[0])
+                        log.debug(
+                            '_regen_all_thumbnails GENERATED',
+                            index=i + 1,
+                            total=total,
+                            elapsed=elapsed,
+                            row=row[0],
+                        )
                     else:
                         failed += 1
-                        log_debug_red('_regen_all_thumbnails [%d/%d] FAILED (%.2fs) %s', i + 1, total, elapsed, row[0])
+                        log.debug(
+                            '_regen_all_thumbnails FAILED',
+                            index=i + 1,
+                            total=total,
+                            elapsed=elapsed,
+                            row=row[0],
+                        )
                 except Exception as e:
                     elapsed = time.time() - t0
                     failed += 1
-                    log_debug_red('_regen_all_thumbnails [%d/%d] ERROR (%.2fs) %s: %s', i + 1, total, elapsed, row[0], e)
+                    log.debug(
+                        '_regen_all_thumbnails ERROR',
+                        index=i + 1,
+                        total=total,
+                        elapsed=elapsed,
+                        row=row[0],
+                        error=e,
+                    )
             else:
                 elapsed = time.time() - t0
                 skipped += 1
-                log_debug('_regen_all_thumbnails [%d/%d] SKIP (not found) (%.2fs) %s', i + 1, total, elapsed, row[0])
+                log.debug(
+                    '_regen_all_thumbnails SKIP (not found)',
+                    index=i + 1,
+                    total=total,
+                    elapsed=elapsed,
+                    row=row[0],
+                )
             app.state.thumb_regen_progress['current'] = i + 1
             app.state.thumb_regen_progress['skipped'] = skipped
-        log_debug('_regen_all_thumbnails: %d generated, %d skipped, %d failed / %d total', generated, skipped, failed, total)
+        log.debug(
+            '_regen_all_thumbnails: generated, skipped, failed total',
+            generated=generated,
+            skipped=skipped,
+            failed=failed,
+            total=total,
+        )
     except Exception as e:
-        log_error('_regen_all_thumbnails error: %s', e)
+        log.error('_regen_all_thumbnails error', error=e)
     finally:
         app.state.thumb_regen_progress['running'] = False
         app.state.thumb_regen_progress['_started_at'] = None

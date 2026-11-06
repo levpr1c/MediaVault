@@ -20,9 +20,11 @@ from sqlalchemy import text
 from ..auth import require_admin
 from ..config import load_settings
 from ..database import get_async_session
-from ..helpers import log_error
+from ..logging_setup import get_logger
 from ..schemas import PointsResponse
 from ..services import metrics
+
+log = get_logger(__name__)
 
 metrics_router = APIRouter()
 
@@ -167,5 +169,5 @@ def register_metrics_middleware(app: FastAPI) -> None:
                 metrics.http_errors_total.labels(
                     method=method, status=status).inc()
         except Exception as e:
-            log_error('metrics middleware error: %s', e)
+            log.error('metrics middleware error', error=e)
         return response

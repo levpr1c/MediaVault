@@ -14,13 +14,7 @@ from sqlalchemy import text
 from .. import state as _state
 from ..config import _MEDIA_EXTS, load_settings
 from ..database import get_async_session
-from ..helpers import (
-    log_debug,
-    log_debug_yellow,
-    log_error,
-    log_info_green,
-    log_warning,
-)
+from ..logging_setup import get_logger
 from ..services.content_classifier import classify_content_full, infer_site_from_path
 from .scan_helpers import (
     _walk_media_tree,
@@ -32,6 +26,8 @@ from .scan_helpers import (
 )
 from .scan_markers import remove_stale_record
 
+log = get_logger(__name__)
+
 
 async def full_scan():
     from . import scan as _scan_mod
@@ -40,7 +36,7 @@ async def full_scan():
     _scan_progress = _scan_mod._scan_progress
 
     if _scan_lock.locked():
-        log_debug('full_scan: scan already in progress, skipping')
+        log.debug('full_scan: scan already in progress, skipping')
         return (0, 0, 0, 0)
     async with _scan_lock:
         _scan_mod._scan_in_progress = True
@@ -62,12 +58,12 @@ async def full_scan():
             s = load_settings()
             media_dir = s.get('media_dir', '')
             if not media_dir:
-                log_debug('full_scan: no media_dir set')
+                log.debug('full_scan: no media_dir set')
                 async with _scan_progress_lock:
                     _scan_progress['status'] = 'idle'
                 return (0, 0, 0, 0)
 
-            log_info_green('full_scan: starting full rescan of %s', media_dir)
+            log.info('full_scan: starting full rescan of', media_dir=media_dir)
 
             async with _scan_progress_lock:
                 _scan_progress['current_folder'] = 'Collecting files from disk...'
@@ -89,7 +85,7 @@ async def full_scan():
                 _scan_progress['folders_done'] = 0
                 _scan_progress['current_folder'] = 'Comparing with database...'
 
-            log_debug('full_scan: found %d files on disk', total_files)
+            log.debug('full_scan: found files on disk', total_files=total_files)
 
             async with get_async_session() as session:
                 try:
@@ -103,13 +99,24 @@ async def full_scan():
                         _scan_progress['total_folders'] = total_ops
 
                     if paths_to_delete and await is_dir_empty(media_dir):
-                        log_warning('full_scan: media_dir "%s" appears empty/unmounted — skip deletion of %d stale records', media_dir, len(paths_to_delete))
+                        log.warning(
+                            'full_scan: media_dir appears empty/unmounted — skip deletion of stale records',
+                            media_dir=media_dir,
+                            count=len(paths_to_delete),
+                        )
                         paths_to_delete = set()
                     if paths_to_delete:
-                        log_debug_yellow('full_scan: %d stale DB records (files not found on disk)',
-                                         len(paths_to_delete))
-                    log_debug('full_scan: %d to delete (stale), %d to update, %d to insert (total ops: %d)',
-                             len(paths_to_delete), len(paths_to_update), len(paths_to_insert), total_ops)
+                        log.debug(
+                            'full_scan: stale DB records (files not found on disk)',
+                            count=len(paths_to_delete),
+                        )
+                    log.debug(
+                        'full_scan: to delete (stale), to update, to insert',
+                        to_delete=len(paths_to_delete),
+                        to_update=len(paths_to_update),
+                        to_insert=len(paths_to_insert),
+                        total_ops=total_ops,
+                    )
 
                     if paths_to_delete and paths_to_insert:
                         phash_to_old = {}
@@ -137,7 +144,12 @@ async def full_scan():
                                     paths_to_insert.discard(rel)
                                     moved += 1
                                 except Exception as e:
-                                    log_error('full_scan move error %s -> %s: %s', old_path, rel, e)
+                                    log.error(
+                                        'full_scan move error ->',
+                                        old_path=old_path,
+                                        rel=rel,
+                                        error=e,
+                                    )
                                     errors += 1
 
                     if paths_to_delete:
@@ -179,7 +191,7 @@ async def full_scan():
                                 )
                                 updated += 1
                             except Exception as e:
-                                log_error('full_scan update error path=%s: %s', rel, e)
+                                log.error('full_scan update error', path=rel, error=e)
                                 errors += 1
                             async with _scan_progress_lock:
                                 _scan_progress['folders_done'] += 1
@@ -216,19 +228,26 @@ async def full_scan():
                                 )
                                 added += 1
                             except Exception as e:
-                                log_error('full_scan insert error path=%s: %s', rel, e)
+                                log.error('full_scan insert error', path=rel, error=e)
                                 errors += 1
                             async with _scan_progress_lock:
                                 _scan_progress['folders_done'] += 1
                 finally:
                     await session.commit()
 
-            log_info_green('full_scan done: +%d added, %d updated, %d moved, %d deleted, %d errors (total %d on disk)',
-                           added, updated, moved, deleted, errors, total_files)
+            log.info(
+                'full_scan done: + added, updated, moved, deleted, errors',
+                added=added,
+                updated=updated,
+                moved=moved,
+                deleted=deleted,
+                errors=errors,
+                total_files=total_files,
+            )
             async with _scan_progress_lock:
                 _scan_progress['status'] = 'done'
         except Exception as e:
-            log_error('full_scan error: %s', e)
+            log.error('full_scan error', error=e)
             async with _scan_progress_lock:
                 _scan_progress['status'] = 'error'
                 _scan_progress['error'] = str(e)

@@ -6,7 +6,7 @@ gallery endpoint can return data instantly.
 
 import time
 
-from ..helpers import log_debug_red
+from ..logging_setup import get_logger
 from ..services.content_search_gallery import (
     _build_jr_gallery_result,
     _jr_prefetch_cache,
@@ -15,6 +15,8 @@ from ..services.content_search_gallery import (
 )
 from backends.joyreactor.factory import get_joyreactor_client
 
+log = get_logger(__name__)
+
 
 async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
     """Background task: prefetch JoyReactor gallery pages for all posts.
@@ -22,7 +24,7 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
     Caches gallery data in _jr_prefetch_cache with TTL so that
     fetch_joyreactor_gallery can return data instantly.
     """
-    log_debug_red('[JR Prefetch] starting prefetch for %d posts', len(post_ids))
+    log.debug('[JR Prefetch] starting prefetch for posts', count=len(post_ids))
     client = await get_joyreactor_client(settings)
 
     now = time.time()
@@ -40,8 +42,8 @@ async def _prefetch_jr_pages(post_ids: list[str], settings: dict) -> None:
             contents = details.contents or []
             _jr_prefetch_cache[post_id] = _build_jr_gallery_result(details.post, contents, post_id)
             _jr_prefetch_cache_ts[post_id] = time.time()
-            log_debug_red('[JR Prefetch] cached post_id=%s pages=%d', post_id, len(contents))
+            log.debug('[JR Prefetch] cached', post_id=post_id, pages=len(contents))
         except Exception as e:
-            log_debug_red('[JR Prefetch] failed post_id=%s error=%s', post_id, e)
+            log.debug('[JR Prefetch] failed', post_id=post_id, error=e)
 
-    log_debug_red('[JR Prefetch] done prefetch for %d posts', len(post_ids))
+    log.debug('[JR Prefetch] done prefetch for posts', count=len(post_ids))

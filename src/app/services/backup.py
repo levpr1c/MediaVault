@@ -10,7 +10,9 @@ import os
 import sqlite3
 
 from ..config import _DB_PATH
-from ..helpers import log_error, log_info
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 _BACKUP_DIR = os.path.join(os.path.dirname(_DB_PATH), 'db_backup')
 _BACKUP_RETENTION = 7
@@ -34,11 +36,11 @@ def create_db_backup() -> str | None:
 
     Returns:
         Путь к созданной копии, или None если копия за сегодня уже есть
-        либо произошла ошибка (ошибка логируется через log_error).
+        либо произошла ошибка (ошибка логируется через log.error).
     """
     try:
         if not os.path.exists(_DB_PATH):
-            log_info('create_db_backup: skip — database not found at %s', _DB_PATH)
+            log.info('create_db_backup: skip — database not found at', db_path=_DB_PATH)
             return None
         os.makedirs(_BACKUP_DIR, exist_ok=True)
         today = datetime.date.today().strftime('%Y%m%d')
@@ -51,10 +53,10 @@ def create_db_backup() -> str | None:
         finally:
             conn.close()
         _prune_old_backups()
-        log_info('DB backup created: %s', backup_path)
+        log.info('DB backup created', backup_path=backup_path)
         return backup_path
     except Exception as e:
-        log_error('create_db_backup error: %s', e)
+        log.error('create_db_backup error', error=e)
         return None
 
 
@@ -66,11 +68,11 @@ def create_import_backup() -> str | None:
     Используется как источник rollback при неудачном swap импорта.
 
     Returns:
-        Путь к созданной копии, или None при ошибке (логируется log_error).
+        Путь к созданной копии, или None при ошибке (логируется log.error).
     """
     try:
         if not os.path.exists(_DB_PATH):
-            log_error('create_import_backup: skip — database not found at %s', _DB_PATH)
+            log.error('create_import_backup: skip — database not found at', db_path=_DB_PATH)
             return None
         os.makedirs(_BACKUP_DIR, exist_ok=True)
         ts = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -84,8 +86,8 @@ def create_import_backup() -> str | None:
             conn.execute(f"VACUUM INTO '{backup_path.replace(chr(39), chr(39) * 2)}'")
         finally:
             conn.close()
-        log_info('Pre-import backup created: %s', backup_path)
+        log.info('Pre-import backup created', backup_path=backup_path)
         return backup_path
     except Exception as e:
-        log_error('create_import_backup error: %s', e)
+        log.error('create_import_backup error', error=e)
         return None

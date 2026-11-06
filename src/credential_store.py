@@ -6,7 +6,9 @@ Falls back to plain JSON in settings.json if keyring unavailable.
 
 import contextlib
 
-from app.helpers import log_debug, log_error
+from app.logging_setup import get_logger
+
+log = get_logger(__name__)
 
 try:
     import keyring
@@ -27,7 +29,7 @@ class KeyringStore:
             keyring.get_keyring()
             return True
         except Exception as exc:
-            log_debug('KeyringStore not available: %s', exc)
+            log.debug('KeyringStore not available', exc=exc)
             return False
 
     def get(self, key: str) -> str | None:
@@ -40,7 +42,7 @@ class KeyringStore:
         try:
             keyring.set_password(self._SERVICE, key, value)
         except Exception as exc:
-            log_error('KeyringStore.set(%s) failed: %s', key, exc)
+            log.error('KeyringStore.set failed', credential=key, exc=exc)
 
     def delete(self, key: str):
         with contextlib.suppress(Exception):
@@ -56,11 +58,11 @@ def init_credential_store() -> KeyringStore | None:
     try:
         ks = KeyringStore()
         if ks.is_available():
-            log_debug('Credential store: KeyringStore (Secret Service)')
+            log.debug('Credential store: KeyringStore (Secret Service)')
             return ks
     except Exception as exc:
-        log_debug('KeyringStore init failed: %s', exc)
-    log_debug('Credential store: None (fallback to settings.json)')
+        log.debug('KeyringStore init failed', exc=exc)
+    log.debug('Credential store: None (fallback to settings.json)')
     return None
 
 _OLD_KEY_MAP = {

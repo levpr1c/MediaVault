@@ -58,11 +58,13 @@ from ..config import (
     proxy_client_kwargs,
 )
 from ..database import get_async_session
-from ..helpers import log_error, log_info, log_warning
+from ..logging_setup import get_logger
 from .download_original import _validate_download_url
 from .media_helpers import compute_dhash, get_image_dimensions
 from .trash import restore as restore_from_trash
 from .trash import trash_file
+
+log = get_logger(__name__)
 
 # `sample_` + exactly 32 hex + an optional browser-duplicate suffix `(N)` + a dot and
 # an extension. The suffix is real on the live corpus — `sample_<md5>(1).jpg` is what
@@ -264,7 +266,7 @@ def _scan_roots(roots: list[str], media: str) -> list[SampleCandidate]:
                 try:
                     st = os.stat(full)
                 except OSError as e:
-                    log_warning('samples: could not stat %s: %s', full, e)
+                    log.warning('samples: could not stat', full=full, error=e)
                     continue
                 if not os.path.isfile(full):
                     continue
@@ -299,14 +301,14 @@ async def find_samples(settings: dict | None = None) -> list[SampleCandidate]:
         settings = load_settings()
     roots = _media_roots(settings)
     if not roots:
-        log_warning('samples: no media root configured')
+        log.warning('samples: no media root configured')
         return []
     media_dir = str(settings.get('media_dir', '') or '')
     media = _norm_path(media_dir) if media_dir else ''
     try:
         return await asyncio.to_thread(_scan_roots, roots, media)
     except Exception as e:  # a broken mount must not 500 the admin page
-        log_error('samples: scan failed: %s', e)
+        log.error('samples: scan failed', error=e)
         return []
 
 
@@ -348,12 +350,15 @@ async def _request_with_retry(
             # Timeouts, DNS, and the SOCKS5 `start_tls.failed ConnectTimeout` the owner
             # hit through his local proxy — all of them are transient by nature.
             reason = REASON_NETWORK
-            log_warning(
-                'samples: rule34 lookup %s attempt %d/%d failed: %r',
-                label, attempt, _LOOKUP_ATTEMPTS, e,
+            log.warning(
+                'samples: rule34 lookup attempt failed',
+                label=label,
+                attempt=attempt,
+                max_attempts=_LOOKUP_ATTEMPTS,
+                error=e,
             )
         except Exception as e:  # an unusable proxy URL, a bug in httpx — retrying is pointless
-            log_error('samples: rule34 lookup %s could not be attempted: %r', label, e)
+            log.error('samples: rule34 lookup could not be attempted', label=label, error=e)
             return None, REASON_NETWORK, attempt
         else:
             if response.status_code == 200:
@@ -363,9 +368,12 @@ async def _request_with_retry(
                 # them as `no_credentials` further down rather than hammering it.
                 return response, None, attempt
             reason = REASON_NETWORK
-            log_warning(
-                'samples: rule34 lookup %s attempt %d/%d returned HTTP %d',
-                label, attempt, _LOOKUP_ATTEMPTS, response.status_code,
+            log.warning(
+                'samples: rule34 lookup attempt returned HTTP',
+                label=label,
+                attempt=attempt,
+                max_attempts=_LOOKUP_ATTEMPTS,
+                status_code=response.status_code,
             )
         if attempt < _LOOKUP_ATTEMPTS:
             await asyncio.sleep(_LOOKUP_BACKOFF_SEC * (2 ** (attempt - 1)))
@@ -386,7 +394,7 @@ async def _lookup_by_tag_query(tag_query: str, settings: dict, label: str) -> Lo
     uid = str(creds.get('uid') or '')
     key = str(creds.get('key') or '')
     if not uid or not key:
-        log_warning('samples: rule34 credentials missing, cannot look up %s', label)
+        log.warning('samples: rule34 credentials missing, cannot look up', label=label)
         return LookupResult(reason=REASON_NO_CREDENTIALS)
 
     params = {
@@ -396,33 +404,46 @@ async def _lookup_by_tag_query(tag_query: str, settings: dict, label: str) -> Lo
     }
     response, reason, attempts = await _request_with_retry(params, settings, label)
     if reason is not None:
-        log_error('samples: rule34 lookup failed %s after %d attempts: %s', label, attempts, reason)
+        log.error(
+            'samples: rule34 lookup failed after attempts',
+            label=label,
+            attempts=attempts,
+            reason=reason,
+        )
         return LookupResult(reason=reason, attempts=attempts)
     if response is None:  # defensive: the helper only returns None with a reason
         return LookupResult(reason=REASON_NETWORK, attempts=attempts)
 
     if response.status_code in (401, 403):
-        log_error('samples: rule34 refused the credentials (HTTP %d) for %s', response.status_code, label)
+        log.error(
+            'samples: rule34 refused the credentials for',
+            status_code=response.status_code,
+            label=label,
+        )
         return LookupResult(reason=REASON_NO_CREDENTIALS, attempts=attempts)
     if response.status_code != 200:
-        log_error('samples: rule34 lookup %s returned HTTP %d', label, response.status_code)
+        log.error(
+            'samples: rule34 lookup returned HTTP',
+            label=label,
+            status_code=response.status_code,
+        )
         return LookupResult(reason=REASON_BAD_PAYLOAD, attempts=attempts)
     if not response.text.strip():
-        log_info('samples: no rule34 post for %s (blank 200 = a miss)', label)
+        log.info('samples: no rule34 post for (blank 200 = a miss)', label=label)
         return LookupResult(reason=REASON_NOT_ON_SITE, attempts=attempts)
     try:
         data = response.json()
     except ValueError:
-        log_error('samples: rule34 lookup %s returned a non-JSON body', label)
+        log.error('samples: rule34 lookup returned a non-JSON body', label=label)
         return LookupResult(reason=REASON_BAD_PAYLOAD, attempts=attempts)
     if not isinstance(data, list) or not data or not isinstance(data[0], dict):
-        log_info('samples: no rule34 post for %s', label)
+        log.info('samples: no rule34 post for', label=label)
         return LookupResult(reason=REASON_NOT_ON_SITE, attempts=attempts)
 
     post = data[0]
     url = str(post.get('file_url') or '')
     if not _is_http_url(url):
-        log_warning('samples: rule34 post for %s has no usable file_url', label)
+        log.warning('samples: rule34 post for has no usable file_url', label=label)
         return LookupResult(reason=REASON_BAD_PAYLOAD, attempts=attempts)
 
     raw_tag_info = post.get('tag_info')
@@ -438,7 +459,12 @@ async def _lookup_by_tag_query(tag_query: str, settings: dict, label: str) -> Lo
         width=_as_int(post.get('width')),
         height=_as_int(post.get('height')),
     )
-    log_info('samples: %s → rule34 post %s (%d tags)', label, original.post_id or '?', len(original.tags))
+    log.info(
+        'samples: → rule34 post',
+        label=label,
+        post_id=original.post_id or '?',
+        count=len(original.tags),
+    )
     return LookupResult(original=original, attempts=attempts)
 
 
@@ -485,7 +511,7 @@ async def resolve_manual(value: str, settings: dict | None = None) -> LookupResu
     if not _is_http_url(value):
         return LookupResult(reason=REASON_INVALID_VALUE)
     if not (await asyncio.to_thread(_validate_download_url, value)):
-        log_warning('samples: manual URL refused by the SSRF gate: %s', value)
+        log.warning('samples: manual URL refused by the SSRF gate', url=value)
         return LookupResult(reason=REASON_BLOCKED_URL)
     return LookupResult(original=OriginalInfo(url=value, site='manual'), attempts=0)
 
@@ -508,7 +534,7 @@ def _verify_download(tmp_path: str, preview_width: int, preview_height: int) -> 
     try:
         size = os.path.getsize(tmp_path)
     except OSError as e:
-        log_error('samples: could not stat downloaded file: %s', e)
+        log.error('samples: could not stat downloaded file', error=e)
         return 'download_failed'
     if size <= 0:
         return 'empty_file'
@@ -516,15 +542,18 @@ def _verify_download(tmp_path: str, preview_width: int, preview_height: int) -> 
         with Image.open(tmp_path) as img:
             img.load()
     except Exception as e:
-        log_warning('samples: downloaded file does not decode as an image: %s', e)
+        log.warning('samples: downloaded file does not decode as an image', error=e)
         return 'not_an_image'
     width, height = get_image_dimensions(tmp_path)
     if width <= 0 or height <= 0:
         return 'not_an_image'
     if preview_width > 0 and preview_height > 0 and (width < preview_width or height < preview_height):
-        log_warning(
-            'samples: refusing %dx%d — smaller than the %dx%d preview',
-            width, height, preview_width, preview_height,
+        log.warning(
+            'samples: refusing — smaller than the preview',
+            width=width,
+            height=height,
+            preview_width=preview_width,
+            preview_height=preview_height,
         )
         return 'smaller_than_preview'
     return None
@@ -568,7 +597,7 @@ async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
         raise
     except Exception as e:
         _silent_unlink(tmp_path)
-        log_error('samples: download from %s failed: %r', url, e)
+        log.error('samples: download from failed', url=url, error=e)
         raise _Refused('download_failed') from e
     return tmp_path
 
@@ -632,14 +661,21 @@ async def replace_with_original(
 
     abs_path = _safe_media_path(candidate.rel_path, settings, allow_restricted=True)
     if not abs_path or not os.path.isfile(abs_path):
-        log_warning('samples: refusing %s — path does not resolve inside the library', candidate.rel_path)
+        log.warning(
+            'samples: refusing — path does not resolve inside the library',
+            rel_path=candidate.rel_path,
+        )
         return ReplaceOutcome(ok=False, error='path_not_allowed')
     if parse_sample_name(os.path.basename(abs_path)) != candidate.hash:
-        log_warning('samples: refusing %s — filename is not the sample %s', candidate.rel_path, candidate.hash)
+        log.warning(
+            'samples: refusing — filename is not the sample',
+            rel_path=candidate.rel_path,
+            hash=candidate.hash,
+        )
         return ReplaceOutcome(ok=False, error='name_mismatch')
 
     if not _is_http_url(original.url):
-        log_warning('samples: refusing %s — non-http(s) original URL', original.url)
+        log.warning('samples: refusing — non-http(s) original URL', url=original.url)
         return ReplaceOutcome(ok=False, error='blocked_url')
 
     tmp_path = ''
@@ -653,32 +689,48 @@ async def replace_with_original(
 
         entry = await trash_file(abs_path, reason=TRASH_REASON, settings=settings)
         if entry is None:
-            log_warning('samples: could not move %s to trash, nothing replaced', candidate.rel_path)
+            log.warning(
+                'samples: could not move to trash, nothing replaced',
+                rel_path=candidate.rel_path,
+            )
             return ReplaceOutcome(ok=False, error='trash_failed')
 
         try:
             os.replace(tmp_path, abs_path)
             tmp_path = ''
         except OSError as e:
-            log_error('samples: could not move %s onto %s: %s', tmp_path, abs_path, e)
+            log.error('samples: could not move onto', tmp_path=tmp_path, abs_path=abs_path, error=e)
             restored = await restore_from_trash(entry.id, settings=settings)
             if restored is None:
-                log_error('samples: %s is in trash (id=%d) and could not be restored', candidate.rel_path, entry.id)
+                log.error(
+                    'samples: is in trash and could not be restored',
+                    rel_path=candidate.rel_path,
+                    id=entry.id,
+                )
             return ReplaceOutcome(ok=False, error='replace_failed', trash_id=entry.id)
 
         try:
             row = await _rescan_row(candidate.rel_path, abs_path, original.tags)
         except Exception as e:
             # The bytes are already correct on disk; only the row is stale.
-            log_error('samples: replaced %s but could not re-scan its row: %s', candidate.rel_path, e)
+            log.error(
+                'samples: replaced but could not re-scan its row',
+                rel_path=candidate.rel_path,
+                error=e,
+            )
             return ReplaceOutcome(
                 ok=True, error='row_not_rescanned', path=candidate.rel_path,
                 size=os.path.getsize(abs_path), trash_id=entry.id,
             )
 
-        log_info(
-            'samples: replaced %s with %s (%dx%d, %d bytes), preview in trash id=%d',
-            candidate.rel_path, original.url, row['width'], row['height'], row['size'], entry.id,
+        log.info(
+            'samples: replaced with, preview in trash',
+            rel_path=candidate.rel_path,
+            url=original.url,
+            row_width=row['width'],
+            row_height=row['height'],
+            row_size=row['size'],
+            id=entry.id,
         )
         return ReplaceOutcome(
             ok=True,
@@ -690,7 +742,7 @@ async def replace_with_original(
             trash_id=entry.id,
         )
     except _Refused as e:
-        log_warning('samples: replacement of %s refused: %s', candidate.rel_path, e)
+        log.warning('samples: replacement of refused', rel_path=candidate.rel_path, error=e)
         return ReplaceOutcome(ok=False, error=str(e))
     finally:
         if tmp_path and os.path.exists(tmp_path):

@@ -12,11 +12,13 @@ from sqlalchemy.engine import CursorResult
 
 from ...auth import require_admin, require_auth
 from ...database import get_async_session
-from ...helpers import log_error, log_info, log_info
+from ...logging_setup import get_logger
 from ...schemas import (ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult,
                         ComicSplitResult, OkResult)
 from ..admin import require_permission
 from .common import _settings
+
+log = get_logger(__name__)
 
 router = APIRouter()
 
@@ -36,7 +38,7 @@ async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
                 ''')
             )
         ).fetchall()
-    log_info('[DEBUG /api/comics/list] fetched rows: %d', len(rows))
+    log.info('[DEBUG /api/comics/list] fetched rows', count=len(rows))
     return [{
         'id': r[0], 'title': r[1],
         'cover': r[2] if r[2] else r[5],
@@ -233,7 +235,13 @@ async def api_comics_split(comic_id: int, request: Request, user: dict = Depends
                 {'cid': second_id, 'pn': idx, 'pid': pid},
             )
         await session.commit()
-    log_info('[Comics] split #%s at %s → new #%s (%d moved)', comic_id, at_page, second_id, len(tail))
+    log.info(
+        '[Comics] split # at → new #',
+        comic_id=comic_id,
+        at_page=at_page,
+        second_id=second_id,
+        count=len(tail),
+    )
     return {'ok': True, 'first_id': comic_id, 'second_id': second_id,
             'title': second_title, 'moved': len(tail)}
 
@@ -289,5 +297,5 @@ async def api_comics_merge(request: Request, user: dict = Depends(require_permis
             )
         await session.execute(text('DELETE FROM comics WHERE id = :comic_id'), {'comic_id': id_b})
         await session.commit()
-    log_info('[Comics] merge #%s ← #%s (%d pages)', id_a, id_b, len(pages_b))
+    log.info('[Comics] merge # ← #', id_a=id_a, id_b=id_b, count=len(pages_b))
     return {'ok': True, 'id': id_a, 'title': ra[0], 'page_count': offset + len(pages_b)}

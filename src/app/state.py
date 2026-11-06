@@ -8,8 +8,10 @@
 import asyncio
 from typing import Any
 
-from .helpers import log_error
+from .logging_setup import get_logger
 from .services.cache import DEFAULT_TTL_SECONDS, TTLCache
+
+log = get_logger(__name__)
 
 # ── Настройки (кэш, синхронизируется с settings.json) ──
 settings: dict[str, object] = {}
@@ -84,7 +86,7 @@ def spawn_task(name: str, coro) -> asyncio.Task:
 
     Fire-and-forget: задача держится в _bg_tasks (сильная ссылка —
     защита от GC-предупреждений «Task was destroyed»), по завершении
-    удаляется из множества. Исключения логируются через log_error,
+    удаляется из множества. Исключения логируются через log.error,
     CancelledError игнорируется. name — человекочитаемое имя для отладки.
     Возвращает asyncio.Task — вызывающий может держать ссылку для
     отмены/проверки статуса (см. realtime._ScanProgressBroadcaster).
@@ -98,7 +100,7 @@ def spawn_task(name: str, coro) -> asyncio.Task:
             return
         exc = t.exception()
         if exc is not None:
-            log_error('background task %s failed: %s', name, exc)
+            log.error('background task failed', name=name, exc=exc)
 
     _bg_tasks.add(task)
     task.add_done_callback(_on_done)

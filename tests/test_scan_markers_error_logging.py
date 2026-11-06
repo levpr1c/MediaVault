@@ -81,37 +81,42 @@ async def test_failure_handler_actually_emits_a_log_record(broken_db, caplog):
     assert 'mark_tags_not_found' in errors[0].getMessage()
 
 
-def test_every_log_helper_called_in_the_module_is_imported():
+def test_every_log_call_has_a_module_level_logger():
     """Static guard over all five sites, so a sixth cannot be added broken.
 
-    Parses the source and compares the `log_*` names it CALLS against the ones it
-    IMPORTS. Catches the whole class, not just the five lines known today.
+    Every `log.<level>(...)` call must resolve against the module-level
+    `log = get_logger(__name__)`; a call with no logger in scope is exactly the
+    NameError this file was written for. Catches the whole class, not the five
+    lines known today.
     """
     tree = ast.parse(_MODULE.read_text(encoding='utf-8'))
-    imported = {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        for alias in node.names
+    defined = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
     }
     called = {
-        node.func.id
+        node.func.value.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        and node.func.id.startswith('log_')
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.attr in ('debug', 'info', 'warning', 'error')
+        and node.func.value.id == 'log'
     }
-    missing = sorted(called - imported)
-    assert not missing, f'{_MODULE.name} calls {missing} without importing them'
+    assert called, 'scan_markers.py no longer logs at all'
+    assert called <= defined, f'{_MODULE.name} calls {sorted(called - defined)} without a logger'
 
 
-def test_log_error_is_importable_from_the_module():
-    """`_no_session` aside, the name must resolve at module scope.
+def test_error_logger_is_available_at_module_scope():
+    """`_no_session` aside, the logger object must exist at module scope.
 
-    Every other `log_*` helper in `src/app` is imported this way; a bare
-    `log_error(...)` call is what made these five handlers explode.
+    A bare `log_error(...)` call with no import is what made these five handlers
+    explode; the structlog replacement is `log.error(...)` on a module-level `log`.
     """
-    assert hasattr(sm, 'log_error'), 'log_error is not in scan_markers namespace'
-    assert callable(sm.log_error)
+    assert hasattr(sm, 'log'), 'no module-level logger in scan_markers'
+    assert callable(sm.log.error)
 
 
 def test_scan_markers_is_re_exported_by_the_scan_facade():
@@ -138,4 +143,4 @@ def test_handlers_were_not_silently_emptied():
     """
     src = inspect.getsource(sm.mark_tags_not_found)
     assert 'except' in src, 'the failure handler was removed entirely'
-    assert 'log_error' in src, 'the failure handler no longer logs'
+    assert 'log.error' in src, 'the failure handler no longer logs'

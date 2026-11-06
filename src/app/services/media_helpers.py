@@ -31,13 +31,9 @@ from ..config import (
     _VIDEO_EXTS,
 )
 from ..database import get_async_session
-from ..helpers import (
-    log_debug_green,
-    log_debug_red,
-    log_error,
-    log_info_green,
-    log_warning,
-)
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 
 def _cache_control_header(settings: dict) -> str:
@@ -84,14 +80,17 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
                         {'new_path': new_rel, 'old_path': old_rel_path},
                     )
                     await session.commit()
-                log_info_green('[Relocate] %s → %s', old_rel_path, new_rel)
+                log.info('[Relocate] →', old_rel_path=old_rel_path, new_rel=new_rel)
             except Exception as e:
-                log_error('[Relocate] DB update failed: %s', e)
+                log.error('[Relocate] DB update failed', error=e)
         return found
     try:
         entries = [e for e in os.listdir(md) if not e.startswith('.')]
         if not entries:
-            log_warning('[Relocate] media_dir empty/unmounted, skip delete for %s', old_rel_path)
+            log.warning(
+                '[Relocate] media_dir empty/unmounted, skip delete for',
+                old_rel_path=old_rel_path,
+            )
             return None
     except Exception:
         return None
@@ -101,9 +100,9 @@ async def _relocate_or_clean(old_rel_path: str, settings: dict) -> str | None:
                 await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': old_rel_path})
                 await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': old_rel_path})
                 await session.commit()
-            log_info_green('[Relocate] Deleted stale DB record: %s', old_rel_path)
+            log.info('[Relocate] Deleted stale DB record', old_rel_path=old_rel_path)
         except Exception as e:
-            log_error('[Relocate] DB delete failed: %s', e)
+            log.error('[Relocate] DB delete failed', error=e)
     if len(_relocate_negative_cache) > 512:
         _relocate_negative_cache.clear()
     _relocate_negative_cache[cache_key] = time.monotonic()
@@ -257,7 +256,7 @@ async def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
     except Exception as _exc:
-        log_error('find_file_in_db suppressed Exception: %s', _exc)
+        log.error('find_file_in_db suppressed Exception', exc=_exc)
     return None
 
 
@@ -412,7 +411,7 @@ async def _ensure_scan_results_table() -> None:
             )
             await session.commit()
     except Exception as _exc:
-        log_error('_ensure_scan_results_table suppressed Exception: %s', _exc)
+        log.error('_ensure_scan_results_table suppressed Exception', exc=_exc)
 
 
 async def _mark_tags_found(rel_path: str) -> None:
@@ -426,9 +425,9 @@ async def _mark_tags_found(rel_path: str) -> None:
                 {'path': rel_path, 'found_at': int(time.time())},
             )
             await session.commit()
-        log_debug_green('tags_found marked for %s', rel_path)
+        log.debug('tags_found marked for', rel_path=rel_path)
     except Exception as _exc:
-        log_error('_mark_tags_found suppressed Exception: %s', _exc)
+        log.error('_mark_tags_found suppressed Exception', exc=_exc)
 
 
 async def _mark_tags_not_found(rel_path: str) -> None:
@@ -442,9 +441,9 @@ async def _mark_tags_not_found(rel_path: str) -> None:
                 {'path': rel_path, 'found_at': int(time.time())},
             )
             await session.commit()
-        log_debug_red('tags_not_found marked for %s', rel_path)
+        log.debug('tags_not_found marked for', rel_path=rel_path)
     except Exception as _exc:
-        log_error('_mark_tags_not_found suppressed Exception: %s', _exc)
+        log.error('_mark_tags_not_found suppressed Exception', exc=_exc)
 
 
 def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
@@ -461,7 +460,7 @@ def _list_dir_sync(safe_path: str, media_dir: str) -> list[dict]:
                     rel_path = rp
             entries.append({'name': name, 'path': full, 'rel_path': rel_path, 'is_dir': os.path.isdir(full), 'mtime': int(os.path.getmtime(full)) if not os.path.isdir(full) else 0})
         except OSError as _exc:
-            log_error('_list_dir_sync suppressed OSError: %s', _exc)
+            log.error('_list_dir_sync suppressed OSError', exc=_exc)
     return entries
 
 
@@ -524,7 +523,7 @@ async def file_info(raw_path: str, safe: str, settings: dict) -> dict:
                     return f'{img.width}×{img.height}'
             info['dimensions'] = await asyncio.to_thread(_open_image)
         except Exception as _exc:
-            log_error('file_info suppressed Exception: %s', _exc)
+            log.error('file_info suppressed Exception', exc=_exc)
     if os.path.exists(_DB_PATH):
         media_dir = settings.get('media_dir', '')
         rel_for_db = raw_path

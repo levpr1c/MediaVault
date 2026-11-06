@@ -4,14 +4,15 @@ Works for public posts; NSFW posts return None.
 """
 
 import base64
-import logging
 import re
 
 from .models import Post, PostDetails, SearchResult
 from .parsers.image_url import build_full_url, build_preview_url, parse_relay_id
 from .transport import JoyReactorTransport, build_search_query, parse_node_common
 
-logger = logging.getLogger(__name__)
+from app.logging_setup import get_logger
+
+log = get_logger(__name__)
 
 
 class JoyReactorGraphQLNoLogin(JoyReactorTransport):
@@ -79,7 +80,7 @@ class JoyReactorGraphQLNoLogin(JoyReactorTransport):
             return None
 
         if node.get("nsfw", False):
-            logger.info("Post %d is NSFW — content requires auth", post_id)
+            log.info('Post is NSFW — content requires auth', post_id=post_id)
             return None
 
         return await self._parse_post_node_full(node, int(post_id))

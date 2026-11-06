@@ -9,8 +9,10 @@ import asyncio
 import os
 from concurrent.futures import ProcessPoolExecutor
 
-from ..helpers import log_debug
+from ..logging_setup import get_logger
 from .media_helpers import compute_dhash as _compute_phash_sync
+
+log = get_logger(__name__)
 
 # ── Глобальный пул процессов ──
 
@@ -22,7 +24,7 @@ def get_pool() -> ProcessPoolExecutor:
     global _pool
     if _pool is None:
         _pool = ProcessPoolExecutor(max_workers=os.cpu_count())
-        log_debug('workers: ProcessPoolExecutor created (max_workers=%d)', os.cpu_count() or 1)
+        log.debug('workers: ProcessPoolExecutor created', workers=os.cpu_count() or 1)
     return _pool
 
 
@@ -31,7 +33,7 @@ def shutdown_pool(wait: bool = True) -> None:
     global _pool
     if _pool is not None:
         _pool.shutdown(wait=wait)
-        log_debug('workers: ProcessPoolExecutor shutdown (wait=%s)', wait)
+        log.debug('workers: ProcessPoolExecutor shutdown', wait=wait)
         _pool = None
 
 

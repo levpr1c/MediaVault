@@ -10,8 +10,10 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
 from ..auth import require_admin
-from ..helpers import log_info, log_warning
+from ..logging_setup import get_logger
 from ..services.trash import DEFAULT_RETENTION_DAYS, get_entry, list_entries, purge_expired, restore
+
+log = get_logger(__name__)
 
 trash_router = APIRouter()
 
@@ -48,7 +50,7 @@ async def api_purge_trash(
 ):
     retention = max(0, min(days, _MAX_RETENTION_DAYS))
     removed = await purge_expired(retention)
-    log_info('trash: purge (retention=%d d) removed %d entr(y/ies)', retention, removed)
+    log.info('trash: purge removed entr(y/ies)', retention=retention, removed=removed)
     return {'ok': True, 'removed': removed}
 
 
@@ -61,6 +63,6 @@ async def api_restore_trash(trash_id: int, admin_user: dict = Depends(require_ad
     # restore() тотален и на любой отказ возвращает None, поэтому «нет такой
     # записи» отличается от «есть, но восстановить нельзя» отдельным чтением.
     if await get_entry(trash_id) is None:
-        log_warning('trash: restore requested for unknown id=%s', trash_id)
+        log.warning('trash: restore requested for unknown', id=trash_id)
         return JSONResponse(status_code=404, content={'error': 'trash_entry_not_found'})
     return JSONResponse(status_code=409, content={'error': 'restore_refused'})

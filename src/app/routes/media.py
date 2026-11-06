@@ -17,13 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from ..auth import require_admin, require_auth
 from ..config import _VIDEO_EXTS, HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, proxy_client_kwargs
 from ..config import load_settings as _get_settings
-from ..helpers import (
-    log_debug,
-    log_debug_green,
-    log_debug_red,
-    log_debug_yellow,
-    log_warning,
-)
+from ..logging_setup import get_logger
 from ..schemas import (
     BrowseResponse,
     FetchFileResponse,
@@ -42,6 +36,8 @@ from ..services.media_helpers import (
 )
 from ..services.media_serve import SafeFileResponse, SafeStreamingResponse, serve_media_file
 from ..services.thumbnail import get_thumbnail
+
+log = get_logger(__name__)
 
 media_router = APIRouter()
 
@@ -144,23 +140,43 @@ async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
             try:
                 resp = await _fetch_once(current_url, referer, timeout)
                 if resp.status_code == 200:
-                    log_debug_green('api_media: proxy success for %s (attempt %d, %.1fs)', current_url, attempt + 1, timeout)
+                    log.debug(
+                        'api_media: proxy success for',
+                        current_url=current_url,
+                        attempt=attempt + 1,
+                        timeout=timeout,
+                    )
                     return resp
                 if resp.status_code in (301, 302, 303, 307, 308):
                     location = resp.headers.get('location')
                     if location:
                         current_url = urljoin(current_url, location)
                         break
-                log_debug_yellow('api_media: upstream returned %d for %s', resp.status_code, current_url)
+                log.debug(
+                    'api_media: upstream returned for',
+                    status_code=resp.status_code,
+                    current_url=current_url,
+                )
                 return resp
             except _BlockedAddressError:
                 raise
             except (httpx.TimeoutException, httpx.ConnectError, httpx.ReadTimeout) as e:
                 if attempt < max_retries - 1:
-                    log_debug_yellow('api_media: retry %d/%d for %s (timeout=%.1fs, error=%s)',
-                                     attempt + 1, max_retries, current_url, timeout, e)
+                    log.debug(
+                        'api_media: retry for',
+                        attempt=attempt + 1,
+                        max_retries=max_retries,
+                        current_url=current_url,
+                        timeout=timeout,
+                        error=e,
+                    )
                 else:
-                    log_debug_red('api_media: all %d retries failed for %s: %s', max_retries, current_url, e)
+                    log.debug(
+                        'api_media: all retries failed for',
+                        max_retries=max_retries,
+                        current_url=current_url,
+                        error=e,
+                    )
                     raise
             except httpx.HTTPError:
                 raise
@@ -182,15 +198,23 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                     status_code=upstream.status_code,
                     media_type=upstream.headers.get('content-type', 'text/plain'),
                 )
-            log_warning('api_media: upstream returned %d %s for %s',
-                        upstream.status_code, upstream.reason_phrase, filepath)
+            log.warning(
+                'api_media: upstream returned for',
+                status_code=upstream.status_code,
+                reason_phrase=upstream.reason_phrase,
+                filepath=filepath,
+            )
             raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
         ct = upstream.headers.get('content-type', 'application/octet-stream')
         if not ct.startswith('image/') and not ct.startswith('video/'):
-            log_debug_yellow('api_media: upstream content-type %s is not an image or video', ct)
+            log.debug('api_media: upstream content-type is not an image or video', ct=ct)
             if 'text/html' in ct:
-                log_warning('api_media: upstream returned non-image content (text/html) %d %s for %s',
-                            upstream.status_code, upstream.reason_phrase, filepath)
+                log.warning(
+                    'api_media: upstream returned non-image content (text/html) for',
+                    status_code=upstream.status_code,
+                    reason_phrase=upstream.reason_phrase,
+                    filepath=filepath,
+                )
                 raise HTTPException(502, detail='Upstream returned non-image content (text/html)')
             raise HTTPException(404)
         _PROXY_MAX_BYTES = 10 * 1024 * 1024
@@ -210,7 +234,7 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
             headers={'X-Content-Type-Options': 'nosniff'},
         )
     except httpx.HTTPError as e:
-        log_debug_yellow('api_media: proxy error for %s: %s', filepath, e)
+        log.debug('api_media: proxy error for', filepath=filepath, error=e)
         raise HTTPException(502, detail=f'Proxy error: {e}') from e
 
 
@@ -312,7 +336,7 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
     is_head = request.method == 'HEAD'
     filepath = request.query_params.get('path', '')
     if not filepath:
-        log_debug_yellow('api_media: missing path')
+        log.debug('api_media: missing path')
         raise HTTPException(404)
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
@@ -322,11 +346,11 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
             safe = await _relocate_or_clean(filepath, settings)
         if not safe:
             if filepath.startswith('http'):
-                log_debug('api_media: proxying external URL=%s', filepath)
+                log.debug('api_media: proxying external', url=filepath)
                 return await _proxy_external(filepath, is_head)
-            log_debug_yellow('api_media: not found path=%s', filepath)
+            log.debug('api_media: not found', path=filepath)
             raise HTTPException(404)
-        log_debug_green('api_media: relocated path=%s → %s', filepath, safe)
+        log.debug('api_media: relocated →', path=filepath, safe=safe)
     return serve_media_file(request, filepath, safe, settings)
 
 
@@ -356,7 +380,7 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
         upstream = await stream_ctx.__aenter__()
     except httpx.HTTPError as e:
         await client.aclose()
-        log_debug_yellow('api_cdn: proxy error host=%s: %s', host, type(e).__name__)
+        log.debug('api_cdn: proxy error', host=host, error_type=type(e).__name__)
         return JSONResponse(status_code=502, content={'error': 'proxy_error'})
 
     async def _aclose_upstream() -> None:
@@ -367,7 +391,7 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
 
     if upstream.status_code not in (200, 206):
         await _aclose_upstream()
-        log_debug_yellow('api_cdn: upstream %d host=%s', upstream.status_code, host)
+        log.debug('api_cdn: upstream', status_code=upstream.status_code, host=host)
         return JSONResponse(status_code=502, content={'error': 'upstream_error'})
     ct = upstream.headers.get('content-type', '').split(';')[0].strip().lower()
     if not ct.startswith('image/') and not ct.startswith('video/'):
@@ -397,17 +421,17 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
                     continue
                 seen += len(chunk)
                 if seen > cap:
-                    log_debug_yellow('api_cdn: mid-stream cap exceeded host=%s cap=%d', host, cap)
+                    log.debug('api_cdn: mid-stream cap exceeded', host=host, cap=cap)
                     break
                 yield chunk
         except (asyncio.CancelledError, GeneratorExit):
-            log_debug('api_cdn: client disconnected host=%s', host)
+            log.debug('api_cdn: client disconnected', host=host)
         except httpx.HTTPError as e:
-            log_debug_yellow('api_cdn: mid-stream error host=%s: %s', host, type(e).__name__)
+            log.debug('api_cdn: mid-stream error', host=host, error_type=type(e).__name__)
         finally:
             await _aclose_upstream()
 
-    log_debug('api_cdn: streaming host=%s ct=%s status=%d', host, ct, status)
+    log.debug('api_cdn: streaming', host=host, ct=ct, status=status)
     return SafeStreamingResponse(
         _cdn_body(),
         status_code=status,
@@ -427,14 +451,14 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
             return _gate
     filepath = request.query_params.get('path', '')
     if not filepath:
-        log_debug_yellow('api_thumbnail: missing path')
+        log.debug('api_thumbnail: missing path')
         raise HTTPException(404)
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
         safe = await _relocate_or_clean(filepath, settings)
         if not safe:
-            log_debug_yellow('api_thumbnail: not found path=%s', filepath)
+            log.debug('api_thumbnail: not found', path=filepath)
             raise HTTPException(404)
     data = await asyncio.to_thread(get_thumbnail, safe)
     if data:
@@ -485,7 +509,7 @@ async def api_fetch_file(request: Request, user: dict = Depends(require_admin)):
     settings = _get_settings()
     rel_path = request.query_params.get('path', '')
     media_dir = settings.get('media_dir', '')
-    log_debug_red('[FetchFile] entry: rel_path=%s, media_dir=%s', rel_path, media_dir)
+    log.debug('[FetchFile] entry', rel_path=rel_path, media_dir=media_dir)
     if not rel_path or not media_dir:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
     filepath = _safe_media_path(rel_path, settings, allow_restricted=True)

@@ -7,7 +7,9 @@ from sqlalchemy import text
 
 from ..config import _DB_PATH
 from ..database import get_async_session
-from ..helpers import log_debug, log_debug_green, log_debug_red, log_error, log_warning
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 # How long a `tags_found = 0` verdict stays authoritative. It answers a
 # QUESTION ("we asked both sources, neither had this MD5"), not a fact about
@@ -24,7 +26,7 @@ async def ensure_auto_scan_table():
             await session.execute(text('CREATE TABLE IF NOT EXISTS auto_scan (path TEXT PRIMARY KEY, scanned_at INTEGER NOT NULL)'))
             await session.commit()
     except Exception as _exc:
-        log_error('ensure_auto_scan_table suppressed Exception: %s', _exc)
+        log.error('ensure_auto_scan_table suppressed Exception', exc=_exc)
 
 
 async def ensure_scan_results_table():
@@ -35,7 +37,7 @@ async def ensure_scan_results_table():
             await session.execute(text('CREATE TABLE IF NOT EXISTS scan_results (path TEXT PRIMARY KEY, tags_found INTEGER DEFAULT 1, found_at INTEGER NOT NULL)'))
             await session.commit()
     except Exception as _exc:
-        log_error('ensure_scan_results_table suppressed Exception: %s', _exc)
+        log.error('ensure_scan_results_table suppressed Exception', exc=_exc)
 
 
 async def mark_tags_found(rel_path):
@@ -46,9 +48,9 @@ async def mark_tags_found(rel_path):
             await session.execute(text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 1, :found_at)'),
                                   {'path': rel_path, 'found_at': int(time.time())})
             await session.commit()
-        log_debug_green('tags_found marked for %s', rel_path)
+        log.debug('tags_found marked for', rel_path=rel_path)
     except Exception as _exc:
-        log_error('mark_tags_found suppressed Exception: %s', _exc)
+        log.error('mark_tags_found suppressed Exception', exc=_exc)
 
 
 async def has_tags_found(rel_path):
@@ -71,9 +73,9 @@ async def mark_tags_not_found(rel_path):
             await session.execute(text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 0, :found_at)'),
                                   {'path': rel_path, 'found_at': int(time.time())})
             await session.commit()
-        log_debug_red('tags_not_found marked for %s', rel_path)
+        log.debug('tags_not_found marked for', rel_path=rel_path)
     except Exception as _exc:
-        log_error('mark_tags_not_found suppressed Exception: %s', _exc)
+        log.error('mark_tags_not_found suppressed Exception', exc=_exc)
 
 
 async def was_tags_not_found(rel_path):
@@ -115,7 +117,7 @@ async def should_skip_scan(rel_path, *, force=False):
             await session.execute(text('DELETE FROM auto_scan WHERE path = :path'), {'path': rel_path})
             await session.commit()
     except Exception as _exc:
-        log_error('should_skip_scan suppressed Exception: %s', _exc)
+        log.error('should_skip_scan suppressed Exception', exc=_exc)
         return False, 'not_scanned'
     return False, reason
 
@@ -141,7 +143,7 @@ async def mark_auto_scanned(rel_path):
                                   {'path': rel_path, 'scanned_at': int(time.time())})
             await session.commit()
     except Exception as _exc:
-        log_error('mark_auto_scanned suppressed Exception: %s', _exc)
+        log.error('mark_auto_scanned suppressed Exception', exc=_exc)
 
 
 async def list_auto_scanned():
@@ -161,7 +163,7 @@ async def list_auto_scanned():
             )).fetchall()
         return [r[0] for r in rows]
     except Exception as _exc:
-        log_error('list_auto_scanned suppressed Exception: %s', _exc)
+        log.error('list_auto_scanned suppressed Exception', exc=_exc)
         return []
 
 
@@ -182,11 +184,11 @@ async def get_tag_categories():
 
 
 async def remove_stale_record(session, rel_path, reason=''):
-    log_warning('stale record: path=%s reason=%s — removing from DB', rel_path, reason)
+    log.warning('stale record — removing from DB', path=rel_path, reason=reason)
     try:
         await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': rel_path})
         await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': rel_path})
         return True
     except Exception as e:
-        log_debug('stale record: failed to remove path=%s: %s', rel_path, e)
+        log.debug('stale record: failed to remove', path=rel_path, error=e)
         return False

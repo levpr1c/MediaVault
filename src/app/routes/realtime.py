@@ -15,8 +15,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
 from ..auth import require_auth
-from ..helpers import log_error, log_info
+from ..logging_setup import get_logger
 from ..state import spawn_task
+
+log = get_logger(__name__)
 
 realtime_router = APIRouter()
 
@@ -46,7 +48,7 @@ class _ScanProgressBroadcaster:
             async with scan_module._scan_progress_lock:
                 return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
         except Exception as e:
-            log_error('realtime: failed to read scan progress: %s', e)
+            log.error('realtime: failed to read scan progress', error=e)
             return {'status': 'error', 'error': 'internal_error'}
 
     async def _broadcast_loop(self) -> None:
@@ -68,7 +70,7 @@ class _ScanProgressBroadcaster:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                log_error('realtime: broadcast error: %s', e)
+                log.error('realtime: broadcast error', error=e)
             await asyncio.sleep(self._poll_interval)
 
     def ensure_running(self) -> None:
@@ -77,7 +79,7 @@ class _ScanProgressBroadcaster:
             return
         try:
             self._task = spawn_task('realtime-scan-progress-broadcast', self._broadcast_loop())
-            log_info('realtime: scan-progress broadcast loop started')
+            log.info('realtime: scan-progress broadcast loop started')
         except RuntimeError:
             pass
 
@@ -138,7 +140,7 @@ async def _scan_progress_stream(request: Request) -> AsyncGenerator[str, None]:
     except asyncio.CancelledError:
         pass
     except Exception as e:
-        log_error('realtime: stream error: %s', e)
+        log.error('realtime: stream error', error=e)
         yield _format_sse({'status': 'error', 'error': 'internal_error'})
     finally:
         await _broadcaster.unsubscribe(q)

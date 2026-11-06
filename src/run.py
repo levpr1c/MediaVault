@@ -8,11 +8,17 @@ Usage:
     python run.py --debug
 """
 
-import logging
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from app.logging_setup import configure_structlog, get_logger  # noqa: E402 — needs sys.path above
+
+# Процессоры (и редактирование секретов) включаются до первого сообщения:
+# `acquire_instance_lock` пишет раньше, чем `setup_logging` ставит хендлеры.
+configure_structlog()
+log = get_logger(__name__)
 
 # Held open for the process lifetime: closing it would release the lock.
 _INSTANCE_LOCK_FD = None
@@ -46,9 +52,10 @@ def acquire_instance_lock(lock_path: str):
     try:
         fcntl.flock(_INSTANCE_LOCK_FD, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        logging.getLogger('mediavault.server').error(
-            'server.lock_busy lock=%s — another instance is already running; '
-            'refusing a second server on the same database file', lock_path,
+        log.error(
+            'server.lock_busy — another instance is already running; '
+            'refusing a second server on the same database file',
+            lock_path=lock_path,
         )
         raise SystemExit(2) from None
     _INSTANCE_LOCK_FD.write(str(os.getpid()))

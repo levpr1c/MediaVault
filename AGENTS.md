@@ -160,8 +160,12 @@ MediaVault/
   `str(exc)`. Quirk: auth raises `HTTPException(401, detail={'error': ...})` and the handler does
   `str(exc.detail)`, so the real 401 body is a stringified dict. `RequestValidationError` is not
   overridden → 422s return FastAPI's `{'detail': [...]}`.
-- **Logging**: only `log_*` from `src/app/helpers.py` inside `src/app`, 0 `print()`. Exception:
-  `src/backends/joyreactor/` uses stdlib `logger.*` in 14 places.
+- **Logging**: ONE stack — `src/app/logging_setup.py` (
+  one `dictConfig`, `get_logger(__name__)` + `log.info('event', key=value)`, secret redaction in a
+  processor). 0 `print()` anywhere. The legacy `log_*` facade in `helpers.py` is a shim for the
+  `tagfetch_*` family only (pinned in `tests/test_logging_migration.py::_DEFERRED`); the joyreactor
+  stdlib `logger.*` calls were migrated in the same pass. `create_app` calls `configure_structlog()`
+  — without it `get_logger` falls back to a stdout printer that bypasses redaction.
 - **A cancelled request can raise a SQLAlchemy teardown traceback and it is NOT data loss.** When a
   client aborts a media request, the `BaseHTTPMiddleware` cancel scope kills the pool's
   `_close_connection`, whose `await asyncio.shield(...)` in `sqlalchemy/connectors/asyncio.py:402`

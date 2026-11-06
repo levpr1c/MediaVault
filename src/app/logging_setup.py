@@ -1,6 +1,6 @@
 """Единая настройка логирования MediaVault.
 
-Экспорт: setup_logging, granian_dictconfig, get_logger,
+Экспорт: setup_logging, granian_dictconfig, configure_structlog, get_logger,
          set_level, get_level, DEFAULT_LOG_FILE
 
 Правила, которые здесь закреплены:
@@ -38,6 +38,7 @@ from structlog.dev import Column, ConsoleRenderer, KeyValueColumnFormatter
 __all__ = [
     'DEFAULT_LOG_DIR',
     'DEFAULT_LOG_FILE',
+    'configure_structlog',
     'get_level',
     'get_logger',
     'granian_dictconfig',
@@ -226,8 +227,14 @@ def _make_file_formatter() -> Any:
     return _make_processor_formatter(file_mode=True)
 
 
-def _configure_structlog() -> None:
-    """Глобальная конфигурация structlog: всё уходит в stdlib-запись."""
+def configure_structlog() -> None:
+    """Глобальная конфигурация structlog: всё уходит в stdlib-запись.
+
+    Идемпотентна и НЕ трогает хендлеры. Вызывается из ``setup_logging`` и из
+    ``create_app``: без неё ``get_logger`` отдаёт дефолтный structlog-принтер,
+    который пишет в stdout мимо ``redact_secrets`` и мимо файла — то есть
+    первый же секрет в событии утёк бы открытым текстом.
+    """
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
@@ -421,7 +428,7 @@ def setup_logging(level: str | int | None = None, log_file: str | None | object 
     # structlog → stdlib-запись настраивается всегда, даже когда хендлеры
     # трогать запрещено: иначе под тестами log.info уйдёт в stdout мимо
     # logging, и caplog не увидит ни одной записи.
-    _configure_structlog()
+    configure_structlog()
 
     if os.environ.get(_LOGGING_ENV, '').strip().lower() in ('off', '0', 'false', 'no'):
         return get_level()

@@ -44,7 +44,7 @@ routes 23/6340, services 30/6953, tasks 18/2621, верхний уровень 1
 | Открытый доступ при нуле пользователей · `require_auth`/`require_admin` · sync `_admin_required` | `auth.py:25`, `:65`, `:128` |
 | 11 ORM-моделей (импортирует ровно ОДИН файл: `alembic/env.py:8`) | `models.py` |
 | ~~Загрузка плагинов: opt-in + TOFU SHA-256~~ **УДАЛЕНО в pass 2c**: нет `plugins.py`, нет `init_plugins()`, в `app.state` больше нет ни менеджера плагинов, ни карты загруженных; идентичность сайта — `sources/` | `__init__.py` (места вызова больше нет) |
-| Фасад `log_*` (единственная поверхность логирования) · `LOCALE` en/ru 376+376 · 71 класс `BaseModel` (`grep -c 'class .*BaseModel'`; `TagAlias`, `FetchAliasesResult`, `TagsResolveResult` удалены вместе с фичей алиасов — было 74) | `helpers.py:59-112`, `i18n.py:16`, `schemas.py` |
+| Логирование: `configure_structlog()` + `get_logger(__name__)`; в `create_app` — вызов конфигуратора процессоров · `LOCALE` en/ru 376+376 · 71 класс `BaseModel` (`grep -c 'class .*BaseModel'`; `TagAlias`, `FetchAliasesResult`, `TagsResolveResult` удалены вместе с фичей алиасов — было 74) | `logging_setup.py:230`, `__init__.py:337`, `i18n.py:16`, `schemas.py` |
 | `GET /api/gallery` — ЕДИНСТВЕННЫЙ галерейный контракт; SPA-оболочки `gallery-vue`/`gallery-v2` (обе теперь в git; `gallery-vue` — надгробный redirect) | `routes/media.py:224`, `routes/pages.py:180-188`, `:191-199` |
 | 8-колоночный SELECT из `files` (paged `:149` / fetch-all `:155`) → маппинг строк, построчный `fetched` `:167` · `COUNT(DISTINCT path)` `:168` · лимит 200 (`media_helpers.py:430`) · 3 ключа сортировки, БЕЗ `path`-тайбрейкера | `services/media_gallery.py:149`, `schemas.py:11-20`, `services/media_helpers.py:431-434` (применены `media_gallery.py:143-144`) |
 | Обрезка AR миниатюр `_THUMB_RATIO_LIMIT = 21/9` (`config.py:157`, обоснование `:148-156`) · место обрезки `thumbnail.py:34-58` · `get_image_dimensions` → `(0, 0)` только при отказе PIL (`media_helpers.py:245`; 1 живая строка) | `services/thumbnail.py:34-58`, `services/media_helpers.py:231-245` |
@@ -90,8 +90,11 @@ routes 23/6340, services 30/6953, tasks 18/2621, верхний уровень 1
   `services/media_helpers.py` (канонические: параметр `settings` + негативный кэш) — чините
   media_helpers и удалите копии из `database.py`. То же для `META_TAGS` / `_norm_path` /
   `is_restricted_path` (канонический дом — `config.py`).
-- **Никогда** не используйте `print()` или stdlib `logging`/`logger.` в `src/app`; `helpers.py` —
-  единственный санкционированный фасад и единственный импортёр stdlib `logging`.
+- **Никогда** не используйте `print()` и не заводите второй стек логирования: единственный вход —
+  `from .logging_setup import get_logger` + `log = get_logger(__name__)` + `log.info('event', k=v)`;
+  `logging.config.dictConfig` вызывает только `logging_setup.py`. `helpers.py` держит мост уровня
+  (`_set_log_level`/`LOG`) и ВРЕМЕННЫЙ shim `log_*` для `tagfetch_*` — shim удаляется вместе с
+  последним таким модулем (`tests/test_logging_migration.py`).
 - **Никогда** не считайте ORM путём данных: ноль `session.query()`, все 45 модулей используют сырой
   `sqlalchemy.text()`. Единственный в дереве `select(File)` — пример в docstring на `database.py:153`.
 - **Никогда** не берите аспект из безликого CSS-значения и никогда не зажимайте полно-bleed

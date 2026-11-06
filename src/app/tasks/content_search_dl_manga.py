@@ -12,9 +12,11 @@ from sqlalchemy.engine import CursorResult
 
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import _NHENTAI_TYPE_MAP, find_file_in_db, get_async_session
-from ..helpers import log_debug, log_error, log_info, log_warning
+from ..logging_setup import get_logger
 from ..services.db_index import index_downloaded_file
 from ..services.trash import trash_file
+
+log = get_logger(__name__)
 
 
 async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False):
@@ -42,8 +44,8 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                 continue
             entry = await trash_file(fp, reason='overwrite_redownload', settings=s)
             if entry is None:
-                log_warning('[BgTask] manga gid=%s: could not trash %s', gid, fp)
-        log_info('[BgTask] manga gid=%s: cleared existing files for re-download', gid)
+                log.warning('[BgTask] manga: could not trash', gid=gid, fp=fp)
+        log.info('[BgTask] manga: cleared existing files for re-download', gid=gid)
 
     os.makedirs(target_dir, exist_ok=True)
 
@@ -80,7 +82,12 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
             all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
         all_tags.update(api_tags)
         tags_str = ','.join(sorted(all_tags))
-        log_debug('[BgTask] manga gid=%s: merged %d API tags with frontend tags -> %d total', gid, len(api_tags), len(all_tags))
+        log.debug(
+            '[BgTask] manga: merged API tags with frontend tags -> total',
+            gid=gid,
+            api_tags=len(api_tags),
+            all_tags=len(all_tags),
+        )
     if not page_urls:
         for i in range(1, num_pages + 1):
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
@@ -109,16 +116,22 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
     for (n, filename, ext), result in zip(dl_meta, dl_results):
         if isinstance(result, Exception):
-            log_error('[BgTask] manga gid=%s: page %d FAILED: %s', gid, n, result)
+            log.error('[BgTask] manga: page FAILED', gid=gid, page=n, error=result)
             errors += 1
         else:
             downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
             done = len(downloaded)
-            log_debug('[BgTask] manga gid=%s: page %d/%d downloaded (%d/%d)',
-                     gid, n, total_pages, done, total_pages)
+            log.debug(
+                '[BgTask] manga: page downloaded',
+                gid=gid,
+                page=n,
+                total_pages=total_pages,
+                done=done,
+                total_pages_1=total_pages,
+            )
 
     count = 0
-    log_debug('[BgTask] manga gid=%s: saving %d pages to DB...', gid, len(downloaded))
+    log.debug('[BgTask] manga: saving pages to DB', gid=gid, count=len(downloaded))
     for n in sorted(downloaded):
         target_path, filename, ext = downloaded[n]
         rel_path = os.path.relpath(target_path, media_dir)
@@ -152,7 +165,11 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                             {'tags': tags_str, 'id': comics_id}
                         )
                     await session.commit()
-                    log_info('[BgTask] manga gid=%s: comics already exists id=%d, updated tags', gid, comics_id)
+                    log.info(
+                        '[BgTask] manga: comics already exists, updated tags',
+                        gid=gid,
+                        id=comics_id,
+                    )
                 else:
                     comics_title = title or 'NHentai #' + str(gid)
                     pages_rel = sorted(
@@ -175,10 +192,16 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                             {'comic_id': comics_id, 'page_number': i + 1, 'file_path': p}
                         )
                     await session.commit()
-                    log_info('[BgTask] manga gid=%s: comics created id=%d title="%s" pages=%d tags=%d',
-                             gid, comics_id, comics_title, len(pages_rel), len(api_tags))
+                    log.info(
+                        '[BgTask] manga: comics created',
+                        gid=gid,
+                        id=comics_id,
+                        title=comics_title,
+                        pages=len(pages_rel),
+                        tags=len(api_tags),
+                    )
         except Exception as e:
-            log_error('[BgTask] Comics auto-create failed for gid=%s: %s', gid, e)
+            log.error('[BgTask] Comics auto-create failed for', gid=gid, error=e)
 
     # Insert NHentai tags into tag_category_members for left panel
     if api_tags and api_tag_types:
@@ -205,9 +228,12 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                         {'tag': tag_name, 'cat': cat, 'ts': int(time.time())}
                     )
                 await session.commit()
-                log_info('[BgTask] manga gid=%s: inserted %d tags into tag_category_members',
-                         gid, len(api_tags))
+                log.info(
+                    '[BgTask] manga: inserted tags into tag_category_members',
+                    gid=gid,
+                    count=len(api_tags),
+                )
         except Exception as e:
-            log_error('[BgTask] Failed to insert NHentai categories for gid=%s: %s', gid, e)
+            log.error('[BgTask] Failed to insert NHentai categories for', gid=gid, error=e)
 
     return {'ok': True, 'count': count, 'errors': errors, 'dir': target_dir, 'comics_id': comics_id}

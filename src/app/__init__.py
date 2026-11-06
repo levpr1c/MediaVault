@@ -22,9 +22,12 @@ from .config import (
     load_settings,
     save_settings,
 )
-from .helpers import LOG, _set_log_level, log_debug, log_error, log_info  # noqa: F401  — re-export
+from .helpers import LOG, _set_log_level  # noqa: F401  — re-export
+from .logging_setup import get_logger
 from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
 from .static_cache import CacheControlledStatic
+
+log = get_logger(__name__)
 
 __all__ = [
     'create_app',
@@ -125,7 +128,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         await asyncio.to_thread(create_db_backup)
     except Exception as e:
-        log_error('create_db_backup failed at startup: %s', e)
+        log.error('create_db_backup failed at startup', error=e)
 
     from alembic import command
     from alembic.config import Config
@@ -150,13 +153,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         migration_error = (e, traceback.format_exc())
 
     if migrated:
-        # log_info виден с --debug, как и остальные info-логи приложения
-        log_info('DB schema ready (alembic upgrade head)')
+        # log.info виден с --debug, как и остальные info-логи приложения
+        log.info('DB schema ready (alembic upgrade head)')
     else:
         # Ошибка миграции не должна ронять старт приложения
         e, tb = migration_error
-        log_error('Database migration failed: %s', e)
-        log_error('%s', tb)
+        log.error('Database migration failed', error=e)
+        log.error('Database migration failed: traceback', traceback=tb)
 
     # Best-effort seeding of base tag categories ('meta' group). The Alembic
     # baseline seeds nothing and the runtime seeders (_ensure_categories /
@@ -170,7 +173,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await _ensure_common_meta(session)
             await session.commit()
     except Exception as e:
-        log_error('startup tag-category seeding failed: %s', e)
+        log.error('startup tag-category seeding failed', error=e)
 
     # Снапшот-таск метрик: пишет metrics_history по интервалу с retention.
     # Lazy import + guard внутри цикла — сбой снапшота не влияет на старт.
@@ -193,7 +196,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             await _app_state.vault_manager.teardown()
         except Exception as e:
-            log_error('vault teardown failed: %s', e)
+            log.error('vault teardown failed', error=e)
 
     from .database import async_engine
 
@@ -201,17 +204,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     for t in bg:
         t.cancel()
     if bg:
-        log_info('shutting down %d background task(s)', len(bg))
+        log.info('shutting down background task(s)', count=len(bg))
         try:
             await asyncio.wait_for(
                 asyncio.gather(*bg, return_exceptions=True),
                 timeout=5,
             )
         except asyncio.TimeoutError:
-            log_error('shutdown timed out after 5 s — %d task(s) still running', len(bg))
+            log.error('shutdown timed out after 5 s — task(s) still running', count=len(bg))
 
     await async_engine.dispose()
-    log_info('async engine disposed')
+    log.info('async engine disposed')
 
 
 def create_app(settings: dict | None = None) -> FastAPI:
@@ -327,6 +330,13 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from . import state as _app_state
     _app_state.settings = app.state.settings
 
+    # ── structlog без хендлеров ──
+    # Хендлеры ставит run.py (dictConfig), но конфигурацию процессоров обязан
+    # включить и воркер: без неё get_logger отдаёт structlog-принтер в stdout,
+    # который обходит redact_secrets. Идемпотентно, хендлеров не трогает.
+    from .logging_setup import configure_structlog
+    configure_structlog()
+
     # ── Log level (worker-visible) ──
     # Granian workers import `app:create_app` and never execute run.py
     # `__main__`, so a level set only there (incl. `--debug`) never reaches
@@ -403,9 +413,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception):
-        from .helpers import log_error
+
         # F-19: never leak str(exc) to /api/ clients — log the traceback instead.
-        log_error('Unhandled exception in %s: %s\n%s', request.url.path, exc, traceback.format_exc())
+        log.error(
+            'Unhandled exception in',
+            path=request.url.path,
+            exc=exc,
+            format_exc=traceback.format_exc(),
+        )
         if request.url.path.startswith('/api/'):
             return JSONResponse(
                 status_code=500,

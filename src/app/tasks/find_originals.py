@@ -12,7 +12,9 @@ from backends import fetch_tags
 
 from .. import state as _state
 from ..database import _ensure_r34_categories, _remove_stale_record, get_async_session
-from ..helpers import log_debug, log_debug_yellow, log_error
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 
 async def find_sample_originals_task(task_id: str) -> None:
@@ -38,7 +40,7 @@ async def find_sample_originals_task(task_id: str) -> None:
                     await _remove_stale_record(session, path, 'find-originals: sample file not on disk')
                     stale_count += 1
             if stale_count:
-                log_debug_yellow('find-originals: removed %d stale sample_ records', stale_count)
+                log.debug('find-originals: removed stale sample_ records', stale_count=stale_count)
                 await session.commit()
             rows = valid_rows
 
@@ -62,21 +64,43 @@ async def find_sample_originals_task(task_id: str) -> None:
             originals: list[dict[str, object]] = []
             r34 = await fetch_tags('rule34', md5, _state.settings)
             if r34.get('tags'):
-                log_debug('find-originals[%s] r34 FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(r34['tags']))
+                log.debug(
+                    'find-originals r34 FOUND for',
+                    task_id=task_id,
+                    sample_names=sample_names,
+                    md5=md5,
+                    count=len(r34['tags']),
+                )
                 r34_info = r34.get('tag_info') if isinstance(r34, dict) else None
                 originals.append({'source': 'rule34', 'file_url': r34.get('file_url', ''), 'tags': r34['tags'], 'tag_info': r34_info or {}})
                 await _ensure_r34_categories(r34['tags'], r34_info)
             else:
-                log_debug('find-originals[%s] r34 NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
+                log.debug(
+                    'find-originals r34 NOT FOUND for',
+                    task_id=task_id,
+                    sample_names=sample_names,
+                    md5=md5,
+                )
             dan = await fetch_tags('danbooru', md5, _state.settings)
             if dan.get('tags'):
-                log_debug('find-originals[%s] dan FOUND for %s [md5=%s] (%d tags)', task_id, sample_names, md5, len(dan['tags']))
+                log.debug(
+                    'find-originals dan FOUND for',
+                    task_id=task_id,
+                    sample_names=sample_names,
+                    md5=md5,
+                    count=len(dan['tags']),
+                )
                 flat_tags = dan['tags']
                 if dan.get('tag_general'):
                     flat_tags.extend(dan['tag_general'])
                 originals.append({'source': 'danbooru', 'file_url': dan.get('large_file_url', '') or dan.get('file_url', ''), 'tags': flat_tags})
             else:
-                log_debug('find-originals[%s] dan NOT FOUND for %s [md5=%s]', task_id, sample_names, md5)
+                log.debug(
+                    'find-originals dan NOT FOUND for',
+                    task_id=task_id,
+                    sample_names=sample_names,
+                    md5=md5,
+                )
             if originals:
                 results[md5] = {'sample_files': md5_map[md5], 'originals': originals}
             async with _state.find_originals_lock:
@@ -89,7 +113,7 @@ async def find_sample_originals_task(task_id: str) -> None:
             _state.find_originals_progress[task_id]['status'] = 'done'
             _state.find_originals_progress[task_id]['results'] = results
     except Exception as e:
-        log_error('find-originals task error: %s', e)
+        log.error('find-originals task error', error=e)
         async with _state.find_originals_lock:
             _state.find_originals_progress[task_id]['status'] = 'error'
             _state.find_originals_progress[task_id]['error'] = str(e)

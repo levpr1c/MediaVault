@@ -11,8 +11,10 @@ No route handlers here — only callable operations.
 import asyncio
 
 from ..database import _ensure_r34_categories
-from ..helpers import log_debug_red
+from ..logging_setup import get_logger
 from .media_helpers import compute_md5
+
+log = get_logger(__name__)
 
 _SOURCE_FOLDER = {
     'r34': 'Rule34', 'dan': 'Danbooru',
@@ -41,8 +43,13 @@ async def _ensure_r34_download_categories(*, source, tags, post_id='', settings=
         return
     creds = ((settings or {}).get('credentials', {}) or {}).get('rule34', {}) or {}
     uid, key = creds.get('uid', ''), creds.get('key', '')
-    log_debug_red('[ContentSearch] r34 categories: tags=%d post_id=%s uid=%s key=%s',
-                  len(tag_list), post_id or 'NONE', 'SET' if uid else 'MISSING', 'SET' if key else 'MISSING')
+    log.debug(
+        '[ContentSearch] r34 categories',
+        tags=len(tag_list),
+        post_id=post_id or 'NONE',
+        uid='SET' if uid else 'MISSING',
+        key_state='SET' if key else 'MISSING',
+    )
     tag_info = {}
     if uid and key:
         try:
@@ -57,6 +64,6 @@ async def _ensure_r34_download_categories(*, source, tags, post_id='', settings=
                     res = await backend._fetch_rule34(md5, uid, key)
             tag_info = (res or {}).get('tag_info', {}) or {}
         except Exception as e:
-            log_debug_red('[ContentSearch] r34 categories: tag_info lookup ERROR: %s', e)
+            log.debug('[ContentSearch] r34 categories: tag_info lookup ERROR', error=e)
             tag_info = {}
     await _ensure_r34_categories(tag_list, tag_info or None)

@@ -8,10 +8,13 @@ Provides authenticated access to JoyReactor's GraphQL API:
 
 import asyncio
 import base64
-import logging
 import re
 
 import httpx
+
+from app.logging_setup import get_logger
+
+log = get_logger(__name__)
 
 from .html_extractor import _IMG_FULL_URL_RE_AUTH
 from .models import Post, PostContent, PostDetails, SearchResult, User
@@ -26,8 +29,6 @@ from .transport import (
     RateLimitError,
     build_search_query,
 )
-
-logger = logging.getLogger(__name__)
 
 __all__ = ["GraphQLClient", "build_full_url"]
 
@@ -80,7 +81,7 @@ class GraphQLClient(JoyReactorTransport):
             True if login succeeded, False otherwise.
         """
         if not self.username or not self.password:
-            logger.warning("Login attempted without credentials")
+            log.warning('Login attempted without credentials')
             return False
 
         query = """
@@ -99,15 +100,18 @@ class GraphQLClient(JoyReactorTransport):
             if me.get("username"):
                 self._token = me.get("token")
                 self._is_authenticated = True
-                logger.info("Logged in as %s", me["username"])
+                log.info('Logged in as', username=me['username'])
                 return True
             errors = data.get("errors", [])
             if errors:
-                logger.error("Login failed: errors=%r (type=%s)", errors, type(errors).__name__)
+                log.error('Login failed', errors=errors, type=type(errors).__name__)
             else:
-                logger.error(
-                    "Login failed: errors=%r (type=%s) — сервер вернул me=%r без ошибок (data=%r)",
-                    errors, type(errors).__name__, data.get("login", {}).get("me"), data,
+                log.error(
+                    'Login failed — сервер вернул me без ошибок',
+                    errors=errors,
+                    type=type(errors).__name__,
+                    me=data.get('login', {}).get('me'),
+                    data=data,
                 )
             return False
         except httpx.HTTPError as e:
@@ -124,13 +128,13 @@ class GraphQLClient(JoyReactorTransport):
         try:
             me = await self._raw_query("query Me { me { id } }", {}, _no_retry=True)
             if me.get("me") is None:
-                logger.info("Session expired, re-logging...")
+                log.info('Session expired, re-logging...')
                 self._is_authenticated = False
                 if not await self.login():
                     raise AuthError("Re-login failed")
         except httpx.HTTPStatusError as e:
             if e.response.status_code in (401, 403):
-                logger.info("Session expired (HTTP %d), re-logging...", e.response.status_code)
+                log.info('Session expired, re-logging...', status=e.response.status_code)
                 self._is_authenticated = False
                 if not await self.login():
                     raise AuthError(f"Re-login failed after HTTP {e.response.status_code}") from e
@@ -170,7 +174,7 @@ class GraphQLClient(JoyReactorTransport):
 
                 if resp.status_code == 429:
                     if attempt < 5:
-                        logger.warning("Rate limited (429), backoff %ds", backoff)
+                        log.warning('Rate limited (429), backing off', backoff_s=backoff)
                         await asyncio.sleep(backoff)
                         backoff = min(backoff * 2, MAX_BACKOFF)
                         continue
@@ -184,18 +188,21 @@ class GraphQLClient(JoyReactorTransport):
                     for err in body.get("errors", []):
                         msg = err.get("message", "") or ""
                         if "login" in msg.lower() or "auth" in msg.lower() or "session" in msg.lower():
-                            logger.warning(
-                                "Auth error in response: %s (err=%r, type=%s)",
-                                msg, err, type(err).__name__,
+                            log.warning(
+                                'Auth error in response',
+                                message=msg,
+                                err=err,
+                                type=type(err).__name__,
                             )
                             self._is_authenticated = False
                             await self._ensure_auth()
                             continue  # retry after re-auth
                         if not msg:
                             # Empty message: cannot classify, but record repr+type
-                            logger.warning(
-                                "Auth error in response: empty message, err=%r (type=%s)",
-                                err, type(err).__name__,
+                            log.warning(
+                                'Auth error in response: empty message',
+                                err=err,
+                                type=type(err).__name__,
                             )
 
                 return body.get("data", {})

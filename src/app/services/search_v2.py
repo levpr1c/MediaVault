@@ -31,7 +31,9 @@ from sources import get as get_source
 
 from ..config import META_TAGS, load_settings
 from ..database import get_async_session
-from ..helpers import log_debug_red, log_error
+from ..logging_setup import get_logger
+
+log = get_logger(__name__)
 
 # ── Bounds (everything the user controls is clamped here) ───────────────────
 
@@ -389,7 +391,7 @@ async def advance_watermark(tag: str, source: str, last_id: int) -> None:
             {'tag': tag, 'source': source, 'last_id': last_id, 'last_seen': now},
         )
         await session.commit()
-    log_debug_red('[SearchV2] watermark advanced tag=%s source=%s last_id=%d', tag, source, last_id)
+    log.debug('[SearchV2] watermark advanced', tag=tag, source=source, last_id=last_id)
 
 
 # ── Remote posts ───────────────────────────────────────────────────────────
@@ -451,7 +453,7 @@ async def _fetch_booru(source: str, tag: str, period: str, ai_mode: str, setting
     from backends import search_tags as booru_search
 
     query = _booru_query(source, tag, period, ai_mode)
-    log_debug_red('[SearchV2] %s search query=%r', source, query)
+    log.debug('[SearchV2] search', source=source, query=query)
     data = await booru_search(source, query, 1, settings)
     return [_map_booru_post(source, raw) for raw in (data.get('results') or []) if isinstance(raw, dict)]
 
@@ -537,7 +539,7 @@ async def fetch_new_posts(
         if isinstance(result, BaseException):
             if isinstance(result, asyncio.CancelledError):
                 raise result
-            log_error('[SearchV2] %s failed: %r', source_id, result)
+            log.error('[SearchV2] failed', source_id=source_id, error=result)
             errors.append({'source': source_id, 'error': _error_text(result)})
             continue
         kept = filter_source_posts(

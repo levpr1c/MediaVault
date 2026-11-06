@@ -26,9 +26,11 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from .config import _DB_PATH, META_TAGS, _ensure_db_dir
-from .helpers import log_error, log_info, log_info_yellow, log_warning
+from .logging_setup import get_logger
 from .services.cache import tag_read_cache
 from .state import settings
+
+log = get_logger(__name__)
 
 # ── Соединение с БД (sync) ──
 
@@ -176,7 +178,10 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
             except OperationalError as exc:
                 if 'no active connection' not in str(exc) or not cancel_unwinding:
                     raise
-                log_warning('get_async_session suppressed OperationalError on cancel unwind: %s', exc)
+                log.warning(
+                    'get_async_session suppressed OperationalError on cancel unwind',
+                    exc=exc,
+                )
 
 
 # ── Проверка мета-тегов ──
@@ -346,7 +351,7 @@ async def _categorize_r34_tag(tag: str) -> str:
             if row:
                 return row[0]
         except Exception as _exc:
-            log_error('_categorize_r34_tag suppressed Exception: %s', _exc)
+            log.error('_categorize_r34_tag suppressed Exception', exc=_exc)
     if ':' in tag:
         prefix = tag.split(':', 1)[0].lower()
         if prefix in _R34_CAT_PREFIXES:
@@ -392,7 +397,7 @@ async def _ensure_r34_categories(r34_tags, tag_info=None):
                 )
             await session.commit()
     except Exception as _exc:
-        log_error('_ensure_r34_categories suppressed Exception: %s', _exc)
+        log.error('_ensure_r34_categories suppressed Exception', exc=_exc)
 
 
 # ── Поиск и очистка записей ──
@@ -425,18 +430,18 @@ async def find_file_in_db(file_rel_path):
         if row:
             return {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
     except Exception as _exc:
-        log_error('find_file_in_db suppressed Exception: %s', _exc)
+        log.error('find_file_in_db suppressed Exception', exc=_exc)
     return None
 
 
 async def _remove_stale_record(session: AsyncSession, rel_path, reason=''):
-    log_warning('stale record: path=%s reason=%s — removing from DB', rel_path, reason)
+    log.warning('stale record: — removing from DB', path=rel_path, reason=reason)
     try:
         await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': rel_path})
         await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': rel_path})
         return True
     except Exception as e:
-        log_error('stale record: failed to remove path=%s: %s', rel_path, e)
+        log.error('stale record: failed to remove', path=rel_path, error=e)
         return False
 
 
@@ -465,15 +470,18 @@ async def _relocate_or_clean(old_rel_path):
                         {'new_path': new_rel, 'old_path': old_rel_path},
                     )
                     await session.commit()
-                log_info('[Relocate] %s → %s', old_rel_path, new_rel)
+                log.info('[Relocate] →', old_rel_path=old_rel_path, new_rel=new_rel)
             except Exception as e:
-                log_error('[Relocate] DB update failed: %s', e)
+                log.error('[Relocate] DB update failed', error=e)
         return found
     # Guard: if media_dir appears unmounted (empty), do NOT delete records
     try:
         entries = [e for e in os.listdir(md) if not e.startswith('.')]
         if not entries:
-            log_info_yellow('[Relocate] media_dir empty/unmounted, skip delete for %s', old_rel_path)
+            log.info(
+                '[Relocate] media_dir empty/unmounted, skip delete for',
+                old_rel_path=old_rel_path,
+            )
             return None
     except Exception:
         return None
@@ -484,9 +492,9 @@ async def _relocate_or_clean(old_rel_path):
                 await session.execute(text('DELETE FROM file_tags WHERE path = :path'), {'path': old_rel_path})
                 await session.execute(text('DELETE FROM files WHERE path = :path'), {'path': old_rel_path})
                 await session.commit()
-            log_info('[Relocate] Deleted stale DB record: %s', old_rel_path)
+            log.info('[Relocate] Deleted stale DB record', old_rel_path=old_rel_path)
         except Exception as e:
-            log_error('[Relocate] DB delete failed: %s', e)
+            log.error('[Relocate] DB delete failed', error=e)
     return None
 
 

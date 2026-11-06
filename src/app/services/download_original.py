@@ -17,8 +17,10 @@ from sqlalchemy import text
 from .. import state as _state
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
 from ..database import get_async_session
-from ..helpers import log_error, log_info_green, log_warning
+from ..logging_setup import get_logger
 from ..services.trash import trash_file
+
+log = get_logger(__name__)
 
 
 def _is_private_ip(ip: str) -> bool:
@@ -61,7 +63,7 @@ def _validate_download_url(url: str) -> bool:
     """SSRF gate for download-original: *url* must resolve to a public address."""
     if _is_public_url(url):
         return True
-    log_error('download-original: blocked non-public URL (SSRF guard): %s', url)
+    log.error('download-original: blocked non-public URL (SSRF guard)', url=url)
     return False
 
 
@@ -120,7 +122,10 @@ async def download_and_store_original(
                 continue
             entry = await trash_file(sample_full, reason='superseded_by_original', settings=_state.settings)
             if entry is None:
-                log_warning('download-original: could not trash sample file %s, keeping DB row', spath)
+                log.warning(
+                    'download-original: could not trash sample file, keeping DB row',
+                    spath=spath,
+                )
                 continue
             trashed_samples.append(spath)
         # Remove sample entries whose files are either trashed or already gone
@@ -133,5 +138,10 @@ async def download_and_store_original(
             {'path': rel_path, 'name': filename, 'type': ftype, 'size': len(r.content), 'mtime': mtime, 'tags': tags_str},
         )
         await session.commit()
-    log_info_green('download-original: saved %s with %d tags from %s', filename, len(tags) if isinstance(tags, list) else 1, source)
+    log.info(
+        'download-original: saved with tags from',
+        filename=filename,
+        count=len(tags) if isinstance(tags, list) else 1,
+        source=source,
+    )
     return {'ok': True, 'path': rel_path, 'tags': tags_str}

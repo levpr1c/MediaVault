@@ -14,7 +14,6 @@ them in client.py.
 import asyncio
 import base64
 import contextlib
-import logging
 import re
 import time
 from datetime import datetime
@@ -22,13 +21,13 @@ from datetime import datetime
 import httpx
 
 from app.config import proxy_client_kwargs
-from app.helpers import log_debug_red, log_error
+from app.logging_setup import get_logger
 
 from .html_extractor import JoyReactorHtmlExtractor, UA
 from .models import Post, PostContent, Tag, User
 from .parsers.image_url import build_full_url, build_preview_url, parse_relay_id
 
-logger = logging.getLogger(__name__)
+log = get_logger(__name__)
 
 ENDPOINT = "https://api.joyreactor.cc/graphql"
 MIN_INTERVAL = 0.5  # 500ms between requests
@@ -159,7 +158,7 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
     Class-level knobs preserve the exact per-client behavior:
       _SESSION_HEADERS            — session headers
       _IMAGE_LOOKUP_FIRST         — prefer HTML-extracted image URLs
-      _LOG_SLUG_FALLBACK          — log slug-fallback via log_debug_red
+      _LOG_SLUG_FALLBACK          — log slug-fallback via log.debug
       _VIDEO_POSTER_FALLBACK_JPG  — video poster fallback uses "jpg"
     (HTML-extraction knobs live on JoyReactorHtmlExtractor.)
     """
@@ -187,12 +186,13 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
     async def _graphql(self, query: str, variables: dict) -> dict:
         """Execute a GraphQL query and return the data dict."""
         payload = {"query": query, "variables": variables}
-        logger.debug("POST %s vars=%r", self.GRAPHQL_ENDPOINT, variables)
+        # Only the variable NAMES: the login mutation carries the password here.
+        log.debug('graphql.request', endpoint=self.GRAPHQL_ENDPOINT, variables=sorted(variables))
         resp = await self.session.post(self.GRAPHQL_ENDPOINT, json=payload)
         resp.raise_for_status()
         data = resp.json()
         if "errors" in data:
-            logger.warning("GraphQL errors: %s", data["errors"])
+            log.warning('GraphQL errors', errors=data['errors'])
         return data.get("data", {})
 
     async def _rate_limit(self):
@@ -217,14 +217,20 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
         """
         cause = exc.__cause__
         if cause is not None:
-            log_error(
-                "[JoyReactor] %s: %s: %r (cause: %s: %r)",
-                ctx, type(exc).__name__, exc, type(cause).__name__, cause,
+            log.error(
+                '[JoyReactor] exception (cause attached)',
+                ctx=ctx,
+                error_type=type(exc).__name__,
+                error=exc,
+                cause_type=type(cause).__name__,
+                cause=cause,
             )
         else:
-            log_error(
-                "[JoyReactor] %s: %s: %r",
-                ctx, type(exc).__name__, exc,
+            log.error(
+                '[JoyReactor] exception',
+                ctx=ctx,
+                error_type=type(exc).__name__,
+                error=exc,
             )
 
     @staticmethod
@@ -299,9 +305,11 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
                     url = build_full_url(attr_num, img_type, post_slug)
                     pv = build_preview_url(attr_num, img_type, post_slug)
                     if self._LOG_SLUG_FALLBACK:
-                        log_debug_red(
-                            '[JoyReactor] slug-fallback url=%s post_id=%s attr=%s',
-                            url, numeric_id, attr_num,
+                        log.debug(
+                            '[JoyReactor] slug-fallback',
+                            url=url,
+                            post_id=numeric_id,
+                            attr=attr_num,
                         )
             elif img_type.lower() in ("mp4", "webm"):
                 content_type = "video"
@@ -316,16 +324,21 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
                     # Пропуск слота: slug-fallback для webm/mp4 даёт битый URL
                     # (видео живёт в /pics/post/webm/, а не /pics/post/full/).
                     if video_entry is None:
-                        logger.warning(
-                            "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота: "
-                            "attr_num отсутствует в video_lookup (причина: missing)",
-                            attr_num, numeric_id, img_type,
+                        log.warning(
+                            'No video URL found for attr_num — пропуск слота: '
+                            'attr_num отсутствует в video_lookup (причина: missing)',
+                            attr_num=attr_num,
+                            post=numeric_id,
+                            type=img_type,
                         )
                     else:
-                        logger.warning(
-                            "No video URL found for attr_num=%d in post %s (type=%s) — пропуск слота: "
-                            "video_url пуст или отсутствует, entry=%r (причина: empty video_url)",
-                            attr_num, numeric_id, img_type, video_entry,
+                        log.warning(
+                            'No video URL found for attr_num — пропуск слота: '
+                            'video_url пуст или отсутствует (причина: empty video_url)',
+                            attr_num=attr_num,
+                            post=numeric_id,
+                            type=img_type,
+                            entry=video_entry,
                         )
                     continue
             else:
@@ -338,9 +351,11 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
                         url = build_full_url(attr_num, img_type, post_slug)
                         pv = build_preview_url(attr_num, img_type, post_slug)
                         if self._LOG_SLUG_FALLBACK:
-                            log_debug_red(
-                                '[JoyReactor] slug-fallback url=%s post_id=%s attr=%s',
-                                url, numeric_id, attr_num,
+                            log.debug(
+                                '[JoyReactor] slug-fallback',
+                                url=url,
+                                post_id=numeric_id,
+                                attr=attr_num,
                             )
                 else:
                     # For images: prefer constructed slug URL over HTML-extracted

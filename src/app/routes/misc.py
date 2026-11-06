@@ -20,13 +20,7 @@ from .. import state as _state
 from ..auth import _auth_required, require_admin, require_auth
 from ..config import load_settings, save_settings
 from ..database import _has_non_meta_tags, get_async_session
-from ..helpers import (
-    log_debug,
-    log_debug_red,
-    log_error,
-    log_info,
-    log_info_green,
-)
+from ..logging_setup import get_logger
 from ..i18n import LOCALE
 from ..schemas import (CredentialBackendResponse, CredentialStatusResponse, FilesWithoutTagsResponse,
                        FindOriginalsResponse, OkResult, SettingsUpdateResult)
@@ -40,6 +34,8 @@ from ..services.settings_ops import (
 )
 from ..tasks.find_originals import find_sample_originals_task
 from .admin import require_permission
+
+log = get_logger(__name__)
 
 misc_router = APIRouter()
 
@@ -149,7 +145,7 @@ async def setup_submit(request: Request):
         app_settings.update(fresh)
 
     _invalidate_users_cache()
-    log_info_green('Setup complete: GOD account "%s" created (deployment=%s)', username, deployment)
+    log.info('Setup complete: GOD account created', username=username, deployment=deployment)
     resp = JSONResponse({'ok': True, 'redirect': '/login'})
     if lang in ('en', 'ru'):
         # F-21: SameSite=Lax всегда; Secure — когда https или session_https_only.
@@ -343,7 +339,7 @@ async def api_find_originals(request: Request, user: dict = Depends(require_admi
     async with _state.find_originals_lock:
         _state.find_originals_task_counter += 1
         task_id = str(_state.find_originals_task_counter)
-    log_info('find-originals: starting background task %s', task_id)
+    log.info('find-originals: starting background task', task_id=task_id)
     _state.spawn_task('find-originals', find_sample_originals_task(task_id))
     return {'ok': True, 'task_id': task_id}
 
@@ -364,7 +360,7 @@ async def api_find_originals_cancel(task_id: str, request: Request, user: dict =
         if p is None:
             return JSONResponse(status_code=404, content={'error': 'task not found'})
         p['status'] = 'cancelled'
-    log_info('find-originals: cancelled task %s', task_id)
+    log.info('find-originals: cancelled task', task_id=task_id)
     return {'ok': True}
 
 

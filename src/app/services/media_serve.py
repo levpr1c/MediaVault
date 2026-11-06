@@ -13,8 +13,10 @@ from starlette.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 
 from ..config import _VIDEO_EXTS
-from ..helpers import log_debug
+from ..logging_setup import get_logger
 from .media_helpers import _cache_control_header
+
+log = get_logger(__name__)
 
 
 class SafeFileResponse(FileResponse):
@@ -25,7 +27,7 @@ class SafeFileResponse(FileResponse):
             await super().__call__(scope, receive, send)
         except Exception as e:
             if 'ASGI' in str(e) or 'send' in str(e):
-                log_debug('SafeFileResponse: client disconnected during send: %s', e)
+                log.debug('SafeFileResponse: client disconnected during send', error=e)
             else:
                 raise
 
@@ -38,7 +40,7 @@ class SafeStreamingResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         except Exception as e:
             if 'ASGI' in str(e) or 'send' in str(e):
-                log_debug('SafeStreamingResponse: client disconnected during stream: %s', e)
+                log.debug('SafeStreamingResponse: client disconnected during stream', error=e)
             else:
                 raise
 
@@ -88,7 +90,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                                 remaining -= len(data)
                                 yield data
                             except GeneratorExit:
-                                log_debug('api_media: client disconnected during video range stream')
+                                log.debug('api_media: client disconnected during video range stream')
                                 return
 
                 return SafeStreamingResponse(
@@ -113,7 +115,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                             break
                         yield data
                     except GeneratorExit:
-                        log_debug('api_media: client disconnected during video stream')
+                        log.debug('api_media: client disconnected during video stream')
                         return
 
         return SafeStreamingResponse(
@@ -127,7 +129,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
             },
         )
     # Non-video: serve full file
-    log_debug('api_media: path=%s → %s (%d bytes)', filepath, safe, fsize)
+    log.debug('api_media: →', path=filepath, safe=safe, fsize=fsize)
     if is_head:
         ct = mimetypes.guess_type(safe)[0] or 'application/octet-stream'
         return Response(

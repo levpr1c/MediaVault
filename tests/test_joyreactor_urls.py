@@ -246,11 +246,13 @@ async def test_login_empty_errors_logs_type_repr_and_reason(monkeypatch, caplog)
     result = await client.login()
     assert result is False
     messages = [r.getMessage() for r in caplog.records]
+    # structlog keeps the printf args as event fields, so the record message is
+    # `<event> keys={...}`; the assertions pin the same facts as before.
     assert any(
         'Login failed' in m
-        and 'type=list' in m
-        and 'errors=[]' in m
-        and 'me=None' in m
+        and "'type': 'list'" in m
+        and "'errors': []" in m
+        and "'me': None" in m
         for m in messages
     )
     assert not any(m == 'Login failed: []' for m in messages)
@@ -268,7 +270,7 @@ async def test_login_non_empty_errors_logs_repr(monkeypatch, caplog):
     assert result is False
     messages = [r.getMessage() for r in caplog.records]
     assert any(
-        'Login failed' in m and 'invalid credentials' in m and 'type=list' in m
+        'Login failed' in m and 'invalid credentials' in m and "'type': 'list'" in m
         for m in messages
     )
 
@@ -313,8 +315,8 @@ async def test_raw_query_auth_error_empty_message_logs_repr(monkeypatch, caplog)
     messages = [r.getMessage() for r in caplog.records]
     assert any(
         'Auth error in response' in m
-        and "err={'message': ''}" in m
-        and 'type=dict' in m
+        and "'err': {'message': ''}" in m
+        and "'type': 'dict'" in m
         for m in messages
     )
 
@@ -361,7 +363,7 @@ async def test_no_video_url_empty_entry_logs_reason(monkeypatch, caplog):
         'No video URL found' in m
         and '505' in m
         and 'empty video_url' in m
-        and "entry={'attr_id': 505" in m
+        and "'entry': {'attr_id': 505" in m
         for m in messages
     )
 

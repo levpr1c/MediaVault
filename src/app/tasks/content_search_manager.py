@@ -6,8 +6,10 @@
 import asyncio
 import secrets
 
-from ..helpers import log_error, log_info
+from ..logging_setup import get_logger
 from ..state import spawn_task
+
+log = get_logger(__name__)
 
 download_tasks = {}
 download_tasks_lock = asyncio.Lock()
@@ -27,7 +29,7 @@ def start_background_task(task_type, fn, *args, **kwargs):
         'progress': 0, 'total': 0, 'errors': 0,
         'message': '', 'result_data': None
     }
-    log_info('[BgTask] start task_id=%s type=%s fn=%s', task_id, task_type, fn.__name__)
+    log.info('[BgTask] start', task_id=task_id, type=task_type, fn=fn.__name__)
 
     async def _run():
         try:
@@ -40,13 +42,13 @@ def start_background_task(task_type, fn, *args, **kwargs):
                 t = download_tasks[task_id]
                 t['status'] = 'completed'
                 t['result_data'] = result if isinstance(result, dict) else None
-            log_info('[BgTask] completed task_id=%s type=%s', task_id, task_type)
+            log.info('[BgTask] completed', task_id=task_id, type=task_type)
         except Exception as e:
             async with download_tasks_lock:
                 t = download_tasks.get(task_id, {})
                 t['status'] = 'failed'
                 t['message'] = str(e)
-            log_error('[BgTask] FAILED task_id=%s type=%s: %s', task_id, task_type, e)
+            log.error('[BgTask] FAILED', task_id=task_id, type=task_type, error=e)
 
     spawn_task(f'bg-dl:{task_type}:{task_id}', _run())
     return task_id

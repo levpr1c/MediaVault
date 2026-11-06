@@ -3,17 +3,19 @@
 Search via the JoyReactor GraphQL API (authenticated or anonymous).
 """
 
-from ..helpers import log_debug_red
+from ..logging_setup import get_logger
 from backends.joyreactor.factory import get_joyreactor_client
+
+log = get_logger(__name__)
 
 
 async def search_joyreactor(query, page=1, settings=None):
     """Поиск через JoyReactor GraphQL API."""
-    log_debug_red('[ContentSearch] search_joyreactor: query="%s" page=%d', query, page)
+    log.debug('[ContentSearch] search_joyreactor', query=query, page=page)
 
     credentials = (settings or {}).get('credentials', {}).get('joyreactor', {})
     username = credentials.get('username', '')
-    log_debug_red('[ContentSearch] search_joyreactor: auth=%s', 'credentials' if username else 'anonymous')
+    log.debug('[ContentSearch] search_joyreactor', auth='credentials' if username else 'anonymous')
 
     client = await get_joyreactor_client(settings or {})
 
@@ -45,5 +47,5 @@ async def search_joyreactor(query, page=1, settings=None):
             'file_count': p.file_count,
         })
 
-    log_debug_red('[ContentSearch] search_joyreactor: %d results total=%d', len(posts), result.total)
+    log.debug('[ContentSearch] search_joyreactor: results', count=len(posts), total=result.total)
     return {'results': posts, 'total': result.total}

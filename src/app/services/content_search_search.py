@@ -13,11 +13,13 @@ from sqlalchemy import text
 
 from ..config import load_settings
 from ..database import _R34_CAT_PREFIXES, _R34_TAG_INFO_MAP, _normalize_r34_tag_info, get_async_session
-from ..helpers import log_debug, log_debug_red
+from ..logging_setup import get_logger
 from ..services.booru_client import BooruClientFactory
 from ..services.content_search_joyreactor import search_joyreactor
 from ..state import spawn_task
 from ..tasks.content_search_jr import _prefetch_jr_pages
+
+log = get_logger(__name__)
 
 # AI filter tags per site (meta tags only, not model-specific)
 AI_FILTER_TAGS = {
@@ -36,10 +38,15 @@ _AI_TAG_PATTERNS = [
 
 async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, request) -> dict | JSONResponse:
     """API: parallel search across selected sites."""
-    log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d sites=%s filter_ai=%d',
-                  q, page, sites_param, filter_ai)
+    log.debug(
+        '[ContentSearch] api_content_search',
+        query=q,
+        page=page,
+        sites=sites_param,
+        filter_ai=filter_ai,
+    )
     if not q:
-        log_debug_red('[ContentSearch] api_content_search: empty query, returning 400')
+        log.debug('[ContentSearch] api_content_search: empty query, returning 400')
         return JSONResponse(status_code=400, content={'error': 'no query'})
 
     # Аналитика: тип поиска — детерминированное правило. Один тег без
@@ -59,8 +66,8 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
 
     results = {}
     total = 0
-    log_debug_red('[ContentSearch] api_content_search: query="%s" page=%d filter_ai=%d', q, page, filter_ai)
-    log_debug_red('[ContentSearch] api_content_search: standard=%s booru=%s', standard_sites, booru_sites)
+    log.debug('[ContentSearch] api_content_search', query=q, page=page, filter_ai=filter_ai)
+    log.debug('[ContentSearch] api_content_search', standard=standard_sites, booru=booru_sites)
     settings = load_settings()
     nh_has_key = bool(settings.get('credentials', {}).get('nhentai', {}).get('key', ''))
     nh_key_warning = False
@@ -68,25 +75,25 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
         fb = settings.get('fetch_backend', {})
         nh_backend = fb.get('nhentai') or 'api_raw'
         if nh_backend == 'api_raw':
-            log_debug('[NHentai] using api_raw backend (public API v2)')
-        log_debug('[NHentai] key_exists=%s backend=%s', nh_has_key, nh_backend)
-        log_debug_red('[ContentSearch] nhentai: key=%s backend=%s', nh_has_key, nh_backend)
+            log.debug('[NHentai] using api_raw backend (public API v2)')
+        log.debug('[NHentai]', has_key=nh_has_key, backend=nh_backend)
+        log.debug('[ContentSearch] nhentai', has_key=nh_has_key, backend=nh_backend)
 
     # Исключаем joyreactor из пула — обрабатывается отдельно (GraphQL)
     standard_for_pool = [s for s in standard_sites if s != 'joyreactor']
     if standard_for_pool:
-        log_debug_red('[ContentSearch] pool search: sites=%s query="%s" page=%d', standard_for_pool, q, page)
+        log.debug('[ContentSearch] pool search', sites=standard_for_pool, query=q, page=page)
         def _make_timed_search(src, query, page, settings):
             async def _search():
                 t0 = time.monotonic()
                 try:
                     result = await search_tags(src, query, page, settings)
                     dt = time.monotonic() - t0
-                    log_debug('[ContentSearch] timing source=%s dt=%.2fs', src, dt)
+                    log.debug('[ContentSearch] timing', source=src, dt=dt)
                     return result
                 except Exception as e:
                     dt = time.monotonic() - t0
-                    log_debug('[ContentSearch] timing source=%s dt=%.2fs ERROR=%s', src, dt, e)
+                    log.debug('[ContentSearch] timing', source=src, dt=dt, error=e)
                     raise
             return _search
 
@@ -98,16 +105,16 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
                 if ai_suffix:
                     site_q = q + ' ' + ai_suffix
             if s == 'nhentai':
-                log_debug('[NHentai] searching: query="%s" page=%d key_exists=%s', site_q, page, nh_has_key)
-            log_debug_red('[ContentSearch] pool: launching search_tags(%s, "%s", page=%d)', s, site_q, page)
+                log.debug('[NHentai] searching', query=site_q, page=page, key_exists=nh_has_key)
+            log.debug('[ContentSearch] pool: launching search_tags', s=s, site_q=site_q, page=page)
             coros[s] = _make_timed_search(s, site_q, page, settings)()
         results_list = await asyncio.gather(*coros.values(), return_exceptions=True)
         for s, result in zip(coros.keys(), results_list):
             if isinstance(result, Exception):
                 results[s] = {'results': [], 'total': 0}
-                log_debug_red('[ContentSearch] pool %s ERROR: %s', s, result)
+                log.debug('[ContentSearch] pool ERROR', s=s, error=result)
                 if s == 'nhentai':
-                    log_debug_red('[NHentai] search ERROR: %s', result)
+                    log.debug('[NHentai] search ERROR', error=result)
             else:
                 results[s] = result
                 if filter_ai and s in ('nhentai', 'ehentai'):
@@ -123,14 +130,19 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
                     ]
                 n = len(results[s].get('results', []))
                 total += results[s].get('total', n)
-                log_debug_red('[ContentSearch] pool %s: %d results total=%d', s, n, results[s].get('total', n))
+                log.debug(
+                    '[ContentSearch] pool: results',
+                    s=s,
+                    n=n,
+                    total=results[s].get('total', n),
+                )
                 if s == 'nhentai':
-                    log_debug('[NHentai] response: %d results total=%d', n, results[s].get('total', n))
-                log_debug('[ContentSearch API] %s: %d results', s, n)
+                    log.debug('[NHentai] response: results', n=n, total=results[s].get('total', n))
+                log.debug('[ContentSearch API]: results', s=s, n=n)
 
     # Booru clients: Realbooru, Gelbooru, E621
     if booru_sites:
-        log_debug_red('[ContentSearch] booru search: sites=%s query="%s" page=%d', booru_sites, q, page)
+        log.debug('[ContentSearch] booru search', sites=booru_sites, query=q, page=page)
         _booru_creds = settings.get('credentials', {})
         for site_key in booru_sites:
             site_q = q
@@ -141,11 +153,16 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
             creds = _booru_creds.get(site_key, {})
             client = BooruClientFactory.get_client(site_key, credentials=creds)
             if not client:
-                log_debug_red('[ContentSearch] booru %s: no client available, skipping', site_key)
+                log.debug('[ContentSearch] booru: no client available, skipping', site_key=site_key)
                 continue
             t0 = time.monotonic()
             try:
-                log_debug_red('[ContentSearch] booru %s: searching query="%s" page=%d', site_key, site_q, page)
+                log.debug(
+                    '[ContentSearch] booru: searching',
+                    site_key=site_key,
+                    query=site_q,
+                    page=page,
+                )
                 raw = await asyncio.to_thread(client.search, site_q, page=page, limit=100)
                 items = raw.get('results', [])
                 # Map unified format → expected format for frontend
@@ -173,29 +190,38 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
                 }
                 total += results[site_key]['total']
                 dt = time.monotonic() - t0
-                log_debug('[ContentSearch] timing source=%s dt=%.2fs', site_key, dt)
-                log_debug_red('[ContentSearch] booru %s: %d results total=%d', site_key, len(mapped), results[site_key]['total'])
+                log.debug('[ContentSearch] timing', source=site_key, dt=dt)
+                log.debug(
+                    '[ContentSearch] booru: results',
+                    site_key=site_key,
+                    count=len(mapped),
+                    total=results[site_key]['total'],
+                )
             except Exception as e:
                 dt = time.monotonic() - t0
-                log_debug('[ContentSearch] timing source=%s dt=%.2fs ERROR=%s', site_key, dt, e)
+                log.debug('[ContentSearch] timing', source=site_key, dt=dt, error=e)
                 results[site_key] = {'results': [], 'total': 0}
-                log_debug_red('[ContentSearch] booru %s ERROR: %s', site_key, e)
+                log.debug('[ContentSearch] booru ERROR', site_key=site_key, error=e)
 
     if 'joyreactor' in standard_sites:
-        log_debug_red('[ContentSearch] joyreactor: searching query="%s" page=%d', q, page)
+        log.debug('[ContentSearch] joyreactor: searching', query=q, page=page)
         t0 = time.monotonic()
         try:
             results['joyreactor'] = await search_joyreactor(q, page, settings)
             total += results['joyreactor'].get('total', 0)
             jr_count = len(results['joyreactor'].get('results', []))
             dt = time.monotonic() - t0
-            log_debug('[ContentSearch] timing source=joyreactor dt=%.2fs', dt)
-            log_debug_red('[ContentSearch] joyreactor: %d results total=%d', jr_count, results['joyreactor'].get('total', 0))
+            log.debug('[ContentSearch] timing source=joyreactor', dt=dt)
+            log.debug(
+                '[ContentSearch] joyreactor: results',
+                jr_count=jr_count,
+                total=results['joyreactor'].get('total', 0),
+            )
         except Exception as e:
             dt = time.monotonic() - t0
-            log_debug('[ContentSearch] timing source=joyreactor dt=%.2fs ERROR=%s', dt, e)
+            log.debug('[ContentSearch] timing source=joyreactor', dt=dt, ERROR=e)
             results['joyreactor'] = {'results': [], 'total': 0}
-            log_debug_red('[ContentSearch] joyreactor ERROR: %s', e)
+            log.debug('[ContentSearch] joyreactor ERROR', error=e)
 
     # ── Background prefetch of JoyReactor gallery pages ──
     jr_data = results.get('joyreactor', {})
@@ -203,7 +229,7 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
     if jr_results_list and settings.get('prefetch_jr_gallery', True):
         jr_post_ids = [r.get('id', '') for r in jr_results_list if r.get('id', '')]
         if jr_post_ids:
-            log_debug_red('[ContentSearch] launching JR prefetch for %d posts', len(jr_post_ids))
+            log.debug('[ContentSearch] launching JR prefetch for posts', count=len(jr_post_ids))
             spawn_task('content-search-jr-prefetch', _prefetch_jr_pages(jr_post_ids, settings))
 
     cat_fields = {
@@ -319,9 +345,14 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
             else:
                 r.setdefault('author', '')
                 r.setdefault('created_at', '')
-    log_debug_red('[ContentSearch] done: query="%s" total=%d sites=%s', q, total, list(results.keys()))
+    log.debug('[ContentSearch] done', query=q, total=total, sites=list(results.keys()))
     for site_key, site_data in results.items():
-        log_debug_red('[ContentSearch] response %s: %d items total=%d', site_key, len(site_data.get('results', [])), site_data.get('total', 0))
+        log.debug(
+            '[ContentSearch] response: items',
+            site_key=site_key,
+            count=len(site_data.get('results', [])),
+            total=site_data.get('total', 0),
+        )
     resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
     if nh_key_warning:
         resp['nhentai_warning'] = True

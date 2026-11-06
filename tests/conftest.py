@@ -66,6 +66,7 @@ from werkzeug.security import generate_password_hash
 
 from app import create_app
 from app.auth import _invalidate_users_cache
+from app.csrf import CSRF_COOKIE, CSRF_HEADER
 
 _TEST_SETTINGS = {
     'media_dir': _test_media_dir,
@@ -142,8 +143,21 @@ def app():
 
 @pytest.fixture
 def client(app):
-    """Return a TestClient without authentication."""
+    """Return a TestClient that behaves like a browser w.r.t. CSRF.
+
+    The server issues the signed `csrf` cookie on any response that arrives
+    without one, and `templates/shared/csrf.html` mirrors it into
+    `X-CSRF-Token` in a real browser. Tests run no JS, so both steps are done
+    here: a read-only GET collects the cookie, then it becomes a default
+    header. Without this every mutating `/api/` request would be a 403
+    `csrf_failed` — which is exactly what `tests/test_csrf.py` asserts with its
+    own deliberately token-less client.
+    """
     with TestClient(app) as c:
+        c.get('/api/auth_status')
+        token = c.cookies.get(CSRF_COOKIE)
+        if token:
+            c.headers[CSRF_HEADER] = token
         yield c
 
 

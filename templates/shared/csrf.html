@@ -1,0 +1,65 @@
+{#
+  CSRF bootstrap — signed double-submit (see src/app/csrf.py).
+
+  Included by every page shell that can mutate state. It has to be a plain
+  inline script, not a module: the six Vite bundles, the vanilla
+  `static/legacy/` pages and the lightbox IIFE share no fetch helper, and
+  several call sites use raw `fetch()` directly, so the only place that covers
+  all writers is the global one.
+
+  It does two things and nothing else:
+    1. mirrors the non-HttpOnly `csrf` cookie into `X-CSRF-Token` on
+       same-origin mutating `/api/` requests;
+    2. on a 403 that arrived with NO token, retries once — the 403 itself
+       installed the cookie (that is how a tab opened before CSRF shipped,
+       or a session whose cookie expired, recovers without a reload).
+#}
+<script>
+  (function () {
+    var orig = window.fetch;
+    if (!orig) return;
+    var MUTATING = { POST: 1, PUT: 1, PATCH: 1, DELETE: 1 };
+
+    function token() {
+      try {
+        var m = document.cookie.match(/(?:^|;\s*)csrf=([^;]*)/);
+        return m ? decodeURIComponent(m[1]) : '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    function withToken(init, t) {
+      var next = {};
+      if (init) for (var k in init) if (Object.prototype.hasOwnProperty.call(init, k)) next[k] = init[k];
+      var h = new Headers((init && init.headers) || {});
+      h.set('X-CSRF-Token', t);
+      next.headers = h;
+      return next;
+    }
+
+    function isApi(url) {
+      return typeof url === 'string' && url.indexOf('/api/') !== -1;
+    }
+
+    window.fetch = function (input, init) {
+      if (!MUTATING[((init && init.method) || (input && input.method) || 'GET').toUpperCase()]) {
+        return orig.call(this, input, init);
+      }
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (!isApi(url)) return orig.call(this, input, init);
+
+      var sent = token();
+      var first = sent ? withToken(init, sent) : init;
+      var self = this;
+
+      return orig.call(this, input, first).then(function (resp) {
+        if (resp.status !== 403) return resp;
+        var now = token();
+        // No token, or the same one we already sent: a real 403 from the route.
+        if (!now || now === sent) return resp;
+        return orig.call(self, input, withToken(init, now));
+      });
+    };
+  })();
+</script>

@@ -131,7 +131,10 @@ MediaVault/
   Exclude with the `META_TAGS` set (`src/app/config.py:44`) before rendering.
 - **Middleware runs in REVERSE registration order** (Starlette `insert(0, ...)`). Actual outer→inner:
   ServerError → Session → metrics → `_SecurityHeadersMiddleware` → `auth_redirect` → ExceptionMiddleware
-  → route. No CORS, no GZip, no CSRF anywhere.
+  → route. No CORS, no GZip. **CSRF is signed double-submit** (`src/app/csrf.py`): a
+  non-HttpOnly `csrf` cookie signed with `session.key` must be mirrored into `X-CSRF-Token`
+  on every POST/PUT/PATCH/DELETE under `/api/`; `GET`/`HEAD` are untouched and only
+  `/api/login`, `/api/auth/2fa/verify` and `/api/auth/2fa/recovery` are exempt.
 - **Zero users = OPEN ACCESS**: `auth.py` synthesises `{'role':'admin'}` when the `users` table is
   empty. Gate on the table, never on a config flag.
 - **The plugin system is GONE (pass 2c, 2026-11-04).** `src/plugins/` (BasePlugin ABC +
@@ -336,7 +339,9 @@ That file was deleted in pass 2c, so there is nothing left to correct.)_
   re-opens source disclosure; enforced by `tests/test_unauthorized_access.py:166-174`.
 - Reordering `tests/conftest.py` imports (engine-at-import breaks). Confusing pytest `admin/admin123`
   with e2e credentials against the live DB.
-- Touching `get_db()` (deprecated, 2 call sites) or expecting a CORS/GZip/CSRF layer that does not exist.
+- Touching `get_db()` (deprecated, 2 call sites) or expecting a CORS/GZip layer that does not exist
+  — and remember the CSRF middleware now sits between the session and the request context, so a new
+  mutating endpoint needs no change but a new **fetch** call site must send `X-CSRF-Token`.
 - Renaming CSS selectors freely (vitest `cssBlock()` asserts raw strings).
 - `except BaseException` at `routes/db_mgmt.py:148`; ~39 multiline `except → pass/continue` swallows.
 - AUR `pkgver` bump with no release tag (breaks the source URL).

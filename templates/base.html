@@ -17,6 +17,7 @@
 {% from 'shared/macros.html' import theme_buttons, brand_icon with context %}
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+{% include 'shared/csrf.html' %}
 <title>{% block title %}MEDIAVAULT{% endblock %}</title>
 {% if request.path.startswith('/content-mgmt/') %}
 <link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-cm.svg?v=2">

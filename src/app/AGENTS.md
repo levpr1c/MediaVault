@@ -56,8 +56,11 @@ routes 23/6340, services 30/6953, tasks 18/2621, верхний уровень 1
   модуля возвращают цикл циклических импортов. То же для стартовых вызовов `asyncio.to_thread`.
 - **Порядок мидлварей ОБРАТЕН регистрации** (Starlette `add_middleware` делает `insert(0,…)`).
   Снаружи→внутрь: ServerError → Session → metrics → `_SecurityHeaders` → `auth_redirect` →
-  ExceptionMiddleware → роут. Значит, `auth_redirect` выполняется ПОСЛЕДНИМ из четырёх. НЕТ CORS /
-  GZip / CSRF / лимита размера тела (`max_body_size` не передаётся в `FastAPI()`).
+  ExceptionMiddleware → роут. Значит, `auth_redirect` выполняется ПОСЛЕДНИМ. НЕТ CORS / GZip /
+  лимита размера тела (`max_body_size` не передаётся в `FastAPI()`). CSRF **есть** —
+  подписанный double-submit (`src/app/csrf.py`), регистрируется ПЕРЕД `ServerSessionMiddleware`,
+  поэтому идёт внутри неё и уже видит `scope['session']`; мутирующие `/api/*` требуют
+  `X-CSRF-Token`, зеркалящий `csrf`-cookie.
 - **Отказы lifespan не фатальны.** Бэкап и `alembic upgrade head` идут в воркер-потоке (env.py зовёт
   `asyncio.run()`, что незаконно внутри цикла) и только логируют; сначала `cfg.config_file_name = None`,
   поэтому `fileConfig(disable_existing_loggers=True)` в env.py не может убить логирование приложения.

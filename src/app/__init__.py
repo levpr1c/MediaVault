@@ -380,6 +380,22 @@ def create_app(settings: dict | None = None) -> FastAPI:
     _https_only = s.get('session_https_only')
     if _https_only is None:
         _https_only = s.get('deployment') == 'public'
+
+    # ── CSRF (signed double-submit) ──
+    # Registered BEFORE ServerSessionMiddleware, and registration order is
+    # inverted (`add_middleware` does `insert(0, ...)`: the last registered is
+    # the outermost), so this middleware sits INSIDE the session one and sees
+    # `scope['session']` already populated. It never touches the session row —
+    # the token is a signed non-HttpOnly `csrf` cookie mirrored into
+    # `X-CSRF-Token`; see src/app/csrf.py for the design note.
+    from .csrf import CsrfMiddleware
+
+    app.add_middleware(
+        CsrfMiddleware,
+        secret_key=session_secret,
+        https_only=bool(_https_only),
+    )
+
     from .session_server import SESSION_TTL_SECONDS, ServerSessionMiddleware
 
     app.add_middleware(

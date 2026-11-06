@@ -21,8 +21,24 @@ const BASE = process.env.BASE_URL || 'http://localhost:5050'
 const ADMIN = { username: 'admin', password: 'admin' }
 const TEST_TOKEN = 'e2e-metrics-token'
 
+/**
+ * Signed double-submit CSRF (`src/app/csrf.py`): every mutating request must
+ * mirror the `csrf` cookie into `X-CSRF-Token`. `page.request` shares the
+ * page's cookie jar, so reading the jar is enough — but the cookie only exists
+ * after the first response, which is why this is called per request and not
+ * cached at module load.
+ */
+async function csrfHeaders(page: Page): Promise<Record<string, string>> {
+  const cookies = await page.context().cookies()
+  const token = cookies.find((c) => c.name === 'csrf')?.value
+  if (!token) throw new Error('csrf cookie missing — did the page load at all?')
+  return { 'X-CSRF-Token': token }
+}
+
 /** Login via the API — the session cookie lands in the page's context. */
 async function login(page: Page): Promise<void> {
+  // `/api/login` is CSRF-exempt (no session exists yet), so the very first
+  // response is what plants the `csrf` cookie for everything after it.
   const res = await page.request.post(`${BASE}/api/login`, { data: ADMIN })
   expect(res.ok(), 'admin login should succeed').toBeTruthy()
 }
@@ -31,6 +47,7 @@ async function login(page: Page): Promise<void> {
 async function setMetricsToken(page: Page, token: string): Promise<void> {
   const res = await page.request.post(`${BASE}/api/settings`, {
     data: { metrics_token: token },
+    headers: await csrfHeaders(page),
   })
   expect(res.ok(), 'settings update should succeed').toBeTruthy()
 }

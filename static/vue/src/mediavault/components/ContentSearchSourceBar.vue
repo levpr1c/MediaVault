@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhChecks } from '@phosphor-icons/vue'
+import { PhChecks, PhImages } from '@phosphor-icons/vue'
 import { PAGE_SIZES, type CardSize, type CsSourceDef } from '../views/search/ContentSearchShared'
 
 /* ───────── Props / Emits ─────────
@@ -8,6 +8,10 @@ import { PAGE_SIZES, type CardSize, type CsSourceDef } from '../views/search/Con
  *  - "All" toggles every source (active while all are checked)
  *  - each source pill toggles that source on/off
  *  - AI filter / card size / page size are one-shot selectors
+ *  - "Sample" is an ACTION, not a selector: it opens the sample browser
+ *    (`SearchSamplesOverlay.vue`) over the results. It sits at the end of the
+ *    row, past the last separator, because everything to its left answers
+ *    "what do I search"; this answers "what does my library already hold".
  */
 defineProps<{
   staticSources: CsSourceDef[]
@@ -16,6 +20,9 @@ defineProps<{
   aiFilter: boolean
   cardSize: CardSize
   pageSize: number
+  samplesOpen: boolean
+  samplesLabel: string
+  samplesHint: string
 }>()
 
 const emit = defineEmits<{
@@ -24,6 +31,7 @@ const emit = defineEmits<{
   'ai-filter': [value: boolean]
   'card-size': [s: CardSize]
   'page-size': [n: number]
+  'toggle-samples': []
 }>()
 
 const cardSizes: CardSize[] = ['s', 'm', 'l']
@@ -101,6 +109,23 @@ function onAiChange(e: Event): void {
         {{ size }}
       </button>
     </div>
+
+    <span class="cs-sources-sep"></span>
+
+    <!-- Sample browser: opens the library's own preview piles over the results -->
+    <button
+      type="button"
+      class="cs-samples-btn"
+      :class="{ 'cs-samples-btn--open': samplesOpen }"
+      aria-haspopup="dialog"
+      :aria-expanded="samplesOpen"
+      :title="samplesHint"
+      data-testid="samples-open"
+      @click="emit('toggle-samples')"
+    >
+      <PhImages :size="14" weight="bold" />
+      <span>{{ samplesLabel }}</span>
+    </button>
   </div>
 </template>
 
@@ -238,6 +263,49 @@ function onAiChange(e: Event): void {
   color: #fff;
 }
 
+/* ── Sample browser trigger ──
+   Outlined, never accent-filled: an action that opens a panel must not read as
+   one more selected source (`--primary` is undefined in this build's token layer
+   — see `mediavault/style.css` — so the accent here is the protected
+   `--v2c-primary`, the one indigo this build really declares and themes). */
+.cs-samples-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border, #333);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text2, #aaa);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.cs-samples-btn:hover {
+  border-color: var(--v2c-primary, #6366f1);
+  color: var(--text, #e0e0e0);
+}
+
+.cs-samples-btn--open {
+  border-color: var(--v2c-primary, #6366f1);
+  color: var(--v2c-primary, #6366f1);
+  /* The accent at the container alpha, mixed from `--v2c-primary` rather than
+     read from `--v2c-primary-container`. That token is classified BARE by
+     `MediaVaultTokens.test.ts` (measured snapshot), and a `var(--x, <fallback>)`
+     read of it here would re-classify it to `fallback` and fail the guard — one
+     cosmetic background is not worth moving a recorded invariant. Same 12% the
+     container token holds, same idiom `--tile-shadow` already uses. */
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+}
+
+.cs-samples-btn:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+
 /* ── Responsive ── */
 @media (max-width: 480px) {
   .cs-sources {
@@ -250,6 +318,15 @@ function onAiChange(e: Event): void {
   .cs-sources {
     font-size: 12px;
     gap: 2px 8px;
+  }
+}
+
+/* The one transition this file adds (`.cs-samples-btn`) is gated here. The
+   pre-existing pill/size transitions are untouched — this block only covers the
+   new control, so nothing that already shipped changes its feel. */
+@media (prefers-reduced-motion: reduce) {
+  .cs-samples-btn {
+    transition: none;
   }
 }
 </style>

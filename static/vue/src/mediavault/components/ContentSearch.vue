@@ -21,6 +21,13 @@ import ContentSearchSourceBar from './ContentSearchSourceBar.vue'
 import ContentSearchResults from './ContentSearchResults.vue'
 import ContentSearchPagination from './ContentSearchPagination.vue'
 import ContentSearchJrDialog from './ContentSearchJrDialog.vue'
+import SearchSamplesOverlay from '../views/search/SearchSamplesOverlay.vue'
+import i18n from '@/i18n'
+
+/** The shared i18n instance, read without `useI18n()` — see the overlay's header. */
+function t(key: string): string {
+  return i18n.global.t(key)
+}
 
 const { notify } = useNotify()
 
@@ -656,6 +663,22 @@ function renderMetadata(lb: LbInstance, file: CsLightboxItem): void {
 
 const showPagination = computed(() => totalPages.value > 1 || pageItems.value.length > 0)
 
+// ── Sample browser ─────────────────────────────────────────────
+// The owner's replacement for the removed manual-URL field: a look at the piles
+// the library already holds, opened OVER the results rather than as a page of its
+// own, so the search stays where it was. This component owns only the flag; the
+// permission read, both fetches and the two segments live in the overlay, which
+// is why that file can be mounted and tested on its own.
+const samplesOpen = ref(false)
+
+function toggleSamples(): void {
+  samplesOpen.value = !samplesOpen.value
+}
+
+function closeSamples(): void {
+  samplesOpen.value = false
+}
+
 // ── Init: Read URL params ──────────────────────────────────────
 
 onMounted(async () => {
@@ -862,11 +885,15 @@ watch(pageItems, (next) => {
       :ai-filter="aiFilter"
       :card-size="cardSize"
       :page-size="pageSize"
+      :samples-open="samplesOpen"
+      :samples-label="t('mv.samples.open')"
+      :samples-hint="t('mv.samples.openHint')"
       @toggle-all="toggleAllSources"
       @toggle-source="toggleSource"
       @ai-filter="onAiFilter"
       @card-size="onCardSize"
       @page-size="onPageSizeChange"
+      @toggle-samples="toggleSamples"
     />
 
     <!-- Pagination Top -->
@@ -908,6 +935,14 @@ watch(pageItems, (next) => {
       :current-page="currentPage"
       :total-pages="totalPages"
       @page="goToPage"
+    />
+
+    <!-- Sample browser (replaces the admin modal's manual-URL flow).
+         Mounted BEFORE the JR dialog so that, if both are up, the smaller
+         confirm dialog wins the shared 10010 layer in DOM order. -->
+    <SearchSamplesOverlay
+      v-if="samplesOpen"
+      @close="closeSamples"
     />
 
     <!-- JR Download Mode Dialog (Wave F): 3+ файлов → «по одному» / «set» -->

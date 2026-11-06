@@ -98,11 +98,26 @@ interface CsSearchResponse {
 
 // ── Constants ──────────────────────────────────────────────────
 
-/** Maps API site keys to short names */
+/** Maps API site keys to short names.
+ *
+ * The KEY is the `results` key the server answers with, the VALUE is the token
+ * every downstream branch switches on (`_source`). Both halves are frozen
+ * server-side in `src/sources/registry.py` + `services/content_search_search.py`.
+ *
+ * `hentaichan` is the one entry where key and value coincide, and that is not an
+ * omission: the backend already speaks `hentaichan` on both sides
+ * (`content_search_search.py` `site_map` maps BOTH `hentaichan` and the legacy
+ * `hentailive` token onto a result bucket literally named `hentaichan`). Without
+ * this line a hentaichan row would still arrive — the pill would send the right
+ * `sites=` token — but `_source` would fall back to the raw site key via
+ * `|| siteKey`, so `SITE_LABELS['hentaichan']` would never be consulted and the
+ * card would print the lowercase token instead of «HentaiChan».
+ */
 const SITE_MAP: Record<string, string> = {
   rule34: 'r34',
   danbooru: 'dan',
   nhentai: 'nhentai',
+  hentaichan: 'hentaichan',
   ehentai: 'eh',
   realbooru: 'realbooru',
   gelbooru: 'gelbooru',

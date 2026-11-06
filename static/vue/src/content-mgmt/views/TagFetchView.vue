@@ -2,6 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import type { Component } from 'vue'
 import { PhMagnifyingGlass, PhArrowsClockwise, PhCaretRight } from '@phosphor-icons/vue'
+import UntaggedSection from '../components/tagfetch/UntaggedSection.vue'
 
 const { t } = useI18n()
 
@@ -40,6 +41,11 @@ const modes: ModeCard[] = [
         <span class="tf-card-desc">{{ t(mode.descKey) }}</span>
       </RouterLink>
     </div>
+
+    <!-- State, not action: what the two modes above have left behind. A block
+         rather than a third card/route — see the component header for why a new
+         SPA path would need `_LIVE_CM_SPA_PATHS` and ship half-wired. -->
+    <UntaggedSection class="tf-untagged" />
   </div>
 </template>
 
@@ -63,6 +69,10 @@ const modes: ModeCard[] = [
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   align-items: stretch;
+}
+
+.tf-untagged {
+  margin-top: 24px;
 }
 
 @media (max-width: 640px) {

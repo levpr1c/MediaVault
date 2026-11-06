@@ -588,7 +588,30 @@
       "cancelSaving": "Saving what was found…",
       "cancelSaveFailed": "Scan cancelled — save failed",
       "noScannedPaths": "No auto-scanned files yet",
-      "cacheHint": "Saves tags already fetched in this session. The cache lives in server memory, so after a restart there is nothing left to save — run a scan first."
+      "cacheHint": "Saves tags already fetched in this session. The cache lives in server memory, so after a restart there is nothing left to save — run a scan first.",
+      "untagged": {
+        "title": "Without tags",
+        "hint": "Files that carry no real tag. Meta tags (photo, video, animated) and aspect-ratio tags do not count.",
+        "neverFetched": "Never fetched",
+        "neverFetchedHint": "No lookup has ever run for these — the sources were never asked.",
+        "noMatch": "No match",
+        "noMatchHint": "Both sources were asked and neither had this file. A retry may still find it.",
+        "stateAll": "All",
+        "retry": "Retry",
+        "retryAll": "Retry all {n}",
+        "retrying": "Retrying {done} of {total}…",
+        "retryDone": "Done: {matched} matched, {untagged} still untagged, {withheld} withheld (a source was unreachable).",
+        "retryFailed": "Retry did not start:",
+        "loadFailed": "Could not load the list:",
+        "empty": "Nothing left without tags",
+        "loading": "Loading…",
+        "neverAsked": "never asked",
+        "folder": "Folder",
+        "folderAll": "All folders",
+        "pageOf": "Page {page} of {pages}",
+        "prev": "Previous",
+        "next": "Next"
+      }
     },
     "tags": {
       "all": "All",

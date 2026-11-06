@@ -8,13 +8,14 @@ Export: tagfetch_router
 
 import asyncio
 import os
+import secrets
 from typing import cast
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 
-from ..auth import _admin_required, require_auth
+from ..auth import _admin_required, require_admin, require_auth
 from ..config import _DB_PATH
 from ..database import (
     _has_non_meta_tags,
@@ -26,11 +27,12 @@ from ..schemas import (AutoScannedPathsResponse, AutoStatusEntry, CategoriesResp
                        OkResult, PopularTagsResponse, SaveAllResult, SaveFileResult)
 from ..services.cache import tag_read_cache
 from ..services.tagfetch_helpers import (
+    UNTAGGED_STATES,
     _check_internet,
     _filter_paths_by_folders,
     _walk_tree,
 )
-from ..services.tagfetch_ops import categories_post, check_status
+from ..services.tagfetch_ops import categories_post, check_status, list_untagged
 from ..services.tagfetch_save import save_all_fetched, save_file
 from ..services.tagfetch_scan import auto_scan_generator
 from ..state import (
@@ -38,6 +40,7 @@ from ..state import (
     browse_status_cache,
     md5_cache,
     settings,
+    spawn_task,
 )
 from ..tasks.scan import (
     ensure_auto_scan_table,
@@ -46,6 +49,12 @@ from ..tasks.scan import (
     is_auto_scanned,
     list_auto_scanned,
     was_tags_not_found,
+)
+from ..tasks.tagfetch_retry import (
+    active_retry_job,
+    register_retry_job,
+    retry_jobs,
+    retry_untagged_job,
 )
 
 tagfetch_router = APIRouter()
@@ -349,3 +358,126 @@ async def api_auto_scan(request: Request):
         media_type='text/event-stream',
     )
 
+
+
+# ── «Без тегов»: files with no real tag, split by WHY ─────────────────────
+#
+# Two states, and the difference is already on disk: `scan_results` records
+# whether the lookup ran. Read-only, so `require_auth`; the retry below writes.
+
+def _untagged_server_state(raw: str | None) -> str | None:
+    """Normalise the `state` filter; None when the value is not a known state."""
+    state = (raw or 'all').strip().lower()
+    return state if state == 'all' or state in UNTAGGED_STATES else None
+
+
+def _positive_int(raw: str | None, default: int) -> int | None:
+    """Parse an int query param; None when it is present but not an integer."""
+    if raw is None or raw == '':
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return max(1, value)
+
+
+@tagfetch_router.get('/api/tagfetch/untagged', response_model=dict)
+async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_auth)):
+    """Paginated list of untagged files with `state`, counts and folder totals.
+
+    Query params:
+      state: 'all' (default) | 'never_fetched' | 'no_match'.
+      folder: top-level directory of the media-relative path; omit for all.
+      page: 1-based (default 1); per_page: default 50, clamped to 200.
+
+    `counts` and `folders` describe the WHOLE untagged set, not the filtered
+    page — they are the two numbers the section headline shows, and a filtered
+    total would make «never fetched 0» appear while 1900 rows still wait.
+    """
+    state = _untagged_server_state(request.query_params.get('state'))
+    if state is None:
+        return JSONResponse(status_code=400, content={'error': 'bad state'})
+    page = _positive_int(request.query_params.get('page'), 1)
+    if page is None:
+        return JSONResponse(status_code=400, content={'error': 'bad page'})
+    per_page = _positive_int(request.query_params.get('per_page'), 50)
+    if per_page is None:
+        return JSONResponse(status_code=400, content={'error': 'bad per_page'})
+    folder = request.query_params.get('folder')
+    return await list_untagged(state=state, folder=folder, page=page, per_page=per_page)
+
+
+@tagfetch_router.post('/api/tagfetch/retry', response_model=dict)
+async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admin)):
+    """Re-run the tagfetch pipeline for paths, a state, or every untagged file.
+
+    JSON body (any ONE of):
+      - {"paths": ["a/b.jpg", ...]}     explicit list, taken as given
+      - {"state": "no_match"}           every file in that state
+      - {"state": "all"}                every untagged file
+    `folder` from the section's folder filter may accompany `state`, so
+    «перезапустить все N» retries the N rows on screen and not the corpus.
+
+    Always async: the work is a network lookup with a 1s pacing delay per source,
+    so thousands of rows cannot fit in a request. The response carries the task
+    id; progress is `GET /api/tagfetch/retry/status`.
+    """
+    data = await request.json()
+    if data is None:
+        return JSONResponse(status_code=400, content={'error': 'no data'})
+
+    paths = data.get('paths') or []
+    if not isinstance(paths, list) or any(not isinstance(p, str) or not p for p in paths):
+        return JSONResponse(status_code=400, content={'error': 'bad paths'})
+
+    state = ''
+    folder = ''
+    if not paths:
+        # An explicit scope is REQUIRED here: defaulting a missing `state` to
+        # 'all' would make an empty body retry the entire untagged corpus, which
+        # is not a thing a typo should be able to do.
+        raw_state = data.get('state')
+        if not isinstance(raw_state, str) or not raw_state.strip():
+            return JSONResponse(status_code=400, content={'error': 'nothing to retry'})
+        state = _untagged_server_state(raw_state) or ''
+        if not state:
+            return JSONResponse(status_code=400, content={'error': 'nothing to retry'})
+        raw_folder = data.get('folder')
+        folder = raw_folder if isinstance(raw_folder, str) else ''
+
+    if not await _check_internet():
+        return JSONResponse(status_code=503, content={
+            'error': 'No internet connection. Tagfetch retry requires access to Rule34 and Danbooru APIs.'})
+
+    running = active_retry_job()
+    if running is not None:
+        return JSONResponse(status_code=409, content={
+            'error': 'already running', 'task_id': running['task_id']})
+
+    if not paths:
+        # per_page=0 is fetch-all: the SAME derivation the list endpoint serves,
+        # so «перезапустить все N» cannot target a different set than the one
+        # the owner is looking at.
+        listing = await list_untagged(state=state, folder=folder, per_page=0)
+        paths = [item['path'] for item in listing['items']]
+
+    if not paths:
+        return JSONResponse(status_code=400, content={'error': 'nothing to retry'})
+
+    task_id = secrets.token_hex(8)
+    register_retry_job(task_id, len(paths), scope=('paths' if data.get('paths') else state))
+    spawn_task(f'tagfetch_retry:{task_id}', retry_untagged_job(task_id, paths))
+    log_info('tagfetch/retry: dispatched %s with %d paths (scope=%s, folder=%r)',
+             task_id, len(paths), retry_jobs[task_id]['scope'], folder)
+    return {'ok': True, 'task_id': task_id, 'total': len(paths)}
+
+
+@tagfetch_router.get('/api/tagfetch/retry/status', response_model=dict)
+async def api_tagfetch_retry_status(request: Request, user: dict = Depends(require_auth)):
+    """The running retry job (or null) plus the ring of finished ones.
+
+    `active` lets a freshly loaded page pick up a run that started before the
+    reload; `jobs` is newest last.
+    """
+    return {'active': active_retry_job(), 'jobs': list(retry_jobs.values())}

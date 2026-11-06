@@ -26,7 +26,13 @@ from ..database import (
 )
 from ..helpers import log_debug, log_error, log_info
 from ..services.cache import invalidate_tag_read_caches, tag_read_cache
-from ..services.tagfetch_helpers import merge_tags
+from ..services.tagfetch_helpers import (
+    UNTAGGED_NEVER_FETCHED,
+    UNTAGGED_NO_MATCH,
+    merge_tags,
+    untagged_folder,
+    untagged_state,
+)
 from ..state import (
     BROWSE_CACHE_TTL,
     api_cache,
@@ -250,3 +256,132 @@ async def categories_post(data: dict) -> dict | JSONResponse:
         return JSONResponse(status_code=500, content={'error': str(e)})
 
 
+
+# ── «Без тегов» — the untagged section ────────────────────────────────────
+#
+# Listing, not a mutation: every page is derived from ONE pass over `files`
+# LEFT JOIN `scan_results`, and `counts` / `folders` / `total` are computed from
+# that same in-memory list. They therefore cannot disagree with the rows the
+# caller is about to see — the failure the gallery store fought when `total` was
+# counted over an unfiltered set. The corpus is ~3k rows, so the pass is cheap;
+# slicing in Python is what lets `state` be the canonical Python predicate
+# (`_has_non_meta_tags`) instead of a second SQL twin that could drift from it.
+
+UNTAGGED_PER_PAGE_DEFAULT = 50
+UNTAGGED_PER_PAGE_CAP = 200
+
+
+def _empty_untagged_payload(state: str, folder: str, per_page: int) -> dict:
+    return {
+        'items': [],
+        'page': 1,
+        'per_page': per_page,
+        'pages': 1,
+        'total': 0,
+        'state': state,
+        'folder': folder,
+        'counts': {'all': 0, UNTAGGED_NEVER_FETCHED: 0, UNTAGGED_NO_MATCH: 0},
+        'folders': [],
+    }
+
+
+async def list_untagged(
+    *,
+    state: str = 'all',
+    folder: str | None = None,
+    page: int = 1,
+    per_page: int = UNTAGGED_PER_PAGE_DEFAULT,
+) -> dict:
+    """Paginated list of files with no REAL tag, split by why they have none.
+
+    `state`: 'all' | 'never_fetched' | 'no_match' (UNTAGGED_STATES).
+    `folder`: top-level directory filter; None = every folder. '' means the
+        media root (see untagged_folder).
+    `per_page`: 0 (or negative) = fetch-all, used by the retry dispatcher to
+        resolve «перезапустить все N» without a second derivation.
+
+    Sort is `files.path ASC` — unique, so a page boundary can never repeat or
+    skip a row. The gallery's three sort keys have no such tiebreaker; this
+    endpoint does not inherit that.
+    """
+    if per_page and per_page > 0:
+        per_page = min(int(per_page), UNTAGGED_PER_PAGE_CAP)
+    else:
+        per_page = 0
+    page = max(1, int(page))
+    folder = '' if folder is None else folder
+
+    if not os.path.exists(_DB_PATH):
+        return _empty_untagged_payload(state, folder, per_page or UNTAGGED_PER_PAGE_DEFAULT)
+    await ensure_scan_results_table()
+
+    async with get_async_session() as session:
+        rows = (await session.execute(text('''
+            SELECT files.path, files.name, files.type, files.width, files.height,
+                   files.mtime, COALESCE(files.tags, ''),
+                   sr.tags_found, sr.found_at
+            FROM files
+            LEFT JOIN scan_results sr ON sr.path = files.path
+            ORDER BY files.path ASC
+        '''))).fetchall()
+
+    items: list[dict] = []
+    for p, name, ftype, width, height, mtime, row_tags, tags_found, found_at in rows:
+        # The SAME predicate the gallery's `fetched` flag and its tagged/untagged
+        # filters use. `tags = 'photo'` would miss the 67 live rows that carry
+        # only `animated`/`video`/`gif`, and would count `photo,cat` as untagged.
+        if _has_non_meta_tags(row_tags):
+            continue
+        items.append({
+            'path': p,
+            'name': name,
+            'type': ftype,
+            'width': width or 0,
+            'height': height or 0,
+            'mtime': mtime,
+            'tags': row_tags,
+            'state': untagged_state(tags_found),
+            'found_at': found_at,
+            'folder': untagged_folder(p),
+        })
+
+    counts = {
+        'all': len(items),
+        UNTAGGED_NEVER_FETCHED: sum(1 for i in items if i['state'] == UNTAGGED_NEVER_FETCHED),
+        UNTAGGED_NO_MATCH: sum(1 for i in items if i['state'] == UNTAGGED_NO_MATCH),
+    }
+
+    folder_totals: dict[str, dict] = {}
+    for item in items:
+        bucket = folder_totals.setdefault(
+            item['folder'],
+            {'folder': item['folder'], 'count': 0, UNTAGGED_NEVER_FETCHED: 0, UNTAGGED_NO_MATCH: 0},
+        )
+        bucket['count'] += 1
+        bucket[item['state']] += 1
+    folders = sorted(folder_totals.values(), key=lambda b: (-b['count'], b['folder']))
+
+    selected = [i for i in items if state == 'all' or i['state'] == state]
+    if folder:
+        selected = [i for i in selected if i['folder'] == folder]
+
+    total = len(selected)
+    if per_page:
+        pages = max(1, -(-total // per_page))
+        start = (page - 1) * per_page
+        page_items = selected[start:start + per_page]
+    else:
+        pages = 1
+        page_items = selected
+
+    return {
+        'items': page_items,
+        'page': page,
+        'per_page': per_page,
+        'pages': pages,
+        'total': total,
+        'state': state,
+        'folder': folder,
+        'counts': counts,
+        'folders': folders,
+    }

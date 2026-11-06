@@ -13,6 +13,50 @@ import httpx
 from ..config import HTTP_TIMEOUT_SHORT, proxy_client_kwargs
 
 
+# ── «Без тегов»: the TWO states of a file that carries no real tag ──────────
+#
+# An untagged file can be untagged for two different reasons, and the answer is
+# already on disk: `scan_results` records whether anybody ever ASKED.
+#
+#   · no row at all      → `never_fetched` — the lookup never ran. Nothing is
+#                          known about this file yet.
+#   · tags_found = 0     → `no_match` — both sources answered (mark_tags_not_found
+#                          is only written when the sources were reachable) and
+#                          neither had the MD5.
+#
+# The distinction is NOT derivable from `files`: `tags` alone cannot tell "the
+# sites had nothing" from "nobody asked". It is also not a `tags = 'photo'`
+# string compare — 67 live rows carry only `animated`/`video`/`gif` instead of
+# `photo` and are just as untagged; the tag predicate stays `_has_non_meta_tags`.
+UNTAGGED_NEVER_FETCHED = 'never_fetched'
+UNTAGGED_NO_MATCH = 'no_match'
+UNTAGGED_STATES = (UNTAGGED_NEVER_FETCHED, UNTAGGED_NO_MATCH)
+
+
+def untagged_state(tags_found) -> str:
+    """Map `scan_results.tags_found` (None when there is no row) to a section state.
+
+    Only an explicit negative verdict (`0`) is `no_match`. A positive one on a
+    row that still has no real tags is a verdict that outlived its data (tags
+    cleared by hand, or a save that failed) — that is a file to ASK AGAIN about,
+    so it reports `never_fetched` rather than promising a lookup that produced
+    nothing. Never returns anything outside UNTAGGED_STATES.
+    """
+    return UNTAGGED_NO_MATCH if tags_found == 0 else UNTAGGED_NEVER_FETCHED
+
+
+def untagged_folder(rel_path: str) -> str:
+    """Top-level directory of a media-relative path; '' when the file sits at the root.
+
+    The grouping key of the per-folder totals. Deliberately the first segment
+    and not `files.folder_type`: folder_type is a coarse downloads/gallery
+    classifier, while the owner reads the section as «which directory is not
+    covered».
+    """
+    head, sep, _rest = (rel_path or '').partition('/')
+    return head if sep else ''
+
+
 def _natural_sort_key(s: str) -> list:
     return [int(c) if c.isdigit() else c.lower() for c in re.split(r'(\d+)', s)]
 

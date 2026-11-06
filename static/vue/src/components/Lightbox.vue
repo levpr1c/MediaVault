@@ -137,7 +137,18 @@ const sfwMasked = computed<boolean>(() => isSfwMasked(currentFile.value?.path, '
 
 function revealCurrent(): void {
   const path = currentFile.value?.path
-  if (path) revealFile(path, 'lightbox')
+  if (!path) return
+  revealFile(path, 'lightbox')
+  /**
+   * REVEALING IS A VISUAL ACT AND MUST STAY ONE. The plate's «ОК» lifts the
+   * blur; it does NOT touch `videoVolume` / `muted` / the element's volume, so
+   * a masked video that gets revealed is shown WITH THE SOUND STILL OFF — the
+   * reader asked to see it, not to hear it. What it does instead is point at
+   * the control that would make it audible: the toolbar's mute button pulses
+   * on the frame the picture appears (`hintMuteButton`), because that moment is
+   * exactly when the reader expects audio and there is none.
+   */
+  if (isVideo.value) hintMuteButton()
 }
 
 const positionText = computed(() => {
@@ -207,12 +218,35 @@ const mediaRef = ref<HTMLElement | null>(null)
 const mangaRef = ref<{ prevSpread: () => void; nextSpread: () => void } | null>(null)
 
 /* ─── Video state ─── */
+/**
+ * ───────── SOUND IS OFF UNTIL THE READER ASKS FOR IT ─────────
+ * The owner's rule: a video must NEVER open with sound. The single source of
+ * truth for that is `videoVolume`, and 0 is its INITIAL value, so the very
+ * first video of a session is silent (`muted` is bound off the same ref, see
+ * the `<video>` in the template). "Muted" is not a separate boolean that could
+ * drift from the slider: the toolbar derives its speaker icon from
+ * `videoVolume === 0`, so icon, slider and the element cannot disagree.
+ *
+ * THE RESET IS PER FILE, not per component. `resetVideoAudio()` sets the ref
+ * back to 0 and is called from every entrance to a different file — the
+ * `isOpen` watcher for an open, the `currentIndex` watcher for a navigation —
+ * so an unmute in file A cannot leak into file B. `videoKey` (bumped on the
+ * same navigation watcher) remounts the element, so the fresh one is born with
+ * `muted` already true instead of catching it a frame later.
+ *
+ * The preference for LOUDNESS (`prevVolume`, in the toolbar) survives; the
+ * decision to be MUTED does not. Unmuting is only ever a reader press.
+ */
 const videoPlaying = ref(false)
 const videoCurrentTime = ref(0)
 const videoDuration = ref(0)
-const videoVolume = ref(1)
+const videoVolume = ref(0)
 const videoElement = ref<HTMLVideoElement | null>(null)
 const isVideoFullscreen = ref(false)
+/** Incremented to ask `LightboxToolbar` to pulse its mute button once. */
+const muteHintTick = ref(0)
+/** The first open of the whole session explains itself once; silence after. */
+let muteHintShown = false
 
 /* ─── Drag state (zoom overlay) ─── */
 let lastDragTime = 0
@@ -413,6 +447,13 @@ function onMediaLoad(e: Event) {
     })
   })
 }
+/* Video's `loadeddata`: the size handler, PLUS the mute state is re-asserted on
+ * the element that just became playable. Autoplay can start before a ref is
+ * populated, so the declarative `:muted` binding is not the only belt here. */
+function onVideoLoaded(e: Event): void {
+  onMediaLoad(e)
+  applyVideoAudio()
+}
 /* ─── Волна B: manga media events + video/img error fallbacks ─── */
 function dispatchJrVideoError(file: LightboxFile): void {
   const target = overlayRef.value ?? document
@@ -583,11 +624,34 @@ function seekVideo(value: number) {
   if (video) video.currentTime = value
 }
 function setVideoVolume(value: number) {
-  videoVolume.value = value
-  const media = mediaRef.value
-  if (!media) return
-  const v = media.querySelector('video') as HTMLVideoElement | null
-  if (v) v.volume = value
+  const next = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0
+  videoVolume.value = next
+  applyVideoAudio()
+}
+
+/**
+ * Push `videoVolume` onto the live element. `muted` is what actually silences
+ * output; `volume` is kept equal to the ref so the toolbar's slider and the
+ * element never disagree. Both are written, in that order: a play() started
+ * while muted stays muted even if a stale `volume` would have been audible.
+ */
+function applyVideoAudio() {
+  const v = videoElement.value ?? (mediaRef.value?.querySelector('video') as HTMLVideoElement | null)
+  if (!v) return
+  v.muted = videoVolume.value === 0
+  v.volume = videoVolume.value
+}
+
+/** Called on every file change: sound off again, whatever happened before. */
+function resetVideoAudio() {
+  videoVolume.value = 0
+  applyVideoAudio()
+  nextTick(applyVideoAudio)
+}
+
+/** Ask the toolbar's mute button to blink + pulse once (reduced-motion aware). */
+function hintMuteButton() {
+  muteHintTick.value++
 }
 
 /* ───────── Download / Open source ───────── */
@@ -649,6 +713,8 @@ function onShellEscape() {
 function doOpen(_index: number) {
   resetZoom()
   toolbarHidden.value = true
+  // Every open starts silent, including a re-open of the same file.
+  resetVideoAudio()
   if (!isOpenReady.value) { isOpenReady.value = false; nextTick(() => { isOpenReady.value = true }) }
   cancelHideTimer()
   try { history.pushState({ lightbox: true }, '') } catch { /* noop */ }
@@ -661,9 +727,17 @@ function doOpen(_index: number) {
       else overlay.classList.remove('lb-zoom-from-thumb')
     }
   }
+  const firstVideoOfSession = isVideo.value && !muteHintShown
+  if (firstVideoOfSession) muteHintShown = true
   nextTick(() => {
     initSizeBox()
     preloadImages()
+    // Bell the element up with the reset state even if `loadeddata` is late
+    // (autoplay can start before the ref is populated).
+    applyVideoAudio()
+    // nextTick is what makes the one-time hint land: the toolbar mounts with
+    // the overlay, so a tick bumped earlier would be seen by nobody.
+    if (firstVideoOfSession) hintMuteButton()
     if (contentRO && contentRef.value) {
       contentRO.disconnect()
       contentRO.observe(contentRef.value)
@@ -823,7 +897,12 @@ function onResize() {
 
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
-  if (!open) { stopVideoPlayback(); return }
+  if (!open) {
+    stopVideoPlayback()
+    // A new session gets the one-time explanation again.
+    muteHintShown = false
+    return
+  }
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
@@ -832,6 +911,8 @@ watch(() => props.currentIndex, () => {
   mediaLoaded.value = false
   imgLoadedSet.clear()
   videoKey.value++
+  // Sound off for the NEW file — never inherited from the previous one.
+  resetVideoAudio()
   if (props.isOpen) doOpen(props.currentIndex)
 })
 watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
@@ -969,8 +1050,9 @@ onUnmounted(() => {
               :src="mediaUrl"
               :poster="videoPoster"
               autoplay
+              :muted="videoVolume === 0"
               style="max-width:100%;max-height:100%;display:block;object-fit:contain"
-              @loadeddata="onMediaLoad"
+              @loadeddata="onVideoLoaded"
               @timeupdate="(e) => { const v = e.target as HTMLVideoElement; videoCurrentTime = v.currentTime; videoDuration = v.duration || 0 }"
               @play="videoPlaying = true"
               @pause="videoPlaying = false"
@@ -1012,6 +1094,7 @@ onUnmounted(() => {
             :videoCurrentTime
             :videoDuration
             :videoVolume
+            :muteHintTick
             :currentFile
             :downloadLabelFn="toolbarDownloadLabelFn"
             @zoom-toggle="toggleZoom"
@@ -1084,6 +1167,7 @@ onUnmounted(() => {
                 :poster="page.poster ? _mediaUrlFn(page.poster) : undefined"
                 class="zoom-overlay-img"
                 controls
+                muted
                 @mousedown="onOverlayMouseDown"
                 @error="onZoomOverlayVideoError"
               />
@@ -1129,6 +1213,7 @@ onUnmounted(() => {
         :videoCurrentTime
         :videoDuration
         :videoVolume
+        :muteHintTick
         :currentFile
         :downloadLabelFn="toolbarDownloadLabelFn"
         @zoom-toggle="toggleZoom"

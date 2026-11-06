@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
@@ -26,6 +26,9 @@ const props = defineProps<{
   videoCurrentTime: number
   videoDuration: number
   videoVolume: number
+  /** Bumped by the host when the mute button should draw attention (a masked
+   *  video was just revealed, or the session's first video opened). */
+  muteHintTick?: number
   currentFile?: { path?: string; [key: string]: unknown } | null
   downloadLabelFn?: ((file: Record<string, unknown>) => string) | null
 }>()
@@ -59,15 +62,26 @@ function formatTime(s: number): string {
 
 /* ───────── Mute state ───────── */
 
-const isMuted = ref(false)
+/**
+ * MUTED IS NOT THIS COMPONENT'S DECISION. The host owns it, as
+ * `videoVolume === 0` (see the state block in `Lightbox.vue`): videos open
+ * silent, every file change resets it to 0, and only a reader press changes
+ * it. Deriving the icon instead of keeping a local boolean is what makes the
+ * reset VISIBLE — the old local `isMuted` stayed `false` while the host's
+ * volume was 0, so the first silent video showed a "sound is on" speaker.
+ *
+ * `prevVolume` is the one thing that survives: it remembers how loud the
+ * reader likes it, so unmuting restores that level. Loudness persists, silence
+ * does not.
+ */
+const isMuted = computed(() => props.videoVolume <= 0)
 const prevVolume = ref(1)
 
 function toggleMute(): void {
   if (isMuted.value) {
-    isMuted.value = false
-    emit('video-volume', prevVolume.value)
+    // Never restore 0 — that would emit "unmute" and change nothing.
+    emit('video-volume', prevVolume.value > 0 ? prevVolume.value : 1)
   } else {
-    isMuted.value = true
     prevVolume.value = props.videoVolume
     emit('video-volume', 0)
   }
@@ -108,10 +122,56 @@ function scheduleVolClose(): void {
   }, 1500)
 }
 
+/* ───────── "The sound is off" hint ───────── */
+
+/**
+ * Two beats of blink + scale ON THE MUTE BUTTON ITSELF, because the button is
+ * the thing the reader has to press: the animation points at the control, it
+ * does not decorate the frame with a badge, a toast or a caption. 2 × 220ms =
+ * 440ms total (keyframes `lb-vol-hint` below). Both halves of the reduced-
+ * motion gate are real:
+ *   1. JS — under `prefers-reduced-motion: reduce` the class is never applied,
+ *   2. CSS — a `@media (prefers-reduced-motion: reduce)` block neutralises the
+ *      animation as well, so a stale class cannot animate anyone either.
+ * The tick is a nonce shared across instances (`lastHintTick` is module-
+ * scoped): entering zoom swaps the toolbar component, and without it the new
+ * instance would replay a hint that already played.
+ */
+const HINT_MS = 440
+let lastHintTick = 0
+
+const hintActive = ref(false)
+let hintTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearHint(): void {
+  if (hintTimer) {
+    clearTimeout(hintTimer)
+    hintTimer = null
+  }
+  hintActive.value = false
+}
+
+watch(
+  () => props.muteHintTick ?? 0,
+  (tick) => {
+    if (tick <= lastHintTick) return
+    lastHintTick = tick
+    if (reduceMotion.value) return
+    clearHint()
+    hintActive.value = true
+    hintTimer = setTimeout(clearHint, HINT_MS)
+  },
+  { immediate: true },
+)
+
 onBeforeUnmount(() => {
   if (volTimer) {
     clearTimeout(volTimer)
     volTimer = null
+  }
+  if (hintTimer) {
+    clearTimeout(hintTimer)
+    hintTimer = null
   }
 })
 </script>
@@ -194,7 +254,16 @@ onBeforeUnmount(() => {
         @mouseenter="openVol"
         @mouseleave="scheduleVolClose"
       >
-        <button class="lb-vol-btn" @click.stop="toggleMute" :title="isMuted ? 'Unmute' : 'Mute'">
+        <button
+          class="lb-vol-btn"
+          :class="{ 'lb-vol-btn--hint': hintActive }"
+          @click.stop="toggleMute"
+          :title="isMuted ? 'Unmute' : 'Mute'"
+          :aria-label="isMuted ? 'Unmute' : 'Mute'"
+          :aria-pressed="isMuted ? 'false' : 'true'"
+          :data-muted="isMuted ? 'true' : 'false'"
+          data-testid="lb-mute"
+        >
           <PhSpeakerSimpleSlash v-if="isMuted" :size="16" weight="bold" />
           <PhSpeakerSimpleHigh v-else :size="16" weight="bold" />
         </button>
@@ -331,6 +400,32 @@ onBeforeUnmount(() => {
 .lb-vol-btn:hover {
   background: rgba(255,255,255,.12);
   color: #fff;
+}
+
+/* «The sound is off» hint: two beats of blink + scale on the button itself.
+ * 220ms per beat, 2 iterations = 440ms (HINT_MS in the script keeps the
+ * class-removal timer in step with this). `transform-origin: center` reuses
+ * the 24px hit box, so the pulse grows around a control that does not move —
+ * nothing in the toolbar is reflowed. Motion is opt-out twice: the class is
+ * never applied under reduce (JS), and this block's reduced-motion twin
+ * neutralises it anyway. */
+@keyframes lb-vol-hint {
+  0%   { transform: scale(1);    background: rgba(255,255,255,0);    color: rgba(255,255,255,.8); }
+  45%  { transform: scale(1.28); background: rgba(255,255,255,.22);  color: #fff; }
+  100% { transform: scale(1);    background: rgba(255,255,255,0);    color: rgba(255,255,255,.8); }
+}
+
+.lb-vol-btn--hint {
+  animation: lb-vol-hint 220ms ease-in-out 2;
+  transform-origin: center;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lb-vol-btn--hint {
+    animation: none;
+    transform: none;
+  }
 }
 
 .lb-video-seek::-webkit-slider-thumb, .lb-volume-slider::-webkit-slider-thumb {

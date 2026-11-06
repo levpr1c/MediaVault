@@ -140,12 +140,14 @@ MediaVault/
   `init_plugins()` call in `create_app()` were deleted. Nothing was ever installed, so the manager was
   always `None` and every consumer already skipped its plugin branch — the path was dead in production, and the admin Plugins View had gone with `ebfd80d`.
   Consequences to remember: the AST guard and the TOFU manifest no longer exist (nothing to guard —
-  do NOT reintroduce a plugin exec path without them), the plugin-only admin endpoints
-  (`/api/admin/plugins`, `.../{name}/toggle`, `/api/admin/plugin-credentials`) are 404, and three
-  SPA-facing endpoints survive as refusals that return exactly what they returned with no plugin
-  installed: `/api/content-mgmt/plugin-sources` → `{'sources': []}`,
-  `/api/content-mgmt/search/plugin-gallery` and `.../download-plugin-async` → 503
-  `plugin for site "x" not available`. Site identity is `src/sources/` (`get`, `is_comics`).
+  do NOT reintroduce a plugin exec path without them), and the plugin-only admin endpoints
+  (`/api/admin/plugins`, `.../{name}/toggle`, `/api/admin/plugin-credentials`) are 404. The three
+  SPA-facing refusal endpoints that survived the deletion are **gone too** (`d7430a1`):
+  `/api/content-mgmt/plugin-sources`, `/api/content-mgmt/search/plugin-gallery` and
+  `.../download-plugin-async` were cut together with every client branch that called them
+  (`hooks/usePlugins.ts` → `hooks/sourceLabels.ts`, `fetchPluginGallery`, `downloadPlugin`), because
+  their callers were as dead as the endpoints — `plugin-sources` always answered `{'sources': []}`,
+  so the gallery branch never ran. Site identity is `src/sources/` (`get`, `is_comics`).
 - **No credential encryption.** Optional OS keyring (`credential_store.py:18`) else plaintext in
   settings.json; `os.chmod 0600` at `config.py:255` wrapped in `contextlib.suppress(OSError)`.
 - **DB path is hardcoded** `~/.local/share/MediaVault/MediaVaultDataBase.db` (`config.py:27-28`).

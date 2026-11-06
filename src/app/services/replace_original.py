@@ -25,8 +25,9 @@ Boundaries that must not be loosened:
   * credentials come from `ApiRawBackend._creds('rule34', settings)`, the same helper
     `src/backends/api_raw.py` uses — not re-implemented here.
 
-Экспорт: SampleCandidate, OriginalInfo, ReplaceOutcome, parse_sample_name,
-         sample_id_for, find_samples, lookup_original, replace_with_original
+Экспорт: SampleCandidate, OriginalInfo, LookupResult, ReplaceOutcome, parse_sample_name,
+         sample_name_hash, sample_id_for, find_samples, lookup_original,
+         lookup_by_post_id, resolve_manual, replace_with_original
 """
 
 import asyncio
@@ -63,14 +64,40 @@ from .media_helpers import compute_dhash, get_image_dimensions
 from .trash import restore as restore_from_trash
 from .trash import trash_file
 
-# `sample_` + exactly 32 hex + a dot + an extension. 40-hex siblings exist on the live
-# corpus (old sha1-named previews, 24 of 27 rows as of 2026-11-04) and are NOT matched
-# on purpose: there is no md5 to query the API with, so they can never be replaced.
-_SAMPLE_RE = re.compile(r'^sample_([0-9a-fA-F]{32})\.([A-Za-z0-9]{1,8})$')
+# `sample_` + exactly 32 hex + an optional browser-duplicate suffix `(N)` + a dot and
+# an extension. The suffix is real on the live corpus — `sample_<md5>(1).jpg` is what
+# Firefox writes when the same preview is downloaded twice, and its token IS a valid
+# md5. Refusing it would hide a replacable file behind a dead row, so it is stripped.
+# 40-hex siblings (23 of the 27 live rows) are NOT matched: that token is a SOURCE-side
+# SHA-1 identity, not an md5, so there is nothing to send to `tags=md5:`.
+_SAMPLE_RE = re.compile(r'^sample_([0-9a-fA-F]{32})(?:\(\d+\))?\.([A-Za-z0-9]{1,8})$')
+
+# Any `sample_<hex>(N).<ext>`, md5 or not — used to CLASSIFY (and to list) the rows
+# that can never be replaced, never to address one.
+_SAMPLE_ANY_RE = re.compile(r'^sample_([0-9a-fA-F]+)(?:\(\d+\))?\.([A-Za-z0-9]{1,8})$')
 
 RULE34_API = 'https://api.rule34.xxx/index.php'
 RULE34_SITE = 'rule34'
 TRASH_REASON = 'replaced_by_original'
+
+#: Why a lookup produced no original. The modal needs these apart: "the site does not
+#: have it" and "my proxy timed out" look identical when both collapse into `None`,
+#: and that is exactly how the feature read as broken on 2026-11-06.
+REASON_NO_CREDENTIALS = 'no_credentials'
+REASON_NETWORK = 'network_error'
+REASON_NOT_ON_SITE = 'not_on_site'
+REASON_BAD_PAYLOAD = 'bad_payload'
+#: `resolve_manual` refusals: the field accepted neither a post id nor a usable URL.
+REASON_INVALID_VALUE = 'invalid_value'
+REASON_BLOCKED_URL = 'blocked_url'
+
+#: Transport retries. Three attempts with a 0.5 s / 1 s backoff is the same shape as
+#: `_proxy_with_retry` in `routes/media.py` (five attempts, growing timeout) but kept
+#: short because the modal is waiting: 3 x 15 s worst case, and a SOCKS handshake that
+#: failed once usually succeeds on the immediate retry. A blank 200 is NOT retried —
+#: that is rule34's honest miss, and asking again only makes the answer slower.
+_LOOKUP_ATTEMPTS = 3
+_LOOKUP_BACKOFF_SEC = 0.5
 
 #: Hard cap on one downloaded original. 64 MiB: an order of magnitude above the largest
 #: booru original in the live corpus, small enough that a hostile/looping response can
@@ -108,6 +135,24 @@ class OriginalInfo:
 
 
 @dataclass(frozen=True)
+class LookupResult:
+    """One remote lookup: the original, or the reason there is none.
+
+    `attempts` is how many HTTP requests were actually made — 1 on a clean hit or an
+    honest blank 200, `_LOOKUP_ATTEMPTS` when the network kept failing. An `original`
+    and a `reason` are mutually exclusive.
+    """
+
+    original: OriginalInfo | None = None
+    reason: str | None = None
+    attempts: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return self.original is not None
+
+
+@dataclass(frozen=True)
 class ReplaceOutcome:
     """Result of a replacement. `ok=False` carries a snake_case reason, nothing moved."""
 
@@ -125,13 +170,31 @@ class ReplaceOutcome:
 
 
 def parse_sample_name(name: str) -> str | None:
-    """Lowercase HASH out of `sample_<32-hex>.<ext>`, or None when the name is not one.
+    """Lowercase HASH out of `sample_<32-hex>(N).<ext>`, or None when not that shape.
 
     Basename in, hash out — never a path. Case-insensitive in, lowercase out, because
     the value is fed to `tags=md5:<hash>` and every other md5 in the project is lower.
+    A trailing `(1)`-style browser-duplicate suffix is stripped: it belongs to the
+    local download, not to the source token.
     """
     m = _SAMPLE_RE.match(os.path.basename(name or ''))
     return m.group(1).lower() if m else None
+
+
+def sample_name_hash(name: str) -> tuple[str, bool] | None:
+    """`(hash, replaceable)` for ANY `sample_<hex>(N).<ext>` name, or None.
+
+    `replaceable` is True only for the 32-hex md5 shape. The 40-hex siblings are named
+    samples too, yet their token is a source-side SHA-1 identity — nothing to send to
+    `tags=md5:` and no site recorded on the row — so they are surfaced as
+    "cannot be replaced" instead of being silently dropped (which is why the modal
+    used to show 3 rows out of 27).
+    """
+    m = _SAMPLE_ANY_RE.match(os.path.basename(name or ''))
+    if m is None:
+        return None
+    token = m.group(1).lower()
+    return token, len(token) == 32
 
 
 def sample_id_for(rel_path: str) -> str:
@@ -181,16 +244,22 @@ def _media_roots(settings: dict) -> list[str]:
 
 
 def _scan_roots(roots: list[str], media: str) -> list[SampleCandidate]:
-    """Sync walk + measurement. Runs in a worker thread (`os.walk` + PIL are blocking)."""
+    """Sync walk + measurement. Runs in a worker thread (`os.walk` + PIL are blocking).
+
+    Matches EVERY `sample_<hex>(N).<ext>` name, not only the md5-shaped ones: the UI
+    must be able to say why 23 of 27 rows cannot be looked up, and a file the walker
+    cannot see is a file the modal cannot explain.
+    """
 
     found: list[SampleCandidate] = []
     for root in roots:
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
             for filename in sorted(filenames):
-                sample_hash = parse_sample_name(filename)
-                if sample_hash is None:
+                parsed = sample_name_hash(filename)
+                if parsed is None:
                     continue
+                sample_hash, _replaceable = parsed
                 full = os.path.join(dirpath, filename)
                 try:
                     st = os.stat(full)
@@ -217,11 +286,14 @@ def _scan_roots(roots: list[str], media: str) -> list[SampleCandidate]:
 
 
 async def find_samples(settings: dict | None = None) -> list[SampleCandidate]:
-    """Every `sample_<32-hex>.<ext>` file under the configured media roots.
+    """Every `sample_<hash>(N).<ext>` file under the configured media roots.
 
     Walks the filesystem, not the DB: a preview that exists on disk but was never
-    indexed still shows up (the route drops it, because it has no stable id). Returns
-    `[]` — never raises — when the library is unconfigured or unreadable.
+    indexed still shows up, and so do the 40-hex (SHA-1-named) previews that cannot be
+    looked up — the route labels those instead of pretending they do not exist.
+    `candidate.hash` is the token from the name; `len(hash) == 32` is the only shape
+    that can be queried (`tags=md5:`). Returns `[]` — never raises — when the library
+    is unconfigured or unreadable.
     """
     if settings is None:
         settings = load_settings()
@@ -254,58 +326,104 @@ def _is_http_url(url: str) -> bool:
     return isinstance(url, str) and url.lower().startswith(('http://', 'https://'))
 
 
-async def lookup_original(candidate: SampleCandidate, settings: dict | None = None) -> OriginalInfo | None:
-    """Ask the source API for the post whose md5 is the preview's filename token.
+async def _request_with_retry(
+    params: dict[str, str], settings: dict, label: str
+) -> tuple[httpx.Response | None, str | None, int]:
+    """One rule34 query, retried on transport failures and 5xx/429.
 
-    Returns None (with a `log_*` line, never an exception) for: missing credentials,
-    an empty result — rule34 answers a miss with a BLANK 200, not with `[]` — an HTTP
-    error, a non-JSON body, and a payload without a usable `file_url`.
+    Returns `(response, reason, attempts)`; `reason` is set only when every attempt
+    failed, and `response` is set for anything the API actually answered (a 200, or a
+    4xx that is an answer rather than a hiccup). Backoff is exponential from
+    `_LOOKUP_BACKOFF_SEC` — a proxy that dropped one TLS handshake is back in ~0.5 s.
     """
-    if settings is None:
-        settings = load_settings()
+    reason: str | None = None
+    for attempt in range(1, _LOOKUP_ATTEMPTS + 1):
+        try:
+            async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
+                response = await client.get(
+                    RULE34_API, params=params, headers={'User-Agent': UA},
+                    timeout=BACKEND_REQUEST_TIMEOUT,
+                )
+        except httpx.TransportError as e:
+            # Timeouts, DNS, and the SOCKS5 `start_tls.failed ConnectTimeout` the owner
+            # hit through his local proxy — all of them are transient by nature.
+            reason = REASON_NETWORK
+            log_warning(
+                'samples: rule34 lookup %s attempt %d/%d failed: %r',
+                label, attempt, _LOOKUP_ATTEMPTS, e,
+            )
+        except Exception as e:  # an unusable proxy URL, a bug in httpx — retrying is pointless
+            log_error('samples: rule34 lookup %s could not be attempted: %r', label, e)
+            return None, REASON_NETWORK, attempt
+        else:
+            if response.status_code == 200:
+                return response, None, attempt
+            if response.status_code != 429 and response.status_code < 500:
+                # 401/403 are the API refusing the key, not a network failure: report
+                # them as `no_credentials` further down rather than hammering it.
+                return response, None, attempt
+            reason = REASON_NETWORK
+            log_warning(
+                'samples: rule34 lookup %s attempt %d/%d returned HTTP %d',
+                label, attempt, _LOOKUP_ATTEMPTS, response.status_code,
+            )
+        if attempt < _LOOKUP_ATTEMPTS:
+            await asyncio.sleep(_LOOKUP_BACKOFF_SEC * (2 ** (attempt - 1)))
+    return None, reason, _LOOKUP_ATTEMPTS
 
+
+async def _lookup_by_tag_query(tag_query: str, settings: dict, label: str) -> LookupResult:
+    """Shared body of the two API lookups: `tags=md5:<hash>` and `tags=id:<n>`.
+
+    Never raises. Every failure carries a reason the modal can print —
+
+    * `no_credentials` — settings has no rule34 uid/key, or the API answered 401/403;
+    * `network_error` — transport failure (or 5xx/429) after `_LOOKUP_ATTEMPTS` tries;
+    * `not_on_site` — rule34's miss: a blank 200 or an empty `[]`;
+    * `bad_payload` — a 200 that is not JSON, not a list, or has no usable `file_url`.
+    """
     creds = ApiRawBackend._creds(RULE34_SITE, settings)
     uid = str(creds.get('uid') or '')
     key = str(creds.get('key') or '')
     if not uid or not key:
-        log_warning('samples: rule34 credentials missing, cannot look up md5:%s', candidate.hash)
-        return None
+        log_warning('samples: rule34 credentials missing, cannot look up %s', label)
+        return LookupResult(reason=REASON_NO_CREDENTIALS)
 
     params = {
         'page': 'dapi', 's': 'post', 'q': 'index', 'json': '1', 'limit': '1',
-        'tags': f'md5:{candidate.hash}',
+        'tags': tag_query,
         'user_id': uid, 'api_key': key, 'fields': 'tag_info',
     }
-    try:
-        async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
-            r = await client.get(
-                RULE34_API, params=params, headers={'User-Agent': UA},
-                timeout=BACKEND_REQUEST_TIMEOUT,
-            )
-    except Exception as e:  # never propagate a network failure into the modal
-        log_error('samples: rule34 lookup failed md5=%s: %r', candidate.hash, e)
-        return None
+    response, reason, attempts = await _request_with_retry(params, settings, label)
+    if reason is not None:
+        log_error('samples: rule34 lookup failed %s after %d attempts: %s', label, attempts, reason)
+        return LookupResult(reason=reason, attempts=attempts)
+    if response is None:  # defensive: the helper only returns None with a reason
+        return LookupResult(reason=REASON_NETWORK, attempts=attempts)
 
-    if r.status_code != 200:
-        log_error('samples: rule34 lookup md5=%s returned HTTP %d', candidate.hash, r.status_code)
-        return None
-    if not r.text.strip():
-        log_info('samples: no rule34 post for md5:%s (blank 200 = a miss)', candidate.hash)
-        return None
+    if response.status_code in (401, 403):
+        log_error('samples: rule34 refused the credentials (HTTP %d) for %s', response.status_code, label)
+        return LookupResult(reason=REASON_NO_CREDENTIALS, attempts=attempts)
+    if response.status_code != 200:
+        log_error('samples: rule34 lookup %s returned HTTP %d', label, response.status_code)
+        return LookupResult(reason=REASON_BAD_PAYLOAD, attempts=attempts)
+    if not response.text.strip():
+        log_info('samples: no rule34 post for %s (blank 200 = a miss)', label)
+        return LookupResult(reason=REASON_NOT_ON_SITE, attempts=attempts)
     try:
-        data = r.json()
+        data = response.json()
     except ValueError:
-        log_error('samples: rule34 lookup md5=%s returned a non-JSON body', candidate.hash)
-        return None
+        log_error('samples: rule34 lookup %s returned a non-JSON body', label)
+        return LookupResult(reason=REASON_BAD_PAYLOAD, attempts=attempts)
     if not isinstance(data, list) or not data or not isinstance(data[0], dict):
-        log_info('samples: no rule34 post for md5:%s', candidate.hash)
-        return None
+        log_info('samples: no rule34 post for %s', label)
+        return LookupResult(reason=REASON_NOT_ON_SITE, attempts=attempts)
 
     post = data[0]
     url = str(post.get('file_url') or '')
     if not _is_http_url(url):
-        log_warning('samples: rule34 post for md5:%s has no usable file_url', candidate.hash)
-        return None
+        log_warning('samples: rule34 post for %s has no usable file_url', label)
+        return LookupResult(reason=REASON_BAD_PAYLOAD, attempts=attempts)
 
     raw_tag_info = post.get('tag_info')
     tag_info = ApiRawBackend._parse_r34_tag_info(raw_tag_info) if raw_tag_info else {}
@@ -320,8 +438,56 @@ async def lookup_original(candidate: SampleCandidate, settings: dict | None = No
         width=_as_int(post.get('width')),
         height=_as_int(post.get('height')),
     )
-    log_info('samples: md5:%s → rule34 post %s (%d tags)', candidate.hash, original.post_id or '?', len(original.tags))
-    return original
+    log_info('samples: %s → rule34 post %s (%d tags)', label, original.post_id or '?', len(original.tags))
+    return LookupResult(original=original, attempts=attempts)
+
+
+async def lookup_original(candidate: SampleCandidate, settings: dict | None = None) -> LookupResult:
+    """Ask the source API for the post whose md5 is the preview's filename token."""
+    if settings is None:
+        settings = load_settings()
+    return await _lookup_by_tag_query(f'md5:{candidate.hash}', settings, f'md5:{candidate.hash}')
+
+
+async def lookup_by_post_id(post_id: str, settings: dict | None = None) -> LookupResult:
+    """Ask the source API for one post BY ID — the manual fallback for a missing md5.
+
+    `post_id` must already be digits (the caller validates it): this is a query, not a
+    URL, so it goes through the same credential + retry pipeline as the md5 lookup.
+    """
+    if settings is None:
+        settings = load_settings()
+    return await _lookup_by_tag_query(f'id:{post_id}', settings, f'id:{post_id}')
+
+
+async def resolve_manual(value: str, settings: dict | None = None) -> LookupResult:
+    """Resolve a user-supplied original: a bare rule34 post id, or an http(s) URL.
+
+    The two shapes are validated differently on purpose:
+
+    * digits → `tags=id:<n>` through the authenticated, retried API client, so the
+      answer carries the real file URL, dimensions and tags;
+    * an absolute http(s) URL → checked against `_validate_download_url` (the SSRF gate
+      `services/download_original` owns) BEFORE it is returned, and checked AGAIN
+      inside `_download_to_temp`. A string typed into a form never reaches the
+      downloader unchecked.
+
+    Anything else is `invalid_value`; a URL the gate refuses is `blocked_url`.
+    """
+    if settings is None:
+        settings = load_settings()
+
+    value = (value or '').strip()
+    if not value:
+        return LookupResult(reason=REASON_INVALID_VALUE)
+    if value.isdigit():
+        return await lookup_by_post_id(value, settings)
+    if not _is_http_url(value):
+        return LookupResult(reason=REASON_INVALID_VALUE)
+    if not (await asyncio.to_thread(_validate_download_url, value)):
+        log_warning('samples: manual URL refused by the SSRF gate: %s', value)
+        return LookupResult(reason=REASON_BLOCKED_URL)
+    return LookupResult(original=OriginalInfo(url=value, site='manual'), attempts=0)
 
 
 # ── Замена ──

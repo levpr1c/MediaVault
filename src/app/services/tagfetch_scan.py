@@ -28,13 +28,7 @@ from ..database import (
     _has_non_meta_tags,
     find_file_in_db,
 )
-from ..helpers import (
-    log_debug,
-    log_debug_green,
-    log_debug_red,
-    log_error,
-    log_info,
-)
+from ..logging_setup import get_logger
 from ..services.media_helpers import (
     _md5_from_filename,
     compute_md5,
@@ -50,6 +44,8 @@ from ..tasks.scan import (
     was_tags_not_found,
 )
 from ..tasks.tagfetch_gallery import _do_lookup
+
+log = get_logger(__name__)
 
 
 # Lookups buffered ahead of the consumer: caps peak memory without
@@ -107,7 +103,7 @@ async def _tcp_probe(host: str, timeout: float = _SOURCE_PROBE_TIMEOUT) -> bool:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            log_debug('source probe: %s unreachable via configured proxy: %r', host, e)
+            log.debug('source probe: unreachable via configured proxy', host=host, error=repr(e))
             return False
         return True
 
@@ -116,7 +112,7 @@ async def _tcp_probe(host: str, timeout: float = _SOURCE_PROBE_TIMEOUT) -> bool:
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        log_debug('source probe: %s unreachable: %r', host, e)
+        log.debug('source probe: unreachable', host=host, error=repr(e))
         return False
     writer.close()
     with contextlib.suppress(Exception):
@@ -140,7 +136,7 @@ async def source_reachable(site: str) -> bool:
     reachable = await _tcp_probe(host)
     _SOURCE_PROBE_CACHE[site] = (now, reachable)
     if not reachable:
-        log_error('source probe: %s (%s) unreachable — verdicts withheld, not recorded as misses', site, host)
+        log.error('source probe: unreachable — verdicts withheld, not recorded as misses', site=site, host=host)
     return reachable
 
 
@@ -187,19 +183,19 @@ async def auto_scan_generator(paths: list[str], scan_type: str, total_all: int, 
 
         items_to_lookup = []
         for idx, rel_path in enumerate(paths, 1):
-            log_debug('[Tagfetch] auto_scan: file=%s progress=%d/%d', os.path.basename(rel_path), idx, total)
+            log.debug('[Tagfetch] auto_scan: file progress', file=os.path.basename(rel_path), index=idx, total=total)
             try:
                 filepath = _safe_media_path(rel_path, settings)
                 if not filepath or not os.path.exists(filepath):
                     yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "not_found"})}\n\n'
-                    log_info('auto_scan[%d/%d] %s: skipped not_found', idx, total, os.path.basename(rel_path))
+                    log.info('auto_scan: skipped not_found', index=idx, total=total, file=os.path.basename(rel_path))
                     skipped += 1
                     continue
 
                 existing = await find_file_in_db(rel_path)
                 if existing and _has_non_meta_tags(existing['tags']):
                     yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "has_tags"})}\n\n'
-                    log_info('auto_scan[%d/%d] %s: skipped has_tags', idx, total, os.path.basename(rel_path))
+                    log.info('auto_scan: skipped has_tags', index=idx, total=total, file=os.path.basename(rel_path))
                     skipped += 1
                     continue
 
@@ -210,7 +206,7 @@ async def auto_scan_generator(paths: list[str], scan_type: str, total_all: int, 
                 skip, reason = await should_skip_scan(rel_path)
                 if skip:
                     yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": reason})}\n\n'
-                    log_info('auto_scan[%d/%d] %s: skipped %s', idx, total, os.path.basename(rel_path), reason)
+                    log.info('auto_scan: skipped', index=idx, total=total, file=os.path.basename(rel_path), reason=reason)
                     skipped += 1
                     continue
 
@@ -232,7 +228,7 @@ async def auto_scan_generator(paths: list[str], scan_type: str, total_all: int, 
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                log_error('auto_scan[%d/%d] ERROR (pre-filter) %s: %s', idx, total, rel_path, e)
+                log.error('auto_scan: ERROR (pre-filter)', index=idx, total=total, path=rel_path, error=e)
                 errors += 1
 
         # HTTP-lookup'и: максимум 4 одновременных (как было в ThreadPoolExecutor).
@@ -313,18 +309,19 @@ async def auto_scan_generator(paths: list[str], scan_type: str, total_all: int, 
                 }
                 yield f'data: {json.dumps(result_data)}\n\n'
                 tried, counts = _auto_scan_counts(result)
-                log_info(
-                    'auto_scan[%d/%d] %s: %s → %d tags (artist:%d, character:%d, copyright:%d, general:%d, meta:%d)',
-                    idx, total, os.path.basename(rel_path), tried, found_count,
-                    counts['artist'], counts['character'], counts['copyright'],
-                    counts['general'], counts['meta'],
+                log.info(
+                    'auto_scan: lookup result',
+                    index=idx, total=total, file=os.path.basename(rel_path), tried=tried, tags=found_count,
+                    artist=counts['artist'], character=counts['character'], copyright=counts['copyright'],
+                    general=counts['general'], meta=counts['meta'],
                 )
                 if found_count > 0:
-                    log_debug_green('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                    log.debug('auto_scan: RESULT found tags', index=idx, total=total, found=found_count, path=rel_path)
                 elif unreachable:
-                    log_error('auto_scan[%d/%d] UNREACHABLE %s (%s) — verdict withheld, will retry', idx, total, os.path.basename(rel_path), '+'.join(unreachable))
+                    log.error('auto_scan: UNREACHABLE — verdict withheld, will retry', index=idx, total=total,
+                              file=os.path.basename(rel_path), sites='+'.join(unreachable))
                 else:
-                    log_debug_red('auto_scan[%d/%d] RESULT found=%d tags: %s', idx, total, found_count, rel_path)
+                    log.debug('auto_scan: RESULT found tags', index=idx, total=total, found=found_count, path=rel_path)
                 if result['has_tags']:
                     saved += 1
                 elif unreachable:
@@ -340,13 +337,15 @@ async def auto_scan_generator(paths: list[str], scan_type: str, total_all: int, 
                 raise
             except Exception as e:
                 current = None
-                log_error('auto_scan[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
+                log.error('auto_scan: ERROR', index=idx, total=total, path=rel_path, error=e)
                 yield f'data: {json.dumps({"type": "file_error", "index": idx, "total": total, "path": rel_path, "name": os.path.basename(rel_path), "error": type(e).__name__})}\n\n'
                 errors += 1
 
         yield f'data: {json.dumps({"type": "done", "saved": saved, "errors": errors, "skipped": skipped, "unreachable": unreachable_count, "total": total})}\n\n'
-        log_info('auto_scan done: saved=%d errors=%d skipped=%d unreachable=%d total=%d', saved, errors, skipped, unreachable_count, total)
-        log_debug('[Tagfetch] auto_scan: complete, total=%d success=%d failed=%d skipped=%d unreachable=%d', total, saved, errors, skipped, unreachable_count)
+        log.info('auto_scan: done', saved=saved, errors=errors, skipped=skipped,
+                 unreachable=unreachable_count, total=total)
+        log.debug('[Tagfetch] auto_scan: complete', total=total, success=saved, failed=errors,
+                  skipped=skipped, unreachable=unreachable_count)
     except GeneratorExit:
         # Отключение клиента — отменяем незавершённые lookup-задачи,
         # чтобы не оставлять «Task was destroyed» в логе.

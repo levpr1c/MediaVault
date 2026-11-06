@@ -22,7 +22,7 @@ from ..database import (
     find_file_in_db,
     get_async_session,
 )
-from ..helpers import log_error, log_info
+from ..logging_setup import get_logger
 from ..services.cache import invalidate_tag_read_caches
 from ..services.media_helpers import (
     compute_md5,
@@ -38,6 +38,8 @@ from ..tasks.scan import (
     mark_tags_found,
     mark_tags_not_found,
 )
+
+log = get_logger(__name__)
 
 
 async def save_file(rel_path: str, tags_str: str, source: str) -> dict | JSONResponse:
@@ -150,8 +152,8 @@ async def save_file(rel_path: str, tags_str: str, source: str) -> dict | JSONRes
                     if not isinstance(payload, dict) or payload.get('error'):
                         silent.append(site)
                 if silent:
-                    log_info('save_file path=%s: source unreachable (%s) — verdict withheld',
-                             rel_path, '+'.join(silent))
+                    log.info('save_file: source unreachable — verdict withheld',
+                             path=rel_path, sites='+'.join(silent))
                 else:
                     await ensure_scan_results_table()
                     await mark_tags_not_found(rel_path)
@@ -222,7 +224,7 @@ async def save_all_fetched(paths: list[str], dry_run: bool) -> dict | JSONRespon
     if not paths or not media_dir:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
 
-    log_info('save_all_fetched starting: %d paths, dry_run=%s', len(paths), dry_run)
+    log.info('save_all_fetched: starting', paths=len(paths), dry_run=dry_run)
 
     browse_status_cache.clear()
     results = []
@@ -279,7 +281,7 @@ async def save_all_fetched(paths: list[str], dry_run: bool) -> dict | JSONRespon
             result['saved'] = True
             saved_count += 1
         except Exception as e:
-            log_error('save_all error path=%s: %s', rel_path, e)
+            log.error('save_all: error', path=rel_path, error=e)
         results.append(result)
 
     return {'results': results, 'saved': saved_count, 'total': len(paths)}

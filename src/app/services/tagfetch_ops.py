@@ -24,7 +24,7 @@ from ..database import (
     find_file_in_db,
     get_async_session,
 )
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..services.cache import invalidate_tag_read_caches, tag_read_cache
 from ..services.tagfetch_helpers import (
     UNTAGGED_NEVER_FETCHED,
@@ -47,6 +47,8 @@ from ..tasks.scan import (
     mark_tags_found,
     mark_tags_not_found,
 )
+
+log = get_logger(__name__)
 
 
 async def check_status(paths: list[str]) -> dict:
@@ -99,7 +101,7 @@ async def check_status(paths: list[str]) -> dict:
                 for row in result_q.fetchall():
                     found_map[row[0]] = {'path': row[0], 'name': row[1], 'tags': row[2] or '', 'type': row[3]}
         except Exception as _exc:
-            log_error('check_status suppressed Exception: %s', _exc)
+            log.error('check_status suppressed Exception', error=_exc)
 
     scan_found: set[str] = set()
     scan_not_found: set[str] = set()
@@ -118,7 +120,7 @@ async def check_status(paths: list[str]) -> dict:
                     else:
                         scan_not_found.add(row[0])
         except Exception as _exc:
-            log_error('check_status suppressed Exception: %s', _exc)
+            log.error('check_status suppressed Exception', error=_exc)
 
     for p in uncached:
         status = 'no_tags'
@@ -204,16 +206,16 @@ async def categories_post(data: dict) -> dict | JSONResponse:
             elif action == 'add_tag':
                 tag_name = data.get('tag_name') or data.get('tag')
                 cat_name = data.get('cat_name') or data.get('category')
-                log_debug('[Tagfetch] add_tag: tag=%s category=%s source=%s', tag_name, cat_name, data.get('source', 'manual'))
+                log.debug('[Tagfetch] add_tag', tag=tag_name, category=cat_name, source=data.get('source', 'manual'))
                 existing = (await session.execute(text("SELECT category, source FROM tag_category_members WHERE tag_name = :tag"), {'tag': tag_name})).fetchone()
                 if existing:
                     existing_category = existing[0]
                     source = existing[1]
                     if existing_category != cat_name:
-                        log_debug('[Tagfetch] add_tag: tag=%s conflict — exists in category=%s, requested=%s', tag_name, existing_category, cat_name)
+                        log.debug('[Tagfetch] add_tag: conflict', tag=tag_name, existing_category=existing_category, requested=cat_name)
                         return {'ok': True, 'conflict': True, 'existing_category': existing_category}
                     else:
-                        log_debug('[Tagfetch] add_tag: tag=%s already exists in category=%s (source=%s, unchanged)', tag_name, existing_category, source)
+                        log.debug('[Tagfetch] add_tag: already exists', tag=tag_name, category=existing_category, source=source, unchanged=True)
                         return {'ok': True, 'already_exists': True}
                 source = data.get('source', 'manual')
                 # Parent row must exist, else the member row is an orphan invisible
@@ -221,7 +223,7 @@ async def categories_post(data: dict) -> dict | JSONResponse:
                 await session.execute(text("INSERT OR IGNORE INTO tag_categories (name, color) VALUES (:name, :color)"), {'name': cat_name, 'color': '#999999'})
                 cur = await session.execute(text("INSERT INTO tag_category_members (tag_name, category, source, last_updated, site_id) VALUES (:tag, :cat, :source, :ts, '')"), {'tag': tag_name, 'cat': cat_name, 'source': source, 'ts': int(time.time())})
                 if cast(CursorResult, cur).rowcount > 0:
-                    log_debug('[Tagfetch] add_tag: tag=%s inserted (source=%s)', tag_name, source)
+                    log.debug('[Tagfetch] add_tag: inserted', tag=tag_name, source=source)
             elif action == 'remove_tag':
                 await session.execute(text("DELETE FROM tag_category_members WHERE tag_name = :tag"), {'tag': data['tag']})
             elif action == 'rename':
@@ -247,7 +249,7 @@ async def categories_post(data: dict) -> dict | JSONResponse:
             else:
                 # Без этой ветки опечатка во фронте доходила до commit + `{'ok': True}`:
                 # успешная мутация категорий, которая ничего не сделала.
-                log_error('[Tagfetch] categories_post: unknown action %r', action)
+                log.error('[Tagfetch] categories_post: unknown action', action=action)
                 return JSONResponse(status_code=400, content={'error': 'unknown_action', 'action': str(action)})
             await session.commit()
         invalidate_tag_read_caches(reason=f'categories:{action}')

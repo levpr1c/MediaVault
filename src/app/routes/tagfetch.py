@@ -22,7 +22,7 @@ from ..database import (
     find_file_in_db,
     get_async_session,
 )
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..schemas import (AutoScannedPathsResponse, AutoStatusEntry, CategoriesResponse,
                        OkResult, PopularTagsResponse, SaveAllResult, SaveFileResult)
 from ..services.cache import tag_read_cache
@@ -57,6 +57,8 @@ from ..tasks.tagfetch_retry import (
     retry_untagged_job,
 )
 
+log = get_logger(__name__)
+
 tagfetch_router = APIRouter()
 # _db_lock: защищает блок записи прогресса/тегов в api_auto_scan. Единственный
 # потребитель — async-генератор SSE, работающий в event loop → asyncio.Lock
@@ -71,7 +73,7 @@ async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
     paths = data.get('paths', []) if data else []
     if not paths:
         return {}
-    log_debug('auto_status checking %d paths', len(paths))
+    log.debug('auto_status: checking', count=len(paths))
     await ensure_scan_results_table()
     result = {}
     # Ленивый импорт: `should_skip_scan` живёт в tasks/scan_markers, а фасад
@@ -132,13 +134,13 @@ async def api_clear_cache(request: Request):
     rel_path = data.get('path', '') if data else ''
     if not rel_path:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
-    log_debug('clear_cache path=%s', rel_path)
+    log.debug('clear_cache', path=rel_path)
     browse_status_cache.clear()
     md5 = md5_cache.get(rel_path, '')
     if md5:
         api_cache.pop(f'{md5}_r34', None)
         api_cache.pop(f'{md5}_dan', None)
-        log_debug('clear_cache removed cache for md5=%s', md5)
+        log.debug('clear_cache: removed cache', md5=md5)
     return {'ok': True}
 
 
@@ -278,7 +280,7 @@ async def api_auto_scanned_paths(request: Request):
     if auth:
         return auth
     paths = await list_auto_scanned()
-    log_info('auto_scanned_paths: %d paths', len(paths))
+    log.info('auto_scanned_paths', count=len(paths))
     return {'paths': paths}
 
 
@@ -307,9 +309,9 @@ async def api_auto_scan(request: Request):
     scan_type = (data.get('scan_type') or 'gallery').strip()
     paths = data.get('paths', [])
     total_all = len(paths)
-    log_debug('[Tagfetch] auto_scan: start with scan_type=%s paths_count=%d total_all=%d', scan_type, len(paths), total_all)
+    log.debug('[Tagfetch] auto_scan: start', scan_type=scan_type, paths_count=len(paths), total_all=total_all)
     if not paths:
-        log_debug('auto_scan: no paths provided, walking media_dir')
+        log.debug('auto_scan: no paths provided, walking media_dir')
         all_files = []
         # nhentai/hentaichan/comics galleries are recognised by content, not by
         # folder name: their folder carries metadata.json. Prefix checks alone miss
@@ -329,29 +331,30 @@ async def api_auto_scan(request: Request):
         selected_folders = [f for f in (data.get('folders') or []) if isinstance(f, str)]
         if selected_folders and all(selected_folders):
             scoped = _filter_paths_by_folders(all_files, selected_folders)
-            log_info('auto_scan: folder scope active (%d folders) → %d of %d files',
-                     len(selected_folders), len(scoped), len(all_files))
+            log.info('auto_scan: folder scope active',
+                     folders=len(selected_folders), scoped=len(scoped), total=len(all_files))
             all_files = scoped
         if scan_type == 'comics':
             paths = [p for p in all_files
                      if p.startswith('Comics/') or p.startswith('Downloads/nHentai/') or p in managed_files]
-            log_debug('auto_scan[comics]: found %d files out of %d total', len(paths), total_all)
+            log.debug('auto_scan[comics]: found files', found=len(paths), total=total_all)
         else:
             paths = [p for p in all_files
                      if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')
                      and p not in managed_files]
-            log_info('auto_scan[gallery]: %d files (excluded %d Comics/nHentai + %d managed-gallery)',
-                     len(paths), total_all - len(paths) - len(managed_files & set(all_files)), len(managed_files))
+            log.info('auto_scan[gallery]: files after exclusion',
+                     kept=len(paths), excluded_comics=total_all - len(paths) - len(managed_files & set(all_files)),
+                     excluded_managed=len(managed_files))
     await ensure_auto_scan_table()
     await ensure_scan_results_table()
-    log_info('auto_scan starting with %d paths', len(paths))
+    log.info('auto_scan: starting', paths=len(paths))
 
     creds = cast(dict, settings.get('credentials', {}))
-    log_debug('auto_scan API keys: rule34:uid=%s rule34:key=%s danbooru:login=%s danbooru:key=%s',
-              'SET' if creds.get('rule34', {}).get('uid') else 'MISSING',
-              'SET' if creds.get('rule34', {}).get('key') else 'MISSING',
-              'SET' if creds.get('danbooru', {}).get('login') else 'MISSING',
-              'SET' if creds.get('danbooru', {}).get('key') else 'MISSING')
+    log.debug('auto_scan: API keys',
+              rule34_uid='SET' if creds.get('rule34', {}).get('uid') else 'MISSING',
+              rule34_key='SET' if creds.get('rule34', {}).get('key') else 'MISSING',
+              danbooru_login='SET' if creds.get('danbooru', {}).get('login') else 'MISSING',
+              danbooru_key='SET' if creds.get('danbooru', {}).get('key') else 'MISSING')
 
     return StreamingResponse(
         auto_scan_generator(paths, scan_type, total_all, _db_lock),
@@ -468,8 +471,8 @@ async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admi
     task_id = secrets.token_hex(8)
     register_retry_job(task_id, len(paths), scope=('paths' if data.get('paths') else state))
     spawn_task(f'tagfetch_retry:{task_id}', retry_untagged_job(task_id, paths))
-    log_info('tagfetch/retry: dispatched %s with %d paths (scope=%s, folder=%r)',
-             task_id, len(paths), retry_jobs[task_id]['scope'], folder)
+    log.info('tagfetch/retry: dispatched', task_id=task_id, paths=len(paths),
+             scope=retry_jobs[task_id]['scope'], folder=folder)
     return {'ok': True, 'task_id': task_id, 'total': len(paths)}
 
 

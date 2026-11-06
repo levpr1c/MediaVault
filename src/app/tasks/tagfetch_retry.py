@@ -34,7 +34,7 @@ from ..database import (
     _has_non_meta_tags,
     find_file_in_db,
 )
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..services.media_helpers import (
     _md5_from_filename,
     compute_md5,
@@ -49,6 +49,8 @@ from ..tasks.scan import (
     mark_tags_not_found,
 )
 from .tagfetch_gallery import _do_lookup
+
+log = get_logger(__name__)
 
 # Job records, newest last. Read by the router; never mutated outside this file.
 retry_jobs: dict[str, dict] = {}
@@ -139,12 +141,12 @@ async def retry_untagged_job(task_id: str, paths: list[str]) -> None:
         job['status'] = 'failed'
         job['error'] = 'no media dir'
         job['ended_at'] = int(time.time())
-        log_error('tagfetch_retry[%s]: no media_dir in settings — nothing retried', task_id)
+        log.error('tagfetch_retry: no media_dir in settings — nothing retried', task_id=task_id)
         return
 
     await ensure_auto_scan_table()
     await ensure_scan_results_table()
-    log_info('tagfetch_retry[%s]: starting with %d paths', task_id, len(paths))
+    log.info('tagfetch_retry: starting', task_id=task_id, paths=len(paths))
 
     try:
         for idx, rel_path in enumerate(paths, 1):
@@ -156,8 +158,8 @@ async def retry_untagged_job(task_id: str, paths: list[str]) -> None:
                 job['ended_at'] = int(time.time())
                 raise
             except Exception as exc:
-                log_error('tagfetch_retry[%s] %d/%d ERROR %s: %s',
-                          task_id, idx, len(paths), rel_path, exc)
+                log.error('tagfetch_retry: ERROR', task_id=task_id, index=idx, total=len(paths),
+                          path=rel_path, error=exc)
                 job['errors'] += 1
                 outcome = 'error'
 
@@ -171,10 +173,10 @@ async def retry_untagged_job(task_id: str, paths: list[str]) -> None:
         job['current'] = ''
         job['ended_at'] = int(time.time())
         job['updated_at'] = job['ended_at']
-        log_info('tagfetch_retry[%s] done: matched=%d still_untagged=%d withheld=%d '
-                 'skipped=%d missing=%d errors=%d of %d',
-                 task_id, job['matched'], job['still_untagged'], job['withheld'],
-                 job['skipped'], job['missing'], job['errors'], job['total'])
+        log.info('tagfetch_retry: done',
+                 task_id=task_id, matched=job['matched'], still_untagged=job['still_untagged'],
+                 withheld=job['withheld'], skipped=job['skipped'], missing=job['missing'],
+                 errors=job['errors'], total=job['total'])
 
 
 async def _retry_one(rel_path: str) -> str:
@@ -228,18 +230,18 @@ async def _retry_one(rel_path: str) -> str:
             r34_result = result.get('r34_result')
             r34_info = r34_result.get('tag_info') if isinstance(r34_result, dict) else None
             await _ensure_r34_categories(r34_tags, r34_info)
-        log_debug('tagfetch_retry: %s matched — %d tags', rel_path, len(all_tags))
+        log.debug('tagfetch_retry: matched', path=rel_path, tags=len(all_tags))
         return 'matched'
 
     if unreachable:
         # An empty answer from a host that never answered is not a miss. Leave
         # the row exactly as it is: a fresh tags_found=0 would freeze a guess
         # into the database for the whole negative-verdict TTL.
-        log_debug('tagfetch_retry: %s — %s unreachable, verdict withheld',
-                  rel_path, '+'.join(str(u) for u in unreachable))
+        log.debug('tagfetch_retry: unreachable, verdict withheld',
+                  path=rel_path, sites='+'.join(str(u) for u in unreachable))
         return 'withheld'
 
     await mark_tags_not_found(rel_path)
     await mark_auto_scanned(rel_path)
-    log_debug('tagfetch_retry: %s — no match, verdict refreshed', rel_path)
+    log.debug('tagfetch_retry: no match, verdict refreshed', path=rel_path)
     return 'still_untagged'

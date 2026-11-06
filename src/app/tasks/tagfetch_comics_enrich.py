@@ -17,8 +17,10 @@ from ..database import (
     _NHENTAI_TYPE_MAP,
     get_async_session,
 )
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..state import scan_progress, scan_progress_lock
+
+log = get_logger(__name__)
 
 
 async def _comics_enrich_metadata_bg(media_dir):
@@ -30,7 +32,7 @@ async def _comics_enrich_metadata_bg(media_dir):
         scan_progress['total_folders'] = 0
         scan_progress['folders_done'] = 0
         scan_progress['error'] = ''
-    log_info('comics_enrich_metadata: starting background task')
+    log.info('comics_enrich_metadata: starting background task')
 
     async with get_async_session() as session:
         comics = (await session.execute(text('SELECT id, title, cover_path, source, source_id, tags FROM comics ORDER BY id'))).fetchall()
@@ -39,7 +41,7 @@ async def _comics_enrich_metadata_bg(media_dir):
     total = len(comics)
     async with scan_progress_lock:
         scan_progress['total_folders'] = total
-    log_info('comics_enrich_metadata: found %d comics to process', total)
+    log.info('comics_enrich_metadata: found comics to process', total=total)
 
     for idx, row in enumerate(comics, 1):
         comic_id, title, cover_path, source, source_id, tags_str = row
@@ -54,7 +56,7 @@ async def _comics_enrich_metadata_bg(media_dir):
                     {'comic_id': comic_id}
                 )).fetchone()
             if not page:
-                log_debug('comics_enrich_metadata[%d/%d] SKIP id=%d — no pages', idx, total, comic_id)
+                log.debug('comics_enrich_metadata: SKIP — no pages', index=idx, total=total, comic_id=comic_id)
                 continue
 
             folder = os.path.dirname(os.path.join(media_dir, page[0]))
@@ -74,8 +76,8 @@ async def _comics_enrich_metadata_bg(media_dir):
                 if gid_candidate:
                     source_id = gid_candidate
                     source = 'nhentai'
-                    log_debug('comics_enrich_metadata[%d/%d] extracted gid=%s from folder name %s',
-                             idx, total, source_id, folder_basename)
+                    log.debug('comics_enrich_metadata: extracted gid from folder name',
+                              index=idx, total=total, gid=source_id, folder=folder_basename)
 
             nhentai_tags = []
             nhentai_tag_types = {}
@@ -93,8 +95,8 @@ async def _comics_enrich_metadata_bg(media_dir):
                                 nhentai_tags.append(name)
                                 nhentai_tag_types[name] = ttype
                 except Exception as e:
-                    log_error('comics_enrich_metadata[%d/%d] NHentai API error for gid=%s: %s',
-                              idx, total, source_id, e)
+                    log.error('comics_enrich_metadata: NHentai API error',
+                              index=idx, total=total, gid=source_id, error=e)
 
             all_tags_set = set(tag_list)
             if nhentai_tags:
@@ -147,7 +149,7 @@ async def _comics_enrich_metadata_bg(media_dir):
                 with open(meta_path, 'w', encoding='utf-8') as f:
                     json.dump(metadata, f, ensure_ascii=False, indent=2)
             except Exception as e:
-                log_error('comics_enrich_metadata[%d/%d] write error %s: %s', idx, total, meta_path, e)
+                log.error('comics_enrich_metadata: write error', index=idx, total=total, meta_path=meta_path, error=e)
                 errors += 1
                 continue
 
@@ -170,7 +172,7 @@ async def _comics_enrich_metadata_bg(media_dir):
                                               params)
                         await session.commit()
                     except Exception as e:
-                        log_error('comics_enrich_metadata[%d/%d] DB update error: %s', idx, total, e)
+                        log.error('comics_enrich_metadata: DB update error', index=idx, total=total, error=e)
 
             if nhentai_tags and nhentai_tag_types:
                 try:
@@ -192,14 +194,15 @@ async def _comics_enrich_metadata_bg(media_dir):
                                                   {'tag': tag_name, 'cat': cat, 'ts': int(time.time()), 'site_id': ''})
                         await session.commit()
                 except Exception as e:
-                    log_error('comics_enrich_metadata[%d/%d] tag_category_members error: %s', idx, total, e)
+                    log.error('comics_enrich_metadata: tag_category_members error', index=idx, total=total, error=e)
 
-            log_debug('comics_enrich_metadata[%d/%d] OK id=%d title=%s tags=%d nhentai=%d meta=%s',
-                     idx, total, comic_id, title, len(all_tags), len(nhentai_tags),
-                     'updated' if existing_meta else 'created')
+            log.debug('comics_enrich_metadata: OK',
+                      index=idx, total=total, comic_id=comic_id, title=title,
+                      tags=len(all_tags), nhentai=len(nhentai_tags),
+                      meta='updated' if existing_meta else 'created')
             processed += 1
         except Exception as e:
-            log_error('comics_enrich_metadata[%d/%d] ERROR id=%d: %s', idx, total, comic_id, e)
+            log.error('comics_enrich_metadata: ERROR', index=idx, total=total, comic_id=comic_id, error=e)
             errors += 1
 
     async with scan_progress_lock:
@@ -207,4 +210,4 @@ async def _comics_enrich_metadata_bg(media_dir):
         scan_progress['folders_done'] = total
         scan_progress['total_folders'] = total
         scan_progress['current_folder'] = ''
-    log_info('comics_enrich_metadata done: processed=%d errors=%d total=%d', processed, errors, total)
+    log.info('comics_enrich_metadata: done', processed=processed, errors=errors, total=total)

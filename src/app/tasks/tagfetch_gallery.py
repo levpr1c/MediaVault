@@ -23,7 +23,7 @@ from ..database import (
     find_file_in_db,
     get_async_session,
 )
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..services.media_helpers import (
     _md5_from_filename,
     compute_md5,
@@ -47,6 +47,8 @@ from ..tasks.scan import (
     was_tags_not_found,
 )
 
+log = get_logger(__name__)
+
 
 async def _gallery_auto_tagfetch_bg(media_dir):
     """Walk gallery files (non-Comics/nHentai), fetch tags via R34+Dan, save to DB."""
@@ -57,7 +59,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
         scan_progress['total_folders'] = 0
         scan_progress['folders_done'] = 0
         scan_progress['error'] = ''
-    log_info('gallery_auto_tagfetch: starting background task')
+    log.info('gallery_auto_tagfetch: starting background task')
 
     all_files = []
     for root, dirs, files in await asyncio.to_thread(_walk_tree, media_dir):
@@ -70,7 +72,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
             all_files.append(rel)
 
     total = len(all_files)
-    log_info('gallery_auto_tagfetch: found %d files', total)
+    log.info('gallery_auto_tagfetch: found files', total=total)
 
     await ensure_auto_scan_table()
     await ensure_scan_results_table()
@@ -160,8 +162,8 @@ async def _gallery_auto_tagfetch_bg(media_dir):
                 await mark_auto_scanned(rel_path)
                 await mark_tags_not_found(rel_path)
             else:
-                log_error('gallery_auto_tagfetch[%d/%d] %s: source unreachable (%s) — verdict withheld',
-                          idx, total, rel_path, '+'.join(unreachable))
+                log.error('gallery_auto_tagfetch: source unreachable — verdict withheld',
+                          index=idx, total=total, path=rel_path, sites='+'.join(unreachable))
 
             if has_tags:
                 async with get_async_session() as session:
@@ -200,9 +202,9 @@ async def _gallery_auto_tagfetch_bg(media_dir):
                     scan_progress['current_folder'] = rel_path
 
             saved += 1
-            log_debug('gallery_auto_tagfetch[%d/%d] %s tags=%d', idx, total, rel_path, len(all_tags))
+            log.debug('gallery_auto_tagfetch: tags', index=idx, total=total, path=rel_path, tags=len(all_tags))
         except Exception as e:
-            log_error('gallery_auto_tagfetch[%d/%d] ERROR %s: %s', idx, total, rel_path, e)
+            log.error('gallery_auto_tagfetch: ERROR', index=idx, total=total, path=rel_path, error=e)
             errors += 1
 
     async with scan_progress_lock:
@@ -210,7 +212,7 @@ async def _gallery_auto_tagfetch_bg(media_dir):
         scan_progress['folders_done'] = total
         scan_progress['total_folders'] = total
         scan_progress['current_folder'] = ''
-    log_info('gallery_auto_tagfetch done: saved=%d errors=%d skipped=%d total=%d', saved, errors, skipped, total)
+    log.info('gallery_auto_tagfetch: done', saved=saved, errors=errors, skipped=skipped, total=total)
 
 
 def _fetch_failed(payload: object) -> bool:
@@ -255,8 +257,8 @@ async def _do_lookup(item):
     if fname_md5 and md5 == fname_md5 and (bool(r34_tags) != bool(dan_tags)):
         content_md5 = await asyncio.to_thread(_content_md5_sync, filepath)
         if content_md5 and content_md5 != fname_md5:
-            log_debug('auto_scan filename MD5 only found %s, trying content MD5 %s for %s',
-                      'dan' if dan_tags else 'r34', content_md5, rel_path)
+            log.debug('auto_scan: filename MD5 only found, trying content MD5',
+                      source='dan' if dan_tags else 'r34', content_md5=content_md5, path=rel_path)
             if not r34_tags:
                 r34_result = await _fetch_tags('rule34', content_md5, settings)
                 api_cache[f'{content_md5}_r34'] = r34_result
@@ -270,7 +272,7 @@ async def _do_lookup(item):
 
     # Filename MD5 fallback
     if not r34_tags and not dan_tags and fname_md5 and md5 != fname_md5:
-        log_debug('auto_scan trying filename MD5 %s for %s', fname_md5, rel_path)
+        log.debug('auto_scan: trying filename MD5', fname_md5=fname_md5, path=rel_path)
         r34_result = await _fetch_tags('rule34', fname_md5, settings)
         api_cache[f'{fname_md5}_r34'] = r34_result
         await asyncio.sleep(API_DELAY)

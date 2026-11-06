@@ -5,17 +5,19 @@
 редактирования секретов. Именно оттуда ``require_auth`` писал целые cookie-словари,
 а URL к Rule34 уходили с ``api_key=…`` внутри.
 
-Фасад удалён, единственный стек — ``app.logging_setup``. Тест держит два
+Фасад удалён, единственный стек — ``app.logging_setup``. Тест держит три
 инварианта, как ``window.innerWidth`` держат фронтовые suite'ы:
 
 1. ни один модуль ``src/`` не импортирует ``log_debug|log_info|log_warning|
    log_error|log_request`` из ``helpers``;
 2. ни один модуль ``src/`` не ВЫЗЫВАЕТ эти имена (вызов без импорта — это
    NameError в ``except``, ровно та поломка, ради которой написан
-   ``test_scan_markers_error_logging.py``).
+   ``test_scan_markers_error_logging.py``);
+3. ``app.helpers`` больше не отдаёт эти имена вовсе — второй вход в логирование
+   не должен появиться даже для одного файла.
 
-Исключение — семейство ``tagfetch_*``: его мигрирует отдельная ветка, поэтому
-файлы перечислены явно. Список должен только сокращаться.
+``_DEFERRED`` пуст: миграция завершена, семейство ``tagfetch_*`` переехало.
+Добавлять сюда имя — значит снова заводить второй стек.
 """
 
 import re
@@ -47,20 +49,10 @@ _CALL_RE = re.compile(
     r'\b(?:' + '|'.join(_LEGACY_NAMES) + r')\s*\('
 )
 
-#: Долг другой ветки (tagfetch-фича). Каждая строка должна исчезнуть вместе
-#: с её миграцией; добавлять сюда новое — значит снова заводить второй стек.
-_DEFERRED = {
-    'app/routes/tagfetch.py',
-    'app/routes/tagfetch_comics.py',
-    'app/services/tagfetch_helpers.py',
-    'app/services/tagfetch_ops.py',
-    'app/services/tagfetch_save.py',
-    'app/services/tagfetch_scan.py',
-    'app/tasks/tagfetch_comics.py',
-    'app/tasks/tagfetch_comics_enrich.py',
-    'app/tasks/tagfetch_gallery.py',
-    'app/tasks/tagfetch_retry.py',
-}
+#: ПУСТО и должно остаться пустым: последний потребитель фасада (tagfetch)
+#: переехал на ``get_logger``. Список сохранён как форма запрета, а не как
+#: разрешение — новая строка здесь означала бы «второй стек снова разрешён».
+_DEFERRED: set[str] = set()
 
 
 def _modules():
@@ -71,16 +63,9 @@ def _relative(path: Path) -> str:
     return path.relative_to(_SRC).as_posix()
 
 
-def _deferred_modules():
-    return [path for path in _modules() if _relative(path) in _DEFERRED]
-
-
 def _migrated():
-    """Модули, которые обязаны быть уже переведены (shim и tagfetch — нет)."""
-    return [
-        path for path in _modules()
-        if _relative(path) not in _DEFERRED and _relative(path) != 'app/helpers.py'
-    ]
+    """Все модули ``src/``, кроме явно отложенных (сейчас — ни одного)."""
+    return [path for path in _modules() if _relative(path) not in _DEFERRED]
 
 
 def test_no_module_imports_the_legacy_log_family():
@@ -111,23 +96,19 @@ def test_no_module_calls_the_legacy_log_family():
     )
 
 
-def test_helpers_keeps_a_shim_only_because_the_tagfetch_family_still_calls_it():
-    """Shim не должен пережить своего последнего потребителя.
+def test_helpers_no_longer_exposes_the_legacy_log_family():
+    """Shim удалён вместе с последним потребителем; второй вход запрещён.
 
-    Как только ``_DEFERRED`` опустеет (tagfetch переехал), этот тест упадёт и
-    заставит удалить блок «legacy shim» из ``app/helpers.py`` — иначе в проекте
-    останется второй вход в логирование без причины.
+    Раньше здесь стоял обратный тест: он падал, как только ``_DEFERRED``
+    опустеет, и заставлял удалить shim. Список пуст, shim удалён, поэтому
+    инвариант перевёрнут — имя, вернувшееся в ``app.helpers``, это регресс.
     """
     import app.helpers as helpers
 
-    still_used = any(
-        hasattr(helpers, name)
-        for name in _LEGACY_NAMES
-        if any(name in path.read_text(encoding='utf-8') for path in _deferred_modules())
-    )
-    assert still_used, (
-        'в _DEFERRED больше нет потребителей shim — удалите блок «legacy shim» '
-        'из src/app/helpers.py и этот тест'
+    resurrected = [name for name in _LEGACY_NAMES if hasattr(helpers, name)]
+    assert not resurrected, (
+        'legacy shim снова в app/helpers.py — удалите его, единственный стек: '
+        'app.logging_setup.get_logger\n' + '\n'.join(resurrected)
     )
 
 

@@ -10,7 +10,6 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import _admin_required
-from ..helpers import log_debug
 from ..schemas import ScanLaunchResponse
 from ..services.tagfetch_helpers import _check_internet
 from ..state import settings, spawn_task

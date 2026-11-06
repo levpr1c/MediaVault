@@ -14,12 +14,14 @@ from sqlalchemy.engine import CursorResult
 
 from ..config import _MEDIA_EXTS
 from ..database import get_async_session
-from ..helpers import log_debug, log_error, log_info
+from ..logging_setup import get_logger
 from ..services.tagfetch_helpers import (
     _natural_sort_key,
     _walk_tree,
 )
 from ..state import scan_progress, scan_progress_lock, settings
+
+log = get_logger(__name__)
 
 
 async def _comics_auto_create_bg(media_dir):
@@ -38,7 +40,7 @@ async def _comics_auto_create_bg(media_dir):
         scan_progress['total_folders'] = 0
         scan_progress['folders_done'] = 0
         scan_progress['error'] = ''
-    log_info('comics_auto_create: starting background task')
+    log.info('comics_auto_create: starting background task')
 
     created = skipped = errors = 0
     folders = []
@@ -67,7 +69,7 @@ async def _comics_auto_create_bg(media_dir):
                     # Add this Downloads/subfolder/ to scan prefixes
                     comics_prefixes.append(f'{downloads_dir}/{folder_name}/')
         except (OSError, PermissionError) as e:
-            log_error('comics_auto_create: failed to list Downloads/ directory: %s', e)
+            log.error('comics_auto_create: failed to list Downloads/ directory', error=e)
     
     # Sort by length (longest first) to ensure nested paths match correctly
     known_prefixes = sorted(comics_prefixes, key=len, reverse=True)
@@ -86,7 +88,7 @@ async def _comics_auto_create_bg(media_dir):
 
     async with scan_progress_lock:
         scan_progress['total_folders'] = len(folders)
-    log_info('comics_auto_create: found %d comic folders', len(folders))
+    log.info('comics_auto_create: found comic folders', folders=len(folders))
 
     for idx, (folder_rel, img_files) in enumerate(folders, 1):
         async with scan_progress_lock:
@@ -102,7 +104,7 @@ async def _comics_auto_create_bg(media_dir):
                     {'prefix': folder_rel + '/%'}
                 )).fetchone()
             if existing:
-                log_debug('comics_auto_create[%d/%d] SKIP %s — already in DB', idx, len(folders), folder_rel)
+                log.debug('comics_auto_create: SKIP — already in DB', index=idx, total=len(folders), folder=folder_rel)
                 skipped += 1
                 continue
 
@@ -128,11 +130,11 @@ async def _comics_auto_create_bg(media_dir):
                     meta_source_id = meta.get('source_id') or ''
                     meta_tags_list = meta.get('tags') or []
                     meta_tbc = meta.get('tags_by_category') or {}
-                    log_debug('comics_auto_create[%d/%d] metadata.json found in %s: title=%s',
-                             idx, len(folders), folder_rel, meta_title)
+                    log.debug('comics_auto_create: metadata.json found',
+                              index=idx, total=len(folders), folder=folder_rel, title=meta_title)
                 except Exception as e:
-                    log_error('comics_auto_create[%d/%d] metadata.json parse error %s: %s',
-                              idx, len(folders), folder_rel, e)
+                    log.error('comics_auto_create: metadata.json parse error',
+                              index=idx, total=len(folders), folder=folder_rel, error=e)
 
             tags_set = set()
             async with get_async_session() as session:
@@ -171,13 +173,15 @@ async def _comics_auto_create_bg(media_dir):
                                                   {'tag': tag, 'cat': cat_name, 'ts': int(time.time())})
                     await session.commit()
                     created += 1
-                    log_debug('comics_auto_create[%d/%d] CREATED comic=%d title=%s pages=%d tags=%d meta_json=%d',
-                             idx, len(folders), comic_id, meta_title, len(rel_paths), len(tags_set), 1 if os.path.exists(meta_path) else 0)
+                    log.debug('comics_auto_create: CREATED',
+                              index=idx, total=len(folders), comic_id=comic_id, title=meta_title,
+                              pages=len(rel_paths), tags=len(tags_set),
+                              meta_json=1 if os.path.exists(meta_path) else 0)
                 except Exception as e:
-                    log_error('comics_auto_create[%d/%d] DB ERROR %s: %s', idx, len(folders), folder_rel, e)
+                    log.error('comics_auto_create: DB ERROR', index=idx, total=len(folders), folder=folder_rel, error=e)
                     errors += 1
         except Exception as e:
-            log_error('comics_auto_create[%d/%d] ERROR %s: %s', idx, len(folders), folder_rel, e)
+            log.error('comics_auto_create: ERROR', index=idx, total=len(folders), folder=folder_rel, error=e)
             errors += 1
 
     async with scan_progress_lock:
@@ -185,7 +189,6 @@ async def _comics_auto_create_bg(media_dir):
         scan_progress['folders_done'] = len(folders)
         scan_progress['total_folders'] = len(folders)
         scan_progress['current_folder'] = ''
-    log_info('comics_auto_create done: created=%d skipped=%d errors=%d total=%d',
-             created, skipped, errors, len(folders))
+    log.info('comics_auto_create: done', created=created, skipped=skipped, errors=errors, total=len(folders))
 
 

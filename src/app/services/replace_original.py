@@ -27,7 +27,7 @@ Boundaries that must not be loosened:
 
 Экспорт: SampleCandidate, OriginalInfo, LookupResult, ReplaceOutcome, parse_sample_name,
          sample_name_hash, sample_id_for, find_samples, lookup_original,
-         lookup_by_post_id, resolve_manual, replace_with_original
+         replace_with_original
 """
 
 import asyncio
@@ -89,9 +89,6 @@ REASON_NO_CREDENTIALS = 'no_credentials'
 REASON_NETWORK = 'network_error'
 REASON_NOT_ON_SITE = 'not_on_site'
 REASON_BAD_PAYLOAD = 'bad_payload'
-#: `resolve_manual` refusals: the field accepted neither a post id nor a usable URL.
-REASON_INVALID_VALUE = 'invalid_value'
-REASON_BLOCKED_URL = 'blocked_url'
 
 #: Transport retries. Three attempts with a 0.5 s / 1 s backoff is the same shape as
 #: `_proxy_with_retry` in `routes/media.py` (five attempts, growing timeout) but kept
@@ -473,47 +470,6 @@ async def lookup_original(candidate: SampleCandidate, settings: dict | None = No
     if settings is None:
         settings = load_settings()
     return await _lookup_by_tag_query(f'md5:{candidate.hash}', settings, f'md5:{candidate.hash}')
-
-
-async def lookup_by_post_id(post_id: str, settings: dict | None = None) -> LookupResult:
-    """Ask the source API for one post BY ID — the manual fallback for a missing md5.
-
-    `post_id` must already be digits (the caller validates it): this is a query, not a
-    URL, so it goes through the same credential + retry pipeline as the md5 lookup.
-    """
-    if settings is None:
-        settings = load_settings()
-    return await _lookup_by_tag_query(f'id:{post_id}', settings, f'id:{post_id}')
-
-
-async def resolve_manual(value: str, settings: dict | None = None) -> LookupResult:
-    """Resolve a user-supplied original: a bare rule34 post id, or an http(s) URL.
-
-    The two shapes are validated differently on purpose:
-
-    * digits → `tags=id:<n>` through the authenticated, retried API client, so the
-      answer carries the real file URL, dimensions and tags;
-    * an absolute http(s) URL → checked against `_validate_download_url` (the SSRF gate
-      `services/download_original` owns) BEFORE it is returned, and checked AGAIN
-      inside `_download_to_temp`. A string typed into a form never reaches the
-      downloader unchecked.
-
-    Anything else is `invalid_value`; a URL the gate refuses is `blocked_url`.
-    """
-    if settings is None:
-        settings = load_settings()
-
-    value = (value or '').strip()
-    if not value:
-        return LookupResult(reason=REASON_INVALID_VALUE)
-    if value.isdigit():
-        return await lookup_by_post_id(value, settings)
-    if not _is_http_url(value):
-        return LookupResult(reason=REASON_INVALID_VALUE)
-    if not (await asyncio.to_thread(_validate_download_url, value)):
-        log.warning('samples: manual URL refused by the SSRF gate', url=value)
-        return LookupResult(reason=REASON_BLOCKED_URL)
-    return LookupResult(original=OriginalInfo(url=value, site='manual'), attempts=0)
 
 
 # ── Замена ──

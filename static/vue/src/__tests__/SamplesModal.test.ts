@@ -119,7 +119,8 @@ describe('SamplesModal · the list tells the truth', () => {
     const sha1 = rows[2]!
     expect(sha1.text()).toContain('No MD5 to look up')
     expect(sha1.find('.sm-lookup').exists()).toBe(false)
-    expect(sha1.find('.sm-manual-input').exists()).toBe(true)
+    // and no escape hatch: the modal never asks for a hand-typed original
+    expect(sha1.find('input').exists()).toBe(false)
   })
 
   it('keeps the row and offers the manual field when the lookup finds nothing', async () => {
@@ -141,8 +142,8 @@ describe('SamplesModal · the list tells the truth', () => {
 
     const first = rows[0]!
     expect(first.text()).toContain('The site has no post with this MD5')
-    expect(first.find('.sm-manual-input').exists()).toBe(true)
-    // the retry stays available next to the manual field
+    expect(first.find('input').exists()).toBe(false)
+    // the retry stays available next to the reason
     expect(first.text()).toContain('Try again')
     expect(calls.some((call) => call.url.endsWith('/original'))).toBe(true)
   })
@@ -163,38 +164,30 @@ describe('SamplesModal · the list tells the truth', () => {
   })
 })
 
-describe('SamplesModal · the manual fallback', () => {
-  it('accepts a post id, then replaces with the same value', async () => {
-    const unresolvable = ITEMS[2]!
+describe('SamplesModal · replacement', () => {
+  it('posts an empty body — the server re-resolves the URL by md5', async () => {
+    const ready = ITEMS[0]!
     const calls = stubApi({
       [LIST_URL]: () => json({
         ok: true, samples: ITEMS, total: 3, unindexed: 1, unresolvable: 1, missing: 0,
       }),
-      [`/api/samples/${unresolvable.id}/manual`]: () => json({
+      [`/api/samples/${ready.id}/original`]: () => json({
         ok: true,
-        manual: true,
         original: {
           url: 'https://example.test/full.jpg',
-          post_id: '18342447',
           tags: ['a', 'b'],
           width: 1720,
           height: 2400,
         },
       }),
-      [`/api/samples/${unresolvable.id}/replace`]: () => json({ ok: true }),
+      [`/api/samples/${ready.id}/replace`]: () => json({ ok: true }),
     })
 
     const wrapper = await openModal()
-    const row = () => wrapper.findAll('.sm-row')[2]!
+    const row = () => wrapper.findAll('.sm-row')[0]!
 
-    await row().find('.sm-manual-input').setValue('18342447')
-    await row().find('.sm-manual button').trigger('click')
+    await row().find('.sm-lookup').trigger('click')
     await flushPromises()
-
-    const manualCall = calls.find((call) => call.url.endsWith('/manual'))
-    expect(manualCall?.init?.method).toBe('POST')
-    expect(JSON.parse(String(manualCall?.init?.body))).toEqual({ manual: '18342447' })
-    // resolved: the row behaves like a ready one
     expect(row().text()).toContain('1720 × 2400')
 
     const replace = row().find('.sm-replace')
@@ -203,28 +196,9 @@ describe('SamplesModal · the manual fallback', () => {
     await flushPromises()
 
     const replaceCall = calls.find((call) => call.url.endsWith('/replace'))
-    expect(JSON.parse(String(replaceCall?.init?.body))).toEqual({ manual: '18342447' })
-  })
-
-  it('shows the refusal copy when the server rejects the value', async () => {
-    const unresolvable = ITEMS[2]!
-    stubApi({
-      [LIST_URL]: () => json({
-        ok: true, samples: ITEMS, total: 3, unindexed: 1, unresolvable: 1, missing: 0,
-      }),
-      [`/api/samples/${unresolvable.id}/manual`]: () =>
-        json({ error: 'invalid_value', reason: 'invalid_value' }, 400),
-    })
-
-    const wrapper = await openModal()
-    const row = () => wrapper.findAll('.sm-row')[2]!
-
-    await row().find('.sm-manual-input').setValue('file:///etc/passwd')
-    await row().find('.sm-manual button').trigger('click')
-    await flushPromises()
-
-    expect(row().text()).toContain('Enter an http(s) URL or a rule34 post id')
-    expect(row().text()).not.toContain('invalid_value')
-    expect(row().find('.sm-replace').attributes('disabled')).toBeDefined()
+    expect(replaceCall?.init?.method).toBe('POST')
+    // No hand-typed value to re-send: the auto path owns the URL.
+    expect(replaceCall?.init?.body).toBeUndefined()
   })
 })
+

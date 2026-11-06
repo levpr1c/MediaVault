@@ -62,8 +62,6 @@ interface LookupState {
   original?: OriginalItem
   /** Machine reason from the API (`not_on_site`, `network_error`, …) when there is none. */
   reason?: string
-  /** The raw value typed into the manual field, re-sent with the replacement. */
-  manual?: string
 }
 
 function errorText(err: unknown): string {
@@ -90,10 +88,6 @@ function reasonText(reason?: string): string {
       return t('admin.database.samplesReasonPayload')
     case 'not_on_site':
       return t('admin.database.samplesNotFound')
-    case 'invalid_value':
-      return t('admin.database.samplesReasonInvalid')
-    case 'blocked_url':
-      return t('admin.database.samplesReasonBlockedUrl')
     case 'sample_file_missing':
       return t('admin.database.samplesReasonFileMissing')
     case 'sample_not_found':
@@ -113,8 +107,6 @@ const unresolvable = ref(0)
 const missing = ref(0)
 const lookups = reactive<Record<string, LookupState>>({})
 const replacing = reactive<Record<string, boolean>>({})
-/** Per-row text of the manual fallback field, kept out of `LookupState` on purpose. */
-const manualInput = reactive<Record<string, string>>({})
 
 const hasItems = computed(() => items.value.length > 0)
 /** Global counts (not page-local): the summary must not change while paging. */
@@ -187,22 +179,6 @@ function revealSample(item: SampleItem): void {
   if (isMasked(item)) revealFile(item.path)
 }
 
-/**
- * The manual field is for the two cases the automatic lookup cannot serve: a name
- * whose token is not an md5 (`unresolvable`), and an automatic lookup that came back
- * empty or failed. Nothing is downloaded from it here — the server validates it.
- */
-function showManual(item: SampleItem): boolean {
-  const state = lookupOf(item.id)
-  if (item.state === 'unresolvable') return state.status !== 'ok'
-  return state.status === 'error' || state.status === 'missing'
-}
-
-function manualError(item: SampleItem): string {
-  const state = lookupOf(item.id)
-  return state.status === 'error' ? reasonText(state.reason) : ''
-}
-
 async function load(): Promise<void> {
   loading.value = true
   try {
@@ -270,15 +246,7 @@ async function replace(item: SampleItem): Promise<void> {
   if (state.status !== 'ok') return
   replacing[item.id] = true
   try {
-    // A manually resolved row re-sends its value: the server would otherwise re-run
-    // the md5 lookup that already failed. It re-validates it before downloading.
-    const resp = state.manual
-      ? await fetch(`/api/samples/${encodeURIComponent(item.id)}/replace`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ manual: state.manual }),
-        })
-      : await fetch(`/api/samples/${encodeURIComponent(item.id)}/replace`, { method: 'POST' })
+    const resp = await fetch(`/api/samples/${encodeURIComponent(item.id)}/replace`, { method: 'POST' })
     if (!resp.ok) throw new Error(await readError(resp))
     notify(t('admin.database.samplesReplaced'), 'success')
     await load()
@@ -286,40 +254,6 @@ async function replace(item: SampleItem): Promise<void> {
     notify(errorText(err), 'error')
   } finally {
     delete replacing[item.id]
-  }
-}
-
-/** Resolve a post id or an http(s) URL typed by the admin, then behave like `ready`. */
-async function resolveManual(item: SampleItem): Promise<void> {
-  const value = (manualInput[item.id] || '').trim()
-  if (!value) return
-  const state = lookupOf(item.id)
-  state.status = 'loading'
-  delete state.reason
-  try {
-    const resp = await fetch(`/api/samples/${encodeURIComponent(item.id)}/manual`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ manual: value }),
-    })
-    if (!resp.ok) {
-      const data = (await resp.json().catch(() => ({}))) as { error?: string; reason?: string }
-      state.status = 'error'
-      state.reason = data.reason || data.error || `HTTP ${resp.status}`
-      return
-    }
-    const data = (await resp.json()) as { original?: OriginalItem }
-    if (!data.original) {
-      state.status = 'error'
-      state.reason = 'bad_payload'
-      return
-    }
-    state.original = data.original
-    state.manual = value
-    state.status = 'ok'
-  } catch (err) {
-    state.status = 'error'
-    state.reason = errorText(err)
   }
 }
 
@@ -489,33 +423,6 @@ defineExpose({ open: openSamples })
                   {{ stateWhy(item) }}
                 </p>
               </template>
-
-              <!-- Manual fallback: post id or original URL, validated server-side. -->
-              <div v-if="showManual(item)" class="sm-manual">
-                <label class="sm-manual-label" :for="`sm-manual-${item.id}`">
-                  {{ t('admin.database.samplesManualLabel') }}
-                </label>
-                <div class="sm-manual-row">
-                  <input
-                    :id="`sm-manual-${item.id}`"
-                    v-model="manualInput[item.id]"
-                    class="sm-manual-input"
-                    type="text"
-                    autocomplete="off"
-                    spellcheck="false"
-                    :placeholder="t('admin.database.samplesManualPlaceholder')"
-                    @keydown.enter.prevent="resolveManual(item)"
-                  />
-                  <button
-                    class="db-btn db-btn-sm"
-                    :disabled="!manualInput[item.id] || !manualInput[item.id]!.trim()"
-                    @click="resolveManual(item)"
-                  >
-                    {{ t('admin.database.samplesManualSubmit') }}
-                  </button>
-                </div>
-                <span v-if="manualError(item)" class="sm-manual-error">{{ manualError(item) }}</span>
-              </div>
             </section>
 
             <!-- The only path that replaces anything -->
@@ -697,52 +604,6 @@ defineExpose({ open: openSamples })
   font-size: 12px;
   line-height: 1.4;
   color: var(--text2);
-}
-
-/* Manual fallback: a post id or an original URL, both validated by the server. */
-.sm-manual {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.sm-manual-label {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text2);
-}
-
-.sm-manual-label {
-  font-weight: 600;
-}
-
-.sm-manual-row {
-  display: flex;
-  gap: 8px;
-}
-
-.sm-manual-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface2);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-}
-
-.sm-manual-input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.sm-manual-error {
-  font-size: 12px;
-  color: var(--danger);
 }
 
 .sm-name {

@@ -1,6 +1,6 @@
 """Sample-preview routes: list local previews, look up the original, replace it.
 
-Four endpoints, deliberately split because they have wildly different costs:
+Three endpoints, deliberately split because they have wildly different costs:
 
   * `GET /api/samples` — LOCAL only. A filesystem walk plus one DB read; no remote
     call. N source-API calls behind one GET is a timeout generator, so the remote
@@ -11,9 +11,6 @@ Four endpoints, deliberately split because they have wildly different costs:
     side of the modal. 404 `original_not_found` when the source has no post for that
     md5; every other failure carries a `reason` (`no_credentials`, `network_error`,
     `bad_payload`) so the modal can stop calling a proxy hiccup "nothing found".
-  * `POST /api/samples/{sample_id}/manual` — the fallback when the md5 is unknown:
-    a rule34 post id or an http(s) URL, both resolved through a gate and answered in
-    the same shape as `/original`.
   * `POST /api/samples/{sample_id}/replace` — the only writer. The preview goes to
     trash, the verified original takes its place, the row is re-scanned.
 
@@ -28,7 +25,7 @@ too — the lookup only needs the md5 in the filename.
 import asyncio
 import os
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -38,14 +35,12 @@ from ..logging_setup import get_logger
 from ..services.media_helpers import get_image_dimensions
 from ..services.replace_original import (
     REASON_BAD_PAYLOAD,
-    REASON_INVALID_VALUE,
     REASON_NOT_ON_SITE,
     SampleCandidate,
     find_samples,
     lookup_original,
     parse_sample_name,
     replace_with_original,
-    resolve_manual,
     sample_id_for,
     sample_name_hash,
 )
@@ -76,7 +71,6 @@ _STATUS = {
     'network_error': 502,
     'bad_payload': 502,
     'not_on_site': 404,
-    'invalid_value': 400,
     'blocked_url': 502,
     'download_failed': 502,
     'too_large': 502,
@@ -274,25 +268,6 @@ def _original_payload(original) -> dict[str, object]:
     }
 
 
-async def _manual_value(request: Request) -> str | None:
-    """The `manual` field of a JSON body, stripped, or None.
-
-    Tolerates an absent/empty body: `POST /replace` without one keeps the automatic
-    md5 path, which is what every client did before the manual field existed.
-    """
-    try:
-        data = await request.json()
-    except Exception:
-        return None
-    if not isinstance(data, dict):
-        return None
-    value = data.get('manual')
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    return value or None
-
-
 def _lookup_failure(result) -> JSONResponse:
     """Refusal body for a lookup that produced no original.
 
@@ -360,50 +335,15 @@ async def api_sample_original(
     return {'ok': True, 'sample_id': sample_id, 'original': _original_payload(result.original)}
 
 
-@samples_router.post('/api/samples/{sample_id}/manual', response_model=dict)
-async def api_sample_manual(
-    sample_id: str,
-    request: Request,
-    user: dict = Depends(require_permission('admin')),
-):
-    """Resolve an original from a user-supplied post id or URL.
-
-    Nothing is downloaded here, and the value is not echoed back blindly either: a post
-    id becomes an authenticated `tags=id:<n>` query, and a URL must pass the same SSRF
-    gate the downloader uses. The answer has the same shape as `/original`, so the
-    modal treats a manual hit exactly like an automatic one.
-    """
-    row, candidate = await _resolve(sample_id)
-    if row is None and candidate is None:
-        return JSONResponse(status_code=404, content={'error': 'sample_not_found'})
-    value = await _manual_value(request)
-    if value is None:
-        return JSONResponse(status_code=400, content={'error': REASON_INVALID_VALUE})
-
-    result = await resolve_manual(value, _settings)
-    if not result.ok:
-        return _lookup_failure(result)
-    return {
-        'ok': True,
-        'sample_id': sample_id,
-        'manual': True,
-        'original': _original_payload(result.original),
-    }
-
-
 @samples_router.post('/api/samples/{sample_id}/replace', response_model=dict)
 async def api_replace_sample(
     sample_id: str,
-    request: Request,
     user: dict = Depends(require_permission('admin')),
 ):
     """Download the original over the preview. Nothing moves without this call.
 
-    Without a body the URL is re-fetched from the source by md5 — the previous GET may
-    be minutes old, and a client-supplied URL would be an SSRF primitive. WITH a
-    `manual` body the admin is deliberately supplying one; it is resolved through the
-    same gate (`resolve_manual`) and re-validated again inside `replace_with_original`,
-    so it still never reaches the filesystem unchecked.
+    The URL is always re-fetched from the source by md5: the previous GET may be
+    minutes old, and a client-supplied URL would be an SSRF primitive.
     """
     row, candidate = await _resolve(sample_id)
     if row is None and candidate is None:
@@ -411,11 +351,7 @@ async def api_replace_sample(
     if candidate is None:
         return JSONResponse(status_code=404, content={'error': 'sample_file_missing'})
 
-    manual = await _manual_value(request)
-    if manual is not None:
-        result = await resolve_manual(manual, _settings)
-    else:
-        result = await lookup_original(candidate, _settings)
+    result = await lookup_original(candidate, _settings)
     if not result.ok:
         return _lookup_failure(result)
     original = result.original

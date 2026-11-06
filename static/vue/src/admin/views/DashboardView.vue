@@ -101,16 +101,24 @@ function openActivityFile(item: RecentActivityItem): void {
    full-size viewer, because that would hand the photo over in one click. The
    second activation opens the viewer exactly as before.
 
-   Only rows that actually paint a picture are masked: a video or a failed
-   thumbnail renders an icon placeholder (`/api/thumbnail` 404s for video), and
-   blurring an icon hides nothing. `item.path` is the reveal key the gallery and
-   the lightbox both use. */
-function showsPicture(item: RecentActivityItem): boolean {
-  return !!item.path && !isVideoItem(item) && !thumbFailed.value.has(item.id)
-}
+   ── MASKED UNLESS REVEALED: the mask follows the FILE, never the paint ──────
+   `item.path` is the reveal key the gallery and the lightbox both use, and the
+   mask is keyed on it alone. It deliberately does NOT ask whether this row's box
+   happens to paint a picture:
 
+     · a video draws a play icon (no `/api/thumbnail` request at all), and
+     · a thumbnail that errored draws a file icon,
+
+   and both used to escape the mask entirely. That is the defect the owner found:
+   the four videos in this corpus sit at the START of `recent_activity`, so one of
+   them WAS the top-right tile of the first row — the single legible box on an
+   otherwise veiled board. "Masked if the picture happened to load" is not a rule
+   a privacy switch can keep: the moment a preview 404s, times out or is offscreen
+   and lazy, the row announces itself. So the row is masked on identity, the plate
+   is drawn on identity, and the icon placeholder is blurred by the same CSS rule
+   as the `<img>` (see the stylesheet) — no row is ever the exception. */
 function isMasked(item: RecentActivityItem): boolean {
-  return showsPicture(item) && isSfwMasked(item.path)
+  return !!item.path && isSfwMasked(item.path)
 }
 
 function activateRecent(item: RecentActivityItem): void {
@@ -942,6 +950,21 @@ onUnmounted(() => {
   filter: blur(18px) saturate(0.75);
 }
 
+/* A masked row with NO picture — a video (it draws an icon instead of asking for
+   a thumbnail) or a preview that failed to arrive — is masked too. Skipping these
+   is what left the top-right tile of the first row legible on a veiled board; the
+   plate alone already names the state, and the placeholder is smudged for the same
+   reason the photo is. 6px, not 18px: these glyphs are 28-32px wide, and 18px
+   would erase them rather than mask them. Same declarations, same ramp.
+   Written as two rules, not a group: `cssBlock()` matches ONE selector. */
+.dash-recent-item[data-sfw-mask='true'] .dash-recent-video-icon {
+  filter: blur(6px) saturate(0.75);
+}
+
+.dash-recent-item[data-sfw-mask='true'] .dash-recent-file-icon {
+  filter: blur(6px) saturate(0.75);
+}
+
 /* The plate is a HINT on a control that already exists (the card itself), so it
    must not swallow the click that reveals. */
 .dash-recent-sfw {
@@ -966,6 +989,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   color: var(--text2);
   opacity: 0.9;
+  transition: filter 160ms ease;
 }
 
 .dash-recent-file-icon {
@@ -974,6 +998,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   color: var(--text2);
   margin: 8px 0;
+  transition: filter 160ms ease;
 }
 
 .dash-recent-filename {
@@ -994,6 +1019,14 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .dash-spin {
     animation: none !important;
+  }
+
+  /* The blur itself stays — it is the mask, not decoration — but it arrives
+     without the ramp, exactly as the plate does (`shared/sfw/SfwPlate.vue`). */
+  .dash-recent-thumb img,
+  .dash-recent-video-icon,
+  .dash-recent-file-icon {
+    transition: none;
   }
 }
 

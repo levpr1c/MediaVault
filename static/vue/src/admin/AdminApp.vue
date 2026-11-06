@@ -2,11 +2,24 @@
 import { computed, ref, type Component } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhGauge, PhUsers, PhDatabase, PhKey, PhPulse, PhTrash, PhSunDim, PhMoonStars, PhHouse } from '@phosphor-icons/vue'
+import {
+  PhGauge,
+  PhUsers,
+  PhDatabase,
+  PhKey,
+  PhPulse,
+  PhTrash,
+  PhSunDim,
+  PhMoonStars,
+  PhHouse,
+  PhEye,
+  PhEyeSlash,
+} from '@phosphor-icons/vue'
 import { useRipple } from '../shared/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
 import { NotifyHost } from '../shared/notify'
 import BrandWordmark from '../shared/BrandWordmark.vue'
+import { sfwEnabled, toggleSfwEnabled } from '../shared/sfw'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -25,6 +38,22 @@ const navItems: NavItem[] = [
   { path: '/ping', labelKey: 'admin.nav.ping', icon: PhPulse },
   { path: '/trash', labelKey: 'admin.nav.trash', icon: PhTrash },
 ]
+
+/* ── SFW: the mask's switch, fourth in the row, beside theme → locale → home ──
+   SUPERSEDES the rule the previous pass wrote ("admin only READS the flag, its
+   own toggle is deliberately absent"): the owner asked for the control in this
+   chrome too («здесь нету кнопку скрыть/показать»), so admin now writes the same
+   shared flag the gallery writes. There is still exactly ONE flag and ONE storage
+   key (`shared/sfw`) — the button only calls `toggleSfwEnabled()`, it keeps no
+   state of its own, so a toggle in this header and a toggle in the gallery header
+   cannot disagree.
+
+   The icon names the state the page is IN: `PhEyeSlash` while everything is
+   masked, `PhEye` once it is legible — `aria-pressed` confirms it. The name comes
+   from `mv.gallery.sfwLabel`, the SAME key the mediavault header uses for the same
+   switch (the theme button above already borrows `settings.theme.label`), so one
+   flag has one label in both locales. */
+const sfwIcon = computed<Component>(() => (sfwEnabled.value ? PhEyeSlash : PhEye))
 
 /* Тема: голый toggle — вызывается из onThemeWavePeak (колбэк startViewTransition). */
 const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light')
@@ -97,6 +126,19 @@ function toggleLocale() {
       <div class="admin-header-actions">
         <button
           class="admin-theme-btn"
+          :class="{ 'admin-theme-btn--on': sfwEnabled }"
+          type="button"
+          :title="t('mv.gallery.sfwLabel')"
+          :aria-label="t('mv.gallery.sfwLabel')"
+          :aria-pressed="sfwEnabled ? 'true' : 'false'"
+          data-testid="sfw-toggle"
+          data-ripple
+          @click="toggleSfwEnabled()"
+        >
+          <component :is="sfwIcon" />
+        </button>
+        <button
+          class="admin-theme-btn"
           type="button"
           :title="t('settings.theme.label')"
           :aria-label="t('settings.theme.label')"
@@ -142,6 +184,19 @@ function toggleLocale() {
       </nav>
 
       <div class="admin-sidebar-footer">
+        <button
+          class="admin-theme-btn"
+          :class="{ 'admin-theme-btn--on': sfwEnabled }"
+          type="button"
+          :title="t('mv.gallery.sfwLabel')"
+          :aria-label="t('mv.gallery.sfwLabel')"
+          :aria-pressed="sfwEnabled ? 'true' : 'false'"
+          data-testid="sfw-toggle"
+          data-ripple
+          @click="toggleSfwEnabled()"
+        >
+          <component :is="sfwIcon" />
+        </button>
         <button
           class="admin-theme-btn"
           type="button"
@@ -341,6 +396,22 @@ function toggleLocale() {
 .admin-lang-btn:hover {
   background: var(--surface3);
   color: var(--text);
+}
+
+/* The SFW switch in its ON state: the SAME 32px button, tinted. No new geometry,
+   no new control shape, no hardcoded colour — `--accent` is this build's own
+   token (`admin/style.css`), the one the active nav item already uses. Keyed off
+   the flag itself, so both chrome variants tint together. */
+.admin-theme-btn--on {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface2));
+  color: var(--accent);
+}
+
+.admin-theme-btn--on:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 28%, var(--surface3));
+  color: var(--accent);
 }
 
 .admin-theme-btn svg {

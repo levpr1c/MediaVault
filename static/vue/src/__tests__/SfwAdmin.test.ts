@@ -2,11 +2,13 @@
  * SFW mode in the ADMIN SPA.
  *
  * ── WHAT THIS SUITE IS FOR ──────────────────────────────────────────────────
- * Admin has no settings toggle and must not grow one: it READS the one flag the
- * gallery writes (`localStorage['mediavault_sfw_mode']`, via `setSfwEnabled`).
- * Every test below writes through the shared module — never through admin's own
- * state — because that is the whole contract: same browser, same storage key,
- * same live ref.
+ * Admin reads AND, since the owner asked for the control in this chrome
+ * («здесь нету кнопку скрыть/показать»), WRITES the one shared flag through
+ * `shared/sfw`: same `localStorage['mediavault_sfw_mode']`, same live ref, same
+ * `toggleSfwEnabled()` the gallery header calls. The old rule — "admin has no
+ * toggle on purpose" — is superseded by that request, and the header/footer
+ * button is asserted below. There is still one flag and one storage key; admin
+ * holds no state of its own.
  *
  * ── THE INTERACTION RULE (COPIED, NOT INVENTED) ─────────────────────────────
  * A masked surface reveals on its FIRST activation and does not open what it
@@ -15,6 +17,13 @@
  * a control it already has. The box gets `role="button"` + Enter/Space instead,
  * which keeps the element identity — and therefore the focus — intact when the
  * mask lifts.
+ *
+ * ── MASKED UNLESS REVEALED ──────────────────────────────────────────────────
+ * The dashboard mask is keyed on `path` alone. A row with no picture — a video,
+ * or a preview that never loaded — is masked exactly like a loaded image,
+ * because the alternative ("mask it if the thumbnail happened to arrive") is how
+ * the top-right tile of the first row stayed legible on a veiled board: the four
+ * videos at the head of `recent_activity` all escaped.
  *
  * ── WHAT happy-dom CANNOT DO ────────────────────────────────────────────────
  * There is no layout and no paint, so nothing here proves a blurred pixel. The
@@ -28,8 +37,11 @@ import { join } from 'node:path'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createPinia } from 'pinia'
+import { createMemoryHistory } from 'vue-router'
 
 import i18n from '../i18n'
+import AdminApp from '../admin/AdminApp.vue'
+import { createAdminRouter } from '../admin/router'
 import DashboardView from '../admin/views/DashboardView.vue'
 import DuplicatesModal from '../admin/components/DuplicatesModal.vue'
 import FileViewerModal from '../admin/components/FileViewerModal.vue'
@@ -163,13 +175,13 @@ afterEach(() => {
   resetSfwForTests()
 })
 
-/* ── 1 · ONE FLAG, WRITTEN BY THE GALLERY, READ HERE ─────────────────────── */
+/* ── 1 · ONE FLAG: THE TOGGLE HERE AND THE TOGGLE THERE ARE THE SAME ONE ──── */
 
-describe('sfw · admin reads the flag the gallery writes', () => {
+describe('sfw · one flag, whichever chrome switches it', () => {
   it('setSfwEnabled() — the gallery’s own writer — lights up the dashboard', async () => {
     stubDashboardFetch()
     setSfwEnabled(true)
-    // The one byte the gallery persists; admin never writes it itself.
+    // The one byte the gallery persists; admin keeps no copy of its own.
     expect(localStorage.getItem('mediavault_sfw_mode')).toBe('1')
     expect(sfwEnabled.value).toBe(true)
 
@@ -193,7 +205,7 @@ describe('sfw · admin reads the flag the gallery writes', () => {
 /* ── 2 · DASHBOARD THUMBNAILS: MASK, THEN REVEAL ─────────────────────────── */
 
 describe('sfw · dashboard recent-activity thumbnails', () => {
-  it('masks the picture and not the box, and only where a picture is painted', async () => {
+  it('masks EVERY row with an identity — the video row too', async () => {
     stubDashboardFetch()
     setSfwEnabled(true)
     const wrapper = await mountDashboard()
@@ -201,10 +213,29 @@ describe('sfw · dashboard recent-activity thumbnails', () => {
     const items = wrapper.findAll('.dash-recent-item')
     expect(items).toHaveLength(2)
     expect(items[0]!.attributes('data-sfw-mask'), 'the image row is masked').toBe('true')
-    expect(items[1]!.attributes('data-sfw-mask'), 'a video renders an icon, not media').toBe('false')
-    // The fixed 4:3 box is untouched: only the <img> inside it is blurred.
+    // SUPERSEDED: a video draws an icon rather than a picture, and the previous
+    // pass let that excuse it from the mask — which is exactly how one tile stayed
+    // legible in a veiled board. Masked unless revealed, whatever the box paints.
+    expect(items[1]!.attributes('data-sfw-mask'), 'a video row is masked too').toBe('true')
+    // The fixed 4:3 box is untouched: only what it contains is filtered, and the
+    // video still asks for no thumbnail bytes at all.
     expect(wrapper.findAll('.dash-recent-thumb img')).toHaveLength(1)
-    expect(wrapper.findAll('[data-testid="sfw-plate"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="sfw-plate"]')).toHaveLength(2)
+  })
+
+  it('a thumbnail that fails to load does not escape the mask', async () => {
+    stubDashboardFetch()
+    setSfwEnabled(true)
+    const wrapper = await mountDashboard()
+
+    // The one image row errors — the failure path that used to un-mask it.
+    await wrapper.get('.dash-recent-thumb img').trigger('error')
+    await nextTick()
+
+    const items = wrapper.findAll('.dash-recent-item')
+    expect(wrapper.findAll('.dash-recent-thumb img'), 'the <img> is replaced by an icon').toHaveLength(0)
+    expect(items[0]!.attributes('data-sfw-mask'), 'still masked after the error').toBe('true')
+    expect(wrapper.findAll('[data-testid="sfw-plate"]')).toHaveLength(2)
   })
 
   it('first activation reveals and does NOT open the full-size viewer', async () => {
@@ -216,7 +247,11 @@ describe('sfw · dashboard recent-activity thumbnails', () => {
     await flushPromises()
 
     expect(isSfwMasked(PIC)).toBe(false)
-    expect(wrapper.find('.dash-recent-sfw').exists()).toBe(false)
+    const items = wrapper.findAll('.dash-recent-item')
+    expect(items[0]!.attributes('data-sfw-mask'), 'this row is revealed').toBe('false')
+    expect(items[0]!.find('.dash-recent-sfw').exists()).toBe(false)
+    // The reveal is per FILE, not per board: everything else stays veiled.
+    expect(items[1]!.attributes('data-sfw-mask')).toBe('true')
     expect(document.body.querySelector('.fvm-panel'), 'no viewer on the reveal click').toBeNull()
   })
 
@@ -410,6 +445,111 @@ describe('sfw · the masked surfaces are blurred, not deleted', () => {
       expect(rule, `no masked-chip rule in ${name}`).not.toBe('')
       expect(declaration(rule, 'filter') ?? '').toMatch(/blur\(/)
       expect(declaration(rule, 'user-select')).toBe('none')
+    }
+  })
+})
+
+/* ── 6 · THE SWITCH IS IN THE ADMIN CHROME, IN BOTH VARIANTS ─────────────── */
+
+const ADMIN_APP_CSS = stripSfcComments(readAdmin('AdminApp.vue'))
+
+/** The real shell, with only the routed view stubbed — the chrome is the subject. */
+function mountShell(): VueWrapper {
+  const router = createAdminRouter(createMemoryHistory('/admin/'))
+  return track(
+    mount(AdminApp, {
+      global: {
+        plugins: [createPinia(), router, i18n],
+        stubs: { RouterView: true },
+      },
+    }),
+  )
+}
+
+describe('sfw · the show/hide control lives in the admin chrome', () => {
+  it('is a FOURTH button in both variants: header actions and sidebar footer', () => {
+    const wrapper = mountShell()
+    const toggles = wrapper.findAll('[data-testid="sfw-toggle"]')
+    expect(toggles, 'header + sidebar variant').toHaveLength(2)
+
+    for (const btn of toggles) {
+      expect(btn.element.tagName).toBe('BUTTON')
+      expect(btn.attributes('type')).toBe('button')
+      expect(btn.attributes('aria-pressed')).toBe('false')
+      // Same geometry class as the theme/lang/home neighbours — no new control.
+      expect(btn.classes()).toContain('admin-theme-btn')
+      expect(btn.attributes('title')).toBe(i18n.global.t('mv.gallery.sfwLabel'))
+      expect(btn.attributes('aria-label')).toBe(i18n.global.t('mv.gallery.sfwLabel'))
+    }
+
+    // Each variant still has exactly one of the neighbours beside it, so the
+    // toggle was added to the existing row rather than replacing anything.
+    expect(wrapper.get('.admin-header-actions').findAll('button, a')).toHaveLength(4)
+    expect(wrapper.get('.admin-sidebar-footer').findAll('button, a')).toHaveLength(4)
+  })
+
+  it('is named in BOTH locales', () => {
+    i18n.global.locale.value = 'ru'
+    const wrapper = mountShell()
+    const [toggle] = wrapper.findAll('[data-testid="sfw-toggle"]')
+    expect(toggle!.attributes('aria-label')).toBe('Прикрыть содержимое')
+
+    i18n.global.locale.value = 'en'
+    return nextTick().then(() => {
+      const [again] = wrapper.findAll('[data-testid="sfw-toggle"]')
+      expect(again!.attributes('aria-label')).toBe('SFW mode')
+    })
+  })
+
+  it('clicking it flips the shared flag, the storage byte and its own aria-pressed', async () => {
+    const wrapper = mountShell()
+    const headerToggle = wrapper.findAll('[data-testid="sfw-toggle"]')[0]!
+
+    await headerToggle.trigger('click')
+    expect(sfwEnabled.value, 'the shared ref the gallery reads').toBe(true)
+    expect(localStorage.getItem('mediavault_sfw_mode')).toBe('1')
+    for (const btn of wrapper.findAll('[data-testid="sfw-toggle"]')) {
+      expect(btn.attributes('aria-pressed'), 'both variants report the same state').toBe('true')
+    }
+
+    await headerToggle.trigger('click')
+    expect(sfwEnabled.value).toBe(false)
+    expect(localStorage.getItem('mediavault_sfw_mode')).toBeNull()
+    for (const btn of wrapper.findAll('[data-testid="sfw-toggle"]')) {
+      expect(btn.attributes('aria-pressed')).toBe('false')
+    }
+  })
+
+  it('switching it on here veils the dashboard, switching it off hands it back', async () => {
+    stubDashboardFetch()
+    const shell = mountShell()
+    const dashboard = await mountDashboard()
+    const [toggle] = shell.findAll('[data-testid="sfw-toggle"]')
+
+    expect(dashboard.findAll('.dash-recent-item')[0]!.attributes('data-sfw-mask')).toBe('false')
+    await toggle!.trigger('click')
+    await nextTick()
+    expect(dashboard.find('.dash-recent-sfw').exists(), 'the chrome switch reached the board').toBe(true)
+
+    await toggle!.trigger('click')
+    await nextTick()
+    expect(dashboard.findAll('[data-sfw-mask="true"]')).toHaveLength(0)
+  })
+
+  it('the on-state is a tint on the SAME button: admin tokens, no new geometry', () => {
+    const rule = cssBlock(ADMIN_APP_CSS, '.admin-theme-btn--on')
+    expect(rule, 'no on-state rule in AdminApp.vue').not.toBe('')
+    expect(rule).toMatch(/var\(--accent\)/)
+    expect(rule).not.toMatch(/width|height|padding|border-radius/)
+    // No hardcoded colour: every value resolves through this build's tokens.
+    expect(rule).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+  })
+
+  it('the mask reaches icon placeholders too, so no row is the legible exception', () => {
+    for (const cls of ['.dash-recent-video-icon', '.dash-recent-file-icon']) {
+      const rule = cssBlock(DASHBOARD_CSS, `.dash-recent-item[data-sfw-mask='true'] ${cls}`)
+      expect(rule, `no masked-icon rule for ${cls}`).not.toBe('')
+      expect(declaration(rule, 'filter') ?? '').toMatch(/blur\(/)
     }
   })
 })

@@ -9,9 +9,20 @@ import { PAGE_SIZES, type CardSize, type CsSourceDef } from '../views/search/Con
  *  - each source pill toggles that source on/off
  *  - AI filter / card size / page size are one-shot selectors
  *  - "Sample" is an ACTION, not a selector: it opens the sample browser
- *    (`SearchSamplesOverlay.vue`) over the results. It sits at the end of the
- *    row, past the last separator, because everything to its left answers
- *    "what do I search"; this answers "what does my library already hold".
+ *    (`SearchSamplesOverlay.vue`) over the results.
+ *
+ * ───────── WHY THE ACTION LIVES OUTSIDE THE WRAPPED FLOW ─────────
+ * Everything on the left answers "what do I search / how do I see it"; the action
+ * answers "what does my library already hold", and it is the only control here
+ * that OPENS something. It used to be the last child of one wrapping row, which
+ * put it on the wrapped line immediately after 30/60/90 — it read as one more
+ * page-size button, the one thing it is not.
+ *
+ * So the row is now two children: `.cs-sources-flow` (everything that filters or
+ * sizes, free to wrap into as many lines as it needs) and `.cs-sources-actions`
+ * (the divider + the action, never wrapping, pinned to the far end of the LAST
+ * line the flow produced). The two are not in each other's flow, so the action
+ * cannot be wedged into a control cluster no matter where the wrap lands.
  */
 defineProps<{
   staticSources: CsSourceDef[]
@@ -42,102 +53,144 @@ function onAiChange(e: Event): void {
 </script>
 
 <template>
-  <!-- SourceBar -->
+  <!-- SourceBar: filters flow and may wrap; the action is a sibling column and never joins that flow -->
   <div class="cs-sources">
-    <!-- Check all toggle -->
-    <button
-      class="cs-source-pill"
-      :class="{ active: allChecked }"
-      @click="emit('toggle-all')"
-    >
-      <PhChecks :size="14" weight="bold" />
-      <span>All</span>
-    </button>
-
-    <!-- Static sources -->
-    <button
-      v-for="s in staticSources"
-      :key="s.id"
-      class="cs-source-pill"
-      :class="{ active: sourceState[s.id] }"
-      @click="emit('toggle-source', s.id)"
-    >
-      <component :is="s.icon" :size="14" weight="bold" />
-      <span>{{ s.label }}</span>
-    </button>
-
-    <!-- AI filter toggle (R34 only) -->
-    <label class="cs-ai-toggle" title="Exclude AI-generated content from all sites">
-      <input
-        type="checkbox"
-        class="cs-ai-toggle-input"
-        :checked="aiFilter"
-        @change="onAiChange"
-      />
-      <span class="cs-ai-toggle-track">
-        <span class="cs-ai-toggle-thumb"></span>
-      </span>
-      <span class="cs-ai-toggle-lbl">AI Filter</span>
-    </label>
-
-    <span class="cs-sources-sep"></span>
-
-    <!-- Card size buttons -->
-    <div class="cs-top-card-size">
+    <div class="cs-sources-flow">
+      <!-- Check all toggle -->
       <button
-        v-for="size in cardSizes"
-        :key="size"
-        class="cs-page-size-btn"
-        :class="{ active: cardSize === size }"
-        @click="emit('card-size', size)"
+        class="cs-source-pill"
+        :class="{ active: allChecked }"
+        @click="emit('toggle-all')"
       >
-        {{ size.toUpperCase() }}
+        <PhChecks :size="14" weight="bold" />
+        <span>All</span>
       </button>
+
+      <!-- Static sources -->
+      <button
+        v-for="s in staticSources"
+        :key="s.id"
+        class="cs-source-pill"
+        :class="{ active: sourceState[s.id] }"
+        @click="emit('toggle-source', s.id)"
+      >
+        <component :is="s.icon" :size="14" weight="bold" />
+        <span>{{ s.label }}</span>
+      </button>
+
+      <!-- AI filter toggle (R34 only) -->
+      <label class="cs-ai-toggle" title="Exclude AI-generated content from all sites">
+        <input
+          type="checkbox"
+          class="cs-ai-toggle-input"
+          :checked="aiFilter"
+          @change="onAiChange"
+        />
+        <span class="cs-ai-toggle-track">
+          <span class="cs-ai-toggle-thumb"></span>
+        </span>
+        <span class="cs-ai-toggle-lbl">AI Filter</span>
+      </label>
+
+      <!-- Card size buttons.
+           The two size clusters are each ONE flex item, so a divider can never
+           be left behind at the end of a wrapped line: the divider between them
+           is a child of the page-size cluster and travels with it. -->
+      <div class="cs-top-card-size">
+        <button
+          v-for="size in cardSizes"
+          :key="size"
+          class="cs-page-size-btn"
+          :class="{ active: cardSize === size }"
+          @click="emit('card-size', size)"
+        >
+          {{ size.toUpperCase() }}
+        </button>
+      </div>
+
+      <!-- Page size buttons -->
+      <div class="cs-sources-group">
+        <span class="cs-sources-sep"></span>
+        <div class="cs-top-page-size">
+          <button
+            v-for="size in PAGE_SIZES"
+            :key="size"
+            class="cs-page-size-btn"
+            :class="{ active: pageSize === size }"
+            @click="emit('page-size', size)"
+          >
+            {{ size }}
+          </button>
+        </div>
+      </div>
     </div>
 
-    <span class="cs-sources-sep"></span>
-
-    <!-- Page size buttons -->
-    <div class="cs-top-page-size">
+    <!-- The action, pinned to the far end of the flow's last line. Divider and
+         button travel as one item, so a wrap can never leave the divider behind
+         inside the size cluster. -->
+    <div class="cs-sources-actions">
+      <span class="cs-sources-sep"></span>
       <button
-        v-for="size in PAGE_SIZES"
-        :key="size"
-        class="cs-page-size-btn"
-        :class="{ active: pageSize === size }"
-        @click="emit('page-size', size)"
+        type="button"
+        class="cs-samples-btn"
+        :class="{ 'cs-samples-btn--open': samplesOpen }"
+        aria-haspopup="dialog"
+        :aria-expanded="samplesOpen"
+        :title="samplesHint"
+        data-testid="samples-open"
+        @click="emit('toggle-samples')"
       >
-        {{ size }}
+        <PhImages :size="14" weight="bold" />
+        <span>{{ samplesLabel }}</span>
       </button>
     </div>
-
-    <span class="cs-sources-sep"></span>
-
-    <!-- Sample browser: opens the library's own preview piles over the results -->
-    <button
-      type="button"
-      class="cs-samples-btn"
-      :class="{ 'cs-samples-btn--open': samplesOpen }"
-      aria-haspopup="dialog"
-      :aria-expanded="samplesOpen"
-      :title="samplesHint"
-      data-testid="samples-open"
-      @click="emit('toggle-samples')"
-    >
-      <PhImages :size="14" weight="bold" />
-      <span>{{ samplesLabel }}</span>
-    </button>
   </div>
 </template>
 
 <style scoped>
-/* ── SourceBar ── */
+/* ── SourceBar ──
+   Two children, and the split IS the fix: the flow wraps freely, the action
+   never joins it. `align-items: flex-end` parks the action on the LAST line the
+   flow produced, so it lines up with the size controls it belongs beside — at the
+   far right, not wedged between them. */
 .cs-sources {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: 4px 12px;
   margin-bottom: 12px;
   font-size: 13px;
+}
+
+.cs-sources-flow {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+/* A divider that belongs to a cluster rather than to the row: it is a CHILD of
+   the cluster, so when the cluster wraps the divider goes with it instead of
+   being orphaned at the end of the previous line. */
+.cs-sources-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cs-sources-group .cs-sources-sep {
+  margin: 0;
+}
+
+/* `flex: 0 0 auto` + `margin-left: auto`: the action column keeps its intrinsic
+   width and takes whatever space the flow left at the end of its last line. */
+.cs-sources-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .cs-source-pill {
@@ -227,11 +280,17 @@ function onAiChange(e: Event): void {
   margin: 0 4px;
 }
 
-/* ── Card Size ── */
+/* ── Card Size ──
+   `margin-left: 8px` is the only separation it needs from the AI toggle when both
+   share a line (12 row-gap + 8 = 20): a DIVIDER here would be a free-standing flex
+   item, and at 1440 the wrap lands exactly between it and this cluster, leaving a
+   1px stub dangling at the end of line 1. That is the defect the cluster wrapper
+   below exists to prevent, so the boundary simply carries no divider. */
 .cs-top-card-size {
   display: flex;
   gap: 4px;
   align-items: center;
+  margin-left: 8px;
 }
 
 /* ── Page Size ── */
@@ -263,20 +322,25 @@ function onAiChange(e: Event): void {
   color: #fff;
 }
 
-/* ── Sample browser trigger ──
-   Outlined, never accent-filled: an action that opens a panel must not read as
-   one more selected source (`--primary` is undefined in this build's token layer
-   — see `mediavault/style.css` — so the accent here is the protected
-   `--v2c-primary`, the one indigo this build really declares and themes). */
+/* ── Sample browser trigger: the row's one ACTION ──
+   Three signals say "this opens something", and none of them is a size:
+   (1) it is in its own column past a divider, never inside the wrapping flow;
+   (2) it keeps the accent OUTLINE at rest — every other control here is a
+       neutral outline that only touches the accent on hover or when selected;
+   (3) the icon is a stack of pictures and it carries `aria-haspopup`.
+   Never accent-FILLED, though: "Search" is the primary action of this page and
+   two filled buttons would compete for that role. `--primary` is undefined in
+   this build's token layer (`mediavault/style.css`), so the accent is the
+   protected `--v2c-primary` — the one indigo this build really declares. */
 .cs-samples-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border: 1px solid var(--border, #333);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 45%, transparent);
   border-radius: 8px;
   background: transparent;
-  color: var(--text2, #aaa);
+  color: var(--text, #e0e0e0);
   font-family: inherit;
   font-size: 13px;
   cursor: pointer;
@@ -286,7 +350,7 @@ function onAiChange(e: Event): void {
 
 .cs-samples-btn:hover {
   border-color: var(--v2c-primary, #6366f1);
-  color: var(--text, #e0e0e0);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--v2c-primary, #6366f1) 18%, transparent);
 }
 
 .cs-samples-btn--open {
@@ -310,6 +374,9 @@ function onAiChange(e: Event): void {
 @media (max-width: 480px) {
   .cs-sources {
     font-size: 12px;
+  }
+
+  .cs-sources-flow {
     gap: 2px 8px;
   }
 }
@@ -317,7 +384,24 @@ function onAiChange(e: Event): void {
 @media (min-width: 481px) and (max-width: 768px) {
   .cs-sources {
     font-size: 12px;
+  }
+
+  .cs-sources-flow {
     gap: 2px 8px;
+  }
+}
+
+/* Below 768px the pin would cost the flow 100px it does not have: the action
+   column drops under the flow and right-aligns itself, which keeps it out of the
+   control cluster and off the size row at every width. */
+@media (max-width: 768px) {
+  .cs-sources {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .cs-sources-actions {
+    justify-content: flex-end;
   }
 }
 

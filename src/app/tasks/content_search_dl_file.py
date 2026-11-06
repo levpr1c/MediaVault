@@ -11,6 +11,11 @@ from ..database import _ensure_categories, find_file_in_db, get_async_session
 from ..services.content_search_download import _ensure_r34_download_categories
 from ..services.db_index import index_downloaded_file
 from ..services.media_helpers import get_file_type
+from backends.hentaichan.transport import DEFAULT_BASE_URL as _HENTAICHAN_BASE_URL
+
+#: The HentaiChan CDN rejects hotlinks; it wants the site itself as Referer.
+#: The base URL is owned by the client (backends/hentaichan/transport.py).
+_SOURCE_REFERER = {'hentaichan': f'{_HENTAICHAN_BASE_URL}/'}
 
 
 async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict, post_id: str = ''):
@@ -24,7 +29,8 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
     if not re.match(r'^[a-zA-Z0-9]+$', source):
         raise ValueError('Invalid source name')
 
-    _SOURCE_FOLDER = {'r34': 'Rule34', 'dan': 'Danbooru', 'nhentai': 'nHentai', 'eh': 'E-Hentai'}
+    _SOURCE_FOLDER = {'r34': 'Rule34', 'dan': 'Danbooru', 'nhentai': 'nHentai', 'eh': 'E-Hentai',
+                      'hentaichan': 'HentaiChan'}
     raw_source = source
     source = _SOURCE_FOLDER.get(source, source.lower())
     dl_dir = s.get('downloads_dir', 'Downloads')
@@ -41,6 +47,8 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
             _headers: dict[str, str] = {'User-Agent': UA}
             if 'donmai.us' in urlparse(url).netloc:
                 _headers['Referer'] = 'https://danbooru.donmai.us/'
+            elif raw_source.strip().lower() in _SOURCE_REFERER:
+                _headers['Referer'] = _SOURCE_REFERER[raw_source.strip().lower()]
             async with client.stream('GET', url, headers=_headers) as r:
                 r.raise_for_status()
                 with open(target_path, 'wb') as f:

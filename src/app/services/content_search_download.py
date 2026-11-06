@@ -20,6 +20,7 @@ _SOURCE_FOLDER = {
     'r34': 'Rule34', 'dan': 'Danbooru',
     'nhentai': 'nHentai', 'eh': 'E-Hentai',
     'realbooru': 'Realbooru', 'gelbooru': 'Gelbooru', 'e621': 'E621',
+    'hentaichan': 'HentaiChan',
 }
 
 

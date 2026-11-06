@@ -21,7 +21,8 @@ folder map — they are not invented here. Evidence per id:
   and the clients in ``services/booru_client.py``.
 * ``joyreactor`` — ``_EXTRA_SOURCES`` plus its own transport in ``backends/joyreactor/``.
 * ``hentaichan`` — named by the comics tests and by the old plugin loader
-  (deleted in pass 2c); it has never had a packaged client in this tree.
+  (deleted in pass 2c); it now has its own async client in
+  ``backends/hentaichan/``, replacing the plugin rather than vendoring it.
 
 The ``comics`` value written to ``comics.source`` by ``tasks/tagfetch_comics.py``
 is deliberately absent: that is a local folder-provenance marker with no client,
@@ -165,16 +166,19 @@ SOURCES: Mapping[str, Source] = MappingProxyType(
             capabilities=frozenset({'search', 'download'}),
             client='app.services.booru_client',
         ),
-        # hentaichan has no client in this tree: the old module was a plugin
-        # and is being REIMPLEMENTED (it was blocking httpx, registered closure
-        # routes on the app and its CLI died on a NameError). Its client lands
-        # in a later pass, hence client=None and no claimed capabilities.
+        # hentaichan is a comics source with its own client in
+        # backends/hentaichan/ (an async rewrite of the owner's h-chan-module
+        # plugin — no plugins.* import, no app-level routes, no blocking httpx).
+        # Capabilities are what the site really exposes: search, details, the
+        # reader page list, and per-page download. The RAR archives the site
+        # links are NOT downloaded by the app, so nothing here claims a
+        # whole-manga download.
         'hentaichan': Source(
             id='hentaichan',
             label='HentaiChan',
             kind=SourceKind.COMICS,
-            capabilities=frozenset(),
-            client=None,
+            capabilities=frozenset({'search', 'details', 'pages', 'download'}),
+            client='backends.hentaichan.factory',
         ),
     }
 )

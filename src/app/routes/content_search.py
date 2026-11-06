@@ -19,6 +19,7 @@ from ..schemas import (CheckMangaDirResponse, MountCheckResponse, TaskIdResponse
                        TaskStatusResponse)
 from ..services.content_search_manga import check_manga_dir
 from ..services.content_search_gallery import (
+    fetch_hentaichan_gallery,
     fetch_joyreactor_gallery,
     fetch_nhentai_gallery,
 )
@@ -86,6 +87,14 @@ async def api_content_search_joyreactor_gallery(request: Request, user: dict = D
     post_id = (request.query_params.get('id') or '').strip()
     log.debug('[ContentSearch] joyreactor_gallery', post_id=post_id, user=user.get('username', ''))
     return await fetch_joyreactor_gallery(post_id)
+
+
+@content_search_router.get('/api/content-mgmt/search/hentaichan-gallery', response_model=dict)
+async def api_content_search_hentaichan_gallery(request: Request, user: dict = Depends(require_permission('search'))):
+    """Fetch HentaiChan manga metadata + reader pages (url or numeric id)."""
+    target = (request.query_params.get('url') or request.query_params.get('id') or '').strip()
+    log.debug('[ContentSearch] hentaichan_gallery', target=target[:100], user=user.get('username', ''))
+    return await fetch_hentaichan_gallery(target)
 
 
 @content_search_router.get('/api/content-mgmt/search/check-manga-dir', response_model=CheckMangaDirResponse)

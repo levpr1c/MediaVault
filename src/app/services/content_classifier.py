@@ -23,7 +23,7 @@ SUGGESTIVE_TAGS: frozenset[str] = frozenset({
 
 # Папка под Downloads/ → канонический source_site (нижний регистр, без дефиса).
 # Дом: content_search_download._SOURCE_FOLDER (+ tasks/content_search_dl_file.py):
-#   Rule34/Danbooru/nHentai/E-Hentai/Realbooru/Gelbooru/E621, tasks пишут
+#   Rule34/Danbooru/nHentai/E-Hentai/Realbooru/Gelbooru/E621/HentaiChan, tasks пишут
 #   Downloads/JoyReactor/. Сравнение регистронезависимо — на диске лежат
 #   варианты 'nHentai' и 'nhentai', в media_gallery.py — 'Rule34'/'Danbooru'.
 PATH_FOLDER_TO_SITE: dict[str, str] = {
@@ -36,11 +36,12 @@ PATH_FOLDER_TO_SITE: dict[str, str] = {
     'gelbooru': 'gelbooru',
     'e621': 'e621',
     'joyreactor': 'joyreactor',
+    'hentaichan': 'hentaichan',
 }
 
 # Hentai source sites → content_class 'hentai'
 HENTAI_SITES: frozenset[str] = frozenset({
-    'rule34', 'danbooru', 'nhentai', 'ehentai', 'e-hentai',
+    'rule34', 'danbooru', 'nhentai', 'ehentai', 'e-hentai', 'hentaichan',
 })
 
 # Real photo source sites → content_class 'real'

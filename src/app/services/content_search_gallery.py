@@ -9,7 +9,7 @@ that outlived it, and the dispatcher that routed to it, are gone too — no
 endpoint and no SPA call site remains.
 
 Export: fetch_nhentai_gallery, fetch_joyreactor_gallery,
-_jr_prefetch_cache, _jr_prefetch_cache_ts
+fetch_hentaichan_gallery, _jr_prefetch_cache, _jr_prefetch_cache_ts
 """
 
 import time
@@ -204,4 +204,76 @@ async def fetch_joyreactor_gallery(post_id: str) -> dict | JSONResponse:
     _jr_prefetch_cache_ts[post_id] = time.time()
 
     return result
+
+
+async def fetch_hentaichan_gallery(url_or_id: str) -> dict | JSONResponse:
+    """Fetch a HentaiChan manga: metadata plus the reader's page list.
+
+    Accepts a manga URL from a search card or a bare numeric id (the id path
+    re-resolves through search, which is how the site's broken ``/manga/`` pages
+    are avoided). ``pages`` follows the same unified shape as nhentai's, so the
+    manga viewer needs no per-source branch for the page list.
+
+    Download links the site publishes as RAR archives are NOT returned: the app
+    downloads pages, one at a time, through the normal single-file endpoint.
+    """
+    target = (url_or_id or '').strip()
+    if not target:
+        return JSONResponse(status_code=400, content={'error': 'missing url'})
+
+    from backends.hentaichan import HentaiChanError, get_hentaichan_client
+
+    client = get_hentaichan_client(load_settings())
+    try:
+        details = await client.get_details(target)
+        if details is None:
+            return JSONResponse(status_code=404, content={'error': 'gallery not found'})
+        pages = await client.get_pages(details.url) or []
+    except HentaiChanError as exc:
+        status = 404 if exc.reason == 'not_found' else 502
+        return JSONResponse(status_code=status, content={'error': exc.reason})
+    finally:
+        await client.aclose()
+
+    gallery_pages = [
+        {
+            'page_number': page.page_number,
+            'file_url': _normalize_gallery_url(page.image_url),
+            'page_url': _normalize_gallery_url(page.image_url),
+            # The site publishes no separate thumbnails for reader pages.
+            'poster_url': _normalize_gallery_url(page.image_url),
+            'type': 'image',
+            'width': page.width,
+            'height': page.height,
+        }
+        for page in pages
+    ]
+
+    total = len(gallery_pages)
+    return {
+        'id': details.id,
+        'title': details.title,
+        'pages': gallery_pages,
+        'total_pages': total,
+        'total': total,
+        'tags': [{'name': tag} for tag in details.tags],
+        'author': details.author or '',
+        'description': details.description or '',
+        'translator': details.translator or '',
+        'language': details.language or '',
+        'cover_url': details.cover_url or '',
+        'need_proxy': False,
+        'meta': _make_gallery_page(
+            total=total,
+            pages=gallery_pages,
+            tags=details.tags,
+            meta={
+                'title': details.title,
+                'artist': details.author,
+                'type': 'hentaichan',
+                'source_url': details.url,
+                'need_proxy': False,
+            },
+        )['meta'],
+    }
 

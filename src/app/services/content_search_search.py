@@ -15,6 +15,7 @@ from ..config import load_settings
 from ..database import _R34_CAT_PREFIXES, _R34_TAG_INFO_MAP, _normalize_r34_tag_info, get_async_session
 from ..logging_setup import get_logger
 from ..services.booru_client import BooruClientFactory
+from ..services.content_search_hentaichan import search_hentaichan
 from ..services.content_search_joyreactor import search_joyreactor
 from ..state import spawn_task
 from ..tasks.content_search_jr import _prefetch_jr_pages
@@ -57,7 +58,18 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
     metrics.searches_total.labels(source=sites_param, type=search_type).inc()
 
     from backends import search_tags
-    site_map = {'r34': 'rule34', 'dan': 'danbooru', 'nhentai': 'nhentai', 'eh': 'ehentai', 'jr': 'joyreactor'}
+    site_map = {
+        'r34': 'rule34',
+        'dan': 'danbooru',
+        'nhentai': 'nhentai',
+        'eh': 'ehentai',
+        'jr': 'joyreactor',
+        # The plugin era called this source 'hentailive'; accept the old token
+        # so a client that predates the registry is not silently answered with
+        # an empty result set.
+        'hentaichan': 'hentaichan',
+        'hentailive': 'hentaichan',
+    }
     booru_site_map = {'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621'}
 
     requested_sites = sites_param.split(',') if sites_param else []
@@ -79,8 +91,8 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
         log.debug('[NHentai]', has_key=nh_has_key, backend=nh_backend)
         log.debug('[ContentSearch] nhentai', has_key=nh_has_key, backend=nh_backend)
 
-    # Исключаем joyreactor из пула — обрабатывается отдельно (GraphQL)
-    standard_for_pool = [s for s in standard_sites if s != 'joyreactor']
+    # Исключаем joyreactor и hentaichan из пула — оба идут отдельными клиентами
+    standard_for_pool = [s for s in standard_sites if s not in ('joyreactor', 'hentaichan')]
     if standard_for_pool:
         log.debug('[ContentSearch] pool search', sites=standard_for_pool, query=q, page=page)
         def _make_timed_search(src, query, page, settings):
@@ -222,6 +234,27 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
             log.debug('[ContentSearch] timing source=joyreactor', dt=dt, ERROR=e)
             results['joyreactor'] = {'results': [], 'total': 0}
             log.debug('[ContentSearch] joyreactor ERROR', error=e)
+
+    if 'hentaichan' in standard_sites:
+        log.debug('[ContentSearch] hentaichan: searching', query=q, page=page)
+        t0 = time.monotonic()
+        try:
+            results['hentaichan'] = await search_hentaichan(q, page, settings)
+            total += results['hentaichan'].get('total', 0)
+            dt = time.monotonic() - t0
+            log.debug('[ContentSearch] timing', source='hentaichan', dt=dt)
+            log.debug(
+                '[ContentSearch] hentaichan: results',
+                count=len(results['hentaichan'].get('results', [])),
+                total=results['hentaichan'].get('total', 0),
+            )
+        except Exception as e:
+            # search_hentaichan already reports a typed site failure; this is the
+            # same net the other sources use for an unexpected bug.
+            dt = time.monotonic() - t0
+            log.debug('[ContentSearch] timing', source='hentaichan', dt=dt, error=e)
+            results['hentaichan'] = {'results': [], 'total': 0}
+            log.debug('[ContentSearch] hentaichan ERROR', error=e)
 
     # ── Background prefetch of JoyReactor gallery pages ──
     jr_data = results.get('joyreactor', {})

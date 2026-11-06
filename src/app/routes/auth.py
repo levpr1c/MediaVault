@@ -22,6 +22,7 @@ from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
                        TwoFASetupResponse, TwoFAStatusResponse)
+from ..services.totp_replay import CLAIM_TOTP_STEP_SQL, matched_step
 from .. import state as _state
 from ..state import LOGIN_FAIL_TTL, login_failures, spawn_task
 
@@ -416,7 +417,8 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
         codes = _generate_recovery_codes()
         await session.execute(
             text(
-                'UPDATE users SET totp_enabled = 1, recovery_codes = :codes WHERE id = :id'
+                'UPDATE users SET totp_enabled = 1, recovery_codes = :codes, '
+                'totp_last_step = NULL WHERE id = :id'
             ),
             {'codes': _hash_recovery_codes(codes), 'id': user_id},
         )
@@ -456,7 +458,30 @@ async def api_2fa_verify(request: Request):
             request.session.pop('pending_2fa_user_id', None)
             request.session.pop('pending_2fa_attempts', None)
             return JSONResponse(status_code=401, content={'error': 'invalid_state'})
-        if not pyotp.TOTP(row[3]).verify(code, valid_window=1):
+        # Replay guard: `valid_window=1` keeps pyotp's tolerance, but the code
+        # must belong to a step this user has never spent. `matched_step`
+        # reports WHICH step matched so it can be persisted; `now` above is
+        # threaded in so verification and bookkeeping share one instant.
+        step = matched_step(pyotp.TOTP(row[3]), code, now=now)
+        claimed = False
+        if step is not None:
+            result = await session.execute(
+                text(CLAIM_TOTP_STEP_SQL), {'step': step, 'id': user_id}
+            )
+            claimed = result.rowcount == 1
+            if claimed:
+                await session.commit()
+        if not claimed:
+            # Generic 401 either way — "already used" and "wrong" are
+            # indistinguishable to the client; only the log tells them apart.
+            # The code itself never reaches the log.
+            log.warning(
+                'totp_code_rejected',
+                user_id=user_id,
+                reason='replay' if step is not None else 'no_step_match',
+                step=step,
+                ip=ip,
+            )
             request.session['pending_2fa_attempts'] = attempts + 1
             _record_totp_failure(ip)
             return JSONResponse(status_code=401, content={'error': 'invalid_code'})
@@ -531,8 +556,8 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
             return JSONResponse(status_code=401, content={'error': 'invalid_code'})
         await session.execute(
             text(
-                'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL '
-                'WHERE id = :id'
+                'UPDATE users SET totp_enabled = 0, totp_secret = NULL, recovery_codes = NULL, '
+                'totp_last_step = NULL WHERE id = :id'
             ),
             {'id': user_id},
         )

@@ -284,6 +284,11 @@ class User(Base):
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default='0')
     # JSON-список хэшей recovery-кодов (generate_password_hash)
     recovery_codes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Наибольший принятый шаг RFC 6238 (int(unix_time // 30)); NULL — код ещё не
+    # принимался. Схема — миграция a4d8f1c67b02, логика — services/totp_replay.py.
+    # Орм здесь никем не запрашивается (проект ходит сырым text()), но колонка
+    # обязана быть в модели, иначе она тихо разойдётся с живой схемой.
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     def __repr__(self) -> str:
         return f'<User id={self.id} username={self.username!r} role={self.role!r}>'

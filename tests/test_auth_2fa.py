@@ -42,8 +42,12 @@ def _insert_user(username: str, password: str, role: str = 'user') -> int:
 def _set_totp(user_id: int, secret: str, enabled: bool = False, recovery: str | None = None) -> None:
     conn = sqlite3.connect(_test_db_path)
     try:
+        # totp_last_step сбрасывается вместе с секретом: фикстуры переиспользуют
+        # одни и те же строки users в общей БД, и шаг, потраченный в предыдущем
+        # тесте, иначе отклонил бы код текущего (replay guard).
         conn.execute(
-            'UPDATE users SET totp_secret = ?, totp_enabled = ?, recovery_codes = ? WHERE id = ?',
+            'UPDATE users SET totp_secret = ?, totp_enabled = ?, recovery_codes = ?, '
+            'totp_last_step = NULL WHERE id = ?',
             [secret, 1 if enabled else 0, recovery, user_id],
         )
         conn.commit()

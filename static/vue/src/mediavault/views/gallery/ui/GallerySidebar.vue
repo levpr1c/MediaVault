@@ -71,8 +71,6 @@
 
 import { computed, onMounted } from 'vue'
 
-import { sfwEnabled } from '@/shared/sfw'
-
 import { useGalleryStore } from '../../../stores/useGallery'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
@@ -87,17 +85,21 @@ const store = useGalleryStore()
 const open = computed<boolean>(() => store.sidebarOpen)
 const groups = computed(() => sidebarGroups(store.items, store.categories))
 
-/**
- * SFW mode's state, read for the PANEL'S OWN CHIPS and nothing else.
+/*
+ * ── THIS PANEL DOES NOT KNOW ABOUT SFW MODE ANY MORE, ON PURPOSE ────────────
+ * The switch lives in the app header (`AppHeader.vue`, the fourth button): it
+ * must be reachable from every mediavault route, it must not be hidden by
+ * collapsing this panel, and two switches for one flag on one screen is two
+ * owners for one state.
  *
- * The switch itself lives in the app header now (`AppHeader.vue`, the fourth
- * button): it must be reachable from every mediavault route, it must not be
- * hidden by collapsing this panel, and two switches for one flag on one screen
- * is two owners for one state. What stays here is the mask's reach into this
- * panel: the chips are drawn by this file, outside every tile, so the
- * tile-scoped rule never covered them (see `GallerySidebar.css`).
+ * This panel used to mirror that flag into a `:data-sfw` attribute so a
+ * stylesheet could frost its chips. The owner removed the frosted chips on
+ * 2026-11-06 — «хештеги можно показывать в gallery» — so the attribute had
+ * nothing left to feed and went with the rule that read it. The mask now covers
+ * the photograph, and a tag stays a tag: readable, and the only usable index of
+ * the collection while the mode is on. See `GallerySidebar.css` and
+ * `shared/sfw/index.ts` before giving this component a mask again.
  */
-const sfwOn = computed<boolean>(() => sfwEnabled.value)
 
 // THE VOCABULARY SEAM'S ONLY CALL SITE. The mockup read `tag -> family` out of
 // the seed's closed vocabulary, which needs no request; the live taxonomy comes
@@ -132,7 +134,6 @@ function isSelected(tag: string): boolean {
     :class="{ 'gv-sidebar--collapsed': !open }"
     data-slot="sidebar"
     :data-open="open"
-    :data-sfw="sfwOn ? 'true' : 'false'"
   >
     <!--
       Drawer scrim. `display: none` above 600px — the sidebar is a column beside

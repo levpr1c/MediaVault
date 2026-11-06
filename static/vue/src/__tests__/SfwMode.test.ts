@@ -16,9 +16,10 @@
  *     "click the picture, get a masked viewer".
  *
  * The rest is the contract the owner asked for: one stored flag, a reveal that
- * is per-path and lives only in memory, a blur that ramps instead of popping,
- * and tags blurred with `filter` (metrics intact) rather than replaced with
- * symbols.
+ * is per-path, per-surface and lives only in memory, a reveal that is FORGOTTEN
+ * when its item leaves the wall, a blur that ramps instead of popping, and a mask
+ * that covers the photograph while the tags stay readable («хештеги можно
+ * показывать в gallery», 2026-11-06).
  *
  * ── WHAT happy-dom CANNOT DO ────────────────────────────────────────────────
  * There is no layout and no paint here, so nothing below proves a blurred pixel,
@@ -40,6 +41,7 @@ import { nextTick, type App } from 'vue'
 
 import {
   SFW_STORAGE_KEY,
+  forgetReveal,
   isRevealed,
   isSfwMasked,
   readStoredSfw,
@@ -59,11 +61,12 @@ import { LIGHTBOX_KEY } from '../mediavault/views/gallery/core/lightbox/bridge'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
 import i18n from '../i18n'
 import type { GalleryFile } from '../mediavault/views/gallery/core/types'
-import { atRuleBody, cssBlock, declaration, readUi, stripComments, stripSfcComments } from './galleryCss'
+import { atRuleBody, cssBlock, declaration, readUi, readUiDir, stripComments, stripSfcComments } from './galleryCss'
 
 const TILE_CSS = stripSfcComments(readUi('GalleryTile.vue'))
 const GRID_CSS = stripSfcComments(readUi('GalleryGrid.vue'))
 const SIDEBAR_SFC = stripSfcComments(readUi('GallerySidebar.vue'))
+const SIDEBAR_CSS = stripSfcComments(readUi('GallerySidebar.css'))
 const LIGHTBOX_CSS = stripSfcComments(readLightbox())
 const CM_CSS = stripComments(
   readFileSync(join(process.cwd(), 'src', 'content-mgmt', 'style.css'), 'utf8'),
@@ -424,21 +427,47 @@ describe('sfw · keyboard reaches the plate and the tile', () => {
   })
 })
 
-/* ── 6 · TAGS: BLURRED BECAUSE OF A `filter`, STILL IN THE DOM ──────────── */
+/* ── 6 · TAGS: LEGIBLE, AND THE OWNER ASKED FOR IT ──────────────────────── */
 
-describe('sfw · tags are blurred, not removed or replaced', () => {
-  it('the masked chip rule is a `filter`, which keeps its box', () => {
-    const rule = cssBlock(TILE_CSS, ".gv-tile[data-sfw-mask='true'] .gv-chip")
-    expect(rule, 'no masked-chip rule in GalleryTile.vue').not.toBe('')
-    expect(declaration(rule, 'filter') ?? '').toMatch(/blur\(/)
-    // A `display` / `visibility` swap would drop the chip from the tree (and the
-    // caption would reflow); `filter` is what keeps both.
-    expect(declaration(rule, 'display')).toBeNull()
-    expect(declaration(rule, 'visibility')).toBeNull()
-    expect(declaration(rule, 'height')).toBeNull()
+describe('sfw · the gallery masks the photo, never the tags', () => {
+  /**
+   * OWNER, 2026-11-06: «хештеги можно показывать в gallery». The tag rows used to
+   * be frosted with `filter: blur(6px)` — metrics intact, unreadable — on both the
+   * tile's caption strip and the panel's chips. Both rules are gone, and the
+   * assertions below are ABSENCE assertions on purpose: prose in this repo quotes
+   * the code it explains, so they run against comment-stripped source.
+   */
+  it('the tile caption chips carry no mask rule at all', () => {
+    expect(TILE_CSS, 'the masked-chip rule came back').not.toContain(
+      ".gv-tile[data-sfw-mask='true'] .gv-chip",
+    )
+    // …while the photograph still does. The mask was narrowed, not removed.
+    expect(TILE_CSS).toContain(".gv-tile[data-sfw-mask='true'] .gv-img,")
   })
 
-  it('the chip is still in the DOM, with its real label, while masked', async () => {
+  it('the sidebar chips carry no mask rule, and the panel no longer mirrors the flag', () => {
+    expect(SIDEBAR_CSS, "the sidebar's masked-chip rule came back").not.toContain(
+      "[data-sfw='true'] .gv-chip",
+    )
+    expect(SIDEBAR_SFC, 'the panel has nothing left to mirror the switch into').not.toContain(
+      'data-sfw',
+    )
+    expect(SIDEBAR_SFC).not.toContain('shared/sfw')
+    // The hover fade is the only thing the chip transitions now.
+    expect(declaration(cssBlock(SIDEBAR_CSS, '.gv-chip'), 'transition')).toBe('opacity 0.15s ease')
+  })
+
+  it('no chip blur is left anywhere in the gallery UI sheets', () => {
+    const offenders: string[] = []
+    for (const [file, src] of readUiDir()) {
+      for (const rule of stripComments(src).matchAll(/([^{}]*\.gv-chip[^{}]*)\{([^}]*)\}/g)) {
+        if (/\bfilter\s*:\s*blur/.test(rule[2] ?? '')) offenders.push(`${file}: ${rule[1]}`)
+      }
+    }
+    expect(offenders, 'a chip is blurred again').toEqual([])
+  })
+
+  it('the label is real text in the DOM while the photo is masked', async () => {
     setSfwEnabled(true)
     const wall = mountWall()
     await nextTick()
@@ -446,7 +475,199 @@ describe('sfw · tags are blurred, not removed or replaced', () => {
     const chips = wall.findAll('.gv-chip')
     expect(chips.length).toBeGreaterThan(0)
     expect(chips.map((chip) => chip.text())).toContain('alpha')
+    // The tile itself is still masked: only the TEXT came back.
     expect(wall.get('.gv-tile').attributes('data-sfw-mask')).toBe('true')
+  })
+})
+
+/* ── 6b · A REVEAL LASTS ONLY WHILE ITS ITEM IS ON THE WALL ─────────────── */
+
+describe('sfw · a reveal is forgotten when its item leaves the wall', () => {
+  /**
+   * THE DEFECT THIS SECTION EXISTS FOR (owner, 2026-11-06): «если материал скрылся
+   * (его заменил другой при смене страницы, при перелёстывании) то фото должно
+   * заного заблюрится». The reveal set is keyed by `path` and used to only ever
+   * GROW, so a file uncovered once came back uncovered for the rest of the session:
+   * page away, page back, and that one tile was legible among thirty masked ones.
+   *
+   * The rule now: a reveal is kept while its item is anywhere on the wall, and
+   * forgotten the moment it is not. A re-flow that moves the SAME file to another
+   * slot keeps it — still the same item, and the owner asked about replacement.
+   *
+   * ── WHY THE HARNESS STUBS GEOMETRY ──────────────────────────────────────────
+   * happy-dom has no layout engine, so `useGridLayout` measures a 0px container and
+   * packs NOTHING the first time its debounce fires — the wall would be empty by the
+   * time a page-change lands and the assertions would prove nothing. The rect, the
+   * client width and a silent `ResizeObserver` give it a real 1200px track, and a
+   * never-resolving `fetch` stops the store's own `load()` from replacing the rows
+   * this suite patched in. `matchMedia` reports reduced motion so the flight is
+   * ~200ms instead of ~1.4s; the forgetting path is the same in both.
+   */
+  const WALL_WIDTH = 1200
+  let restoreGeometry: () => void = () => {}
+
+  function stubGeometry(): void {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(
+        () =>
+          ({
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: WALL_WIDTH,
+            bottom: 800,
+            width: WALL_WIDTH,
+            height: 800,
+            toJSON: () => ({}),
+          }) as DOMRect,
+      )
+    const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => WALL_WIDTH,
+    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    )
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    )
+    restoreGeometry = () => {
+      rect.mockRestore()
+      // `clientWidth` is declared read-only on the prototype; the descriptor swap is
+      // the only way to put happy-dom's own getter back, so the cast is deliberate.
+      const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+      if (widthDescriptor === undefined) delete proto.clientWidth
+      else Object.defineProperty(HTMLElement.prototype, 'clientWidth', widthDescriptor)
+    }
+  }
+
+  /** Let the debounced pack and the whole flight run (reduced motion, ~200ms). */
+  async function settle(ms = 400): Promise<void> {
+    await nextTick()
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    await nextTick()
+    await nextTick()
+  }
+
+  function mountLongWall(): { wall: VueWrapper; store: ReturnType<typeof useGalleryStore> } {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useGalleryStore()
+    // 34 rows against the store's default page size of 30: page 2 is a different
+    // set AND a shorter one, which is the `leaving` slot path as well.
+    store.$patch({ items: Array.from({ length: 34 }, (_, i) => photo(`/media/${i}.png`)) })
+    const wall = track(
+      mount(GalleryGrid, {
+        attachTo: document.body,
+        global: { plugins: [pinia, bridgePlugin()] },
+      }),
+    )
+    return { wall, store }
+  }
+
+  beforeEach(() => {
+    stubGeometry()
+  })
+
+  afterEach(() => {
+    restoreGeometry()
+  })
+
+  it('the file that leaves the wall is masked when it comes back', async () => {
+    setSfwEnabled(true)
+    const { wall, store } = mountLongWall()
+    await settle()
+
+    const revealedPath = wall.get('.gv-tile').attributes('data-path')!
+    await wall.get('[data-testid="sfw-reveal"]').trigger('click')
+    await settle(80)
+    expect(isSfwMasked(revealedPath, 'tile')).toBe(false)
+
+    store.setPage(2)
+    await settle()
+    expect(wall.get('.gv-tile').attributes('data-path')).not.toBe(revealedPath)
+    expect(wall.get('.gv-tile').attributes('data-sfw-mask'), 'the replaced slot is masked').toBe(
+      'true',
+    )
+    expect(isSfwMasked(revealedPath, 'tile'), 'the revealed file left the wall').toBe(true)
+
+    store.setPage(1)
+    await settle()
+    expect(wall.get('.gv-tile').attributes('data-path')).toBe(revealedPath)
+    expect(
+      wall.get('.gv-tile').attributes('data-sfw-mask'),
+      'it came back masked — the reveal did not survive the page',
+    ).toBe('true')
+  })
+
+  it('a slot that receives another file is masked again, with no page change', async () => {
+    setSfwEnabled(true)
+    const { wall, store } = mountLongWall()
+    await settle()
+
+    const revealedPath = wall.get('.gv-tile').attributes('data-path')!
+    await wall.get('[data-testid="sfw-reveal"]').trigger('click')
+    await settle(80)
+    expect(isSfwMasked(revealedPath, 'tile')).toBe(false)
+
+    // The shape of a filter / sort change: the same slots, a different set of files.
+    store.$patch({ items: [photo('/media/x1.png'), photo('/media/x2.png')] })
+    await settle(200)
+
+    expect(wall.get('.gv-tile').attributes('data-path')).toBe('/media/x1.png')
+    expect(wall.get('.gv-tile').attributes('data-sfw-mask')).toBe('true')
+    expect(isSfwMasked(revealedPath, 'tile')).toBe(true)
+  })
+
+  it('unmounting the wall forgets its reveals, so a route change cannot bank one', async () => {
+    setSfwEnabled(true)
+    const { wall } = mountLongWall()
+    await settle()
+
+    await wall.get('[data-testid="sfw-reveal"]').trigger('click')
+    await settle(80)
+    expect(isSfwMasked(wall.get('.gv-tile').attributes('data-path')!, 'tile')).toBe(false)
+
+    const shown = wall.get('.gv-tile').attributes('data-path')!
+    wall.unmount()
+    mounted.pop() // already gone; the file's afterEach must not unmount it twice
+    expect(isSfwMasked(shown, 'tile'), 'the wall the reveal belonged to is gone').toBe(true)
+  })
+
+  it('forgetting one surface leaves the other alone', () => {
+    setSfwEnabled(true)
+    revealFile(PATH_A, 'tile')
+    revealFile(PATH_A, 'lightbox')
+
+    forgetReveal(PATH_A, 'tile')
+    expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox'), 'the viewer keeps its own answer').toBe(false)
+
+    forgetReveal(PATH_A, 'lightbox')
+    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(true)
+    // The default argument is the in-place surface, exactly as `revealFile`'s is.
+    revealFile(PATH_A)
+    forgetReveal(PATH_A)
+    expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
   })
 })
 
@@ -575,11 +796,12 @@ describe('sfw · the header button is the one switch', () => {
     expect(mountHeader().find('[data-testid="sfw-toggle"]').exists()).toBe(false)
   })
 
-  it('the sidebar no longer carries a second switch for the same flag', () => {
+  it('the sidebar no longer carries a second switch, nor a copy of the mask', () => {
     expect(SIDEBAR_SFC).not.toContain('role="switch"')
     expect(SIDEBAR_SFC).not.toContain('sidebar-sfw')
-    // …but the panel still masks ITS OWN chips, which the tile rule never reached.
-    expect(SIDEBAR_SFC).toMatch(/:data-sfw="sfwOn \? 'true' : 'false'"/)
+    // It does not mirror the flag at all any more: the chips are legible in SFW
+    // mode (owner, 2026-11-06), so there is nothing for a `data-sfw` to feed.
+    expect(SIDEBAR_SFC).not.toContain('data-sfw')
   })
 })
 
@@ -589,7 +811,7 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
   it('the wall transitions `filter` on the layers the mask blurs', () => {
     const group = cssBlock(
       GRID_CSS,
-      '.gv-wall :deep(.gv-img),\n.gv-wall :deep(.gv-ghost),\n.gv-wall :deep(.gv-video),\n.gv-wall :deep(.gv-chip)',
+      '.gv-wall :deep(.gv-img),\n.gv-wall :deep(.gv-ghost),\n.gv-wall :deep(.gv-video)',
     )
     expect(group, 'no mask transition in GalleryGrid.vue').not.toBe('')
     expect(declaration(group, 'transition')).toBe('filter 180ms var(--ease-out, ease-out)')
@@ -597,6 +819,10 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
     // The base selector carries NO `[data-sfw-mask]`: a transition declared only on
     // the masked state would animate the blur in and snap it out again.
     expect(group).not.toContain('data-sfw-mask')
+
+    // …and the chips are not in the list: they are not masked, so there is no chip
+    // blur to ramp (owner, 2026-11-06).
+    expect(cssBlock(GRID_CSS, '.gv-wall :deep(.gv-img),\n.gv-wall :deep(.gv-ghost),\n.gv-wall :deep(.gv-video),\n.gv-wall :deep(.gv-chip)')).toBe('')
   })
 
   it('the hover original keeps its fade AND gains the filter leg', () => {
@@ -637,7 +863,8 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
   it('every one of those transitions sits in a reduced-motion gate', () => {
     const grid = atRuleBody(GRID_CSS, '@media (prefers-reduced-motion: reduce)')
     expect(grid, 'GalleryGrid.vue has no reduced-motion gate').not.toBe('')
-    expect(grid).toContain('.gv-wall :deep(.gv-chip)')
+    expect(grid).toContain('.gv-wall :deep(.gv-img)')
+    expect(grid).not.toContain('.gv-wall :deep(.gv-chip)')
     expect(declaration(grid.split('.gv-sfw-reveal')[1] ?? '', 'transition')).toBe('none')
 
     const lightbox = atRuleBody(LIGHTBOX_CSS, '@media (prefers-reduced-motion: reduce)')

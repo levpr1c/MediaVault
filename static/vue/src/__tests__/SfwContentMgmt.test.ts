@@ -1,17 +1,20 @@
 /**
- * SFW mode — content-mgmt coverage, the gallery sidebar's chips, and the two
- * defects the gallery pass left behind.
+ * SFW mode — content-mgmt coverage, the toggle's label, and the gallery sidebar's
+ * chips (which are legible now).
  *
  * ── WHAT THIS SUITE IS FOR ──────────────────────────────────────────────────
  * The mask is only worth anything if it covers the surfaces where media and tag
  * names actually appear. The gallery pass shipped tile + lightbox; this one adds
  * the tag manager's grids, the scan results, the manual-fetch previews and the
- * comics catalog, and repairs the two things that pass got wrong:
+ * comics catalog, and repairs what that pass got wrong:
  *
- *   (1) `GallerySidebar.vue` draws its OWN chips, outside every tile, so the
- *       tile-scoped rule never reached them and the panel's tags stayed legible.
- *   (2) the toggle said "Hide previews" while the feature hides content until
- *       it is confirmed.
+ *   (1) the toggle said "Hide previews" while the feature hides content until it
+ *       is confirmed.
+ *   (2) `GallerySidebar.vue` draws its OWN chips, outside every tile, so the
+ *       tile-scoped rule never reached them — that pass frosted them, and the
+ *       owner removed the frost again on 2026-11-06 («хештеги можно показывать в
+ *       gallery»). §4 pins the removal, so the panel cannot silently re-acquire a
+ *       mask that the tile rule no longer suggests.
  *
  * ── WHAT happy-dom CANNOT DO ────────────────────────────────────────────────
  * There is no layout and no paint here. "Masked" is asserted as the state that
@@ -35,7 +38,7 @@ import type { AutoResultItem } from '../content-mgmt/components/tagfetch/auto-ty
 import type { GalleryFile as GalleryTileFile } from '../mediavault/views/gallery/core/types'
 import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
 import { isSfwMasked, resetSfwForTests, setSfwEnabled, sfwEnabled } from '../shared/sfw'
-import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
+import { cssBlock, declaration, readUi, stripComments, stripSfcComments } from './galleryCss'
 
 const PATH_A = '/media/a.jpg'
 const PATH_B = '/media/b.jpg'
@@ -52,7 +55,7 @@ const CM_CSS = stripComments(
   readFileSync(join(process.cwd(), 'src', 'content-mgmt', 'style.css'), 'utf8'),
 )
 const SIDEBAR_CSS = readUi('GallerySidebar.css')
-const SIDEBAR_SFC = readUi('GallerySidebar.vue')
+const SIDEBAR_SFC = stripSfcComments(readUi('GallerySidebar.vue'))
 
 /* ── FilesTab harness (same shape as FilesTabCategory.test.ts) ────────────── */
 
@@ -296,14 +299,20 @@ describe('sfw · tag chips are blurred wherever they are rendered', () => {
     expect(declaration(rule, 'filter') ?? '').toMatch(/blur\(/)
   })
 
-  it('the gallery sidebar masks its own chips — the selector the tile rule never reached', () => {
+  it('the gallery sidebar is NOT masked any more — its chips stay legible', () => {
+    // The gallery's tag mask was removed on 2026-11-06 («хештеги можно показывать
+    // в gallery»): photographs stay blurred, labels do not. Content-mgmt keeps its
+    // own three chip classes above and they are asserted there, not here. This
+    // assertion is the inverse of the one that used to live here, and it is a
+    // deliberate hit: the tile rule never reached this panel, and now there is no
+    // panel rule to reach it either.
     const rule = cssBlock(SIDEBAR_CSS, ".gv-sidebar[data-sfw='true'] .gv-chip")
-    expect(rule, 'sidebar chips are still unmasked').not.toBe('')
-    expect(declaration(rule, 'filter') ?? '').toMatch(/blur\(/)
-    expect(declaration(rule, 'user-select')).toBe('none')
-
-    // The state has to exist on the panel's root for the rule to match at all.
-    expect(SIDEBAR_SFC).toMatch(/:data-sfw="sfwOn \? 'true' : 'false'"/)
+    expect(rule, 'the gallery sidebar chip mask came back').toBe('')
+    expect(stripComments(SIDEBAR_CSS), 'no chip blur left in the panel sheet').not.toMatch(
+      /\.gv-chip[^{]*\{[^}]*filter\s*:\s*blur/,
+    )
+    // And the root attribute it keyed on is gone too, so there is nothing to match.
+    expect(SIDEBAR_SFC).not.toContain('data-sfw')
   })
 })
 

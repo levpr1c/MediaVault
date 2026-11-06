@@ -1755,13 +1755,17 @@ const metaStyle = computed<CSSProperties>(() =>
   filter: blur(22px) saturate(0.75);
 }
 
-/* Tags are blurred, not replaced with glyph soup: `blur` keeps the metrics, so
-   the strip cannot reflow under the caption the packer reserved. `user-select`
-   is off so the masked text cannot be copied out of the DOM. */
-.gv-tile[data-sfw-mask='true'] .gv-chip {
-  filter: blur(6px);
-  user-select: none;
-}
+/*
+  ── THE TAGS ARE NOT MASKED, AND THE RULE THAT DID IT WAS DELETED ───────────
+  `.gv-tile[data-sfw-mask='true'] .gv-chip { filter: blur(6px) }` used to sit
+  right here, on the argument that a frosted label keeps the strip's metrics. The
+  owner removed that argument on 2026-11-06: «хештеги можно показывать в gallery».
+  A tag list is the index of the collection — it is what makes the wall navigable
+  — and frosting it left the mode harder to use than no mode at all. The mask now
+  covers the PHOTOGRAPH and nothing else, here and in `GallerySidebar.css`; see
+  the note in `shared/sfw/index.ts` before re-adding it, and note that the
+  lightbox's `.tag-chip` rule is untouched on purpose (its surface is its own).
+*/
 
 /* ---------- entrance (J6) ---------- */
 /*

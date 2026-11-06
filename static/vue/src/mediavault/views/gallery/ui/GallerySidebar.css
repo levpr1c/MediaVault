@@ -495,11 +495,10 @@
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
-  /* `filter` is the SFW mask's leg (see the mask rule below), appended beside the
-     hover fade rather than declared on the masked state alone: a transition read
-     off the after-change style is the only way the blur can leave as well as
-     arrive. */
-  transition: opacity 0.15s ease, filter 180ms var(--ease-out);
+  /* Opacity only. The old `filter 180ms` leg belonged to the SFW chip mask, which
+     is gone (see the note below this rule's neighbours) — a transition on a
+     property nothing sets would be a ramp waiting for a mask to come back. */
+  transition: opacity 0.15s ease;
 }
 
 .gv-chip:hover {
@@ -523,29 +522,20 @@
   opacity: 1;
 }
 
-/* ---------- SFW mode: THE PANEL'S OWN CHIPS ----------
-   `GalleryTile.vue` blurs `.gv-chip` with `.gv-tile[data-sfw-mask='true'] .gv-chip`
-   and the lightbox does the same with `.shared-lightbox[data-sfw-mask='true']
-   .tag-chip`. Those two selectors reach a tile's caption strip and the lightbox's
-   tag row — and NOT this file, because these chips have no tile and no
-   `data-sfw-mask` ancestor: `GallerySidebar.vue` renders them itself, from the
-   store, which is why the sidebar's tags stayed legible in the SFW screenshot
-   while every caption behind the panel was frosted.
+/* ---------- SFW mode: THE PANEL'S CHIPS STAY LEGIBLE ----------
+   There is deliberately NO mask rule for these chips any more. The panel used to
+   carry `.gv-sidebar[data-sfw='true'] .gv-chip { filter: blur(6px) }`, added on
+   the observation that `GalleryTile.vue`'s tile-scoped rule could never reach
+   them; the owner removed it with the tile's own chip rule on 2026-11-06 —
+   «хештеги можно показывать в gallery». A tag is the index of the collection,
+   and the panel is the only place it can be read as one: hiding it put every tag
+   behind a switch that is on ALL the time in SFW mode.
 
-   The state therefore rides the panel's ROOT (`:data-sfw` in the SFC), and the
-   mask is the same `filter` the other two use: it keeps the chip's box, so
-   `.gv-chips` does not reflow and the panel does not jump under the pointer when
-   the switch flips. `user-select: none` is the second half — a frosted label
-   could otherwise still be copied out of the DOM.
-
-   No hover/focus exception: the mode's whole contract is "nothing is legible
-   until you turn it off", and the switch that turns it off sits five rows above
-   these chips in the same panel. A chip that unblurred on hover would unmask the
-   tag to anyone who simply rested the pointer on the panel. */
-.gv-sidebar[data-sfw='true'] .gv-chip {
-  filter: blur(6px);
-  user-select: none;
-}
+   What is masked is the PHOTOGRAPH, on the tile (`GalleryTile.vue`) and in the
+   viewer (`Lightbox.vue`), and nothing else in this gallery. The attribute that
+   fed this rule is gone with it, so there is no `:data-sfw` on the panel to key
+   a future re-add off by accident — see `shared/sfw/index.ts` for the decision
+   and for the two surfaces that DO keep their own chip masking. */
 
 /* ── THE COUNTER TAKES THE BODY FACE, AND SAYS SO ITSELF (2026-10-14) ────────────
    The owner's call: «Unvounded для ЗАГОЛОВКА ТАМ, для лого, а не для писанины».
@@ -782,9 +772,9 @@ It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
     transition: none;
   }
 
-  /* The SFW mask's ramp on these chips. The mask itself still applies — reduced
-     motion is about motion — it just arrives in one frame. Rides this block
-     rather than adding a second gate: the per-file gate count is asserted. */
+  /* The chip's hover fade, and nothing else: the SFW chip mask this used to share
+     a line with is gone (see the note at the top of the chip rules). Rides this
+     block rather than adding a second gate — the per-file gate count is asserted. */
   .gv-sidebar .gv-chip {
     transition: none;
   }

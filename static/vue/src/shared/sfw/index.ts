@@ -53,6 +53,35 @@
  * The reveal is keyed by `file.path` — the same identity the gallery resolves a
  * tile by (`data-path`) and the lightbox carries on `currentFile.path` — and by
  * the SURFACE it was drawn on (see above).
+ *
+ * ── TAGS ARE NOT MASKED, AND THAT IS THE OWNER'S CALL ───────────────────────
+ * 2026-11-06, owner, verbatim: «хештеги можно показывать в gallery». The gallery
+ * masks the PHOTOGRAPH — the picture and the video, on the tile and behind the
+ * plate — and it leaves every label readable: the tile's own caption chips and
+ * the sidebar's chips. The mask is not a content filter; a tag list is the
+ * index of the collection, and hiding it made the wall uncrossable in the mode
+ * that is supposed to make it safe to look at.
+ *
+ * So do NOT re-add a chip rule to the gallery from the older comment that said
+ * "tags are blurred with `filter` (metrics intact)". That rule was removed on
+ * purpose, together with the `.gv-sidebar[data-sfw='true'] .gv-chip` rule in
+ * `GallerySidebar.css`, and `__tests__/SfwMode.test.ts` now asserts its ABSENCE.
+ * Other surfaces keep their own chip masking (the lightbox's `.tag-chip`,
+ * content-mgmt's `.cm-chip`, the admin modals) — this paragraph is about the
+ * gallery only, and it is deliberately not a licence to unblur them.
+ *
+ * ── A REVEAL LASTS AS LONG AS ITS ITEM IS IN VIEW ──────────────────────────
+ * The set is not a session-wide allow-list. `forgetReveal()` exists for the other
+ * half of the contract: a reveal belongs to the item the reader is looking at, so
+ * it is dropped the moment that item leaves the wall — paged away, filtered out,
+ * or replaced in its slot by another file (owner, 2026-11-06: «если материал
+ * скрылся… то фото должно заного заблюрится»). Without it the set only ever grew,
+ * and a file the reader had uncovered once came back uncovered every time for the
+ * rest of the session. The gallery's wall forgets by DIFFING the paths it renders;
+ * a re-flow that moves the SAME file to another slot does not forget it, because
+ * that is still the same item in view.
+ *
+ * Neither the set nor the forgetting is persisted: a reload still clears both.
  */
 import { reactive, ref, type Ref } from 'vue'
 
@@ -127,6 +156,20 @@ export function isRevealed(path: string, surface: SfwSurface = 'tile'): boolean 
  */
 export function revealFile(path: string, surface: SfwSurface = 'tile'): void {
   if (path) revealed[surface].add(path)
+}
+
+/**
+ * Drop one file's reveal on ONE surface — the mirror of {@link revealFile}, and
+ * the reason a revealed item does not stay revealed after it leaves the wall
+ * (see "A REVEAL LASTS AS LONG AS ITS ITEM IS IN VIEW" in the header).
+ *
+ * A no-op for a path that was never revealed, so a caller can hand it anything
+ * that left the screen without asking first. It forgets ONLY the surface named:
+ * the gallery wall calls it with `'tile'`, and a viewer's reveal is untouched by
+ * a wall repack — the same rule that keeps the two sets apart.
+ */
+export function forgetReveal(path: string, surface: SfwSurface = 'tile'): void {
+  if (path) revealed[surface].delete(path)
 }
 
 /**

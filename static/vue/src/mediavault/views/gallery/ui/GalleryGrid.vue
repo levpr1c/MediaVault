@@ -39,7 +39,7 @@
 
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 
-import { isSfwMasked, revealFile } from '@/shared/sfw'
+import { forgetReveal, isSfwMasked, revealFile } from '@/shared/sfw'
 import SfwPlate from '@/shared/sfw/SfwPlate.vue'
 
 import { GRID_TRANSITION } from '../core/transition/grid-transition-config'
@@ -480,6 +480,54 @@ function sfwCellStyle(placement: Placement): Record<string, string> {
     height: `${placement.height}px`,
   }
 }
+
+/**
+ * ── A REVEAL DIES WITH ITS ITEM, AND THIS IS WHERE IT DIES ─────────────────
+ * The reveal set is keyed by `path` (see `shared/sfw`), which makes it correct
+ * per FILE and wrong per SCREEN: nothing in a set that only grows ever noticed
+ * that the file had gone. Measured consequence, and the owner's report
+ * (2026-11-06): «если материал скрылся (его заменил другой при смене страницы,
+ * при перелёстывании) то фото должно заного заблюрится» — reveal one tile, page
+ * away, page back, and it came back legible while every neighbour was masked. A
+ * reveal you can bank once and spend for the rest of the session is not a mode.
+ *
+ * WHY THE WALL AND NOT THE TILE. The two ways an item leaves are "its slot got
+ * another file" and "its tile unmounted", and a per-tile watcher on
+ * `props.item.path` covers both — but it also fires when a FILTER re-flows the
+ * wall so that the SAME file lands in another slot, which forgets a reveal on
+ * something still on screen. The wall is the only place that can tell "this file
+ * left" from "this file moved", because it sees every slot at once. So the rule
+ * is stated over the whole wall:
+ *
+ *   a reveal is kept while its item is ANYWHERE on the wall, and forgotten the
+ *   moment it is NOT.
+ *
+ * Diffed on the set of paths the packer is rendering, which is also the set the
+ * tiles are drawn from — the plate included, since it is keyed by the same
+ * `slot.item.path`. A page change drops the outgoing paths at the swap (or at
+ * `land()` for a slot that is merely `leaving`), a filter/sort/density repack
+ * keeps every path that survived it, an append keeps everything, and unmounting
+ * the wall forgets the lot — a reveal that outlived its screen would be the same
+ * defect one route later.
+ *
+ * Not a second store: it describes the pack, and the forgetting goes to the one
+ * module that owns the sets, on the `'tile'` surface only.
+ */
+const shownPaths = computed<ReadonlySet<string>>(
+  () => new Set(slots.value.map((slot) => slot.item.path)),
+)
+
+watch(shownPaths, (next, previous) => {
+  // `previous === undefined` is the FIRST run, where nothing has left yet.
+  if (previous === undefined) return
+  for (const path of previous) {
+    if (!next.has(path)) forgetReveal(path, 'tile')
+  }
+})
+
+onBeforeUnmount(() => {
+  for (const path of shownPaths.value) forgetReveal(path, 'tile')
+})
 
 // ── THE "All" FEED SEAM ─────────────────────────────────────────────────────
 // Rendered ONLY while the feed is active, and suppressed otherwise so nothing
@@ -1006,11 +1054,16 @@ onBeforeUnmount(() => {
 
   `.gv-original` is deliberately absent — it already declares its own
   `transition: opacity …`, extended in place with the same `filter` leg.
+
+  `.gv-chip` is absent too, and that is the owner's 2026-11-06 decision rather
+  than an omission: the gallery's tag chips are no longer masked at all
+  («хештеги можно показывать в gallery»), so there is no chip blur here to ramp
+  or to gate. The layers left are exactly the ones `GalleryTile.vue`'s mask rule
+  names.
 */
 .gv-wall :deep(.gv-img),
 .gv-wall :deep(.gv-ghost),
-.gv-wall :deep(.gv-video),
-.gv-wall :deep(.gv-chip) {
+.gv-wall :deep(.gv-video) {
   transition: filter 180ms var(--ease-out, ease-out);
 }
 
@@ -1222,8 +1275,7 @@ onBeforeUnmount(() => {
      motion, not about function — it simply arrives and leaves in one frame. */
   .gv-wall :deep(.gv-img),
   .gv-wall :deep(.gv-ghost),
-  .gv-wall :deep(.gv-video),
-  .gv-wall :deep(.gv-chip) {
+  .gv-wall :deep(.gv-video) {
     transition: none;
   }
 }

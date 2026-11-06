@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { CsResultWithSource } from '../hooks/useSearch'
 import { FALLBACK_CAT_COLORS, hexToRgba as _hexToRgba } from '../../shared/color'
 import { proxiedCdnUrl } from '../../shared/cdnProxy'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 
 /* ───────── Props / Emits ─────────
  * Pure presentational card: renders one search result inside the masonry grid.
@@ -31,6 +34,29 @@ const emit = defineEmits<{
   select: []
   'img-load': [id: string | number]
 }>()
+
+/* ── SFW: THE CARD REVEALS IN PLACE BEFORE IT OPENS ───────────────────────────
+ * Search rows are remote posts, so there is no filesystem path to key the shared
+ * reveal set on; the identity used is `source:id`, which is exactly what the
+ * orchestrator already uses to dedupe a page and what the card's own `v-for`
+ * keys on. It is an in-memory label — nothing parses it, and it can never
+ * collide with a library path (those start with `/`).
+ *
+ * The card is a `<div @click>` with no nested control, so — like the tag
+ * manager's `.tm-card` — the FIRST activation lifts the plate and the SECOND
+ * opens the lightbox. The plate is the passive `SfwVeil`: `pointer-events: none`,
+ * no second button, one activation path.
+ */
+const sfwKey = computed<string>(() => `${props.item._source}:${props.item.id}`)
+const sfwMasked = computed<boolean>(() => isSfwMasked(sfwKey.value, 'tile'))
+
+function onActivate(): void {
+  if (sfwMasked.value) {
+    revealFile(sfwKey.value, 'tile')
+    return
+  }
+  emit('select')
+}
 
 // ── Card Helpers ────────────────────────────────────────────────
 
@@ -122,7 +148,8 @@ function getMoreCount(r: CsResultWithSource): number {
   <div
     class="cs-card"
     :data-gid="isGallerySource(item) ? item.id : undefined"
-    @click="emit('select')"
+    :data-sfw-mask="sfwMasked ? 'true' : 'false'"
+    @click="onActivate"
   >
     <div
       class="cs-card-thumb"
@@ -153,6 +180,9 @@ function getMoreCount(r: CsResultWithSource): number {
           <polygon points="5,3 19,12 5,21" />
         </svg>
       </span>
+      <!-- The plate. `.cs-card-thumb` is the positioned box; the veil never takes
+           the pointer, the card's own click owns the reveal. -->
+      <SfwVeil v-if="sfwMasked" />
     </div>
     <div class="cs-card-body">
       <div class="cs-card-content">

@@ -1,10 +1,44 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, watchEffect } from 'vue'
 import { RouterView } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { PhBookOpen, PhCompass, PhImages, PhMagnifyingGlass } from '@phosphor-icons/vue'
 import AppHeader from '../shared/AppHeader.vue'
+import { sfwEnabled } from '../shared/sfw'
 
 const { t } = useI18n()
+
+/* ── SFW mode, as an ATTRIBUTE ON <html> ──────────────────────────────────────
+   The toggle itself lives in the shared header (`AppHeader app="mv" sfw`), but
+   the ATTRIBUTE the stylesheet keys on has to be written from somewhere, and the
+   shell is that one place — the same contract `content-mgmt/ContentMgmtApp.vue`
+   already implements, so the two SPAs spell the mode the same way.
+
+   `<html>` rather than `.mv-shell`: the surfaces this build masks live on three
+   different routes (новое / поиск / каталог комиксов) and none of them shares a
+   wrapper with the shell that a rule could hang off, while `data-theme` already
+   lives on `<html>` — the mode joins that vocabulary instead of inventing a
+   second one.
+
+   Written from one place, removed on unmount, read only by the stylesheet. No
+   request, no settings key: `sfwEnabled` is `shared/sfw`'s ref, persisted as one
+   `localStorage` byte by that module.
+
+   The gallery's own mask does NOT depend on this attribute — it rides
+   `data-sfw-mask` on each tile, and nothing under `views/gallery/` changes
+   meaning here. (The panel had a `data-sfw` mirror of its own until 2026-11-06;
+   it went with the chip mask the owner removed — «хештеги можно показывать в
+   gallery» — so there is no longer a second reader of this flag in that folder.) */
+const sfwOn = computed<boolean>(() => sfwEnabled.value)
+
+watchEffect(() => {
+  document.documentElement.dataset.sfw = sfwOn.value ? 'true' : 'false'
+})
+
+onBeforeUnmount(() => {
+  // The shell owns the mode's stylesheet hook; leave no attribute behind.
+  delete document.documentElement.dataset.sfw
+})
 
 /* Навигация MV (C1): четыре кнопки Галерея | Комиксы | Поиск | Новое. Все — обычные <a>,
    не RouterLink: галерея — легаси-страница вне SPA, каталог и поиск живут в

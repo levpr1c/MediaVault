@@ -24,6 +24,8 @@ import { useI18n } from 'vue-i18n'
 import { PhArrowClockwise, PhBookBookmark, PhBooks, PhImageSquare, PhMagnifyingGlass, PhWarning } from '@phosphor-icons/vue'
 import { useMediaVaultStore } from '../stores/useMediaVaultStore'
 import { readShellAuth } from '../utils/shellAuth'
+import { isSfwMasked, revealFile } from '../../shared/sfw'
+import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 import ComicViewerModal from '../components/ComicViewerModal.vue'
 import type { Comic } from '../stores/useMediaVaultStore'
 
@@ -143,6 +145,30 @@ function openComic(comic: Comic): void {
   activeComic.value = comic
 }
 
+/* ── SFW: THE COVER IS THE MASK, THE CARD IS THE REVEAL ───────────────────────
+ * `comic.cover` IS a filesystem path (`cover_path`, else the first page), so the
+ * shared reveal set keys on it directly — no synthetic label needed, and a
+ * reveal of the same file in another surface answers for it too, because both
+ * draw `'tile'`.
+ *
+ * The card is an `<article role="button">` with no nested control, so the first
+ * activation lifts the plate and the second opens the reader — the same rule the
+ * tag manager's cards follow. Both the click and the Enter/Space handlers go
+ * through this one function, so a keyboard user cannot slip past the mask. The
+ * plate is the passive `SfwVeil`; it never takes the pointer.
+ */
+function sfwMasked(comic: Comic): boolean {
+  return isSfwMasked(comic.cover, 'tile')
+}
+
+function activateComic(comic: Comic): void {
+  if (sfwMasked(comic)) {
+    revealFile(comic.cover ?? '', 'tile')
+    return
+  }
+  openComic(comic)
+}
+
 function coverUrl(comic: Comic): string | undefined {
   if (!comic.cover) return undefined
   return `/api/thumbnail?path=${encodeURIComponent(comic.cover)}`
@@ -253,9 +279,10 @@ onMounted(() => {
         role="button"
         tabindex="0"
         :aria-label="comic.title || t('mv.catalog.untitled', 'Untitled')"
-        @click="openComic(comic)"
-        @keydown.enter.prevent="openComic(comic)"
-        @keydown.space.prevent="openComic(comic)"
+        :data-sfw-mask="sfwMasked(comic) ? 'true' : 'false'"
+        @click="activateComic(comic)"
+        @keydown.enter.prevent="activateComic(comic)"
+        @keydown.space.prevent="activateComic(comic)"
       >
         <div class="cc-cover">
           <img
@@ -268,6 +295,10 @@ onMounted(() => {
           <div v-else class="cc-cover-placeholder">
             <PhImageSquare :size="28" />
           </div>
+          <!-- The plate. `.cc-cover` is the positioned box (`position: relative`
+               + `aspect-ratio` above); the veil stays out of the pointer's way
+               and the card's own activation is the reveal. -->
+          <SfwVeil v-if="sfwMasked(comic)" />
           <span v-if="comic.page_count > 0" class="cc-pages">
             {{ t('mv.catalog.pages', '{n} p.', { named: { n: comic.page_count } }) }}
           </span>

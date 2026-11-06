@@ -458,6 +458,66 @@ a:hover {
   transform: scale(0.9);
 }
 
+/* ═══ SFW mode — the client-side mask ═══
+   One mode, three surfaces in THIS build: the «Новое» results grid
+   (`views/new/components/PostCard.vue`), the search grid it opens from
+   (`components/ContentSearchCard.vue`) and the comics catalog's covers
+   (`views/ComicsCatalogView.vue`). The gallery's wall and the shared lightbox
+   mask themselves and are not touched here.
+
+   Written exactly the way `content-mgmt/style.css` writes it, so the two builds
+   share one vocabulary:
+
+   · the SWITCH is `html[data-sfw='true']`, an attribute `MediaVaultApp.vue`
+     writes from one place and removes on unmount — the same contract
+     `ContentMgmtApp.vue` already implements;
+   · the SUBJECT is `data-sfw-mask='true'` on the BOX the component owns, so a
+     card is masked while the grid around it is not;
+   · every selector below ALSO names its own surface root (`.nw-results`,
+     `.cs-results`, `.cc-root`). That is not redundancy: both the tag manager and
+     the gallery put `data-sfw-mask` on their cards too, and a generic
+     `[data-sfw-mask] img` rule here would silently re-check, and then
+     out-specify, the blur depths those sheets tuned for their own surfaces.
+
+   `filter`, never `display` / `visibility`: the box survives, so a masonry column
+   does not collapse and re-flow, the tag row does not jump under the pointer, and
+   the text stays in the DOM — screen-reader order and copy-paste targets are
+   unchanged. `user-select: none` keeps a frosted label from being scraped out of
+   the page anyway.
+
+   Literal 22px / 6px mirror the gallery's two mask depths it had when this layer
+   was written: a preview is a photograph (heavy), a tag is text (light enough to
+   keep its shape). The gallery has since dropped its tag leg — its tags are
+   legible in SFW mode by the owner's 2026-11-06 decision («хештеги можно
+   показывать в gallery») — but THESE surfaces keep both, so the 6px stays.
+
+   THE RAMP applies to the CHIPS only. `.cs-card-thumb img`, `.nw-card-img` and
+   `.cc-cover-img` each already declare their own `transition` list — the search
+   card's page-flight, the new-card's hover zoom, the catalog's hover scale — and
+   a `transition: filter …` here would replace that list wholesale and kill the
+   animation the surface already has. Their blur therefore snaps, which is the
+   honest trade: the mode is a state, not an entrance.
+
+   Literal `180ms` matches `SfwPlate.vue`'s entrance, so a plate arriving and a
+   chip frosting land on one beat. The gate for it lives in the reduced-motion
+   block at the foot of this file. */
+.nw-card-tag,
+.cs-tag-chip {
+  transition: filter 180ms ease-out;
+}
+
+html[data-sfw='true'] .nw-results .nw-card[data-sfw-mask='true'] .nw-card-img,
+html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-card-thumb img,
+html[data-sfw='true'] .cc-root .cc-card[data-sfw-mask='true'] .cc-cover-img {
+  filter: blur(22px) saturate(0.75);
+}
+
+html[data-sfw='true'] .nw-results .nw-card[data-sfw-mask='true'] .nw-card-tag,
+html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip {
+  filter: blur(6px);
+  user-select: none;
+}
+
 /* ── prefers-reduced-motion: все эффекты отключены ── */
 @media (prefers-reduced-motion: reduce) {
   .fx-shine,
@@ -482,6 +542,8 @@ a:hover {
   .api-btn svg,
   .api-reveal-btn svg,
   .dash-btn svg,
+  .nw-card-tag,
+  .cs-tag-chip,
   html,
   body {
     animation: none !important;

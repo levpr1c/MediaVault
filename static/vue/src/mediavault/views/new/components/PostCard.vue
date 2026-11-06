@@ -28,12 +28,39 @@ import { useI18n } from 'vue-i18n'
 import { PhArrowUp, PhImageBroken, PhSparkle } from '@phosphor-icons/vue'
 
 import { proxiedCdnUrl } from '../../../../shared/cdnProxy'
+import { isSfwMasked, revealFile } from '../../../../shared/sfw'
+import SfwVeil from '../../../../shared/sfw/SfwVeil.vue'
 import { formatDate, formatScore } from '../format'
 import type { NewPost } from '../types'
 
 const props = defineProps<{ post: NewPost }>()
 
 const { t } = useI18n()
+
+/**
+ * ── SFW: THE CARD IS ITS OWN REVEAL, AND THE LINK WAITS ──────────────────────
+ * A `NewPost` has no filesystem path — it is a post on somebody else's site — so
+ * the reveal key is the pair the grid already keys its `v-for` on
+ * (`source:id`). It is a client-side label for an in-memory set; nothing parses
+ * it, and it can never collide with a library path because those start with `/`.
+ *
+ * Activation here IS the link: the whole card is an `<a target="_blank">`. While
+ * the mask is up, a click is intercepted (`preventDefault`) and only lifts the
+ * plate — otherwise the first click would navigate away from the very card the
+ * reader was trying to uncover, and the mode would leak the preview into a new
+ * tab. The second click opens the post exactly as it always did. Same rule as
+ * the tag manager's cards (`FilesTab.vue`) and the scan results
+ * (`AutoResultsGrid.vue`); the plate is the passive `SfwVeil`, so there is no
+ * button inside a link.
+ */
+const sfwKey = computed<string>(() => `${props.post.source}:${props.post.id}`)
+const sfwMasked = computed<boolean>(() => isSfwMasked(sfwKey.value, 'tile'))
+
+function onActivate(event: MouseEvent): void {
+  if (!sfwMasked.value) return
+  event.preventDefault()
+  revealFile(sfwKey.value, 'tile')
+}
 
 /** Preview hosts can 403; a broken-image glyph is a state, a broken `<img>` is noise. */
 const previewFailed = ref(false)
@@ -62,6 +89,8 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
     rel="noopener noreferrer"
     :title="openLabel"
     :aria-label="post.is_ai ? `${openLabel} — ${t('mv.new.aiBadgeAria')}` : openLabel"
+    :data-sfw-mask="sfwMasked ? 'true' : 'false'"
+    @click="onActivate"
   >
     <div class="nw-card-media" :data-ai="post.is_ai ? 'true' : undefined">
       <img
@@ -78,6 +107,11 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
         <PhImageBroken :size="22" aria-hidden="true" />
         <span>{{ t('mv.new.previewFailed') }}</span>
       </div>
+
+      <!-- The plate. `.nw-card-media` is the positioned box (`position: relative`
+           above), and the veil never takes the pointer: the link underneath owns
+           the reveal. -->
+      <SfwVeil v-if="sfwMasked" />
 
       <span class="nw-badge nw-badge--source" data-testid="nw-card-source">{{ post.source }}</span>
 

@@ -16,6 +16,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   realbooru: 'Real',
   gelbooru: 'Gel',
   e621: 'E621',
+  yandere: 'Yan',
   jr: 'JR',
 }
 
@@ -29,5 +30,6 @@ export const SITE_LABELS: Record<string, string> = {
   realbooru: 'Realbooru',
   gelbooru: 'Gelbooru',
   e621: 'E621',
+  yandere: 'Yande.re',
   jr: 'JoyReactor',
 }

@@ -23,6 +23,10 @@ folder map — they are not invented here. Evidence per id:
 * ``hentaichan`` — named by the comics tests and by the old plugin loader
   (deleted in pass 2c); it now has its own async client in
   ``backends/hentaichan/``, replacing the plugin rather than vendoring it.
+* ``yandere`` — not an id any earlier build wrote; it arrives with the source
+  itself. Its spelling is the site's own (no alias: ``yande.re`` is a display
+  name, never an id), and the content-search token the SPA sends is ``yandere``
+  too, so a ``sites=yandere`` request lands on the entry below.
 
 The ``comics`` value written to ``comics.source`` by ``tasks/tagfetch_comics.py``
 is deliberately absent: that is a local folder-provenance marker with no client,
@@ -165,6 +169,19 @@ SOURCES: Mapping[str, Source] = MappingProxyType(
             kind=SourceKind.GALLERY,
             capabilities=frozenset({'search', 'download'}),
             client='app.services.booru_client',
+        ),
+        # yande.re is an ordinary booru (moebooru): search over /post.json, md5
+        # lookup for details, single-file download. No pages capability — a post
+        # is one image or one video, never a page list. Its client is the async
+        # rewrite in backends/yandere/ (transport + pure parser + factory), not
+        # api_raw: moebooru speaks its own JSON shape, described in
+        # backends/yandere/parsers/post.py.
+        'yandere': Source(
+            id='yandere',
+            label='Yande.re',
+            kind=SourceKind.GALLERY,
+            capabilities=frozenset({'search', 'details', 'download'}),
+            client='backends.yandere.factory',
         ),
         # hentaichan is a comics source with its own client in
         # backends/hentaichan/ (an async rewrite of the owner's h-chan-module

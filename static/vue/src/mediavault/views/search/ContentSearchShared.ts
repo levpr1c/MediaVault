@@ -14,6 +14,7 @@ import {
   PhPaintBrush,
   PhPawPrint,
   PhPuzzlePiece,
+  PhFlower,
 } from '@phosphor-icons/vue'
 
 /** Card thumbnail size preset */
@@ -41,12 +42,21 @@ export interface CsSourceDef {
 // source is). A reader looking for manga finds both in one glance instead of
 // scanning the whole row.
 //
+// yande.re sits WITH THE BOORUS — after E621 and before JoyReactor — because it
+// IS one: a moebooru image board whose every result is a single post that opens
+// in the same lightbox as Rule34/Danbooru, downloaded as one file (no reader, no
+// page list, no archive). Filing it next to NHentai/HentaiChan by adult-content
+// level would promise a manga viewer this source cannot deliver. It also keeps
+// the two comics pills adjacent, which is the property this row exists to hold.
+//
 // ICONS: NHentai keeps `PhBookOpen` (one open volume) and HentaiChan gets
 // `PhBooks` (a row of volumes). At 14px the distinction has to survive as a
 // SILHOUETTE, and "one book" vs "several books" is the only difference that
 // still reads: a second open book, a bookmark or a page glyph all collapse into
 // the same smudge as `PhBookOpen`. A shelf of volumes is also what the site is
-// — a multi-chapter manga reader.
+// — a multi-chapter manga reader. yande.re gets `PhFlower` for the same reason:
+// five petals stay a distinct outline at 14px, and no other pill in the row uses
+// a radial shape (Globe/Image/Camera/PaintBrush/PawPrint/Book/Lightning).
 
 export const STATIC_SOURCES: CsSourceDef[] = [
   { id: 'r34', label: 'Rule34', checked: true, icon: PhGlobe },
@@ -57,6 +67,7 @@ export const STATIC_SOURCES: CsSourceDef[] = [
   { id: 'realbooru', label: 'Realbooru', checked: false, icon: PhCamera },
   { id: 'gelbooru', label: 'Gelbooru', checked: false, icon: PhPaintBrush },
   { id: 'e621', label: 'E621', checked: false, icon: PhPawPrint },
+  { id: 'yandere', label: 'Yande.re', checked: false, icon: PhFlower },
   { id: 'jr', label: 'JoyReactor', checked: false, icon: PhGlobe },
 ]
 

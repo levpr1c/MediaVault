@@ -138,6 +138,7 @@ const SITE_MAP: Record<string, string> = {
   realbooru: 'realbooru',
   gelbooru: 'gelbooru',
   e621: 'e621',
+  yandere: 'yandere',
   joyreactor: 'jr',
 }
 

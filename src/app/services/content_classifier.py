@@ -23,7 +23,7 @@ SUGGESTIVE_TAGS: frozenset[str] = frozenset({
 
 # Папка под Downloads/ → канонический source_site (нижний регистр, без дефиса).
 # Дом: content_search_download._SOURCE_FOLDER (+ tasks/content_search_dl_file.py):
-#   Rule34/Danbooru/nHentai/E-Hentai/Realbooru/Gelbooru/E621/HentaiChan, tasks пишут
+#   Rule34/Danbooru/nHentai/E-Hentai/Realbooru/Gelbooru/E621/HentaiChan/Yandere, tasks пишут
 #   Downloads/JoyReactor/. Сравнение регистронезависимо — на диске лежат
 #   варианты 'nHentai' и 'nhentai', в media_gallery.py — 'Rule34'/'Danbooru'.
 PATH_FOLDER_TO_SITE: dict[str, str] = {
@@ -37,11 +37,16 @@ PATH_FOLDER_TO_SITE: dict[str, str] = {
     'e621': 'e621',
     'joyreactor': 'joyreactor',
     'hentaichan': 'hentaichan',
+    'yandere': 'yandere',
 }
 
 # Hentai source sites → content_class 'hentai'
 HENTAI_SITES: frozenset[str] = frozenset({
     'rule34', 'danbooru', 'nhentai', 'ehentai', 'e-hentai', 'hentaichan',
+    # yande.re is a moe booru: overwhelmingly explicit/questionable artwork, so
+    # it belongs with the same set as rule34/danbooru rather than with the
+    # real-photo sources. Its own `rating` field is what content_rating carries.
+    'yandere',
 })
 
 # Real photo source sites → content_class 'real'
@@ -140,7 +145,7 @@ def infer_site_from_path(path: str | None) -> str | None:
     """Вывести source_site из пути вида Downloads/<Site>/... (регистронезависимо).
 
     Возвращает канонический site ('rule34', 'danbooru', 'nhentai', 'ehentai',
-    'realbooru', 'gelbooru', 'e621', 'joyreactor') или None, если путь вне
+    'realbooru', 'gelbooru', 'e621', 'joyreactor', 'yandere') или None, если путь вне
     конвенции. Используется backfill-миграцией source_site и переиспользована
     авто-сплитом (W5 todo 21).
     """

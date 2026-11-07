@@ -21,6 +21,9 @@ _SOURCE_FOLDER = {
     'nhentai': 'nHentai', 'eh': 'E-Hentai',
     'realbooru': 'Realbooru', 'gelbooru': 'Gelbooru', 'e621': 'E621',
     'hentaichan': 'HentaiChan',
+    # yande.re downloads land in Downloads/Yandere/. `content_classifier.
+    # PATH_FOLDER_TO_SITE` maps the folder back, case-insensitively.
+    'yandere': 'Yandere',
 }
 
 

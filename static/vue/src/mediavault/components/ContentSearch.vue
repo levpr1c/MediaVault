@@ -343,7 +343,10 @@ const gates = useDownloadGates()
 /** Server-fetch one item (the former onDownload switch, now reusable). */
 function serverDownloadItem(item: LightboxFile): void {
   const f = item as unknown as CsLightboxItem
-  if (f._source === 'r34' || f._source === 'dan') {
+  // yande.re is a plain single-file source, so it rides the generic R34/Dan
+  // downloader: same POST, same `source` token, `Downloads/Yandere/` on the
+  // server (`content_search_download._SOURCE_FOLDER`).
+  if (f._source === 'r34' || f._source === 'dan' || f._source === 'yandere') {
     downloadR34Dan(f)
   } else if (f._source === 'nhentai') {
     downloadNhentai(f)

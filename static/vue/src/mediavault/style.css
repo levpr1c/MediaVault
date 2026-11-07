@@ -293,17 +293,32 @@ a:hover {
   transform: scaleX(1);
 }
 
-/* ── Пружина иконок (svg) ── */
+/* ── Пружина иконок (svg) ──
+   SMOOTHED 2026-11-08 (owner: «анимки увеличения кнопок оч резкие, сделай их
+   плавнее»). This is the ONE spring the toolbar and the gallery sidebar toggle
+   use, so it is tuned here rather than re-declared locally — a second dialect
+   would be a second reduced-motion contract.
+
+   Three changes, all timing/amplitude, no new effect:
+   · the old curve was `cubic-bezier(0.34, 1.56, 0.64, 1)` — a 1.56 overshoot,
+     which is what read as a snap. The new one decelerates to rest and cannot
+     overshoot (both y control points ≤ 1).
+   · the ramp is longer (0.45s → 0.5s) so the eye follows the scale instead of
+     seeing it arrive.
+   · the deltas are smaller: hover 1.15 → 1.06, press 0.9 → 0.96. The affordance
+     is still there, it just no longer jumps a visible 10-15%.
+   `transform` stays non-reflowing, so nothing in the strip's 41px geometry or
+   `--gsb-top` can move. The reduced-motion gate below still disables it. */
 .fx-spring {
-  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .fx-spring:hover {
-  transform: scale(1.15);
+  transform: scale(1.06);
 }
 
 .fx-spring:active {
-  transform: scale(0.9);
+  transform: scale(0.96);
 }
 
 /* ── Каскад появления контента вью ──

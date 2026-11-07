@@ -58,7 +58,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 1. Page load ─────────────────────────────────────── */
 
   test('gallery page loads', async ({ page }) => {
-    const res = await page.goto(`${BASE}/mediavault/gallery`)
+    const res = await page.goto(`${BASE}/mediavault/gallery-legacy`)
     expect(res).not.toBeNull()
     expect(res!.ok()).toBeTruthy()
 
@@ -70,7 +70,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 2. Lightbox opens via global API ─────────────────── */
 
   test('lightbox opens on window.Lb.open()', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const lb = page.locator('.shared-lightbox')
@@ -81,7 +81,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 3. Lightbox closes on Escape ─────────────────────── */
 
   test('lightbox closes on Escape', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const lb = page.locator('.shared-lightbox')
@@ -94,7 +94,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 4. Close button (X) works ────────────────────────── */
 
   test('lightbox closes on close button click', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const lb = page.locator('.shared-lightbox')
@@ -107,7 +107,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 5. Position indicator ────────────────────────────── */
 
   test('position indicator shows current index', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     /* Position text should contain "1 / 3" (1-indexed) */
@@ -119,7 +119,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 6. Keyboard navigation — arrows ──────────────────── */
 
   test('arrow keys navigate between items', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const pos = page.locator('.lb-pos')
@@ -141,7 +141,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 7. Home / End keys ───────────────────────────────── */
 
   test('Home and End keys jump to first/last item', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 1) /* start at index 1 */
 
     const pos = page.locator('.lb-pos')
@@ -157,7 +157,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 8. Arrow-button navigation ───────────────────────── */
 
   test('arrow buttons navigate between items', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const pos = page.locator('.lb-pos')
@@ -175,7 +175,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 9. Keyboard shortcuts overlay ────────────────────── */
 
   test('shortcuts overlay opens on ? and closes on Escape', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const lb = page.locator('.shared-lightbox')
@@ -197,7 +197,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 10. Shortcuts overlay closes on click-outside ────── */
 
   test('shortcuts overlay closes on backdrop click', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     await expect(page.locator('.shared-lightbox')).toBeVisible({ timeout: 5_000 })
@@ -214,7 +214,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 11. Toolbar visible when lightbox open ───────────── */
 
   test('toolbar is visible when lightbox is open', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const toolbar = page.locator('.lightbox-toolbar')
@@ -224,7 +224,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 12. Media container visible ──────────────────────── */
 
   test('media container is visible when lightbox is open', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const media = page.locator('.lightbox-media')
@@ -234,7 +234,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 13. Overlay background visible ───────────────────── */
 
   test('overlay background is visible when lightbox is open', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const bg = page.locator('.sl-overlay-bg')
@@ -244,7 +244,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 14. Escape closes shortcuts overlay when open ────── */
 
   test('Escape closes shortcuts overlay before closing lightbox', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const lb = page.locator('.shared-lightbox')
@@ -269,7 +269,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 15. Slideshow toggle (S key) ────────────────────── */
 
   test('S key starts slideshow (no error)', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const lb = page.locator('.shared-lightbox')
@@ -293,7 +293,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 16. Fullscreen toggle (F key) ────────────────────── */
 
   test('F key toggles fullscreen class', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const content = page.locator('.lightbox-content')
@@ -311,7 +311,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 17. Tag panel visible with tagPanel option ───────── */
 
   test('tag panel is visible when opened with tagPanel: true', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 0)
 
     const panel = page.locator('.lightbox-panel')
@@ -321,7 +321,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 18. Multiple opens and closes ────────────────────── */
 
   test('lightbox can be opened and closed multiple times', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     const lb = page.locator('.shared-lightbox')
 
     /* Open → Close → Open → Close */
@@ -336,7 +336,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 19. Opening at specific index ────────────────────── */
 
   test('lightbox opens at specified index', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     await openLightboxViaApi(page, 2) /* open at last item */
 
     const pos = page.locator('.lb-pos')
@@ -346,7 +346,7 @@ test.describe('Lightbox E2E', () => {
   /* ── 20. Mobile/desktop breakpoint (768px) ─────────────── */
 
   test('lightbox works below and above the 768px breakpoint', async ({ page }) => {
-    await page.goto(`${BASE}/mediavault/gallery`)
+    await page.goto(`${BASE}/mediavault/gallery-legacy`)
     const lb = page.locator('.shared-lightbox')
     const pos = page.locator('.lb-pos')
 

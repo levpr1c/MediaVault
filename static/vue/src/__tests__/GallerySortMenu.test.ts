@@ -64,7 +64,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsToolbar from '../mediavault/views/gallery/ui/SettingsToolbar.vue'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
 import { PREFS_STORAGE_KEY, PREFS_VERSION } from '../mediavault/views/gallery/core/store/prefs'
-import { cssBlock, declaration } from './galleryCss'
+import { cssBlock, declaration, atRuleBody } from './galleryCss'
 
 /**
  * The sheet off disk, not `?raw` — `vitest.config.ts` here does NOT enable
@@ -550,25 +550,32 @@ describe('ITEM 5 · the change was MINIMAL', () => {
     expect(sortGroup().closest('[data-slot="sidebar"]')).toBeNull()
   })
 
-  it('ships NO animation, so it adds NO reduced-motion gate', () => {
-    // `GalleryUiFxMotionGates` pins `SettingsToolbar.css` to exactly ONE gate (two
-    // until the density prism went, 2026-11-05) and
-    // `SettingsToolbar.vue` to zero. A caret that rotated, a menu that faded, or a
-    // list that slid in would be a second gate in the sheet or a first one in the
-    // component. The menu opens instantly instead, which is also the honest answer:
-    // a menu whose arrival is animated is a menu a screen reader may announce late.
+  it('ships motion, and the sheet still has exactly ONE reduced-motion gate', () => {
+    // The menu used to open instantly and this suite pinned that absence. On
+    // 2026-11-08 the owner asked for the opposite («анимацию выдвижения, выбора и
+    // сворачивания … оч резкие, сделай их плавнее»), so the assertion is now about
+    // the guarantees that make motion safe rather than about no motion:
+    //
+    //   · enter 180ms / leave 130ms — the owner's ranges, on one sheet;
+    //   · the chosen row's plate fades instead of snapping;
+    //   · all of it sits in the block that already existed, so the per-file gate
+    //     count is still 1 (`GalleryUiFxMotionGates` pins exactly that), and
+    //     reduced-motion turns every new transition off.
     const view = mountToolbar()
     view.unmount()
     wrapper = null
 
     const css = readToolbarCss()
-    // 1, not 2 since 2026-11-05: the density prism (and the gate that existed only
-    // for it) was removed when the pressed state became the pager's plate. The
-    // assertion's POINT is unchanged — the menu itself still contributes no gate and
-    // declares no transition, so this sheet's count can only move when something
-    // other than the menu does.
     expect(css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).toHaveLength(1)
-    expect(/transition[^;]*;/g.test(css.match(/\.gv-menu[^{]*\{[^}]*\}/g)?.join('') ?? '')).toBe(false)
+
+    expect(declaration(cssBlock(css, '.gv-sort-menu-enter-active'), 'transition')).toContain('180ms')
+    expect(declaration(cssBlock(css, '.gv-sort-menu-leave-active'), 'transition')).toContain('130ms')
+    expect(declaration(cssBlock(css, '.gv-menu-item'), 'transition')).not.toBeNull()
+
+    const gate = atRuleBody(css, '@media (prefers-reduced-motion: reduce)')
+    for (const selector of ['.gv-sort-menu-enter-active', '.gv-sort-menu-leave-active', '.gv-menu-item']) {
+      expect(gate, `${selector} animates under reduced motion`).toContain(selector)
+    }
   })
 })
 
@@ -617,7 +624,12 @@ describe('ITEM 5b · opening the menu cannot blank the strip', () => {
     // The defect's own root: the menu was a descendant of `overflow-x: auto`.
     expect(menu()!.closest('.gv-toolbar')).toBeNull()
     expect(document.body.contains(menu()!)).toBe(true)
-    expect(menu()!.parentElement).toBe(document.body)
+    // The teleport hands the node to `<body>` directly. VTU stubs the wrapping
+    // `<Transition>` by default, so in this harness the node's parent is the
+    // `<transition-stub>` that sits at body level — either way it is the top of
+    // the document, never the strip.
+    const host = menu()!.parentElement!
+    expect(host === document.body || host.parentElement === document.body).toBe(true)
   })
 
   it('EVERY group is still in the strip, with all of its buttons, while the menu is open', async () => {

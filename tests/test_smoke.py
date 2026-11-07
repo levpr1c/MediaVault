@@ -17,10 +17,36 @@ def test_login_page(client):
     assert response.status_code == 200
 
 
-def test_gallery_page(auth_client):
-    """GET /mediavault/gallery → 200 (MV gallery page, requires auth)."""
-    response = auth_client.get('/mediavault/gallery')
+def test_gallery_redirects_to_vue_gallery(auth_client):
+    """GET /mediavault/gallery → 302 to /mediavault/gallery-v2.
+
+    The Vue gallery is the default since 2026-11-08; the old URL is kept as a
+    bookmark redirect, not as a second gallery.
+    """
+    response = auth_client.get('/mediavault/gallery', follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers['location'] == '/mediavault/gallery-v2'
+    # …and following it still lands on a live page.
+    assert auth_client.get('/mediavault/gallery').status_code == 200
+
+
+def test_gallery_v2_spa_shell(auth_client):
+    """GET /mediavault/gallery-v2 → 200 (the nav's only gallery link)."""
+    response = auth_client.get('/mediavault/gallery-v2')
     assert response.status_code == 200
+    assert 'mediavault.js' in response.text
+
+
+def test_legacy_gallery_stays_reachable_unlinked(auth_client):
+    """GET /mediavault/gallery-legacy → 200 (vanilla-JS gallery, never deleted).
+
+    It is not linked from navigation any more, but the owner forbids removing
+    it and a test elsewhere asserts its files exist; this path is how it stays
+    reachable without being the default.
+    """
+    response = auth_client.get('/mediavault/gallery-legacy')
+    assert response.status_code == 200
+    assert 'shared/gallery.js' in response.text or 'gallery.js' in response.text
 
 
 def test_comics_page(auth_client):

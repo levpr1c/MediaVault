@@ -243,8 +243,10 @@
 }
 
 /* ---------- reduced motion ----------
-   ONE gate, not two since 2026-11-05. It gates the strip's own colour / plate
-   transition, and nothing else in this file moves.
+   ONE gate, not two (since 2026-11-05). It gates the strip's own colour / plate
+   transition AND, since 2026-11-08, the sort menu's entrance/exit and row-plate
+   fade — extended in place rather than duplicated, so the per-file gate count
+   stays 1 and `GalleryUiFxMotionGates` keeps pinning it exactly.
 
    ── WHY THE DENSITY PRISM IS GONE ─────────────────────────────────────────────
    The active density button used to carry `v2f-prism-shift` (`HomeVision2f.vue:758-773`,
@@ -272,17 +274,36 @@
   .gv-btn {
     transition: none;
   }
+
+  /* 2026-11-08: the sort menu's entrance/exit and its row-plate fade. */
+  .gv-sort-menu-enter-active,
+  .gv-sort-menu-leave-active,
+  .gv-menu-item {
+    transition: none;
+  }
 }
 
 /* ---------- ITEM 5 · the sort menu ----------
    The `sort` group is ONE button + a menu, not a button set (owner 2026-10-14).
-   It opens INSTANTLY — deliberately NO `transition` and NO `animation` on any
-   `.gv-menu*` rule (`GallerySortMenu.test.ts` asserts the absence), so there is
-   nothing to gate and the file keeps exactly ONE reduced-motion block. The checked
-   entry reuses the strip's own selected plate (`.gv-btn[aria-pressed='true']`),
-   restated for `aria-checked` — the trigger keeps a menu's vocabulary
-   (`aria-haspopup` / `aria-expanded`) and is never itself painted as a selection,
-   because the value it would claim is not the one it shows.
+
+   OPEN / CLOSE / SELECTION MOVE (owner, 2026-11-08: «анимацию выдвижения, выбора
+   и сворачивания … оч резкие, сделай их плавнее»). It used to open instantly and
+   the checked row snapped its plate on. Both now transition, with the same
+   reduced-motion block this file already had — the gate below is extended, not
+   duplicated, so the per-file gate count stays 1 (`GalleryUiFxMotionGates`).
+
+   Enter 180ms ease-out (no overshoot: both y control points of
+   `cubic-bezier(0.22, 1, 0.36, 1)` are ≤ 1), leave 130ms ease-in — a closing
+   menu should get out of the way faster than it arrived. The only properties are
+   `opacity` and a 4px `transform`, so the rows stay their 96px line and the
+   `fixed` panel never reflows; geometry is the JS inline style
+   (`placeSortMenu`), which a transform does not touch.
+
+   The checked entry still reuses the strip's own selected plate
+   (`.gv-btn[aria-pressed='true']`), restated for `aria-checked` — the trigger
+   keeps a menu's vocabulary (`aria-haspopup` / `aria-expanded`) and is never
+   itself painted as a selection, because the value it would claim is not the one
+   it shows.
 
    `position: relative` IS GONE from `.gv-sort-wrap`, because the wrap is no
    longer the menu's positioning context: the menu is TELEPORTED to `<body>`
@@ -366,9 +387,46 @@
     0 4px 8px var(--v2c-shadow);
 }
 
+/* ENTER / LEAVE — Vue's `<Transition name="gv-sort-menu">` (SettingsToolbar.vue).
+   Timing only; no colour, no box, no z-index, so the material above is unchanged.
+   The enter is a decelerating ease-out that cannot overshoot; the leave is a
+   shorter ease-in so dismissal feels immediate rather than sulky. `will-change`
+   is deliberately absent — two 130-180ms opacity/transform runs on a 107px panel
+   do not need a compositor hint, and a permanent layer would be a paint cost the
+   menu does not earn. */
+.gv-sort-menu-enter-active {
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gv-sort-menu-leave-active {
+  transition:
+    opacity 130ms cubic-bezier(0.4, 0, 1, 1),
+    transform 130ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.gv-sort-menu-enter-from,
+.gv-sort-menu-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
 .gv-menu-item {
   justify-content: flex-start;
   width: 100%;
+  /* THE SELECTION FADE — this is what the owner saw snap when picking a sort.
+     `.gv-btn` already carries a 0.2s colour list (`:189`); restating it here at
+     180ms on the decelerating curve ties the row's plate to the menu's own
+     entrance, so "the chosen row lights up" and "the menu arrived" read as one
+     motion. Paint only — `background-color`, `border-color`, `color` — so the
+     row's 96px line cannot move. `font-weight: 600` on the checked row is NOT
+     transitioned because weight is not an interpolable property; it flips with
+     the state while the plate it sits on fades in around it. */
+  transition:
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* ITEM HOVER — the same 8% primary wash a strip button's hover would need if it had
@@ -380,8 +438,8 @@
    checked rule: both are (0,2,0), so the checked plate must come second or hovering
    the current sort would strip its own selection.
 
-   The fade is `.gv-btn`'s `background-color 0.2s`, inherited — no `transition` is
-   declared on any `.gv-menu*` rule, which `GallerySortMenu.test.ts:571` asserts. */
+   The fade is `.gv-btn`'s colour list, narrowed to `background-color` on the row
+   itself (`.gv-menu-item` above) — the row's own transition, not a new effect. */
 .gv-menu-item:hover {
   background: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
 }

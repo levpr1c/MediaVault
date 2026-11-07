@@ -41,7 +41,9 @@ onBeforeUnmount(() => {
 })
 
 /* Навигация MV (C1): четыре кнопки Галерея | Комиксы | Поиск | Новое. Все — обычные <a>,
-   не RouterLink: галерея — легаси-страница вне SPA, каталог и поиск живут в
+   не RouterLink: галерея живёт под своей серверной оболочкой `/mediavault/gallery-v2`
+   (Vue-галерея — единственная в навигации с 2026-11-08; легаси-страница осталась на
+   `/mediavault/gallery-legacy` и ниоткуда не связана), каталог и поиск живут в
    SPA на /mediavault/, но единый паттерн проще (полная перезагрузка
    на поиск/каталог допустима, скорость не критична).
    Набор пунктов — это СЛОТ #nav, который заполняет ТОЛЬКО этот файл:
@@ -56,7 +58,7 @@ interface NavLink {
 }
 
 const navLinks: NavLink[] = [
-  { href: '/mediavault/gallery', labelKey: 'mv.nav.gallery', icon: PhImages },
+  { href: '/mediavault/gallery-v2', labelKey: 'mv.nav.gallery', icon: PhImages },
   { href: '/mediavault/comics', labelKey: 'mv.nav.comics', icon: PhBookOpen },
   { href: '/mediavault/search', labelKey: 'mv.nav.search', icon: PhMagnifyingGlass },
   { href: '/mediavault/new', labelKey: 'mv.nav.new', icon: PhCompass },

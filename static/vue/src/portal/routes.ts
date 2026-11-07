@@ -45,7 +45,7 @@ export const SECTIONS: readonly Section[] = [
     descKey: 'portal.subtitle.mediavault',
     icon: PhImages,
     routes: [
-      { id: 'gallery', labelKey: 'portal.items.gallery', href: '/mediavault/gallery', icon: PhImages, perm: 'view' },
+      { id: 'gallery', labelKey: 'portal.items.gallery', href: '/mediavault/gallery-v2', icon: PhImages, perm: 'view' },
       { id: 'comics', labelKey: 'portal.items.comics', href: '/mediavault/comics', icon: PhBookOpen, perm: 'comics' },
       { id: 'search', labelKey: 'portal.items.search', href: '/mediavault/search', icon: PhMagnifyingGlass, perm: 'search' },
     ],

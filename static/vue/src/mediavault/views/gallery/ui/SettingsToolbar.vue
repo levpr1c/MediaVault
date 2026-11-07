@@ -912,20 +912,30 @@ onBeforeUnmount(() => {
     the trigger to a menu in a different part of the document, and it is set only
     while the menu exists.
 
-    Instant open, no motion: a menu whose arrival is animated is a menu a screen
-    reader may announce late. Hence no transition here and no reduced-motion gate
-    for this file (`GalleryUiFxMotionGates` pins it).
+    Motion, not an instant swap (owner, 2026-11-08: «анимацию выдвижения, выбора
+    и сворачивания … оч резкие, сделай их плавнее»). This used to open instantly,
+    and the reason recorded here was screen-reader announcement timing. That risk
+    is handled by the ARIA contract, not by refusing to animate: `role="menu"` /
+    `aria-controls` are set the moment the element mounts (before the 180ms
+    entrance finishes), and the focused item is the caller's own next-tick focus —
+    a short opacity/transform transition neither delays the node nor hides it from
+    the accessibility tree (it is never `display: none` / `visibility: hidden`).
+
+    The motion is opacity + a 4px lift, so nothing reflows and the menu's `fixed`
+    geometry (set inline by `placeSortMenu`) is untouched. Enter is 180ms, leave
+    130ms, both gated in `SettingsToolbar.css`'s single reduced-motion block.
   -->
   <Teleport to="body">
-    <div
-      v-if="sortOpen"
-      :id="SORT_MENU_ID"
-      :ref="setSortMenuEl"
-      :style="sortMenuStyle"
-      class="gv-menu"
-      role="menu"
-      :aria-label="t('mv.gallery.groupSort')"
-    >
+    <Transition name="gv-sort-menu">
+      <div
+        v-if="sortOpen"
+        :id="SORT_MENU_ID"
+        :ref="setSortMenuEl"
+        :style="sortMenuStyle"
+        class="gv-menu"
+        role="menu"
+        :aria-label="t('mv.gallery.groupSort')"
+      >
       <button
         v-for="(key, index) in SORT_KEYS"
         :key="key"
@@ -939,7 +949,8 @@ onBeforeUnmount(() => {
         @click="selectSort(key)"
         @keydown="onSortItemKeydown($event, index)"
       >{{ sortLabels[key] }}</button>
-    </div>
+      </div>
+    </Transition>
   </Teleport>
 </template>
 

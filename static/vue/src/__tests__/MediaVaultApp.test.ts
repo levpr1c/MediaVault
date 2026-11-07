@@ -7,8 +7,10 @@ import MediaVaultApp from '../mediavault/MediaVaultApp.vue'
  * C1: хедер MV — бренд + 4 навигационные кнопки
  * (Галерея | Комиксы | Поиск | Новое), БЕЗ переключателя подаппов
  * (admin / content-mgmt).
- * 1) В #nav ровно 4 ссылки: /mediavault/gallery, /mediavault/comics,
+ * 1) В #nav ровно 4 ссылки: /mediavault/gallery-v2, /mediavault/comics,
  *    /mediavault/search, /mediavault/new (все — обычные <a>, не RouterLink).
+ *    Первая — Vue-галерея (единственная в навигации с 2026-11-08; легаси
+ *    осталась на /mediavault/gallery-legacy).
  *    Четвёртая — поиск v2 («что нового по тегу»); она живёт РЯДОМ с /search,
  *    а не вместо него, поэтому три прежних href остаются на своих местах.
  * 2) Ссылок на /admin и /content-mgmt/ НЕТ (переключатель удалён целиком).
@@ -42,12 +44,12 @@ function mountApp(): VueWrapper {
 }
 
 describe('MediaVaultApp — навигация (C1)', () => {
-  it('в #nav ровно 4 ссылки: /mediavault/gallery, /mediavault/comics, /mediavault/search, /mediavault/new', () => {
+  it('в #nav ровно 4 ссылки: /mediavault/gallery-v2, /mediavault/comics, /mediavault/search, /mediavault/new', () => {
     const w = mountApp()
     const nav = w.get('.app-nav')
     const hrefs = nav.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toEqual([
-      '/mediavault/gallery',
+      '/mediavault/gallery-v2',
       '/mediavault/comics',
       '/mediavault/search',
       '/mediavault/new',

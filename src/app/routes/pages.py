@@ -145,6 +145,27 @@ async def index(request: Request, user: dict = Depends(require_permission('view'
 
 @pages_router.get('/mediavault/gallery')
 async def mediavault_gallery_route(request: Request, user: dict = Depends(require_permission('view'))):
+    """The gallery the app links to is the Vue one. This URL is the old bookmark.
+
+    A real redirect, not a silent shell swap: an old `/mediavault/gallery` link
+    must land on the live gallery, and the legacy vanilla-JS page must stay
+    reachable (owner: «legacy НЕ удалять ни при каких условиях») under its own
+    explicit path, `/mediavault/gallery-legacy`, which nothing links to.
+
+    302 rather than a permanent code on purpose: the destination is a product
+    decision the owner may revisit, and a cached 308 is not reversible from here.
+    """
+    return RedirectResponse('/mediavault/gallery-v2', status_code=302)
+
+
+@pages_router.get('/mediavault/gallery-legacy')
+async def mediavault_gallery_legacy_route(request: Request, user: dict = Depends(require_permission('view'))):
+    """The vanilla-JS gallery, kept on disk and reachable, but unlinked.
+
+    Its files (`static/legacy/shared/gallery/gallery.js`, `templates/shared/gallery.html`)
+    are untouched — this route exists so the default-gallery move never has to
+    delete or edit them.
+    """
     s = _get_settings()
     return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
 

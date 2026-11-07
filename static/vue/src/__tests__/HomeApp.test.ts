@@ -235,7 +235,7 @@ describe('HomeApp', () => {
 
     const pills = wrapper.findAll('.v2c-pill')
     const hrefs = pills.map(p => p.attributes('href'))
-    expect(hrefs).toContain('/mediavault/gallery')
+    expect(hrefs).toContain('/mediavault/gallery-v2')
     expect(hrefs).toContain('/mediavault/comics')
     expect(hrefs).toContain('/mediavault/search')
   })

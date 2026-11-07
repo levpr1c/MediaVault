@@ -46,14 +46,12 @@ export function createMediaVaultRouter(history: RouterHistory = createWebHistory
         component: () => import('./views/new/NewSearchView.vue'),
       },
       {
-        // Старая закладка ген1: роут остаётся, но компонент больше не грузится.
-        path: '/gallery-vue',
-        name: 'gallery-vue',
-        redirect: '/gallery-v2',
-      },
-      {
-        path: '/gallery-v2',
-        name: 'gallery-v2',
+        // Canonical gallery address: `/mediavault/gallery` (owner, 2026-11-08).
+        // One address, no migration aliases: `/gallery-v2` and `/gallery-vue` are
+        // removed here AND in `routes/pages.py` — the owner asked for no
+        // compatibility layer, so a stale link is a 404, not a redirect.
+        path: '/gallery',
+        name: 'gallery',
         component: () => import('./views/gallery/GalleryView.vue'),
       },
     ],

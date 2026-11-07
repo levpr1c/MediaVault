@@ -134,7 +134,7 @@ var CONFIG = {
 {% else %}
 <div class="hdr-group">
   <span class="hdr-group-label" data-i18n="navMediaVault">MediaVault</span>
-  <a href="/mediavault/gallery-v2" class="hdr-link{% if request.path == '/mediavault/gallery-v2' %} active{% endif %}" data-i18n="mvGallery">Gallery</a>
+  <a href="/mediavault/gallery" class="hdr-link{% if request.path == '/mediavault/gallery' %} active{% endif %}" data-i18n="mvGallery">Gallery</a>
   <a href="/mediavault/comics" class="hdr-link{% if request.path == '/mediavault/comics' or '/comics/view' in request.path %} active{% endif %}" data-i18n="mvComics">Comics</a>
   <a href="/popular-tags" class="action-btn" data-i18n="mvPopularTags"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><path d="M7 7h.01"/></svg> {{ _('popularTags') }}</a>
 </div>
@@ -189,7 +189,7 @@ var CONFIG = {
       <span class="mv-mh-brand">{{ brand_icon(request.path) }}{{ self.hdr_brand() }}</span>
       <nav class="hdr-nav">{% block hdr_nav %}
 {% if not request.path.startswith('/content-mgmt/') %}
-        <a href="/mediavault/gallery-v2" class="mv-mh-icon" title="Gallery">
+        <a href="/mediavault/gallery" class="mv-mh-icon" title="Gallery">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
         </a>
         <a href="/mediavault/comics" class="mv-mh-icon" title="Comics">

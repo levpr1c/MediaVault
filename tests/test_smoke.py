@@ -17,24 +17,29 @@ def test_login_page(client):
     assert response.status_code == 200
 
 
-def test_gallery_redirects_to_vue_gallery(auth_client):
-    """GET /mediavault/gallery → 302 to /mediavault/gallery-v2.
+def test_gallery_serves_the_vue_spa(auth_client):
+    """GET /mediavault/gallery → 200, and it IS the app's gallery shell.
 
-    The Vue gallery is the default since 2026-11-08; the old URL is kept as a
-    bookmark redirect, not as a second gallery.
+    One address, one route (owner, 2026-11-08). The migration-era
+    `/gallery-v2` / `/gallery-vue` routes were deleted, not redirected, so no
+    compatibility layer can drift out of sync with the page that ships.
     """
-    response = auth_client.get('/mediavault/gallery', follow_redirects=False)
-    assert response.status_code == 302
-    assert response.headers['location'] == '/mediavault/gallery-v2'
-    # …and following it still lands on a live page.
-    assert auth_client.get('/mediavault/gallery').status_code == 200
-
-
-def test_gallery_v2_spa_shell(auth_client):
-    """GET /mediavault/gallery-v2 → 200 (the nav's only gallery link)."""
-    response = auth_client.get('/mediavault/gallery-v2')
+    response = auth_client.get('/mediavault/gallery')
     assert response.status_code == 200
     assert 'mediavault.js' in response.text
+    # No redirect chain: the URL the user sees is the URL that answers.
+    assert response.history == []
+
+
+def test_removed_gallery_aliases_are_404(auth_client):
+    """The deleted migration URLs are gone: 404, not a redirect.
+
+    A redirect would be a second address for the same screen — exactly what the
+    owner asked to stop carrying.
+    """
+    for url in ('/mediavault/gallery-v2', '/mediavault/gallery-vue'):
+        response = auth_client.get(url, follow_redirects=False)
+        assert response.status_code == 404, url
 
 
 def test_legacy_gallery_stays_reachable_unlinked(auth_client):
@@ -63,13 +68,6 @@ def test_comics_page(auth_client):
 def test_comics_spa_shell(auth_client):
     """GET /mediavault/comics/ → 200 (SPA shell for deep links, not redirect)."""
     response = auth_client.get('/mediavault/comics/')
-    assert response.status_code == 200
-    assert 'mediavault.js' in response.text
-
-
-def test_gallery_vue_spa_shell(auth_client):
-    """GET /mediavault/gallery-vue → 200 (Gallery-Vue SPA shell, perm view)."""
-    response = auth_client.get('/mediavault/gallery-vue')
     assert response.status_code == 200
     assert 'mediavault.js' in response.text
 

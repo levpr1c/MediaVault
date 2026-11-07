@@ -145,17 +145,28 @@ async def index(request: Request, user: dict = Depends(require_permission('view'
 
 @pages_router.get('/mediavault/gallery')
 async def mediavault_gallery_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """The gallery the app links to is the Vue one. This URL is the old bookmark.
+    """The gallery page. Serves the Vue SPA shell AT THIS URL — no redirect.
 
-    A real redirect, not a silent shell swap: an old `/mediavault/gallery` link
-    must land on the live gallery, and the legacy vanilla-JS page must stay
-    reachable (owner: «legacy НЕ удалять ни при каких условиях») under its own
-    explicit path, `/mediavault/gallery-legacy`, which nothing links to.
+    Owner, 2026-11-08: «в прод должно уйти, что /mediavault/gallery открывает
+    /mediavault/gallery», i.e. the canonical gallery address is `/mediavault/gallery`
+    and the thing behind it is the Vue gallery. A redirect would leave the user
+    (and every bookmark) on a second URL for the same screen, which is exactly
+    what a canonical address is for.
 
-    302 rather than a permanent code on purpose: the destination is a product
-    decision the owner may revisit, and a cached 308 is not reversible from here.
+    There is exactly ONE gallery address, this one, and exactly one route that
+    serves it: the migration-era `/gallery-v2` / `/gallery-vue` routes are deleted
+    rather than redirected (owner, 2026-11-08: «не нужно старые бесполезные URL»).
+    A stale bookmark is a 404 — deliberately, because a compatibility alias is an
+    address nobody re-checks. The legacy vanilla-JS page keeps its own explicit
+    path, `/mediavault/gallery-legacy`, which nothing links to and which is the
+    only reason its files stay servable (owner: «legacy НЕ удалять»).
     """
-    return RedirectResponse('/mediavault/gallery-v2', status_code=302)
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='gallery', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
 
 
 @pages_router.get('/mediavault/gallery-legacy')
@@ -211,24 +222,55 @@ async def mediavault_new_route(request: Request, user: dict = Depends(require_pe
     )
 
 
-@pages_router.get('/mediavault/gallery-vue')
-async def mediavault_gallery_vue_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """MV Gallery-Vue SPA shell (legacy-gallery parity: perm view)."""
+@pages_router.get('/mediavault/gallery-legacy')
+async def mediavault_gallery_legacy_route(request: Request, user: dict = Depends(require_permission('view'))):
+    """The vanilla-JS gallery, kept on disk and reachable, but unlinked.
+
+    Its files (`static/legacy/shared/gallery/gallery.js`, `templates/shared/gallery.html`)
+    are untouched — this route exists so the default-gallery move never has to
+    delete or edit them.
+    """
+    s = _get_settings()
+    return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
+
+
+@pages_router.get('/mediavault')
+async def mediavault_route(request: Request, user: dict = Depends(require_permission('view'))):
+    """MV SPA base. Redirect to trailing-slash URL (createWebHistory)."""
+    return RedirectResponse('/mediavault/', status_code=303)
+
+
+@pages_router.get('/mediavault/')
+async def mediavault_spa_base(request: Request, user: dict = Depends(require_permission('view'))):
+    """MV SPA base shell (catalog)."""
     s = _get_settings()
     mv_role, mv_permissions = await _mv_shell_auth(request)
     return render_template(
-        request, 'mediavault.html', page='mediavault', subview='gallery-vue', s=s,
+        request, 'mediavault.html', page='mediavault', subview='comics', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
     )
 
 
-@pages_router.get('/mediavault/gallery-v2')
-async def mediavault_gallery_v2_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """MV Gallery-V2 SPA shell (user-requested deep link; same perm as v1)."""
+@pages_router.get('/mediavault/search')
+async def mediavault_search_route(request: Request, user: dict = Depends(require_permission('search'))):
+    """MV Search SPA shell (D1: ContentSearch перенесён из CM)."""
     s = _get_settings()
     mv_role, mv_permissions = await _mv_shell_auth(request)
     return render_template(
-        request, 'mediavault.html', page='mediavault', subview='gallery-v2', s=s,
+        request, 'mediavault.html', page='mediavault', subview='search', s=s,
+        mv_role=mv_role, mv_permissions=mv_permissions,
+    )
+
+
+@pages_router.get('/mediavault/new')
+async def mediavault_new_route(request: Request, user: dict = Depends(require_permission('search'))):
+    """MV Search-v2 SPA shell («что нового по тегу»). Same bundle and same perm as
+    `/mediavault/search`: it is the same reader asking a different question, and a
+    separate permission would be a second gate for one page pair."""
+    s = _get_settings()
+    mv_role, mv_permissions = await _mv_shell_auth(request)
+    return render_template(
+        request, 'mediavault.html', page='mediavault', subview='new', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
     )
 

@@ -26,6 +26,7 @@ from ..logging_setup import get_logger
 from ..schemas import (AutoScannedPathsResponse, AutoStatusEntry, CategoriesResponse,
                        OkResult, PopularTagsResponse, SaveAllResult, SaveFileResult)
 from ..services.cache import tag_read_cache
+from ..services.media_helpers import fetch_comic_page_paths
 from ..services.tagfetch_helpers import (
     UNTAGGED_STATES,
     _check_internet,
@@ -334,17 +335,24 @@ async def api_auto_scan(request: Request):
             log.info('auto_scan: folder scope active',
                      folders=len(selected_folders), scoped=len(scoped), total=len(all_files))
             all_files = scoped
+        # The comic scope is a MEMBERSHIP SET, not a path prefix: the walk hands
+        # us bare relative paths with no `source_site`, so the DB-backed set is
+        # the only source that knows `Downloads/HentaiChan/…` and the joyreactor
+        # comic archives are comic pages. Read once per scan, never per file.
+        # `Comics/` and `Downloads/nHentai/` stay as belt-and-braces: they cover
+        # folders no row has indexed yet.
+        comic_paths = managed_files | await fetch_comic_page_paths()
         if scan_type == 'comics':
             paths = [p for p in all_files
-                     if p.startswith('Comics/') or p.startswith('Downloads/nHentai/') or p in managed_files]
+                     if p in comic_paths or p.startswith('Comics/') or p.startswith('Downloads/nHentai/')]
             log.debug('auto_scan[comics]: found files', found=len(paths), total=total_all)
         else:
             paths = [p for p in all_files
-                     if not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')
-                     and p not in managed_files]
+                     if p not in comic_paths
+                     and not p.startswith('Comics/') and not p.startswith('Downloads/nHentai/')]
             log.info('auto_scan[gallery]: files after exclusion',
-                     kept=len(paths), excluded_comics=total_all - len(paths) - len(managed_files & set(all_files)),
-                     excluded_managed=len(managed_files))
+                     kept=len(paths), excluded=total_all - len(paths),
+                     comic_membership=len(comic_paths))
     await ensure_auto_scan_table()
     await ensure_scan_results_table()
     log.info('auto_scan: starting', paths=len(paths))
@@ -385,6 +393,20 @@ def _positive_int(raw: str | None, default: int) -> int | None:
     return max(1, value)
 
 
+_TRUEISH = ('1', 'true', 'yes', 'on')
+
+
+def _bool_param(raw) -> bool:
+    """Parse a boolean query/body value; absent, empty or unparsable → False.
+
+    The default is False on purpose for `include_comics`: comics are the
+    exceptional scope, so a body that does not mention the flag keeps them out.
+    """
+    if isinstance(raw, bool):
+        return raw
+    return str(raw or '').strip().lower() in _TRUEISH
+
+
 @tagfetch_router.get('/api/tagfetch/untagged', response_model=dict)
 async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_auth)):
     """Paginated list of untagged files with `state`, counts and folder totals.
@@ -393,10 +415,16 @@ async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_a
       state: 'all' (default) | 'never_fetched' | 'no_match'.
       folder: top-level directory of the media-relative path; omit for all.
       page: 1-based (default 1); per_page: default 50, clamped to 200.
+      include_comics: '1'/'true'/'yes'/'on' → include comic pages; default
+          FALSE. Comic rows are recognised by the CANONICAL membership —
+          `source_site ∈ comics_source_ids()` OR the path is in `comic_pages` —
+          not by path prefix, because 1251 live comic pages live under
+          `Downloads/HentaiChan/…` and `Downloads/JoyReactor/…`.
 
-    `counts` and `folders` describe the WHOLE untagged set, not the filtered
-    page — they are the two numbers the section headline shows, and a filtered
-    total would make «never fetched 0» appear while 1900 rows still wait.
+    `counts` and `folders` describe the WHOLE untagged set AT THE CURRENT COMICS
+    SCOPE, not the filtered page — they are the two numbers the section headline
+    shows, and a filtered total would make «never fetched 0» appear while 1900
+    rows still wait. They DO follow `include_comics`, so the toggle cannot lie.
     """
     state = _untagged_server_state(request.query_params.get('state'))
     if state is None:
@@ -408,7 +436,9 @@ async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_a
     if per_page is None:
         return JSONResponse(status_code=400, content={'error': 'bad per_page'})
     folder = request.query_params.get('folder')
-    return await list_untagged(state=state, folder=folder, page=page, per_page=per_page)
+    include_comics = _bool_param(request.query_params.get('include_comics'))
+    return await list_untagged(state=state, folder=folder, page=page, per_page=per_page,
+                               include_comics=include_comics)
 
 
 @tagfetch_router.post('/api/tagfetch/retry', response_model=dict)
@@ -421,6 +451,10 @@ async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admi
       - {"state": "all"}                every untagged file
     `folder` from the section's folder filter may accompany `state`, so
     «перезапустить все N» retries the N rows on screen and not the corpus.
+    `include_comics` (default FALSE) mirrors the list endpoint's flag: the
+    derived scope must be the SAME set the owner is looking at, so a retry
+    cannot silently target 1251 comic pages the listing hides. An explicit
+    `paths` list is taken as given and ignores the flag.
 
     Always async: the work is a network lookup with a 1s pacing delay per source,
     so thousands of rows cannot fit in a request. The response carries the task
@@ -433,6 +467,7 @@ async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admi
     paths = data.get('paths') or []
     if not isinstance(paths, list) or any(not isinstance(p, str) or not p for p in paths):
         return JSONResponse(status_code=400, content={'error': 'bad paths'})
+    include_comics = _bool_param(data.get('include_comics'))
 
     state = ''
     folder = ''
@@ -462,7 +497,8 @@ async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admi
         # per_page=0 is fetch-all: the SAME derivation the list endpoint serves,
         # so «перезапустить все N» cannot target a different set than the one
         # the owner is looking at.
-        listing = await list_untagged(state=state, folder=folder, per_page=0)
+        listing = await list_untagged(state=state, folder=folder, per_page=0,
+                                      include_comics=include_comics)
         paths = [item['path'] for item in listing['items']]
 
     if not paths:
@@ -472,7 +508,7 @@ async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admi
     register_retry_job(task_id, len(paths), scope=('paths' if data.get('paths') else state))
     spawn_task(f'tagfetch_retry:{task_id}', retry_untagged_job(task_id, paths))
     log.info('tagfetch/retry: dispatched', task_id=task_id, paths=len(paths),
-             scope=retry_jobs[task_id]['scope'], folder=folder)
+             scope=retry_jobs[task_id]['scope'], folder=folder, include_comics=include_comics)
     return {'ok': True, 'task_id': task_id, 'total': len(paths)}
 
 

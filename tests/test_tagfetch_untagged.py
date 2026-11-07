@@ -30,6 +30,7 @@ from PIL import Image
 
 from app.config import _DB_PATH
 from app.database import _has_non_meta_tags
+from app.services.media_helpers import is_comic_row
 from app.services.tagfetch_helpers import (
     UNTAGGED_NEVER_FETCHED,
     UNTAGGED_NO_MATCH,
@@ -383,3 +384,167 @@ def test_untagged_listing_reports_the_three_counts(auth_client):
     for item in body['items']:
         assert item['state'] in (UNTAGGED_NEVER_FETCHED, UNTAGGED_NO_MATCH)
         assert not _has_non_meta_tags(item['tags'])
+
+
+# ── «Учитывать комиксы»: the canonical comics membership ───────────────────
+#
+# The section used to list comic pages as ordinary untagged files: 1251 live rows
+# sit under Downloads/HentaiChan/… (NULL `source_site`) and Downloads/JoyReactor/…
+# (joyreactor), so a `source_site`-only test misses them and a path-prefix test
+# misses them too. `include_comics` therefore defaults to FALSE and hides rows by
+# the canonical membership — source ids OR `comic_pages` — while `counts` follows
+# the same scope so the toggle cannot lie.
+
+_COMIC_FOLDER = 'tgcomicseed'
+# (file name, source_site, in comic_pages?)
+_COMIC_SEED = [
+    ('comic_null.png', None, True),
+    ('comic_jr.png', 'joyreactor', True),
+    ('nhentai_page.png', 'nhentai', False),
+    ('plain.png', None, False),
+]
+_COMIC_HIDDEN = {'comic_null.png', 'comic_jr.png', 'nhentai_page.png'}
+
+
+@pytest.fixture
+def comic_page_seed():
+    """Seed comic pages with a NULL site, a foreign site and a source-identified row."""
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        for idx, (name, site, in_pages) in enumerate(_COMIC_SEED):
+            path = f'{_COMIC_FOLDER}/{name}'
+            conn.execute(
+                'INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags, source_site)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (path, name, 'image', 300 + idx, 1_700_000_500 + idx, '', site),
+            )
+            if in_pages:
+                conn.execute(
+                    'INSERT INTO comic_pages (comic_id, page_number, file_path) VALUES (?, ?, ?)',
+                    (9_100_000 + idx, idx + 1, path),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+    yield
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute('DELETE FROM files WHERE path LIKE ?', (f'{_COMIC_FOLDER}/%',))
+        conn.execute('DELETE FROM comic_pages WHERE file_path LIKE ?', (f'{_COMIC_FOLDER}/%',))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_is_comic_row_uses_both_axes():
+    """Given: the two axes. When: classified. Then: membership OR source id, nothing else."""
+    pages = {f'{_COMIC_FOLDER}/comic_null.png', f'{_COMIC_FOLDER}/comic_jr.png'}
+
+    assert is_comic_row(f'{_COMIC_FOLDER}/comic_null.png', None, pages), 'NULL site, but in comic_pages'
+    assert is_comic_row(f'{_COMIC_FOLDER}/comic_jr.png', 'joyreactor', pages), 'foreign site, but in comic_pages'
+    assert is_comic_row(f'{_COMIC_FOLDER}/nhentai_page.png', 'nhentai', pages), 'comics source'
+    assert not is_comic_row(f'{_COMIC_FOLDER}/plain.png', None, pages), 'NULL site, not a page'
+    assert not is_comic_row(f'{_COMIC_FOLDER}/plain.png', 'rule34', pages), 'ordinary source'
+
+
+@pytest.mark.asyncio
+async def test_include_comics_default_hides_the_canonical_comics_set(comic_page_seed):  # noqa: ARG001
+    """Given: comic pages under a NULL and a foreign site. When: listing. Then: only the plain row."""
+    payload = await list_untagged(folder=_COMIC_FOLDER, per_page=0)
+
+    names = {item['name'] for item in payload['items']}
+    assert names == {'plain.png'}
+    assert payload['total'] == 1
+    assert not (_COMIC_HIDDEN & names)
+
+
+@pytest.mark.asyncio
+async def test_include_comics_true_shows_the_hidden_pages(comic_page_seed):  # noqa: ARG001
+    """Given: the same seeds. When: include_comics=True. Then: every row is back."""
+    payload = await list_untagged(folder=_COMIC_FOLDER, per_page=0, include_comics=True)
+
+    assert {item['name'] for item in payload['items']} == {name for name, _s, _p in _COMIC_SEED}
+    assert payload['total'] == len(_COMIC_SEED)
+
+
+@pytest.mark.asyncio
+async def test_counts_follow_the_comics_scope(comic_page_seed):  # noqa: ARG001
+    """Given: both scopes. When: compared. Then: the headline follows the toggle.
+
+    The headline must follow the toggle (else the UI lies about how much work is
+    left), but it must stay a whole-corpus number, not this page's. The corpus is
+    shared with the rest of the run, so the exact delta is not knowable here —
+    the folder-scoped `total` is, and `counts.all` must equal the fetch-all list
+    at that same scope.
+    """
+    without = await list_untagged(folder=_COMIC_FOLDER, per_page=0)
+    with_comics = await list_untagged(folder=_COMIC_FOLDER, per_page=0, include_comics=True)
+
+    # Deterministic: only this fixture's rows live under `_COMIC_FOLDER`.
+    assert with_comics['total'] - without['total'] == len(_COMIC_HIDDEN)
+
+    # Scope-wide, deterministic even on a corpus other tests seeded into.
+    everything_without = await list_untagged(per_page=0)
+    everything_with = await list_untagged(per_page=0, include_comics=True)
+    assert without['counts']['all'] == len(everything_without['items'])
+    assert with_comics['counts']['all'] == len(everything_with['items'])
+    assert with_comics['counts']['all'] >= without['counts']['all'] + len(_COMIC_HIDDEN)
+    # The state split still adds up to the scope's `all`.
+    for counts in (without['counts'], with_comics['counts']):
+        assert counts[UNTAGGED_NEVER_FETCHED] + counts[UNTAGGED_NO_MATCH] == counts['all']
+
+
+def test_retry_derived_scope_obeys_include_comics(auth_client, monkeypatch, comic_page_seed):  # noqa: ARG001
+    """Given: comic pages seeded. When: retry with state=all. Then: the derived paths match the listing.
+
+    «Перезапустить все N» must target the SAME set the owner is looking at, so
+    the flag has to travel into the derivation; otherwise a single retry would
+    quietly re-fetch the 1739 comic pages the section hides.
+    """
+    import app.routes.tagfetch as route_mod
+
+    async def online():
+        return True
+
+    dispatched: list[list[str]] = []
+
+    class _Coroutine:
+        """Stand-in for the coroutine `spawn_task` would receive."""
+
+        def close(self):
+            return None
+
+    def fake_job(task_id, paths):
+        # Recorded at CALL time: the real coroutine body never runs here, and
+        # `spawn_task` is the only consumer.
+        dispatched.append(paths)
+        return _Coroutine()
+
+    def fake_spawn(name, coro):
+        coro.close()
+        return object()
+
+    monkeypatch.setattr(route_mod, '_check_internet', online)
+    monkeypatch.setattr(route_mod, 'retry_untagged_job', fake_job)
+    monkeypatch.setattr(route_mod, 'spawn_task', fake_spawn)
+
+    before = dict(retry_jobs)
+    try:
+        hidden = auth_client.post('/api/tagfetch/retry', json={'state': 'all'})
+        assert hidden.status_code == 200, hidden.text
+        retry_jobs.pop(hidden.json()['task_id'])  # one job at a time
+        shown = auth_client.post('/api/tagfetch/retry', json={'state': 'all', 'include_comics': True})
+        assert shown.status_code == 200, shown.text
+        retry_jobs.pop(shown.json()['task_id'])
+    finally:
+        for task_id in [t for t in retry_jobs if t not in before]:
+            retry_jobs.pop(task_id, None)
+
+    assert len(dispatched) == 2
+    without_comics, with_comics = (set(paths) for paths in dispatched)
+    seeded = {f'{_COMIC_FOLDER}/{name}' for name, _s, _p in _COMIC_SEED if name in _COMIC_HIDDEN}
+    plain = {f'{_COMIC_FOLDER}/plain.png'}
+    assert not (seeded & without_comics), 'a retry must not target the comic pages the list hides'
+    assert plain <= without_comics
+    assert seeded <= with_comics
+    assert without_comics < with_comics

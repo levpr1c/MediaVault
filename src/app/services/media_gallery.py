@@ -17,9 +17,11 @@ from .media_helpers import (
     _GALLERY_SORT_ORDERS,
     _TAGGED_SQL,
     _UNTAGGED_SQL,
+    _comics_source_sql_clause,
     _comics_sql_clause,
     _folder_sql_clause,
     _get_tag_categories,
+    _not_comics_sql_clause,
 )
 
 log = get_logger(__name__)
@@ -61,13 +63,24 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
 
     Комикс-ось (owner, 2026-11-04): у ``folder`` появилось значение ``all``
     (и оно же — первый аргумент исключения): комикс-строки не показываются, пока
-    не выбран ``folder=comics``. Комикс-строка — та, у которой ``source_site``
-    входит в ``sources.registry.comics_source_ids()``; NULL ``source_site``
-    комиксом НЕ считается (1810 из 2832 живых строк) и ведёт себя как раньше.
-    Ось реализована ВНУТРИ существующего предиката ``folder``
+    не выбран ``folder=comics``. Комикс-строка ЗДЕСЬ — та, у которой
+    ``source_site`` входит в ``sources.registry.comics_source_ids()``; NULL
+    ``source_site`` комиксом НЕ считается (1810 из 2832 живых строк) и ведёт себя
+    как раньше. Ось реализована ВНУТРИ существующего предиката ``folder``
     (``media_helpers._folder_sql_clause``), а не вторым параметром: id-шники
     источников уходят связанными параметрами, ``COUNT(DISTINCT path)`` и
     контракт пейджинга не тронуты.
+
+    ВТОРАЯ ось — ``comics_scope`` (owner, 2026-11-08): ``all`` (дефолт, ровно
+    прежнее поведение) | ``exclude`` | ``only``. Она отвечает не «с какого сайта
+    строка», а «страница ли это комикса вообще», поэтому включает членство в
+    ``comic_pages`` (``media_helpers._comics_sql_clause``): 1251 живая страница
+    комиксов лежит под ``Downloads/HentaiChan/…`` (1200 строк с NULL
+    ``source_site``) и ``Downloads/JoyReactor/…`` (51 строка с ``joyreactor``) и
+    по оси источника комиксом не считается — она течёт в «файловые» выдачи.
+    Две оси сосуществуют осознанно: чипы — идентичность сайта (прибиты тестами
+    на 488 строк), ``comics_scope`` — содержание файла. Неизвестное значение →
+    ``all`` (никогда 4xx): параметр фильтрует, а не валидирует.
     """
     if not os.path.exists(_DB_PATH):
         return {'files': [], 'categories': {}, 'total': 0, 'media_dir_set': False, 'folder_counts': {}, 'site_counts': {}}
@@ -117,6 +130,28 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 folder = ','.join(ftypes)
             elif folder and folder in _VALID_FOLDERS:
                 cl, p = _folder_sql_clause(folder, settings, prefix='folder')
+                where_clauses.append(cl)
+                params.update(p)
+            # comics_scope — ВТОРАЯ ось, отдельная от folder/folders.
+            #
+            # Ось чипов выше — идентичность сайта (`source_site`), 488 живых
+            # строк. Она отвечает «с какого сайта строка» и менять её нельзя.
+            # `comics_scope` отвечает на другой вопрос — «страница ли это
+            # комикса вообще» — и потому ВКЛЮЧАЕТ членство в `comic_pages`:
+            # 1251 живая страница лежит под `Downloads/HentaiChan/…` (NULL
+            # `source_site`) и `Downloads/JoyReactor/…` (joyreactor), то есть по
+            # оси источника комиксом не считается, хотя это страницы комиксов.
+            # Дефолт `all` — прежнее поведение, поэтому ни один существующий
+            # клиент не меняется; `exclude`/`only` — явный выбор content-mgmt.
+            comics_scope = (request.query_params.get('comics_scope') or 'all').strip().lower()
+            if comics_scope not in ('all', 'exclude', 'only'):
+                comics_scope = 'all'
+            if comics_scope == 'only':
+                cl, p = _comics_sql_clause('cscope')
+                where_clauses.append(cl)
+                params.update(p)
+            elif comics_scope == 'exclude':
+                cl, p = _not_comics_sql_clause('cscope')
                 where_clauses.append(cl)
                 params.update(p)
             # site/sites — зеркало folder/folders: plural приоритетен, singular
@@ -181,13 +216,12 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             downloads_dir = settings.get('downloads_dir', 'Downloads')
-            # `comics` здесь считается ПО ТОЙ ЖЕ оси, что и фильтр
-            # (`_comics_sql_clause`: source_site ∈ реестр комикс-источников), а не
-            # по `path LIKE`. Иначе бейдж и чип — два разных ответа на один
-            # вопрос: на живом корпусе оба дают 488, но локально просканированный
-            # `Comics/` (без source_site) сделал бы бейдж непустым при пустом
-            # фильтре.
-            comics_count_sql, comics_count_params = _comics_sql_clause('comics_count')
+            # `folder_counts['comics']` считается ПО ОСИ ИСТОЧНИКА, той же, что и
+            # фильтр чипов (`_comics_source_sql_clause`: источник ∈ реестр), а не
+            # по путям. Чип описывает идентичность сайта и прибит тестами на 488
+            # живых строк; DB-ось «страница ли это комикса» живёт отдельно, в
+            # `comics_scope`, и бейдж о ней не говорит.
+            comics_count_sql, comics_count_params = _comics_source_sql_clause('comics_count')
             combined_query = text(
                 "SELECT"
                 "  SUM(CASE WHEN folder_type = 'gallery' THEN 1 ELSE 0 END) AS gallery,"

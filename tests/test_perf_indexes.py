@@ -364,10 +364,11 @@ class TestDowngradeRemovesIndexes:
         command.upgrade(cfg, 'head')
         # Индексы добавляет c7e3a9f1b2d4. Выше неё лежат 2b9efd46e0e3 (TOTP),
         # 9f2c4a1b7e3d (source_site), 7b3e5d2a91c4 (sessions),
-        # c4a8e1f7d2b6 (trash), e3a7c9d12f80 (search_watermarks) и
-        # a4d8f1c67b02 (totp replay guard) — чтобы снять индексы,
-        # откатываемся на 7 шагов.
-        command.downgrade(cfg, '-7')
+        # c4a8e1f7d2b6 (trash), e3a7c9d12f80 (search_watermarks),
+        # a4d8f1c67b02 (totp replay guard) и b3f7d9c21e45
+        # (ix_comic_pages_file_path) — чтобы снять индексы, откатываемся
+        # на 8 шагов.
+        command.downgrade(cfg, '-8')
 
         conn = sqlite3.connect(perf_db)
         idx_names = {

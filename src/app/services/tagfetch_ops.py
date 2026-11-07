@@ -26,6 +26,7 @@ from ..database import (
 )
 from ..logging_setup import get_logger
 from ..services.cache import invalidate_tag_read_caches, tag_read_cache
+from ..services.media_helpers import fetch_comic_page_paths, is_comic_row
 from ..services.tagfetch_helpers import (
     UNTAGGED_NEVER_FETCHED,
     UNTAGGED_NO_MATCH,
@@ -293,6 +294,7 @@ async def list_untagged(
     folder: str | None = None,
     page: int = 1,
     per_page: int = UNTAGGED_PER_PAGE_DEFAULT,
+    include_comics: bool = False,
 ) -> dict:
     """Paginated list of files with no REAL tag, split by why they have none.
 
@@ -301,6 +303,19 @@ async def list_untagged(
         media root (see untagged_folder).
     `per_page`: 0 (or negative) = fetch-all, used by the retry dispatcher to
         resolve «перезапустить все N» without a second derivation.
+    `include_comics`: False (default) hides comic rows by the CANONICAL
+        membership — `source_site ∈ comics_source_ids()` OR the path is in
+        `comic_pages` (`media_helpers.is_comic_row`). The second half matters:
+        1251 live comic pages sit under `Downloads/HentaiChan/…` (1200 rows with
+        NULL `source_site`) and `Downloads/JoyReactor/…` (joyreactor) and were
+        listed here as ordinary untagged files. True restores the old,
+        unfiltered corpus.
+
+    `counts` / `folders` describe the WHOLE untagged set **at the current
+    comics scope**, not the filtered page: the headline numbers say how many
+    rows still wait, so they must follow a toggle (otherwise the UI would lie)
+    but must not follow `state`/`folder` (otherwise a filtered view would claim
+    zero remain).
 
     Sort is `files.path ASC` — unique, so a page boundary can never repeat or
     skip a row. The gallery's three sort keys have no such tiebreaker; this
@@ -317,22 +332,27 @@ async def list_untagged(
         return _empty_untagged_payload(state, folder, per_page or UNTAGGED_PER_PAGE_DEFAULT)
     await ensure_scan_results_table()
 
+    # Read once per request, never per row. Empty set when the scope is 'all'.
+    comic_page_paths = set() if include_comics else await fetch_comic_page_paths()
+
     async with get_async_session() as session:
         rows = (await session.execute(text('''
             SELECT files.path, files.name, files.type, files.width, files.height,
                    files.mtime, COALESCE(files.tags, ''),
-                   sr.tags_found, sr.found_at
+                   sr.tags_found, sr.found_at, files.source_site
             FROM files
             LEFT JOIN scan_results sr ON sr.path = files.path
             ORDER BY files.path ASC
         '''))).fetchall()
 
     items: list[dict] = []
-    for p, name, ftype, width, height, mtime, row_tags, tags_found, found_at in rows:
+    for p, name, ftype, width, height, mtime, row_tags, tags_found, found_at, source_site in rows:
         # The SAME predicate the gallery's `fetched` flag and its tagged/untagged
         # filters use. `tags = 'photo'` would miss the 67 live rows that carry
         # only `animated`/`video`/`gif`, and would count `photo,cat` as untagged.
         if _has_non_meta_tags(row_tags):
+            continue
+        if not include_comics and is_comic_row(p, source_site, comic_page_paths):
             continue
         items.append({
             'path': p,

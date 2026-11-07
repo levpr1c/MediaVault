@@ -1,7 +1,9 @@
 """Media helpers: path normalization, DB lookups, tag categories, scan_results.
 
 Экспорт: _cache_control_header, _relocate_or_clean, _get_tag_categories,
-_folder_sql_clause, _comics_sql_clause, _not_comics_sql_clause, find_file_in_db,
+_folder_sql_clause, _comics_sql_clause, _not_comics_sql_clause,
+_comics_source_sql_clause, _not_comics_source_sql_clause,
+_comic_pages_sql_clause, fetch_comic_page_paths, is_comic_row, find_file_in_db,
 compute_md5, _md5_from_filename,
 compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
 _video_has_audio_sync, video_has_audio, _video_dimensions_sync,
@@ -130,18 +132,19 @@ async def _get_tag_categories() -> tuple[dict, dict]:
         return {}, {}
 
 
-def _comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
-    """«Строка — комикс»: ``files.source_site`` принадлежит комикс-источникам.
+def _comics_source_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
+    """Ось ИСТОЧНИКА: ``files.source_site`` принадлежит комикс-источникам.
 
-    Единственное определение комикс-строки на весь бэкенд, и источник истины у
-    него не здесь: ``sources.registry.comics_source_ids()`` (nhentai, hentaichan)
-    — та же таблица, по которой решается, какой у сайта вьюер. Литералов имён
-    сайтов в SQL нет: id-шники уходят СВЯЗАННЫМИ параметрами (``:comics0``,
-    ``:comics1``), так что подстановки в текст запроса не происходит.
+    Это ОДНА из двух осей «строка — комикс» (вторая — ``_comic_pages_sql_clause``,
+    членство в ``comic_pages``). Источник истины не здесь:
+    ``sources.registry.comics_source_ids()`` (nhentai, hentaichan) — та же
+    таблица, по которой решается, какой у сайта вьюер. Литералов имён сайтов в
+    SQL нет: id-шники уходят СВЯЗАННЫМИ параметрами (``:comics0``, ``:comics1``),
+    так что подстановки в текст запроса не происходит.
 
     NULL ``source_site`` сюда не попадает НИКОГДА (``NULL IN (...)`` → NULL, не
-    TRUE), поэтому 1810 живых строк без сайта остаются не-комиксами — см.
-    ``_not_comics_sql_clause``, который именно на этом и построен.
+    TRUE), поэтому строки без сайта остаются не-комиксами по этой оси — см.
+    ``_not_comics_source_sql_clause``, который именно на этом и построен.
 
     Пустой реестр даёт ``1 = 0``: «ни одна строка не комикс», а не «все строки
     комиксы» — иначе инверсия ниже опустошила бы всю галерею.
@@ -154,33 +157,115 @@ def _comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
     return (f'LOWER(source_site) IN ({placeholders})', params)
 
 
+def _comic_pages_sql_clause() -> str:
+    """Ось СОДЕРЖИМОГО: путь строки записан в ``comic_pages.file_path``.
+
+    Вторая половина определения «строка — комикс», и она нужна потому, что ось
+    источника отвечает не на тот вопрос: 1251 живая комикс-страница лежит под
+    ``Downloads/HentaiChan/…`` (1200 строк с NULL ``source_site``) и
+    ``Downloads/JoyReactor/…`` (51 строка с ``joyreactor``), то есть страницы
+    комиксов, которые по ``source_site`` комиксами не являются и текли в каждую
+    «файловую» выдачу (вкладка «Файлы», список без тегов, скан галереи).
+
+    Пути НЕ подставляются в текст: это ``IN (SELECT …)`` по таблице, которую
+    ведёт сам редактор комиксов, так что подстановки пользовательских данных нет.
+    ``file_path`` объявлен ``NOT NULL``, но фильтр выписан явно — иначе один
+    NULL в подзапросе сделал бы ``NOT IN`` всегда NULL и опустошил бы выборку.
+    """
+    return 'path IN (SELECT file_path FROM comic_pages WHERE file_path IS NOT NULL)'
+
+
+def _comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
+    """«Строка — комикс ВООБЩЕ»: ось источника ИЛИ членство в ``comic_pages``.
+
+    Каноническое определение для тех, кто спрашивает «это страница комикса?»
+    (``comics_scope`` у ``/api/gallery`` и фильтр tagfetch), а не «с какого это
+    сайта?». Чипы галереи (Gallery/Downloads/Comics/All) остаются на оси
+    источника — см. ``_folder_sql_clause`` — потому что чип описывает
+    ИДЕНТИЧНОСТЬ сайта, а не содержание файла; две оси сосуществуют осознанно.
+    """
+    source_clause, params = _comics_source_sql_clause(prefix)
+    return (f'({source_clause} OR {_comic_pages_sql_clause()})', params)
+
+
 def _not_comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
-    """«Строка — НЕ комикс»: всё, что не попало в ``_comics_sql_clause``.
+    """«Строка — НЕ комикс ВООБЩЕ»: точная инверсия ``_comics_sql_clause``.
 
     ``source_site IS NULL`` выписано ЯВНО, а не оставлено на ``NOT IN``: у NULL
     ``NOT (NULL IN (...))`` тоже NULL, то есть NULL-строки выпали бы из обоих
-    наборов сразу — а они обязаны остаться видимыми, это 1810 из 2832 живых
-    строк и ровно то поведение, которое было до комикс-оси.
+    наборов сразу — а они обязаны остаться видимыми (1810 из 2832 живых строк
+    были NULL-строками, когда ось появилась). Именно на этой ловушке и держался
+    баг: 1200 из 1251 протёкших страниц — NULL-строки.
     """
-    clause, params = _comics_sql_clause(prefix)
+    source_clause, params = _comics_source_sql_clause(prefix)
+    return (
+        f'(source_site IS NULL OR NOT ({source_clause}))'
+        f' AND path NOT IN (SELECT file_path FROM comic_pages WHERE file_path IS NOT NULL)',
+        params,
+    )
+
+
+def _not_comics_source_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
+    """Ось источника, инвертированная: «не с комикс-сайта» (NULL сохраняется).
+
+    Отдельная функция, а не флаг у ``_not_comics_sql_clause``: чипы галереи
+    ПРИБИТЫ тестами к семантике ``source_site`` (488 живых строк), и новая
+    DB-ось не должна менять их ответ по умолчанию.
+    """
+    clause, params = _comics_source_sql_clause(prefix)
     return (f'(source_site IS NULL OR NOT ({clause}))', params)
 
 
+async def fetch_comic_page_paths() -> set[str]:
+    """The ``comic_pages`` membership set, read once, for Python-side filters.
+
+    ``tagfetch`` фильтрует пути, которые пришли из обхода ФС и ещё не имеют
+    строки в ``files``, поэтому SQL-предикат там неприменим: набор читается
+    ЦЕЛИКОМ один раз за запрос и дальше сравнивается как множество. Это та же
+    ось, что и ``_comic_pages_sql_clause`` — не второй источник истины.
+    """
+    try:
+        async with get_async_session() as session:
+            rows = (await session.execute(text('SELECT file_path FROM comic_pages'))).fetchall()
+        return {row[0] for row in rows if row[0]}
+    except Exception as exc:
+        log.error('fetch_comic_page_paths suppressed Exception', exception=exc)
+        return set()
+
+
+def is_comic_row(path: str, source_site: str | None, comic_page_paths: set[str]) -> bool:
+    """Python-близнец ``_comics_sql_clause``: те же ДВЕ оси, одно определение.
+
+    Нужен потому, что tagfetch решает по строкам, которые уже прочитаны из БД
+    (или по путям из обхода ФС, где ``source_site`` ещё неизвестен), а не по SQL.
+    Две реализации одной оси обязаны меняться вместе: SQL-версия —
+    ``_comics_sql_clause``/``_not_comics_sql_clause``, Python-версия — эта
+    функция. ``comic_page_paths`` вызывающий читает через
+    ``fetch_comic_page_paths`` ОДИН раз на запрос, а не на строку.
+    """
+    return (source_site or '').strip().lower() in comics_source_ids() or path in comic_page_paths
+
+
 def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple[str, dict]:
-    """Предикат ОДНОГО значения ``folder``/``folders``, с комикс-осью.
+    """Предикат ОДНОГО значения ``folder``/``folders``, с КОМИКС-ОСЬЮ ИСТОЧНИКА.
 
     Комикс-ось — не второй параметр, а часть этого предиката: ``comics`` —
     только комикс-источники, ``gallery``/``downloads`` — свои строки БЕЗ
     комикс-источников, ``all`` — «всё, кроме комиксов». Так у чипов нет
     пересечений, ни одна комикс-строка не просачивается в остальные наборы, и
     объединение ``gallery + downloads + comics`` по-прежнему покрывает корпус.
+
+    Ось здесь — ИМЕННО ИСТОЧНИК (``_comics_source_sql_clause``), а не членство в
+    ``comic_pages``. Чип отвечает «с какого сайта строка», а не «страница ли это
+    комикса»; менять его ответ нельзя — 488 живых строк прибиты тестами. Кто
+    спрашивает про содержание, передаёт ``comics_scope`` в ``/api/gallery``.
     """
     if ft == 'all':
-        return _not_comics_sql_clause(f'{prefix}_nc')
+        return _not_comics_source_sql_clause(f'{prefix}_nc')
     if ft == 'comics':
-        return _comics_sql_clause(prefix)
+        return _comics_source_sql_clause(prefix)
     if ft == 'gallery':
-        not_comics, params = _not_comics_sql_clause(f'{prefix}_nc')
+        not_comics, params = _not_comics_source_sql_clause(f'{prefix}_nc')
         return (f"(folder_type = 'gallery' AND {not_comics})", params)
 
     if ft == 'downloads':
@@ -221,7 +306,7 @@ def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple
             like_patterns.append(f'{dl_dir}/%')
         placeholders = ' OR '.join(f'path LIKE :{prefix}_like{i}' for i in range(1, len(like_patterns) + 1))
         params = {f'{prefix}_like{i}': pat for i, pat in enumerate(like_patterns, start=1)}
-        not_comics, comics_params = _not_comics_sql_clause(f'{prefix}_nc')
+        not_comics, comics_params = _not_comics_source_sql_clause(f'{prefix}_nc')
         params.update(comics_params)
         return (f"(folder_type = 'downloads' AND ({placeholders}) AND {not_comics})", params)
     return ('1=0', {})

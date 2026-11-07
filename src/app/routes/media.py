@@ -263,6 +263,16 @@ async def api_gallery(request: Request, user: dict = Depends(require_auth)):
             набор, т.к. WHERE общий для выборки и COUNT.
         sort: 'name' (COLLATE NOCASE ASC), 'newest' (mtime DESC),
             'oldest' (mtime ASC); неизвестное/пустое → fallback 'name'.
+        comics_scope: 'all' (default, прежнее поведение) | 'exclude' | 'only'.
+            Вторая комикс-ось, отдельная от чипов `folder`/`folders`: те отвечают
+            «с какого сайта строка» (``source_site``), эта — «страница ли это
+            комикса вообще», и потому включает членство в ``comic_pages``.
+            ``exclude`` убирает 1251 страницу, которая лежит под
+            ``Downloads/HentaiChan/…``/``Downloads/JoyReactor/…`` и по
+            ``source_site`` комиксом не считается; ``only`` оставляет
+            объединение ``source_site ∈ comics_source_ids()`` и ``comic_pages``.
+            Применяется в общем WHERE, поэтому ``total``/``pages`` её видят.
+            Неизвестное значение трактуется как 'all'.
 
     Ответ сохраняет все прежние ключи и добавляет ``pages`` =
     ceil(total/per_page) (1 в legacy fetch-all режиме).

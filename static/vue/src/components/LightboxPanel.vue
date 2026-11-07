@@ -3,6 +3,11 @@ import { inject, ref, computed } from 'vue'
 import { MANGA_MODE_KEY } from '../composables/useMediaUrl'
 import { FALLBACK_CAT_COLORS, hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
+// ONE order for every tag panel: artist → character → copyright → general →
+// meta (see the file's header). Without it this panel rendered whatever order
+// the payload happened to build, so the search lightbox showed GENERAL first
+// while content-mgmt showed ARTIST first for the same file.
+import { compareCategories, sortCategoryNames } from '../shared/tagOrder'
 import { PhDownload } from '@phosphor-icons/vue'
 import type { LightboxFile, CatItem } from './Lightbox.vue'
 
@@ -80,7 +85,9 @@ const groupedTags = computed<GroupedTags>(() => {
   if (tbc && Object.keys(tbc).length) {
     const groups: { cat: CatItem; tags: string[] }[] = []
     const noCat: string[] = []
-    for (const catName in tbc) {
+    // Sorted, not `for…in`: the payload's key order is an accident of the
+    // source's tag order. See `shared/tagOrder.ts`.
+    for (const catName of sortCategoryNames(Object.keys(tbc))) {
       const tags = (tbc[catName] || []).filter(Boolean)
       if (!tags.length) continue
       if (catName === 'uncategorized') {
@@ -111,7 +118,7 @@ const groupedTags = computed<GroupedTags>(() => {
       noCat.push(t)
     }
   })
-  return { groups, noCat }
+  return { groups: [...groups].sort((a, b) => compareCategories(a.cat.name, b.cat.name)), noCat }
 })
 
 /* ───── Tag input state ───── */

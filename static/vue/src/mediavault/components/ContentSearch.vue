@@ -15,6 +15,10 @@ import {
   type JrDownloadMode,
 } from '../views/search/ContentSearchShared'
 import { FALLBACK_CAT_COLORS } from '../../shared/color'
+// Tag panels share ONE category order (artist → … → meta); the search payload
+// builds `tags_by_category` in whatever order the source's tags arrived, which
+// is why this lightbox used to show GENERAL above ARTIST. See shared/tagOrder.
+import { sortCategoryNames } from '../../shared/tagOrder'
 import { proxiedCdnUrl } from '../../shared/cdnProxy'
 import ContentSearchSearchBar from './ContentSearchSearchBar.vue'
 import ContentSearchSourceBar from './ContentSearchSourceBar.vue'
@@ -321,7 +325,7 @@ function buildCategoryMaps(): { catList: CsCatItem[]; tagToCat: Record<string, s
   }
   const mergedColors: Record<string, string> = {}
   for (const c in catColors.value) mergedColors[c] = catColors.value[c]
-  const catList = Object.keys(catNames).map(n => ({
+  const catList = sortCategoryNames(Object.keys(catNames)).map(n => ({
     name: n,
     color: mergedColors[n] || FALLBACK_CAT_COLORS[n] || '#888',
   }))

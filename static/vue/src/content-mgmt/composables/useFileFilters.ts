@@ -1,5 +1,23 @@
 import { ref, computed, watch, onBeforeUnmount, type Ref, type ComputedRef } from 'vue'
 
+/**
+ * useFileFilters — the Files tab's server-backed list (filters, sort, paging).
+ *
+ * `/api/gallery` answers this tab's entire toolbar: search (`q`), the
+ * untagged-only switch (`untagged=true`), sort and pagination are all query
+ * params, and `files` / `total` / `pages` come back already scoped. Nothing here
+ * slices or filters a server page: the counter and the paginator both read the
+ * response's numbers, so they cannot describe a set the grid is not showing.
+ *
+ * ── `comics_scope=exclude` IS NOT A TOOLBAR SWITCH ──────────────────────────
+ * This tab edits the tags of standalone files. Pages inside a comic archive are
+ * pages of that archive, and the comics tab already has them — showing them here
+ * put 1251 archive pages among the files, and because 1200 of them live under
+ * `Downloads/HentaiChan/…` with `source_site` NULL, no local filter could have
+ * told them apart. Only the `comic_pages` table can, so the scope is asked of
+ * the server on EVERY request and no toolbar state can widen it back.
+ */
+
 export interface GalleryFile {
   path: string
   name: string
@@ -31,6 +49,13 @@ const SORT_CYCLE: readonly SortMode[] = ['name', 'newest', 'oldest']
 const PAGE_SIZE_OPTIONS: readonly number[] = [0, 30, 60, 90]
 const THUMB_WIDTHS: Record<ThumbSize, number> = { S: 240, M: 360, L: 480 }
 
+/**
+ * The Files tab's comic scope. A constant, not a `ref`: there is no control for
+ * it on this screen (see the header block) — the tagfetch screen owns the only
+ * «Учитывать комиксы» switch, and it governs lookups, not this grid.
+ */
+export const FILES_COMICS_SCOPE = 'exclude'
+
 const LS_THUMB_SIZE = 'content_files_thumb_size'
 const LS_PAGE_SIZE = 'content_files_page_size'
 const LS_SORT = 'content_files_sort'
@@ -50,6 +75,11 @@ export interface UseFileFiltersReturn {
   thumbWidth: ComputedRef<number>
   pageNumbers: ComputedRef<PageItem[]>
   fetchGallery: () => Promise<void>
+  /**
+   * Size of the set the «Без тегов» switch would show — requested from
+   * `/api/gallery` with the same `untagged` + `comics_scope` the grid uses.
+   */
+  fetchUntaggedTotal: () => Promise<number>
   goToPage: (n: number) => void
   changeSort: () => void
   changePageSize: () => void
@@ -120,17 +150,29 @@ export function useFileFilters(): UseFileFiltersReturn {
 
   watch([thumbSize, pageSize, sortBy], persistPrefs)
 
+  /**
+   * The ONE place a `/api/gallery` URL for this tab is assembled. Both the grid
+   * and the «Без тегов» badge go through it, so `comics_scope` cannot be dropped
+   * from one request while the other keeps it.
+   */
+  function galleryParams(pageNo: number, perPage: number): URLSearchParams {
+    return new URLSearchParams({
+      page: String(pageNo),
+      per_page: String(perPage),
+      folders: 'gallery,downloads',
+      sort: sortBy.value,
+      comics_scope: FILES_COMICS_SCOPE,
+    })
+  }
+
   async function fetchGallery(): Promise<void> {
     loading.value = true
     loadError.value = ''
     try {
       const pp = pageSize.value > 0 ? Math.min(pageSize.value, 200) : 0
-      const params = new URLSearchParams({
-        page: String(page.value),
-        per_page: String(pp),
-        folders: 'gallery,downloads',
-        sort: sortBy.value,
-      })
+      // `untagged=true` narrows the same set; it can never widen it back to
+      // the archive pages, because the scope rides on every request.
+      const params = galleryParams(page.value, pp)
       const q = fileSearch.value.trim()
       if (q) params.set('q', q)
       if (noTagsOnly.value) params.set('untagged', 'true')
@@ -146,6 +188,25 @@ export function useFileFilters(): UseFileFiltersReturn {
     } finally {
       loading.value = false
     }
+  }
+
+  /**
+   * «Без тегов» badge — the size of the set the switch would show.
+   *
+   * WHY NOT `/api/content-mgmt/files-without-tags`: that endpoint filters
+   * nothing. It walks every row and reported 2064 in the live corpus, comic
+   * pages included, while clicking the switch returned 325 — a badge that
+   * contradicts the list it toggles is worse than no badge. Asking the gallery
+   * for `untagged=true` + `comics_scope=exclude` at `per_page=1` makes the
+   * number the exact size of the set the click produces, for one row of payload.
+   */
+  async function fetchUntaggedTotal(): Promise<number> {
+    const params = galleryParams(1, 1)
+    params.set('untagged', 'true')
+    const resp = await fetch(`/api/gallery?${params}`)
+    if (!resp.ok) throw new Error(`Gallery request failed: ${resp.status}`)
+    const data = await resp.json() as GalleryResponse
+    return data.total ?? 0
   }
 
   function goToPage(n: number): void {
@@ -198,6 +259,7 @@ export function useFileFilters(): UseFileFiltersReturn {
     thumbWidth,
     pageNumbers,
     fetchGallery,
+    fetchUntaggedTotal,
     goToPage,
     changeSort,
     changePageSize,

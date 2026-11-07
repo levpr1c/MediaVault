@@ -19,6 +19,13 @@
  * SFW: the thumbnails use the shared `isSfwMasked` + `SfwVeil` recipe of every
  * other content-mgmt surface (`data-sfw-mask` on the cell, the veil inside a
  * positioned parent, reveal on the control underneath). No second mask.
+ *
+ * COMIC PAGES: the «Учитывать комиксы» switch (`IncludeComicsToggle`) is the
+ * section's scope control. It is deliberately ABOVE the two count tiles: the
+ * tiles read `counts` from the same response the rows came in, so flipping the
+ * switch re-reads the set and the numbers move with it — there is no local
+ * recount anywhere in this file, and there must never be one. The flag also
+ * rides on every retry body, including per-row retries.
  */
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -27,6 +34,7 @@ import SfwVeil from '../../../shared/sfw/SfwVeil.vue'
 import { isSfwMasked, revealFile, sfwCopy } from '../../../shared/sfw'
 import { useUntagged } from '../../composables/useUntagged'
 import type { UntaggedFilter, UntaggedItem } from '../../composables/useUntagged'
+import IncludeComicsToggle from './IncludeComicsToggle.vue'
 
 const { t } = useI18n()
 
@@ -124,6 +132,12 @@ function onRetryAll(): void {
     </div>
 
     <p class="tu-hint">{{ t('cm.tagfetch.untagged.hint') }}</p>
+
+    <!-- Scope control. It sits above the counts because it is what they
+         describe: flipping it re-reads the set, so the two numbers below move
+         on their own. Nothing is filtered here — the flag is a query param on
+         the list and on the retry body. -->
+    <IncludeComicsToggle />
 
     <!-- The two states. Clicking one is the filter for it. -->
     <div class="tu-states" role="group" :aria-label="t('cm.tagfetch.untagged.title')">

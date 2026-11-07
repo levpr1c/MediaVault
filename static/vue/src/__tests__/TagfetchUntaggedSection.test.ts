@@ -12,7 +12,8 @@
  *     list is paginated, so a page can never be the set;
  *   · every retry body is either `paths` OR `state`+`folder`, never both — the
  *     backend treats `paths` as the authority, and a retry-all that ignored the
- *     folder filter would quietly enqueue the whole corpus;
+ *     folder filter would quietly enqueue the whole corpus. `include_comics`
+ *     rides on both shapes (the section's «Учитывать комиксы» switch).
  *   · a finished job re-reads the list, which is what makes a matched row leave
  *     the section;
  *   · masked rows carry `data-sfw-mask` + the shared veil, like every other
@@ -26,6 +27,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import i18n from '../i18n'
 import en from '../i18n/locales/en.json'
 import UntaggedSection from '../content-mgmt/components/tagfetch/UntaggedSection.vue'
+import { resetIncludeComicsForTests } from '../content-mgmt/components/tagfetch/includeComics'
 import { resetSfwForTests, setSfwEnabled } from '../shared/sfw'
 
 const NEVER_PATH = 'Downloads/never.png'
@@ -120,6 +122,7 @@ let wrapper: VueWrapper | null = null
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   resetSfwForTests()
+  resetIncludeComicsForTests()
 })
 
 afterEach(() => {
@@ -181,7 +184,7 @@ describe('UntaggedSection — retry dispatch', () => {
 
     const post = calls.find((c) => c.url === '/api/tagfetch/retry')
     expect(post).toBeTruthy()
-    expect(JSON.parse(String(post?.init?.body))).toEqual({ paths: [NEVER_PATH] })
+    expect(JSON.parse(String(post?.init?.body))).toEqual({ paths: [NEVER_PATH], include_comics: false })
   })
 
   it('posts state + folder for «перезапустить все N», never a path list', async () => {
@@ -196,7 +199,11 @@ describe('UntaggedSection — retry dispatch', () => {
     await flushPromises()
 
     const post = calls.find((c) => c.url === '/api/tagfetch/retry')
-    expect(JSON.parse(String(post?.init?.body))).toEqual({ state: 'all', folder: 'Downloads' })
+    expect(JSON.parse(String(post?.init?.body))).toEqual({
+      state: 'all',
+      folder: 'Downloads',
+      include_comics: false,
+    })
   })
 
   it('re-reads the list once the job reports done, so matched rows can leave', async () => {

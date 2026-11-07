@@ -88,6 +88,7 @@ function makeFilters(files: GalleryFile[]): UseFileFiltersReturn {
     thumbWidth: computed(() => 360),
     pageNumbers: computed(() => [{ type: 'page', value: 1 }]),
     fetchGallery: async () => {},
+    fetchUntaggedTotal: async () => 0,
     goToPage: () => {},
     changeSort: () => {},
     changePageSize: () => {},

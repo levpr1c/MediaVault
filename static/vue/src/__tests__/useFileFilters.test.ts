@@ -9,7 +9,9 @@ import { useFileFilters, type UseFileFiltersReturn } from '../content-mgmt/compo
  * репозитория: vi.stubGlobal + vi.unstubAllGlobals.
  *
  * Контракт:
- *  - fetchGallery → GET /api/gallery?page&per_page&folders&sort[&q][&untagged];
+ *  - fetchGallery → GET /api/gallery?page&per_page&folders&sort&comics_scope[&q][&untagged];
+ *  - comics_scope=exclude всегда: страницы комиксов отсекаются на сервере
+ *    (по таблице comic_pages), поэтому никакой тумблер этого таба их не вернёт;
  *  - q попадает в запрос только когда непустой (trim);
  *  - untagged=true только когда noTagsOnly;
  *  - per_page клампится сверху до 200; legacy 0 проходит как 0;
@@ -119,7 +121,24 @@ describe('useFileFilters — параметры запроса', () => {
     await filters.fetchGallery()
     await flushPromises()
 
-    expect(lastGalleryUrl()).toBe('/api/gallery?page=1&per_page=30&folders=gallery%2Cdownloads&sort=name')
+    expect(lastGalleryUrl()).toBe(
+      '/api/gallery?page=1&per_page=30&folders=gallery%2Cdownloads&sort=name&comics_scope=exclude',
+    )
+  })
+
+  /* Comic pages live in `comic_pages`, not in `source_site`, so the scope is a
+     server filter and it is on EVERY request — see the module header. */
+  it('comics_scope=exclude is never omitted, and the untagged switch keeps it', async () => {
+    installFetch(galleryHandler)
+    const filters = setupComposable()
+    await filters.fetchGallery()
+    await flushPromises()
+    expect(galleryParam('comics_scope')).toBe('exclude')
+
+    filters.noTagsOnly.value = true
+    await flushPromises()
+    expect(galleryParam('comics_scope')).toBe('exclude')
+    expect(galleryParam('untagged')).toBe('true')
   })
 
   it('q попадает в запрос только когда непустой и обрезан по краям', async () => {

@@ -133,8 +133,10 @@ describe('TagManagerView — структурный сплит табов', () =
     expect(wrapper.findAll('.tm-comic-card')).toHaveLength(2)
     // Ленивая загрузка комиксов сработала ровно при активации таба.
     expect(comicsListCalls).toHaveLength(1)
-    // Файловая галерея НЕ перезапрашивалась при смене таба.
-    expect(galleryCalls).toHaveLength(1)
+    // Файловая галерея НЕ перезапрашивалась при смене таба: два запроса на
+    // монтировании (страница сетки + проба «Без тегов» с per_page=1) и ни
+    // одного нового после переключения.
+    expect(galleryCalls).toHaveLength(2)
   })
 
   it('клик по сегменту switcher' + 'а синхронизирует ?mode= и меняет активный таб', async () => {

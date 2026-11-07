@@ -12,13 +12,24 @@
  * as `items` (services/tagfetch_ops.list_untagged), which is why the two numbers
  * in the section headline cannot contradict the rows underneath them.
  *
+ * COMIC PAGES (`include_comics`): 1251 rows in the live corpus are pages inside
+ * a comic archive, and only the `comic_pages` table tells them apart — 1200 of
+ * them sit under `Downloads/HentaiChan/…` with `source_site` NULL. They are
+ * excluded by default (see `components/tagfetch/includeComics.ts` for the bit's
+ * home and persistence), and the flag is sent on BOTH wires: the listing, so the
+ * rows and `counts` describe the same filtered set, and the retry, so a run
+ * cannot quietly enqueue pages the reader just hid. Flipping it re-reads page 1
+ * with the new scope instead of filtering anything locally — a client-side
+ * subtraction would make `counts` and `total` disagree with the rows.
+ *
  * WHY POLLING AND NOT SSE: the retry can accept thousands of paths and the
  * backend answers immediately with a task id, because a POST that streams would
  * hold the request open for hours. `/api/tagfetch/retry/status` is the readout;
  * the interval lives here and nowhere else, and it is torn down with the view.
  */
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Ref } from 'vue'
+import { useIncludeComics } from '../components/tagfetch/includeComics'
 
 export type UntaggedState = 'never_fetched' | 'no_match'
 export type UntaggedFilter = 'all' | UntaggedState
@@ -106,6 +117,8 @@ export function useUntagged() {
   const job = ref<RetryJob | null>(null)
   const retryError = ref<string>('')
   const retryPending = ref<boolean>(false)
+  /** Shared with `IncludeComicsToggle` — one bit, no prop drilling. */
+  const includeComics = useIncludeComics()
 
   let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -136,6 +149,9 @@ export function useUntagged() {
     const params = new URLSearchParams({
       page: String(page.value),
       per_page: String(PER_PAGE),
+      // Explicit in both directions: the backend default is `false`, but a
+      // request that states its scope cannot drift from the switch on screen.
+      include_comics: String(includeComics.value),
     })
     if (filter.value !== 'all') params.set('state', filter.value)
     if (folder.value) params.set('folder', folder.value)
@@ -209,6 +225,13 @@ export function useUntagged() {
    * the set the button stands for — the same filter the list is showing, so
    * «перезапустить все N» retries the N rows on screen. Never both: the backend
    * treats `paths` as the authority and ignores `state` when it is non-empty.
+   *
+   * `include_comics` rides along with the scope shape, so «перезапустить все N»
+   * covers exactly the rows the list is showing — a retry-all while the switch
+   * is off must not enqueue the comic pages the reader cannot see. (The backend
+   * takes an explicit `paths` list as given and ignores the flag there; sending
+   * it on both shapes keeps the body uniform and keeps the flag honest the day
+   * explicit paths stop ignoring it.)
    */
   async function retry(scope: { paths?: string[]; state?: UntaggedFilter; folder?: string } = {}): Promise<void> {
     if (retryPending.value || jobActive.value) return
@@ -217,7 +240,9 @@ export function useUntagged() {
     retryPending.value = true
     retryError.value = ''
     try {
-      const body = paths ? { paths } : { state, folder: scope.folder ?? folder.value }
+      const body = paths
+        ? { paths, include_comics: includeComics.value }
+        : { state, folder: scope.folder ?? folder.value, include_comics: includeComics.value }
       const resp = await fetch('/api/tagfetch/retry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -251,6 +276,15 @@ export function useUntagged() {
 
   onUnmounted(stopPolling)
 
+  /**
+   * A scope flip is a different set, not a different view of this one: the
+   * counts, `total` and `pages` all have to be re-read, so page 1 it is.
+   */
+  watch(includeComics, () => {
+    page.value = 1
+    void load()
+  })
+
   return {
     items,
     counts,
@@ -260,6 +294,7 @@ export function useUntagged() {
     page,
     filter,
     folder,
+    includeComics,
     loading,
     error,
     job,

@@ -528,6 +528,10 @@
       "cancelSave": "Save",
       "clearCache": "Clear Cache",
       "comics": "Comics",
+      "comicsToggle": {
+        "label": "Include comics",
+        "hint": "Comic pages are hidden by default — they are pages of an archive, not standalone files. This applies to the list below and to Retry."
+      },
       "dbTags": "DB Tags",
       "done": "Done!",
       "emptyDir": "No media files in this directory",

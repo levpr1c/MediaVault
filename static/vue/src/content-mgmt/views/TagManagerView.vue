@@ -26,8 +26,16 @@
  * `dragEnd` after consuming a drop.
  *
  * API: GET /api/categories, GET /api/popular_tags,
- *      GET /api/gallery?page&per_page&q&untagged&folders=gallery,downloads&sort,
- *      GET /api/content-mgmt/files-without-tags.
+ *      GET /api/gallery?page&per_page&q&untagged&folders=gallery,downloads&sort&comics_scope=exclude
+ *      (also once at per_page=1 to size the «Без тегов» badge),
+ *      GET /api/content-mgmt/files-without-tags is NOT used here any more: it
+ *      filters nothing, so its count included the comic pages the grid omits.
+ *
+ * The `comics_scope=exclude` on that gallery call is what keeps this tab a list
+ * of standalone files: pages inside a comic archive belong to the comics tab,
+ * and only the `comic_pages` table can identify them (1200 of the 1251 sit under
+ * `Downloads/HentaiChan/…` with `source_site` NULL). It is sent by the
+ * composable on every request, so no toolbar switch here can reintroduce them.
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -39,7 +47,6 @@ import FilesTab from '../components/tabs/FilesTab.vue'
 import ComicsTaggerTab from '../components/tabs/ComicsTaggerTab.vue'
 import { CATEGORY_COLORS } from '../components/tagfetch/categoryColors'
 import { useFileFilters } from '../composables/useFileFilters'
-import type { GalleryFile } from '../composables/useFileFilters'
 import type { CategoryVm } from '../components/tabs/tab-types'
 import { errorText, readApiError } from '../utils'
 
@@ -56,11 +63,6 @@ interface CategoriesResponse {
 
 interface PopularTagsResponse {
   tags?: Array<{ name: string; count: number }>
-}
-
-interface FilesWithoutTagsResponse {
-  ok?: boolean
-  files?: GalleryFile[]
 }
 
 // ── Tab state (synced with ?mode= query param) ───────────────────────────────
@@ -96,7 +98,7 @@ const tagCategoryMap = ref<Record<string, string>>({})
 // ── Files state (single composable instance, passed to FilesTab) ─────────────
 
 const filters = useFileFilters()
-const { fetchGallery, loadPrefs, loadError, loading } = filters
+const { fetchGallery, fetchUntaggedTotal, loadPrefs, loadError, loading } = filters
 const noTagsCount = ref(0)
 
 // ── Drag state (sidebar is shell-owned; tabs consume drops) ──────────────────
@@ -152,14 +154,12 @@ async function fetchJson<T>(resp: Response, fallback: string): Promise<T> {
 
 async function loadData(): Promise<void> {
   try {
-    const [catResp, popResp, ntResp] = await Promise.all([
+    const [catResp, popResp] = await Promise.all([
       fetch('/api/categories'),
       fetch('/api/popular_tags'),
-      fetch('/api/content-mgmt/files-without-tags'),
     ])
     const catData = await fetchJson<CategoriesResponse>(catResp, t('cm.tagfetch.loadFailed'))
     const popData = await fetchJson<PopularTagsResponse>(popResp, t('cm.tagfetch.loadFailed'))
-    const ntData = await fetchJson<FilesWithoutTagsResponse>(ntResp, t('cm.tagfetch.loadFailed'))
 
     categories.value = (catData.categories ?? []).map(c => ({
       name: c.name,
@@ -182,7 +182,10 @@ async function loadData(): Promise<void> {
       })
     }
 
-    noTagsCount.value = (ntData.files ?? []).length
+    // The badge beside the «Без тегов» switch is the size of the set that
+    // switch shows — asked of the gallery with the SAME filters the grid uses,
+    // comic-page exclusion included. See `fetchUntaggedTotal`.
+    noTagsCount.value = await fetchUntaggedTotal()
     await fetchGallery()
   } catch (err) {
     loadError.value = errorText(err)

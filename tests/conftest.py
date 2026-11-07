@@ -83,6 +83,13 @@ _TEST_SETTINGS = {
     'comics_dir': 'Comics',
     'downloads_dir': 'Downloads',
     'secret_key': 'test-secret-key-mediavault-smoke',
+    # Авто-прогон SFW/NSFW ВЫКЛЮЧЕН: `TestClient(app)` поднимает lifespan на КАЖДЫЙ
+    # тест, а тестам нужен предсказуемый старт. С включённым ключом и
+    # установленным extra (`uv sync --extra tagger`) каждый тест со строками
+    # files.type='image' запускал бы настоящую классификацию на 0,9 с/файл —
+    # против общей temp-БД, параллельно с проверками других тестов.
+    # Сам хук при этом проверяется напрямую (tests/test_sfw_classify.py).
+    'sfw_auto_classify': False,
 }
 
 _app = create_app(settings=_TEST_SETTINGS)

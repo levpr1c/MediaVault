@@ -539,6 +539,89 @@ async def api_admin_scan_progress(request: Request, user: dict = Depends(require
         return {k: scan_module._scan_progress[k] for k in scan_module._scan_progress}
 
 
+# ── SFW/NSFW классификация (модель WD-теггера + fallback по тегам) ─────────
+#
+# Три эндпоинта, один реестр (`tasks/sfw_classify.py`): POST запускает прогон
+# (или присоединяется к идущему), GET отдаёт прогресс + доступность модели,
+# POST /cancel просит остановиться. Рейтинг едет в `files.content_rating` —
+# единственную колонку, которую эта фича пишет.
+
+async def _sfw_body(request: Request) -> tuple[dict, JSONResponse | None]:
+    """Тело POST опционально: пустое = дефолты (`auto`, без limit, без force)."""
+    raw = await request.body()
+    if not raw:
+        return {}, None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}, JSONResponse(status_code=400, content={'error': 'invalid_json'})
+    if data is None:
+        return {}, None
+    if not isinstance(data, dict):
+        return {}, JSONResponse(status_code=400, content={'error': 'invalid_data'})
+    return data, None
+
+
+@admin_router.post('/api/admin/sfw-classify', response_model=dict)
+async def api_sfw_classify_start(request: Request, user: dict = Depends(require_admin)):
+    """Прогнать классификацию. Тело: ``{limit?: int, mode?: auto|model|tags, force?: bool}``.
+
+    `mode=model` на установке без extra — 400 `tagger_not_installed` с подсказкой,
+    а не тихий запуск в тег-режиме: кнопка должна объяснить, как включить модель.
+    `auto` (дефолт) честно уходит в тег-fallback и возвращает `source: 'tags'`.
+    """
+    from ..services import sfw_classify as _sfw
+    from ..tasks import sfw_classify as job
+
+    data, err = await _sfw_body(request)
+    if err:
+        return err
+    try:
+        limit = int(data.get('limit') or 0)
+    except (TypeError, ValueError):
+        return JSONResponse(status_code=400, content={'error': 'invalid_limit'})
+    limit = max(0, min(limit, 100_000))
+    mode = str(data.get('mode') or 'auto').strip().lower()
+    if mode not in ('auto', 'model', 'tags'):
+        return JSONResponse(status_code=400, content={'error': 'invalid_mode'})
+    force = bool(data.get('force'))
+    if mode == 'model' and not _sfw.tagger_status()['available']:
+        return JSONResponse(status_code=400, content={
+            'error': 'tagger_not_installed', 'hint': _sfw.INSTALL_HINT,
+        })
+    result = await job.start(limit=limit, mode=mode, force=force, trigger='manual')
+    if result.get('already_running'):
+        return JSONResponse(status_code=409, content=result)
+    if not result.get('ok'):
+        return JSONResponse(status_code=400, content=result)
+    return result
+
+
+@admin_router.get('/api/admin/sfw-classify/status', response_model=dict)
+async def api_sfw_classify_status(request: Request, user: dict = Depends(require_admin)):
+    """Прогресс последнего прогона + проба модели (для текста кнопки)."""
+    from ..services import sfw_classify as _sfw
+    from ..tasks import sfw_classify as job
+
+    from ..state import settings as _live_settings
+
+    status = job.get_status()
+    status['tagger'] = _sfw.tagger_status()
+    status['auto_classify'] = bool(_live_settings.get('sfw_auto_classify', True))
+    status['cancel_commands'] = job.cancel_commands()
+    status['last_decision'] = job.last_decision()
+    return status
+
+
+@admin_router.post('/api/admin/sfw-classify/cancel', response_model=dict)
+async def api_sfw_classify_cancel(request: Request, user: dict = Depends(require_admin)):
+    """Попросить прогон остановиться; уже записанные рейтинги остаются."""
+    from ..tasks import sfw_classify as job
+
+    requested = job.request_cancel()
+    return {'ok': True, 'cancelled': requested, **job.get_status()}
+
+
 @admin_router.get('/api/admin/dashboard', response_model=DashboardResponse)
 async def api_admin_dashboard(request: Request, user: dict = Depends(require_admin)):
     async with get_async_session() as session:

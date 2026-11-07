@@ -16,6 +16,7 @@ import { useSSE } from '../composables/useSSE'
 import { useRegenThumbnails } from '../composables/useRegenThumbnails'
 import { useRehash } from '../composables/useRehash'
 import { useDbTools } from '../composables/useDbTools'
+import { useSfwClassify } from '../composables/useSfwClassify'
 import DuplicatesModal from '../components/DuplicatesModal.vue'
 import SamplesModal from '../components/SamplesModal.vue'
 import VaultCard from '../components/VaultCard.vue'
@@ -40,6 +41,28 @@ const {
 })
 const dupModalRef = ref<InstanceType<typeof DuplicatesModal> | null>(null)
 const samplesModalRef = ref<InstanceType<typeof SamplesModal> | null>(null)
+
+// ─── SFW/NSFW classification ───
+// Модель грузится на сервере в фоне, поэтому здесь только поллинг статуса.
+const {
+  status: sfwStatus, busy: sfwBusy, error: sfwError, running: sfwRunning,
+  percent: sfwPercent, progressText: sfwProgress, etaText: sfwEta,
+  counts: sfwCounts, tagger: sfwTagger,
+  refresh: refreshSfw, startRun: startSfw, cancelRun: cancelSfw,
+  setAuto: setSfwAuto, stopPolling: stopSfwPoll,
+} = useSfwClassify({ t, notify, readError, errorText })
+
+const sfwSourceLabel = computed(() => {
+  const { model = 0, tags = 0 } = sfwStatus.value.sources
+  if (model && tags) return t('admin.database.sfwSourceMixed')
+  if (tags) return t('admin.database.sfwSourceTags')
+  if (model) return t('admin.database.sfwSourceModel')
+  return ''
+})
+
+function onSfwAutoChange(event: Event): void {
+  void setSfwAuto((event.target as HTMLInputElement).checked)
+}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -269,10 +292,12 @@ onMounted(() => {
   void loadSettings()
   void checkMount()
   startScanProgress()
+  void refreshSfw()
 })
 
 onBeforeUnmount(() => {
   stopRehashPoll()
+  stopSfwPoll()
 })
 </script>
 
@@ -317,6 +342,81 @@ onBeforeUnmount(() => {
           <span>{{ t(tool.labelKey) }}</span>
         </button>
       </div>
+    </div>
+
+    <!-- SFW/NSFW classification -->
+    <div class="db-card db-sfw-card" data-sfw-classify>
+      <div class="db-card-title">
+        {{ t('admin.database.sfw') }}
+        <span v-if="sfwSourceLabel" class="db-sfw-source">{{ sfwSourceLabel }}</span>
+      </div>
+      <p class="db-sfw-hint">{{ t('admin.database.sfwHint') }}</p>
+
+      <div v-if="!sfwTagger.available" class="db-sfw-warn">
+        <PhWarning class="db-error-icon" />
+        <span>
+          {{ t('admin.database.sfwNoExtra') }}
+          <code class="db-sfw-cmd">{{ sfwTagger.hint }}</code>
+        </span>
+      </div>
+
+      <div class="db-sfw-actions">
+        <button
+          class="db-btn db-btn-primary db-sfw-run"
+          :disabled="sfwBusy || sfwRunning"
+          @click="startSfw"
+        >
+          <PhPlay class="db-btn-icon" />
+          {{ t('admin.database.sfwRun') }}
+        </button>
+        <button class="db-btn db-sfw-cancel" :disabled="!sfwRunning" @click="cancelSfw">
+          <PhX class="db-btn-icon" />
+          {{ t('admin.database.cancel') }}
+        </button>
+        <label class="db-sfw-auto">
+          <input
+            type="checkbox"
+            class="db-sfw-auto-box"
+            :checked="sfwStatus.auto_classify"
+            @change="onSfwAutoChange"
+          />
+          {{ t('admin.database.sfwAuto') }}
+        </label>
+      </div>
+
+      <div v-if="sfwRunning" class="db-sfw-progress">
+        <div class="db-progress-track">
+          <div class="db-progress-fill db-sfw-bar" :style="{ width: sfwPercent + '%' }"></div>
+        </div>
+        <div class="db-progress-row">
+          <span class="db-progress-text db-sfw-count">{{ sfwProgress }}</span>
+          <span class="db-progress-text db-sfw-eta">{{ sfwEta }}</span>
+        </div>
+      </div>
+
+      <div v-if="sfwError" class="db-error-text db-sfw-error">
+        <PhWarning class="db-error-icon" />
+        {{ sfwError }}
+      </div>
+
+      <div class="db-sfw-results">
+        <span class="db-sfw-results-label">{{ t('admin.database.sfwLastRun') }}:</span>
+        <span
+          v-for="(value, key) in sfwCounts"
+          :key="key"
+          class="db-sfw-chip"
+          :data-rating="key"
+        >
+          <span class="db-sfw-chip-n">{{ value }}</span>
+          {{ t('admin.database.sfwRating_' + key) }}
+        </span>
+        <span class="db-sfw-results-total" v-if="sfwStatus.classified">
+          {{ t('admin.database.sfwDone') }}: {{ sfwStatus.classified }}
+          <template v-if="sfwStatus.errors"> · {{ sfwStatus.errors }} err</template>
+        </span>
+      </div>
+
+      <p class="db-sfw-weakness">{{ t('admin.database.sfwWeakness') }}</p>
     </div>
 
     <!-- Regen progress -->
@@ -630,6 +730,145 @@ onBeforeUnmount(() => {
 
 .db-scan-progress {
   margin-top: 16px;
+}
+
+/* ─── SFW/NSFW classification ─── */
+.db-sfw-hint {
+  margin: 0 0 12px;
+  max-width: 78ch;
+  color: var(--text2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.db-sfw-source {
+  margin-left: 10px;
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.db-sfw-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.db-sfw-cmd {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--accent);
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.db-sfw-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.db-sfw-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.db-sfw-auto-box {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.db-sfw-progress {
+  margin-top: 14px;
+}
+
+.db-sfw-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.db-sfw-eta {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.db-sfw-error {
+  margin-top: 12px;
+}
+
+.db-sfw-results {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.db-sfw-results-label,
+.db-sfw-results-total {
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.db-sfw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.db-sfw-chip-n {
+  color: var(--text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.db-sfw-chip[data-rating='explicit'] .db-sfw-chip-n {
+  color: var(--danger);
+}
+
+.db-sfw-chip[data-rating='questionable'] .db-sfw-chip-n {
+  color: var(--warning);
+}
+
+.db-sfw-chip[data-rating='sensitive'] .db-sfw-chip-n {
+  color: var(--accent);
+}
+
+.db-sfw-chip[data-rating='general'] .db-sfw-chip-n {
+  color: var(--success);
+}
+
+.db-sfw-weakness {
+  margin: 12px 0 0;
+  max-width: 78ch;
+  color: var(--text2);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.85;
 }
 
 /* ─── Responsive ─── */

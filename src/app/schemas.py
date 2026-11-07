@@ -17,6 +17,7 @@ class GalleryFile(BaseModel):
     height: int | None = None
     mtime: int | None = None
     source_site: str | None = None
+    rating: str | None = None
     fetched: bool = False
 
 

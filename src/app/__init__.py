@@ -190,6 +190,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     _app_state.spawn_task('trash-purge', purge_expired())
 
+    # SFW/NSFW автопрогон: ОДИН дешёвый COUNT и ничего больше, когда классифицировать
+    # нечего. `maybe_autostart` сам решает, планировать ли задачу (настройка
+    # sfw_auto_classify -> уже идёт -> отменяли в этом процессе -> COUNT -> extra
+    # стоит?). Модель НЕ грузится здесь: `spawn_task` отдаёт корутину в цикл, то
+    # есть сервер начинает отвечать, а загрузка/скачивание модели идёт фоном.
+    # Отказ (битая БД, нет extra) не должен мешать старту — поэтому try/except.
+    try:
+        from .tasks.sfw_classify import maybe_autostart
+
+        await maybe_autostart()
+    except Exception as e:
+        log.warning('sfw_classify: startup check failed', error=e)
+
     yield  # ── shutdown below ──
 
     if _app_state.vault_manager is not None:

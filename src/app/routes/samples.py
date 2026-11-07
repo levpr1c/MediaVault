@@ -1,6 +1,6 @@
 """Sample-preview routes: list local previews, look up the original, replace it.
 
-Three endpoints, deliberately split because they have wildly different costs:
+Four endpoints, deliberately split because they have wildly different costs:
 
   * `GET /api/samples` — LOCAL only. A filesystem walk plus one DB read; no remote
     call. N source-API calls behind one GET is a timeout generator, so the remote
@@ -13,6 +13,10 @@ Three endpoints, deliberately split because they have wildly different costs:
     `bad_payload`) so the modal can stop calling a proxy hiccup "nothing found".
   * `POST /api/samples/{sample_id}/replace` — the only writer. The preview goes to
     trash, the verified original takes its place, the row is re-scanned.
+  * `POST /api/samples/{sample_id}/iqdb` — reverse-image lookup by the PICTURE, not
+    by the md5 (which only the source that served the preview knows). Returns the
+    booru posts IQDB considers similar, so their tags can be read. No UI calls it
+    yet: the owner will decide where it appears once it is known to work.
 
 `{sample_id}` is opaque (`services.replace_original.sample_id_for`), never a path:
 a path in a URL invites traversal, and the path is resolved from the DB here anyway.
@@ -32,6 +36,14 @@ from sqlalchemy import text
 from ..config import _safe_media_path
 from ..database import get_async_session
 from ..logging_setup import get_logger
+from ..services.iqdb import (
+    REASON_BAD_RESPONSE,
+    REASON_BLOCKED,
+    REASON_IQDB_ERROR,
+    REASON_UNREACHABLE,
+    REASON_UNREADABLE_IMAGE,
+    lookup_iqdb,
+)
 from ..services.media_helpers import get_image_dimensions
 from ..services.replace_original import (
     REASON_BAD_PAYLOAD,
@@ -76,6 +88,16 @@ _STATUS = {
     'too_large': 502,
     'trash_failed': 500,
     'replace_failed': 500,
+}
+
+#: IQDB refusal → HTTP status. `no_matches` is deliberately absent: IQDB answering
+#: "nothing like this" is a successful lookup with zero matches, not an error.
+_IQDB_STATUS = {
+    REASON_UNREACHABLE: 502,
+    REASON_BLOCKED: 502,
+    REASON_BAD_RESPONSE: 502,
+    REASON_IQDB_ERROR: 502,
+    REASON_UNREADABLE_IMAGE: 409,
 }
 
 
@@ -333,6 +355,42 @@ async def api_sample_original(
     if not result.ok:
         return _lookup_failure(result)
     return {'ok': True, 'sample_id': sample_id, 'original': _original_payload(result.original)}
+
+
+@samples_router.post('/api/samples/{sample_id}/iqdb', response_model=dict)
+async def api_sample_iqdb(
+    sample_id: str,
+    user: dict = Depends(require_permission('admin')),
+):
+    """Find the same picture on a booru by the IMAGE, not by tags or by md5.
+
+    The upload is a downscaled JPEG made here (`services/iqdb.lookup_iqdb`); the
+    request goes to one hardcoded host and nothing in the body is client-supplied,
+    so this adds no SSRF surface. `{'ok': true, 'matches': []}` with
+    `reason: no_matches` is a real answer — IQDB compared the image and knows
+    nothing like it — and must not be read as a failure.
+    """
+    row, candidate = await _resolve(sample_id)
+    if row is None and candidate is None:
+        return JSONResponse(status_code=404, content={'error': 'sample_not_found'})
+    if candidate is None:
+        return JSONResponse(status_code=404, content={'error': 'sample_file_missing'})
+
+    result = await lookup_iqdb(candidate.abs_path, _settings)
+    if not result.ok:
+        reason = result.reason or REASON_BAD_RESPONSE
+        return JSONResponse(
+            status_code=_IQDB_STATUS.get(reason, 502),
+            content={'error': reason, 'reason': reason},
+        )
+    return {
+        'ok': True,
+        'sample_id': sample_id,
+        'matches': [match.as_dict() for match in result.matches],
+        'count': len(result.matches),
+        'reason': result.reason,
+        'sent_bytes': result.sent_bytes,
+    }
 
 
 @samples_router.post('/api/samples/{sample_id}/replace', response_model=dict)

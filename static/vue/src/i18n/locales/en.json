@@ -704,6 +704,16 @@
       "retry": "Try again",
       "forbidden": "Sample previews are for administrators"
     },
+    "search": {
+      "working": "Waiting for {sites}…",
+      "allFailed": "None of the selected sites answered — this is not an empty result",
+      "reason": {
+        "unreachable": "the site did not respond",
+        "timeout": "timed out",
+        "notFound": "the site says it does not exist",
+        "blockedUrl": "the address was refused"
+      }
+    },
     "gallery": {
       "searchLabel": "Search",
       "searchClear": "Clear search",

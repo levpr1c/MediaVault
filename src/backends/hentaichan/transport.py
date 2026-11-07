@@ -108,6 +108,24 @@ class HentaiChanTransport:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
+    def set_timeout(self, seconds: float) -> None:
+        """Narrow this client's per-request ceiling after construction.
+
+        Why a method instead of a constructor argument: the constructor's
+        default (``HTTP_TIMEOUT_MEDIUM``, 30 s) is right for gallery and
+        reader-page fetches — a cover or a page image can be slow without being
+        broken. The SEARCH path is different: the content search answers only
+        after every selected source has settled, so one dead site holds the whole
+        response for the full ceiling. That caller narrows to
+        ``HTTP_TIMEOUT_SHORT`` here, and the download path keeps its long one.
+
+        Both copies are set: ``self.timeout`` is informational for callers, and
+        ``self.session.timeout`` is what httpx actually enforces per request
+        (``_fetch`` passes no per-request timeout).
+        """
+        self.timeout = seconds
+        self.session.timeout = httpx.Timeout(seconds)
+
     # ── URL + request plumbing ─────────────────────────────────────────────
 
     def absolute(self, path_or_url: str) -> str:

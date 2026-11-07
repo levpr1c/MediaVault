@@ -87,12 +87,28 @@ export interface CsMangaCheck {
   dir?: string
 }
 
+/**
+ * One source's slice of the search answer.
+ *
+ * `error` is the typed site failure, not a request failure: the server fans out
+ * to every selected site in parallel and a site that refuses to answer still
+ * gets its own bucket, carrying `{results: [], total: 0, error: 'unreachable'}`.
+ * Tokens come from the site clients (`backends/hentaichan/errors.py` — the
+ * `reason` class attribute) and are stable API surface.
+ */
+interface CsSearchSource {
+  results: CsSearchResult[]
+  total: number
+  error?: string
+}
+
 /** API response from /api/content-mgmt/search */
 interface CsSearchResponse {
-  results?: Record<string, { results: CsSearchResult[]; total: number }>
+  results?: Record<string, CsSearchSource>
   total?: number
   cat_colors?: Record<string, string>
   nhentai_warning?: boolean
+  /** Request-level failure (bad query, whole fan-out broke) — NOT per source. */
   error?: string
 }
 
@@ -161,6 +177,19 @@ export function useSearch() {
   const catColors = ref<Record<string, string>>({})
   const nhentaiWarning = ref<boolean>(false)
   const error = ref<string | null>(null)
+  /**
+   * Per-source failures, keyed by the SHORT source token (`_source`, i.e. the
+   * value side of `SITE_MAP`), reset at the start of every search.
+   *
+   * Why this exists: the endpoint answers `{results: {hentaichan: {results: [],
+   * total: 0, error: 'unreachable'}}}`, and this hook used to read ONLY the
+   * top-level `error`, which the server writes when the whole request fails.
+   * A site that refused to answer was therefore indistinguishable from a site
+   * with nothing to show — the owner picked HentaiChan, the wall stayed empty,
+   * and «поиск не работает» was the honest reading of the screen. The top-level
+   * `error` stays the request-level channel; this one is per source.
+   */
+  const sourceErrors = ref<Record<string, string>>({})
   const sourceTypes = ref<Record<string, string>>({})
   const selectedSites = ref<Set<string>>(new Set<string>())
 
@@ -244,15 +273,24 @@ export function useSearch() {
       // One API page = one entry per source; flatten and dedupe inside the block.
       const block: CsResultWithSource[] = []
       const seenInBlock = new Set<string>()
+      const failures: Record<string, string> = {}
       for (const siteKey in data.results || {}) {
         const siteData = data.results![siteKey]
         const shortName = SITE_MAP[siteKey] || siteKey
+        // A failed source is still a bucket with a reason. Collect it before
+        // the (empty) result list, so it cannot be mistaken for "no matches".
+        if (siteData.error) failures[shortName] = String(siteData.error)
         for (const r of siteData.results || []) {
           const key = shortName + ':' + (r.id ?? '')
           if (seenInBlock.has(key)) continue
           seenInBlock.add(key)
           block.push({ ...r, _source: shortName })
         }
+      }
+      if (Object.keys(failures).length) {
+        // Merged, not replaced: a later API page carries only the buckets it
+        // asked for, and an earlier page's failure must survive that page.
+        sourceErrors.value = { ...sourceErrors.value, ...failures }
       }
 
       _blocks.set(pageNum, block)
@@ -364,6 +402,10 @@ export function useSearch() {
     remoteTotal.value = 0
     loading.value = true
     error.value = null
+    // A new run owns its own verdict: stale failure lines must not outlive the
+    // search that produced them (a source that answers now simply never
+    // re-reports, so clearing here is the whole "errors clear" rule).
+    sourceErrors.value = {}
     nhentaiWarning.value = false
     _filterAi = filterAi
 
@@ -432,6 +474,7 @@ export function useSearch() {
     catColors,
     nhentaiWarning,
     error,
+    sourceErrors,
     sourceTypes,
     selectedSites,
 

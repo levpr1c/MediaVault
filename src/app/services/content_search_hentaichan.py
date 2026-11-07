@@ -21,6 +21,22 @@ log = get_logger(__name__)
 
 SOURCE_ID = 'hentaichan'
 
+#: Search-only HTTP ceiling, in seconds.
+#:
+#: A content search answers only after EVERY selected source has settled, so one
+#: dead site used to hold the whole result page for the transport default
+#: (`HTTP_TIMEOUT_MEDIUM`, 30 s) — measured live: `sites=hentaichan` returned
+#: `{'error': 'unreachable'}` after 30.3 s, which the SPA rendered as an empty
+#: wall with no explanation.
+#:
+#: 12 s, not `HTTP_TIMEOUT_SHORT` (10): the site is a scraper target, and a
+#: HEALTHY answer measured 8.4 / 8.0 / 5.9 / 4.3 s live. A 10 s ceiling would
+#: leave 1.6 s of headroom on a cold healthy response and start reporting
+#: working searches as failures. 12 s still fails a dead site in about a third
+#: of the old wait. The gallery/reader path keeps the 30 s default — a slow cover
+#: image is not the same thing as a site that is down.
+SEARCH_TIMEOUT = 12.0
+
 
 def search_result_to_dict(result: MangaSearchResult) -> dict:
     """One search card as the content-search result dict."""
@@ -47,6 +63,12 @@ def search_result_to_dict(result: MangaSearchResult) -> dict:
 async def search_hentaichan(query: str, page: int = 1, settings: dict | None = None) -> dict:
     """Search the site; a site failure yields an ``error`` field, not an exception."""
     client = get_hentaichan_client(settings)
+    # Search-only ceiling: a SEARCH answers only after every selected source has
+    # settled, so one dead site holds the entire result page. Measured before
+    # this change: `sites=hentaichan` took 30.3 s to answer
+    # `{'error': 'unreachable'}`; ~12 s now. See `SEARCH_TIMEOUT` for why 12 and
+    # not `HTTP_TIMEOUT_SHORT`, and why the gallery path keeps 30.
+    client.set_timeout(SEARCH_TIMEOUT)
     try:
         result = await client.search(query, page=page)
     except HentaiChanError as exc:

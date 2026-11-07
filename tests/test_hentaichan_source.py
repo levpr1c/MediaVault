@@ -248,6 +248,25 @@ async def test_unreachable_site_is_reported_not_raised_at_the_service(monkeypatc
     await client.session.aclose()
 
 
+async def test_search_path_narrows_the_http_timeout(monkeypatch):
+    """Given: a search. When: search_hentaichan runs. Then: the search ceiling.
+
+    The content search waits for EVERY source before answering, so a dead site
+    used to hold the whole page for the 30 s transport default (measured live:
+    30.3 s for `sites=hentaichan`). The gallery/reader path keeps the long
+    ceiling and builds its own client, so this narrowing is scoped to the search.
+    """
+    client = _make_client(_site_handler)
+    monkeypatch.setattr(hc_service, 'get_hentaichan_client', lambda settings=None: client)
+
+    try:
+        await hc_service.search_hentaichan('x', 1, {})
+        assert client.session.timeout.read == hc_service.SEARCH_TIMEOUT
+        assert hc_service.SEARCH_TIMEOUT < 30  # still well under the old default
+    finally:
+        await client.session.aclose()
+
+
 async def test_blocked_url_never_reaches_the_network():
     """Given: an SSRF refusal. When: search(). Then: typed block, zero requests."""
     calls: list[httpx.Request] = []

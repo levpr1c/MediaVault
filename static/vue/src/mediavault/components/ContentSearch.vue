@@ -25,8 +25,31 @@ import SearchSamplesOverlay from '../views/search/SearchSamplesOverlay.vue'
 import i18n from '@/i18n'
 
 /** The shared i18n instance, read without `useI18n()` — see the overlay's header. */
-function t(key: string): string {
-  return i18n.global.t(key)
+function t(key: string, params?: Record<string, string>): string {
+  // `params` must be forwarded: a one-argument wrapper silently drops named
+  // interpolation, and a `{sites}` message then renders as an empty gap.
+  return params ? i18n.global.t(key, params) : i18n.global.t(key)
+}
+
+/**
+ * Machine reason → a sentence the reader can act on.
+ *
+ * The tokens are the site clients' own `reason` attributes (`unreachable` /
+ * `timeout` / `not_found` / `blocked_url` — `backends/hentaichan/errors.py` and
+ * the booru clients), so the vocabulary is small and stable. Anything unknown is
+ * printed RAW on purpose: a blank reason is exactly the defect this line fixes,
+ * and inventing a prettier word for a token nobody mapped would hide it again.
+ */
+const SOURCE_REASON_KEYS: Record<string, string> = {
+  unreachable: 'mv.search.reason.unreachable',
+  timeout: 'mv.search.reason.timeout',
+  not_found: 'mv.search.reason.notFound',
+  blocked_url: 'mv.search.reason.blockedUrl',
+}
+
+function sourceReasonCopy(reason: string): string {
+  const key = SOURCE_REASON_KEYS[reason]
+  return key ? t(key) : reason
 }
 
 const { notify } = useNotify()
@@ -48,6 +71,7 @@ interface LbInstance {
 const {
   query, allResults, currentPage, pageSize, loading,
   catColors, nhentaiWarning, error,
+  sourceErrors,
   totalPages, pageItems,
   search, goToPage, setPageSize, setSelectedSites,
 } = useSearch()
@@ -131,6 +155,41 @@ function syncSelectedSites(): void {
   const active = allSourceIds.value.filter(id => sourceState.value[id])
   setSelectedSites(active)
 }
+
+// ── Per-source failures (the "nothing happens" fix) ─────────────
+//
+// The server answers one bucket per selected site and puts the typed reason in
+// that bucket's `error`. Two consequences are load-bearing here:
+//   * a failed source is NOT an empty result — it gets a readable line even when
+//     other sites filled the wall, because that is the case the owner hit
+//     (Rule34 + HentaiChan selected, results existed, so the plain empty state
+//     never fired and the failure stayed invisible);
+//   * when EVERY selected source failed, "No results found" is a lie and the
+//     empty state has to say so instead.
+
+/** Sources that are selected right now, in pill order. */
+const activeSourceIds = computed(() => allSourceIds.value.filter(id => sourceState.value[id]))
+
+/** Failed sources that are STILL selected — one line each, in pill order. */
+const failedSources = computed(() =>
+  activeSourceIds.value
+    .filter(id => sourceErrors.value[id])
+    .map(id => ({
+      id,
+      label: SITE_LABELS[id] || id,
+      reason: sourceReasonCopy(sourceErrors.value[id]!),
+    })),
+)
+
+/** True when no selected source answered — the empty state must admit it. */
+const allSourcesFailed = computed(() =>
+  activeSourceIds.value.length > 0 && failedSources.value.length >= activeSourceIds.value.length,
+)
+
+/** The sites the current run is waiting on, named so a 10 s wait is legible. */
+const activeSourceNames = computed(() =>
+  activeSourceIds.value.map(id => SITE_LABELS[id] || id).join(', '),
+)
 
 // ── Search ──────────────────────────────────────────────────────
 
@@ -896,6 +955,38 @@ watch(pageItems, (next) => {
       @toggle-samples="toggleSamples"
     />
 
+    <!-- Work in progress.
+         The server fans out to every selected site in parallel and answers only
+         when the LAST one settles, so a slow or dead site holds the whole
+         response. Until now nothing on screen said so: the results component
+         renders no status at all, so 10-30 s of waiting looked like a dead
+         button. Names the sites rather than saying "Loading", because WHICH one
+         is slow is the useful part. -->
+    <div v-if="loading" class="cs-search-status" role="status" aria-live="polite">
+      <span class="cs-search-status-dot" aria-hidden="true"></span>
+      <span>{{ t('mv.search.working', { sites: activeSourceNames }) }}</span>
+    </div>
+
+    <!-- Per-source failures.
+         A quiet line, NOT a toast: a toast is gone in 4 s and the owner has to
+         be able to read this after the fact. Rendered even when other sources
+         returned results, which is the case that used to be completely silent. -->
+    <div v-if="failedSources.length" class="cs-source-errors" role="status" aria-live="polite">
+      <PhWarning :size="14" weight="fill" class="cs-source-errors-icon" />
+      <ul class="cs-source-errors-list">
+        <li
+          v-for="s in failedSources"
+          :key="s.id"
+          class="cs-source-error"
+          :data-source="s.id"
+        >
+          <span class="cs-source-error-site">{{ s.label }}</span>
+          <span class="cs-source-error-sep" aria-hidden="true">—</span>
+          <span class="cs-source-error-reason">{{ s.reason }}</span>
+        </li>
+      </ul>
+    </div>
+
     <!-- Pagination Top -->
     <ContentSearchPagination
       position="top"
@@ -905,9 +996,12 @@ watch(pageItems, (next) => {
       @page="goToPage"
     />
 
-    <!-- Empty state -->
+    <!-- Empty state. When every selected source failed, the honest sentence is
+         the other one: "no matches" describes a query nobody answered, which is
+         not what happened. -->
     <div v-if="!loading && pageItems.length === 0 && query" class="cs-empty">
-      No results found for "{{ query }}"
+      <template v-if="allSourcesFailed">{{ t('mv.search.allFailed') }}</template>
+      <template v-else>No results found for "{{ query }}"</template>
     </div>
 
     <!-- Results (each card manages its own skeleton; navigation is paginated) -->
@@ -990,6 +1084,96 @@ watch(pageItems, (next) => {
   background: rgba(239, 68, 68, 0.1);
 }
 
+/* ── Work in progress ──
+   One line under the source bar: a pulsing dot plus the sites being waited on.
+   Naming them is the point — the answer arrives only when the slowest source
+   settles, so «which one» is the only actionable fact during the wait. */
+.cs-search-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 0 4px;
+  color: var(--text2, #999);
+  font-size: 13px;
+}
+
+.cs-search-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent, #64b5f6);
+  animation: cs-status-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes cs-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ── Per-source failures ──
+   Quiet by construction: a tinted plate with a 2px warning edge, not a red
+   alert box, because one unreachable site among five is not an error state —
+   it is a footnote on an answer that DID arrive. Body text stays in
+   --text/--text2; the warning colour is an edge and an icon only, never small
+   text. */
+.cs-source-errors {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--warning, #ffc107);
+  border-radius: var(--radius-sm, 8px);
+  background: color-mix(in srgb, var(--warning, #ffc107) 10%, transparent);
+  font-size: 13px;
+}
+
+.cs-source-errors-icon {
+  flex: 0 0 auto;
+  color: var(--warning, #ffc107);
+}
+
+.cs-source-errors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cs-source-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.cs-source-error-site {
+  color: var(--text, #e0e0e0);
+  font-weight: 600;
+}
+
+/* A dash rather than a colon: it separates the site from an incomplete
+   sentence ("the site did not respond"), which a colon would grammatically
+   promise and then fail to deliver. `aria-hidden` keeps the reading order the
+   same two phrases a screen reader would expect without the punctuation. */
+.cs-source-error-sep {
+  color: var(--text2, #999);
+}
+
+.cs-source-error-reason {
+  color: var(--text2, #999);
+}
+
 /* ── Empty ── */
 .cs-empty {
   width: 100%;
@@ -1015,6 +1199,15 @@ watch(pageItems, (next) => {
 @media (min-width: 2400px) {
   .cs-container {
     max-width: 2200px;
+  }
+}
+
+/* The pulse is the only animation this file adds, and it is decoration — the
+   same fact is in the sentence beside it, so removing the motion removes
+   nothing a reader needs. */
+@media (prefers-reduced-motion: reduce) {
+  .cs-search-status-dot {
+    animation: none;
   }
 }
 </style>

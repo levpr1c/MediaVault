@@ -535,10 +535,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
         return response
 
     # ── Static files ──
-    # Resolve the anonymous dist/ allow-list ONCE, at startup: it comes from
-    # `dist/prelogin-assets.json` (written by the `apps` Vite step), so a build
-    # that has never run must report its narrow fallback once here instead of
-    # re-reading — and re-warning — on every request.
+    # Prime the anonymous dist/ allow-list once here so a checkout that has never
+    # run `bun run build` reports its narrow fallback once at startup instead of
+    # re-reading — and re-warning — on every request. This is a PRIMER, not the
+    # cache's lifetime: `prelogin_assets()` re-stats the manifest (mtime_ns +
+    # size, at most once per TTL) and re-reads it when a rebuild moved it, so
+    # `bun run build` no longer needs a restart. Do not "optimise" that back into
+    # a once-per-process read — the symptom is a BLANK /login (every portal chunk
+    # 404s, no server error).
     prelogin_assets()
     # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
     # (templates → /static/{css,dist,favicon,fonts}). NOT served: /static/vue

@@ -18,6 +18,8 @@ Rule:
 import json
 import os
 import posixpath
+import threading
+import time
 
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
@@ -121,6 +123,18 @@ _FALLBACK_DIST_PREFIXES = ('/static/dist/portal/',)
 
 _prelogin_cache: frozenset[str] | None = None
 
+# How often a request that can reach the manifest (`/static/dist/**`) may stat it.
+# 2 s is enough for a `bun run build` to be picked up while the dev server keeps
+# running, and cheap enough that a gallery loading hundreds of chunks stats the
+# manifest at most once per window instead of once per asset.
+_MANIFEST_TTL_SECONDS = 2.0
+
+# Stat identity of the manifest the current `_prelogin_cache` was built from.
+# `(st_mtime_ns, st_size)`, or None while the file does not exist.
+_prelogin_stamp: tuple[int, int] | None = None
+_prelogin_checked_at = 0.0
+_prelogin_lock = threading.Lock()
+
 
 def _read_prelogin_manifest() -> frozenset[str] | None:
     """The exact anonymous set from `dist/prelogin-assets.json`, or None."""
@@ -141,15 +155,60 @@ def _read_prelogin_manifest() -> frozenset[str] | None:
 
 
 def prelogin_assets() -> frozenset[str]:
-    """The anonymous `dist/` set, resolved once per process.
+    """The anonymous `dist/` set, re-read when the build manifest moves.
 
-    Cached on first use (and eagerly from `create_app`, so a missing build is
-    reported once at startup rather than once per request). A rebuild changes
-    every hash, so a running server keeps answering with the manifest it read
-    at startup: restart after `bun run build`.
+    ❗ THE FAILURE MODE THIS REPLACES, so nobody "optimises" the stat away: the
+    cache used to be filled once per process. `bun run build` rewrites every
+    content hash in `prelogin-assets.json`, so a running server kept the set of
+    filenames from the PREVIOUS build; the new ones were not in it, the gate
+    answered 404, `portal.js` and its chunks never loaded and `/login` rendered
+    an EMPTY <body> — no form, no server error, only `Failed to load resource:
+    404` in the console. A server restart "fixed" it. That is the whole bug.
+
+    So: stat the manifest (mtime_ns + size) at most once per
+    `_MANIFEST_TTL_SECONDS`, and re-read it only when it moved. The stat runs
+    only for paths the set governs — see `static_allowed_unauthenticated`, which
+    calls this after the fixed prefixes have already matched.
+
+    Never fails open: a reload that finds the manifest missing, unreadable or
+    carrying no paths keeps the PREVIOUS set (a slightly old list is strictly
+    better than a prefix that re-opens `dist/`) and logs one warning.
+
+    Cold start is unchanged: no manifest at all → empty set → the gate falls
+    back to `dist/portal/` + `shell/boot.js` (`_FALLBACK_DIST_PREFIXES`).
     """
-    global _prelogin_cache
+    cached = _prelogin_cache
+    if cached is not None and time.monotonic() - _prelogin_checked_at < _MANIFEST_TTL_SECONDS:
+        return cached
+    with _prelogin_lock:
+        return _resolved_prelogin()
+
+
+def _stat_manifest() -> tuple[int, int] | None:
+    """Identity of the manifest file right now, or None if it is not there."""
+    try:
+        st = os.stat(PRELIGN_ASSETS_MANIFEST)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _resolved_prelogin() -> frozenset[str]:
+    """Cold start and staleness reload; caller holds `_prelogin_lock`.
+
+    Must not be re-entered (`_prelogin_lock` is a plain Lock), which is why
+    `reload_prelogin_assets` drops the cache and then calls the public function.
+    """
+    global _prelogin_cache, _prelogin_stamp, _prelogin_checked_at
+
+    now = time.monotonic()
+    if _prelogin_cache is not None and now - _prelogin_checked_at < _MANIFEST_TTL_SECONDS:
+        # Another request refreshed while this one waited for the lock.
+        return _prelogin_cache
+
     if _prelogin_cache is None:
+        _prelogin_stamp = _stat_manifest()
+        _prelogin_checked_at = now
         loaded = _read_prelogin_manifest()
         if loaded is None:
             log.warning(
@@ -158,13 +217,36 @@ def prelogin_assets() -> frozenset[str]:
             )
             loaded = frozenset()
         _prelogin_cache = loaded
-    return _prelogin_cache
+        return loaded
+
+    _prelogin_checked_at = now
+    stamp = _stat_manifest()
+    if stamp == _prelogin_stamp:
+        return _prelogin_cache
+
+    # The file moved (or vanished). Consume the new identity either way, so a
+    # manifest that stays broken is warned about once, not once per window.
+    _prelogin_stamp = stamp
+    loaded = _read_prelogin_manifest()
+    if loaded is None:
+        log.warning(
+            'prelogin asset manifest changed but is unreadable or empty — keeping the previous anonymous set',
+            manifest=PRELIGN_ASSETS_MANIFEST,
+            assets=len(_prelogin_cache),
+        )
+        return _prelogin_cache
+    _prelogin_cache = loaded
+    log.info('prelogin asset manifest reloaded — a rebuild was picked up without a restart', assets=len(loaded))
+    return loaded
 
 
 def reload_prelogin_assets() -> frozenset[str]:
     """Drop the cached manifest (tests, or a rebuild picked up without restart)."""
-    global _prelogin_cache
-    _prelogin_cache = None
+    global _prelogin_cache, _prelogin_stamp, _prelogin_checked_at
+    with _prelogin_lock:
+        _prelogin_cache = None
+        _prelogin_stamp = None
+        _prelogin_checked_at = 0.0
     return prelogin_assets()
 
 
@@ -181,6 +263,11 @@ def static_allowed_unauthenticated(path: str) -> bool:
         return True
     if any(normalized.startswith(prefix) for prefix in UNAUTHENTICATED_STATIC_PREFIXES):
         return True
+    # Only `dist/` reads the manifest, so only `dist/` pays for the staleness
+    # check (`prelogin_assets` stats it at most once per TTL). Nothing else can
+    # match below this line.
+    if not normalized.startswith('/static/dist/'):
+        return False
     exact = prelogin_assets()
     if normalized in exact:
         return True

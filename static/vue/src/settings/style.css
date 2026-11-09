@@ -99,3 +99,15 @@ html, body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-light);
 }
+
+/* ─── Reduced motion ───
+   The ONLY animated declaration in this file is the theme cross-fade on
+   html/body (`background` + `color`, 0.3s). It shipped ungated, so a reader who
+   asked for less motion still got a 300 ms colour sweep on every theme switch.
+   Gate it, change nothing else. */
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body {
+    transition: none;
+  }
+}

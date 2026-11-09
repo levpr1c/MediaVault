@@ -25,6 +25,7 @@
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { motion, useReducedMotion } from 'motion-v'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import type { LightboxFile } from '../../../components/Lightbox.vue'
 import { isSfwMasked, revealFile } from '../../../shared/sfw'
@@ -125,6 +126,27 @@ function markThumbLoaded(path: string): void {
 
 function isThumbLoaded(path: string): boolean {
   return loadedThumbs.has(path)
+}
+
+/* ── Decode reveal (motion shortlist #5) ──
+   The card used to get there by CSS: `.tm-thumb-img { opacity: 0 }` plus a
+   0.3 s opacity transition, flipped by a `--loaded` class. That transition was
+   ungated, and because both ends were class-driven it also fired on the very
+   first paint of every card in the wall. Motion takes the opacity over (inline
+   style wins over the class) and a reduced-motion reader gets the finished
+   frame from `initial: false` instead of a 180 ms fade per thumbnail. */
+const reduceMotion = useReducedMotion()
+
+const thumbInitial = computed(() =>
+  reduceMotion.value ? false : { opacity: 0, scale: 1.02 },
+)
+const thumbTransition = computed(() =>
+  reduceMotion.value
+    ? { duration: 0 }
+    : { duration: 0.18, ease: 'easeOut' as const },
+)
+function thumbAnimate(path: string): Record<string, number> {
+  return isThumbLoaded(path) ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 1.02 }
 }
 
 /** First 4 tags of a file for the card chips row. */
@@ -358,16 +380,18 @@ function activateCard(file: GalleryFile): void {
           >
             <div class="tm-thumb">
               <div v-show="!isThumbLoaded(item.path)" class="tm-thumb-skeleton"></div>
-              <img
+              <motion.img
                 :src="thumbUrl(item)"
                 :alt="item.name"
                 class="tm-thumb-img"
-                :class="{ 'tm-thumb-img--loaded': isThumbLoaded(item.path) }"
                 loading="lazy"
                 draggable="false"
+                :initial="thumbInitial"
+                :animate="thumbAnimate(item.path)"
+                :transition="thumbTransition"
                 @load="markThumbLoaded(item.path)"
                 @error="markThumbLoaded(item.path)"
-              >
+              />
               <VideoBadge v-if="isVideo(item)" />
               <SfwVeil v-if="isSfwMasked(item.path)" />
             </div>
@@ -666,16 +690,12 @@ function activateCard(file: GalleryFile): void {
   animation: tm-thumb-pulse 1.6s ease-in-out infinite;
 }
 
+/* Opacity is motion's now (`thumbAnimate`): no class-driven transition here, or
+   the CSS 0.3s would race the 180 ms motion tween on the same property. */
 .tm-thumb-img {
   display: block;
   width: 100%;
   height: auto;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.tm-thumb-img--loaded {
-  opacity: 1;
 }
 
 @keyframes tm-thumb-pulse {

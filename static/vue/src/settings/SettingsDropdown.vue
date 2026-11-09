@@ -4,10 +4,17 @@
  * Заменяет нативный <select> (колхозный) на компонент с
  * role="combobox"/"listbox", click-outside-закрытием, клавиатурной
  * навигацией (ArrowDown/ArrowUp/Enter/Escape/Home/End) и spring-появлением
- * меню через motion-v. Все анимации гейтятся prefers-reduced-motion.
+ * меню через motion-v.
+ *
+ * ГЕЙТ (A4, 2026-11-09): до этой правки заявление «все анимации гейтятся
+ * prefers-reduced-motion» было верно ТОЛЬКО для CSS-переходов — spring меню
+ * шёл из motion-v, у которого дефолт `reducedMotion: 'never'`, и `scrollIntoView`
+ * в JS вообще не спрашивал. Теперь: `useReducedMotion()` гасит spring
+ * (`{duration: 0}` + `initial: false`), скролл получает `behavior: 'auto'`,
+ * а `MotionConfig` строкой выше (SettingsApp) закрывает позиционные ключи.
  */
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { motion, AnimatePresence } from 'motion-v'
+import { motion, AnimatePresence, useReducedMotion } from 'motion-v'
 import { PhCaretDown, PhCheck } from '@phosphor-icons/vue'
 
 interface Option {
@@ -32,6 +39,29 @@ const rootEl = ref<HTMLElement | null>(null)
 const optEls = ref<HTMLElement[]>([])
 
 const selected = computed(() => props.options.find((o) => o.value === props.modelValue) ?? null)
+
+/* motion-v's default is `reducedMotion: 'never'`; without this branch the menu
+   spring would play for a reader who asked for none (opacity is not a
+   positional key, so `MotionConfig reduced-motion="user"` alone still fades). */
+const reduceMotion = useReducedMotion()
+
+const menuMotion = computed(() =>
+  reduceMotion.value
+    ? {
+        initial: false as const,
+        animate: { opacity: 1, y: 0, scale: 1 },
+        transition: { duration: 0 },
+      }
+    : {
+        initial: { opacity: 0, y: -8, scale: 0.98 },
+        animate: { opacity: 1, y: 0, scale: 1 },
+        transition: { type: 'spring' as const, stiffness: 420, damping: 30 },
+      },
+)
+
+const menuExit = computed(() =>
+  reduceMotion.value ? undefined : { opacity: 0, y: -6, scale: 0.98 },
+)
 
 const activeIndex = ref(0)
 /** Индекс активной опции при открытии — текущая выбранная. */
@@ -102,7 +132,11 @@ function onListboxKeydown(e: KeyboardEvent): void {
 function scrollActiveIntoView(): void {
   // wait a tick for the active index to be applied by Vue
   requestAnimationFrame(() => {
-    optEls.value[activeIndex.value]?.scrollIntoView({ block: 'nearest' })
+    optEls.value[activeIndex.value]?.scrollIntoView({
+      block: 'nearest',
+      // `behavior` is the only thing here a reduced-motion reader can feel.
+      behavior: reduceMotion.value ? 'auto' : 'smooth',
+    })
   })
 }
 
@@ -144,10 +178,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
         role="listbox"
         :aria-label="label"
         :style="{ '--dd-accent': 'var(--sec-accent, var(--accent-settings, #38bdf8))' }"
-        :initial="{ opacity: 0, y: -8, scale: 0.98 }"
-        :animate="{ opacity: 1, y: 0, scale: 1 }"
-        :exit="{ opacity: 0, y: -6, scale: 0.98 }"
-        :transition="{ type: 'spring', stiffness: 420, damping: 30 }"
+        v-bind="menuMotion"
+        :exit="menuExit"
         @keydown="onListboxKeydown"
       >
         <!-- `st-dd-opt` MUST be a static class: the base block at the bottom of

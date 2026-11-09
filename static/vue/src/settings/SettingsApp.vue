@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { motion } from 'motion-v'
+import { MotionConfig, motion, useReducedMotion } from 'motion-v'
 import AppHeader from '../shared/AppHeader.vue'
 import SettingsDropdown from './SettingsDropdown.vue'
 import GalleryCardStyleToggle from './components/GalleryCardStyleToggle.vue'
@@ -11,6 +11,37 @@ import { useNotify, NotifyHost } from '../shared/notify'
 const { t, locale } = useI18n()
 const store = useSettingsStore()
 const { notify } = useNotify()
+
+// ─── Motion gate (A4) ───────────────────────────────────────────────────────
+// motion-v's own default is `reducedMotion: 'never'`, so the eleven springs this
+// file used to hardcode ignored the OS setting completely. `MotionConfig
+// reduced-motion="user"` (template root) makes motion-v collapse POSITIONAL keys
+// (y / scale); opacity is not positional and would still fade, so `reveal()`
+// below also zeroes the transition and skips `initial`. Same idiom as
+// LightboxToolbar.vue / PageFilmstrip.vue.
+const reduceMotion = useReducedMotion()
+
+interface Reveal {
+  initial: false | { opacity: number; y: number }
+  animate: { opacity: number; y: number }
+  transition: { duration: number } | { type: 'spring'; stiffness: number; damping: number; delay?: number }
+}
+
+/** Entrance for a section (y 20, 240/24) or a card (y 14, 220/22).
+ *  Delays are the hand-tuned cascade the restyle shipped with — kept as-is. */
+function reveal(kind: 'section' | 'card', delay = 0): Reveal {
+  if (reduceMotion.value) {
+    return { initial: false, animate: { opacity: 1, y: 0 }, transition: { duration: 0 } }
+  }
+  const spring = kind === 'section'
+    ? { stiffness: 240, damping: 24 }
+    : { stiffness: 220, damping: 22 }
+  return {
+    initial: { opacity: 0, y: kind === 'section' ? 20 : 14 },
+    animate: { opacity: 1, y: 0 },
+    transition: { type: 'spring', ...spring, delay },
+  }
+}
 
 // ─── Локальное состояние формы (синхронизируется со стором) ────────────────
 const browserCache = ref('default')
@@ -215,271 +246,253 @@ function cancelDisable2fa(): void {
 </script>
 
 <template>
-  <div class="st-shell">
-    <!-- Общий хедер (D2): единый AppHeader как в Admin/MV/CM -->
-    <AppHeader app="mv" brand="#6366f1" />
+  <!-- A4: motion-v defaults to `reducedMotion: "never"`; this is what makes the
+       eleven springs above obey the OS setting instead of ignoring it. -->
+  <MotionConfig reduced-motion="user" :skip-animations="reduceMotion">
+    <div class="st-shell">
+      <!-- Общий хедер (D2): единый AppHeader как в Admin/MV/CM -->
+      <AppHeader app="mv" brand="#6366f1" />
 
-    <div class="st-settings">
-      <!-- Blob atmospheric background -->
-      <div class="st-bg" aria-hidden="true">
-        <div class="st-blob st-blob--a" />
-        <div class="st-blob st-blob--b" />
+      <div class="st-settings">
+        <!-- Blob atmospheric background -->
+        <div class="st-bg" aria-hidden="true">
+          <div class="st-blob st-blob--a" />
+          <div class="st-blob st-blob--b" />
+        </div>
+
+        <!-- ─── APPEARANCE SECTION ─── -->
+        <motion.section
+          class="st-section"
+          :style="{ '--sec-accent': 'var(--accent-settings, #38bdf8)' }"
+          v-bind="reveal('section')"
+        >
+          <div class="st-section-head">
+            <span class="st-section-dot" />
+            <h2 class="st-section-title">{{ t('settings.tabs.appearance') }}</h2>
+          </div>
+
+          <motion.div
+            class="st-card"
+            v-bind="reveal('card', 0.05)"
+          >
+            <div class="st-card-title">{{ t('settings.language.label') }}</div>
+            <div class="st-row st-row-wrap">
+              <button
+                v-for="lg in ['en', 'ru']" :key="lg" type="button"
+                class="st-btn st-btn-outline st-lang-btn"
+                :class="{ 'st-btn-active': languageChoice === lg }"
+                @click="onLanguageChange(lg)"
+              >
+                {{ t(`settings.language.${lg}`) }}
+              </button>
+            </div>
+          </motion.div>
+
+          <motion.div
+            class="st-card"
+            v-bind="reveal('card', 0.10)"
+          >
+            <div class="st-card-title">{{ t('settings.theme.label') }}</div>
+            <div class="st-row st-row-wrap">
+              <button
+                v-for="th in ['dark', 'light']" :key="th" type="button"
+                class="st-btn st-btn-outline"
+                :class="{ 'st-btn-active': themeChoice === th }"
+                @click="onThemeChange(th)"
+              >
+                {{ t(`settings.theme.${th}`) }}
+              </button>
+            </div>
+          </motion.div>
+
+          <motion.div
+            class="st-card"
+            v-bind="reveal('card', 0.15)"
+          >
+            <div class="st-label">{{ t('settings.effects.label') }}</div>
+            <div class="st-hint">{{ t('settings.effects.description') }}</div>
+            <div class="st-seg" role="group" aria-label="Effects level">
+              <button
+                v-for="n in [3, 2, 1, 0]" :key="n" type="button"
+                class="st-seg-btn"
+                :class="{ 'st-seg-active': effectsLevelChoice === n }"
+                :data-effects-level="n"
+                @click="onLevelChange(n)"
+              >
+                <span class="st-seg-num">{{ n }}</span>
+                <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
+              </button>
+            </div>
+          </motion.div>
+
+          <motion.div
+            class="st-card"
+            v-bind="reveal('card', 0.20)"
+          >
+            <label class="st-label" for="st-browser-cache">{{ t('settings.browserCache.label') }}</label>
+            <SettingsDropdown
+              id="st-browser-cache"
+              v-model="browserCache"
+              :label="t('settings.browserCache.label')"
+              :options="[
+                { value: 'default', label: t('settings.browserCache.default') },
+                { value: 'nocache', label: t('settings.browserCache.nocache') },
+              ]"
+              @change="onBrowserCacheChange"
+            />
+          </motion.div>
+        </motion.section>
+
+        <!-- ─── GALLERY CARD STYLE (Todo 25) ─── -->
+        <!-- Owns the pre-existing `show_gallery_tags` key (config.py:186). It is a
+             CHILD, not another inline card body: this file is already 848 lines and
+             the control owns its own wrapping, its own labels and its own write
+             path. Deliberately NOT in the gallery toolbar — the toolbar's "card
+             style" is the store `layout`, a different setting. -->
+        <motion.div
+          class="st-card"
+          v-bind="reveal('card', 0.175)"
+        >
+          <GalleryCardStyleToggle />
+        </motion.div>
+
+        <!-- ─── ACCOUNT SECTION ─── -->
+        <motion.section
+          class="st-section"
+          :style="{ '--sec-accent': 'var(--accent-account, #6366f1)' }"
+          v-bind="reveal('section', 0.12)"
+        >
+          <div class="st-section-head">
+            <span class="st-section-dot" />
+            <h2 class="st-section-title">{{ t('settings.tabs.account') }}</h2>
+          </div>
+
+          <motion.div
+            class="st-card"
+            v-bind="reveal('card', 0.18)"
+          >
+            <div class="st-card-title">{{ t('settings.account.usernameLabel') }}</div>
+            <div class="st-row st-row-between">
+              <span class="st-username">{{ store.username }}</span>
+            </div>
+          </motion.div>
+
+          <div class="st-grid-2">
+            <motion.div
+              class="st-card"
+              v-bind="reveal('card', 0.23)"
+            >
+              <div class="st-card-title">{{ t('settings.account.passwordTitle') }}</div>
+              <div class="st-field">
+                <label class="st-label" for="st-pw-current">{{ t('settings.account.currentPassword') }}</label>
+                <input id="st-pw-current" v-model="pwCurrent" type="password" autocomplete="current-password" class="st-input">
+              </div>
+              <div class="st-field">
+                <label class="st-label" for="st-pw-new">{{ t('settings.account.newPassword') }}</label>
+                <input id="st-pw-new" v-model="pwNew" type="password" autocomplete="new-password" class="st-input">
+              </div>
+              <div class="st-field">
+                <label class="st-label" for="st-pw-confirm">{{ t('settings.account.confirmPassword') }}</label>
+                <input id="st-pw-confirm" v-model="pwConfirm" type="password" autocomplete="new-password" class="st-input">
+              </div>
+              <div class="st-row st-row-end">
+                <button type="button" class="st-btn st-btn-primary st-pw-submit" @click="onChangePassword">
+                  {{ t('settings.account.changePassword') }}
+                </button>
+              </div>
+            </motion.div>
+
+            <motion.div
+              class="st-card"
+              v-bind="reveal('card', 0.28)"
+            >
+              <div class="st-card-title">{{ t('settings.account.usernameTitle') }}</div>
+              <div class="st-field">
+                <label class="st-label" for="st-username-new">{{ t('settings.account.newUsername') }}</label>
+                <input id="st-username-new" v-model="usernameNew" type="text" class="st-input">
+              </div>
+              <div class="st-field">
+                <label class="st-label" for="st-username-password">{{ t('settings.account.usernamePassword') }}</label>
+                <input id="st-username-password" v-model="usernamePassword" type="password" autocomplete="current-password" class="st-input">
+              </div>
+              <div class="st-row st-row-end">
+                <button type="button" class="st-btn st-btn-primary" @click="onChangeUsername">
+                  {{ t('settings.account.changeUsername') }}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+
+          <motion.div
+            class="st-card"
+            v-bind="reveal('card', 0.33)"
+          >
+            <div class="st-card-title">{{ t('settings.2fa.title') }}</div>
+            <div class="st-hint">{{ t('settings.2fa.description') }}</div>
+
+            <template v-if="!twofaEnabled && !twofaSetupData && !twofaDisabling">
+              <div class="st-row st-row-end st-2fa-row">
+                <span class="st-2fa-status">{{ t('settings.2fa.disabled') }}</span>
+                <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onEnable2fa">
+                  {{ t('settings.2fa.enable') }}
+                </button>
+              </div>
+            </template>
+
+            <template v-else-if="twofaSetupData">
+              <div class="st-2fa-qr" v-html="twofaSetupData.qr_svg"></div>
+              <div class="st-hint">{{ t('settings.2fa.scanQr') }}</div>
+              <div class="st-field">
+                <label class="st-label" for="st-2fa-code">{{ t('settings.2fa.code') }}</label>
+                <input id="st-2fa-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
+              </div>
+              <div class="st-row st-row-end">
+                <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelEnable2fa">
+                  {{ t('settings.2fa.disable') }}
+                </button>
+                <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onConfirmEnable2fa">
+                  {{ t('settings.2fa.verify') }}
+                </button>
+              </div>
+            </template>
+
+            <template v-else-if="twofaRecoveryCodes.length">
+              <div class="st-hint">{{ t('settings.2fa.recoveryCodesWarning') }}</div>
+              <div class="st-2fa-codes">
+                <code v-for="c in twofaRecoveryCodes" :key="c" class="st-2fa-code">{{ c }}</code>
+              </div>
+            </template>
+
+            <template v-else-if="twofaDisabling">
+              <div class="st-field">
+                <label class="st-label" for="st-2fa-disable-code">{{ t('settings.2fa.code') }}</label>
+                <input id="st-2fa-disable-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
+              </div>
+              <div class="st-row st-row-end">
+                <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelDisable2fa">
+                  {{ t('settings.2fa.disable') }}
+                </button>
+                <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onDisable2fa">
+                  {{ t('settings.2fa.verify') }}
+                </button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="st-row st-row-end st-2fa-row">
+                <span class="st-2fa-status">{{ t('settings.2fa.enabled') }}</span>
+                <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="startDisable2fa">
+                  {{ t('settings.2fa.disable') }}
+                </button>
+              </div>
+            </template>
+          </motion.div>
+        </motion.section>
+
+        <NotifyHost />
       </div>
-
-      <!-- ─── APPEARANCE SECTION ─── -->
-      <motion.section
-        class="st-section"
-        :style="{ '--sec-accent': 'var(--accent-settings, #38bdf8)' }"
-        :initial="{ opacity: 0, y: 20 }"
-        :animate="{ opacity: 1, y: 0 }"
-        :transition="{ type: 'spring', stiffness: 240, damping: 24 }"
-      >
-        <div class="st-section-head">
-          <span class="st-section-dot" />
-          <h2 class="st-section-title">{{ t('settings.tabs.appearance') }}</h2>
-        </div>
-
-        <motion.div
-          class="st-card"
-          :initial="{ opacity: 0, y: 14 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.05 }"
-        >
-          <div class="st-card-title">{{ t('settings.language.label') }}</div>
-          <div class="st-row st-row-wrap">
-            <button
-              v-for="lg in ['en', 'ru']" :key="lg" type="button"
-              class="st-btn st-btn-outline st-lang-btn"
-              :class="{ 'st-btn-active': languageChoice === lg }"
-              @click="onLanguageChange(lg)"
-            >
-              {{ t(`settings.language.${lg}`) }}
-            </button>
-          </div>
-        </motion.div>
-
-        <motion.div
-          class="st-card"
-          :initial="{ opacity: 0, y: 14 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.10 }"
-        >
-          <div class="st-card-title">{{ t('settings.theme.label') }}</div>
-          <div class="st-row st-row-wrap">
-            <button
-              v-for="th in ['dark', 'light']" :key="th" type="button"
-              class="st-btn st-btn-outline"
-              :class="{ 'st-btn-active': themeChoice === th }"
-              @click="onThemeChange(th)"
-            >
-              {{ t(`settings.theme.${th}`) }}
-            </button>
-          </div>
-        </motion.div>
-
-        <motion.div
-          class="st-card"
-          :initial="{ opacity: 0, y: 14 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.15 }"
-        >
-          <div class="st-label">{{ t('settings.effects.label') }}</div>
-          <div class="st-hint">{{ t('settings.effects.description') }}</div>
-          <div class="st-seg" role="group" aria-label="Effects level">
-            <button
-              v-for="n in [3, 2, 1, 0]" :key="n" type="button"
-              class="st-seg-btn"
-              :class="{ 'st-seg-active': effectsLevelChoice === n }"
-              :data-effects-level="n"
-              @click="onLevelChange(n)"
-            >
-              <span class="st-seg-num">{{ n }}</span>
-              <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
-            </button>
-          </div>
-        </motion.div>
-
-        <motion.div
-          class="st-card"
-          :initial="{ opacity: 0, y: 14 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.20 }"
-        >
-          <label class="st-label" for="st-browser-cache">{{ t('settings.browserCache.label') }}</label>
-          <SettingsDropdown
-            id="st-browser-cache"
-            v-model="browserCache"
-            :label="t('settings.browserCache.label')"
-            :options="[
-              { value: 'default', label: t('settings.browserCache.default') },
-              { value: 'nocache', label: t('settings.browserCache.nocache') },
-            ]"
-            @change="onBrowserCacheChange"
-          />
-        </motion.div>
-      </motion.section>
-
-      <!-- ─── GALLERY CARD STYLE (Todo 25) ─── -->
-      <!-- Owns the pre-existing `show_gallery_tags` key (config.py:186). It is a
-           CHILD, not another inline card body: this file is already 848 lines and
-           the control owns its own wrapping, its own labels and its own write
-           path. Deliberately NOT in the gallery toolbar — the toolbar's "card
-           style" is the store `layout`, a different setting. -->
-      <motion.div
-        class="st-card"
-        :initial="{ opacity: 0, y: 14 }"
-        :animate="{ opacity: 1, y: 0 }"
-        :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.175 }"
-      >
-        <GalleryCardStyleToggle />
-      </motion.div>
-
-      <!-- ─── ACCOUNT SECTION ─── -->
-      <motion.section
-        class="st-section"
-        :style="{ '--sec-accent': 'var(--accent-account, #6366f1)' }"
-        :initial="{ opacity: 0, y: 20 }"
-        :animate="{ opacity: 1, y: 0 }"
-        :transition="{ type: 'spring', stiffness: 240, damping: 24, delay: 0.12 }"
-      >
-        <div class="st-section-head">
-          <span class="st-section-dot" />
-          <h2 class="st-section-title">{{ t('settings.tabs.account') }}</h2>
-        </div>
-
-        <motion.div
-          class="st-card"
-          :initial="{ opacity: 0, y: 14 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.18 }"
-        >
-          <div class="st-card-title">{{ t('settings.account.usernameLabel') }}</div>
-          <div class="st-row st-row-between">
-            <span class="st-username">{{ store.username }}</span>
-          </div>
-        </motion.div>
-
-        <div class="st-grid-2">
-          <motion.div
-            class="st-card"
-            :initial="{ opacity: 0, y: 14 }"
-            :animate="{ opacity: 1, y: 0 }"
-            :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.23 }"
-          >
-            <div class="st-card-title">{{ t('settings.account.passwordTitle') }}</div>
-            <div class="st-field">
-              <label class="st-label" for="st-pw-current">{{ t('settings.account.currentPassword') }}</label>
-              <input id="st-pw-current" v-model="pwCurrent" type="password" autocomplete="current-password" class="st-input">
-            </div>
-            <div class="st-field">
-              <label class="st-label" for="st-pw-new">{{ t('settings.account.newPassword') }}</label>
-              <input id="st-pw-new" v-model="pwNew" type="password" autocomplete="new-password" class="st-input">
-            </div>
-            <div class="st-field">
-              <label class="st-label" for="st-pw-confirm">{{ t('settings.account.confirmPassword') }}</label>
-              <input id="st-pw-confirm" v-model="pwConfirm" type="password" autocomplete="new-password" class="st-input">
-            </div>
-            <div class="st-row st-row-end">
-              <button type="button" class="st-btn st-btn-primary st-pw-submit" @click="onChangePassword">
-                {{ t('settings.account.changePassword') }}
-              </button>
-            </div>
-          </motion.div>
-
-          <motion.div
-            class="st-card"
-            :initial="{ opacity: 0, y: 14 }"
-            :animate="{ opacity: 1, y: 0 }"
-            :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.28 }"
-          >
-            <div class="st-card-title">{{ t('settings.account.usernameTitle') }}</div>
-            <div class="st-field">
-              <label class="st-label" for="st-username-new">{{ t('settings.account.newUsername') }}</label>
-              <input id="st-username-new" v-model="usernameNew" type="text" class="st-input">
-            </div>
-            <div class="st-field">
-              <label class="st-label" for="st-username-password">{{ t('settings.account.usernamePassword') }}</label>
-              <input id="st-username-password" v-model="usernamePassword" type="password" autocomplete="current-password" class="st-input">
-            </div>
-            <div class="st-row st-row-end">
-              <button type="button" class="st-btn st-btn-primary" @click="onChangeUsername">
-                {{ t('settings.account.changeUsername') }}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-
-        <motion.div
-          class="st-card"
-          :initial="{ opacity: 0, y: 14 }"
-          :animate="{ opacity: 1, y: 0 }"
-          :transition="{ type: 'spring', stiffness: 220, damping: 22, delay: 0.33 }"
-        >
-          <div class="st-card-title">{{ t('settings.2fa.title') }}</div>
-          <div class="st-hint">{{ t('settings.2fa.description') }}</div>
-
-          <template v-if="!twofaEnabled && !twofaSetupData && !twofaDisabling">
-            <div class="st-row st-row-end st-2fa-row">
-              <span class="st-2fa-status">{{ t('settings.2fa.disabled') }}</span>
-              <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onEnable2fa">
-                {{ t('settings.2fa.enable') }}
-              </button>
-            </div>
-          </template>
-
-          <template v-else-if="twofaSetupData">
-            <div class="st-2fa-qr" v-html="twofaSetupData.qr_svg"></div>
-            <div class="st-hint">{{ t('settings.2fa.scanQr') }}</div>
-            <div class="st-field">
-              <label class="st-label" for="st-2fa-code">{{ t('settings.2fa.code') }}</label>
-              <input id="st-2fa-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
-            </div>
-            <div class="st-row st-row-end">
-              <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelEnable2fa">
-                {{ t('settings.2fa.disable') }}
-              </button>
-              <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onConfirmEnable2fa">
-                {{ t('settings.2fa.verify') }}
-              </button>
-            </div>
-          </template>
-
-          <template v-else-if="twofaRecoveryCodes.length">
-            <div class="st-hint">{{ t('settings.2fa.recoveryCodesWarning') }}</div>
-            <div class="st-2fa-codes">
-              <code v-for="c in twofaRecoveryCodes" :key="c" class="st-2fa-code">{{ c }}</code>
-            </div>
-          </template>
-
-          <template v-else-if="twofaDisabling">
-            <div class="st-field">
-              <label class="st-label" for="st-2fa-disable-code">{{ t('settings.2fa.code') }}</label>
-              <input id="st-2fa-disable-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
-            </div>
-            <div class="st-row st-row-end">
-              <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="cancelDisable2fa">
-                {{ t('settings.2fa.disable') }}
-              </button>
-              <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onDisable2fa">
-                {{ t('settings.2fa.verify') }}
-              </button>
-            </div>
-          </template>
-
-          <template v-else>
-            <div class="st-row st-row-end st-2fa-row">
-              <span class="st-2fa-status">{{ t('settings.2fa.enabled') }}</span>
-              <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="startDisable2fa">
-                {{ t('settings.2fa.disable') }}
-              </button>
-            </div>
-          </template>
-        </motion.div>
-      </motion.section>
-
-      <NotifyHost />
     </div>
-  </div>
+  </MotionConfig>
 </template>
 
 <style scoped>
@@ -833,10 +846,16 @@ function cancelDisable2fa(): void {
   }
 }
 
-/* ---------- reduced motion ---------- */
+/* ---------- reduced motion ----------
+   Every animated declaration above must appear here: `.st-bg` cross-fades the
+   canvas on theme switch and `.st-card::before` fades the corner highlight —
+   both shipped ungated until 2026-11-09. The eleven motion-v springs are gated
+   in `reveal()` + the `MotionConfig` at the top of the template, not here. */
 @media (prefers-reduced-motion: reduce) {
   .st-blob { animation: none; }
+  .st-bg { transition: none; }
   .st-card { transition: none; }
+  .st-card::before { transition: none; }
   .st-btn { transition: none; }
   .st-seg-btn { transition: none; }
   .st-input { transition: none; }

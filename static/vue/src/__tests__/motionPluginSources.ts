@@ -91,7 +91,7 @@ export const INSTALLED_MANIFEST = join(INSTALLED_DIR, 'package.json')
 
 /** The plan's declared range. A range change is a deliberate, reviewed edit —
  *  and then this guard is the thing that must be updated with it, BY HAND. */
-export const DECLARED_RANGE = '^2.4.2'
+export const DECLARED_RANGE = '^2.11.1'
 
 /** The literal that actually installs the plugin. */
 export const REGISTER = 'app.use(MotionPlugin)'
@@ -109,31 +109,32 @@ export const IMPORT_MOTION_PLUGIN = /import\s*\{[^}]*\bMotionPlugin\b[^}]*\}\s*f
  * onto its own DETACHED app (`lightbox/mount.ts:194`). So the real invariant is
  * "exactly once per build", NEVER "only in mediavault": the brief's phrasing
  * would have been a guard that fires red on the tree's working shape, which is
- * how a standing guard gets deleted instead of fixed. */
+ * how a standing guard gets deleted instead of fixed.
+ *
+ * UPDATED for the single-config pass: six builds now come out of ONE config, so
+ * `config` repeats and the html column's identity lives in the config's OWN
+ * entry table (`entryModulesOf`). */
 export interface BundleEntry {
-  /** The vite config that defines the build. */
-  readonly config: string
-  /** The `build.rollupOptions.input:` html inside it — asserted, not assumed. */
-  readonly html: string
-  /** The module that installs MotionPlugin onto this build's root app. */
-  readonly site: string
+  readonly config: string // the vite config that declares the build; one file for all six
+  readonly input: string // the module the config names as this build's entry
+  readonly site: string // the module that installs MotionPlugin onto this build's root app
 }
 
 export const BUNDLE_ENTRIES: readonly BundleEntry[] = [
-  { config: 'vite.config.ts', html: 'index.html', site: join('src', 'lightbox', 'mount.ts') },
-  { config: 'vite.admin.config.ts', html: 'admin.html', site: join('src', 'admin', 'admin.ts') },
-  {
-    config: 'vite.content-mgmt.config.ts',
-    html: 'content-mgmt.html',
-    site: join('src', 'content-mgmt', 'content-mgmt.ts'),
-  },
-  { config: 'vite.mediavault.config.ts', html: 'mediavault.html', site: join('src', 'mediavault', 'mediavault.ts') },
-  { config: 'vite.portal.config.ts', html: 'portal.html', site: join('src', 'portal', 'mount.ts') },
-  { config: 'vite.settings.config.ts', html: 'settings.html', site: join('src', 'settings', 'mount.ts') },
+  { config: 'vite.config.ts', input: 'src/main.ts', site: join('src', 'lightbox', 'mount.ts') },
+  { config: 'vite.config.ts', input: 'src/admin/admin.ts', site: join('src', 'admin', 'admin.ts') },
+  { config: 'vite.config.ts', input: 'src/content-mgmt/content-mgmt.ts', site: join('src', 'content-mgmt', 'content-mgmt.ts') },
+  { config: 'vite.config.ts', input: 'src/mediavault/mediavault.ts', site: join('src', 'mediavault', 'mediavault.ts') },
+  { config: 'vite.config.ts', input: 'src/portal/portal.ts', site: join('src', 'portal', 'mount.ts') },
+  { config: 'vite.config.ts', input: 'src/settings/settings.ts', site: join('src', 'settings', 'mount.ts') },
 ]
 
-/** Every vite config on disk, so a SEVENTH build cannot appear without a wiring
- *  decision. `vite.config.ts` plus five `vite.<name>.config.ts` today. */
+/** The one classic entry that is NOT a Vue app, so it installs no plugin: the
+ *  pre-paint head boot. Named, not filtered, so a second one must be declared. */
+export const NON_VUE_ENTRIES: readonly string[] = ['src/shell/prepaint.ts']
+
+/** Every vite config on disk, so a SECOND build definition cannot appear without
+ *  a wiring decision. One file today. */
 export function viteConfigs(): string[] {
   try {
     return readdirSync(process.cwd())
@@ -144,11 +145,17 @@ export function viteConfigs(): string[] {
   }
 }
 
-/** The `input:` html a vite config names. All six use the identical
- *  `fileURLToPath(new URL('./x.html', import.meta.url))` shape. */
-export function htmlInputOf(configSource: string): string | null {
-  const found = configSource.match(/input:\s*fileURLToPath\(new URL\(['"]\.\/([^'"]+)['"]/)
-  return found ? required(found, 'vite input')[1] : null
+/** Every `src/**.ts` module a vite config names as an ENTRY, sorted.
+ *
+ *  The config addresses entries through its one `r()` helper — `r('./src/main.ts')`
+ *  for the lightbox step and `r('./src/admin/admin.ts')` &c. inside the app
+ *  entry table — so the extracted set is the set of builds the config declares.
+ *  `r('./src')` (the `@` alias) and `r('../dist')` (outDir) cannot match: the
+ *  pattern demands a `src/` path ending in `.ts`. */
+export function entryModulesOf(configSource: string): string[] {
+  const found = new Set<string>()
+  for (const match of configSource.matchAll(/r\('\.\/(src\/[^']+\.ts)'\)/g)) found.add(required(match[1], 'entry module'))
+  return [...found].sort()
 }
 
 /** The bare specifier's `types` target, resolved THROUGH the installed package's

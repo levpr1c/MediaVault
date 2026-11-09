@@ -21,7 +21,7 @@ import { join } from 'node:path'
  *      (`GalleryEmptyState.vue:95-101`).
  *
  *   2. NO FONT. MediaVault loads exactly two families:
- *      `@ibm/plex-sans` (`style.css:7`) and `@fontsource/unbounded`
+ *      `medeo-font` (`style.css:7`) and `@fontsource/unbounded`
  *      at 400/600/700 (`:15-17`). NO monospace face at all, and no
  *      `@font-face` in any build that would supply one. `ui-monospace`
  *      is a UA keyword, not a family name, so that single line
@@ -58,8 +58,8 @@ const sources = new Map(files.map((f) => [f, declarationsOnly(readFileSync(join(
  * Read from the DECLARED FONT TOKENS rather than from `@import` lines or
  * `@font-face`. Both of those were tried and both are wrong here: this build has
  * no `@font-face` rule of its own (Vite inlines the `@fontsource` CSS at build
- * time), and an npm PACKAGE STEM is not a FAMILY NAME — `@ibm/plex-sans` stems to
- * `plex-sans`, not to the `Medeo Sans` that `style.css:66` actually declares.
+ * time), and an npm PACKAGE STEM is not a FAMILY NAME — `medeo-font` stems to
+ * `medeo-font`, not to the `Medeo Sans` that `style.css:66` actually declares.
  * Matching on stems would have reported a set of names the browser has never heard
  * of and passed every assertion over it vacuously.
  *

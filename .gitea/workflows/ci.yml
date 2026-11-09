@@ -45,12 +45,12 @@ jobs:
         uses: actions/checkout@v4
 
       # Bun is the package manager and the script runner; Node stays on PATH only so
-      # node-shebang bins (vite, vue-tsc, concurrently) always resolve. The npm cache
-      # block is gone because package-lock.json is gone.
+      # node-shebang bins (vite, vue-tsc, vitest) always resolve. Node 22, not 20:
+      # vitest 5 declares `engines.node: ^22.12.0 || ^24.0.0 || >=26.0.0`.
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -62,11 +62,12 @@ jobs:
         working-directory: static/vue
 
       # Direct equivalent of the old `npm audit --audit-level=high`: same
-      # --audit-level semantics, same npm advisory database. KNOWN RED as of
-      # 2026-11-04 for pre-existing advisories (vite 8.2.2, vue-i18n 11.4.10) —
-      # the npm command it replaced failed identically, so this is not a
-      # migration regression. Clearing it needs dependency bumps that are out of
-      # scope for this change; do not delete the step to "fix" CI.
+      # --audit-level semantics, same npm advisory database. The 2026-11-04 RED
+      # pair (vite 8.2.2, vue-i18n 11.4.10) is CLEARED by the 2026-11-09 bump.
+      # What is left is happy-dom, a vitest-only devDependency: 21.0.4 fixes both
+      # advisories but drops `-webkit-text-stroke` from its CSSStyleDeclaration,
+      # which breaks 4 `ContentSearch.test.ts` assertions against
+      # `src/content-mgmt/**` — off-limits in that pass. Do not delete the step.
       - name: Audit dependencies
         run: bun audit --audit-level=high
         working-directory: static/vue

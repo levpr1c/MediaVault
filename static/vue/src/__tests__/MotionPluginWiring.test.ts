@@ -8,7 +8,8 @@ import {
   REGISTER,
   countMatching,
   countOf,
-  htmlInputOf,
+  NON_VUE_ENTRIES,
+  entryModulesOf,
   installedPath,
   lineCount,
   motionFacts,
@@ -54,7 +55,7 @@ const NEW_FILES: readonly string[] = [GUARD, SOURCES]
 
 /** The entry the plan names, resolved through the helper's table. */
 const MEDIAVAULT_ENTRY = required(
-  BUNDLE_ENTRIES.find((entry) => entry.config === 'vite.mediavault.config.ts'),
+  BUNDLE_ENTRIES.find((entry) => entry.input === 'src/mediavault/mediavault.ts'),
   'the mediavault table row',
 )
 const MEDIAVAULT_SRC = readText(MEDIAVAULT_ENTRY.site)
@@ -133,7 +134,7 @@ describe('motion-v (task 27) — the mediavault entry installs it EXACTLY once',
   it('is the mediavault build, and this is its only install site', () => {
     // `mountLightbox()` installs onto its OWN detached app, not this one. Asserted
     // so a future shared-entry refactor cannot make this suite audit the wrong file.
-    expect(MEDIAVAULT_ENTRY.html).toBe('mediavault.html')
+    expect(MEDIAVAULT_ENTRY.input).toBe('src/mediavault/mediavault.ts')
     expect(MEDIAVAULT_ENTRY.site).toBe('src/mediavault/mediavault.ts')
   })
 })
@@ -148,13 +149,19 @@ describe('motion-v (task 27) — no build installs it TWICE, and no build LOSES 
     }
   })
 
-  it('the site table is honest about the six builds and about their entry html', () => {
-    // A build that is neither in the table nor on disk is a build nobody wired.
+  it('the site table is honest about the six builds and about the modules they build', () => {
+    // A build that is neither in the table nor declared by the config is a build
+    // nobody wired. One config now declares all of them, so the "no seventh build"
+    // guard moved from counting config files to comparing the config's OWN entry
+    // table against the site table: an entry added to the config without a row
+    // here — or a row naming a module the config does not build — still goes red.
     expect(BUNDLE_ENTRIES).toHaveLength(6)
-    expect(viteConfigs()).toHaveLength(6)
-    expect(viteConfigs().sort()).toEqual(BUNDLE_ENTRIES.map((entry) => entry.config).sort())
+    expect(viteConfigs()).toEqual(['vite.config.ts'])
+    expect(entryModulesOf(readText('vite.config.ts'))).toEqual(
+      [...BUNDLE_ENTRIES.map((entry) => entry.input), ...NON_VUE_ENTRIES].sort(),
+    )
     for (const entry of BUNDLE_ENTRIES) {
-      expect(htmlInputOf(readText(entry.config)), `${entry.config} input`).toBe(entry.html)
+      expect(readText(entry.input), `${entry.input} must exist on disk`).not.toBe('')
     }
   })
 

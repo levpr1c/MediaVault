@@ -5,23 +5,27 @@ response class must carry a real CSP.
 
 The gate itself lives in `app/__init__.py:auth_redirect_middleware` — mounts
 are Starlette sub-apps, so no FastAPI dependency can run for them — and its
-allow-list is `app.static_cache.UNAUTHENTICATED_STATIC_PREFIXES`.
+allow-list is `app.static_cache.static_allowed_unauthenticated`: fixed prefixes
+for `css/`, `fonts/`, `favicon/`, `shell/boot.js`, and EXACT paths from the
+build manifest `dist/prelogin-assets.json` for everything under `dist/`.
 
 Cases, each of which must fail if the protection regresses:
   * anonymous anything but the boot list → 404 (not 200, and not 403: existence
     must not be confirmed);
-  * anonymous `dist/portal/**` and `dist/shell/boot.js` → 200 (login/setup/home
-    have to boot);
-  * `static/legacy/**` → 404 for EVERYONE: the mount is gone (pass 2 deleted the
-    directory and moved its live modules into `static/vue/src/shell/`);
+  * every path in the pre-login build manifest → 200 (login/setup/home have to
+    boot), and admin lazy chunks → 404 anonymous / 200 with a session;
+  * `static/legacy/**` → 404 for EVERYONE: the mount is gone;
   * zero users → the gate is skipped (bootstrap window is a feature, `auth.py`);
   * `/metrics` without admin session or token → not 200;
   * the CSP header on HTML, JSON, static, 404 and error-handler responses;
-  * the CSP is not the deleted `frame-ancestors`-only stub.
+  * the CSP is not the deleted `frame-ancestors`-only stub;
+  * every `/static/dist/...` path hardcoded in `templates/**` resolves.
 """
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -32,18 +36,22 @@ SHELL_BOOT = '/static/dist/shell/boot.js'
 SHELL_BUNDLE = '/static/dist/shell/assets/shell.js'
 PORTAL_JS = '/static/dist/portal/assets/portal.js'
 PORTAL_CSS = '/static/dist/portal/assets/portal.css'
-# One content-hashed chunk on disk: the gate must not cost it `immutable`. The
-# filename is discovered, not hardcoded — a hardcoded hash dies on the next build
-# (it already did once, when the single-config build stopped emitting woff chunks
-# under `dist/portal/assets/`).
-def _first_hashed_asset() -> str | None:
-    from app.static_cache import is_hashed_asset
+DIST_DIR = Path(__file__).resolve().parents[1] / 'static' / 'dist'
+PRELOGIN_MANIFEST = DIST_DIR / 'prelogin-assets.json'
 
-    root = Path(__file__).resolve().parents[1] / 'static' / 'dist'
-    for path in sorted(root.rglob('*')):
-        if path.is_file() and is_hashed_asset(path.name):
-            return '/static/' + path.relative_to(root.parent).as_posix()
-    return None
+# Lazy route chunks of the authenticated apps. Their entry chunks are gated, so
+# leaving these reachable is the exact regression this suite exists to stop.
+GATED_CHUNK_PREFIXES = ('AccessView-', 'DashboardView-', 'useAdminStore-')
+
+
+def _prelogin_manifest() -> list[str] | None:
+    """The build-time anonymous set, or None when `dist/` has never been built."""
+    if not PRELOGIN_MANIFEST.is_file():
+        return None
+    payload = json.loads(PRELOGIN_MANIFEST.read_text(encoding='utf-8'))
+    files = payload.get('files') if isinstance(payload, dict) else payload
+    assert isinstance(files, list) and files, 'prelogin-assets.json carries no files'
+    return [str(entry) for entry in files]
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -86,8 +94,8 @@ def test_anon_boot_assets_still_served(client: TestClient, path: str) -> None:
     `bun run build` has nothing to assert about built paths — skip rather than
     fail, exactly like the hashed-chunk cases below.
     """
-    on_disk = Path(__file__).resolve().parents[1] / path.removeprefix('/static/')
-    if path.startswith('/static/dist/') and not on_disk.exists():
+    on_disk = Path(__file__).resolve().parents[1] / 'static' / path.removeprefix('/static/')
+    if path.startswith('/static/dist/') and not on_disk.is_file():
         pytest.skip(f'{path} not built here')
     resp = client.get(path)
     assert resp.status_code == 200, f'{path}: expected 200, got {resp.status_code}'
@@ -143,36 +151,182 @@ def test_traversal_cannot_borrow_allowlisted_prefix() -> None:
     assert not static_allowed_unauthenticated('/static/legacy/shared/boot.js')
 
 
-def test_anon_can_load_the_shared_build_chunks(client: TestClient) -> None:
-    """The portal entry imports chunks from `dist/assets/`, not `dist/portal/`.
+def test_anon_can_load_every_prelogin_manifest_entry(client: TestClient) -> None:
+    """The build manifest IS the anonymous set — every entry must answer 200.
 
-    The single-config build emits shared ES chunks (`vue-i18n-<hash>.js`,
-    `i18n-<hash>.js`) and the Medeo woff files in `/static/dist/assets/`. If the
-    gate does not serve that prefix, `/login` gets a 200 HTML but its module graph
-    404s and the page never mounts — a silent lockout, so it is pinned here.
+    `dist/prelogin-assets.json` is written by the `apps` Vite step from the
+    STATIC import graph of `src/portal/portal.ts` (plus the portal CSS, the
+    `@font-face` files that CSS references, and `dist/shell/boot.js`). If the
+    gate stops serving one of these, `/login` and `/setup` get a 200 HTML whose
+    module graph 404s and never mounts — a silent lockout. It is exact paths,
+    not a prefix: see `test_anon_cannot_load_admin_build_chunks`.
     """
-    hashed = _first_hashed_asset()
-    if hashed is None or not hashed.startswith('/static/dist/assets/'):
-        pytest.skip('no shared build chunk on disk (bun run build has not produced one)')
-    assert client.get(hashed).status_code == 200, hashed
+    manifest = _prelogin_manifest()
+    if manifest is None:
+        pytest.skip('dist/prelogin-assets.json not built (run `bun run build`)')
+
+    failures: list[str] = []
+    root = Path(__file__).resolve().parents[1]
+    for path in manifest:
+        on_disk = root / 'static' / path.removeprefix('/static/')
+        if not on_disk.is_file():
+            failures.append(f'{path}: listed in the manifest but absent on disk')
+            continue
+        status = client.get(path).status_code
+        if status != 200:
+            failures.append(f'{path}: expected 200, got {status}')
+    assert not failures, 'anonymous pre-login assets no longer served:\n' + '\n'.join(failures)
 
 
-def test_gate_keeps_immutable_cache_control(auth_client: TestClient) -> None:
-    """A hashed chunk still gets the long immutable TTL.
+def test_manifest_is_the_portal_graph_only() -> None:
+    """The anonymous set must not grow back into the authenticated apps.
 
-    Session-authenticated on purpose: since the single-config build moved the
-    shared async chunks to `dist/assets/`, the only hashed files left are outside
-    the anonymous prefixes, so an anonymous request would 404 at the gate and
-    never reach the cache layer this test is about.
+    A prefix (`/static/dist/assets/`) or a hand-maintained list regresses here
+    first: entry chunks stay gated while their lazy dependencies leak.
     """
-    hashed = _first_hashed_asset()
+    manifest = _prelogin_manifest()
+    if manifest is None:
+        pytest.skip('dist/prelogin-assets.json not built (run `bun run build`)')
+
+    assert PORTAL_JS in manifest, 'portal entry missing from the anonymous set'
+    assert SHELL_BOOT in manifest, 'shell/boot.js missing from the anonymous set'
+    leaked = [
+        path
+        for path in manifest
+        if any(f'/{app}/' in path for app in ('admin', 'content-mgmt', 'mediavault', 'settings'))
+    ]
+    assert not leaked, f'authenticated app assets in the anonymous set: {leaked}'
+
+
+def test_anon_cannot_load_admin_build_chunks(app) -> None:
+    """A lazy admin/content-mgmt chunk is 404 anonymous, 200 with a session.
+
+    `dist/assets/` holds the shared chunks AND every lazy view chunk of the
+    authenticated SPAs. This is the regression the old "prefix" allowed: the
+    entry chunk (`admin.js`) was gated while `AccessView-*` — which names routes,
+    API paths and i18n keys — downloaded without a session. The filenames are
+    discovered from disk (hashes change every build); `dist/` is gitignored, so
+    an unbuilt checkout skips instead of failing.
+
+    One bare `TestClient` for both directions on purpose: `auth_client` logs in
+    on the shared `client` fixture, so borrowing it would already be
+    authenticated by the time the anonymous request ran.
+    """
+    if not DIST_DIR.is_dir():
+        pytest.skip('dist/ not built (run `bun run build`)')
+    targets = sorted(
+        path
+        for path in DIST_DIR.rglob('*')
+        if path.is_file() and path.name.startswith(GATED_CHUNK_PREFIXES)
+    )
+    if not targets:
+        pytest.skip('no admin lazy chunks on disk (this build produced none)')
+
+    with TestClient(app) as c:
+        for target in targets:
+            url = '/static/' + target.relative_to(DIST_DIR.parent).as_posix()
+            resp = c.get(url)
+            assert resp.status_code == 404, f'{url}: expected 404 anonymous, got {resp.status_code}'
+            assert b'AccessView' not in resp.content and b'DashboardView' not in resp.content, (
+                f'{url}: body leaked chunk source'
+            )
+        login = c.post('/api/login', json={'username': 'admin', 'password': 'admin123'})
+        assert login.status_code == 200, f'login failed: {login.text}'
+        for target in targets:
+            url = '/static/' + target.relative_to(DIST_DIR.parent).as_posix()
+            authed = c.get(url)
+            assert authed.status_code == 200, f'{url}: a session must still load it, got {authed.status_code}'
+
+
+def test_gate_keeps_immutable_cache_control(client: TestClient) -> None:
+    """A hashed manifest entry still gets the long immutable TTL — ANONYMOUSLY.
+
+    Anonymous is the whole point: a pre-login chunk that 404s at the gate never
+    reaches the cache layer, so an authenticated request would prove nothing
+    about the deploy the browser actually makes.
+    """
+    manifest = _prelogin_manifest()
+    if manifest is None:
+        pytest.skip('dist/prelogin-assets.json not built (run `bun run build`)')
+
+    from app.static_cache import is_hashed_asset
+
+    hashed = next((path for path in manifest if is_hashed_asset(path)), None)
     if hashed is None:
-        pytest.skip('no hashed chunk on disk (bun run build has not produced one here)')
-    resp = auth_client.get(hashed)
+        pytest.skip('no content-hashed file in the anonymous set (unexpected)')
+    resp = client.get(hashed)
     assert resp.status_code == 200, f'{hashed}: expected 200, got {resp.status_code}'
     assert 'immutable' in resp.headers.get('cache-control', ''), (
         f"gate broke immutable caching: {resp.headers.get('cache-control')!r}"
     )
+
+
+def test_missing_manifest_falls_back_narrowly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """No build → never a prefix that re-opens all of `dist/`.
+
+    The fallback is `dist/portal/` + `shell/boot.js`; `/setup` can still render
+    its shell, and the missing shared chunks are loud in the network log instead
+    of silent disclosure.
+    """
+    from app import static_cache
+
+    monkeypatch.setattr(static_cache, 'PRELIGN_ASSETS_MANIFEST', str(tmp_path / 'absent.json'))
+    try:
+        static_cache.reload_prelogin_assets()
+        assert static_cache.static_allowed_unauthenticated('/static/dist/portal/assets/portal.js')
+        assert static_cache.static_allowed_unauthenticated('/static/dist/shell/boot.js')
+        assert not static_cache.static_allowed_unauthenticated('/static/dist/assets/AccessView-deadbeef.js')
+        assert not static_cache.static_allowed_unauthenticated('/static/dist/admin/assets/admin.js')
+    finally:
+        monkeypatch.undo()
+        static_cache.reload_prelogin_assets()
+
+
+# ══════════════════════════════════════════════════════════════════
+# Section 1a: `templates/**` hardcodes the build's output paths
+# ══════════════════════════════════════════════════════════════════
+
+_JINJA_COMMENT_RE = re.compile(r'\{#.*?#\}', re.S)
+_DIST_REF_RE = re.compile(r'/static/dist/[A-Za-z0-9_./@-]+')
+
+
+def _template_dist_references() -> list[tuple[str, str]]:
+    """(template, url) for every `/static/dist/...` literal outside Jinja comments."""
+    root = Path(__file__).resolve().parents[1]
+    references: list[tuple[str, str]] = []
+    for template in sorted((root / 'templates').rglob('*.html')):
+        text = _JINJA_COMMENT_RE.sub('', template.read_text(encoding='utf-8'))
+        for match in _DIST_REF_RE.finditer(text):
+            url = match.group(0).split('?', 1)[0].split('#', 1)[0]
+            references.append((template.relative_to(root).as_posix(), url))
+    return references
+
+
+def test_every_template_dist_path_exists() -> None:
+    """Every `/static/dist/...` a template hardcodes must exist in the build.
+
+    The output paths ARE the contract between `vite.config.ts` and
+    `templates/**` (the five `<app>/assets/<app>.js|css`, `lightbox.js`,
+    `mediavault-vue.css`, `shell/boot.js`), and it used to be verified by
+    reading a commit message. Templates are not Jinja-rendered by this test, so
+    a renamed output is caught here instead of by a browser 404.
+    """
+    root = Path(__file__).resolve().parents[1]
+    if not DIST_DIR.is_dir():
+        pytest.skip('dist/ not built (run `bun run build`)')
+
+    references = _template_dist_references()
+    distinct = sorted({url for _template, url in references})
+    assert len(distinct) >= 13, f'extracted suspiciously few build paths from templates: {distinct}'
+
+    missing = sorted(
+        f'{template}: {url}'
+        for template, url in references
+        if not (root / 'static' / url.removeprefix('/static/')).is_file()
+    )
+    assert not missing, 'templates reference build output that does not exist:\n' + '\n'.join(missing)
 
 
 # ══════════════════════════════════════════════════════════════════

@@ -1,4 +1,4 @@
-"""Cache-Control for the static mounts.
+"""Cache-Control for the static mounts + the anonymous `dist/` allow-list.
 
 Starlette's StaticFiles sends ETag/Last-Modified only, so a browser revalidates
 every asset on every load. Vite names its chunks by content hash
@@ -11,14 +11,20 @@ Rule:
                              on the next load).
 
 Экспорт: is_hashed_asset, cache_control_for, CacheControlledStatic,
-         UNAUTHENTICATED_STATIC_PREFIXES, static_allowed_unauthenticated
+         UNAUTHENTICATED_STATIC_PREFIXES, UNAUTHENTICATED_STATIC_FILES,
+         prelogin_assets, reload_prelogin_assets, static_allowed_unauthenticated
 """
 
+import json
 import os
 import posixpath
 
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
+
+from .logging_setup import get_logger
+
+log = get_logger(__name__)
 
 IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 REVALIDATE_CACHE_CONTROL = 'no-cache'
@@ -65,17 +71,15 @@ def cache_control_for(name: str) -> str:
 # session, which only the outer ServerSessionMiddleware provides); this list is
 # its policy.
 #
-# The login / setup / home shells must boot BEFORE anyone can log in, so
-# exactly what those three templates reference stays anonymous:
-#   * dist/portal/* — portal.js/css (templates/{login,setup,home}.html)
-#   * dist/assets/* — the shared ES chunks + font files the single-config build
-#                     emits OUTSIDE the per-app dirs (`vue-i18n-<hash>.js`,
-#                     `i18n-<hash>.js`, `MedeoSansVariable...woff2`). The portal
-#                     entry imports them, so without this prefix `/login` and
-#                     `/setup` load a bundle that 404s its own dependencies and
-#                     never mounts — measured, not theoretical. They are built
-#                     JS/CSS/font output, the same class of file as dist/portal/;
-#                     no source lives in dist/ (sourcemaps are off).
+# The login / setup / home shells must boot BEFORE anyone can log in, and what
+# they load is a BUILD FACT, not a naming convention:
+#   * `dist/portal/*` + the shared chunks and fonts it imports — enumerated at
+#     build time by `static/vue/buildPlugins.ts` into
+#     `dist/prelogin-assets.json`. The list is exact paths, never a prefix:
+#     `/static/dist/assets/` alone holds 84 lazy chunks (admin views such as
+#     `AccessView-*`, content-mgmt views, `useAdminStore`, their CSS), so a
+#     prefix would leave the entry chunks gated while their dependencies were
+#     public — a gate that hides the door and opens the walls.
 #   * favicon/*     — the <link rel="icon"> of every shell
 #   * fonts/*       — self-hosted faces referenced from css/
 #   * css/*         — the hand-rolled stylesheets the templates link
@@ -88,8 +92,6 @@ def cache_control_for(name: str) -> str:
 # the open-access window stays a whole-app property, not a per-path one.
 UNAUTHENTICATED_STATIC_PREFIXES = (
     '/static/css/',
-    '/static/dist/assets/',
-    '/static/dist/portal/',
     '/static/favicon/',
     '/static/fonts/',
 )
@@ -98,23 +100,91 @@ UNAUTHENTICATED_STATIC_PREFIXES = (
 # `setup.html` and `home.html` each load exactly one shell script in <head>:
 # `/static/dist/shell/boot.js` — the pre-paint boot (theme / effects cookie /
 # log level) plus the CSRF `fetch` hook, built from
-# `static/vue/src/shell/prepaint.ts`. Exact path, not a prefix: the rest of
-# `dist/` stays a post-login asset.
+# `static/vue/src/shell/prepaint.ts` and by a SEPARATE build step, so it is
+# never in the apps manifest. Exact path, not a prefix: the rest of `dist/`
+# stays a post-login asset.
 UNAUTHENTICATED_STATIC_FILES = frozenset({
     '/static/dist/shell/boot.js',
 })
+
+# This file is written by the `apps` Vite step (`buildPlugins.ts`).
+PRELIGN_ASSETS_MANIFEST = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    'static', 'dist', 'prelogin-assets.json',
+)
+
+# Cold-start rule: a checkout that has never run `bun run build` has no
+# manifest. Never fall back to a `dist/` prefix that re-opens everything — the
+# portal bundle is enough for `/setup` to render, and the missing fonts/chunks
+# are a louder and more honest symptom than a public admin chunk.
+_FALLBACK_DIST_PREFIXES = ('/static/dist/portal/',)
+
+_prelogin_cache: frozenset[str] | None = None
+
+
+def _read_prelogin_manifest() -> frozenset[str] | None:
+    """The exact anonymous set from `dist/prelogin-assets.json`, or None."""
+    try:
+        with open(PRELIGN_ASSETS_MANIFEST, encoding='utf-8') as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    files = payload.get('files') if isinstance(payload, dict) else payload
+    if not isinstance(files, list):
+        return None
+    paths = frozenset(
+        posixpath.normpath(entry)
+        for entry in files
+        if isinstance(entry, str) and entry.startswith('/static/dist/')
+    )
+    return paths or None
+
+
+def prelogin_assets() -> frozenset[str]:
+    """The anonymous `dist/` set, resolved once per process.
+
+    Cached on first use (and eagerly from `create_app`, so a missing build is
+    reported once at startup rather than once per request). A rebuild changes
+    every hash, so a running server keeps answering with the manifest it read
+    at startup: restart after `bun run build`.
+    """
+    global _prelogin_cache
+    if _prelogin_cache is None:
+        loaded = _read_prelogin_manifest()
+        if loaded is None:
+            log.warning(
+                'prelogin asset manifest missing — anonymous /static/dist/ limited to dist/portal/ + shell/boot.js; run `bun run build`',
+                manifest=PRELIGN_ASSETS_MANIFEST,
+            )
+            loaded = frozenset()
+        _prelogin_cache = loaded
+    return _prelogin_cache
+
+
+def reload_prelogin_assets() -> frozenset[str]:
+    """Drop the cached manifest (tests, or a rebuild picked up without restart)."""
+    global _prelogin_cache
+    _prelogin_cache = None
+    return prelogin_assets()
 
 
 def static_allowed_unauthenticated(path: str) -> bool:
     """True if `path` may be served without a session (users exist).
 
     Normalised first, so `/static/css/../../legacy/x` cannot borrow the css
-    prefix (`posixpath.normpath` collapses it to `/legacy/x`).
+    prefix (`posixpath.normpath` collapses it to `/legacy/x`). `dist/` paths are
+    matched EXACTLY against the build manifest; the only prefix that survives in
+    the no-manifest case is the portal bundle directory.
     """
     normalized = posixpath.normpath(path)
     if normalized in UNAUTHENTICATED_STATIC_FILES:
         return True
-    return any(normalized.startswith(prefix) for prefix in UNAUTHENTICATED_STATIC_PREFIXES)
+    if any(normalized.startswith(prefix) for prefix in UNAUTHENTICATED_STATIC_PREFIXES):
+        return True
+    exact = prelogin_assets()
+    if normalized in exact:
+        return True
+    return not exact and any(normalized.startswith(prefix) for prefix in _FALLBACK_DIST_PREFIXES)
 
 
 # ── S1: per-mount extension allow-list ───────────────────────────────────

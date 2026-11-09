@@ -3,6 +3,8 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
+import { cleanAppsOutputPlugin, preloginManifestPlugin } from './buildPlugins.ts'
+
 /**
  * ONE Vite config for the whole frontend. Three build steps, one command
  * (`bun run build`):
@@ -36,9 +38,11 @@ import { fileURLToPath, URL } from 'node:url'
  * The per-app paths are produced by `entryFileNames` / `assetFileNames` mapping the
  * entry name onto a subdirectory; hashed async chunks and shared chunks all land in
  * `/static/dist/assets/`, which is reachable from the nested entries and is inside
- * the `dist` allow-list (`src/app/__init__.py:544`). That directory is also on the
- * UNAUTHENTICATED allow-list (`static_cache.py`), because the pre-login portal
- * entry imports `vue-i18n-<hash>.js` / `i18n-<hash>.js` / the font chunks from it.
+ * the `dist` allow-list (`src/app/__init__.py:544`). That directory is NOT on the
+ * anonymous allow-list as a prefix: the shared chunks the pre-login portal entry
+ * actually imports are enumerated at build time into `dist/prelogin-assets.json`
+ * by `buildPlugins.ts`, and `/static/dist/assets/` also holds the 84 lazy chunks
+ * of the authenticated apps.
  */
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
@@ -130,11 +134,22 @@ const shellBootConfig = {
 const appConfig = {
   ...shared,
   base: '/static/dist/',
-  plugins: [vue(), tailwindcss()],
+  plugins: [vue(), tailwindcss(), cleanAppsOutputPlugin(), preloginManifestPlugin()],
   build: {
     outDir: r('../dist'),
-    // First step of `bun run build`: this is the ONLY step that wipes dist.
-    emptyOutDir: true,
+    // NOT `true`. The three steps share ../dist and this one runs first, so
+    // emptying the whole directory would delete `lightbox.js`,
+    // `mediavault-vue.css` and `shell/boot.js` — emitted by the other two
+    // steps, which a bare `vite build` never runs. `cleanAppsOutputPlugin`
+    // removes only this step's own output (assets/ + the five app dirs), so a
+    // stray build can no longer strip every authenticated page of the shell
+    // stack. `emptyOutDir: false` here is also what keeps Vite quiet about an
+    // outDir outside the project root.
+    emptyOutDir: false,
+    // `dist/.vite/manifest.json` is the input to `preloginManifestPlugin`,
+    // which derives `dist/prelogin-assets.json` (the anonymous asset set) from
+    // the portal entry's static import graph. Do not turn this off.
+    manifest: true,
     // NOT the old `false`. With five entries in one build, `false` collapses every
     // app's CSS into a single `/static/dist/assets/style-<hash>.css` — which both
     // breaks the per-app `<app>.css` contract the templates depend on AND forces the

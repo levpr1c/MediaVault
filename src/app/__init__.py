@@ -28,6 +28,7 @@ from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
 from .static_cache import (
     STATIC_MOUNT_EXTENSIONS,
     CacheControlledStatic,
+    prelogin_assets,
     static_allowed_unauthenticated,
 )
 
@@ -534,6 +535,11 @@ def create_app(settings: dict | None = None) -> FastAPI:
         return response
 
     # ── Static files ──
+    # Resolve the anonymous dist/ allow-list ONCE, at startup: it comes from
+    # `dist/prelogin-assets.json` (written by the `apps` Vite step), so a build
+    # that has never run must report its narrow fallback once here instead of
+    # re-reading — and re-warning — on every request.
+    prelogin_assets()
     # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
     # (templates → /static/{css,dist,favicon,fonts}). NOT served: /static/vue
     # (TS/Vue source — build once into dist/) and /static/lib (vendored

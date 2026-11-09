@@ -96,6 +96,7 @@ nav:
       - Схема БД: developer-guide/models.md
       - Фронтенд: developer-guide/frontend.md
       - Тестирование: developer-guide/testing.md
+      - Гейты безопасности: security-gates.md
       - Конвенции: developer-guide/conventions.md
       - Плагины (dev): developer-guide/plugins-dev.md
       - Сборка и релиз: developer-guide/build.md

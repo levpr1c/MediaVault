@@ -135,6 +135,37 @@ def test_exemption_list_is_path_exact():
         assert not path.endswith('/'), 'a trailing slash would silently become a prefix rule'
 
 
+# The siblings of the two exempt second-factor steps. `verify` and `recovery` are
+# exempt because the login flow is still `pending`; everything else under
+# `/api/auth/2fa/` mutates a logged-in user's factor and must carry the header.
+_2FA_MUTATIONS_STILL_GATED = [
+    '/api/auth/2fa/setup',
+    '/api/auth/2fa/enable',
+    '/api/auth/2fa/disable',
+]
+
+
+@pytest.mark.parametrize('path', _2FA_MUTATIONS_STILL_GATED)
+def test_second_factor_siblings_are_not_exempt_by_prefix(raw_client, path):
+    """The exemption is EXACT, and this is the only test that proves it at runtime.
+
+    `test_exemption_list_is_path_exact` above only inspects the dict. Rewriting
+    the middleware's membership test as a prefix match
+    (`path.startswith('/api/auth/2fa/')`) left the whole suite green — 78 passed —
+    while exempting `POST /api/auth/2fa/setup` (which WRITES `users.totp_secret`)
+    and `.../disable` from CSRF entirely. Measured in the security-gates pass.
+
+    The cookie comes from the preceding GET; the header is deliberately absent,
+    so this is a same-origin-cookie-only request — exactly what a cross-site
+    form can produce. Rejection happens BEFORE auth, so a 401 here means the
+    request got past CSRF.
+    """
+    raw_client.get('/api/auth_status')  # installs the signed `csrf` cookie
+    resp = raw_client.post(path, json={})
+    assert resp.status_code == 403, f'{path} reached auth, not CSRF: {resp.status_code} {resp.text}'
+    assert resp.json() == {'error': 'csrf_failed'}
+
+
 # ── 3. Token issuance / recovery for pre-existing sessions ──
 
 

@@ -974,6 +974,24 @@ def _browse_settings(media_dir):
     return _patched
 
 
+def test_browse_requires_admin_role(user_client, browse_root, monkeypatch):
+    """F-2 §0 (security-gates pass 3): browse is `require_admin`, not `require_auth`.
+
+    The root-containment gates (F-2a..e) all run as an ADMIN or with the
+    zero-user open-access shortcut, so none of them can tell
+    `Depends(require_admin)` from `Depends(require_auth)`: swapping the
+    dependency to `require_auth` left every one of them green while handing a
+    plain `user` account a filesystem tree walker. This is the only gate that
+    pins the ROLE, not the path.
+    """
+    root, _ = browse_root
+    monkeypatch.setattr('app.routes.media._get_settings', _browse_settings(root))
+    resp = user_client.get('/api/browse', params={'path': root})
+    assert resp.status_code == 403, f'non-admin reached /api/browse: {resp.status_code} {resp.text}'
+    data = resp.json()
+    assert 'forbidden' in str(data), f'unexpected denial body: {data}'
+
+
 def test_browse_outside_root_forbidden(auth_client, browse_root, monkeypatch):
     """F-2a: path=/etc (outside media_dir root) → 403."""
     root, _ = browse_root

@@ -364,3 +364,41 @@ def _rows_of(rows: list[tuple[str, str]]):
 
 async def _three_missing_rows(force: bool = False, limit: int = 0) -> list[tuple[str, str]]:
     return [(f'{_JOB_PREFIX}{index}.jpg', '') for index in range(3)]
+
+
+# ── Память: слишком большой кадр не должен ронять процесс ────────────────────
+#
+# Регрессия, стоившая падения воркера Granian: прежний `_prepare_image`
+# декодировал картинку в полном размере и строил RGBA-canvas ЕЁ ЖЕ размера, а
+# потом квадрат max(w,h)^2. На ~95 МП это ~1 ГБ поверх 2 ГБ модели, и процесс
+# умирал до любого `except` — в логе `Unexpected exit from worker-1` сразу после
+# `DecompressionBombWarning`. Эти два теста держат бюджет памяти.
+
+
+def test_prepare_image_refuses_oversized_frame(tmp_path, monkeypatch):
+    """Кадр выше бюджета не читается вовсе: `_TooLarge`, а не OOM."""
+    from PIL import Image
+
+    path = tmp_path / 'huge.png'
+    Image.new('RGB', (200, 200), (255, 255, 255)).save(path)
+
+    # Не создаём настоящий 95-мегапиксельный файл: проверяем ПОЛИТИКУ, опустив
+    # бюджет ниже реального размера кадра.
+    monkeypatch.setattr(sfw_classify, '_MAX_PIXELS', 100)
+
+    with pytest.raises(sfw_classify._TooLarge):
+        sfw_classify._prepare_image(str(path), 448)
+
+
+def test_classify_file_reports_too_large_instead_of_raising(tmp_path, monkeypatch):
+    """`classify_file` не бросает и не подменяет вердикт: rating None + причина."""
+    from PIL import Image
+
+    path = tmp_path / 'huge.png'
+    Image.new('RGB', (200, 200), (0, 0, 0)).save(path)
+    monkeypatch.setattr(sfw_classify, '_MAX_PIXELS', 100)
+
+    result = sfw_classify.classify_file(str(path), 'photo')
+
+    assert result['rating'] is None, 'too_large не должен выдавать себя за вердикт'
+    assert result['reason'] == 'too_large'

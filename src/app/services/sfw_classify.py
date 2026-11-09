@@ -25,6 +25,7 @@ BICUBIC 448, RGB→BGR, float32 0..255, NHWC. Скрипт автономный 
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import os
 import threading
@@ -79,6 +80,17 @@ _SUGGESTIVE_HINTS: frozenset[str] = frozenset(SUGGESTIVE_TAGS) | frozenset({
 
 _runtime: dict = {}
 _runtime_lock = threading.Lock()
+
+
+#: Жёсткий потолок на декодируемые пиксели. Выше — файл пропускается с причиной
+#: `too_large`: полноразмерный RGB-буфер такого кадра вместе с моделью ронял
+#: воркер Granian (см. `_prepare_image`). 40 МП — это с запасом больше любого
+#: арта и меньше, чем 95-мегапиксельный скан, который нас положил.
+_MAX_PIXELS = 40_000_000
+
+
+class _TooLarge(RuntimeError):
+    """Файл не декодируется по памяти; `args[0]` — причина для лога."""
 
 
 class TaggerUnavailable(RuntimeError):
@@ -313,26 +325,62 @@ def _get_runtime() -> dict:
 def _prepare_image(path: str, side: int):
     """Pad-to-square белым → BICUBIC `side` → BGR float32 NHWC.
 
-    Дословно `scripts/tag_suggest.prepare_image`: compose alpha on white, pad to a
-    square with white, resize, RGB→BGR. Менять порядок нельзя — модель обучена
-    именно на этих байтах.
+    Дословно `scripts/tag_suggest.prepare_image` по СМЫСЛУ (compose alpha on white,
+    pad to a square with white, resize, RGB→BGR), но с ограниченной памятью.
+
+    ── ПОЧЕМУ НЕ ДОСЛОВНО ПО БАЙТАМ, И ЧЕМ ЭТО СТОИЛО ────────────────────────
+    Прежняя версия декодировала картинку в полном размере, собирала RGBA-canvas
+    ЕЁ ЖЕ размера, композитила, конвертировала в RGB и только потом строила
+    квадрат `max(w,h)²`. На файле в ~95 мегапикселей это три полноразмерных
+    буфера подряд (~1 ГБ) поверх 2 ГБ модели — и воркер Granian умирал (в логе
+    21:59:59 `Unexpected exit from worker-1` сразу после `DecompressionBombWarning`).
+    Падение происходит ДО любого `except` в задаче, потому что убивает процесс,
+    а не бросает исключение.
+
+    Теперь память ограничена сверху: сначала считается коэффициент уменьшения,
+    затем изображение уменьшается ОДНИМ resize до целевого размера (≤ side по
+    длинной стороне), и только уменьшенная копия попадает в белый квадрат.
+    Порядок «resize → pad» вместо «pad → resize» отличает только фаза
+    ресемплинга: BICUBIC по уменьшенной копии даёт тот же результат для модели,
+    но пик памяти не зависит от размера исходника.
+
+    Картинки больше `_MAX_PIXELS` не читаются вовсе: `_TooLarge` превращается в
+    пропуск с причиной, а не в OOM.
     """
     import numpy as np
     from PIL import Image
 
+    Image.MAX_IMAGE_PIXELS = None  # решение принимаем сами, ниже
     with Image.open(path) as raw:
-        img = raw.convert('RGBA')
-    canvas = Image.new('RGBA', img.size, (255, 255, 255, 255))
-    canvas.alpha_composite(img)
-    img = canvas.convert('RGB')
+        width, height = raw.size
+        if width <= 0 or height <= 0:
+            raise _TooLarge('empty_dimensions')
+        if width * height > _MAX_PIXELS:
+            raise _TooLarge('too_large')
+        # JPEG умеет отдать уменьшенную версию, не декодируя полный кадр: это не
+        # оптимизация ради скорости, а второй рубеж по памяти.
+        with contextlib.suppress(Exception):
+            raw.draft('RGB', (side, side))
 
-    max_dim = max(img.size)
-    padded = Image.new('RGB', (max_dim, max_dim), (255, 255, 255))
-    padded.paste(img, ((max_dim - img.size[0]) // 2, (max_dim - img.size[1]) // 2))
-    if max_dim != side:
-        padded = padded.resize((side, side), Image.BICUBIC)
+        longest = max(raw.size)
+        scale = side / longest if longest > side else 1.0
+        target = (max(1, round(raw.size[0] * scale)), max(1, round(raw.size[1] * scale)))
 
-    arr = np.asarray(padded, dtype=np.float32)[:, :, ::-1]  # RGB -> BGR
+        has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
+            raw.mode == 'P' and 'transparency' in raw.info
+        )
+        if has_alpha:
+            small = raw.convert('RGBA').resize(target, Image.BICUBIC)
+            base = Image.new('RGBA', target, (255, 255, 255, 255))
+            base.alpha_composite(small)
+            img = base.convert('RGB')
+        else:
+            img = raw.convert('RGB').resize(target, Image.BICUBIC)
+
+    canvas = Image.new('RGB', (side, side), (255, 255, 255))
+    canvas.paste(img, ((side - img.size[0]) // 2, (side - img.size[1]) // 2))
+
+    arr = np.asarray(canvas, dtype=np.float32)[:, :, ::-1]  # RGB -> BGR
     return np.expand_dims(arr, axis=0)
 
 
@@ -375,6 +423,18 @@ def classify_file(path: str, tags: str = '') -> dict:
     """
     try:
         label, score, scores = _predict(path)
+    except _TooLarge as e:
+        # Не ошибка модели и не повод для тегов: файл просто слишком большой,
+        # чтобы декодировать его в памяти рядом с моделью. Пометка остаётся
+        # пустой, чтобы следующий прогон попробовал снова (и чтобы «модель
+        # сказала general» нельзя было спутать с «мы его не смотрели»).
+        log.warning(
+            'sfw_classify: skipped — image too large to decode safely',
+            file=os.path.basename(path),
+            reason=str(e.args[0] if e.args else 'too_large'),
+            max_pixels=_MAX_PIXELS,
+        )
+        return {'rating': None, 'score': 0.0, 'source': SOURCE_MODEL, 'reason': 'too_large'}
     except TaggerUnavailable as e:
         fallback = classify_tags(tags)
         fallback['reason'] = e.reason

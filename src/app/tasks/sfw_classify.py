@@ -176,6 +176,18 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
                 elapsed_file = time.perf_counter() - file_started
                 rating = result.get('rating') if result.get('rating') in sfw_classify.RATING_CLASSES else ''
                 if not rating:
+                    # `too_large` — не сбой и не «пустой вердикт»: файл просто не
+                    # влез в бюджет памяти. Строку НЕ трогаем (никакого UPDATE с
+                    # ''), чтобы прогон не переписывал её каждый раз; считаем
+                    # пропуском, а не ошибкой. Остальные причины остаются ошибками.
+                    if result.get('reason') == 'too_large':
+                        _progress['skipped'] += 1
+                        log.info('sfw_classify: skipped too_large', index=index,
+                                 total=len(rows), file=os.path.basename(rel_path))
+                        if emit is not None:
+                            emit({'type': 'progress', 'index': index, 'total': len(rows),
+                                  'status': 'skip', 'reason': 'too_large', 'path': rel_path})
+                        continue
                     _progress['errors'] += 1
                     log.warning('sfw_classify: unusable rating', file=os.path.basename(rel_path),
                                 rating=result.get('rating'))

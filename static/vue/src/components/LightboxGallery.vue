@@ -230,7 +230,17 @@ function toggleFullscreen(): void {
 }
 
 /* ───────── Single image load ───────── */
+/**
+ * The single-page mode had NO entrance at all: `<img>` appeared the frame its
+ * bytes decoded. `singleLoaded` gives it the same 140ms fade the default mode
+ * uses (`Lightbox.vue`'s `navFading`), and it is set on `load`/`error` — never
+ * earlier — so the photograph is never held back waiting for a transition to
+ * finish. Reset on every `pageUrls` change.
+ */
+const singleLoaded = ref(false)
+
 function onSingleImgLoad(e: Event): void {
+  singleLoaded.value = true
   const img = e.target as HTMLImageElement
   if (img.naturalWidth) {
     setContainerSize(img.naturalWidth, img.naturalHeight)
@@ -254,6 +264,7 @@ function onResize(): void {
 /* ───────── Watch pageUrls → reset ───────── */
 watch(() => props.pageUrls, () => {
   curSpread.value = 0
+  singleLoaded.value = false
   nextTick(() => showSpread(0))
 })
 
@@ -290,8 +301,10 @@ onUnmounted(() => {
           v-else
           :src="mediaUrlFn(pageUrls[0])"
           class="gal-single-img"
+          :class="{ 'is-loaded': singleLoaded }"
           alt=""
           @load="onSingleImgLoad"
+          @error="singleLoaded = true"
         />
       </div>
 
@@ -410,6 +423,19 @@ onUnmounted(() => {
 
 .gal-single-img {
   cursor: zoom-in;
+  /* The entrance: 140ms, opacity plus 0.6% of the image's own size, exactly the
+     default mode's swap (`Lightbox.vue`, "THE PHOTO SWAP"). It starts on `load`,
+     so the frame the pixels exist is the frame the fade starts — never before. */
+  opacity: 0;
+  transform: scale(0.994);
+  transition:
+    opacity 140ms ease-out,
+    transform 140ms ease-out;
+}
+
+.gal-single-img.is-loaded {
+  opacity: 1;
+  transform: none;
 }
 
 .gal-fs-btn {
@@ -441,7 +467,10 @@ onUnmounted(() => {
 .gal-track {
   display: flex;
   height: 100%;
-  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  /* 180ms, not 250: the spread steps aside on the same beat the incoming one
+     fades in, so a page turn reads as one movement instead of a slide plus a
+     pop. No overshoot — the curve is the standard decelerate. */
+  transition: transform 180ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .gal-spread {
@@ -452,6 +481,18 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  /* A spread is revealed by `showSpread()` only once its images are decoded; the
+     old code assigned `opacity: 1` with no transition, so a page turn used to
+     POP. 140ms matches the default mode's swap. */
+  transition: opacity 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gal-track,
+  .gal-spread,
+  .gal-single-img {
+    transition: none;
+  }
 }
 
 .gal-spread img,

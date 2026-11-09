@@ -124,27 +124,37 @@ const currentFile = computed<LightboxFile | null>(() => {
 /**
  * ───────── SFW MODE ─────────
  * The shared client-side preference (`src/shared/sfw`). When it is on and the
- * CURRENT file has not been revealed on the LIGHTBOX surface, the media is
- * blurred, the tag chips in the panel are blurred, and a plate offers the
- * confirm button.
+ * CURRENT file has not been revealed on the LIGHTBOX surface, THE PHOTOGRAPH is
+ * blurred and a plate offers the action that lifts it.
+ *
+ * WHAT IS NOT MASKED: every tag, category label, filename and count in the
+ * panel. `2026-11-10` the owner reported the opposite — «теги НЕ НАДО БЛЮРИТЬ В
+ * ЛАЙТБОКСЕ И НА КАРТОЧКАХ, только фото при вкл sfw мод» — after finding his own
+ * tag sidebar unreadable and having to retype a tag to read it. The blur came
+ * from the ROOT-keyed rule this file used to carry
+ * (`[data-sfw-mask='true'] .tag-chip`), which hit every chip in
+ * `LightboxPanel.vue` without any component asking for it. The rule is gone and
+ * `__tests__/SfwMode.test.ts` asserts its absence.
  *
  * THE SURFACE IS NAMED, AND IT IS NOT THE TILE'S. A reveal is scoped to the
- * surface that was revealed (`shared/sfw`'s rule): opening «Show photo» on the
+ * surface that was revealed (`shared/sfw`'s rule): opening «Показать фото» on the
  * wall uncovers that ONE card in place, and the picture in here stays masked
- * until this viewer's own «ОК» is pressed. The two sets share the `file.path`
+ * until this viewer's own plate is pressed. The two sets share the `file.path`
  * key but never each other's answers — which is what makes "click the picture,
  * get a masked viewer" true even for a tile that was just revealed.
  *
  * The lightbox build has no Pinia and no i18n, which is why the state is a
  * module ref and the copy comes from `<html lang>` (see `SfwPlate.vue`).
  *
- * THE RATING RIDES IN THE PAYLOAD, AND `general` IS NOT PLATED. `GET
- * /api/gallery` ships `files.content_rating` per row, so a viewer opened from
- * the gallery knows this file is safe and the plate would be a warning about
- * nothing («SFW должен показывать SFW картинки БЕЗ ПРЕДУПРЕЖДЕНИЯ»). The
- * suppression lives in `shared/sfw` — `isSfwMasked`'s third argument — not here,
- * so every surface asks the same question. A row with no `rating` (legacy
- * pages, remote search results) keeps the plate: absent is not safe.
+ * THE RATING RIDES IN THE PAYLOAD, AND ONLY `explicit` PLATES. `GET /api/gallery`
+ * ships `files.content_rating` per row, so a viewer opened from the gallery knows
+ * what this file is rated: `general`, `sensitive` and `questionable` open with no
+ * plate at all (`«откровенно sfw арты имеют блюр»`, owner, 2026-11-10 — those two
+ * middle bands ARE the art he meant), and only `explicit` plus a row with no
+ * rating keeps the mask. The decision lives in `shared/sfw` —
+ * `isSfwMasked`'s third argument — not here, so every surface asks the same
+ * question. A row with no `rating` (legacy pages, remote search results) keeps
+ * the plate: absent is not safe.
  *
  * Blur is CSS over bytes that are already loaded; nothing about `mediaUrl` or
  * the API changes.
@@ -223,8 +233,33 @@ const toolbarHidden = ref(false)
 const mediaLoaded = ref(false)
 const imgLoadedSet = reactive(new Set<number>())
 const isOpenReady = ref(false)
+/**
+ * ───────── THE PHOTO SWAP, AND WHY IT IS ONLY A FADE ─────────
+ * `navFading` is the OUTGOING photo's state: it is set the instant a navigation
+ * starts and cleared the instant the incoming bytes are ready, so the column
+ * dims out and comes back. It used to carry a horizontal slide as well
+ * (`slide-next` / `slide-prev` translated the whole media column ±30px, and
+ * `applySlideIn()` re-applied a `transition: none` + forced reflow + inline-style
+ * dance on every load). The owner's verdict on that combination: «анимация
+ * переключения фото в лайтбоксе очень дёрнутая, я хочу что то плавное, но
+ * быстрое». The slide, its ref and the reflow trick are gone.
+ *
+ * What is left is one 140ms opacity ramp, plus a 0.6% scale on the PIXEL layer
+ * only (`.lb-img-wrap img`), declared in this file's stylesheet and gated by
+ * `prefers-reduced-motion`. Three properties of the result are load-bearing:
+ *
+ *   · IT NEVER DELAYS THE INCOMING PHOTO. Nothing waits for the old one to
+ *     finish leaving: `navFading` is cleared in `onMediaLoad`, i.e. on `load` /
+ *     `loadeddata`, and the picture's own ramp starts on that same tick. Cached
+ *     and cold bytes behave the same way — a photograph appears the moment it
+ *     can be painted.
+ *   · IT ANIMATES OPACITY AND NOTHING ELSE THAT COSTS LAYOUT. No width, no
+ *     transform on the container (which would drag the toolbar with it), no
+ *     bounce, and no easing curve that overshoots.
+ *   · IT IS SHORT. 140ms sits inside the 120-180ms the owner asked for;
+ *     `prefers-reduced-motion: reduce` makes it a hard swap.
+ */
 const navFading = ref(false)
-const slideDirection = ref(0)
 const showShortcutsHelp = ref(false)
 let contentRO: ResizeObserver | null = null
 
@@ -454,8 +489,10 @@ function onMediaLoad(e: Event) {
   const w = 'naturalWidth' in target ? target.naturalWidth : ('videoWidth' in target ? target.videoWidth : 0)
   const h = 'naturalHeight' in target ? target.naturalHeight : ('videoHeight' in target ? target.videoHeight : 0)
   if (w && !isZoomed.value) sizeLb(w, h)
+  // The incoming photo is ready: bring the column back on the same tick, so the
+  // fade-in and the image's own 140ms ramp start together. See "THE PHOTO SWAP"
+  // above for why nothing here waits for the outgoing one.
   navFading.value = false
-  applySlideIn()
   nextTick(() => {
     overlayRef.value?.classList.remove('initial-open')
     requestAnimationFrame(() => {
@@ -503,22 +540,6 @@ function onZoomOverlayVideoError(): void {
   if (f && f._source === 'jr') dispatchJrVideoError(f)
 }
 
-function applySlideIn() {
-  if (slideDirection.value === 0 || !mediaRef.value) return
-  const media = mediaRef.value
-  const fromX = slideDirection.value === 1 ? 30 : -30
-  slideDirection.value = 0
-  nextTick(() => {
-    media.style.transition = 'none'
-    media.style.opacity = '0'
-    media.style.transform = `translateX(${fromX}px)`
-    void media.offsetHeight
-    media.style.transition = ''
-    media.style.opacity = ''
-    media.style.transform = ''
-  })
-}
-
 /* ───────── Navigation ───────── */
 function stopVideoPlayback() {
   const media = mediaRef.value
@@ -534,7 +555,6 @@ function navigatePrev() {
   if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex > 0) {
     stopVideoPlayback()
-    slideDirection.value = -1
     navFading.value = true
     const newIndex = props.currentIndex - 1
     emit('update:currentIndex', newIndex)
@@ -545,7 +565,6 @@ function navigateNext() {
   if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex < props.data.length - 1) {
     stopVideoPlayback()
-    slideDirection.value = 1
     navFading.value = true
     const newIndex = props.currentIndex + 1
     emit('update:currentIndex', newIndex)
@@ -1033,7 +1052,7 @@ onUnmounted(() => {
           ref="mediaRef"
           :id="p + 'Media'"
           class="lightbox-media"
-          :class="{ 'nav-fading': navFading, 'slide-next': navFading && slideDirection === 1, 'slide-prev': navFading && slideDirection === -1, 'lb-loading': !mediaLoaded && !isZoomed && mode === 'default' }"
+          :class="{ 'nav-fading': navFading, 'lb-loading': !mediaLoaded && !isZoomed && mode === 'default' }"
         >
           <LightboxManga
             v-if="mode === 'manga'"
@@ -1260,9 +1279,10 @@ onUnmounted(() => {
         media+tag-panel row, and drops that offset for the mobile stack and for
         zoom (where the media is viewport-centred again).
 
-        The plate carries the button; the media behind it does not — a click on
-        the photograph is not a second, invisible reveal path, so there is exactly
-        one control that says «ОК» and `LightboxShell`'s Tab trap reaches it.
+        The plate IS the button: the media behind it does not press — a click on
+        the photograph is not a second, invisible reveal path — so there is
+        exactly one control that says «Показать фото» and `LightboxShell`'s Tab
+        trap reaches it.
       -->
       <div
         v-if="sfwMasked"
@@ -1324,8 +1344,14 @@ onUnmounted(() => {
 /* Static pre-load bg hides once the image is loaded (no light glow around non-fullscreen photos) */
 .lb-img-wrap.lb-loaded{background:transparent}
 @keyframes lb-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
-.lb-img-wrap img{opacity:0;transition:opacity .3s ease}
-.lb-img-wrap img[loaded]{opacity:1}
+/* The pixel layer's own entrance: the photograph fades in and rises 0.6% of its
+   own size (a few px at full-screen width) as soon as `onImgLoad` marks it. The
+   scale lives HERE, on the image, and never on `.lightbox-media` — a transform on
+   the column would move the toolbar and the arrows with the picture.
+   140ms matches `.lightbox-media`'s ramp, so the swap reads as one beat; the
+   reduced-motion gate at the foot of this file turns it into a hard cut. */
+.lb-img-wrap img{opacity:0;transform:scale(.994);transition:opacity 140ms ease-out,transform 140ms ease-out}
+.lb-img-wrap img[loaded]{opacity:1;transform:none}
 .shared-lightbox .lb-metadata{height:100%;overflow-y:auto;width:320px;flex-shrink:0}
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:15%;z-index:5;cursor:pointer}
 .lb-nav-zone.left{left:0}
@@ -1387,10 +1413,16 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content.lb-tall .lb-img-wrap{width:100%;height:auto}
 .shared-lightbox .lightbox-content.lb-tall .zoom-canvas .zoom-fit{width:100%;height:auto;max-height:none;object-fit:contain}
 .lb-img-wrap{height:100%;display:flex;align-items:center;justify-content:center}
-.shared-lightbox .lightbox-media{transition:opacity .18s ease,transform .18s ease,background .4s ease,box-shadow .4s ease;position:relative}
+/* ─── THE PHOTO SWAP ───
+   140ms, opacity only, and the incoming photograph is never held back: see "THE
+   PHOTO SWAP" above `navFading`. `transform` is listed so the `background` /
+   `box-shadow` legs of the load glow keep their own slower beat, but nothing on
+   this element is ever translated — the old ±30px slide dragged the toolbar with
+   the picture and is gone.
+   `background`/`box-shadow` stay at 400ms: that is the `lb-loading` glow, not a
+   navigation, and shortening it would flicker. */
+.shared-lightbox .lightbox-media{transition:opacity 140ms ease-out,background .4s ease,box-shadow .4s ease;position:relative}
 .shared-lightbox .lightbox-media.nav-fading{opacity:0}
-.shared-lightbox .lightbox-media.nav-fading.slide-next{transform:translateX(-30px)}
-.shared-lightbox .lightbox-media.nav-fading.slide-prev{transform:translateX(30px)}
 /* Волна C: акцентное свечение области медиа, пока контент не загружен (класс снимается после onMediaLoad → transition гаснет) */
 .lightbox-media.lb-loading{background:var(--accent-glow);box-shadow:inset 0 0 80px var(--accent-glow)}
 .zoom-overlay-canvas{position:fixed;z-index:9999;top:50%;left:50%;display:flex;gap:4px;align-items:center;justify-content:center;transform-origin:center center;transition:transform .3s cubic-bezier(0.16,1,0.3,1),opacity .3s}
@@ -1411,20 +1443,30 @@ onUnmounted(() => {
 .lb-shortcut kbd{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:2px 7px;font-family:inherit;font-size:12px;color:#e0e0e0;min-width:24px;text-align:center}
 
 /* ─── SFW mask (purely client-side) ───
-   Blur is applied to the MEDIA nodes that are already loaded, and to the tag
-   chips in the panel. The API payload, the URLs and the decode path are
-   untouched: this hides what is in the DOM, it does not fetch different bytes.
+   Blur is applied to the MEDIA nodes that are already loaded, and to NOTHING
+   ELSE. The API payload, the URLs and the decode path are untouched: this hides
+   what is in the DOM, it does not fetch different bytes.
 
-   `.tag-chip` lives in the scoped `LightboxPanel.vue`, but this stylesheet is
-   the lightbox's non-scoped global block, so a class selector still matches. No
-   filter or transition is declared on that chip elsewhere, so nothing is being
-   overridden: `blur` keeps the chip's box, which is why the panel does not
-   reflow when the mask lifts. */
+   ── THE TAG BLUR IS GONE, AND IT MUST NOT COME BACK ────────────────────────
+   This block used to carry `.shared-lightbox[data-sfw-mask='true'] .tag-chip
+   {filter:blur(6px);user-select:none}`. Note the selector: it keyed on the ROOT
+   attribute, not on a class the panel asked for, so it frosted EVERY chip in
+   `LightboxPanel.vue` — the tags, their `user-select` too — while the photo was
+   masked, and nothing in the panel could opt out. The owner found his own tag
+   sidebar unreadable and had to retype a tag into a search box to read it:
+   «теги НЕ НАДО БЛЮРИТЬ В ЛАЙТБОКСЕ И НА КАРТОЧКАХ, только фото при вкл sfw
+   мод» (2026-11-10). So the mask is scoped to the two node families that ARE
+   the photograph — the media column's `img`/`video` and the zoom overlay's — and
+   the panel's labels, filenames and counts stay legible and selectable.
+   `__tests__/SfwMode.test.ts` asserts the chip rule's ABSENCE.
+
+   Anything blurred here is a PIXEL surface. If you ever need to mask a third
+   thing, name it as a descendant of `.lightbox-media` / `.zoom-overlay`; do not
+   add a root-keyed selector for a class that lives in another component. */
 .shared-lightbox[data-sfw-mask='true'] .lightbox-media img,
 .shared-lightbox[data-sfw-mask='true'] .lightbox-media video,
 .shared-lightbox[data-sfw-mask='true'] .zoom-overlay img,
 .shared-lightbox[data-sfw-mask='true'] .zoom-overlay video{filter:blur(26px) saturate(.8)}
-.shared-lightbox[data-sfw-mask='true'] .tag-chip{filter:blur(6px);user-select:none}
 
 /* The mask's blur ARRIVES AND LEAVES on one short ramp instead of popping. The
    base selectors carry no `[data-sfw-mask]`, and that is the whole mechanism:
@@ -1432,22 +1474,27 @@ onUnmounted(() => {
    only on the masked state would animate the blur in and snap it out again the
    moment the mask lifts.
 
-   The image leg restates `opacity .3s` because `.lb-img-wrap img` (below) is the
-   lightbox's load fade, and a shorter property list here would silently replace
-   it — the picture would pop in on decode exactly where it used to fade. 180ms
-   matches the plate's own entrance (`SfwPlate.vue`), so the stamp arrives and
-   the blur leaves on one beat. The chip's ramp is declared on `.tag-chip` itself
-   in `LightboxPanel.vue`, beside its existing opacity transition. */
-.shared-lightbox .lightbox-media img{transition:filter 180ms ease-out,opacity .3s ease}
+   The image leg restates the load fade's 140ms opacity + transform because
+   `.lb-img-wrap img` (top of this sheet) owns the photo swap, and a shorter
+   property list here would silently replace it — the picture would pop in on
+   decode exactly where it fades. 180ms matches the plate's own entrance
+   (`SfwPlate.vue`), so the stamp arrives and the blur leaves on one beat. */
+.shared-lightbox .lightbox-media img{transition:filter 180ms ease-out,opacity 140ms ease-out,transform 140ms ease-out}
 .shared-lightbox .lightbox-media video,
 .shared-lightbox .zoom-overlay img,
 .shared-lightbox .zoom-overlay video{transition:filter 180ms ease-out}
 
 @media (prefers-reduced-motion: reduce){
+  /* A hard swap: no blur ramp, no photo fade, no scale. The mask itself still
+     applies — this gate kills the motion, never the mode. */
   .shared-lightbox .lightbox-media img,
   .shared-lightbox .lightbox-media video,
   .shared-lightbox .zoom-overlay img,
   .shared-lightbox .zoom-overlay video{transition:none}
+
+  .lb-img-wrap img{transition:none}
+  .shared-lightbox .lightbox-media{transition:background .4s ease,box-shadow .4s ease}
+  .shared-lightbox .lightbox-media.nav-fading{opacity:0}
 }
 
 /* The plate layer: transparent to clicks except for its own card, above the zoom

@@ -2,8 +2,8 @@
 /**
  * SfwVeil — the plate-bearing overlay a masked surface draws over its media.
  *
- * WHY THIS IS NOT SfwPlate: `SfwPlate` is the STAMP (a `<span>`, optionally with
- * its own confirm button). This is the BOX that centres it over a photograph and
+ * WHY THIS IS NOT SfwPlate: `SfwPlate` is the STAMP (a `<span>` carrying the
+ * action's label). This is the BOX that centres it over a photograph and
  * has to stay out of the pointer's way, because in every surface that uses it the
  * REVEAL already belongs to the control underneath — a tag-manager card, a comic
  * cover, a file-preview button. A click target here would be a second activation

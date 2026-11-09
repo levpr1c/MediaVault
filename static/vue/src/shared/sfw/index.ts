@@ -54,7 +54,7 @@
  * tile by (`data-path`) and the lightbox carries on `currentFile.path` — and by
  * the SURFACE it was drawn on (see above).
  *
- * ── TAGS ARE NOT MASKED, AND THAT IS THE OWNER'S CALL ───────────────────────
+ * ── TAGS ARE NEVER MASKED, ON ANY SURFACE (owner, 2026-11-06 → 2026-11-10) ──
  * 2026-11-06, owner, verbatim: «хештеги можно показывать в gallery». The gallery
  * masks the PHOTOGRAPH — the picture and the video, on the tile and behind the
  * plate — and it leaves every label readable: the tile's own caption chips and
@@ -62,13 +62,26 @@
  * index of the collection, and hiding it made the wall uncrossable in the mode
  * that is supposed to make it safe to look at.
  *
- * So do NOT re-add a chip rule to the gallery from the older comment that said
- * "tags are blurred with `filter` (metrics intact)". That rule was removed on
- * purpose, together with the `.gv-sidebar[data-sfw='true'] .gv-chip` rule in
- * `GallerySidebar.css`, and `__tests__/SfwMode.test.ts` now asserts its ABSENCE.
- * Other surfaces keep their own chip masking (the lightbox's `.tag-chip`,
- * content-mgmt's `.cm-chip`, the admin modals) — this paragraph is about the
- * gallery only, and it is deliberately not a licence to unblur them.
+ * 2026-11-10 that answer was extended to EVERY surface, after the owner found
+ * the lightbox sideways: «теги НЕ НАДО БЛЮРИТЬ В ЛАЙТБОКСЕ И НА КАРТОЧКАХ,
+ * только фото при вкл sfw мод». He could not read his own tag sidebar — the
+ * chips were frosted and he had to retype a tag into a search box to find out
+ * what it said. So the rule is now one sentence, and it holds everywhere:
+ *
+ *   the mask is drawn on the PIXELS of a photograph or a video, and on nothing
+ *   else. Every tag, category label, filename, count and button stays legible
+ *   and interactive while the mode is on.
+ *
+ * That is why {@link isSfwMasked} answers `false` for a tag surface (see
+ * `SfwMaskTarget`): a caller that asks about a label gets a documented "no",
+ * not a mask. The lightbox's chip blur was a CSS rule keyed on the ROOT
+ * attribute (`[data-sfw-mask='true'] .tag-chip`), so it hit every chip in the
+ * panel without any component asking for it; it is gone, and
+ * `__tests__/SfwMode.test.ts` asserts its ABSENCE rather than its presence.
+ *
+ * Do NOT re-add a chip rule from the older comments that said "tags are blurred
+ * with `filter` (metrics intact)". Those rules were removed on purpose — here,
+ * in `GallerySidebar.css`, in the lightbox and in the gallery's sheets.
  *
  * ── A REVEAL LASTS AS LONG AS ITS ITEM IS IN VIEW ──────────────────────────
  * The set is not a session-wide allow-list. `forgetReveal()` exists for the other
@@ -83,32 +96,42 @@
  *
  * Neither the set nor the forgetting is persisted: a reload still clears both.
  *
- * ── A FILE THE COLLECTION KNOWS IS SAFE IS NOT PLATED (2026-11-09) ──────────
- * `files.content_rating` used to be written by nobody. A background job now fills
- * it (`src/app/tasks/sfw_classify.py`, taxonomy `general | sensitive |
- * questionable | explicit`, `RATING_CLASSES` there), and `GET /api/gallery`
- * ships it per row as `rating` (`media_gallery.py:223`, `schemas.py:21`; `None`
- * means "not classified yet"). So the mode stops having to guess.
+ * ── A FILE THE COLLECTION RATES IS PLATED ONLY WHEN IT SAYS `explicit` ──────
+ * (2026-11-09, retuned 2026-11-10.) `files.content_rating` used to be written by
+ * nobody. A background job now fills it (`src/app/tasks/sfw_classify.py`,
+ * taxonomy `general | sensitive | questionable | explicit`, `RATING_CLASSES`
+ * there), and `GET /api/gallery` ships it per row as `rating`
+ * (`media_gallery.py:223`, `schemas.py:21`; `None` means "not classified yet").
+ * So the mode stops having to guess.
  *
- * THE RULE: a row rated **`general`** is drawn with NO plate — the owner's words,
- * «SFW должен показывать SFW картинки БЕЗ ПРЕДУПРЕЖДЕНИЯ». Everything else keeps
- * the old mask exactly as it was.
+ * THE RULE: **`explicit` is plated, and so is a row with no usable rating.
+ * Everything else is not.** The owner's words for the first version of this
+ * block, «SFW должен показывать SFW картинки БЕЗ ПРЕДУПРЕЖДЕНИЯ», landed on
+ * `general` alone; the live wall then told him what that meant: «откровенно sfw
+ * арты имеют блюр», with a screenshot of a fully clothed character behind a
+ * plate. `sensitive` and `questionable` ARE the "sfw art" he was looking at, so
+ * they are unplated. Measured on the live DB the day this changed
+ * (`sqlite3 -readonly`, 2981 rows): `explicit` 1506 · `questionable` 809 ·
+ * `sensitive` 488 · `general` 84 · no rating 94. Under this rule 1381 rows are
+ * drawn plain and 1600 keep the plate.
  *
- * WHY ONLY `general`, AND WHY `sensitive` STILL PLATES. The switch exists for a
- * screen somebody else can see; `sensitive` is the taxonomy's own "-Q" bucket —
- * suggestive, but posted on a public board — and it is not safe to open beside a
- * colleague. Treating "not explicit" as "fine" would silently widen the mode past
- * what the rating actually claims, so only the bucket that means *safe anywhere*
- * is unplated. `questionable` and `explicit` are obviously plated.
+ * WHY THE LINE SITS AT `explicit`. The taxonomy's own description of
+ * `questionable` is "suggestive, posted on a public board", and that is the art
+ * the mode is FOR: a screen somebody else can see, showing pictures the
+ * collection already admits to. A fourth band would mean a mode that hides
+ * three quarters of the wall and is therefore switched off. `explicit` is the
+ * one bucket that claims more than a public board would show, and it is the one
+ * that stays behind the plate.
  *
  * WHY AN ABSENT OR UNKNOWN RATING PLATES. Same principle as `shared/perms.ts`
  * failing closed: a privacy switch that guesses is worse than one that masks one
- * already-safe picture too many. `None` (unclassified), `''`, and any string
- * outside the taxonomy all reach the plate. And because the argument is optional,
- * every caller that has no rating in its payload keeps its current behaviour
- * without changing a line — that is deliberate, not an oversight: those surfaces
- * (content-mgmt cards, `/api/samples`, admin `recent_activity`, remote search
- * posts) have no rating to pass, and inventing one is forbidden.
+ * already-safe picture too many. `None` (unclassified — 94 rows above), `''`,
+ * and any string outside the taxonomy all reach the plate. And because the
+ * argument is optional, every caller that has no rating in its payload keeps
+ * its current behaviour without changing a line — that is deliberate, not an
+ * oversight: those surfaces (content-mgmt cards, `/api/samples`, admin
+ * `recent_activity`, remote search posts) have no rating to pass, and inventing
+ * one is forbidden.
  *
  * A REVEAL STILL WINS, and the switch is still the outer gate: with the mode OFF
  * nothing is plated whatever the rating says, and with it ON a revealed path is
@@ -118,6 +141,22 @@ import { reactive, ref, type Ref } from 'vue'
 
 /** Where a masked copy is being drawn. See the surface rule in the header. */
 export type SfwSurface = 'tile' | 'lightbox'
+
+/**
+ * A surface that is a LABEL rather than a picture — a tag, a category name, a
+ * filename. `isSfwMasked` answers `false` for it, always, on every surface: the
+ * mask exists to hide a photograph, and a tag list is the index that makes the
+ * mode usable at all (see "TAGS ARE NEVER MASKED" in the header).
+ *
+ * It is a member of the ACCEPTED argument rather than a fourth reveal set
+ * because a tag can never be revealed: there is nothing about it to uncover.
+ * Keeping it in the signature means a caller may ask the question and get a
+ * documented answer instead of teaching each one to remember the rule.
+ */
+export type SfwTagSurface = 'tag'
+
+/** Everything {@link isSfwMasked} accepts as a surface. */
+export type SfwMaskTarget = SfwSurface | SfwTagSurface
 
 /** Legacy-parity key style (`mediavault_thumb_size`, `mv-mockup-settings`). */
 export const SFW_STORAGE_KEY = 'mediavault_sfw_mode'
@@ -204,14 +243,16 @@ export function forgetReveal(path: string, surface: SfwSurface = 'tile'): void {
 }
 
 /**
- * Should this file's preview and tags be hidden right now — ON THIS SURFACE?
+ * Should this file's PHOTO be hidden right now — ON THIS SURFACE?
  *
- * `false` when the switch is off, and `false` for a row with no path — a mask
- * that cannot be lifted is worse than no mask. `false` too when the caller knows
- * the row's rating and it is `general`: the collection already classified it as
- * safe, so there is nothing to warn about (see "A FILE THE COLLECTION KNOWS IS
- * SAFE IS NOT PLATED" in the header). Everything else is masked until its own
- * path lands in the set for the surface being drawn.
+ * `false` when the switch is off, `false` for a row with no path — a mask that
+ * cannot be lifted is worse than no mask — and `false` for a TAG surface, which
+ * is never masked anywhere (see "TAGS ARE NEVER MASKED" in the header). `false`
+ * too when the caller knows the row's rating and it is anything but `explicit`:
+ * `general`, `sensitive` and `questionable` are the art this mode exists to make
+ * showable, so none of them gets a plate (see "A FILE THE COLLECTION RATES" in
+ * the header). Everything else is masked until its own path lands in the set for
+ * the surface being drawn.
  *
  * `rating` is `files.content_rating` as a payload spells it — `'general' |
  * 'sensitive' | 'questionable' | 'explicit'` or `null` — and it is OPTIONAL on
@@ -219,38 +260,50 @@ export function forgetReveal(path: string, surface: SfwSurface = 'tile'): void {
  * behaviour; a caller that passes garbage, `null` or `undefined` gets the mask.
  * A string is accepted rather than the union so an unexpected label can never be
  * a type error at the call site: it falls through to `false` from
- * {@link isSfwSafeRating}, i.e. to the plate.
+ * {@link isSfwPlainRating}, i.e. to the plate.
  */
 export function isSfwMasked(
   path: string | null | undefined,
-  surface: SfwSurface = 'tile',
+  surface: SfwMaskTarget = 'tile',
   rating?: string | null,
 ): boolean {
   if (!sfwEnabled.value) return false
   if (typeof path !== 'string' || path.length === 0) return false
-  if (isSfwSafeRating(rating)) return false
+  if (surface === 'tag') return false
+  if (isSfwPlainRating(rating)) return false
   return !revealed[surface].has(path)
 }
 
 /**
- * The `files.content_rating` values, verbatim from the classifier that writes
- * them (`src/app/services/sfw_classify.py`'s `RATING_CLASSES`). Exported as a
- * TYPE, not a runtime list: nothing here needs to own the taxonomy, and a fifth
- * value added on the backend must be a compile error nowhere and a plate here —
- * see {@link isSfwSafeRating}.
+ * `files.content_rating` values, verbatim from the classifier that writes them
+ * (`src/app/services/sfw_classify.py`'s `RATING_CLASSES`). Exported as a TYPE,
+ * not a runtime list: nothing here needs to own the taxonomy, and a fifth value
+ * added on the backend must be a compile error nowhere and a plate here — see
+ * {@link isSfwPlainRating}.
  */
 export type SfwRating = 'general' | 'sensitive' | 'questionable' | 'explicit'
 
 /**
- * The ONE rating that means "safe anywhere": `general`.
+ * The ratings drawn WITHOUT a plate. `explicit` is their complement, and it is
+ * the only plated one.
  *
- * `sensitive` is deliberately NOT included — it is the taxonomy's suggestive
- * bucket, and the switch exists for a screen somebody else can see (see the
- * header). A missing, empty, unknown or non-string value is not safe: the mask
- * fails CLOSED, the same way the permission mirror does.
+ * `sensitive` and `questionable` are deliberately in this list — they are the
+ * bands the owner calls "sfw art", and plating them is the defect he reported
+ * (see the header's numbers). Tightening the mode back to `general`-only, or
+ * widening it to "anything but explicit", is an edit to THIS list and nothing
+ * else has to move.
  */
-function isSfwSafeRating(rating: string | null | undefined): boolean {
-  return typeof rating === 'string' && rating.trim().toLowerCase() === 'general'
+const SFW_PLAIN_RATINGS: readonly string[] = ['general', 'sensitive', 'questionable']
+
+/**
+ * Is this rating drawn WITHOUT a plate? `true` for exactly the members of
+ * {@link SFW_PLAIN_RATINGS}; `false` for `explicit`, and `false` for a missing,
+ * empty, unknown or non-string value — the mask fails CLOSED, the same way the
+ * permission mirror does. An unknown label is NOT read as "probably fine".
+ */
+function isSfwPlainRating(rating: string | null | undefined): boolean {
+  if (typeof rating !== 'string') return false
+  return SFW_PLAIN_RATINGS.includes(rating.trim().toLowerCase())
 }
 
 /** Forget every reveal — the reload path, exposed for tests and for a future
@@ -267,6 +320,17 @@ export function resetRevealed(surface?: SfwSurface): void {
 /**
  * The plate's copy, in the page's own language.
  *
+ * ── ONE LABEL, AND IT IS THE BUTTON (owner, 2026-11-10) ─────────────────────
+ * There used to be two strings here: the hint printed on the plate and an «ОК»
+ * confirm button under it. The owner looked at that pair and said «просто сделай
+ * кнопку show foto, убери OK везде в подобных кнопках и местах». So the plate
+ * now has ONE control, and this is its text: the action names itself, and there
+ * is no second, generic press that means the same thing.
+ *
+ * The passive stamp (the gallery wall's reveal caption) uses the same string as
+ * a label, because there the CALLER's button is the control and this plate is
+ * only its accessible name.
+ *
  * ── WHY NOT i18n ────────────────────────────────────────────────────────────
  * `SfwPlate.vue` is compiled into the lightbox IIFE, which registers no i18n
  * instance at all. Reading `<html lang>` is the one signal both builds already
@@ -276,15 +340,13 @@ export function resetRevealed(surface?: SfwSurface): void {
  * calls {@link sfwCopy} tracks it and the plate re-labels without a reload.
  */
 export interface SfwCopy {
-  /** The hint printed on the plate. */
+  /** The action's own name — the plate's only control, or the stamp's caption. */
   readonly label: string
-  /** The confirm button's text. */
-  readonly ok: string
 }
 
 export const SFW_COPY: Readonly<Record<'ru' | 'en', SfwCopy>> = {
-  ru: { label: 'Показать фото', ok: 'ОК' },
-  en: { label: 'Show photo', ok: 'OK' },
+  ru: { label: 'Показать фото' },
+  en: { label: 'Show photo' },
 }
 
 /** The page language, as `<html lang>` spells it. Anything not `ru*` is `en`. */

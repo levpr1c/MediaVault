@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, ref, computed } from 'vue'
+import { inject, onMounted, ref, computed } from 'vue'
 import { MANGA_MODE_KEY } from '../composables/useMediaUrl'
 import { FALLBACK_CAT_COLORS, hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
@@ -17,6 +17,7 @@ import {
 // assumed. Literal colours only reach the DOM from here (hex is DATA), so this
 // panel keeps compiling into the lightbox IIFE with no build tokens.
 import { tagChipWash } from '../shared/tagChipStyle'
+import type { ChipTheme } from '../shared/tagChipStyle'
 // ONE order for every tag panel: artist → character → copyright → general →
 // meta (see the file's header). Without it this panel rendered whatever order
 // the payload happened to build, so the search lightbox showed GENERAL first
@@ -99,7 +100,36 @@ const p = computed(() => props.prefix || 'lb')
 
 /* ───── Tag parsing ───── */
 
+/**
+ * ───── THE ASPECT-RATIO AUTO TAG IS META, NOT CONTENT ────────────────────────
+ * A row derives `W:H` from its own `width`/`height` (`2979:4096` in the owner's
+ * screenshot), and an earlier generation wrote the legacy `ratio:W:H` shape. The
+ * server has decided what that token IS for years: `config.ASPECT_RATIO_TAG_RE`
+ * (`^(?:ratio:)?\d+:\d+$`) behind `config.is_meta_tag()`, with
+ * `media_helpers._TAG_SURVIVES_SQL` as its SQL twin and
+ * `database._has_non_meta_tags` as the row-level reader. Every one of them says
+ * META — so this panel was the odd surface out, listing the token as an
+ * uncategorised CONTENT tag right under the META group (owner, 2026-11-10:
+ * «тег соотношений сторон не ставится как мета»).
+ *
+ * It is hidden here rather than re-bucketed, because the panel already prints
+ * the same fact in its header as `2979×4096`: a chip that repeats the geometry
+ * is noise in a list that is meant to be the collection's index, and the owner
+ * asked for it not to be treated as a tag at all. Measured on the live DB the
+ * day this landed: 128 distinct aspect tags across 168 rows of `files.tags`, of
+ * which 5 had ever received a category row — one of them `general`, i.e. wrong.
+ * Dropping the SHAPE rather than the bucket is what also evicts that one.
+ *
+ * Do NOT widen this into a meta-tag filter: `photo` / `video` / `sound` /
+ * `animated` / `gif` stay listed, because they are the only hint that the tile
+ * is a video or a gif, and this is a display rule, not a filter of the file.
+ */
+const ASPECT_RATIO_TAG_RE = /^(?:ratio:)?\d+:\d+$/i
 
+/** Is this token the derived aspect-ratio auto tag? Mirrors `config.is_meta_tag()`. */
+function isAspectRatioTag(tag: string): boolean {
+  return ASPECT_RATIO_TAG_RE.test(tag.trim())
+}
 
 /* ───── Grouped tags (computed from file + category data) ───── */
 
@@ -119,7 +149,9 @@ const groupedTags = computed<GroupedTags>(() => {
     // Sorted, not `for…in`: the payload's key order is an accident of the
     // source's tag order. See `shared/tagOrder.ts`.
     for (const catName of sortCategoryNames(Object.keys(tbc))) {
-      const tags = (tbc[catName] || []).filter(Boolean)
+      // The aspect tag is dropped from EVERY bucket, including the one it was
+      // wrongly filed into (`general` on the live DB) — see `isAspectRatioTag`.
+      const tags = (tbc[catName] || []).filter(Boolean).filter((t) => !isAspectRatioTag(t))
       if (!tags.length) continue
       if (catName === 'uncategorized') {
         noCat.push(...tags)
@@ -138,6 +170,9 @@ const groupedTags = computed<GroupedTags>(() => {
   const groupMap: Record<string, string[]> = {}
   const noCat: string[] = []
   tags.forEach(t => {
+    // Same rule on the `file.tags` path: the aspect token is the row's own
+    // geometry, not a tag, so it never reaches a bucket or `noCat`.
+    if (isAspectRatioTag(t)) return
     const catName = _getTagCategoryNameFn(t)
     if (catName && catLookup[catName]) {
       if (!groupMap[catName]) {
@@ -305,16 +340,69 @@ function resetSelection(): void {
 }
 
 /**
- * The chip's inline paint. `tagChipWash` returns ink + wash + stroke for both
- * states, so rest is the muted pair and selected is today's colour, with the
- * contrast floor applied either way. A tag with no category colour keeps no
- * inline paint at all — inventing one would read as a taxonomy the payload never
- * sent (the same rule the sidebar's helper follows).
+ * The chip's inline paint. NEVER `undefined` — that is the whole point of this
+ * function's return type (owner, 2026-11-10: a chip with no category colour
+ * rendered as «белый бейдж, чёрный текст», because `.tag-chip` declares no
+ * `color`/`background` and a `<button>` with neither wears the UA's own face —
+ * white in the light scheme, dark in the dark one, on any panel).
+ *
+ * An unresolved tag therefore falls back to the neutral `#888888`, pushed
+ * through the SAME `tagChipWash` recipe as a categorised one, so rest/selected,
+ * the desaturation and the 4.5:1 floor all apply to it identically. `#888888` is
+ * the neutral `tagChipStyle.ts` already degrades to on an unreadable hex
+ * (`NEUTRAL`, private to that module and not exported) — passing it in is the
+ * same colour, reached through the public helper instead of being painted here.
+ *
+ * The old comment said "inventing a colour would read as a taxonomy the payload
+ * never sent". It does not: grey is the absence of a hue, it is what the
+ * `uncategorized` bucket's chips already looked like, and the alternative was a
+ * chip that ignored the theme entirely.
  */
-function chipPaint(colour: string | undefined, tag: string): Record<string, string> | undefined {
-  if (!colour) return undefined
-  return tagChipWash(colour, isSelected(tag), 0.08) as unknown as Record<string, string>
+function chipPaint(colour: string | undefined, tag: string): Record<string, string> {
+  const wash = tagChipWash(colour || CHIP_NEUTRAL, isSelected(tag), 0.08, panelTheme.value)
+  // Re-keyed rather than returned as-is: `ChipWash` is an interface and Vue's
+  // `:style` wants an index signature. Spelling the three declarations out keeps
+  // the binding typed without a cast.
+  return { color: wash.color, background: wash.background, WebkitTextStroke: wash.WebkitTextStroke }
 }
+
+/** The neutral a tag with no category colour is painted with. */
+const CHIP_NEUTRAL = '#888888'
+
+/**
+ * ───── WHICH GROUND THE CHIPS ARE ON — READ, NOT ASSUMED ─────────────────────
+ * `tagChipWash` needs the ground it measures its 4.5:1 floor against, and the
+ * ground is THE PANEL, not the page: a rest chip's wash is 4.4% ink, so ~95% of
+ * what sits behind its label is `.lb-metadata`'s own glass.
+ *
+ * So the theme is read off that glass (its computed background luminance) once
+ * the panel is mounted, rather than off `<html data-theme>`. The page attribute
+ * would be the wrong question here and a measurable regression: the panel keeps
+ * its dark glass in BOTH themes, so a light page passed as `'light'` would
+ * darken the neutral ink to ~`#686868` — 1.9:1 on this ground, against 5.1:1 for
+ * the `'dark'` value. If the panel ever gains a light variant, this reads it and
+ * the ink follows without another edit.
+ */
+const panelRef = ref<HTMLElement | null>(null)
+const panelTheme = ref<ChipTheme>('dark')
+
+/** WCAG relative luminance of a computed `rgb()` / `rgba()` colour. */
+function cssLuminance(css: string): number | null {
+  const m = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(css)
+  if (!m) return null
+  const channels = [m[1], m[2], m[3]].map((raw) => {
+    const c = Number(raw) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!
+}
+
+onMounted(() => {
+  const el = panelRef.value
+  if (!el) return
+  const luminance = cssLuminance(getComputedStyle(el).backgroundColor)
+  if (luminance !== null) panelTheme.value = luminance > 0.5 ? 'light' : 'dark'
+})
 
 /* ───── Actions ───── */
 
@@ -332,6 +420,7 @@ function handleDownload(): void {
   <div
     v-if="file"
     :id="p + 'Panel'"
+    ref="panelRef"
     class="lb-metadata"
     :class="{ 'lb-metadata--manga': mangaMode }"
   >
@@ -414,6 +503,7 @@ function handleDownload(): void {
           :key="tag"
           type="button"
           :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
+          :style="chipPaint(undefined, tag)"
           :data-tag="tag"
           :title="tag"
           :aria-pressed="isSelected(tag)"
@@ -613,23 +703,36 @@ function handleDownload(): void {
    click marks the tag for the search selection, so it has to be a control a
    keyboard can reach and a screen reader can announce as pressed. The UA's
    border/background/text-align are all repaired here — this panel's chips were
-   `<span>`s before, so nothing depended on the old box. */
+   `<span>`s before, so nothing depended on the old box.
+
+   `background` and `color` are the belt for the one case `chipPaint` cannot
+   reach: a `<button>` that declares neither wears the UA's OWN face —
+   `background: ButtonFace`, `color: ButtonText` — which is light-on-dark in the
+   dark scheme and BLACK ON WHITE in the light one, wherever the panel sits. That
+   pair is exactly the «белый бейдж, чёрный текст» the owner reported on an
+   unstyled chip. Every chip now gets its wash inline (`chipPaint`'s return type
+   has no `undefined`); this keeps a future caller from shipping the UA face
+   again, by making an unpainted chip a transparent piece of text that inherits
+   the panel's ink. */
 .tag-chip {
   display: inline-block;
   padding: 4px 10px;
   border: none;
   border-radius: 6px;
+  background: transparent;
+  color: inherit;
   font-family: inherit;
   font-size: 13px;
   line-height: 1.6;
   text-align: left;
   cursor: pointer;
-  user-select: none;
-  /* `filter` is the SFW mask's leg; `Lightbox.vue`'s global block declares the
-     blur itself. It is appended HERE, beside the opacity fade, because a
-     transition list in another sheet would either be overridden by this one or
-     override it — and the fade is not this change's to lose. */
-  transition: opacity 0.15s, filter 180ms ease-out;
+  /* Selectable on purpose: a tag is the collection's index, and the owner had to
+     retype one into a search box to read it while the SFW mask frosted the panel
+     («теги НЕ НАДО БЛЮРИТЬ», 2026-11-10). Nothing here is masked any more, so
+     nothing here is unselectable either — a chip can be highlighted and copied
+     like any other text. */
+  user-select: text;
+  transition: opacity 0.15s;
 }
 
 .tag-chip:hover {

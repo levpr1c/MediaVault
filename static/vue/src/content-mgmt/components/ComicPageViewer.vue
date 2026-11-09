@@ -15,9 +15,11 @@
  */
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AnimatePresence } from 'motion-v'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import ModalShell from '../../shared/modal/ModalShell.vue'
+import { useModalMotion } from '../../shared/modal/useModalMotion'
 import { isSfwMasked, revealFile, sfwCopy } from '../../shared/sfw'
 import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 import { chipStyle } from './tagfetch/categoryColors'
@@ -77,6 +79,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+/* Один motion-диалект на всё модальное семейство (см. shared/modal/useModalMotion). */
+const modalMotion = useModalMotion()
 
 // ── Preview mode ─────────────────────────────────────────────────────────────
 
@@ -156,9 +161,10 @@ watch(() => props.show, (open) => {
 
 <template>
   <Teleport to="body">
-    <Transition name="cpv-modal">
+    <AnimatePresence>
       <ModalShell
-        v-if="show" overlay-class="cpv-backdrop" panel-class="cpv-panel-host"
+        v-if="show" key="cpv" :motion-preset="modalMotion"
+        overlay-class="cpv-backdrop" panel-class="cpv-panel-host"
         :close-on-backdrop="true" @close="emit('close')"
       >
         <!-- ═══ Preview mode ═══ -->
@@ -309,7 +315,7 @@ watch(() => props.show, (open) => {
           </div>
         </div>
       </ModalShell>
-    </Transition>
+    </AnimatePresence>
   </Teleport>
 </template>
 
@@ -715,32 +721,11 @@ watch(() => props.show, (open) => {
   }
 }
 
-/* ── Transition ── */
-.cpv-modal-enter-active,
-.cpv-modal-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.cpv-modal-enter-active .cpv-panel,
-.cpv-modal-leave-active .cpv-panel {
-  transition: transform 0.2s ease;
-}
-
-.cpv-modal-enter-from,
-.cpv-modal-leave-to {
-  opacity: 0;
-}
-
-.cpv-modal-enter-from .cpv-panel,
-.cpv-modal-leave-to .cpv-panel {
-  transform: scale(0.985);
-}
-
+/* ── Transition ──
+   Семейство `cpv-modal-enter-*` удалено: вход/выход анимирует
+   AnimatePresence + shared/modal/useModalMotion.ts. Reduce-гейт ниже
+   ПО-ПРЕЖНЕМУ нужен — он гасит hover-переходы кнопок и навигации. */
 @media (prefers-reduced-motion: reduce) {
-  .cpv-modal-enter-active,
-  .cpv-modal-leave-active,
-  .cpv-modal-enter-active .cpv-panel,
-  .cpv-modal-leave-active .cpv-panel,
   .cpv-btn,
   .cpv-page-nav,
   .cpv-tag-input,

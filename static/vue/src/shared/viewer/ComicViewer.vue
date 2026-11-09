@@ -517,7 +517,7 @@ onUnmounted(() => {
   box-shadow: 0 12px 60px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
   cursor: zoom-in;
   user-select: none;
-  animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cvPageIn 160ms ease-out;
 }
 
 /* Видео-страница (F1): та же рамка, что у картинки, но без cursor: zoom-in */
@@ -529,17 +529,23 @@ onUnmounted(() => {
   border-radius: 28px;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
   background: #000;
-  animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cvPageIn 160ms ease-out;
 }
 
 @keyframes cvPageIn {
+  /* Opacity plus 1.5% of scale, and NO vertical travel: the 10px `translateY` this
+     used to carry read as a bounce on every page step, and 280ms made a fast read
+     feel sluggish (owner, 2026-11-10: «я хочу что то плавное, но быстрое»). 160ms
+     sits inside the lightbox's own 120-180ms window so the two viewers cannot
+     disagree about what a page change looks like. The reduced-motion gate at the
+     foot of this file makes it a hard cut. */
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: scale(1);
   }
 }
 
@@ -600,7 +606,7 @@ onUnmounted(() => {
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
   cursor: zoom-in;
   user-select: none;
-  animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cvPageIn 160ms ease-out;
 }
 
 .cv-spread-img--single {
@@ -615,7 +621,7 @@ onUnmounted(() => {
   border-radius: 4px;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
   background: #000;
-  animation: cvPageIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cvPageIn 160ms ease-out;
 }
 
 .cv-spread-video--single {

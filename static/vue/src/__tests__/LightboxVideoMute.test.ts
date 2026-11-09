@@ -174,7 +174,7 @@ describe('lightbox video · every open starts silent', () => {
 })
 
 describe('lightbox video · revealing a masked video never turns the sound on', () => {
-  it('the «ОК» lifts the blur and leaves the sound off', async () => {
+  it('the «Показать фото» button lifts the blur and leaves the sound off', async () => {
     setSfwEnabled(true)
     const w = mountLb()
     await nextTick()
@@ -182,7 +182,7 @@ describe('lightbox video · revealing a masked video never turns the sound on', 
     const dialog = document.body.querySelector('.shared-lightbox') as HTMLElement
     expect(dialog.getAttribute('data-sfw-mask')).toBe('true')
 
-    await click(document.body.querySelector('[data-testid="sfw-plate-ok"]'))
+    await click(document.body.querySelector('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]'))
 
     expect(dialog.getAttribute('data-sfw-mask'), 'the picture is visible').toBe('false')
     expect((w.vm as any).videoVolume, 'reveal must not touch the volume').toBe(0)
@@ -205,7 +205,7 @@ describe('lightbox video · revealing a masked video never turns the sound on', 
     await nextTick()
     expect(hintOn(), 'nothing pulses before anything happens').toBe(false)
 
-    await click(document.body.querySelector('[data-testid="sfw-plate-ok"]'))
+    await click(document.body.querySelector('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]'))
 
     expect(hintOn(), 'the button is the thing to press, so the button pulses').toBe(true)
   })
@@ -234,7 +234,7 @@ describe('lightbox video · the hint itself', () => {
     mountLb()
     await nextTick()
 
-    await click(document.body.querySelector('[data-testid="sfw-plate-ok"]'))
+    await click(document.body.querySelector('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]'))
 
     const dialog = document.body.querySelector('.shared-lightbox') as HTMLElement
     expect(dialog.getAttribute('data-sfw-mask')).toBe('false')
@@ -245,7 +245,7 @@ describe('lightbox video · the hint itself', () => {
     setSfwEnabled(true)
     mountLb()
     await nextTick()
-    await click(document.body.querySelector('[data-testid="sfw-plate-ok"]'))
+    await click(document.body.querySelector('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]'))
     expect(hintOn()).toBe(true)
 
     await new Promise((resolve) => setTimeout(resolve, 600))

@@ -40,6 +40,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick, type App } from 'vue'
 
 import {
+  SFW_COPY,
   SFW_STORAGE_KEY,
   forgetReveal,
   isRevealed,
@@ -69,6 +70,10 @@ const GRID_CSS = stripSfcComments(readUi('GalleryGrid.vue'))
 const SIDEBAR_SFC = stripSfcComments(readUi('GallerySidebar.vue'))
 const SIDEBAR_CSS = stripSfcComments(readUi('GallerySidebar.css'))
 const LIGHTBOX_CSS = stripSfcComments(readLightbox())
+/** The tag panel — where the old root-keyed chip blur actually landed. */
+const PANEL_CSS = stripSfcComments(
+  readFileSync(join(process.cwd(), 'src', 'components', 'LightboxPanel.vue'), 'utf8'),
+)
 const CM_CSS = stripComments(
   readFileSync(join(process.cwd(), 'src', 'content-mgmt', 'style.css'), 'utf8'),
 )
@@ -680,25 +685,34 @@ describe('sfw · a reveal is forgotten when its item leaves the wall', () => {
 /* ── 7 · THE PLATE COMPONENT ITSELF ─────────────────────────────────────── */
 
 describe('sfw · SfwPlate', () => {
-  it('interactive renders one confirm button and emits on click', async () => {
+  it('interactive renders ONE button, and it names the action', async () => {
     const wrapper = track(mount(SfwPlate))
-    expect(wrapper.text()).toContain('Show photo')
-    const ok = wrapper.get('[data-testid="sfw-plate-ok"]')
-    expect(ok.text()).toBe('OK')
-    await ok.trigger('click')
+    expect(wrapper.text()).toBe('Show photo')
+
+    // The plate IS the control — no second, generic «ОК» under the label
+    // (owner, 2026-11-10: «просто сделай кнопку show foto, убери OK»).
+    const plate = wrapper.get('[data-testid="sfw-plate"]')
+    expect(plate.element.tagName).toBe('BUTTON')
+    expect(plate.attributes('type')).toBe('button')
+    expect(plate.attributes('data-interactive')).toBe('true')
+    // Exactly one control: the label is a span inside it, not a sibling button.
+    expect(wrapper.findAll('button')).toHaveLength(1)
+
+    await plate.trigger('click')
     expect(wrapper.emitted('reveal')).toHaveLength(1)
   })
 
   it('passive renders the hint and no button of its own', () => {
     const wrapper = track(mount(SfwPlate, { props: { interactive: false } }))
     expect(wrapper.find('button').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Show photo')
+    expect(wrapper.text()).toBe('Show photo')
+    expect(wrapper.get('[data-testid="sfw-plate"]').attributes('data-interactive')).toBe('false')
   })
 
-  it('accepts an overriding label pair', () => {
-    const wrapper = track(mount(SfwPlate, { props: { label: 'Hidden', buttonLabel: 'Show' } }))
+  it('accepts an overriding label', () => {
+    const wrapper = track(mount(SfwPlate, { props: { label: 'Hidden' } }))
     expect(wrapper.get('.sfw-plate__label').text()).toBe('Hidden')
-    expect(wrapper.get('[data-testid="sfw-plate-ok"]').text()).toBe('Show')
+    expect(wrapper.get('[data-testid="sfw-plate"]').text()).toBe('Hidden')
   })
 })
 
@@ -720,14 +734,17 @@ function mountLightbox(files: LightboxFile[] = LIGHTBOX_FILES): VueWrapper {
 }
 
 describe('sfw · the shared lightbox is masked on its own surface', () => {
-  it('shows the plate and the confirm button, with the media marked masked', () => {
+  it('shows the plate — one button, no «ОК» — with the media marked masked', () => {
     setSfwEnabled(true)
     const wrapper = mountLightbox()
 
     expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('true')
     expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(true)
-    const ok = wrapper.get('[data-testid="sfw-plate-ok"]')
-    expect(ok.text()).toBe('OK')
+    const plate = wrapper.get('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]')
+    expect(plate.element.tagName).toBe('BUTTON')
+    expect(plate.text()).toBe('Show photo')
+    // The sweep: no second press that repeats the action.
+    expect(wrapper.get('[data-testid="lightbox-sfw"]').findAll('button')).toHaveLength(1)
   })
 
   it('a tile reveal does not unblur the viewer', () => {
@@ -746,7 +763,7 @@ describe('sfw · the shared lightbox is masked on its own surface', () => {
     const before = wrapper.findAll('.tag-chip').map((chip) => chip.text())
     expect(before).toContain('tag1')
 
-    await wrapper.get('[data-testid="sfw-plate-ok"]').trigger('click')
+    await wrapper.get('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]').trigger('click')
     await nextTick()
 
     expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
@@ -755,7 +772,7 @@ describe('sfw · the shared lightbox is masked on its own surface', () => {
     expect(isSfwMasked(PATH_A, 'tile'), 'the wall keeps its own answer').toBe(true)
   })
 
-  it('the media and tag blurs are CSS on what is already loaded', () => {
+  it('the PHOTO is blurred and the tag chips are not — the rule is scoped to pixels', () => {
     // The media rule is a selector LIST, so the shared `cssBlock` (which wants the
     // selector immediately before `{`) does not apply; read the block directly.
     const mediaGroup = /data-sfw-mask='true'\] \.lightbox-media img,([\s\S]*?)\}/.exec(LIGHTBOX_CSS)?.[1] ?? ''
@@ -763,8 +780,31 @@ describe('sfw · the shared lightbox is masked on its own surface', () => {
     expect(mediaGroup).toMatch(/lightbox-media video/)
     expect(mediaGroup).toMatch(/filter:blur\(/)
 
-    const tags = cssBlock(LIGHTBOX_CSS, ".shared-lightbox[data-sfw-mask='true'] .tag-chip")
-    expect(declaration(tags, 'filter') ?? '').toMatch(/blur\(/)
+    // …and there is NO chip leg. This is the defect the owner reported: the blur
+    // was keyed on the ROOT attribute and frosted every chip in the panel, so he
+    // had to retype a tag to read it («теги НЕ НАДО БЛЮРИТЬ В ЛАЙТБОКСЕ»).
+    expect(LIGHTBOX_CSS, 'the root-keyed chip blur came back').not.toContain(".tag-chip{filter")
+    expect(LIGHTBOX_CSS).not.toContain("[data-sfw-mask='true'] .tag-chip")
+    expect(cssBlock(LIGHTBOX_CSS, ".shared-lightbox[data-sfw-mask='true'] .tag-chip")).toBe('')
+
+    // The panel's own sheet keeps no filter leg either, and its chips stay
+    // selectable text so a reader can copy a tag while the mode is on.
+    const chip = cssBlock(PANEL_CSS, '.tag-chip')
+    expect(chip, 'no .tag-chip rule in LightboxPanel.vue').not.toBe('')
+    expect(declaration(chip, 'transition')).toBe('opacity 0.15s')
+    expect(declaration(chip, 'filter')).toBeNull()
+    expect(declaration(chip, 'user-select')).toBe('text')
+  })
+
+  it('a TAG surface is never masked — a label is not a photograph', () => {
+    setSfwEnabled(true)
+    // No reveal, no rating, the mode fully on: a tag still comes back readable.
+    expect(isSfwMasked(PATH_A, 'tag')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tag', 'explicit')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tag', null)).toBe(false)
+    // …while the same file's picture on both picture surfaces is masked.
+    expect(isSfwMasked(PATH_A, 'tile', 'explicit')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox', 'explicit')).toBe(true)
   })
 })
 
@@ -844,7 +884,10 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
         lastBlock(LIGHTBOX_CSS, '.shared-lightbox .lightbox-media img'),
         'transition',
       ),
-    ).toBe('filter 180ms ease-out,opacity .3s ease')
+      // The blur leg is 180ms (the plate's entrance); the photo's own swap is
+      // 140ms (owner, 2026-11-10: «плавное, но быстрое»). Both sit in one list
+      // because this rule is what the mask and the navigation share.
+    ).toBe('filter 180ms ease-out,opacity 140ms ease-out,transform 140ms ease-out')
     expect(
       declaration(
         cssBlock(
@@ -899,37 +942,38 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
     document.documentElement.lang = 'ru'
     document.dispatchEvent(new CustomEvent('languageChanged'))
     expect(sfwCopy().label).toBe('Показать фото')
-    expect(sfwCopy().ok).toBe('ОК')
+    // The copy is ONE string. There used to be a second one («ОК») for a confirm
+    // button the plate no longer has — owner, 2026-11-10.
+    expect(Object.keys(sfwCopy())).toEqual(['label'])
   })
 })
 
-/* ── 11 · THE RATING: A FILE THE COLLECTION KNOWS IS SAFE IS NOT PLATED ──
+/* ── 11 · THE RATING: ONLY `explicit` (AND "NO ANSWER") IS PLATED ─────────
  *
  * `files.content_rating` is filled by a background job and `GET /api/gallery`
- * ships it per row as `rating`, so the mode stops guessing. Only `general` — the
- * bucket that means "safe anywhere" — goes unplated; everything else keeps the
- * mask, and an ABSENT rating keeps it too (fail closed, like `shared/perms.ts`).
+ * ships it per row as `rating`, so the mode stops guessing. Retuned 2026-11-10
+ * after the owner's «откровенно sfw арты имеют блюр»: `general`, `sensitive` and
+ * `questionable` are all drawn plain — those two middle bands ARE the "sfw art"
+ * he meant — and only `explicit` plus an ABSENT rating keeps the mask (fail
+ * closed, like `shared/perms.ts`).
+ *
+ * Live numbers behind the change (`sqlite3 -readonly`, 2981 rows, 2026-11-10):
+ * explicit 1506 · questionable 809 · sensitive 488 · general 84 · no rating 94.
+ * 1381 rows plain, 1600 plated.
  */
-describe('sfw · the rating suppresses the plate, and only for `general`', () => {
-  it('`general` is not masked on either surface', () => {
+describe('sfw · the rating suppresses the plate for every band but `explicit`', () => {
+  it('`general`, `sensitive` and `questionable` are not masked on either surface', () => {
     setSfwEnabled(true)
-    expect(isSfwMasked(PATH_A, 'tile', 'general')).toBe(false)
-    expect(isSfwMasked(PATH_A, 'lightbox', 'general')).toBe(false)
+    for (const rating of ['general', 'sensitive', 'questionable']) {
+      expect(isSfwMasked(PATH_A, 'tile', rating), rating).toBe(false)
+      expect(isSfwMasked(PATH_A, 'lightbox', rating), rating).toBe(false)
+    }
   })
 
-  it('`sensitive` still plates — "not explicit" is not "safe on a shared screen"', () => {
+  it('`explicit` still plates — that is the one band that claims more', () => {
     setSfwEnabled(true)
-    expect(isSfwMasked(PATH_A, 'tile', 'sensitive')).toBe(true)
-    expect(isSfwMasked(PATH_A, 'lightbox', 'sensitive')).toBe(true)
-    // The rule is deliberately NOT "anything but explicit": that would widen the
-    // mode past what the taxonomy claims, so the line sits at `general` alone.
-    expect(isSfwMasked(PATH_A, 'tile', 'general')).toBe(false)
-  })
-
-  it('`questionable` and `explicit` plate', () => {
-    setSfwEnabled(true)
-    expect(isSfwMasked(PATH_A, 'tile', 'questionable')).toBe(true)
     expect(isSfwMasked(PATH_A, 'tile', 'explicit')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox', 'explicit')).toBe(true)
   })
 
   it('an absent, empty or unknown rating plates — the mask fails closed', () => {
@@ -937,16 +981,19 @@ describe('sfw · the rating suppresses the plate, and only for `general`', () =>
     expect(isSfwMasked(PATH_A, 'tile', undefined), 'no argument at all').toBe(true)
     expect(isSfwMasked(PATH_A, 'tile', null), 'not classified yet').toBe(true)
     expect(isSfwMasked(PATH_A, 'tile', ''), 'empty string').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile', '   '), 'whitespace only').toBe(true)
     expect(isSfwMasked(PATH_A, 'tile', 'nsfw'), 'outside the taxonomy').toBe(true)
     expect(isSfwMasked(PATH_A, 'tile', 'unclassified')).toBe(true)
   })
 
-  it('a spaced or differently-cased `general` still counts as safe', () => {
+  it('a spaced or differently-cased label still counts', () => {
     // The backend writes the classifier's own lowercase label; the trim/lower is
     // for a payload that came through a JSON round-trip, not a second taxonomy.
     setSfwEnabled(true)
     expect(isSfwMasked(PATH_A, 'tile', ' general ')).toBe(false)
     expect(isSfwMasked(PATH_A, 'tile', 'GENERAL')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tile', ' Questionable ')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tile', 'EXPLICIT'), 'the plated band is not case-sensitive to dodge').toBe(true)
   })
 
   it('the switch off is never plated, whatever the rating says', () => {
@@ -970,10 +1017,10 @@ describe('sfw · the rating suppresses the plate, and only for `general`', () =>
 /* ── 12 · THE LIGHTBOX READS THE RATING OUT OF ITS PAYLOAD ──────────────── */
 
 describe('sfw · the lightbox takes the rating from the row it was opened with', () => {
-  it('a `general` file opens with no plate at all', () => {
+  it('a `questionable` file opens with no plate at all — «откровенно sfw арты»', () => {
     setSfwEnabled(true)
     const wrapper = mountLightbox([
-      { path: PATH_A, name: 'a.png', type: 'image', tags: 'tag1', rating: 'general' },
+      { path: PATH_A, name: 'a.png', type: 'image', tags: 'tag1', rating: 'questionable' },
     ])
 
     expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
@@ -981,6 +1028,15 @@ describe('sfw · the lightbox takes the rating from the row it was opened with',
     // The tags stay legible either way — the mask has never been a chip rule here
     // by accident, and a safe row is not an exception in the other direction.
     expect(wrapper.findAll('.tag-chip').map((chip) => chip.text())).toContain('tag1')
+  })
+
+  it('`sensitive` and `general` open plain too', () => {
+    setSfwEnabled(true)
+    for (const rating of ['general', 'sensitive']) {
+      const w = mountLightbox([{ path: PATH_A, name: 'a.png', type: 'image', rating }])
+      expect(w.get('.shared-lightbox').attributes('data-sfw-mask'), rating).toBe('false')
+      expect(w.find('[data-testid="lightbox-sfw"]').exists(), rating).toBe(false)
+    }
   })
 
   it('`explicit` still plates, and so does a row that carries no rating', () => {
@@ -1014,7 +1070,7 @@ describe('sfw · the plate is a gallery toolbar control', () => {
     const root = cssBlock(PLATE_SFC, '.sfw-plate')
     expect(root, 'no plate rule').not.toBe('')
     // 10px: inside the 8-10 the toolbar's own radius takes, and short of the
-    // pager card's 13 because this box is a label plus one button tall.
+    // pager card's 13 because this box is one control tall.
     expect(declaration(root, 'border-radius')).toBe('10px')
     // 8% of the primary, the gallery's edge colour — never the raw accent as a line.
     expect(declaration(root, 'border')).toBe('1px solid rgba(99, 102, 241, 0.08)')
@@ -1035,28 +1091,38 @@ describe('sfw · the plate is a gallery toolbar control', () => {
     expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate--passive .sfw-plate__label'), 'white-space')).toBe('nowrap')
   })
 
-  it('the confirm button is a `.gv-btn`, and presses into the selected plate', () => {
-    const btn = cssBlock(PLATE_SFC, '.sfw-plate__btn')
-    // Resting is transparent inside a `1px solid transparent` box, exactly as
-    // `.gv-btn` (`SettingsToolbar.css:166-175`), so no state can reflow the plate.
-    expect(declaration(btn, 'background')).toBe('transparent')
-    expect(declaration(btn, 'border')).toBe('1px solid transparent')
-    expect(declaration(btn, 'border-radius')).toBe('8px')
+  it('the action is ONE button: 22% edge at rest, indigo ink, paint-only press', () => {
+    const action = cssBlock(PLATE_SFC, '.sfw-plate--action')
+    // At rest it must read as a control, not a caption — `.gv-btn:hover`'s edge.
+    expect(declaration(action, 'border-color')).toBe('rgba(99, 102, 241, 0.22)')
+    // `--v2c-on-primary-container`, the selected plate's ink: 10.9:1 on the fill.
+    expect(declaration(action, 'color')).toBe('#d6d7ff')
+    expect(declaration(action, 'cursor')).toBe('pointer')
+    // 34px, the toolbar's own control height plus its 1px box.
+    expect(declaration(action, 'min-height')).toBe('34px')
 
-    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate__btn:hover'), 'border-color')).toBe(
-      'rgba(99, 102, 241, 0.22)',
+    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate--action:hover'), 'border-color')).toBe(
+      'rgba(99, 102, 241, 0.45)',
     )
-
-    // `SettingsToolbar.css:229-236`, the owner's "the selected control wears the
-    // pager's plate" rule: `primary-container` wash + `on-primary-container` ink.
-    const pressed = cssBlock(PLATE_SFC, '.sfw-plate__btn:active')
-    expect(declaration(pressed, 'background')).toBe('rgba(99, 102, 241, 0.12)')
-    expect(declaration(pressed, 'color')).toBe('#d6d7ff')
-    expect(declaration(pressed, 'border-color')).toBe('rgba(99, 102, 241, 0.22)')
-
-    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate__btn:focus-visible'), 'outline')).toBe(
+    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate--action:active'), 'background')).toBe('#12131b')
+    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate--action:focus-visible'), 'outline')).toBe(
       '2px solid #6366f1',
     )
+
+    // The press is PAINT, not geometry: the toolbar it mirrors states a press in
+    // colour, not in size, so no state of this plate may carry a transform.
+    expect(cssBlock(PLATE_SFC, '.sfw-plate--action:active')).not.toContain('transform')
+    expect(cssBlock(PLATE_SFC, '.sfw-plate--action:hover')).not.toContain('transform')
+    expect(PLATE_SFC).not.toContain('scale(0.97)')
+  })
+
+  it('has exactly one control, and no «ОК» anywhere', () => {
+    // The owner's sweep: «просто сделай кнопку show foto, убери OK везде».
+    const template = PLATE_SFC.slice(PLATE_SFC.indexOf('<template>'), PLATE_SFC.indexOf('</template>'))
+    expect(template.match(/<button/g) ?? [], 'more than one button in the plate').toHaveLength(1)
+    expect(template).not.toContain('sfw-plate-ok')
+    expect(PLATE_SFC.toUpperCase(), 'an «ОК» label came back').not.toContain('>ОК<')
+    expect(SFW_COPY.ru.label).toBe('Показать фото')
   })
 
   it('declares no motion the reduced-motion gate does not cover', () => {
@@ -1064,10 +1130,82 @@ describe('sfw · the plate is a gallery toolbar control', () => {
     expect(gate, 'the plate lost its reduced-motion gate').not.toBe('')
     expect(declaration(gate, 'animation')).toBe('none')
     expect(declaration(gate, 'transition')).toBe('none')
+  })
+})
 
-    // The press is PAINT, not geometry: the old `scale(0.97)` on `:active` is gone
-    // because the toolbar it mirrors states a press in colour, not in size.
-    expect(PLATE_SFC).not.toContain('scale(0.97)')
-    expect(cssBlock(PLATE_SFC, '.sfw-plate__btn:active')).not.toContain('transform')
+/* ── 14 · THE PHOTO SWAP: 140ms OF OPACITY, NO SLIDE ────────────────────────
+ *
+ * Owner, 2026-11-10: «анимация переключения фото в лайтбоксе очень дёрнутая, я
+ * хочу что то плавное, но быстрое». The old change was a ±30px slide of the
+ * whole media column (toolbar included) PLUS a `transition: none` / forced
+ * reflow / inline-style dance re-applied on every load. The assertions below pin
+ * the replacement as CSS DECLARATIONS and as the ABSENCE of the slide machinery;
+ * happy-dom paints nothing, so they prove the numbers, never the pixels.
+ */
+describe('sfw · the lightbox photo swap is a short fade, not a slide', () => {
+  /** Everything before the reduced-motion gate — where the ramps are declared. */
+  function beforeGate(src: string): string {
+    const at = src.indexOf('@media (prefers-reduced-motion')
+    return at < 0 ? src : src.slice(0, at)
+  }
+
+  it('the media column ramps opacity at 140ms and never transforms', () => {
+    const rule = lastBlock(beforeGate(LIGHTBOX_CSS), '.shared-lightbox .lightbox-media')
+    const transition = declaration(rule, 'transition') ?? ''
+    expect(transition).toContain('opacity 140ms ease-out')
+    expect(transition, 'the column must not animate a transform — it drags the toolbar').not.toContain('transform')
+    // 140ms sits inside the 120-180ms the owner asked for; 400ms stays only on the
+    // load glow, which is not a navigation.
+    expect(transition).toContain('background .4s ease')
+  })
+
+  it('the incoming photograph fades and scales by under 1% — no slide, no bounce', () => {
+    const base = cssBlock(LIGHTBOX_CSS, '.lb-img-wrap img')
+    expect(declaration(base, 'transition')).toBe('opacity 140ms ease-out,transform 140ms ease-out')
+    expect(declaration(base, 'transform')).toBe('scale(.994)')
+    // `[loaded]` is set by `onImgLoad`, i.e. the frame the bytes decode: the fade
+    // never delays the photograph.
+    expect(cssBlock(LIGHTBOX_CSS, '.lb-img-wrap img[loaded]')).toContain('opacity:1')
+    expect(cssBlock(LIGHTBOX_CSS, '.lb-img-wrap img[loaded]')).toContain('transform:none')
+    expect(base).not.toContain('translate')
+  })
+
+  it('the slide is GONE: no class, no rule, no reflow trick', () => {
+    expect(LIGHTBOX_CSS).not.toContain('.slide-next')
+    expect(LIGHTBOX_CSS).not.toContain('.slide-prev')
+    expect(LIGHTBOX_CSS).not.toContain('applySlideIn')
+    expect(LIGHTBOX_CSS, 'the media column is translated again').not.toMatch(
+      /lightbox-media\.nav-fading[^{]*\{[^}]*translateX/,
+    )
+  })
+
+  it('reduced motion makes it an instant swap, and the mask still applies', () => {
+    const gate = atRuleBody(LIGHTBOX_CSS, '@media (prefers-reduced-motion: reduce)')
+    expect(gate).not.toBe('')
+    expect(gate).toContain('.lb-img-wrap img')
+    expect(gate).toContain('transition:none')
+    // The gate kills the motion, never the mode: no display/visibility switch.
+    expect(gate).not.toContain('display:none')
+    expect(gate).not.toContain('visibility:hidden')
+    // …and the blur selector itself is outside the gate.
+    expect(LIGHTBOX_CSS).toContain("[data-sfw-mask='true'] .lightbox-media img")
+  })
+
+  it('the gallery spread and the comic reader ride the same window', () => {
+    const gallery = stripSfcComments(
+      readFileSync(join(process.cwd(), 'src', 'components', 'LightboxGallery.vue'), 'utf8'),
+    )
+    expect(declaration(lastBlock(gallery, '.gal-spread'), 'transition')).toBe('opacity 140ms ease-out')
+    expect(declaration(lastBlock(beforeGate(gallery), '.gal-single-img'), 'transition')).toBe(
+      'opacity 140ms ease-out, transform 140ms ease-out',
+    )
+    const comic = stripSfcComments(
+      readFileSync(join(process.cwd(), 'src', 'shared', 'viewer', 'ComicViewer.vue'), 'utf8'),
+    )
+    // 160ms, opacity + 1.5% scale, and NO vertical travel: the 10px `translateY`
+    // that used to be here read as a bounce on every page step.
+    expect(comic).toContain('animation: cvPageIn 160ms ease-out')
+    expect(comic).not.toMatch(/@keyframes cvPageIn\s*\{[^}]*translateY/)
+    expect(atRuleBody(comic, '@media (prefers-reduced-motion: reduce)')).toContain('animation: none !important')
   })
 })

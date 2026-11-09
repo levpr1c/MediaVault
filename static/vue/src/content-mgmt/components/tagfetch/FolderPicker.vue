@@ -6,7 +6,9 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AnimatePresence, motion } from 'motion-v'
 import { PhFolderOpen, PhCaretDown, PhCaretRight, PhCircleNotch, PhWarningCircle } from '@phosphor-icons/vue'
+import { useModalMotion } from '../../../shared/modal/useModalMotion'
 
 const props = defineProps<{
   modelValue: string
@@ -26,6 +28,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+/* Один motion-диалект на всё модальное семейство (см. shared/modal/useModalMotion).
+   Здесь — пресет `popover`: та же кривая, что у модалок, но 150 ms и без scale. */
+const modalMotion = useModalMotion()
 
 interface FolderOption {
   /** Display label: `/ <basename>` for media_dir, rel_path for subfolders. */
@@ -129,8 +135,11 @@ watch(showDropdown, (open) => {
         <PhWarningCircle :size="13" :aria-hidden="true" />
         {{ t('cm.tagfetch.loadFailed') }}
       </span>
-<Transition name="fp-dd">
-          <div v-if="showDropdown" class="fp-dd-list glass-panel">
+<AnimatePresence>
+          <motion.div
+            v-if="showDropdown" key="fp-dd" class="fp-dd-list glass-panel"
+            v-bind="modalMotion.popover.value"
+          >
           <div v-if="loading" class="fp-dd-loading">
             <PhCircleNotch :size="14" class="fp-spin" :aria-hidden="true" />
             <span>{{ t('cm.tagfetch.loadingDirs') }}</span>
@@ -147,8 +156,8 @@ watch(showDropdown, (open) => {
               {{ option.label }}
             </button>
           </template>
-        </div>
-      </Transition>
+        </motion.div>
+      </AnimatePresence>
     </div>
 
     <!-- Breadcrumb navigation -->
@@ -260,6 +269,7 @@ watch(showDropdown, (open) => {
   overflow-y: auto;
   border-radius: var(--radius-panel);
   box-shadow: var(--glass-shadow-lift);
+  transform-origin: top center;
 }
 
 .fp-dd-item {
@@ -313,20 +323,9 @@ watch(showDropdown, (open) => {
   color: var(--accent-hover);
 }
 
-.fp-dd-enter-active,
-.fp-dd-leave-active {
-  transition: opacity 0.15s ease, transform 0.15s ease;
-}
-
-.fp-dd-enter-from,
-.fp-dd-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
+/* Вход/выход анимирует AnimatePresence + shared/modal/useModalMotion.ts
+   (пресет `popover`). Reduce-блок остаётся ради спиннера загрузки. */
 @media (prefers-reduced-motion: reduce) {
-  .fp-dd-enter-active,
-  .fp-dd-leave-active,
   .fp-spin {
     transition: none !important;
     animation: none !important;

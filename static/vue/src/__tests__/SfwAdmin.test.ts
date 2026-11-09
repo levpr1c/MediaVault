@@ -403,9 +403,13 @@ describe('sfw · the file viewer preview', () => {
     const layer = document.body.querySelector('[data-testid="cv-sfw"]')
     expect(layer).not.toBeNull()
 
-    const ok = document.body.querySelector('[data-testid="sfw-plate-ok"]') as HTMLButtonElement
-    expect(ok).not.toBeNull()
-    ok.click()
+    // ONE control, and it names the action (owner, 2026-11-10: «убери OK»).
+    const reveal = document.body.querySelector(
+      '[data-testid="cv-sfw"] [data-testid="sfw-plate"][data-interactive="true"]',
+    ) as HTMLButtonElement
+    expect(reveal, 'the comic reader has no reveal button').not.toBeNull()
+    expect(reveal.tagName).toBe('BUTTON')
+    reveal.click()
     await nextTick()
 
     expect(isSfwMasked(PIC)).toBe(false)

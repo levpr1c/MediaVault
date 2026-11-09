@@ -41,6 +41,7 @@ import {
   PhWarningCircle,
   PhX,
 } from '@phosphor-icons/vue'
+import { AnimatePresence, motion } from 'motion-v'
 import MasonryWall from '../../components/masonry-wall.vue'
 import ComicPageViewer from '../components/ComicPageViewer.vue'
 import PageFilmstrip from '../components/comics/PageFilmstrip.vue'
@@ -53,9 +54,13 @@ import { useComicsStore } from '../stores/useComicsStore'
 import { useComicsJob } from '../composables/useComicsJob'
 import { useMergeSelection } from '../composables/useMergeSelection'
 import { errorText, notify, readApiError } from '../utils'
+import { useModalMotion } from '../../shared/modal/useModalMotion'
 
 const { t } = useI18n()
 const store = useComicsStore()
+
+/* Один motion-диалект на всё модальное семейство (см. shared/modal/useModalMotion). */
+const modalMotion = useModalMotion()
 const { mergeSel, toggleMergeSel, isMergeSel, merging, mergeSelected } =
   useMergeSelection({ t, notify, errorText, mergeComics: (ids) => store.merge(ids) })
 const { jobRunning, jobProgress, startJob, stopJob } =
@@ -661,9 +666,14 @@ defineExpose({ openPageViewer, comicThumb })
 
     <!-- ── Edit modal ── -->
     <Teleport to="body">
-      <Transition name="cmce-modal">
-        <div v-if="modalOpen" class="cmce-backdrop" @click.self="closeModal">
-          <div class="cmce-panel" role="dialog" aria-modal="true">
+      <AnimatePresence>
+        <motion.div
+          v-if="modalOpen" key="cmce" class="cmce-backdrop" v-bind="modalMotion.overlay.value"
+          @click.self="closeModal"
+        >
+          <motion.div
+            class="cmce-panel" role="dialog" aria-modal="true" v-bind="modalMotion.panel.value"
+          >
             <header class="cmce-header">
               <input
                 v-model="editingTitle"
@@ -828,9 +838,9 @@ defineExpose({ openPageViewer, comicThumb })
                 {{ modalSaving ? t('cm.common.saving') : t('cm.common.save') }}
               </button>
             </footer>
-          </div>
-        </div>
-      </Transition>
+          </motion.div>
+        </motion.div>
+      </AnimatePresence>
     </Teleport>
 
     <!-- ── Single-page preview ── -->
@@ -1573,35 +1583,13 @@ defineExpose({ openPageViewer, comicThumb })
   flex: 1;
 }
 
-/* Modal transition */
-.cmce-modal-enter-active,
-.cmce-modal-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.cmce-modal-enter-active .cmce-panel,
-.cmce-modal-leave-active .cmce-panel {
-  transition: transform 0.2s ease;
-}
-
-.cmce-modal-enter-from,
-.cmce-modal-leave-to {
-  opacity: 0;
-}
-
-.cmce-modal-enter-from .cmce-panel,
-.cmce-modal-leave-to .cmce-panel {
-  transform: scale(0.985);
-}
-
+/* Modal transition → shared/modal/useModalMotion.ts
+   Семейство `cmce-modal-enter-*` удалено (вход/выход — AnimatePresence);
+   reduce-блок остаётся ради спиннеров, полосы прогресса и hover-переходов. */
 @media (prefers-reduced-motion: reduce) {
   .cm-comics-job-spin,
   .cm-comics-job-fill,
   .cmce-spin,
-  .cmce-modal-enter-active,
-  .cmce-modal-leave-active,
-  .cmce-modal-enter-active .cmce-panel,
-  .cmce-modal-leave-active .cmce-panel,
   .cm-comic-card,
   .cm-comic-toolbar,
   .cm-comic-mergesel,

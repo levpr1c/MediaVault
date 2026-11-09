@@ -24,8 +24,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { PhArrowUpRight, PhCircleNotch, PhWarning, PhX } from '@phosphor-icons/vue'
+import { AnimatePresence } from 'motion-v'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import ModalShell from '../../shared/modal/ModalShell.vue'
+import { useModalMotion } from '../../shared/modal/useModalMotion'
 import type { Comic, ComicPage } from '../stores/useMediaVaultStore'
 
 const props = defineProps<{
@@ -39,6 +41,9 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const { t } = useI18n()
+
+/* Один motion-диалект на всё модальное семейство (см. shared/modal/useModalMotion). */
+const modalMotion = useModalMotion()
 
 type LoadState = 'idle' | 'loading' | 'ready' | 'not-found' | 'error'
 
@@ -137,9 +142,10 @@ watch(
 
 <template>
   <Teleport to="body">
-    <Transition name="cmv-modal">
+    <AnimatePresence>
       <ModalShell
-        v-if="comic" overlay-class="cmv-backdrop" panel-class="cmv-panel"
+        v-if="comic" key="cmv" :motion-preset="modalMotion"
+        overlay-class="cmv-backdrop" panel-class="cmv-panel"
         :close-on-backdrop="true" :dialog-label="displayTitle" @close="close"
       >
           <!-- ── Шапка: заголовок + «open as page» + закрыть ── -->
@@ -190,7 +196,7 @@ watch(
             />
           </div>
       </ModalShell>
-    </Transition>
+    </AnimatePresence>
   </Teleport>
 </template>
 
@@ -336,35 +342,12 @@ watch(
   min-height: 0;
 }
 
-/* ─── Transition (модалка) ─── */
-.cmv-modal-enter-active,
-.cmv-modal-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.cmv-modal-enter-active .cmv-panel,
-.cmv-modal-leave-active .cmv-panel {
-  transition: transform 0.2s ease;
-}
-
-.cmv-modal-enter-from,
-.cmv-modal-leave-to {
-  opacity: 0;
-}
-
-.cmv-modal-enter-from .cmv-panel,
-.cmv-modal-leave-to .cmv-panel {
-  transform: scale(0.985);
-}
-
+/* ─── Transition (модалка) → shared/modal/useModalMotion.ts ───
+   Семейство `cmv-modal-enter-*` удалено (вход/выход — AnimatePresence).
+   Reduce-блок остаётся ради спиннера загрузки. */
 @media (prefers-reduced-motion: reduce) {
-  .cmv-modal-enter-active,
-  .cmv-modal-leave-active,
-  .cmv-modal-enter-active .cmv-panel,
-  .cmv-modal-leave-active .cmv-panel,
   .cmv-spin {
     animation: none !important;
-    transition: none !important;
   }
 }
 </style>

@@ -46,6 +46,29 @@ SETTINGS_FILE = os.path.join(SETTINGS_DIR, 'settings.json')
 META_TAGS = {'sound', 'animated', 'photo', 'video', 'gif'}
 ASPECT_RATIO_RE = re.compile(r'^\d+:\d+$')
 
+# Aspect-ratio auto tags exist in TWO shapes on this tree's data: the current
+# `W:H` (`media_helpers.get_aspect_ratio_tag` → `2979:4096`) and the LEGACY
+# `ratio:W:H`, which an earlier generation wrote into `tag_category_members` as
+# `meta` (9 rows survive; zero rows of `files.tags` carry the prefix any more).
+# Both are META — neither is a content tag — so ONE predicate owns the question
+# and every consumer asks it instead of re-deriving the shape. Measured
+# 2026-11-10: 128 distinct aspect tags across 168 rows of `files.tags`, of which
+# only 5 ever got a category row (and one of those is `general`, i.e. wrong).
+ASPECT_RATIO_TAG_RE = re.compile(r'^(?:ratio:)?\d+:\d+$')
+
+
+def is_meta_tag(tag: str) -> bool:
+    """True when the token says something ABOUT the file, not about its content.
+
+    `photo`/`video`/`sound`/`animated`/`gif` are the named ones; the aspect-ratio
+    token is derived per row from `width`/`height` and is the same class of fact.
+    A UI that renders `files.tags` as chips must drop these, or ~96% of the live
+    corpus shows a pointless `photo` pill (root KB, "DATA FACTS").
+    """
+    token = (tag or '').strip().lower()
+    return token in META_TAGS or bool(ASPECT_RATIO_TAG_RE.match(token))
+
+
 API_DELAY = 1.0
 
 

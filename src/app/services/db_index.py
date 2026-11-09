@@ -28,14 +28,16 @@ from datetime import UTC, datetime
 
 from sqlalchemy import text
 
-from ..config import META_TAGS
+from ..config import is_meta_tag
 from ..tasks.content_search_helpers import _get_auto_tags
 from .media_helpers import compute_dhash, get_aspect_ratio_tag, get_image_dimensions
 
-# The aspect-ratio auto tag is NOT in config.META_TAGS: it is derived per row by
-# media_helpers.get_aspect_ratio_tag(w, h) → '16:9'. database._has_non_meta_tags
-# exempts it with the same regex, and so does media_helpers._UNTAGGED_SQL.
-_ASPECT_RATIO_TOKEN_RE = re.compile(r'^\d+:\d+$')
+# The aspect-ratio auto tag is derived per row by
+# media_helpers.get_aspect_ratio_tag(w, h) → '16:9', so it is not a literal in
+# config.META_TAGS. The PREDICATE that decides "meta or content" is
+# config.is_meta_tag(), and the SQL twin is media_helpers._TAG_SURVIVES_SQL; this
+# module used to carry a third copy of the regex and that is how the legacy
+# `ratio:` shape drifted out of agreement between them.
 
 # Raw download `source` → canonical `files.source_site` (gallery-vue W5-T20,
 # recon branch A: site is known at write time, rating is not).
@@ -81,7 +83,7 @@ def meta_only_tags(tags: str | None) -> str:
         token = raw.strip()
         if not token or token in kept:
             continue
-        if token not in META_TAGS and not _ASPECT_RATIO_TOKEN_RE.match(token):
+        if not is_meta_tag(token):
             continue
         kept.append(token)
     return ','.join(kept)

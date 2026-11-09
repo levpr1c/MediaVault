@@ -565,6 +565,11 @@ _TAG_SURVIVES_SQL = (
     " SELECT 1 FROM _sp"
     " WHERE TRIM(_sp._tok) <> ''"
     " AND LOWER(TRIM(_sp._tok)) NOT IN ('sound', 'animated', 'photo', 'video', 'gif')"
+    # The LEGACY `ratio:W:H` shape: nothing in `files.tags` carries it any more
+    # (measured 2026-11-10 — 0 rows), but `tag_category_members` still holds 9 of
+    # them as `meta`, so the predicate states the rule rather than the current
+    # data. `config.is_meta_tag()` is the Python twin of this whole clause.
+    " AND LOWER(TRIM(_sp._tok)) NOT LIKE 'ratio:%'"
     " AND NOT (TRIM(_sp._tok) NOT GLOB '*[^0-9:]*'"
     "   AND (LENGTH(TRIM(_sp._tok)) - LENGTH(REPLACE(TRIM(_sp._tok), ':', ''))) = 1"
     "   AND LENGTH(TRIM(_sp._tok)) >= 3)"

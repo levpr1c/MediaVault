@@ -34,7 +34,7 @@ from sqlalchemy import text
 
 from sources import get as get_source
 
-from ..config import META_TAGS, load_settings
+from ..config import is_meta_tag, load_settings
 from ..database import get_async_session
 from ..logging_setup import get_logger
 
@@ -159,7 +159,7 @@ def select_top_tags(
     per_category = max(1, per_category)
     groups: dict[str, list[tuple[str, int]]] = {}
     for tag, count in counts.items():
-        if tag.lower() in META_TAGS:
+        if is_meta_tag(tag):
             continue
         groups.setdefault(categories.get(tag, 'uncategorized'), []).append((tag, count))
 
@@ -188,7 +188,7 @@ def select_top_tags(
 
     if len(picked) < limit:
         leftovers = sorted(
-            ((tag, count) for tag, count in counts.items() if tag not in seen and tag.lower() not in META_TAGS),
+            ((tag, count) for tag, count in counts.items() if tag not in seen and not is_meta_tag(tag)),
             key=lambda item: (-item[1], item[0].lower()),
         )
         for tag, count in leftovers:
@@ -215,7 +215,7 @@ def match_local_tags(
     found = [
         {'tag': tag, 'category': categories.get(tag, 'uncategorized'), 'count': counts.get(tag, 0)}
         for tag in names
-        if tag.lower() not in META_TAGS
+        if not is_meta_tag(tag)
     ]
     found.sort(key=lambda item: (-item['count'], item['tag'].lower()))
     return found[:limit]
@@ -378,7 +378,7 @@ async def _load_tag_counts() -> dict[str, int]:
     counts: dict[str, int] = {}
     for (raw,) in rows:
         for tag in _split_tags(raw):
-            if tag.lower() in META_TAGS:
+            if is_meta_tag(tag):
                 continue
             counts[tag] = counts.get(tag, 0) + 1
     return counts

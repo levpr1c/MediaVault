@@ -1,4 +1,6 @@
 import { isRef, onUnmounted, toValue, watch, type MaybeRef, type Ref } from 'vue'
+import { animate } from 'motion-v'
+import type { AnimationPlaybackControls } from 'motion-v'
 
 /**
  * useCountUp — «добегающий» счётчик до значения.
@@ -7,6 +9,10 @@ import { isRef, onUnmounted, toValue, watch, type MaybeRef, type Ref } from 'vue
  * threshold 0.4); после завершения observer отключается (unobserve). Без
  * поддержки IO (старые браузеры) — мгновенная установка финального значения.
  *
+ * Сам твин исполняет motion-v (`animate(from, to, {duration, ease, onUpdate})`),
+ * а не самописный rAF-цикл: кадры планирует движок, `onUpdate` пишет
+ * отформатированное число в `textContent`. Кривая прежняя — easeOutCubic.
+ *
  * Формат числа — Intl.NumberFormat(переданная locale): локаль НЕ хардкодится,
  * вызывающая сторона передаёт активную локаль i18n (T5). Количество дробных
  * знаков выводится из целевого значения: целое — без дробной части, иначе до 2.
@@ -14,7 +20,7 @@ import { isRef, onUnmounted, toValue, watch, type MaybeRef, type Ref } from 'vue
  * Значение может быть реактивным (MaybeRef<number>): если оно меняется после
  * завершения анимации — счётчик перезапускается с текущего отображённого числа.
  *
- * rAF отменяется в cleanup (onUnmounted) — нет утечек при навигации между вью.
+ * Твин останавливается в cleanup (onUnmounted) — нет утечек при навигации между вью.
  */
 
 export interface CountUpOptions {
@@ -46,7 +52,7 @@ export function useCountUp(
   const locale = options.locale
 
   let observer: IntersectionObserver | null = null
-  let rafId = 0
+  let controls: AnimationPlaybackControls | null = null
   let animating = false
   /** Первый запуск уже произошёл (элемент был виден хотя бы раз). */
   let started = false
@@ -54,14 +60,14 @@ export function useCountUp(
   let displayed = 0
 
   function cancelAnimation(): void {
-    if (rafId) cancelAnimationFrame(rafId)
-    rafId = 0
+    controls?.stop()
+    controls = null
     animating = false
   }
 
-  function animate(el: HTMLElement, to: number): void {
+  function animateTo(el: HTMLElement, to: number): void {
     cancelAnimation()
-    // prefers-reduced-motion: без rAF — мгновенно в значение (защита и для
+    // prefers-reduced-motion: без твина — мгновенно в значение (защита и для
     // рестартов по watch(value) после загрузки данных).
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       el.textContent = createFormatter(to, locale).format(to)
@@ -73,25 +79,23 @@ export function useCountUp(
     }
     const formatter = createFormatter(to, locale)
     const from = displayed
-    const t0 = performance.now()
     animating = true
-    const tick = (now: number): void => {
-      const p = Math.min(1, (now - t0) / duration)
-      const cur = from + (to - from) * easeOutCubic(p)
-      el.textContent = formatter.format(cur)
-      displayed = cur
-      if (p < 1) {
-        rafId = requestAnimationFrame(tick)
-        return
-      }
-      rafId = 0
-      animating = false
-      started = true
-      // После завершения наблюдатель больше не нужен.
-      observer?.disconnect()
-      observer = null
-    }
-    rafId = requestAnimationFrame(tick)
+    controls = animate(from, to, {
+      duration: duration / 1000,
+      ease: easeOutCubic,
+      onUpdate: (latest: number) => {
+        el.textContent = formatter.format(latest)
+        displayed = latest
+      },
+      onComplete: () => {
+        controls = null
+        animating = false
+        started = true
+        // После завершения наблюдатель больше не нужен.
+        observer?.disconnect()
+        observer = null
+      },
+    })
   }
 
   function onIntersect(entries: IntersectionObserverEntry[]): void {
@@ -100,7 +104,7 @@ export function useCountUp(
       const el = targetRef.value
       if (!el) return
       observer?.unobserve(entry.target)
-      animate(el, toValue(value))
+      animateTo(el, toValue(value))
     }
   }
 
@@ -142,7 +146,7 @@ export function useCountUp(
     watch(value, (next) => {
       const el = targetRef.value
       if (!el) return
-      if (started || animating) animate(el, next)
+      if (started || animating) animateTo(el, next)
     })
   }
 

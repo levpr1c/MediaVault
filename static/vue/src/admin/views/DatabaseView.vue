@@ -16,7 +16,7 @@ import { useSSE } from '../composables/useSSE'
 import { useRegenThumbnails } from '../composables/useRegenThumbnails'
 import { useRehash } from '../composables/useRehash'
 import { useDbTools } from '../composables/useDbTools'
-import { useSfwClassify } from '../composables/useSfwClassify'
+import { DISTRIBUTION_KEYS, RATING_KEYS, useSfwClassify } from '../composables/useSfwClassify'
 import DuplicatesModal from '../components/DuplicatesModal.vue'
 import SamplesModal from '../components/SamplesModal.vue'
 import VaultCard from '../components/VaultCard.vue'
@@ -48,9 +48,16 @@ const {
   status: sfwStatus, busy: sfwBusy, error: sfwError, running: sfwRunning,
   percent: sfwPercent, progressText: sfwProgress, etaText: sfwEta,
   counts: sfwCounts, tagger: sfwTagger,
-  refresh: refreshSfw, startRun: startSfw, cancelRun: cancelSfw,
-  setAuto: setSfwAuto, stopPolling: stopSfwPoll,
+  distribution: sfwDistribution, hasDistribution: sfwHasDistribution,
+  runReadout: sfwRunReadout,
+  startRun: startSfw, cancelRun: cancelSfw,
+  setAuto: setSfwAuto, startPolling: startSfwPoll, stopPolling: stopSfwPoll,
 } = useSfwClassify({ t, notify, readError, errorText })
+
+/* Ключи рендерятся фиксированным списком: порядок словаря с сервера — не
+   контракт, а «general/sensitive/questionable/explicit» — он. */
+const sfwRatingKeys = RATING_KEYS
+const sfwDistributionKeys = DISTRIBUTION_KEYS
 
 const sfwSourceLabel = computed(() => {
   const { model = 0, tags = 0 } = sfwStatus.value.sources
@@ -292,7 +299,10 @@ onMounted(() => {
   void loadSettings()
   void checkMount()
   startScanProgress()
-  void refreshSfw()
+  // Опрос статуса живёт, пока открыта вью: прогон может стартовать НЕ отсюда
+  // (авто-старт сервера, соседняя вкладка), и снимок «один раз при открытии»
+  // показывал бы устаревшие числа — ровно этот дефект и увидел владелец.
+  startSfwPoll()
 })
 
 onBeforeUnmount(() => {
@@ -399,20 +409,51 @@ onBeforeUnmount(() => {
         {{ sfwError }}
       </div>
 
-      <div class="db-sfw-results">
-        <span class="db-sfw-results-label">{{ t('admin.database.sfwLastRun') }}:</span>
+      <!-- Что в БД ПРЯМО СЕЙЧАС: живой GROUP BY files.content_rating с сервера.
+           Рисуется всегда, независимо от прогона, — именно этой строки не хватало,
+           и панель показывала нули прогона как будто это состояние библиотеки. -->
+      <div v-if="sfwHasDistribution" class="db-sfw-results db-sfw-library" data-sfw-distribution>
+        <span class="db-sfw-results-label">{{ t('admin.database.sfwLibrary') }}:</span>
         <span
-          v-for="(value, key) in sfwCounts"
+          v-for="key in sfwDistributionKeys"
           :key="key"
           class="db-sfw-chip"
+          :class="{ 'db-sfw-chip-empty': key === 'unrated' }"
           :data-rating="key"
         >
-          <span class="db-sfw-chip-n">{{ value }}</span>
+          <span class="db-sfw-chip-n">{{ sfwDistribution[key] ?? 0 }}</span>
           {{ t('admin.database.sfwRating_' + key) }}
         </span>
-        <span class="db-sfw-results-total" v-if="sfwStatus.classified">
-          {{ t('admin.database.sfwDone') }}: {{ sfwStatus.classified }}
-          <template v-if="sfwStatus.errors"> · {{ sfwStatus.errors }} err</template>
+      </div>
+
+      <!-- Счётчики ЭТОГО прогона. Нули до первого кадра и после рестарта не
+           печатаем: вместо них — честная фраза о том, что прогона не было. -->
+      <div class="db-sfw-results db-sfw-last-run" data-sfw-last-run>
+        <span class="db-sfw-results-label">{{ t('admin.database.sfwLastRun') }}:</span>
+        <template v-if="sfwRunReadout === 'counts'">
+          <span
+            v-for="key in sfwRatingKeys"
+            :key="key"
+            class="db-sfw-chip"
+            :data-rating="key"
+          >
+            <span class="db-sfw-chip-n">{{ sfwCounts[key] ?? 0 }}</span>
+            {{ t('admin.database.sfwRating_' + key) }}
+          </span>
+          <span class="db-sfw-results-total">
+            {{ t('admin.database.sfwDone') }}: {{ sfwStatus.classified }}
+            <template v-if="sfwStatus.skipped"> · {{ sfwStatus.skipped }} {{ t('admin.database.sfwSkipped') }}</template>
+            <template v-if="sfwStatus.errors"> · {{ sfwStatus.errors }} err</template>
+          </span>
+        </template>
+        <span v-else-if="sfwRunReadout === 'warming'" class="db-sfw-run-note db-sfw-run-warming">
+          {{ t('admin.database.sfwRunWarming') }}
+        </span>
+        <span v-else-if="sfwRunReadout === 'skipped'" class="db-sfw-run-note db-sfw-run-skipped">
+          {{ t('admin.database.sfwRunSkipped', { n: sfwStatus.skipped, total: sfwStatus.total }) }}
+        </span>
+        <span v-else class="db-sfw-run-note db-sfw-run-none">
+          {{ t('admin.database.sfwRunNone') }}
         </span>
       </div>
 
@@ -860,6 +901,27 @@ onBeforeUnmount(() => {
 
 .db-sfw-chip[data-rating='general'] .db-sfw-chip-n {
   color: var(--success);
+}
+
+/* «без рейтинга» — не класс модели, а строка без решения: не подсвечиваем
+   цветом статуса, но и не прячем (иначе сумма чипов не сойдётся с базой). */
+.db-sfw-chip-empty {
+  border-style: dashed;
+  color: var(--text2);
+}
+
+.db-sfw-library {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Строка «последний прогон» без чисел: нули прогона под видом фактов — это и
+   был дефект панели. */
+.db-sfw-run-note {
+  color: var(--text2);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .db-sfw-weakness {

@@ -8,6 +8,16 @@ import type { NotifyOptions, NotifyType } from '../../shared/notify'
  * только поллинг `GET /api/admin/sfw-classify/status`. ETA не «крутилка»: сервер
  * отдаёт `ms_per_file`, посчитанный на уже обработанных файлах, и `eta_seconds`
  * из него — поэтому цифра на экране честная, а не выдуманная из общего времени.
+ *
+ * ДВА РАЗНЫХ ЧИСЛА, и панель показывает оба:
+ *   • `counts` — счётчики ЭТОГО прогона. Они обнуляются на каждом старте
+ *     (`_progress.clear()` в `start()`), поэтому до первого кадра и после
+ *     рестарта процесса там честные нули — но нули, которые ничего не говорят
+ *     о библиотеке. Именно из-за них панель выглядела сломанной;
+ *   • `distribution` — живое `GROUP BY files.content_rating` с сервера. Это
+ *     правда о БД прямо сейчас, независимо от того, идёт прогон или нет.
+ * Обе цифры приходят из одного ответа `/api/admin/sfw-classify/status`;
+ * локальных счётчиков и локальной арифметики здесь нет и быть не должно.
  */
 
 export interface SfwTaggerStatus {
@@ -18,6 +28,14 @@ export interface SfwTaggerStatus {
   hint: string
   reason: string
 }
+
+/** Четыре класса модели — ровно те слова, что лежат в `files.content_rating`. */
+export const RATING_KEYS = ['general', 'sensitive', 'questionable', 'explicit'] as const
+/** Распределение добавляет пятую корзину: строки, у которых рейтинга ещё нет. */
+export const DISTRIBUTION_KEYS = [...RATING_KEYS, 'unrated'] as const
+
+export type RatingKey = (typeof RATING_KEYS)[number]
+export type DistributionKey = (typeof DISTRIBUTION_KEYS)[number]
 
 export interface SfwStatus {
   status: 'idle' | 'running' | 'done' | 'cancelled' | 'error'
@@ -43,6 +61,8 @@ export interface SfwStatus {
   tagger: SfwTaggerStatus
   auto_classify: boolean
   last_decision: string
+  /** Живое распределение `files.content_rating`; `{}` — сервер не смог прочитать. */
+  distribution: Partial<Record<DistributionKey, number>>
 }
 
 /** Стартовое состояние — рисуем блок до первого ответа сервера. */
@@ -74,6 +94,7 @@ function emptyStatus(): SfwStatus {
     },
     auto_classify: true,
     last_decision: '',
+    distribution: {},
   }
 }
 
@@ -87,7 +108,14 @@ export function useSfwClassify(deps: {
   const status = ref<SfwStatus>(emptyStatus())
   const busy = ref(false)
   const error = ref('')
-  let timer: ReturnType<typeof setInterval> | null = null
+  /** Живёт ли опрос (пока вью смонтирована). */
+  let observing = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+  /** Пока прогон идёт — 1.5 с; в покое — 5 с. Прогон может быть запущен НЕ этой
+   *  вкладкой (авто-старт сервера, соседняя вкладка), поэтому «спросить один раз
+   *  при монтировании» недостаточно: панель застывала бы на снимке. */
+  const RUNNING_MS = 1500
+  const IDLE_MS = 5000
 
   const running = computed(() => status.value.status === 'running')
   const percent = computed(() => {
@@ -109,28 +137,54 @@ export function useSfwClassify(deps: {
   })
   const counts = computed(() => status.value.counts)
   const tagger = computed(() => status.value.tagger)
+  /** Живое распределение по БД (пустой объект до первого ответа сервера). */
+  const distribution = computed(() => status.value.distribution)
+  /** Есть ли что показывать в строке «в библиотеке». */
+  const hasDistribution = computed(() => Object.keys(distribution.value).length > 0)
+  /**
+   * Что говорит строка «последний прогон»:
+   *   none     — прогонов в этом процессе не было (после рестарта — это норма);
+   *   warming  — прогон идёт, но ещё ни один файл не классифицирован;
+   *   skipped  — прогон закончился, классифицировано 0 (все файлы пропущены);
+   *   counts   — есть настоящие числа прогона, их и рисуем.
+   */
+  const runReadout = computed<'none' | 'warming' | 'skipped' | 'counts'>(() => {
+    if (status.value.classified > 0) return 'counts'
+    if (status.value.status === 'running') return 'warming'
+    if (status.value.status === 'idle') return 'none'
+    return 'skipped'
+  })
 
+  /** Один запрос статуса. Опрос сам себя перепланирует, пока `observing`. */
   async function refresh(): Promise<void> {
     try {
       const resp = await fetch('/api/admin/sfw-classify/status')
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const data = (await resp.json()) as SfwStatus
       status.value = { ...emptyStatus(), ...data }
-      if (data.status === 'running' && !timer) startPolling()
-      if (data.status !== 'running' && timer) stopPolling()
+      error.value = ''
     } catch (err) {
       error.value = errorText(err)
+    } finally {
+      if (observing) schedule(status.value.status === 'running' ? RUNNING_MS : IDLE_MS)
     }
   }
 
+  function schedule(ms: number): void {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => void refresh(), ms)
+  }
+
+  /** Включить опрос (вью монтируется). Немедленный первый запрос. */
   function startPolling(): void {
-    if (timer) clearInterval(timer)
-    timer = setInterval(() => void refresh(), 1500)
+    observing = true
+    schedule(0)
   }
 
   function stopPolling(): void {
+    observing = false
     if (timer) {
-      clearInterval(timer)
+      clearTimeout(timer)
       timer = null
     }
   }
@@ -208,6 +262,7 @@ export function useSfwClassify(deps: {
 
   return {
     status, busy, error, running, percent, progressText, etaText, counts, tagger,
-    refresh, startRun, cancelRun, setAuto, stopPolling,
+    distribution, hasDistribution, runReadout,
+    refresh, startRun, cancelRun, setAuto, startPolling, stopPolling,
   }
 }

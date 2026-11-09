@@ -81,7 +81,9 @@ function mockDashboardFetch(activityOverride?: unknown[]): ReturnType<typeof vi.
   return fetchMock
 }
 
-/** rAF + IntersectionObserver: счётчики KPI добегают за один кадр (паттерн DashboardView.test.ts). */
+/** rAF + IntersectionObserver: счётчики KPI добегают (паттерн DashboardView.test.ts).
+ *  Счётчик тикает через motion-v, чей frameloop берёт время из `performance.now()`,
+ *  а не из аргумента колбэка, — поэтому клок тоже обязан идти вперёд. */
 function stubVisibilityApis(): void {
   vi.stubGlobal(
     'IntersectionObserver',
@@ -98,6 +100,22 @@ function stubVisibilityApis(): void {
     cb(performance.now() + 2000)
     return 1
   })
+  // Счётчик KPI (`useCountUp`) тикает твином motion-v, а кадры движок планирует
+  // своим frameloop'ом, который ЗАХВАТИЛ настоящий requestAnimationFrame при
+  // импорте модуля, — стаб выше его не двигает, и в happy-dom кадров нет вовсе.
+  // Поэтому детерминированный путь здесь — reduced-motion-ветка счётчика: она
+  // ставит финальное число синхронно. Пружины tilt'а тем же гейтом выключают
+  // слушатели. Сама анимация проверяется в браузере, не в happy-dom.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('prefers-reduced-motion'),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }))
 }
 
 let openMock: ReturnType<typeof vi.fn>

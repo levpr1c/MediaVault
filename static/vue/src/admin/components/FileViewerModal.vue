@@ -18,9 +18,11 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { AnimatePresence } from 'motion-v'
 import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import ModalShell from '../../shared/modal/ModalShell.vue'
+import { useModalMotion } from '../../shared/modal/useModalMotion'
 import type { ComicPage } from '../../shared/viewer/types'
 
 /** Файл из recent-активности: путь + имя (для шапки и alt-текста). */
@@ -41,6 +43,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+/* Один motion-диалект на всё модальное семейство (см. shared/modal/useModalMotion). */
+const modalMotion = useModalMotion()
 
 /* Текущий индекс: стрелки ←/→ меняют его (clamp к [0, files.length-1]). */
 const currentIndex = ref(props.initialIndex)
@@ -108,9 +113,10 @@ watch(
 
 <template>
   <Teleport to="body">
-    <Transition name="fvm-modal">
+    <AnimatePresence>
       <ModalShell
-        v-if="currentFile" overlay-class="fvm-backdrop" panel-class="fvm-panel"
+        v-if="currentFile" key="fvm" :motion-preset="modalMotion"
+        overlay-class="fvm-backdrop" panel-class="fvm-panel"
         :close-on-backdrop="true" :dialog-label="currentFile.filename" @close="close"
       >
           <!-- ── Шапка: имя файла + закрыть ── -->
@@ -132,7 +138,7 @@ watch(
             <ComicViewer :pages="pages" :title="currentFile.filename" />
           </div>
       </ModalShell>
-    </Transition>
+    </AnimatePresence>
   </Teleport>
 </template>
 
@@ -227,34 +233,8 @@ watch(
   min-height: 0;
 }
 
-/* ─── Transition (модалка) ─── */
-.fvm-modal-enter-active,
-.fvm-modal-leave-active {
-  transition: opacity 0.2s ease;
-}
+/* ─── Transition (модалка) → shared/modal/useModalMotion.ts ───
+   Пять семейств `*-modal-enter-*` + пять одинаковых reduce-блоков удалены:
+   вход/выход анимирует AnimatePresence, гейт живёт в композабле. */
 
-.fvm-modal-enter-active .fvm-panel,
-.fvm-modal-leave-active .fvm-panel {
-  transition: transform 0.2s ease;
-}
-
-.fvm-modal-enter-from,
-.fvm-modal-leave-to {
-  opacity: 0;
-}
-
-.fvm-modal-enter-from .fvm-panel,
-.fvm-modal-leave-to .fvm-panel {
-  transform: scale(0.985);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fvm-modal-enter-active,
-  .fvm-modal-leave-active,
-  .fvm-modal-enter-active .fvm-panel,
-  .fvm-modal-leave-active .fvm-panel {
-    animation: none !important;
-    transition: none !important;
-  }
-}
 </style>

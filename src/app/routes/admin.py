@@ -599,7 +599,15 @@ async def api_sfw_classify_start(request: Request, user: dict = Depends(require_
 
 @admin_router.get('/api/admin/sfw-classify/status', response_model=dict)
 async def api_sfw_classify_status(request: Request, user: dict = Depends(require_admin)):
-    """Прогресс последнего прогона + проба модели (для текста кнопки)."""
+    """Прогресс последнего прогона + проба модели (для текста кнопки).
+
+    `distribution` — живое распределение `files.content_rating` по всей
+    библиотеке, а НЕ счётчики прогона: `_progress` обнуляется на каждом старте и
+    после рестарта процесса, поэтому панель, читающая только его, показывала
+    «0 general · 0 sensitive · …» при 1506 explicit в базе. Поле read-only и
+    считается одним `GROUP BY`; ошибка чтения не валит статус — панель тогда
+    просто не рисует строку «в библиотеке».
+    """
     from ..services import sfw_classify as _sfw
     from ..tasks import sfw_classify as job
 
@@ -610,6 +618,13 @@ async def api_sfw_classify_status(request: Request, user: dict = Depends(require
     status['auto_classify'] = bool(_live_settings.get('sfw_auto_classify', True))
     status['cancel_commands'] = job.cancel_commands()
     status['last_decision'] = job.last_decision()
+    try:
+        status['distribution'] = await job.distribution()
+    except Exception as e:
+        # Статус важнее распределения: прогон продолжается, панель просто
+        # не нарисует строку «в библиотеке».
+        status['distribution'] = {}
+        log.warning('sfw_classify: distribution read failed', error=e)
     return status
 
 

@@ -15,7 +15,7 @@
 global-словарь в `state.py` не нужен.
 
 Экспорт: start, get_status, request_cancel, maybe_autostart, count_pending,
-         cancel_commands, last_decision
+         distribution, cancel_commands, last_decision
 """
 
 from __future__ import annotations
@@ -119,6 +119,36 @@ async def count_pending(force: bool = False, limit: int = 0) -> int:
     async with get_async_session() as session:
         total = int((await session.execute(text(sql))).scalar_one())
     return min(total, limit) if limit > 0 else total
+
+
+#: Ключи распределения: четыре класса модели + всё, что ещё не размечено.
+DISTRIBUTION_KEYS: tuple[str, ...] = (*sfw_classify.RATING_CLASSES, 'unrated')
+
+
+async def distribution() -> dict[str, int]:
+    """Живое распределение `files.content_rating` — НЕ счётчики прогона.
+
+    Это единственная честная цифра «что стоит в БД прямо сейчас»: `_progress`
+    обнуляется при каждом старте (и при рестарте процесса), поэтому панель,
+    читающая только его, показывает нули после перезапуска — а после перезапуска
+    в базе уже лежат тысячи рейтингов. Считаем ровно ту популяцию, которую
+    берёт сама задача: `type = 'image'` с непустым путём, поэтому сумма
+    `distribution` равна `(pending + уже размеченные)` этой же выборки.
+
+    Пустой `content_rating` и любое незнакомое значение попадают в `unrated`
+    (в живой БД незнакомых нет — колонку пишет только эта фича).
+    """
+    buckets = {name: 0 for name in DISTRIBUTION_KEYS}
+    sql = (
+        "SELECT COALESCE(content_rating, ''), COUNT(*) FROM files "
+        "WHERE type = 'image' AND COALESCE(path, '') <> '' GROUP BY 1"
+    )
+    async with get_async_session() as session:
+        rows = (await session.execute(text(sql))).fetchall()
+    for rating, count in rows:
+        key = rating if rating in sfw_classify.RATING_CLASSES else 'unrated'
+        buckets[key] += int(count)
+    return buckets
 
 
 async def _load_rows(force: bool, limit: int) -> list[tuple[str, str]]:

@@ -103,8 +103,14 @@ function mockDashboardFetch(overrides?: {
 }
 
 /** happy-dom defines IntersectionObserver, но колбэки никогда не вызывает —
- *  стаб доставляет пересекающую запись сразу в конструкторе, а rAF выполняется
- *  синхронно «на 2с вперёд» (> duration 1200): счётчик добегает за один кадр. */
+ *  стаб доставляет пересекающую запись сразу в конструкторе.
+ *
+ *  Счётчик (`useCountUp`) теперь тикает через motion-v, а не через собственный
+ *  rAF: кадры планирует frameloop движка и берёт время из `performance.now()`,
+ *  а не из аргумента колбэка. Поэтому одного синхронного вызова мало — нужен
+ *  идущий вперёд клок: каждый кадр шагает на 2 с (motion всё равно клампит dt
+ *  до 40 мс, так что твин 1200 мс укладывается примерно в 30 кадров и
+ *  завершается синхронно). */
 function stubVisibilityApis(): void {
   vi.stubGlobal(
     'IntersectionObserver',
@@ -121,6 +127,22 @@ function stubVisibilityApis(): void {
     cb(performance.now() + 2000)
     return 1
   })
+  // Счётчик KPI (`useCountUp`) тикает твином motion-v, а кадры движок планирует
+  // своим frameloop'ом, который ЗАХВАТИЛ настоящий requestAnimationFrame при
+  // импорте модуля, — стаб выше его не двигает, и в happy-dom кадров нет вовсе.
+  // Поэтому детерминированный путь здесь — reduced-motion-ветка счётчика: она
+  // ставит финальное число синхронно. Пружины tilt'а тем же гейтом выключают
+  // слушатели. Сама анимация проверяется в браузере, не в happy-dom.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('prefers-reduced-motion'),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }))
 }
 
 function mountView() {

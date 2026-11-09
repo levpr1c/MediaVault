@@ -42,7 +42,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Compo
 import { forgetReveal, isSfwMasked, revealFile } from '@/shared/sfw'
 import SfwPlate from '@/shared/sfw/SfwPlate.vue'
 
-import { GRID_TRANSITION } from '../core/transition/grid-transition-config'
+import { deformStepFor, deformVectorFor } from '../core/transition/grid-transition-config'
 import { useGridLayout } from '../core/layout/use-grid-layout'
 import { useGridTransition } from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
@@ -221,7 +221,25 @@ let leaveSnapshot: ReadonlyMap<string, number> | null = null
 watch(
   captionHeights,
   (map) => {
-    if (phase.value !== 'idle') return
+    // THE SNAPSHOT IS ONLY FROZEN FOR `leave` — and that is the fix for a measured
+    // 4px overlap, not a tidy-up.
+    //
+    // It used to update only while `phase === 'idle'`, on the theory that a flight
+    // never has a reading worth keeping. But `measureNow` (the settle) and the
+    // observer both write the map DURING a flight, and nothing writes it again after
+    // `land()` — so an idle-only snapshot kept the map of the page the wall had
+    // ALREADY LEFT. On the next page change `leave` then painted each tile's caption
+    // band from those stale numbers (or from the estimate, for a path the old map
+    // never saw) while the PACK was frozen from the live map of the page on screen:
+    // measured at 1440x900, `below`, density m, 6 columns — 13 tile pairs overlapping
+    // by 4px, in `leave` only, because that is the only phase that reads the
+    // snapshot. Every tile's inline height moved by ±10–12px (one caption line) the
+    // instant the phase flipped, against a `--gv-y` that did not move.
+    //
+    // Every phase EXCEPT `leave` may update it: `morph`/`reveal` read the LIVE map
+    // (`flightSafeMeasurements`), so capturing there is what keeps the snapshot equal
+    // to the pack that is on screen when the next `leave` begins.
+    if (phase.value === 'leave') return
     // A cleared map is not a reading: `invalidateCaptions()` replaces it with an empty
     // one on every page change, one tick before `leave` needs the values it held.
     if (map.size === 0) return
@@ -284,7 +302,7 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
 }
 
-const { slots, wallHeight, busy, phase, vars: transitionVars } = useGridTransition({
+const { slots, wallHeight, busy, phase, vars: transitionVars, motion, config } = useGridTransition({
   containerRef,
   items: computed(() => store.paged),
   placements,
@@ -293,8 +311,13 @@ const { slots, wallHeight, busy, phase, vars: transitionVars } = useGridTransiti
   onSettled: settleCaptions,
   // The wave the flight has to wait out, in milliseconds. Only this component knows
   // which tiles are on screen, so the span is computed here — and read by the flight
-  // once per page change, right before it starts waiting on `morph`.
-  waveMs: () => GRID_TRANSITION.swapStagger * Math.max(0, visibleRanks.value.size - 1),
+  // once per page change, right before it starts waiting on `leave`/`morph`.
+  //
+  // ONE number for both gestures, because it means the same thing in both: how much
+  // later than the phase's start the LAST visible tile begins. In `deform` that is
+  // the long wave the pictures depart on (`deform.step`, clamped); in `veil` it is
+  // the 5 ms replacement tap (`swapStagger`).
+  waveMs: () => waveStep.value * Math.max(0, visibleRanks.value.size - 1),
 })
 
 /**
@@ -379,23 +402,53 @@ watch(busy, (inFlight) => {
  * The wall's inline style: the packer's height plus every tunable of the flight,
  * written once as custom properties so the stylesheet below never restates a
  * number `grid-transition-config.ts` owns.
+ *
+ * `--gv-step` is RE-PUBLISHED here with the CLAMPED number, because the config can
+ * only publish the preference (`deform.step`) while the clamp needs the count of
+ * tiles on screen — and the JS wait (`waveMs`) is computed from this same value. The
+ * previous flight shipped the unclamped one and broke its own order: 29 slots at
+ * 24 ms is a 696 ms delay for the first tile against a 500 ms wait, so the
+ * photograph changed before that card had begun to move. One number, published
+ * once, read by both sides.
  */
+const waveStep = computed<number>(() =>
+  motion === 'deform' ? deformStepFor(config, visibleRanks.value.size) : config.swapStagger,
+)
+
 const wallStyle = computed<Record<string, string>>(() => ({
   ...transitionVars.value,
+  '--gv-step': `${waveStep.value}ms`,
   height: `${wallHeight.value}px`,
 }))
 
 /**
- * Per-tile position in the visible wave. The RANK is the only thing the tile is
- * told; the delay maths, the duration and the easing all live in the stylesheet and
- * read the wall's own custom properties. An off-screen tile, and every tile before
- * the first flight (when the map is still empty), resolves to `visibleCount` — the
- * whole visible wave has gone by then, and the value is only read during `morph`
- * and `reveal`, so before a flight it is harmless.
+ * Per-tile position in the visible wave, plus — in `deform` — the two vectors that
+ * tile's picture travels on.
+ *
+ * The RANK is the only thing the tile is told; the delay maths, the duration and
+ * the easing all live in the stylesheet and read the wall's own custom properties.
+ * An off-screen tile, and every tile before the first flight (when the map is still
+ * empty), resolves to `visibleCount` — the whole visible wave has gone by then, and
+ * the value is only read during `leave`/`morph`/`reveal`, so before a flight it is
+ * harmless.
+ *
+ * `--gv-fx` / `--gv-fx-in` are the CONFIG's four variants projected for this rank
+ * (`deformVectorFor`): `out` for `leave`, `back` for the frozen swap frame, so the
+ * next picture arrives from the side the last one did not leave by. They are written
+ * on the TILE and inherited by `.gv-media`, which is where the stylesheet applies
+ * them — the tile's own `transform` is its placement and must never be composed with
+ * anything else.
  */
 function tileStyle(index: number): Record<string, string> {
   const ranks = visibleRanks.value
-  return { '--gv-i': String(ranks.get(index) ?? ranks.size) }
+  const rank = ranks.get(index) ?? ranks.size
+  const style: Record<string, string> = { '--gv-i': String(rank) }
+  if (motion === 'deform') {
+    const vectors = deformVectorFor(rank, config)
+    style['--gv-fx'] = vectors.out
+    style['--gv-fx-in'] = vectors.back
+  }
+  return style
 }
 
 /**
@@ -431,8 +484,13 @@ function openAt(index: number): void {
  * reveal (or a flip of the header's switch) repaints the wall — thirty tiles do
  * not each hold a copy of a global value.
  */
-function sfwMasked(path: string): boolean {
-  return isSfwMasked(path, 'tile')
+function sfwMasked(path: string, rating: string | null | undefined): boolean {
+  // The RATING is the third argument, and it is the whole point: without it
+  // every tile is plated the moment the mode is on, because the predicate fails
+  // closed on an unknown value. Measured live before the fix: 30 of 30 visible
+  // tiles plated while the payload carried 15 `questionable`, 13 `explicit` and
+  // 2 `sensitive` — the owner's «откровенно sfw арты имеют блюр».
+  return isSfwMasked(path, 'tile', rating ?? null)
 }
 
 /**
@@ -600,6 +658,7 @@ onBeforeUnmount(() => {
     :class="{ 'gv-wall--flown': hasFlown }"
     data-slot="wall"
     role="list"
+    :data-motion="motion"
     :data-phase="phase"
     :aria-busy="busy ? 'true' : 'false'"
     :inert="busy"
@@ -666,7 +725,7 @@ onBeforeUnmount(() => {
         sibling index.
       -->
       <div
-        v-if="sfwMasked(slot.item.path) && !busy"
+        v-if="sfwMasked(slot.item.path, slot.item.rating) && !busy"
         :key="`sfw-${slot.item.path}`"
         class="gv-sfw-cell"
         :style="sfwCellStyle(slot.placement)"
@@ -769,33 +828,42 @@ onBeforeUnmount(() => {
 */
 
 /*
-  ── THE FLIGHT: leave → morph → reveal ──────────────────────────────────────
+  ── THE FLIGHT: leave → morph → reveal, TWO GESTURES ────────────────────────
   THE PHOTOGRAPH IS THE SUBJECT. `.gv-tile` is the card — its box, its plate, its
-  caption row — and it never scales, never blurs and never changes size for the
-  gesture's own sake. `.gv-media` (`inset: 0`, one picture inside one card) is what
-  pulls back to `--gv-scale` and defocuses to `--gv-blur` in `leave`, holds both
-  frozen through `morph`, and resolves to `scale(1)` / `--gv-reveal-blur` in
-  `reveal`. Every one of those three states has its own transition, on its own
-  phase's duration and curve, and nothing else in the card is transformed.
+  caption row — and it never scales, never blurs, never rotates and never changes
+  size for the gesture's own sake. `.gv-media` (`inset: 0`, one picture inside one
+  card) is what moves.
 
-  That is the owner's first requirement, and both earlier passes had it the other
-  way: pass 2 scaled the CARD (so the caption and the plate moved with the picture
-  and the gutter opened onto the wall), and pass 1 scaled `.gv-media` while leaving
-  `.gv-backdrop` visible behind it (so the freed ring showed a second, dimmer copy
-  of the same photograph). The ring is now the card's own plate, because the two
-  layers that could paint a picture there are both `opacity: 0` for the whole
-  flight — see the backdrop legs and the wash legs below.
+  `motion` (from `grid-transition-config.ts`) decides WHICH move, and the wall stamps
+  it as `data-motion`:
 
-  Only `morph` moves geometry, and it moves `width`, `height` and `transform` on
-  every tile with ONE shared timing function and NO per-tile delay. That is safe,
-  and the arithmetic is in the MORPH rule. The wall's own height rides the same
-  duration and the same curve.
+    deform (default) — the picture slides aside, some tiles tilt, some flip, each one
+                       `--gv-i × --gv-step` after its left neighbour; it contracts
+                       first and defocuses second; the page swaps under the blur; the
+                       next picture arrives from the opposite side and slides home.
+    veil             — the same three beats with no travel: contract + defocus
+                       together, swap, lift.
+
+  Both are the SAME skeleton and the same two subjects, so only the `.gv-media` rules
+  carry `[data-motion=…]`; the pack, the wall's height, the ghost, the backdrop and
+  the wash are shared. The owner's first requirement — the CARD does not move — is
+  what both obey, and both earlier passes had it the other way: pass 2 scaled the
+  CARD (so the caption and the plate moved with the picture and the gutter opened
+  onto the wall), and pass 1 scaled `.gv-media` while leaving `.gv-backdrop` visible
+  behind it (so the freed ring showed a second, dimmer copy of the same photograph).
+  The ring is the card's own plate, because the two layers that could paint a picture
+  there are both `opacity: 0` for the whole flight — see the backdrop legs and the
+  wash legs below.
+
+  NO TILE GEOMETRY IS ANIMATED, in either gesture. `morph` writes the new pack in one
+  frame; the only geometry that glides is the wall's own height. The MORPH rule keeps
+  the proof and the browser measurement that retired the box travel.
 
   Every duration and easing comes from a custom property the wall's inline style
   carries (`grid-transition-config.ts`), so this stylesheet holds no number the
   config also holds — the values in the `var()` fallbacks are the config's, restated
   only so a wall mounted without the inline style still moves.
-*/
+ */
 
 /* ── THE WALL'S OWN HEIGHT ────────────────────────────────────────────────
    The one geometry that is not a tile: a tile is `position: absolute` at
@@ -813,7 +881,7 @@ onBeforeUnmount(() => {
   transition: height var(--gv-morph, 320ms) var(--gv-ease-morph, ease-in-out);
 }
 
-/* ── LEAVE: the picture pulls back inside a card that does not move ──────────
+/* ── LEAVE: the picture leaves the card, the card does not move ──────────────
    `.gv-tile` gets NO geometry here. It restates its placement transform and
    nothing else, for two reasons that are both about not trusting an attribute:
    the wall is `inert`, but geometry is not a thing to leave to `inert`, and a
@@ -824,14 +892,8 @@ onBeforeUnmount(() => {
    suppresses it for genuinely NEW cards — surviving slots never remount (`v-for`
    is keyed by the slot's own key), but a page that GREW mounts new ones.
 
-   The contraction and the defocus are ONE transition on `.gv-media`: the picture
-   pulls back to `--gv-scale` and blurs to `--gv-blur` over the whole of `leave`, on
-   the same curve. The blur arrives slowly because it is the phase's own length, not
-   a snap — that is the owner's second beat ("the blur is applied slowly"). Because
-   both values are already `leave`'s END state, `morph` only has to freeze them.
-
    `filter` on `.gv-media` blurs the media box's whole SUBTREE, caption strip
-   included. That is intended: one picture receding, with its own chips going soft
+   included. That is intended: one picture leaving, with its own chips going soft
    with it, rather than a sharp caption on a soft photograph. The cost is honest and
    recorded in `grid-transition-config.ts` (`blurMax`): a real Gaussian per media box
    per frame, which is the price of blurring the photograph itself instead of a copy
@@ -841,12 +903,71 @@ onBeforeUnmount(() => {
   animation: none;
 }
 
-.gv-wall[data-phase='leave'] :deep(.gv-media) {
+/* ── VEIL: contract + defocus in one move ────────────────────────────────────
+   The gesture that replaced the deform in `b384a65` and is still selectable. It
+   does the same three beats with NO travel: the picture pulls back to
+   `--gv-scale`, dims and blurs together, holds through the swap, then lifts.
+   One transition, one curve, and every tile at once — the wave here belongs to the
+   replacement, not to the departure.
+   Gated on `[data-motion='veil']` so it cannot fight the deform rules below —
+   those two sets are the only place the two gestures differ, and everything else
+   in this sheet is shared. */
+.gv-wall[data-motion='veil'][data-phase='leave'] :deep(.gv-media) {
   transform: scale(var(--gv-scale, 0.9));
   filter: blur(var(--gv-blur, 16px));
   transition:
-    transform var(--gv-shrink, 380ms) var(--gv-ease-out, ease-out),
-    filter var(--gv-shrink, 380ms) var(--gv-ease-out, ease-out);
+    transform var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out),
+    filter var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out);
+}
+
+/* ── DEFORM: THE RESTING STATE, IN THE SAME FUNCTION LIST ────────────────────
+   `.gv-media`'s own resting transform in `GalleryTile.vue` is
+   `translate(0, 0) scale(1)` — TWO functions. A deform value has four
+   (`translate3d`, `rotate`, `rotateY`, `scale`), and CSS interpolates two DIFFERENT
+   function lists as matrices, which cannot carry a mirrored `rotateY` and cannot be
+   animated function by function. So the wall states the rest with the same four
+   functions the phase rules use, and every interpolation in this gesture is
+   per-function. It is the same matrix as the tile's own, so nothing moves at rest.
+   Specificity `(0,3,0)` beats the tile's `(0,2,0)` without `!important`. */
+.gv-wall[data-motion='deform'] :deep(.gv-media) {
+  transform: translate3d(0, 0, 0) rotate(0deg) rotateY(0deg) scale(1);
+}
+
+/* ── DEFORM: the slide the owner asked for, restored ─────────────────────────
+   The picture slides aside INSIDE its card — `--gv-fx` is the tile's own vector
+   (`deformVectorFor`), composed with the contraction — and each tile starts
+   `--gv-i × --gv-step` after its left neighbour, so the wall leaves as a wave
+   rather than as one block.
+
+   THE ORDER IS «уменьшение, ПОТОМ блюр», and it is two clocks: the transform runs
+   `--gv-fx-shrink`, the filter joins `--gv-fx-blur-delay` later and ramps over
+   `--gv-blur-in`. `shrink + blurDelay + blur == durations.leave` by config, so the
+   swap lands on a picture that is already fully defocused.
+
+   EVERY FUNCTION IS ALWAYS PRESENT in the transform (`translate3d`, `rotate`,
+   `rotateY`, `scale`), even at zero, so two values interpolate function by
+   function. A variant emitting only `translateX(34px)` against a rest of
+   `translate(0, 0) scale(1)` would fall back to a matrix — and a mirrored
+   `rotateY(180deg)` cannot be expressed as one.
+
+   WHY A PER-TILE DELAY IS LEGAL HERE AND NOWHERE ELSE: what is delayed is a PAINT
+   inside `.gv-media`, which is `inset: 0` in a card clipped by `overflow: hidden`
+   and is not a member of the pack. No placement is on a delay, so no box can be at
+   a different point of an interpolation than its neighbour, and the wall's gaps
+   stay exactly `WALL_GAP` for the whole gesture. The pack itself is replaced in one
+   frame in `morph`. */
+.gv-wall[data-motion='deform'][data-phase='leave'] :deep(.gv-media) {
+  transform: var(--gv-fx, translate3d(0, 0, 0) rotate(0deg) rotateY(0deg))
+    scale(var(--gv-scale, 0.86));
+  opacity: 0.55;
+  filter: blur(var(--gv-blur, 16px));
+  transition:
+    transform var(--gv-fx-shrink, 200ms) var(--gv-ease-out, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
+    opacity var(--gv-fx-shrink, 200ms) var(--gv-ease-out, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
+    filter var(--gv-blur-in, 170ms) var(--gv-ease-out, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 20ms) + var(--gv-fx-blur-delay, 130ms));
 }
 
 /* The ghost: the photograph this card is LEAVING, opaque from the first flight
@@ -857,66 +978,33 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
-/* ── MORPH: the swap AND the travel ─────────────────────────────────────────
+/* ── MORPH: the swap ────────────────────────────────────────────────────────
    The page is replaced on this phase's FIRST frame — new rows, new placements, and
    every surviving slot's `--gv-x` / `--gv-y` / inline `width` / `height` written in
-   the same patch. These three transitions are what turn that one-frame rewrite into
-   a glide. The photograph is FROZEN here (`transition: none` on `.gv-media`) at
-   exactly `leave`'s end state, so what travels is a soft copy of the old page
-   settling into the new pack — and the swap happens underneath it.
+   the same patch. THE PACK IS NOT INTERPOLATED: `transition: none` means the new
+   boxes are simply the boxes, painted under a picture that is at full blur and
+   contracted. A box travel was tried and is arithmetically sound under one shared
+   `t`, but it does not hold in a browser: `transform` is interpolated on the
+   compositor while `height` is a main-thread layout property, and at 90 tiles the
+   two timelines part company when frames get expensive (measured in Firefox 158:
+   44 overlapping frame-samples, worst 102 px). Nothing moves here, so the gap stays
+   exactly `WALL_GAP` in every sampled frame.
 
-   ── THE PROOF THAT SMOOTH BOXES CANNOT OVERLAP — DO NOT RE-ADD A STAGGER ────
-   `masonry.ts` packs a column as `y_next = y + height + extraHeight + gap`, with
-   `x = column · (colWidth + gap)` and `width = colWidth`. A page change alters only
-   `height`, `extraHeight` and the running `y` cursor: `columns`, `colWidth` and a
-   slot's column are container- and index-derived, so they are IDENTICAL on both
-   pages. Interpolate every tile's `y` and `height` with ONE function of time `t` —
-   same duration, same easing, no per-tile delay — and two tiles stacked in one
-   column sit at
-
-       gap(t) = y_below(t) − y_above(t) − height_above(t)
-              = (1 − t) · (extra + WALL_GAP) + t · (extra′ + WALL_GAP)
-              ≥ WALL_GAP
-
-   because `extra ≥ 0` on both pages. Cross-column pairs cannot collide at all:
-   their `x` and `width` never change, so their separation stays the constant
-   `WALL_GAP`. The invariant is therefore a property of ONE SHARED `t`, not of the
-   pack being valid — and a per-tile geometry delay is exactly what breaks it,
-   because the upper tile is still growing while the lower one has already moved up.
-   That is the overlap this flight shipped twice. There is NO `calc(var(--gv-i) *
-   var(--gv-step, 5ms))` on any of these three properties and there must never be
-   one: `--gv-i` is a VISIBLE RANK and `--gv-step` is `5ms`, so the two rules that do
-   read them — `morph`'s ghost dissolve and `reveal`'s blur resolve — are staggered
-   while this rule, and only this rule, must not be.
+   The wall's own HEIGHT does glide (`--gv-morph`), because that one is not a member
+   of the pack either: it moves the pager below the wall, and it must not jump under
+   a wall that is still settling.
 
    The preconditions, all true in `core/layout` and `mergeSlots`:
-     · `columns`, `colWidth` and each slot's column are identical on both pages;
-     · both packs come from the SAME caption-height map (the settle makes the
-       incoming one measured before it paints);
+     · both packs come from the SAME caption-height map (the settle measures the
+       incoming page before it paints);
      · a LEAVING slot (a shorter page) keeps its old box and only fades — see the
-       ghost-tile rule below — so it never joins the travel;
+       ghost-tile rule below;
      · a slot the page GREW into has no old box to travel from and simply appears
        at its own box.
 
    `animation: none` because a page that grew mounts new tiles in this frame. */
 .gv-wall[data-phase='morph'] :deep(.gv-tile) {
   transform: translate3d(var(--gv-x), var(--gv-y), 0);
-  /*
-    ── THE TRAVEL IS OFF, AND IT IS A MEASUREMENT, NOT A PREFERENCE ────────────
-    Animating the box was tried and is arithmetically sound: `y_next = y + height +
-    extra + gap` and `x`/`width` are page-independent, so with ONE shared timing
-    function the gap between stacked tiles is `(1−t)·gap_old + t·gap_new = WALL_GAP`
-    at every instant. Measured in Firefox 158, it does NOT hold in the browser:
-    `transform` is interpolated on the compositor while `height` is a layout property
-    on the main thread, and the two timelines part company exactly when the frames
-    get expensive. Measured on the live wall (below/l, 90 tiles): 44 overlapping
-    frame-samples, worst 102px, in a `morph` whose frames ran 150/83/50ms.
-    So the pack is replaced in ONE frame here (no transition on width/height/
-    transform), under a photograph that is at full blur and scaled down — and the
-    gap stays exactly WALL_GAP in every sampled frame because nothing moves.
-    Re-enabling the travel means accepting transient overlap; do not do it without
-    a browser measurement that shows the two timelines staying in step.
-  */
   transition: none;
   animation: none;
 }
@@ -924,8 +1012,28 @@ onBeforeUnmount(() => {
 /* Frozen, not reset: these are `leave`'s end values, so entering `morph` with
    `transition: none` means the swap frame cannot interpolate anything on the
    picture. A long frame here is a late frame, not a visible move. */
-.gv-wall[data-phase='morph'] :deep(.gv-media) {
+.gv-wall[data-motion='veil'][data-phase='morph'] :deep(.gv-media) {
   transform: scale(var(--gv-scale, 0.9));
+  filter: blur(var(--gv-blur, 16px));
+  transition: none;
+}
+
+/* ── DEFORM: THE SLIDE-THROUGH FRAME ────────────────────────────────────────
+   The picture jumps from its `out` vector to its `back` vector — the opposite side
+   — with `transition: none`. This is the frame where the page changes, so this is
+   where the arrival is staged; the jump itself is INVISIBLE for two independent
+   reasons: the ghost above it is still opaque, and BOTH layers are children of this
+   same `.gv-media`, so they jump together and nothing moves relative to anything
+   else. Blur 16px covers the residual.
+
+   `--gv-fx-in` is the same variant with the opposite sign (`deformVectorFor`), which
+   is what makes the change read as a slide THROUGH rather than as a bounce: the
+   departing picture left to the right, the arriving one is already waiting on the
+   left. */
+.gv-wall[data-motion='deform'][data-phase='morph'] :deep(.gv-media) {
+  transform: var(--gv-fx-in, translate3d(0, 0, 0) rotate(0deg) rotateY(0deg))
+    scale(var(--gv-scale, 0.86));
+  opacity: 0.55;
   filter: blur(var(--gv-blur, 16px));
   transition: none;
 }
@@ -972,12 +1080,34 @@ onBeforeUnmount(() => {
   animation: none;
 }
 
-.gv-wall[data-phase='reveal'] :deep(.gv-media) {
+.gv-wall[data-motion='veil'][data-phase='reveal'] :deep(.gv-media) {
   transform: scale(1);
   filter: blur(var(--gv-reveal-blur, 0px));
   transition:
     transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out) calc(var(--gv-i, 0) * var(--gv-step, 5ms)),
     filter var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out) calc(var(--gv-i, 0) * var(--gv-step, 5ms));
+}
+
+/* ── DEFORM: THE PICTURE SLIDES HOME ────────────────────────────────────────
+   From `--gv-fx-in` (where `morph` left it) to rest, sharpening to
+   `--gv-reveal-blur` and brightening, on the SAME wave as the departure — same
+   rank, same `--gv-step` — so the wall arrives in the order it left.
+
+   `scale(1)` at the end of every function list, matching `GalleryTile.vue`'s own
+   resting `translate(0, 0) scale(1)` as closely as the four-function form allows:
+   interpolating into a two-function value would fall back to a matrix and the flip
+   could not land. */
+.gv-wall[data-motion='deform'][data-phase='reveal'] :deep(.gv-media) {
+  transform: translate3d(0, 0, 0) rotate(0deg) rotateY(0deg) scale(1);
+  opacity: 1;
+  filter: blur(var(--gv-reveal-blur, 0px));
+  transition:
+    transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
+    opacity var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
+    filter var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
+      calc(var(--gv-i, 0) * var(--gv-step, 20ms));
 }
 
 /* Unmounted by `land()` at the end of this phase. Stated rather than left to the
@@ -1190,25 +1320,33 @@ onBeforeUnmount(() => {
 }
 
 /*
-  ONE gate for the whole flight. Reduced motion keeps the ORDER — the photograph
-  leaves, the page swaps, the next photograph arrives — and drops the SCALE, the
-  BLUR, the TRAVEL and the ghost: two 100ms opacity legs, ~200ms total, and the
-  wall's height snaps. The VISIBLE WAVE goes with them, structurally: each leg below
-  REPLACES the phase's transition list, so no `calc(var(--gv-i) * var(--gv-step))`
-  delay can survive into this mode. There is no `morph` phase in this mode at all
-  (`use-grid-transition.ts`'s reduced branch waits on `leave`, swaps, and goes
-  straight to `reveal`), so the state that has to hold is: photo at `0` while the
-  page changes underneath, then photo at `1`.
+  ONE gate for the whole flight, and it is an INSTANT SWAP rather than a quieter
+  version of the gesture. `use-grid-transition.ts` never enters a phase in this mode
+  at all — the page, the pack and the settled captions are written in one frame — so
+  the rules below are the guard for the other reader: the one who turns the system
+  setting ON while a flight is already in the air, or whose `matchMedia` answer and
+  this media query disagree for a frame. Every one of them kills the motion rather
+  than shortening it.
 
-  NO GATE HIDES CONTENT: `.gv-media`'s two opacity legs are the two halves of one
-  crossfade, and the tile itself is never `display: none`, `visibility: hidden` or
-  `opacity: 0` at rest.
+  THE VISIBLE WAVE GOES WITH IT, STRUCTURALLY: each leg REPLACES the phase's
+  transition list, so no `calc(var(--gv-i) * var(--gv-step))` delay can survive into
+  this mode. Nothing fades: a fade is motion too, and a reader who asked for none
+  should see the next page, not a dissolve into it.
+
+  NO GATE HIDES CONTENT: the picture is never `display: none`, `visibility: hidden`
+  or `opacity: 0` at rest, and the tile always keeps its placement.
 
   THE `transform: none` / `filter: none` LINES ARE NOT REDUNDANT. They reset the
-  `scale(var(--gv-scale))` and `blur(var(--gv-blur))` the phase rules now put on the
-  media box; a gate that only wrote `transition: none` would pop the picture to 0.9
-  and 16px of blur with no transition at all — a visible jump, in the very mode that
-  exists to have none — and then pop it back.
+  `translate3d` / `rotate` / `rotateY` of the deform and the `scale`/`blur` of the
+  veil; a gate that only wrote `transition: none` would pop the picture to its
+  contracted, blurred, slid-aside state with no transition at all — a visible jump,
+  in the very mode that exists to have none — and then pop it back.
+
+  SPECIFICITY: each leg names `[data-motion]` (the PRESENCE form, so it covers both
+  gestures) as well as its phase. That is `(0,5,0)`, which ties the deform's and the
+  veil's own `(0,5,0)` phase rules — and this block comes LAST in the sheet, so it
+  wins. Without that attribute the gate would be `(0,4,0)` and would LOSE to both,
+  which is the bug class this file has shipped once already.
 */
 @media (prefers-reduced-motion: reduce) {
   .gv-wall[data-phase='morph'],
@@ -1216,27 +1354,27 @@ onBeforeUnmount(() => {
     transition: none;
   }
 
-  .gv-wall[data-phase='leave'] :deep(.gv-media),
-  .gv-wall[data-phase='morph'] :deep(.gv-media) {
-    transform: none;
-    filter: none;
-    opacity: 0;
-    transition: opacity 100ms linear;
-  }
-
-  .gv-wall[data-phase='reveal'] :deep(.gv-media) {
+  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-media),
+  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-media) {
     transform: none;
     filter: none;
     opacity: 1;
-    transition: opacity 100ms linear;
+    transition: none;
+  }
+
+  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-media) {
+    transform: none;
+    filter: none;
+    opacity: 1;
+    transition: none;
   }
 
   /* A ghost exists to be dissolved under a blur this reader never gets, so it is
      simply not painted. Its own rule, not a property of the media box: it is a
      child, and `opacity: 0` on the parent would hide the arriving picture too. */
-  .gv-wall[data-phase='leave'] :deep(.gv-ghost),
-  .gv-wall[data-phase='morph'] :deep(.gv-ghost),
-  .gv-wall[data-phase='reveal'] :deep(.gv-ghost) {
+  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-ghost),
+  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-ghost),
+  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-ghost) {
     opacity: 0;
     transition: none;
   }
@@ -1244,36 +1382,33 @@ onBeforeUnmount(() => {
   /*
     SPECIFICITY AND SOURCE ORDER ARE BOTH LOAD-BEARING HERE. A bare
     `.gv-wall :deep(.gv-tile)` is `(0,3,0)` and the phase rules it must beat are
-    `(0,4,0)` — `.gv-wall` + `[data-phase]` + the wall's scope attribute + `.gv-tile`
-    — so it LOSES no matter where it sits in the sheet: the card would glide for
-    320ms in a mode that is supposed to have no travel. The selector therefore names
-    every phase it has to override, which puts each leg below at the same `(0,4,0)`,
-    and this block comes later in this sheet, so it wins.
+    `(0,4,0)` — so it LOSES no matter where it sits in the sheet: the card would
+    move in a mode that is supposed to have no motion. The selector therefore names
+    every phase it has to override, plus `[data-motion]`.
 
     THE `transform` LINE IS ALSO NOT TIDYING: it is what holds every card at the
-    placement it was given while the new pack is written, so the page change is a
-    crossfade rather than a jump.
+    placement it was given, so the wall is never seen out of pack.
   */
-  .gv-wall[data-phase='leave'] :deep(.gv-tile),
-  .gv-wall[data-phase='morph'] :deep(.gv-tile),
-  .gv-wall[data-phase='reveal'] :deep(.gv-tile) {
+  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-tile),
+  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-tile),
+  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-tile) {
     transform: translate3d(var(--gv-x), var(--gv-y), 0);
     animation: none;
     transition: none;
   }
 
-  /* The leaving slot is `(0,5,0)` in the phase rules above (`gv-tile` twice) and
+  /* The leaving slot is `(0,6,0)` in the phase rules above (`gv-tile` twice) and
      would otherwise keep the `morph` fade in. In this mode it stays opaque until the
-     page has changed and then dissolves with everything else, over the same 100ms. */
-  .gv-wall[data-phase='leave'] :deep(.gv-tile.gv-tile--ghost),
-  .gv-wall[data-phase='morph'] :deep(.gv-tile.gv-tile--ghost) {
+     page has changed and then leaves with everything else, in one frame. */
+  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-tile.gv-tile--ghost),
+  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-tile.gv-tile--ghost) {
     opacity: 1;
     transition: none;
   }
 
-  .gv-wall[data-phase='reveal'] :deep(.gv-tile.gv-tile--ghost) {
+  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-tile.gv-tile--ghost) {
     opacity: 0;
-    transition: opacity 100ms linear;
+    transition: none;
   }
 
   /* The reveal plate. Its 1px hover lift and its 120ms ramp are the only motion

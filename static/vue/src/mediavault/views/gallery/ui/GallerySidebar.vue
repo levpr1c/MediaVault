@@ -69,17 +69,13 @@
 //   prop-driven component would need a second edit to that file. `GalleryGrid`
 //   already reads the store directly; so does this.
 
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted } from 'vue'
 
 import { useGalleryStore } from '../../../stores/useGallery'
-import {
-  clearSelection,
-  isSelected as isTagSelected,
-  tagSelection,
-  toggleTag as toggleSelectedTag,
-} from '@/shared/tagSelect'
+import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/shared/tagSelect'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
+import { useGalleryTagSelection } from './use-gallery-tag-selection'
 import {
   ensureCategoryMap,
   sidebarChipPaint,
@@ -90,6 +86,21 @@ import {
 const store = useGalleryStore()
 const open = computed<boolean>(() => store.sidebarOpen)
 const groups = computed(() => sidebarGroups(store.items, store.categories))
+
+/*
+ * ── THE PANEL OWNS THE MIRROR, AND IT IS ONE HOOK ───────────────────────────
+ * Every chip in this panel FILTERS the wall (`store.toggleTag`, persisted in
+ * prefs) and MARKS the tag for the shared selection (`shared/tagSelect.ts`), the
+ * one the lightbox and the tile captions read. Since 2026-11-10 those two holders
+ * are mirrored in both directions instead of merely adjacent — a tile chip click
+ * filters the wall in place — and `use-gallery-tag-selection.ts` is that mirror.
+ *
+ * It replaces what used to live here: an `onMounted` seed of the selection from
+ * the persisted filter and a one-way watch that cleared the filter when the
+ * selection emptied. Same two behaviours, plus the direction they were missing,
+ * in one place a reader can point at.
+ */
+useGalleryTagSelection()
 
 /*
  * ── THIS PANEL DOES NOT KNOW ABOUT SFW MODE ANY MORE, ON PURPOSE ────────────
@@ -117,17 +128,6 @@ const groups = computed(() => sidebarGroups(store.items, store.categories))
 // one.
 onMounted(() => {
   void ensureCategoryMap()
-  /*
-   * THE PERSISTED FILTER ARRIVES AS A SELECTION. `store.selectedTags` is restored
-   * from prefs, so a reader who left the wall filtered comes back to a wall that is
-   * still filtered — and the chips have to SAY so. Without this seed the chips
-   * would paint at rest while `filtered` was narrowed, which is the one state this
-   * panel must never show: a filter with no chip pressed. Seeding also makes the
-   * lightbox's «Искать · N» honest for that reader.
-   */
-  for (const tag of store.selectedTags) {
-    if (!isTagSelected(tag)) toggleSelectedTag(tag)
-  }
 })
 
 function isSelected(tag: string): boolean {
@@ -138,38 +138,14 @@ function isSelected(tag: string): boolean {
  * ── ONE CLICK, TWO CONSEQUENCES, AND THEY ARE NOT THE SAME THING ────────────
  * A chip click in THIS panel has always filtered the wall (`store.toggleTag`,
  * persisted in prefs). Since 2026-11-09 it also MARKS the tag for the shared
- * search selection, so the lightbox can carry it to `/mediavault/search`. Both
- * happen on every click here, so the two sets can never disagree about a tag the
- * panel itself changed.
- *
- * The sets are nevertheless separate objects, and that is deliberate: a click on
- * a TILE's caption marks a tag without filtering the wall, because narrowing a
- * 2832-tile wall out from under the reader's cursor while they pick a second tag
- * is not a search, it is an ambush — and two tags that never co-occur would leave
- * an empty wall instead of a selection.
- *
- * The one way they can drift is an external CLEAR: the lightbox's «Сбросить» and
- * the post-navigation clear both empty the shared selection directly. The watch
- * below re-converges them — the filter cannot outlive the selection it mirrors,
- * because a wall filtered by nothing with no chip pressed is exactly the
- * affordance bug this convergence prevents.
+ * selection, and since 2026-11-10 that mark is what the wall filters on — see
+ * `use-gallery-tag-selection.ts`. Both writes happen here so the chip's
+ * `aria-pressed`, the wall and the lightbox's count agree within the same tick
+ * instead of a frame later; the mirror then finds nothing left to do.
  */
 function onChipClick(tag: string): void {
   store.toggleTag(tag)
   toggleSelectedTag(tag)
-}
-
-watch(
-  () => tagSelection.value.length,
-  (length) => {
-    if (length === 0 && store.selectedTags.length > 0) clearSelectionAndFilter()
-  },
-)
-
-/** Both halves, in the order that leaves no frame showing one without the other. */
-function clearSelectionAndFilter(): void {
-  store.clearTags()
-  clearSelection()
 }
 </script>
 

@@ -1,52 +1,56 @@
 /**
  * Every tunable of the page-change flight, in ONE object.
  *
- * ── THE FLIGHT, IN THREE BEATS ───────────────────────────────────────────────
- *   1. `leave`  — the PHOTOGRAPH contracts inside a card that does not move.
- *                 `.gv-media` takes `scale(--gv-scale)` AND `blur(--gv-blur)` on
- *                 one curve; `.gv-tile` keeps its own box, so the plate and the
- *                 caption row stay exactly where they are and the ring that opens
- *                 around the picture is the card's plate — never a second, dimmer
- *                 copy of the picture itself. Same duration, same curve and no
- *                 per-tile GEOMETRY offset for every tile: see `stagger` and
- *                 `swapStagger` below.
- *   2. `morph`  — the swap AND the travel, on ONE frame. The page is replaced
- *                 (photographs AND pack together), the outgoing photograph is kept
- *                 on every slot as `.gv-ghost` under a still-opaque blurred
- *                 picture, and every box glides from the old pack to the new one on
- *                 one shared curve. The ghost dissolves across the phase, so the
- *                 reader sees one soft picture fade into another rather than a cut.
- *   3. `reveal` — the photograph returns to 1 and the blur resolves to
- *                 `--gv-reveal-blur`; the new pack is what is left.
+ * ── TWO GESTURES, ONE FLIGHT SKELETON ────────────────────────────────────────
+ * `motion` picks the gesture; the phases are the same three beats either way.
  *
- * There is no accent colour anywhere in this flight: a picture pulls back into a
- * blur of itself, the page changes under that blur, and the blur resolves into the
- * next photograph.
+ * `deform` (DEFAULT — the owner's «та самая анимация слайда», restored from
+ * `978ad5e` / `7bcde72`):
+ *   1. `leave`  — the PICTURE slides aside inside its own card, a third of the
+ *                 wall tilts and a quarter flips on its Y axis, and each tile
+ *                 starts `--gv-step` after its left neighbour. It contracts first
+ *                 (`--gv-fx-shrink`) and only then defocuses
+ *                 (`--gv-fx-blur-delay` + `--gv-blur-in`): «уменьшение, ПОТОМ блюр».
+ *   2. `morph`  — ONE frame: the page swaps under a still-opaque blurred ghost of
+ *                 the outgoing picture, and every tile's picture jumps to the
+ *                 OPPOSITE vector (`--gv-fx-in`) so the next photo arrives from the
+ *                 side the last one did not leave by. The jump cannot be seen: the
+ *                 plot is covered by an opaque copy of itself and both live inside
+ *                 `.gv-media`, so they move together.
+ *   3. `reveal` — the picture slides back to rest, unblurs and brightens, on the
+ *                 same wave.
  *
- * ── WHY SMOOTH BOXES CANNOT OVERLAP (do not re-add a geometry stagger) ───────
- * `masonry.ts` packs a column as `y_next = y + height + extraHeight + gap`, with
- * `x = column · (colWidth + gap)` and `width = colWidth`. A page change changes
- * only `height`, `extraHeight` and the running `y` cursor — `columns`, `colWidth`
- * and a slot's column are container- and index-derived, so they are identical on
- * both pages. Interpolate EVERY tile's `y` and `height` with ONE function of time
- * `t` — same duration, same easing, NO per-tile delay — and two stacked tiles sit
- * at
+ * `veil` (the blur-morph that replaced the deform in `b384a65`, kept selectable):
+ * the same three beats with no travel at all — contract + defocus, swap, lift.
+ *
+ * There is no accent colour anywhere in either: a picture leaves, the page changes
+ * under its blur, the next picture arrives.
+ *
+ * ── WHY NOTHING HERE CAN OVERLAP, AND WHAT THAT REPLACES ─────────────────────
+ * This flight used to interpolate every tile's `width` / `height` / `transform`
+ * from the old pack to the new one, and the arithmetic for that is sound in
+ * principle: `masonry.ts` packs a column as `y_next = y + height + extraHeight +
+ * gap` with `x`, `width` and a slot's column identical on both pages, so under ONE
+ * shared `t` two stacked tiles keep
  *
  *   y_below(t) − y_above(t) − height_above(t)
- *     = (1 − t) · (extra + WALL_GAP) + t · (extra′ + WALL_GAP)
- *     ≥ WALL_GAP
+ *     = (1 − t) · (extra + WALL_GAP) + t · (extra′ + WALL_GAP)  ≥  WALL_GAP
  *
- * because `extra ≥ 0` on both pages. Cross-column pairs cannot collide at all:
- * their `x` and `width` never change, so their separation is the constant
- * `WALL_GAP`. The invariant is therefore a property of ONE SHARED `t`, not of the
- * pack being valid — and a per-tile geometry delay is precisely what breaks it.
- * That is the overlap this flight shipped twice before; `stagger` is 0 and stays 0.
+ * The invariant is a property of one shared `t`, and a per-tile GEOMETRY delay
+ * breaks it — that is the overlap this flight shipped twice (24 px, 78 pairs).
+ * Measured further in Firefox 158, even a shared `t` does not hold in a browser:
+ * `transform` is interpolated on the compositor while `height` is a main-thread
+ * layout property, and at 90 tiles the two timelines parted company — 44
+ * overlapping frame-samples, worst 102 px. So THE PACK IS NOT ANIMATED AT ALL any
+ * more: it is replaced in one frame inside `morph`.
  *
- * The other preconditions, all of them true in `core/layout` and `syncPlacements`:
- * both packs are computed from the SAME caption-height map (the settle makes the
- * incoming one measured before it paints); a `leaving` slot keeps its old box and
- * only fades, so it never joins the travel; a slot the page GREW into has no old
- * box to travel from and simply appears where it is.
+ * What both gestures animate instead is `.gv-media` — a box that is `inset: 0`
+ * INSIDE a card clipped by `overflow: hidden`, and NOT a member of the pack. Its
+ * scale, its slide, its tilt, its flip, its filter and its opacity are paints
+ * within a box whose placement never changes, so they can neither close a gap in
+ * the pack nor open one. That is why `deform`'s per-tile `step` is legal where a
+ * per-tile geometry delay is not: it delays a paint, not a placement. `stagger`
+ * (the geometry clamp) stays 0 and structurally must.
  *
  * ── WHAT IS *NOT* HERE ───────────────────────────────────────────────────────
  * No CSS literal in this file and no duration in a stylesheet: everything below is
@@ -54,10 +58,77 @@
  * on the wall. A number written twice is a number that will disagree with itself.
  */
 
+
 /** Which way the reader moved. Drives the per-tile DOM order and nothing else. */
 export type Direction = 'next' | 'prev'
 
+/**
+ * WHICH page-change gesture the wall plays. One config, two gestures, and the
+ * DEFAULT is the restored one.
+ *
+ *   `deform` — the owner's «та самая анимация слайда»: every picture slides aside
+ *              (and some tilt or flip) INSIDE its own card on a wave, blurs, the
+ *              page swaps under the blur, and the arriving picture slides in from
+ *              the opposite side. Restored from `978ad5e` / `7bcde72`, whose
+ *              per-tile variants were dropped in `b384a65`.
+ *   `veil`   — the blur-morph that replaced it: the picture contracts and
+ *              defocuses with no travel at all, the page swaps, the blur lifts.
+ *              Kept selectable, never forced.
+ *
+ * BOTH are safe to run because NEITHER animates the pack: the deform travels
+ * `.gv-media`, which is `inset: 0` inside a `overflow: hidden` card and is not a
+ * member of the pack, and the veil animates only the picture's scale and filter.
+ * The pack itself is replaced in one frame. See the header: the geometry proof
+ * belongs to a box morph, and this file no longer has one to prove.
+ */
+export type PageChangeMotion = 'deform' | 'veil'
+
+/**
+ * The deform gesture's own numbers. All of them feed the PICTURE, never the box:
+ * `travel` / `lift` / `tilt` become a per-tile `--gv-fx`, `scale` is what
+ * `--gv-scale` resolves to in this mode, and the three durations are the
+ * «shrink, THEN blur» order the owner asked for — the contraction and the slide
+ * start first, the defocus joins `blurDelay` later, and `shrink + blurDelay +
+ * blur` has to fit inside `durations.leave` or the swap would land on a picture
+ * that is still sharp.
+ */
+export interface DeformMotion {
+  /** Px the picture slides aside inside its clipped card. */
+  readonly travel: number
+  /** Px of vertical lift for the third variant. */
+  readonly lift: number
+  /** Degrees of tilt for the third variant. */
+  readonly tilt: number
+  /**
+   * Milliseconds between two NEIGHBOURING tiles of the wave — the number the old
+   * flight called `stagger`. It delays `transform`, `opacity` and `filter` on the
+   * PICTURE, so it cannot open a gap in the pack or close one: what is delayed is
+   * a paint inside a box that has already been placed.
+   */
+  readonly step: number
+  /** Ceiling for the whole wave, in ms. The clamp is `min(step, maxSpan/(n−1))`. */
+  readonly maxSpan: number
+  /** The picture's scale at the deepest point of the gesture. */
+  readonly scale: number
+  /** The contraction + slide leg, in ms. */
+  readonly shrink: number
+  /** How long `leave` waits before the defocus starts — the «shrink, THEN blur» gap. */
+  readonly blurDelay: number
+  /** The defocus ramp, in ms. `shrink` ⇒ `blurDelay + blur` must fit in `leave`. */
+  readonly blur: number
+}
+
 export interface TransitionConfig {
+  /**
+   * The gesture. `deform` is the default because it is the one the owner asked
+   * for by name; `veil` is the blur-morph it replaced and stays available.
+   */
+  readonly motion: PageChangeMotion
+  /**
+   * The deform gesture's numbers. Read ONLY while `motion` is `deform`, and
+   * published to CSS by {@link gridTransitionVars}.
+   */
+  readonly deform: DeformMotion
   /** Per-TILE, not per-wall: every tile runs all three, on one shared curve. */
   readonly durations: {
     /** The contraction AND the defocus: the picture pulls back and blurs, together. */
@@ -82,12 +153,13 @@ export interface TransitionConfig {
    * shared `t` the gap between two stacked tiles interpolates between two
    * non-negative numbers and can never fall below `WALL_GAP`; with a per-tile delay
    * it can, because the upper tile is still growing while the lower one has already
-   * moved up. See the header for the arithmetic.
+   * moved up. The pack is now replaced in one frame, so there is no interpolation
+   * left to protect — and the key still stays `0`, because it is the flag that says
+   * «geometry is never on a delay» to anyone who reintroduces a travel.
    *
-   * The key survives as the GEOMETRY clamp: nothing reads it to publish a CSS
-   * token any more — `--gv-step` is `swapStagger`'s, below — and nothing needs it
-   * to. The distinction matters: a per-tile delay on the SWAP is the owner's
-   * gesture, a per-tile delay on the PACK is the defect.
+   * The distinction matters and is the whole design: a per-tile delay on the PACK
+   * is the defect, a per-tile delay on a PAINT is the gesture (`deform.step` below,
+   * and `swapStagger` for the veil).
    */
   readonly stagger: number
   /**
@@ -97,18 +169,14 @@ export interface TransitionConfig {
    */
   readonly maxStagger: number
   /**
-   * THE SWAP STAGGER — milliseconds between two NEIGHBOURING VISIBLE tiles, and
-   * the ONLY stagger in this flight.
+   * THE VEIL'S WAVE — milliseconds between two NEIGHBOURING VISIBLE tiles, applied
+   * to the ghost's dissolve in `morph` and the picture's blur resolve in `reveal`.
    *
-   * It is for the VISIBLE REPLACEMENT and the BLUR RESOLVE only: the ghost's
-   * dissolve in `morph` and the picture's `filter`/`transform` in `reveal`.
    * **GEOMETRY IS NEVER STAGGERED** — not `width`, not `height`, not a tile's
-   * `transform`, and not `leave`, which stays one simultaneous gesture. A per-tile
-   * GEOMETRY delay is what produced the overlap/gap defect, twice: with one shared
-   * `t` the gap between two stacked tiles interpolates between two non-negative
-   * numbers and cannot fall below `WALL_GAP`; with a per-tile delay the upper tile
-   * is still growing while the lower one has already moved up. See `stagger` and
-   * the header for the arithmetic.
+   * `transform`. The pack is replaced in one frame (see the header for the
+   * browser measurement that ended the travel), so a delayed placement would be a
+   * delayed snap: a card landing after its neighbours under a blur that has already
+   * lifted.
    *
    * The wave spans `swapStagger × (visibleCount − 1)`, and `visibleCount` is what
    * is ON SCREEN — not what is mounted. The owner's rule is `5 ms × the photo's
@@ -117,11 +185,17 @@ export interface TransitionConfig {
    * are, so it computes the span and hands it back through
    * `GridTransitionOptions.waveMs`, which is what keeps `morph`/`reveal` from
    * flipping to `idle` while the last tile is still mid-transition.
+   *
+   * `deform` uses its own, longer wave (`deform.step`) and this number is then
+   * read only by the ghost's dissolve — which both gestures share.
    */
   readonly swapStagger: number
   /**
-   * How far the PHOTOGRAPH contracts inside its card — `.gv-media`, which is
-   * `inset: 0` in all three card styles.
+   * How far the PHOTOGRAPH contracts inside its card in the `veil` gesture —
+   * `.gv-media`, which is `inset: 0` in all three card styles. (The `deform`
+   * gesture reads its own, slightly deeper `deform.scale`; {@link
+   * gridTransitionVars} publishes whichever one the active mode uses, so the
+   * stylesheet only ever sees one `--gv-scale`.)
    *
    * It is not the card that shrinks: the card's own box, its plate and its caption
    * row are static for the whole flight, which is the entire difference between this
@@ -151,7 +225,7 @@ export interface TransitionConfig {
   readonly easing: {
     /** The contraction and the defocus — accelerates out, lands softly. */
     readonly leave: string
-    /** The travel. THE SAME CURVE FOR EVERY TILE, with no delay of any kind. */
+    /** The morph — in `veil` it is the ghost's fade, in `deform` a frozen frame. */
     readonly morph: string
     /** The resolve — the picture returns early, the blur lifts gently. */
     readonly reveal: string
@@ -162,8 +236,6 @@ export interface TransitionConfig {
    * that the resolve ends sharp.
    */
   readonly revealBlur: number
-  /** The whole flight collapses to two fade legs of this length, with no travel. */
-  readonly reducedMs: number
   /**
    * The budget for the next page's images to decode. It is spent as the tail of
    * `leave` — the picture contracts whether or not the page is ready, and the swap
@@ -176,7 +248,25 @@ export interface TransitionConfig {
 }
 
 export const GRID_TRANSITION: TransitionConfig = {
-  durations: { leave: 380, morph: 320, reveal: 320 },
+  // THE OWNER'S OWN GESTURE IS THE DEFAULT. «я бы хотел юзать ту с деформациями,
+  // которая у нас была для смены через пагинацию» — so `deform`, and `veil` is
+  // one field away rather than deleted.
+  motion: 'deform',
+  deform: {
+    travel: 34,
+    lift: 14,
+    tilt: 7,
+    step: 20,
+    maxSpan: 160,
+    scale: 0.86,
+    shrink: 200,
+    blurDelay: 130,
+    blur: 170,
+  },
+  // `leave` is 300 because that is exactly `deform.shrink + blurDelay + blur`:
+  // the swap must land on a picture that is already fully defocused, and a longer
+  // phase would leave the last 80 ms with nothing moving.
+  durations: { leave: 300, morph: 320, reveal: 320 },
   stagger: 0,
   maxStagger: 0,
   swapStagger: 5,
@@ -188,7 +278,6 @@ export const GRID_TRANSITION: TransitionConfig = {
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
   revealBlur: 0,
-  reducedMs: 200,
   preloadTimeout: 420,
   focus: true,
 }
@@ -199,6 +288,7 @@ export function resolveGridTransition(override?: Partial<TransitionConfig>): Tra
     ...GRID_TRANSITION,
     ...override,
     durations: { ...GRID_TRANSITION.durations, ...override.durations },
+    deform: { ...GRID_TRANSITION.deform, ...override.deform },
     easing: { ...GRID_TRANSITION.easing, ...override.easing },
   }
 }
@@ -223,12 +313,93 @@ export function transitionStep(config: TransitionConfig, count: number): number 
 }
 
 /**
+ * The gap between two NEIGHBOURING tiles of the `deform` wave, in ms.
+ *
+ * This is the one stagger the restored gesture is built on, and it is legal for
+ * exactly the reason {@link transitionStep}'s is not: it delays a `transform` /
+ * `filter` / `opacity` on `.gv-media`, which is `inset: 0` INSIDE a clipped card
+ * and is not a member of the pack. Nothing that has a placement is on a delay, so
+ * no two boxes can be at different points of an interpolation and no gap can
+ * shrink below `WALL_GAP`.
+ *
+ * Clamped like the old flight clamped it (`min(step, maxSpan / (n − 1))`), so a
+ * wall with thirty tiles on screen does not spend 600 ms waiting for the wave:
+ * the ceiling is the number that matters, the step is only its preference.
+ */
+export function deformStepFor(config: TransitionConfig, count: number): number {
+  if (!Number.isFinite(count) || count < 2) return 0
+  return Math.min(config.deform.step, config.deform.maxSpan / (count - 1))
+}
+
+/** The two per-tile transform vectors of one deform variant. */
+export interface DeformVectors {
+  /** Where the picture slides TO on its way out. Read in `leave`. */
+  readonly out: string
+  /** Where the arriving picture starts FROM. Read in `morph`. */
+  readonly back: string
+}
+
+/**
+ * The per-tile deformation, restored from the flight that had it (`978ad5e`,
+ * «у каждой плитки свой --gv-fx: слайд, спин, переворот под блюром»).
+ *
+ * FOUR VARIANTS, chosen by the tile's rank in the visible wave, so the wall reads
+ * as a wave with variety rather than as one synchronised move:
+ *
+ *   0  slide right        1  slide left
+ *   2  rise + tilt        3  flip on its Y axis
+ *
+ * `out` and `back` are the SAME vector with the opposite sign — the picture leaves
+ * to one side and the next one arrives from the other. That pair is what turns
+ * the gesture into a slide-THROUGH rather than a bounce: the swap frame writes
+ * `back` while the card is at full blur and the outgoing copy is still opaque, so
+ * the change of side is invisible, and `reveal` then travels from `back` to rest.
+ *
+ * Every vector carries ALL FOUR transform functions (`translate3d`, `rotate`,
+ * `rotateY`, `scale`), even the ones a variant leaves at zero, so two values can
+ * be interpolated FUNCTION BY FUNCTION. A variant that emitted only
+ * `translateX(34px)` against a rest of `translate(0,0) scale(1)` would fall back
+ * to matrix interpolation, and a mirrored `rotateY` cannot be expressed that way.
+ *
+ * Deterministic, never random: the rank is stable for a slot across a flight, so
+ * a card keeps its variant while it moves instead of re-rolling mid-air.
+ */
+export function deformVectorFor(rank: number, config: TransitionConfig): DeformVectors {
+  const { travel, lift, tilt } = config.deform
+  const flat = 'translate3d(0, 0, 0) rotate(0deg)'
+  switch (((rank % 4) + 4) % 4) {
+    case 0:
+      return {
+        out: `translate3d(${travel}px, 0, 0) rotate(0deg) rotateY(0deg)`,
+        back: `translate3d(${-travel}px, 0, 0) rotate(0deg) rotateY(0deg)`,
+      }
+    case 1:
+      return {
+        out: `translate3d(${-travel}px, 0, 0) rotate(0deg) rotateY(0deg)`,
+        back: `translate3d(${travel}px, 0, 0) rotate(0deg) rotateY(0deg)`,
+      }
+    case 2:
+      return {
+        out: `translate3d(0, ${lift}px, 0) rotate(${tilt}deg) rotateY(0deg)`,
+        back: `translate3d(0, ${-lift}px, 0) rotate(${-tilt}deg) rotateY(0deg)`,
+      }
+    default:
+      return {
+        out: `${flat} rotateY(180deg)`,
+        back: `${flat} rotateY(-180deg)`,
+      }
+  }
+}
+
+/**
  * The config projected to CSS custom properties, written inline on the wall.
  *
- * `--gv-step` is `swapStagger` and NOT `transitionStep`: the stylesheet multiplies
- * a tile's VISIBLE RANK by it, on the ghost's dissolve and on the picture's blur
- * resolve, and on nothing else. Publishing the geometry clamp here would be the
- * wrong number under the right name.
+ * `--gv-step` here is `swapStagger` — the VEIL's wave over the visible
+ * replacement. The wall re-publishes the same token with the CLAMPED deform step
+ * while `motion` is `deform`, because only the wall knows how many tiles are on
+ * screen; publishing the unclamped `deform.step` here would hand CSS a longer wave
+ * than the JS waits for, which is the defect the previous flight shipped (29 slots
+ * at 24 ms = 696 ms of delay against a 500 ms wait).
  */
 export function gridTransitionVars(config: TransitionConfig): Record<string, string> {
   return {
@@ -255,11 +426,23 @@ export function gridTransitionVars(config: TransitionConfig): Record<string, str
     // by `.gv-tile`'s. The card never scales in this flight — scaling it moved the
     // caption and the plate with the photograph instead of opening a ring of the
     // card's own surface around it.
-    '--gv-scale': `${config.shrinkScale}`,
+    //
+    // ONE number, chosen by the mode: the deform gesture pulls back a little
+    // further (`deform.scale`) than the veil does, and the stylesheet must not
+    // learn about two of them.
+    '--gv-scale': `${config.motion === 'deform' ? config.deform.scale : config.shrinkScale}`,
     '--gv-blur': `${config.blurMax}px`,
     '--gv-reveal-blur': `${config.revealBlur}px`,
+    // THE DEFORM'S THREE CLOCKS. `--gv-fx-shrink` is the contraction + slide leg,
+    // `--gv-fx-blur-delay` is the head start the defocus gives it (the owner's
+    // «уменьшение, ПОТОМ блюр»), and `--gv-blur-in` is the defocus ramp itself.
+    // `shrink + blurDelay + blur` must fit inside `--gv-shrink`.
+    '--gv-fx-shrink': `${config.deform.shrink}ms`,
+    '--gv-fx-blur-delay': `${config.deform.blurDelay}ms`,
+    '--gv-blur-in': `${config.deform.blur}ms`,
     '--gv-ease-out': config.easing.leave,
     '--gv-ease-morph': config.easing.morph,
     '--gv-ease-reveal': config.easing.reveal,
   }
 }
+

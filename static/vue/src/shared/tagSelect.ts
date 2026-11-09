@@ -37,9 +37,17 @@
  * the search runs (`clearSelection` on navigation), and a reload that restored it
  * would put a highlighted chip on the wall with no button in sight. The gallery's
  * own FILTER is the persisted thing and it is a different object with a different
- * owner — `stores/useGallery.ts` `selectedTags` — which is why a tile chip may
- * mark a tag without filtering the wall out from under the reader. Do not
- * collapse the two.
+ * owner — `stores/useGallery.ts` `selectedTags`.
+ *
+ * Since 2026-11-10 those two are MIRRORED rather than merely adjacent (owner:
+ * «ПРИ ВЫБОРЕ ТЕГОВ, ПОИСК ДОЛЖЕН ПО ЛОКАЛЬНОЙ ГАЛЕРЕЕ ДЕЛАТЬСЯ, А НЕ ЧЕРЕЗ
+ * SEARCH»): `views/gallery/ui/use-gallery-tag-selection.ts` keeps them equal in
+ * both directions while the wall is mounted, so marking a tag on a tile filters
+ * the wall in place. The owners stay separate — the store still owns the filter
+ * and its persistence, this module still owns the cross-build marks, and the
+ * mirror is a view-local hook that goes away with the view. Do not collapse them
+ * into one ref: the lightbox build has no store, and the store has no business
+ * knowing about a prepared search.
  *
  * ── ORDER IS INSERTION ORDER, AND IT IS THE QUERY ───────────────────────────
  * `selectedTags` is ordered because the reader built it in that order and the
@@ -123,6 +131,31 @@ export function selectTag(tag: string): void {
   const trimmed = tag.trim()
   if (trimmed === '' || state.tags.value.includes(trimmed)) return
   state.tags.value = [...state.tags.value, trimmed]
+  bump()
+}
+
+/**
+ * Replace the whole selection in ONE write — the mirror of a holder that owns the
+ * same marks somewhere else (the gallery's own tag filter, which lives in the
+ * store). {@link toggleTag} is the CLICK's action and must stay a toggle; this is
+ * a SET, so a caller that is carrying state across cannot turn one mark into two
+ * or one into zero by applying it twice.
+ *
+ * Blanks are dropped and duplicates collapse, keeping first-seen order: the
+ * selection is also the `?q=` text, and a repeated tag in a query is noise.
+ * A write that changes nothing does not bump the version, exactly like
+ * {@link clearSelection}, so a two-way mirror cannot loop.
+ */
+export function setSelection(tags: readonly string[]): void {
+  const next: string[] = []
+  for (const tag of tags) {
+    const trimmed = tag.trim()
+    if (trimmed === '' || next.includes(trimmed)) continue
+    next.push(trimmed)
+  }
+  const current = state.tags.value
+  if (next.length === current.length && next.every((tag, index) => tag === current[index])) return
+  state.tags.value = next
   bump()
 }
 

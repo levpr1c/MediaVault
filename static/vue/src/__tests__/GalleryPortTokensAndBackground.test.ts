@@ -149,6 +149,20 @@ const RUNTIME_WRITTEN = new Set([
   // The flight veil's source (`ui/GalleryTile.vue`'s `veilImage` computed). The
   // outgoing photograph, or this row's own when the page grew into the slot.
   '--gv-veil-image',
+  // ── THE DEFORM GESTURE, restored 2026-11-10 ────────────────────────────────
+  // `--gv-fx` / `--gv-fx-in` are written PER TILE by `ui/GalleryGrid.vue`'s
+  // `tileStyle()` from `deformVectorFor()` (the config's four variants: slide
+  // right, slide left, rise + tilt, flip). They hold a full four-function transform
+  // list, and `.gv-media` composes them with `--gv-scale`.
+  //
+  // `--gv-fx-shrink` / `--gv-fx-blur-delay` / `--gv-blur-in` are written once on the
+  // wall by `gridTransitionVars()` — the deform gesture's three clocks («уменьшение,
+  // ПОТОМ блюр»). `--gv-blur-in` was already whitelisted for the same role and is
+  // now actually written again.
+  '--gv-fx',
+  '--gv-fx-in',
+  '--gv-fx-shrink',
+  '--gv-fx-blur-delay',
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',

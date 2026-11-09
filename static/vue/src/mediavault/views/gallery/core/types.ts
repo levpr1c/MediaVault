@@ -45,6 +45,19 @@ export interface GalleryFile {
   source_site: string | null
   /** Mirrors `_has_non_meta_tags`: the file carries at least one non-`meta` tag. */
   fetched: boolean
+  /**
+   * `files.content_rating` — `general | sensitive | questionable | explicit`,
+   * or `null` when the row has never been classified.
+   *
+   * OPTIONAL on purpose, and the reason is worth knowing: `isSfwMasked` fails
+   * CLOSED on a missing value, so a caller that forgets it plates a family
+   * photo — that was the live bug (30 of 30 tiles plated). It is NOT made
+   * required because ~24 test fixtures construct `GalleryFile` literals and a
+   * mandatory field turns every one of them into churn without buying a single
+   * runtime guarantee; the two production call sites (the wall and the tile)
+   * pass it explicitly and both are covered by `SfwMode.test.ts`.
+   */
+  rating?: string | null
 }
 
 export interface GalleryResponse {

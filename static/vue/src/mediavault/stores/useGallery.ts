@@ -307,6 +307,15 @@ function byMtimeAscending(a: GalleryFile, b: GalleryFile): number {
   return a.mtime - b.mtime
 }
 
+/**
+ * Order-sensitive equality for the tag filter — the one comparison that lets a
+ * mirror write only when it would change something. Order matters because
+ * `selectedTags` IS the query text the shared selection prints back.
+ */
+function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((tag, index) => tag === b[index])
+}
+
 function comparatorFor(key: SortKey): (a: GalleryFile, b: GalleryFile) => number {
   switch (key) {
     case 'name':
@@ -491,6 +500,35 @@ export const useGalleryStore = defineStore('gallery', () => {
     persist()
   }
 
+  /**
+   * ── THE SET FORM OF THE FILTER (2026-11-10) ─────────────────────────────────
+   * `toggleTag` is the CLICK's action: it decides the direction from the current
+   * state. This one is a WRITE OF THE WHOLE SET, for the wall that is mirroring a
+   * holder which already decided — the shared tag selection
+   * (`views/gallery/ui/use-gallery-tag-selection.ts`). Applying it twice is a
+   * no-op, which is what keeps a two-way mirror from toggling a tag off the moment
+   * it mirrors it back.
+   *
+   * Same page/feed correction every filter write performs: a page or an appended
+   * prefix computed against the previous result set is a page of nothing. The
+   * view's hook is what puts the reader back on the page they were reading when
+   * the filter empties again — that is a reading-position concern, not a filter
+   * one, and it belongs where the reader's transition is observable.
+   */
+  function setTags(next: readonly string[]): void {
+    const normalized: string[] = []
+    for (const tag of next) {
+      const trimmed = tag.trim()
+      if (trimmed === '' || normalized.includes(trimmed)) continue
+      normalized.push(trimmed)
+    }
+    if (sameTags(normalized, selectedTags.value)) return
+    selectedTags.value = normalized
+    page.value = 1
+    resetFeed()
+    persist()
+  }
+
   function setSort(next: SortKey): void {
     sort.value = next
     page.value = 1
@@ -629,6 +667,7 @@ export const useGalleryStore = defineStore('gallery', () => {
     setQuery,
     toggleTag,
     clearTags,
+    setTags,
     setSort,
     setFolder,
 setSite,

@@ -1,33 +1,32 @@
 /**
  * Page-change flight for the gallery wall.
  *
- * ── WHAT HAPPENS ─────────────────────────────────────────────────────────────
- * The PHOTOGRAPH shrinks inside a card that does not move, the blur comes up
- * slowly, then under the blur the old photograph fades into the new one WHILE the
- * boxes glide to the new pack, then the photograph grows back and the blur lifts.
+ * ── WHAT HAPPENS (the `deform` gesture, which is the default) ────────────────
+ * Every picture slides aside INSIDE its card on a wave — a third of the wall tilts,
+ * a quarter flips on its Y axis — contracts, then defocuses; the page swaps under
+ * that blur while the outgoing picture is held as an opaque copy; then the arriving
+ * picture slides home from the opposite side and sharpens.
  *
- *   leave  — `.gv-media` contracts to `scale(--gv-scale)` and blurs to
- *            `--gv-blur` on ONE curve. `.gv-tile` is not animated at all: the
- *            plate and the caption row stay exactly where they are, so the ring
- *            that opens around the picture is the card's own plate. No `src` and
- *            no box changes here.
+ *   leave  — `.gv-media` travels to its tile's `--gv-fx`, dims, and blurs
+ *            `blurDelay` later. `.gv-tile` is not animated at all: the plate and
+ *            the caption row stay exactly where they are, so the ring the departing
+ *            picture opens is the card's own plate. No `src` and no box changes.
  *   morph  — ONE frame: the page is swapped (new rows, NEW placements, the wall's
- *            own height), and the picture that was on screen is stamped on every
- *            slot as its `ghostSrc` so it can dissolve across the phase. The
- *            boxes glide; the swap itself is invisible because it happens under a
- *            still-opaque blurred copy of the outgoing photograph.
- *   reveal — the photograph returns to 1 and the blur resolves to
- *            `--gv-reveal-blur`; the ghost is gone and the new pack is what is left.
+ *            own height), the outgoing picture is stamped on every slot as its
+ *            `ghostSrc` so it can dissolve, and each picture jumps to
+ *            `--gv-fx-in` — the opposite side — under a ghost that is still
+ *            opaque, so the change of side is never seen.
+ *   reveal — the picture slides to rest, sharpens to `--gv-reveal-blur` and
+ *            brightens, on the same wave the departure used.
  *
- * There is no accent colour, no palette extraction and no oklch morph: one picture
- * pulls back into a blur of itself, the page changes under that blur, and the blur
- * resolves into the next photograph.
+ * `veil` is the same skeleton with no travel: contract + defocus, swap, lift. It is
+ * one config field away (`GRID_TRANSITION.motion`), never forced.
  *
  * ── WHY SLOTS ────────────────────────────────────────────────────────────────
  * A tile's identity across a page change is its SLOT (index in the page), not the
- * file path. Keyed by slot, the same `<button class="gv-tile">` survives the change
+ * file path. Keyed by slot, the same `<div class="gv-tile">` survives the change
  * and keeps its DOM node — which is what lets the picture that is leaving be held
- * over the picture that has arrived, in the same box, while the box travels.
+ * over the picture that has arrived, in the same box.
  *
  * ── WHY CSS TRANSITIONS AND NOT A HAND-WRITTEN FLIP ──────────────────────────
  * Everything animated is a property the browser already knows the start value of,
@@ -35,26 +34,21 @@
  * would have to read rects, apply the layout and invert, and any frame painted in
  * between shows the new pack at rest.
  *
- * THE BOXES ARE INTERPOLATED IN THIS PASS, and that is allowed because the packer's
- * arithmetic makes it provably safe — `masonry.ts` packs a column as
- * `y_next = y + height + extraHeight + gap`, while `columns`, `colWidth` and a
- * slot's column are container- and index-derived and therefore identical on both
- * pages. Give EVERY tile the same duration and the same easing and no delay, and
- * two stacked tiles keep `gap(t) = (1 − t)(extra + WALL_GAP) + t(extra′ + WALL_GAP)
- * ≥ WALL_GAP` at every instant; cross-column pairs cannot collide at all because
- * their `x` and `width` never change. So the invariant is a property of ONE SHARED
- * `t` — and a per-tile geometry delay, `calc(var(--gv-i) * …)` on `width`, `height`
- * or `transform`, is exactly what breaks it. That is the overlap this flight
- * shipped twice before; `stagger` is 0 and stays 0. What IS staggered is the
- * VISIBLE replacement — the ghost's dissolve and the picture's blur resolve, on
- * ranks the wall computes from what is on screen. See `swapStagger`.
+ * THE PACK IS NOT INTERPOLATED. It is replaced in one frame inside `morph`: a box
+ * travel was tried and is arithmetically sound under one shared `t` (the config
+ * header keeps the proof), but it does not hold in a browser — `transform` on the
+ * compositor and `height` on the main thread part company under load (measured: 44
+ * overlapping frame-samples, worst 102 px). What moves is `.gv-media`, `inset: 0`
+ * inside a clipped card, which is not a member of the pack: a slide, a tilt, a
+ * flip, a scale, a filter and an opacity that can neither open a gap in the pack nor
+ * close one. That is also why a per-tile `step` is legal on the picture and
+ * forbidden on the placements.
  *
- * The preconditions this rests on, all of them true here:
- *   · both packs share the SAME caption-height map — the settle measures the page
- *     that just mounted synchronously, so the pack that first paints is the settled
- *     one;
- *   · a `leaving` slot keeps its old box and only fades: it is not a member of the
- *     new pack and `syncPlacements` skips it;
+ * The preconditions the settle rests on, all of them true here:
+ *   · both packs come from the SAME caption-height map — the settle measures the
+ *     page that just mounted synchronously, so the pack that first paints is the
+ *     measured one;
+ *   · a `leaving` slot keeps its old box and only fades — `syncPlacements` skips it;
  *   · a slot the page has GROWN into has no old box to travel from — it appears at
  *     its own box, and its ghost is its own new photograph.
  */
@@ -68,6 +62,7 @@ import {
   gridTransitionVars,
   resolveGridTransition,
   type Direction,
+  type PageChangeMotion,
   type TransitionConfig,
 } from './grid-transition-config'
 import { warmMedia } from './preload-media'
@@ -157,14 +152,17 @@ export interface GridTransitionOptions {
   readonly onSettled?: () => void
   /**
    * Extra milliseconds the current wave needs beyond the phase duration —
-   * `swapStagger × (visibleCount − 1)`, computed by the wall, because only the wall
-   * knows what is on screen. Read once per flight, at the same moment the ranks are
-   * computed. Absent means `0`.
+   * `deform.step × (visibleCount − 1)` in `deform`, `swapStagger × (visibleCount −
+   * 1)` in `veil`, computed by the wall because only the wall knows what is on
+   * screen. Read once per flight, at the same moment the ranks are computed. Absent
+   * means `0`.
    *
-   * It is added to the `morph` and `reveal` waits and NOT to `leave`: the last
-   * visible tile starts its transitions that much later, so without it the phase
-   * would flip to `idle` while the last tiles are still mid-transition and the
-   * picture would snap — the very defect the stagger exists to look like.
+   * It is added to the `leave` wait in `deform` (the pictures depart in a wave, so
+   * the phase cannot end before the last one has started), and to `morph` and
+   * `reveal` in both gestures: the last visible tile starts its transitions that
+   * much later, and without the tail the phase would flip to `idle` while the last
+   * tiles are still mid-transition and the picture would snap — the very defect the
+   * stagger exists to look like.
    */
   readonly waveMs?: () => number
 }
@@ -176,6 +174,13 @@ export interface GridTransition {
   /** The same fact under the name the brief uses. */
   readonly isAnimating: Ref<boolean>
   readonly phase: Ref<TransitionPhase>
+  /**
+   * Which gesture is being played. The wall stamps it as `data-motion`, and the
+   * stylesheet keys the two `.gv-media` rule sets on it — so the mode lives in ONE
+   * place (the config) and reaches CSS as an attribute rather than as a second
+   * media query or a class the markup has to remember.
+   */
+  readonly motion: PageChangeMotion
   /**
    * A slot's DOM ORDER — forward on `next`, reversed on `prev`.
    *
@@ -192,6 +197,7 @@ export interface GridTransition {
   readonly transitionTo: (direction: Direction, items?: readonly GalleryFile[]) => Promise<void>
   readonly config: TransitionConfig
 }
+
 
 function buildSlots(
   items: readonly GalleryFile[],
@@ -351,22 +357,28 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     // asks, the decode has had the whole of `leave` as runway.
     const ready = warmMedia(nextItems.map((item) => previewUrl(item)))
 
-    const reduced = prefersReducedMotion()
+    // How much later than the phase's own start the LAST visible tile begins. The
+    // wall owns this number (it is the only thing that knows what is on screen) and
+    // it is read ONCE here so the JS waits and the CSS delays cannot disagree.
+    //
+    // In `deform` it applies to `leave` as well: the pictures leave in a wave, so
+    // the phase cannot end before the last one has started. In `veil` `leave` is one
+    // simultaneous gesture and the wave belongs to the swap only.
+    const wave = Math.max(0, options.waveMs?.() ?? 0)
+    const leaveWave = config.motion === 'deform' ? wave : 0
 
-    if (reduced) {
-      // Three beats with the whole gesture removed: the photograph's opacity fades
-      // out, the page swaps, the next photograph fades in. NO blur, NO scale, NO
-      // travel — and therefore NO ghost, because a ghost exists to be dissolved
-      // under a blur this reader never gets. The CSS gate collapses every transform
-      // and the wall height snaps, so what is left is the ORDER of the page change.
+    if (prefersReducedMotion()) {
+      // AN INSTANT SWAP, not a faster slide. The reader asked the system for no
+      // motion, so there is no phase to play: the new page, its pack and its
+      // measured captions are written in one frame and the wall is at rest in the
+      // next. `phase` never leaves `idle`, which is also what makes the CSS's
+      // reduced-motion gate unreachable in this mode — it stays as the guard for a
+      // reader who flips the system setting MID-flight, not as this path's
+      // mechanism.
       //
-      // The SETTLE still runs, though: it is not motion. Skipping it would hand a
+      // The SETTLE still runs: it is not motion. Skipping it would hand a
       // reduced-motion reader the same 46px repack two frames after landing that the
       // main path removes for everyone else.
-      phase.value = 'leave'
-      await nextTick()
-      await wait(config.reducedMs / 2) // 100 ms — the photograph leaves
-
       let nextSlots = buildSlots(nextItems, options.placements.value, false)
       slots.value = nextSlots
       wallHeight.value = options.height.value
@@ -379,38 +391,37 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       wallHeight.value = options.height.value
       await nextTick()
 
-      phase.value = 'reveal'
-      await nextTick()
-      await wait(config.reducedMs / 2) // 100 ms — the next photograph arrives
-
       land(nextSlots, nextPage, wall)
       return
     }
 
-    // 1 · LEAVE — the PHOTOGRAPH contracts and defocuses inside a card that does not
-    //     move. No box, no `src` and no wall height changes here: the pack is
-    //     untouched, so the ring that opens around the picture is the card's own
-    //     plate. Each slot is stamped with the ghost of ITSELF before the phase
-    //     renders, so the copy that will dissolve in `morph` has an image on the very
-    //     first frame it is visible. One duration, one curve, NO per-tile delay.
+    // 1 · LEAVE — the PHOTOGRAPH leaves the card. No box, no `src` and no wall
+    //     height changes here: the pack is untouched, so the ring that opens around
+    //     the picture is the card's own plate. Each slot is stamped with the ghost of
+    //     ITSELF before the phase renders, so the copy that will dissolve in `morph`
+    //     has an image on the very first frame it is visible.
+    //
+    //     `deform` slides and tilts each picture on its own `--gv-i` rank and
+    //     measures the phase with `leaveWave`; `veil` contracts all of them at once.
+    //     Either way the CSS owns the SHAPE of the motion and this file owns only how
+    //     long the phase lasts.
     slots.value = fromSlots.map((slot) => ({ ...slot, ghostSrc: previewUrl(slot.item) }))
     phase.value = 'leave'
     await nextTick()
-    await wait(config.durations.leave + FRAME_MS)
+    await wait(config.durations.leave + FRAME_MS + leaveWave)
 
     // 1b · The decode has had the whole of `leave` as runway; take the rest of its
     //      budget here. Still before the swap frame, so a cold disk can only delay the
     //      swap — it can never let it paint undecoded pictures.
     await Promise.race([ready, wait(Math.max(0, config.preloadTimeout - config.durations.leave))])
 
-    // 2 · MORPH — ONE frame: the swap AND the travel. New rows arrive with the NEW
-    //     placements and every slot's ghost is re-stamped to the photograph it was
-    //     showing a frame ago, so the page changes underneath a still-opaque blurred
-    //     copy of the outgoing picture. `phase` flips in this same patch, which is
-    //     what lets the inline `--gv-x` / `--gv-y` / width / height changes and the
-    //     wall's own height transition on ONE shared curve instead of snapping: the
-    //     browser already knows every start value, so the glide begins on the frame
-    //     the new pack is written.
+    // 2 · MORPH — ONE frame: the swap. New rows arrive with the NEW placements and
+    //     every slot's ghost is re-stamped to the photograph it was showing a frame
+    //     ago, so the page changes underneath a still-opaque blurred copy of the
+    //     outgoing picture. The PACK IS NOT INTERPOLATED: it is written and painted
+    //     as one new set of boxes (see the config header for the browser measurement
+    //     that ended the travel). The wall's own height rides `--gv-morph`, so the
+    //     pager below does not jump.
     let nextSlots = buildSlots(nextItems, options.placements.value, false)
     slots.value = mergeSlots(fromSlots, nextSlots)
     wallHeight.value = options.height.value
@@ -425,28 +436,26 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     await nextTick()
 
     // 2b · Re-point at the settled pack. `use-grid-layout`'s watcher has already
-    //      recomputed, and these two patches are still in the swap frame — the boxes
-    //      are re-pointed BEFORE anything paints, so the travel starts from the real
-    //      (measured) pack and runs on the curve `--gv-morph` names.
+    //      recomputed, and these two patches are still in the swap frame, so the
+    //      boxes that first paint are the measured ones — no second repack after
+    //      `land()`.
     nextSlots = syncPlacements(nextSlots, options.placements.value)
     slots.value = syncPlacements(slots.value, options.placements.value)
     wallHeight.value = options.height.value
     await nextTick()
 
-    // 2c · Let the travel finish, and give the visible wave its tail. The last
-    //      visible tile starts its ghost dissolve `swapStagger × (visibleCount − 1)`
-    //      late, so the phase is that much longer or it flips to `reveal` — and then
-    //      to `idle` — while the last tiles are still dissolving. The number is read
-    //      ONCE here, from the snapshot the wall took when it saw `busy` (its watcher
-    //      flushes during the first `await nextTick()` above), and reused for the
-    //      reveal wait below.
-    const wave = Math.max(0, options.waveMs?.() ?? 0)
+    // 2c · Hold the phase for the ghost's dissolve plus the visible wave's tail. The
+    //      last visible tile starts its dissolve `wave` late, so the phase is that
+    //      much longer or it would flip to `reveal` — and then to `idle` — while the
+    //      last tiles are still dissolving. `wave` was read once, above, from the
+    //      snapshot the wall took when it saw `busy`, and is reused for the reveal
+    //      wait below.
     await wait(config.durations.morph + FRAME_MS + wave)
 
-    // 3 · REVEAL — the picture returns to 1 and the blur lifts to `--gv-reveal-blur`
-    //     while the ghost has already dissolved. The new grid is what is left. The
-    //     resolve is staggered the same way, on the same ranks, so it needs the same
-    //     tail.
+    // 3 · REVEAL — the picture slides home (deform) or expands (veil), sharpens to
+    //     `--gv-reveal-blur` and brightens while the ghost has already dissolved. The
+    //     new grid is what is left. The resolve runs on the same wave, so it needs
+    //     the same tail.
     phase.value = 'reveal'
     await nextTick()
     await wait(config.durations.reveal + FRAME_MS + wave)
@@ -549,6 +558,7 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     busy,
     isAnimating: busy,
     phase,
+    motion: config.motion,
     delayFor,
     vars,
     transitionTo,

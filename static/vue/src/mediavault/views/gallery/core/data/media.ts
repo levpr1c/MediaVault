@@ -108,6 +108,7 @@ interface WireFile {
   mtime?: unknown
   source_site?: unknown
   fetched?: unknown
+  rating?: unknown
 }
 
 /**
@@ -156,6 +157,14 @@ function toGalleryFile(raw: WireFile): GalleryFile | null {
     mtime: toNumber(raw.mtime),
     source_site: typeof raw.source_site === 'string' ? raw.source_site : null,
     fetched: raw.fetched === true,
+    // `files.content_rating` as the classifier wrote it (`schemas.py:20`), or
+    // `null` for a row nobody has rated. It is the ONLY input the SFW plate
+    // reads that is not a guess: `isSfwMasked` unplates `general`, `sensitive`
+    // and `questionable` (owner, 2026-11-10) and fails closed on `null`. Dropping
+    // the field here is what made every tile look NSFW — measured live: 30 of 30
+    // visible tiles plated while the payload carried 15 `questionable`, 13
+    // `explicit` and 2 `sensitive`.
+    rating: typeof raw.rating === 'string' && raw.rating !== '' ? raw.rating : null,
   }
 }
 

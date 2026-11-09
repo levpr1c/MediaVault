@@ -276,7 +276,7 @@ const source = computed(() => previewUrl(props.item))
  * `density` / `cardStyle` are threaded and the store is not: the switch is one
  * global value, and thirty tiles must not each hold a stale copy of it.
  */
-const sfwMasked = computed<boolean>(() => isSfwMasked(props.item.path, 'tile'))
+const sfwMasked = computed<boolean>(() => isSfwMasked(props.item.path, 'tile', props.item.rating ?? null))
 
 /** One activation, one meaning: open this tile in the shared lightbox. */
 function onActivate(): void {
@@ -284,18 +284,25 @@ function onActivate(): void {
 }
 
 /**
- * ── A CHIP CLICK IS NOT A TILE CLICK (2026-11-09) ───────────────────────────
+ * ── A CHIP CLICK IS NOT A TILE CLICK (2026-11-09, refocused 2026-11-10) ──────
  * The owner's rule: «нажал на тег — … плюс тег выделяется … Можно выбрать
- * несколько». So a click on a caption chip MARKS the tag for the shared search
- * selection and must not open the viewer — a reader picking two chips off two
- * tiles would otherwise be thrown into the lightbox on the first one.
+ * несколько». So a click on a caption chip must not open the viewer — a reader
+ * picking two chips off two tiles would otherwise be thrown into the lightbox on
+ * the first one.
  *
- * TWO REASONS, AND BOTH MATTER. The chips are not INSIDE the picture button any
- * more (that nesting was invalid HTML — see the template), so their click never
- * reaches it in the first place; `.stop` keeps that true as a statement of intent
- * rather than as the mechanism, and it is what would still be correct if a
- * container-level handler ever appeared. The `aria-pressed` state is the chip's
- * own; nothing here opens anything.
+ * Since 2026-11-10 it also FILTERS THE WALL IN PLACE, and that is the owner's
+ * correction: «ПРИ ВЫБОРЕ ТЕГОВ, ПОИСК ДОЛЖЕН ПО ЛОКАЛЬНОЙ ГАЛЕРЕЕ ДЕЛАТЬСЯ, А НЕ
+ * ЧЕРЕЗ SEARCH». This tile writes the SHARED selection and nothing else; the
+ * mirror in `use-gallery-tag-selection.ts` carries it into the store's tag filter,
+ * which is the one input to `filtered`. Writing the store from here would be a
+ * second owner for one filter and would drag Pinia into a component that today
+ * takes props only.
+ *
+ * TWO REASONS THE CLICK CANNOT REACH THE TILE, AND BOTH MATTER. The chips are not
+ * INSIDE the picture button any more (that nesting was invalid HTML — see the
+ * template), so their click never reaches it in the first place; `.stop` keeps
+ * that true as a statement of intent rather than as the mechanism, and it is what
+ * would still be correct if a container-level handler ever appeared.
  */
 function onChipClick(tag: string): void {
   toggleSelectedTag(tag)

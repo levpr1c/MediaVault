@@ -220,9 +220,21 @@ describe('hasPerm frontend mirror', () => {
     expect(hasPerm('admin', '{"download":false}', 'download')).toBe(false)
   })
 
-  it('unknown role falls back to the user preset', () => {
+  it('unknown role grants NOTHING (fail-closed, no user-preset inheritance)', () => {
+    // The backend still presets `user` for an unrecognised role; the client does not.
+    // "I do not recognise this role" is not a reason to render an affordance, and the
+    // backend 403 is what actually decides. `view` is the dangerous one: inheriting the
+    // user preset here is exactly how a made-up role used to get the whole reader.
     expect(hasPerm('hacker', null, 'admin')).toBe(false)
-    expect(hasPerm('hacker', null, 'view')).toBe(true)
+    expect(hasPerm('hacker', null, 'view')).toBe(false)
+    expect(hasPerm('hacker', null, 'download')).toBe(false)
+  })
+
+  it('an absent role is UNKNOWN and grants nothing', () => {
+    expect(hasPerm(null, null, 'view')).toBe(false)
+    expect(hasPerm(undefined, null, 'view')).toBe(false)
+    expect(hasPerm('', null, 'view')).toBe(false)
+    expect(hasPerm('   ', '{"view":true}', 'view')).toBe(false)
   })
 
   it('parsePermissions rejects malformed JSON', () => {
@@ -249,9 +261,9 @@ describe('hasPerm frontend mirror', () => {
  * ───────────────────────────────────────────────────────────── */
 
 describe('shell auth download gate', () => {
-  it('returns true when no #app element (dev/test default)', () => {
+  it('returns false when no #app element (unknown shell → fail-closed)', () => {
     document.body.innerHTML = ''
-    expect(canDownloadContentSearch()).toBe(true)
+    expect(canDownloadContentSearch()).toBe(false)
   })
 
   it('returns true for god role', () => {

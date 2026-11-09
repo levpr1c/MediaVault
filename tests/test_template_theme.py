@@ -10,7 +10,7 @@ import re
 from app.config import SETTINGS_FILE
 
 SPA_SHELLS = ('/content-mgmt/', '/mediavault/', '/mediavault/search', '/mediavault/comics/',
-              '/mediavault/gallery-vue')
+              '/mediavault/gallery')
 
 
 def _theme_of(html: str) -> str:

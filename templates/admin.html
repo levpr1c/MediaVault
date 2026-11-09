@@ -9,7 +9,11 @@
 <link rel="stylesheet" href="/static/dist/admin/assets/admin.css">
 </head>
 <body>
-<div id="mv-admin-app" data-self-id="{{ self_id or 0 }}"></div>
+<div id="mv-admin-app"
+     {# role + permissions: the ONE place this page learns who the user is. require_admin gates the route; permissions overrides live in users.permissions and only the mediavault shell queries them, so "" here means "role preset". #}
+     data-role="{{ session.get('role', '') }}"
+     data-permissions=""
+     data-self-id="{{ self_id or 0 }}"></div>
 <script type="module" src="/static/dist/admin/assets/admin.js"></script>
 </body>
 </html>

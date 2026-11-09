@@ -41,18 +41,21 @@
  * `nameFn`, `getCatListFn`, `getTagCategoryNameFn`, `onSearchByTag` and the
  * category-cache warm-up all stay in ONE place. Tag editing in particular must
  * keep working, so `onSaveTags` (POST `/api/save_file`) is passed whenever the
- * session holds the `tag` permission — the D1 front-gate idiom from
- * `utils/shellAuth.ts`, which reads `data-role` / `data-permissions` off `#app`
- * and fails OPEN by design because `require_permission('tag')` on the backend is
- * the real gate.
+ * session may use it — the front-gate reads `data-role` / `data-permissions` off
+ * `#app` through `shared/perms.ts` and fails CLOSED (no shell payload → no control).
+ *
+ * PERMISSION ALIGNED WITH THE SERVER (recon P4): `/api/save_file` is guarded by
+ * `_admin_required` (`src/app/routes/tagfetch.py:237` → `auth.py:175`), i.e. role in
+ * ('admin', 'god') — NOT by the `tag` permission. Gating the affordance on `tag` showed
+ * the tag editor to moderators and then 403'd them on save. `admin` is the client-side
+ * mirror of that check; the endpoint stays the authority.
  */
 
 import { inject, type InjectionKey } from 'vue'
 
 import { useGalleryStore } from '@/mediavault/stores/useGallery'
-import { hasPerm } from '@/shared/perms'
+import { can, readShellPerms } from '@/shared/perms'
 import { openGalleryLightbox } from '@/mediavault/components/gallery/useLightboxBridge'
-import { readShellAuth } from '@/mediavault/utils/shellAuth'
 
 import type { GalleryFile } from '../types'
 
@@ -71,18 +74,16 @@ export interface LightboxBridge {
 export const LIGHTBOX_KEY: InjectionKey<LightboxBridge> = Symbol('lightbox-bridge')
 
 /**
- * The `tag` front-gate for the edit affordance.
+ * The front-gate for the tag-edit affordance — `admin`, mirroring the endpoint.
  *
- * Absent role data reads as permitted, exactly as `shellAuth.canDownloadContentSearch`
- * does and for the same documented reason: the backend's `require_permission`
- * is the real gate and this only hides a button. Never cached — the shell
- * re-renders `#app`'s data attributes per request and a stale answer would
- * leave the editor visible to a session that lost the permission.
+ * `/api/save_file` requires role in ('admin', 'god'); the `tag` permission is a
+ * different thing and does not open it. Unknown shell data now means NO (fail-closed),
+ * where it used to mean yes. Never cached — the shell re-renders `#app`'s data
+ * attributes per request and a stale answer would leave the editor visible to a session
+ * that lost the role.
  */
-function canTag(): boolean {
-  const { role, permissions } = readShellAuth()
-  if (role === null) return true
-  return hasPerm(role, permissions, 'tag')
+function canEditTags(): boolean {
+  return can(readShellPerms(), 'admin')
 }
 
 /**
@@ -104,7 +105,7 @@ function singletonBridge(): LightboxBridge {
       const item = items[index]
       if (item === undefined) return
       openGalleryLightbox([...items], item, {
-        canTag: canTag(),
+        canTag: canEditTags(),
         // The lightbox's "search by tag" is the gallery's own query box — the
         // same sink the toolbar writes to, so both routes land in one place.
         onSearchByTag: (tag: string) => {

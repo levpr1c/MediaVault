@@ -172,6 +172,11 @@ function shell(role: string | null, permissions: string | null = null): void {
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   resetSfwForTests()
+  // The component lives inside a shell, and its admin gate now fails CLOSED
+  // (`shared/perms.ts`: no `data-role` → nothing). Production always has these
+  // attributes — they are rendered before the bundle — so the default mount has
+  // them too, and only the tests that are ABOUT the gate take them away.
+  shell('admin', JSON.stringify({ view: true, admin: true }))
 })
 
 afterEach(() => {
@@ -378,6 +383,23 @@ describe('SearchSamplesOverlay — two piles, one panel', () => {
     // the pile everybody may read is what opened
     expect(calls.some((c) => c.url === UNTAGGED_URL)).toBe(true)
     expect(wrapper.findAll('[data-testid="samples-strip"] > li')).toHaveLength(2)
+
+    wrapper.unmount()
+  })
+
+  it('an unknown shell (no #app/data-role) shows NOT the admin pile', async () => {
+    shell(null)
+    const calls = stubApi({
+      [SAMPLES_URL]: () => json(SAMPLES_PAYLOAD),
+      [UNTAGGED_URL]: () => json(UNTAGGED_PAYLOAD),
+    })
+    const wrapper = mountOverlay()
+    await flushPromises()
+
+    // fail-closed: "we have not been told who you are" is not permission
+    expect(wrapper.find('[data-testid="samples-seg-samples"]').exists()).toBe(false)
+    expect(calls.some((c) => c.url.startsWith('/api/samples'))).toBe(false)
+    expect(calls.some((c) => c.url === UNTAGGED_URL)).toBe(true)
 
     wrapper.unmount()
   })

@@ -19,11 +19,12 @@
  * `/{id}` остаётся только для deep-link'ов. Пустое состояние — когда комиксов
  * нет; состояние ошибки с кнопкой повторной загрузки.
  */
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhArrowClockwise, PhBookBookmark, PhBooks, PhImageSquare, PhMagnifyingGlass, PhWarning } from '@phosphor-icons/vue'
 import { useMediaVaultStore } from '../stores/useMediaVaultStore'
 import { readShellAuth } from '../utils/shellAuth'
+import { hasPerm } from '@/shared/perms'
 import { isSfwMasked, revealFile } from '../../shared/sfw'
 import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 import ComicViewerModal from '../components/ComicViewerModal.vue'
@@ -36,11 +37,18 @@ const retrying = ref(false)
 const activeComic = ref<Comic | null>(null)
 
 // ── Scan (admin-only): POST /api/comics/auto-fetch + polling /api/admin/scan-progress ──
-// Роль читается из data-role на #app (templates/mediavault.html:11-12, pages.py `_mv_shell_auth`).
+// Роль читается из data-role на #app (templates/mediavault.html, pages.py `_mv_shell_auth`).
+// `admin` здесь — ПРАВО, а не литерал роли: god это надмножество (`auth.py`), поэтому
+// `role === 'admin'` прятал кнопку от владельца. Нет пейлоада шелла → скрыто (fail-closed).
 // Контракт auto-fetch: {ok, async:true} | {ok, async:true, skipped:'scan_in_progress'}.
 // Контракт scan-progress: {status,type,total_folders,folders_done,current_folder,error},
 //   status ∈ 'idle' | 'scanning' | 'full_scan' | 'done' | 'error' (src/app/tasks/scan.py:50).
-const isAdmin = readShellAuth().role === 'admin'
+// computed, а не снимок на импорте модуля: шелл пере-рендерит data-атрибуты на
+// каждый запрос, а ленивый чанк импортируется один раз на страницу.
+const isAdmin = computed(() => {
+  const shell = readShellAuth()
+  return hasPerm(shell.role, shell.permissions, 'admin')
+})
 const scanBusy = ref(false)
 /** current_folder во время скана (прогресс-строка). */
 const scanInfo = ref('')

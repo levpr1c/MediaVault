@@ -6,33 +6,40 @@
  * рендере шелла — зеркало require_auth: role из сессии, permissions из
  * users.permissions (JSON-строка {perm: bool}).
  *
- * Отсутствие атрибутов (#app нет / data-role пуст — тесты, dev-сборка)
- * трактуется как «разрешено»: настоящий гейт — бэкенд
- * (require_permission('download')), здесь только UX-скрытие кнопок.
+ * ТРИ-СОСТОЯНИЕ, fail-closed. Раньше отсутствие атрибутов читалось как
+ * «разрешено», и это было дырой: «пейлоад ещё не пришёл» и «тебе можно» были
+ * неразличимы. Теперь `state === 'unknown'` (нет `data-role`) — это «скрыть всё»,
+ * а не «показать всё». В проде unknown практически не наблюдаем: атрибуты
+ * рендерятся в разметке ДО бандла, поэтому первый же синхронный `readShellAuth()`
+ * читает `loaded`.
+ *
+ * Настоящий гейт — по-прежнему бэкенд (`require_permission('download')`,
+ * `_admin_required`), здесь только UX-скрытие кнопок.
  */
 
 import { ref } from 'vue'
-import { hasPerm } from '@/shared/perms'
-import type { PermissionsLike } from '@/shared/perms'
+import { can, hasPerm, readShellPerms } from '@/shared/perms'
+import type { PermState, PermissionsLike } from '@/shared/perms'
 
 export interface ShellAuth {
+  /** `unknown` = шелл ещё не сказал, кто пользователь; `loaded` = сказал. */
+  state: PermState
   role: string | null
   permissions: string | null
 }
 
 export function readShellAuth(): ShellAuth {
-  const el = document.getElementById('app')
+  const snapshot = readShellPerms()
   return {
-    role: el?.dataset.role || null,
-    permissions: el?.dataset.permissions || null,
+    state: snapshot.state,
+    role: snapshot.role,
+    permissions: snapshot.permissions === null ? null : JSON.stringify(snapshot.permissions),
   }
 }
 
 /** Право download для текущей сессии (кнопки «Скачать» в контент-поиске). */
 export function canDownloadContentSearch(): boolean {
-  const { role, permissions } = readShellAuth()
-  if (role === null) return true
-  return hasPerm(role, permissions, 'download')
+  return can(readShellPerms(), 'download')
 }
 
 /* ── W5-7 (D-DL) download matrix ────────────────────────────────────
@@ -56,12 +63,12 @@ export const DEFAULT_DEVICE_DOWNLOAD_PRESET: Record<string, boolean> = {
 
 export const DEFAULT_SERVER_DOWNLOAD_ROLES: string[] = ['moderator', 'admin', 'god']
 
-/** Кнопка «на устройство» видна iff пресет ON (default ON; отсутствие роли = разрешено). */
+/** Кнопка «на устройство» видна iff пресет ON; НЕТ роли в шелле → скрыта (fail-closed). */
 export function deviceDownloadEnabled(
   role: string | null | undefined,
   preset: Record<string, boolean> | null | undefined,
 ): boolean {
-  if (role === null || role === undefined) return true
+  if (role === null || role === undefined || role === '') return false
   if (preset === null || preset === undefined) return true
   return preset[role] ?? true
 }
@@ -73,7 +80,7 @@ export function canServerDownload(
   serverRoles: readonly string[] | null | undefined,
 ): boolean {
   if (role === 'god') return true
-  if (role === null || role === undefined) return true
+  if (role === null || role === undefined || role === '') return false
   if (!serverRoles || !serverRoles.includes(role)) return false
   return hasPerm(role, permissions, 'download')
 }

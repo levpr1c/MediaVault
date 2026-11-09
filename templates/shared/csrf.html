@@ -7,6 +7,20 @@
   several call sites use raw `fetch()` directly, so the only place that covers
   all writers is the global one.
 
+  WHY INLINE AND NOT A FILE. Everything else that used to be an inline block in
+  these shells moved to `static/legacy/` (see `src/app/csp.py`). This one stays,
+  and it is HASHED instead:
+    * `/login`, `/setup` and `/` must install the hook BEFORE anyone is logged in;
+    * since the static gate only serves `dist/portal/*`, `css/*`, `fonts/*`,
+      `favicon/*` and the single file `legacy/shared/boot.js` to an anonymous
+      session (`app/static_cache.py:UNAUTHENTICATED_STATIC_FILES`), a file here
+      would 404 on exactly the pages that need it — and `/setup` POSTs, which is
+      a CSRF-checked mutation, so the page would be dead on arrival;
+    * a constant block with no server data can be hashed, which is what
+      `INLINE_SCRIPT_HASHES` in `src/app/csp.py` is for. `tests/test_csp_policy.py`
+      recomputes this hash from these bytes, so editing the code below without
+      updating the policy fails the suite instead of 403-ing every POST at runtime.
+
   It does two things and nothing else:
     1. mirrors the non-HttpOnly `csrf` cookie into `X-CSRF-Token` on
        same-origin mutating `/api/` requests;

@@ -131,9 +131,28 @@ function mountCs(): VueWrapper {
   })
 }
 
+/**
+ * The shell payload `templates/mediavault.html` renders on `#app`. ContentSearch only
+ * ever exists inside that shell, and its download gate now fails CLOSED
+ * (`shared/perms.ts`: no `data-role` → no control), so the default mount is a shell
+ * with a role. Tests that are ABOUT the gate replace it (`setShellAuth`), and the
+ * unknown-shell case removes it.
+ */
+function installShell(role: string | null, permissions?: string): void {
+  const existing = document.getElementById('app')
+  if (existing) existing.remove()
+  if (role === null) return
+  const el = document.createElement('div')
+  el.id = 'app'
+  el.setAttribute('data-role', role)
+  if (permissions) el.setAttribute('data-permissions', permissions)
+  document.body.appendChild(el)
+}
+
 beforeEach(() => {
   ;(window as unknown as { Lb?: unknown }).Lb = { open: vi.fn(), close: vi.fn() }
   mockNotify.mockClear()
+  installShell('admin')
   class ResizeObserverMock {
     observe() {}
     unobserve() {}
@@ -895,11 +914,7 @@ describe('ContentSearch.vue lightbox guard (C3)', () => {
 
 describe('ContentSearch.vue D1: фронт-гейт download (data-role #app)', () => {
   function setShellAuth(role: string, permissions?: string): void {
-    const el = document.createElement('div')
-    el.id = 'app'
-    el.setAttribute('data-role', role)
-    if (permissions) el.setAttribute('data-permissions', permissions)
-    document.body.appendChild(el)
+    installShell(role, permissions)
   }
 
   async function openLb(wrapper: VueWrapper): Promise<void> {
@@ -959,15 +974,18 @@ describe('ContentSearch.vue D1: фронт-гейт download (data-role #app)', 
     wrapper.unmount()
   })
 
-  it('нет #app (тест-сборка) → server onDownload (бэкенд — настоящий гейт)', async () => {
+  it('нет #app (шелл не сказал роль) → НИЧЕГО не показываем (fail-closed)', async () => {
+    installShell(null)
     stubFetch()
     resetDownloadGatesState()
     const wrapper = mountCs()
     await flushPromises()
     await openLb(wrapper)
     const opts = lbOpts()
-    expect(opts.onDownload).toBeTypeOf('function')
-    expect(lbLabel(opts)).toBe('Download from Danbooru')
+    // «пейлоад не пришёл» больше не читается как «можно»: ни серверной, ни
+    // девайсной кнопки. Настоящий гейт — бэкенд, но показывать нечего.
+    expect(opts.onDownload).toBeUndefined()
+    expect(opts.downloadLabelFn).toBeUndefined()
     wrapper.unmount()
   })
 

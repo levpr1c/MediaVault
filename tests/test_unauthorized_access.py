@@ -148,10 +148,16 @@ def test_gallery_denied_anon(client: TestClient) -> None:
 
 @pytest.mark.parametrize('path', [
     '/static/css/base.css',
-    '/static/legacy/tagfetch/tagfetch.js',
 ])
 def test_public_static_serves(client: TestClient, path: str) -> None:
-    """Public static assets must be served (200)."""
+    """Truly public static assets must be served (200) to an anonymous client.
+
+    Narrowed on 2026-11-09: every mount except `css`, `fonts`, `favicon`,
+    `dist/portal` and the one pre-login boot script is now behind the session
+    gate, so `legacy/*` is NOT public any more — it used to be asserted 200 here
+    and that assertion was the bug, not the contract. The gated half lives in
+    `tests/test_static_gate.py`.
+    """
     resp = client.get(path)
     assert resp.status_code == 200, f'{path}: expected 200, got {resp.status_code}'
 

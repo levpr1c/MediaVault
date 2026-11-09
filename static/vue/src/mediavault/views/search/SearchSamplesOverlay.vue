@@ -129,15 +129,17 @@ const PER_PAGE = 200
 /* ───────── Permission ───────── */
 
 /**
- * `true` for god/admin, and `true` when the shell carries no role at all — the
- * fail-OPEN half of `utils/shellAuth`'s contract, kept here rather than
- * "hardened", because deny-by-default would hide the pile from every dev build
- * and every test that mounts without a shell while the backend stays the gate.
+ * `true` for god/admin, `false` for everyone else — INCLUDING a shell with no role.
+ *
+ * The old version read "no role" as allowed. That was the fail-open half of
+ * `utils/shellAuth`'s contract and it is now closed: `unknown` (no `data-role`) and
+ * "not an admin" are different answers, and only the second is a role. Read per
+ * evaluation, not once per module, so a shell re-render is never served a stale answer.
  */
-const shell = readShellAuth()
-const canSamples = computed<boolean>(() =>
-  shell.role === null ? true : hasPerm(shell.role, shell.permissions, 'admin'),
-)
+const canSamples = computed<boolean>(() => {
+  const shell = readShellAuth()
+  return hasPerm(shell.role, shell.permissions, 'admin')
+})
 
 /* ───────── State ───────── */
 

@@ -1062,7 +1062,15 @@ def _assert_security_headers(resp):
     assert resp.headers.get('x-content-type-options') == 'nosniff'
     assert resp.headers.get('x-frame-options') == 'DENY'
     assert resp.headers.get('referrer-policy') == 'no-referrer'
-    assert resp.headers.get('content-security-policy') == "frame-ancestors 'none'"
+    # Full CSP (pass 1). Policy text is owned by `app/csp.py`; assert the shape,
+    # not the exact string, so the other lane can add hashes without touching
+    # this test. The old `frame-ancestors 'none'`-only stub must not return.
+    csp = resp.headers.get('content-security-policy', '')
+    assert csp != "frame-ancestors 'none'", 'CSP regressed to the frame-ancestors-only stub'
+    assert 'default-src' in csp, f'CSP has no default-src: {csp!r}'
+    assert "object-src 'none'" in csp, f"CSP has no object-src 'none': {csp!r}"
+    assert resp.headers.get('permissions-policy') == 'camera=(), microphone=(), geolocation=()'
+    assert resp.headers.get('cross-origin-opener-policy') == 'same-origin'
 
 
 def test_security_headers_on_page(client):

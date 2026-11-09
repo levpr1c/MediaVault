@@ -25,7 +25,36 @@ from .config import (
 from .helpers import LOG, _set_log_level  # noqa: F401  — re-export
 from .logging_setup import get_logger
 from .i18n import LOCALE, _t, get_lang, inject_i18n  # noqa: F401  — re-export
-from .static_cache import CacheControlledStatic
+from .static_cache import (
+    STATIC_MOUNT_EXTENSIONS,
+    CacheControlledStatic,
+    static_allowed_unauthenticated,
+)
+
+# ── CSP ───────────────────────────────────────────────────────────────────
+# The policy text is owned by `app/csp.py` (it carries the hashes for the
+# constant inline <script> blocks) and has landed; the fallback below is inert
+# and exists only so a checkout that is missing that module still boots
+# instead of dying at import. Do not grow it — edit app/csp.py.
+# TODO(pass 1): drop the fallback once app/csp.py is in every checkout.
+try:
+    from .csp import CSP_POLICY
+except ImportError:  # pragma: no cover - replaced by app/csp.py
+    CSP_POLICY = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' https: data: blob:; "
+        "media-src 'self' https: blob:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' https:; "
+        "worker-src 'self' blob:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+
 
 log = get_logger(__name__)
 
@@ -251,7 +280,22 @@ def create_app(settings: dict | None = None) -> FastAPI:
     @app.middleware("http")
     async def auth_redirect_middleware(request: Request, call_next):
         path = request.url.path
-        if (path.startswith('/api/') or path.startswith('/static/')
+        from .auth import _has_users
+
+        if path.startswith('/static/'):
+            # Static mounts are Starlette sub-apps: no FastAPI dependency ever
+            # runs for them, so this is the only place the gate can live. The
+            # session is already populated (ServerSessionMiddleware is outer).
+            # With users present, only the boot allow-list is anonymous and
+            # everything else answers 404 — 403 would confirm the file exists.
+            if (await _has_users()
+                    and not request.session.get('authenticated')
+                    and not static_allowed_unauthenticated(path)):
+                from starlette.responses import Response
+                return Response(status_code=404)
+            return await call_next(request)
+
+        if (path.startswith('/api/')
             or path == '/favicon.ico'
             or path == '/metrics'
             or path.startswith('/thumbs/')):
@@ -278,16 +322,27 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     # ── Security headers middleware (F-11) ──
     # Pure ASGI so the headers land on EVERY response (HTML pages, /api/ JSON,
-    # static files, redirects, error responses) regardless of route/handler.
-    # Minimal safe set: nosniff + clickjacking + referrer + CSP frame-ancestors.
-    # A full CSP (default-src 'self') is DEFERRED — portal/login pages rely on
-    # inline scripts and a Three.js shader background; a strict CSP would break
-    # them (see learnings F-11).
+    # static files, redirects, 404s, exception handlers, streaming/Range media
+    # and SSE) regardless of route/handler.
+    #
+    # The CSP itself is `app/csp.py`'s CSP_POLICY, imported above. It must
+    # allow `img-src`/`media-src https:`: shared/cdnProxy.ts forwards any host
+    # that is not on the local allow-list, so the gallery and lightbox load
+    # remote images and video. Tightening that breaks the app, not an attack.
+    #
+    # Permissions-Policy — camera/microphone/geolocation are used nowhere
+    # (no getUserMedia / mediaDevices / navigator.geolocation in static/,
+    # templates/ or src/), so denying them costs nothing.
+    # Cross-Origin-Opener-Policy — no window.opener consumer and no
+    # postMessage in the tree; every popup is either same-origin
+    # (/api/export_db) or an external page that never scripts back.
     _SECURITY_HEADERS = {
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "frame-ancestors 'none'",
+        'Content-Security-Policy': CSP_POLICY,
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+        'Cross-Origin-Opener-Policy': 'same-origin',
     }
 
     class _SecurityHeadersMiddleware:
@@ -312,7 +367,11 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
             await self.app(scope, receive, send_wrapper)
 
-    app.add_middleware(_SecurityHeadersMiddleware)
+    # H3: registered LAST (see the session middleware block below) so it is
+    # the OUTERMOST user middleware — `add_middleware` does `insert(0, ...)`.
+    # Registered here instead, it sat inside CsrfMiddleware and ServerSession,
+    # so a CSRF 403 and any error raised by an outer middleware shipped with
+    # no security headers at all.
 
     # ── HTTP метрики (Prometheus): middleware считает requests/duration/errors ──
     from .routes.metrics import register_metrics_middleware
@@ -420,6 +479,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
         https_only=bool(_https_only),
     )
 
+    # H3: security headers go on LAST so this is the outermost wrapper
+    # (`add_middleware` is `insert(0, ...)`). Anything a middleware below it
+    # rejects — notably the CSRF 403 — still carries the header set.
+    # The one response class this cannot reach is a bare 500: ServerErrorMiddleware
+    # sits outside every user middleware, so `general_exception_handler` stamps
+    # the headers itself.
+    app.add_middleware(_SecurityHeadersMiddleware)
+
     # ── Exception handlers ──
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -451,14 +518,20 @@ def create_app(settings: dict | None = None) -> FastAPI:
             format_exc=traceback.format_exc(),
         )
         if request.url.path.startswith('/api/'):
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=500,
                 content={'error': 'internal_error'},
             )
-        return HTMLResponse(
-            content='<h1>500</h1><p>Internal Server Error</p>',
-            status_code=500,
-        )
+        else:
+            response = HTMLResponse(
+                content='<h1>500</h1><p>Internal Server Error</p>',
+                status_code=500,
+            )
+        # H3: ServerErrorMiddleware is outside every user middleware, so this
+        # handler is the ONLY chance to stamp headers on a bare 500.
+        for name, value in _SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
     # ── Static files ──
     # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
@@ -471,7 +544,14 @@ def create_app(settings: dict | None = None) -> FastAPI:
     for sub in ('css', 'dist', 'favicon', 'fonts', 'legacy'):
         sub_dir = os.path.join(static_dir, sub)
         if os.path.isdir(sub_dir):
-            app.mount(f'/static/{sub}', CacheControlledStatic(directory=sub_dir), name=f'static_{sub}')
+            app.mount(
+                f'/static/{sub}',
+                CacheControlledStatic(
+                    directory=sub_dir,
+                    allowed_extensions=STATIC_MOUNT_EXTENSIONS.get(sub),
+                ),
+                name=f'static_{sub}',
+            )
 
     # ── Thumbs mount ──
     media_dir = app.state.settings.get('media_dir', '')

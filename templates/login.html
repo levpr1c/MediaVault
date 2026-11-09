@@ -1,22 +1,10 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}" data-theme="{{ theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-three-bg="{{ '1' if s.get('effects_level', 3) >= 3 else '0' }}"{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
+<html lang="{{ lang }}" data-theme="{{ theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-three-bg="{{ '1' if s.get('effects_level', 3) >= 3 else '0' }}" data-track-visibility{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
 <head>
-<script>
-  (function () {
-    try {
-      var m = document.cookie.match(/(?:^|; )mv-effects-level=([0-3])/);
-      if (m) {
-        var l = +m[1], d = document.documentElement;
-        d.setAttribute('data-effects-level', String(l));
-        d.setAttribute('data-three-bg', l >= 3 ? '1' : '0');
-        if (l <= 1) d.setAttribute('data-no-effects', ''); else d.removeAttribute('data-no-effects');
-      }
-    } catch (e) {}
-    document.addEventListener('visibilitychange', function () {
-      document.documentElement.classList.toggle('page-hidden', document.hidden);
-    });
-  })();
-</script>
+{# Head boot moved to a file: script-src has no 'unsafe-inline' (src/app/csp.py).
+   data-track-visibility is the portal-shell marker for the page-hidden toggle,
+   which base.html pages never had. #}
+<script src="/static/legacy/shared/boot.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {% include 'shared/csrf.html' %}

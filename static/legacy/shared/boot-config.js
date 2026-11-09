@@ -1,0 +1,48 @@
+/* Body boot config — the replacement for `var CONFIG = {…}` inline in base.html.
+ *
+ * WHY: every value below is per-RENDER server data (media_dir, page, subview, theme,
+ * cache buster, isAdmin). A block whose bytes change with the request can never be
+ * hashed for the CSP, and `script-src` has no 'unsafe-inline' — so the object is
+ * emitted as a NON-EXECUTABLE data block
+ *
+ *     <script type="application/json" id="mv-boot-config">{"mediaDir": …}</script>
+ *
+ * (a JSON script block is never "prepared" as a script by the HTML parser, so CSP does
+ * not apply to it) and this file turns it into the global every legacy module expects.
+ *
+ * The global NAME and SHAPE are the contract: `static/legacy/**` reads
+ * `window.CONFIG.mediaDir` (init.js, manual-v2.js), `CONFIG.subview` (gallery.js),
+ * `CONFIG.cacheBuster` (utils.js, mediavault/api.js) and `CONFIG.page` (init.js).
+ * Those reads all guard with `window.CONFIG && …`, and the defaults below keep the
+ * pre-move values for the keys that had a literal fallback in the old template.
+ */
+(function () {
+  'use strict';
+
+  var el = document.getElementById('mv-boot-config');
+  var cfg = {
+    mediaDir: '',
+    mediaDirExists: false,
+    mediaDirEmpty: false,
+    page: '',
+    subview: 'manual',
+    theme: 'dark',
+    cacheBuster: 0,
+    isAdmin: false
+  };
+
+  if (el) {
+    try {
+      var data = JSON.parse(el.textContent || '{}');
+      if (data && typeof data === 'object') {
+        for (var key in cfg) {
+          if (Object.prototype.hasOwnProperty.call(data, key)) cfg[key] = data[key];
+        }
+      }
+    } catch (e) {
+      if (window.MV_LOGGER) window.MV_LOGGER.warn('boot-config: unparsable mv-boot-config');
+    }
+  }
+
+  window.CONFIG = cfg;
+})();

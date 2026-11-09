@@ -12,23 +12,23 @@
         <span class="cm-files-tb-label" data-i18n="navFiles">{{ _('navFiles') }}</span>
         <span id="fileCount" class="cm-files-count"></span>
         <span style="flex:1;min-width:8px"></span>
-        <button class="btn btn-xs" onclick="ManualTagfetch.toggleDateSort()" id="tfSortDateBtn" data-i18n="sortByName">{{ _('sortByName') }}</button>
+        <button class="btn btn-xs" data-action="mt-toggle-date-sort" id="tfSortDateBtn" data-i18n="sortByName">{{ _('sortByName') }}</button>
         <div class="cm-files-tb-sep"></div>
-        <button class="btn btn-xs filter-btn active" data-filter="all" onclick="ManualTagfetch.setFilter('all')" data-i18n="tfFilterAll">{{ _('tfFilterAll') }}</button>
-        <button class="btn btn-xs filter-btn" data-filter="no_tags" onclick="ManualTagfetch.setFilter('no_tags')" data-i18n="tfFilterNoTags">{{ _('tfFilterNoTags') }}</button>
-        <button class="btn btn-xs filter-btn" data-filter="found" onclick="ManualTagfetch.setFilter('found')" data-i18n="tfFilterFound">{{ _('tfFilterFound') }}</button>
-        <button class="btn btn-xs filter-btn" data-filter="not_found" onclick="ManualTagfetch.setFilter('not_found')" data-i18n="tfFilterNotFound">{{ _('tfFilterNotFound') }}</button>
-        <button class="btn btn-xs filter-btn" data-filter="db" onclick="ManualTagfetch.setFilter('db')" data-i18n="tfFilterInDb">{{ _('tfFilterInDb') }}</button>
+        <button class="btn btn-xs filter-btn active" data-filter="all" data-action="mt-set-filter" data-arg="all" data-i18n="tfFilterAll">{{ _('tfFilterAll') }}</button>
+        <button class="btn btn-xs filter-btn" data-filter="no_tags" data-action="mt-set-filter" data-arg="no_tags" data-i18n="tfFilterNoTags">{{ _('tfFilterNoTags') }}</button>
+        <button class="btn btn-xs filter-btn" data-filter="found" data-action="mt-set-filter" data-arg="found" data-i18n="tfFilterFound">{{ _('tfFilterFound') }}</button>
+        <button class="btn btn-xs filter-btn" data-filter="not_found" data-action="mt-set-filter" data-arg="not_found" data-i18n="tfFilterNotFound">{{ _('tfFilterNotFound') }}</button>
+        <button class="btn btn-xs filter-btn" data-filter="db" data-action="mt-set-filter" data-arg="db" data-i18n="tfFilterInDb">{{ _('tfFilterInDb') }}</button>
         <div class="cm-files-tb-sep"></div>
-        <button class="btn btn-primary btn-xs" onclick="ManualTagfetch.fetchAllFiles()" id="fetchAllBtn" data-i18n="tfFetchAll">{{ _('tfFetchAll') }}</button>
-        <button class="btn btn-success btn-xs" onclick="ManualTagfetch.openSaveAllModal()" id="saveAllBtnHeader" data-i18n="tfSaveAll">{{ _('tfSaveAll') }}</button>
-        <button class="btn btn-xs hidden" onclick="ManualTagfetch.cancelFetchAll()" id="cancelFetchAllBtn" data-i18n="cancel">{{ _('cancel') }}</button>
+        <button class="btn btn-primary btn-xs" data-action="mt-fetch-all" id="fetchAllBtn" data-i18n="tfFetchAll">{{ _('tfFetchAll') }}</button>
+        <button class="btn btn-success btn-xs" data-action="mt-open-save-all" id="saveAllBtnHeader" data-i18n="tfSaveAll">{{ _('tfSaveAll') }}</button>
+        <button class="btn btn-xs hidden" data-action="mt-cancel-fetch-all" id="cancelFetchAllBtn" data-i18n="cancel">{{ _('cancel') }}</button>
       </div>
 
       <div class="cm-files-body">
         <div class="shared-tag-panel" id="mtBrowserPanel">
           <div class="cm-files-left-search">
-            <input type="text" class="cm-tag-search-input" placeholder="{{ _('tfFilterFiles') if _('tfFilterFiles') else 'Filter files...' }}" oninput="ManualTagfetch.filterFiles(this.value)" id="mtFileSearch">
+            <input type="text" class="cm-tag-search-input" placeholder="{{ _('tfFilterFiles') if _('tfFilterFiles') else 'Filter files...' }}" data-input-action="mt-filter-files" id="mtFileSearch">
           </div>
           <div class="cm-files-left-content">
             <div id="browseBreadcrumb"></div>
@@ -55,10 +55,10 @@
               </div>
             </div>
 
-            {% if session.get('role') == 'admin' %}
+            {% if session.get('role') in ('admin', 'god') %}
             <div class="mt-action-bar">
-              <button class="btn btn-primary" onclick="ManualTagfetch.fetchTags()" id="fetchBtn" data-i18n="tfFetchTags">{{ _('tfFetchTags') }}</button>
-              <button class="btn" onclick="ManualTagfetch.clearCurrentCache()" id="clearBtn" data-i18n="tfClearCache">{{ _('tfClearCache') }}</button>
+              <button class="btn btn-primary" data-action="mt-fetch-tags" id="fetchBtn" data-i18n="tfFetchTags">{{ _('tfFetchTags') }}</button>
+              <button class="btn" data-action="mt-clear-cache" id="clearBtn" data-i18n="tfClearCache">{{ _('tfClearCache') }}</button>
               <div id="actions"></div>
             </div>
             {% endif %}
@@ -85,15 +85,15 @@
       <div class="modal-dialog">
         <div class="modal-header">
           <h3 data-i18n="tfSaveAll">{{ _('tfSaveAll') }}</h3>
-          <button class="btn btn-sm btn-icon" onclick="ManualTagfetch.closeSaveAllModal()">&times;</button>
+          <button class="btn btn-sm btn-icon" data-action="mt-close-save-all">&times;</button>
         </div>
         <div class="modal-body" id="saveAllBody">
           <div class="loading" data-i18n="tfScanning">{{ _('tfScanning') }}</div>
         </div>
         <div class="modal-footer">
           <span id="saveAllStats" class="tf-save-stats"></span>
-          <button class="btn" onclick="ManualTagfetch.closeSaveAllModal()" data-i18n="cancel">{{ _('cancel') }}</button>
-          <button class="btn btn-success" onclick="ManualTagfetch.executeSaveAll()" id="saveAllExecBtn" disabled data-i18n="tfSaveAll">{{ _('tfSaveAll') }}</button>
+          <button class="btn" data-action="mt-close-save-all" data-i18n="cancel">{{ _('cancel') }}</button>
+          <button class="btn btn-success" data-action="mt-execute-save-all" id="saveAllExecBtn" disabled data-i18n="tfSaveAll">{{ _('tfSaveAll') }}</button>
         </div>
       </div>
     </div>

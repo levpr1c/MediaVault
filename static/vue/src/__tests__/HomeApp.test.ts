@@ -83,7 +83,6 @@ beforeEach(() => {
   store.role = 'user'
   store.permissions = {}
   store.mediaDirEmpty = false
-  delete window.MV_HOME_CONFIG
   i18n.global.locale.value = 'en'
   document.body.innerHTML = ''
 })
@@ -91,7 +90,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
-  delete window.MV_HOME_CONFIG
 })
 
 function mountHome(auth: AuthStatusResponse = adminAuth): ReturnType<typeof mount> {
@@ -235,7 +233,7 @@ describe('HomeApp', () => {
 
     const pills = wrapper.findAll('.v2c-pill')
     const hrefs = pills.map(p => p.attributes('href'))
-    expect(hrefs).toContain('/mediavault/gallery-v2')
+    expect(hrefs).toContain('/mediavault/gallery')
     expect(hrefs).toContain('/mediavault/comics')
     expect(hrefs).toContain('/mediavault/search')
   })

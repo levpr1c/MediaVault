@@ -1,21 +1,11 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}" data-theme="{{ theme }}" data-effects-level="{{ s.get('effects_level', 3) }}"{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
+<html lang="{{ lang }}" data-theme="{{ theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-track-visibility{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
 <head>
-<script>
-  (function () {
-    try {
-      var m = document.cookie.match(/(?:^|; )mv-effects-level=([0-3])/);
-      if (m) {
-        var l = +m[1], d = document.documentElement;
-        d.setAttribute('data-effects-level', String(l));
-        if (l <= 1) d.setAttribute('data-no-effects', ''); else d.removeAttribute('data-no-effects');
-      }
-    } catch (e) {}
-    document.addEventListener('visibilitychange', function () {
-      document.documentElement.classList.toggle('page-hidden', document.hidden);
-    });
-  })();
-</script>
+{# Head boot moved to a file: script-src has no 'unsafe-inline' (src/app/csp.py).
+   It still runs in <head> before any painting, and it only touches data-three-bg
+   when the shell declared that attribute — home.html deliberately does not, so the
+   per-shell output is byte-identical to the block it replaces. #}
+<script src="/static/legacy/shared/boot.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 {% include 'shared/csrf.html' %}
@@ -24,8 +14,11 @@
 <link rel="stylesheet" href="/static/dist/portal/assets/portal.css">
 </head>
 <body>
-<script>window.MV_HOME_CONFIG = {{ mv_home_config | tojson }}</script>
-<div id="mv-home"></div>
+{# Per-render config as a data attribute, not a <script>. The value changes with
+   every request (media_dir / media_dir_empty come from settings.json), so it could
+   never be hashed for the CSP. portal/store.ts reads it with JSON.parse; `tojson`
+   HTML-escapes the payload, so a quote or `</script>` in a path cannot break out. #}
+<div id="mv-home" data-home-config='{{ mv_home_config | tojson }}'></div>
 <script type="module" src="/static/dist/portal/assets/portal.js"></script>
 </body>
 </html>

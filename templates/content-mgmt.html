@@ -9,7 +9,9 @@
 <link rel="stylesheet" href="/static/dist/content-mgmt/assets/content-mgmt.css">
 </head>
 <body class="dark">
-<div id="app"></div>
+<div id="app"
+     data-role="{{ session.get('role', '') }}"
+     data-permissions=""></div>
 <script type="module" src="/static/dist/content-mgmt/assets/content-mgmt.js"></script>
 </body>
 </html>

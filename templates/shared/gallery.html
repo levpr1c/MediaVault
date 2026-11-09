@@ -34,10 +34,10 @@
           <h3 class="sidebar-label" data-i18n="mvCategorized">{{ _('mvCategorized') }}</h3>
           <div id="categorizedTagsList"></div>
         </div>
-        {% if session.role == 'admin' %}
+        {% if session.role in ('admin', 'god') %}
         <div class="sidebar-section">
           <h3 class="sidebar-label" data-i18n="mvManageTags">{{ _('mvManageTags') }}</h3>
-          <button class="btn btn-sm sidebar-action" id="manageCategoriesBtn" onclick="MediaVault.openCategoryModal()" data-i18n="mvGroupColors">{{ _('mvGroupColors') }}</button>
+          <button class="btn btn-sm sidebar-action" id="manageCategoriesBtn" data-action="mv-open-category-modal" data-i18n="mvGroupColors">{{ _('mvGroupColors') }}</button>
           <button class="btn btn-sm sidebar-action" id="bulkTagBtn" data-i18n="bulkTag">{{ _('bulkTag') }}</button>
         </div>
         {% endif %}
@@ -60,7 +60,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="4" width="14" height="4" rx="1"/><rect x="5" y="10" width="14" height="4" rx="1"/><rect x="5" y="16" width="14" height="4" rx="1"/></svg>
             </button>
             <span class="toolbar-sep"></span>
-            <button class="tool-btn" id="fetchedOnlyBtn" onclick="MediaVaultGallery.toggleFetchedOnly()"><span data-i18n="navTags">Tags</span></button>
+            <button class="tool-btn" id="fetchedOnlyBtn" data-action="gallery-toggle-fetched-only"><span data-i18n="navTags">Tags</span></button>
             <span class="toolbar-sep"></span>
             <button class="tool-btn active" data-pagesize="0" data-i18n="tfFilterAll">{{ _('tfFilterAll') }}</button>
             <button class="tool-btn" data-pagesize="30">30</button>
@@ -71,7 +71,7 @@
             <button class="tool-btn thumb-size" data-size="220" title="Medium">M</button>
             <button class="tool-btn thumb-size" data-size="300" title="Large">L</button>
             <span class="toolbar-sep"></span>
-            <button class="tool-btn" id="sortDateBtn" onclick="MediaVaultGallery.toggleDateSort()" data-i18n="sortByName" data-i18n-title="sortByNameTitle">
+            <button class="tool-btn" id="sortDateBtn" data-action="gallery-toggle-date-sort" data-i18n="sortByName" data-i18n-title="sortByNameTitle">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l-4 4 4 4"/><path d="M16 21l4-4-4-4"/><path d="M4 7h10"/><path d="M20 17H10"/></svg>
               <span data-i18n="sortByName">By name</span>
             </button>
@@ -134,7 +134,7 @@
 
   {# Category Modal #}
   <div id="categoryModal">
-    <div class="cat-modal-overlay" onclick="MediaVault.closeCategoryModal()"></div>
+    <div class="cat-modal-overlay"></div>
     <div class="cat-modal">
       <div class="cat-modal-header">
         <h3 data-i18n="mvCatModalTitle">{{ _('mvCatModalTitle') }}</h3>

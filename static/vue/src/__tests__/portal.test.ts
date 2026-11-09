@@ -7,6 +7,7 @@ import i18n from '../i18n'
 import LoginApp from '../portal/LoginApp.vue'
 import SetupApp from '../portal/SetupApp.vue'
 import PortalToolbar from '../portal/PortalToolbar.vue'
+import { readHomeConfig } from '../portal/store'
 
 /* ═══════════════════════════════════════════════════════════
  * E1: portal bundle (login + setup). (a) LoginApp → POST
@@ -903,5 +904,41 @@ describe('SetupApp (portal)', () => {
     await flushPromises()
     expect(fetchMock).toHaveBeenCalledWith('/setup', expect.anything())
     expect(wrapper.find('.portal-success').exists()).toBe(true)
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════
+ * The home shell hands its config over as a data attribute, not as
+ * `window.MV_HOME_CONFIG` in an inline <script> (CSP: per-render server data can
+ * never be hashed). `readHomeConfig` is the only reader, so it is what makes
+ * `templates/home.html`'s `data-home-config` worth anything.
+ * ═══════════════════════════════════════════════════════════ */
+
+describe('portal store — data-home-config (CSP move)', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('parses the attribute the shell renders', () => {
+    document.body.innerHTML =
+      '<div id="mv-home" data-home-config=\'{"media_dir": "/media/x", "media_dir_empty": true}\'></div>'
+    expect(readHomeConfig()).toEqual({ media_dir: '/media/x', media_dir_empty: true })
+  })
+
+  it('returns null (no warning banner) when the page is not the home shell', () => {
+    document.body.innerHTML = '<div id="mv-login"></div>'
+    expect(readHomeConfig()).toBeNull()
+  })
+
+  it('returns null on a malformed payload instead of throwing', () => {
+    document.body.innerHTML = '<div id="mv-home" data-home-config="{not json}"></div>'
+    expect(readHomeConfig()).toBeNull()
+  })
+
+  it('the home template no longer ships a global config script', () => {
+    const template = readFileSync(join(__dirname, '../../../../templates/home.html'), 'utf8')
+    expect(template).toContain('data-home-config')
+    expect(template).not.toContain('MV_HOME_CONFIG')
+    expect(template).not.toMatch(/<script>window/)
   })
 })

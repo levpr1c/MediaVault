@@ -44,12 +44,12 @@ function mountApp(): VueWrapper {
 }
 
 describe('MediaVaultApp — навигация (C1)', () => {
-  it('в #nav ровно 4 ссылки: /mediavault/gallery-v2, /mediavault/comics, /mediavault/search, /mediavault/new', () => {
+  it('в #nav ровно 4 ссылки: /mediavault/gallery, /mediavault/comics, /mediavault/search, /mediavault/new', () => {
     const w = mountApp()
     const nav = w.get('.app-nav')
     const hrefs = nav.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toEqual([
-      '/mediavault/gallery-v2',
+      '/mediavault/gallery',
       '/mediavault/comics',
       '/mediavault/search',
       '/mediavault/new',

@@ -1,19 +1,11 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}" data-theme="{{ s.theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-three-bg="{{ '1' if s.get('effects_level', 3) >= 3 else '0' }}"{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
+<html lang="{{ lang }}" data-theme="{{ s.theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-three-bg="{{ '1' if s.get('effects_level', 3) >= 3 else '0' }}" data-log-level="{{ s.get('log_level', 'info') }}"{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
 <head>
-<script>
-  (function () {
-    try {
-      var m = document.cookie.match(/(?:^|; )mv-effects-level=([0-3])/);
-      if (m) {
-        var l = +m[1], d = document.documentElement;
-        d.setAttribute('data-effects-level', String(l));
-        d.setAttribute('data-three-bg', l >= 3 ? '1' : '0');
-        if (l <= 1) d.setAttribute('data-no-effects', ''); else d.removeAttribute('data-no-effects');
-      }
-    } catch (e) {}
-  })();
-</script>
+{# Head boot (effects-level cookie, log level, hidden-tab tracking) used to be an
+   inline <script> here. It now lives in static/legacy/shared/boot.js: `script-src`
+   in src/app/csp.py has no 'unsafe-inline', and a classic script in <head> blocks
+   parsing exactly like the inline block did, so nothing flashes. #}
+<script src="/static/legacy/shared/boot.js"></script>
 {% from 'shared/macros.html' import theme_buttons, brand_icon with context %}
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -35,25 +27,29 @@
 {% block head_extra %}{% endblock %}
 <link rel="stylesheet" href="/static/css/mediavault.css?v=10">
 <link rel="stylesheet" href="/static/dist/mediavault-vue.css?v=10">
-<script>
-  window.__MV_LOG_LEVEL = '{{ s.get("log_level", "info") }}';
-</script>
 <script src="/static/legacy/shared/logger.js"></script>
 </head>
 <body>
 {% block body_start %}{% endblock %}
-<script>
-var CONFIG = {
-  mediaDir: {{ (s.media_dir if s is defined else '')|tojson }},
-  mediaDirExists: {{ 'true' if media_dir_exists is defined and media_dir_exists else 'false' }},
-  mediaDirEmpty: {{ 'true' if media_dir_empty is defined and media_dir_empty else 'false' }},
-  page: '{{ page|default('') }}',
-  subview: '{{ subview if subview is defined else 'manual' }}',
-  theme: {{ s.theme|tojson }},
-  cacheBuster: {{ s.cache_buster|default(0)|tojson }},
-  isAdmin: {{ 'true' if session.get('role') == 'admin' else 'false' }}
-};
-</script>
+{# Per-render boot config. It cannot be an inline `var CONFIG = {…}` any more
+   (server data can never be hashed, and script-src has no 'unsafe-inline'), so it
+   is emitted as a NON-EXECUTABLE JSON data block — the parser never treats
+   `type="application/json"` as a script, CSP does not apply to it — and
+   /static/legacy/shared/boot-config.js turns it into `window.CONFIG`, the global
+   every legacy module reads. `tojson` escapes `<`, `>`, `&` and quotes, so this is
+   also stricter than the old `page: '{{ page }}'` string interpolation. #}
+<script type="application/json" id="mv-boot-config">{
+  "mediaDir": {{ (s.media_dir if s is defined else '')|tojson }},
+  "mediaDirExists": {{ 'true' if media_dir_exists is defined and media_dir_exists else 'false' }},
+  "mediaDirEmpty": {{ 'true' if media_dir_empty is defined and media_dir_empty else 'false' }},
+  "page": {{ page|default('')|tojson }},
+  "subview": {{ (subview if subview is defined else 'manual')|tojson }},
+  "theme": {{ s.theme|tojson }},
+  "cacheBuster": {{ s.cache_buster|default(0)|tojson }},
+  "isAdmin": {{ 'true' if session.get('role') in ('admin', 'god') else 'false' }}
+}</script>
+<script src="/static/legacy/shared/boot-config.js"></script>
+<script src="/static/legacy/shared/actions.js"></script>
 <script src="/static/legacy/shared/utils.js"></script>
 <script src="/static/legacy/shared/mobile-search.js"></script>
 <script src="/static/legacy/shared/api.js"></script>
@@ -68,7 +64,7 @@ var CONFIG = {
 {% if request.path.startswith('/content-mgmt/') %}
       <div class="cm-hdr-left">
         <div class="cm-hdr-tf" id="cmHdrTf">
-          <button class="cm-hdr-tf-btn{% if 'manual' in request.path or 'auto' in request.path %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrTf')" data-i18n="cmSectionTagfetch">
+          <button class="cm-hdr-tf-btn{% if 'manual' in request.path or 'auto' in request.path %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrTf" data-i18n="cmSectionTagfetch">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span data-i18n="cmSectionTagfetch">TAGFETCH</span>
           </button>
@@ -85,7 +81,7 @@ var CONFIG = {
         </div>
         <span class="cm-hdr-sep"></span>
         <div class="cm-hdr-tf" id="cmHdrTags">
-          <button class="cm-hdr-tf-btn{% if 'manage' in request.path or 'group' in request.path %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrTags')" data-i18n="cmSectionTags">
+          <button class="cm-hdr-tf-btn{% if 'manage' in request.path or 'group' in request.path %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrTags" data-i18n="cmSectionTags">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             <span data-i18n="cmSectionTags">TAGS</span>
           </button>
@@ -102,7 +98,7 @@ var CONFIG = {
         </div>
         <span class="cm-hdr-sep"></span>
         <div class="cm-hdr-tf" id="cmHdrComics">
-          <button class="cm-hdr-tf-btn{% if 'tags-manage' in request.path %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrComics')" data-i18n="cmSectionComics">
+          <button class="cm-hdr-tf-btn{% if 'tags-manage' in request.path %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrComics" data-i18n="cmSectionComics">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             <span data-i18n="cmSectionComics">COMICS</span>
           </button>
@@ -115,7 +111,7 @@ var CONFIG = {
         </div>
         <span class="cm-hdr-sep"></span>
         <div class="cm-hdr-tf" id="cmHdrSearch">
-          <button class="cm-hdr-tf-btn{% if request.path == '/mediavault/search' %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrSearch')" data-i18n="cmSectionSearch">
+          <button class="cm-hdr-tf-btn{% if request.path == '/mediavault/search' %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrSearch" data-i18n="cmSectionSearch">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
             <span data-i18n="cmSectionSearch">SEARCH</span>
           </button>
@@ -138,7 +134,7 @@ var CONFIG = {
   <a href="/mediavault/comics" class="hdr-link{% if request.path == '/mediavault/comics' or '/comics/view' in request.path %} active{% endif %}" data-i18n="mvComics">Comics</a>
   <a href="/popular-tags" class="action-btn" data-i18n="mvPopularTags"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><path d="M7 7h.01"/></svg> {{ _('popularTags') }}</a>
 </div>
-{% if session.role == 'admin' %}
+{% if session.role in ('admin', 'god') %}
 <div class="hdr-group-sep"></div>
 <div class="hdr-group">
   <span class="hdr-group-label" data-i18n="navSearch">Search</span>
@@ -200,7 +196,7 @@ var CONFIG = {
         </a>
 {% else %}
         <div class="cm-hdr-tf" id="cmHdrTfMob">
-          <button class="cm-hdr-tf-btn{% if 'manual' in request.path or 'auto' in request.path %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrTfMob')" title="Tagfetch">
+          <button class="cm-hdr-tf-btn{% if 'manual' in request.path or 'auto' in request.path %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrTfMob" title="Tagfetch">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
           <div class="cm-hdr-tf-items">
@@ -215,7 +211,7 @@ var CONFIG = {
           </div>
         </div>
         <div class="cm-hdr-tf" id="cmHdrTagsMob">
-          <button class="cm-hdr-tf-btn{% if 'manage' in request.path or 'group' in request.path %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrTagsMob')" title="Tags">
+          <button class="cm-hdr-tf-btn{% if 'manage' in request.path or 'group' in request.path %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrTagsMob" title="Tags">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
           </button>
           <div class="cm-hdr-tf-items">
@@ -230,7 +226,7 @@ var CONFIG = {
           </div>
         </div>
         <div class="cm-hdr-tf" id="cmHdrComicsMob">
-          <button class="cm-hdr-tf-btn{% if 'tags-manage' in request.path %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrComicsMob')" title="Comics">
+          <button class="cm-hdr-tf-btn{% if 'tags-manage' in request.path %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrComicsMob" title="Comics">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           </button>
           <div class="cm-hdr-tf-items">
@@ -241,7 +237,7 @@ var CONFIG = {
           </div>
         </div>
         <div class="cm-hdr-tf" id="cmHdrSearchMob">
-          <button class="cm-hdr-tf-btn{% if request.path == '/mediavault/search' %} active{% endif %}" onclick="CMHeader.toggle(event, 'cmHdrSearchMob')" title="Search">
+          <button class="cm-hdr-tf-btn{% if request.path == '/mediavault/search' %} active{% endif %}" data-action="cm-toggle" data-target="cmHdrSearchMob" title="Search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
           </button>
           <div class="cm-hdr-tf-items">
@@ -290,7 +286,7 @@ var CONFIG = {
         </button>
       </div>
       <div class="mv-drawer-row" id="drawerSort">
-        <button class="tool-btn" id="drawerSortBtn" onclick="MediaVaultGallery.toggleDateSort()">
+        <button class="tool-btn" id="drawerSortBtn" data-action="gallery-toggle-date-sort">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3l-4 4 4 4"/><path d="M16 21l4-4-4-4"/><path d="M4 7h10"/><path d="M20 17H10"/></svg>
           <span data-i18n="sortByName">By name</span>
         </button>
@@ -303,7 +299,7 @@ var CONFIG = {
         <button class="tool-btn" data-pagesize="90">90</button>
       </div>
       <div class="mv-drawer-row" id="drawerFilter">
-        <button class="tool-btn" id="drawerFetchedBtn" onclick="MediaVaultGallery.toggleFetchedOnly()">
+        <button class="tool-btn" id="drawerFetchedBtn" data-action="gallery-toggle-fetched-only">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
           <span data-i18n="navTags">Tagged</span>
         </button>
@@ -332,28 +328,11 @@ var CONFIG = {
 <script src="/static/legacy/mediavault/db.js"></script>
 <script src="/static/legacy/mediavault/mediavault.js"></script>
 <script src="/static/legacy/shared/init.js"></script>
-{% if request.path.startswith('/content-mgmt/') %}
-<script>
-var CMHeader = (function() {
-  function toggle(e, id) {
-    e.stopPropagation();
-    var el = document.getElementById(id);
-    if (el) {
-      document.querySelectorAll('.cm-hdr-tf').forEach(function(d) {
-        if (d.id !== id) d.classList.remove('open');
-      });
-      el.classList.toggle('open');
-    }
-  }
-  document.addEventListener('click', function() {
-    document.querySelectorAll('.cm-hdr-tf').forEach(function(d) {
-      d.classList.remove('open');
-    });
-  });
-  return {toggle: toggle};
-})();
-</script>
-{% endif %}
+{# CMHeader (the content-mgmt header dropdowns) used to be an inline IIFE right here.
+   It is defined in /static/legacy/shared/actions.js, next to the delegated listener
+   that replaces the inline `CMHeader.toggle(...)` attributes. Keeping one copy
+   also means the close-all-on-blur behaviour the IIFE owned is still in exactly one
+   place. #}
 {% endblock %}
 </body>
 </html>

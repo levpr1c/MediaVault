@@ -41,38 +41,25 @@ describe('mediavault router', () => {
     expect(router.getRoutes().filter((r) => r.name === 'catalog')).toHaveLength(1)
   })
 
-  // /gallery-v2 переживает обе смерти (gen1 и gen2 удалены) и указывает на новый
-  // вид views/gallery/GalleryView.vue; /gallery-vue редиректит туда же, чтобы
-  // старая закладка не упиралась в 404.
-  it('/gallery-vue stays registered as a pure redirect record to /gallery-v2', () => {
+  // 2026-11-09: у галереи ОДИН адрес. Владелец дважды сказал, что алиасы не
+  // нужны: «/mediavault/gallery открывает /mediavault/gallery» и «не нужно
+  // старые бесполезные URL». Поэтому /gallery-v2 и /gallery-vue УДАЛЕНЫ из
+  // таблицы роутов, а не перенаправлены. Тест ниже фиксирует именно отсутствие:
+  // если кто-то вернёт «совместимость», он упадёт.
+  it('/gallery is the only gallery destination and it is not a redirect', () => {
     const router = createMediaVaultRouter(createMemoryHistory())
-    const record = router.getRoutes().find((r) => r.path === '/gallery-vue')
+    const record = router.getRoutes().find((r) => r.path === '/gallery')
     expect(record).toBeDefined()
-    expect(record!.redirect).toBe('/gallery-v2')
-    // components === undefined ⇒ в роутере больше нет lazy-импорта ген1.
-    expect(record!.components).toBeUndefined()
+    expect(record!.name).toBe('gallery')
+    expect(record!.redirect).toBeUndefined()
+    expect(record!.components!.default).toBeTypeOf('function')
   })
 
-  it('lands /gallery-vue on /gallery-v2 and records redirectedFrom', async () => {
+  it('registers no /gallery-v2 or /gallery-vue alias at all', () => {
     const router = createMediaVaultRouter(createMemoryHistory())
-    // Щедрый таймаут: push тянет lazy-import нового вида.
-    await router.push('/gallery-vue')
-    expect(router.currentRoute.value.path).toBe('/gallery-v2')
-    expect(router.currentRoute.value.redirectedFrom?.path).toBe('/gallery-vue')
-  }, 30000)
-
-  it('resolves /gallery-v2 to a lazy component that resolves to a view module', async () => {
-    const router = createMediaVaultRouter(createMemoryHistory())
-    const record = router.getRoutes().find((r) => r.path === '/gallery-v2')
-    expect(record).toBeDefined()
-    expect(record!.name).toBe('gallery-v2')
-    expect(record!.redirect).toBeUndefined()
-    const route = router.resolve('/gallery-v2')
-    const galleryComponent = route.matched[0].components!.default
-    expect(galleryComponent).toBeTypeOf('function')
-    const galleryView = await (galleryComponent as () => Promise<unknown>)()
-    expect(galleryView).toBeDefined()
-    expect((galleryView as { default?: unknown }).default).toBeDefined()
+    for (const path of ['/gallery-v2', '/gallery-vue']) {
+      expect(router.getRoutes().find((r) => r.path === path), path).toBeUndefined()
+    }
   })
 
   it('never mentions the deleted gen1 module in the router source', () => {

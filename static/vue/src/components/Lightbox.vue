@@ -24,6 +24,14 @@ export interface LightboxFile {
   tags?: string
   width?: number
   height?: number
+  /**
+   * `files.content_rating` as the caller's payload spells it — `'general' |
+   * 'sensitive' | 'questionable' | 'explicit'`, or `null` for "not classified".
+   * Present when the viewer was opened from the gallery (`GET /api/gallery`
+   * ships it per row); absent on legacy pages, whose rows have no such column,
+   * and absent means the plate stays (`shared/sfw` fails closed).
+   */
+  rating?: string | null
   _displayName?: string
   _sourceSite?: string
   _source?: string
@@ -130,10 +138,20 @@ const currentFile = computed<LightboxFile | null>(() => {
  * The lightbox build has no Pinia and no i18n, which is why the state is a
  * module ref and the copy comes from `<html lang>` (see `SfwPlate.vue`).
  *
+ * THE RATING RIDES IN THE PAYLOAD, AND `general` IS NOT PLATED. `GET
+ * /api/gallery` ships `files.content_rating` per row, so a viewer opened from
+ * the gallery knows this file is safe and the plate would be a warning about
+ * nothing («SFW должен показывать SFW картинки БЕЗ ПРЕДУПРЕЖДЕНИЯ»). The
+ * suppression lives in `shared/sfw` — `isSfwMasked`'s third argument — not here,
+ * so every surface asks the same question. A row with no `rating` (legacy
+ * pages, remote search results) keeps the plate: absent is not safe.
+ *
  * Blur is CSS over bytes that are already loaded; nothing about `mediaUrl` or
  * the API changes.
  */
-const sfwMasked = computed<boolean>(() => isSfwMasked(currentFile.value?.path, 'lightbox'))
+const sfwMasked = computed<boolean>(() =>
+  isSfwMasked(currentFile.value?.path, 'lightbox', currentFile.value?.rating),
+)
 
 function revealCurrent(): void {
   const path = currentFile.value?.path

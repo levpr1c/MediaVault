@@ -198,8 +198,11 @@ describe('sfw · the tag manager files grid is masked', () => {
       expect(card.find('[data-testid="sfw-veil"]').exists()).toBe(true)
       expect(card.find('[data-testid="sfw-plate"]').exists()).toBe(true)
     }
-    // The plate is the passive stamp: the card is the control, so no nested button.
-    expect(w.find('.tm-card button').exists()).toBe(false)
+    // The plate is the passive stamp: the card is the control, so the PLATE carries
+    // no button of its own. (The card may legitimately contain chip <button>s now —
+    // tags are selectable since the tag-selection feature — so this asserts on the
+    // plate, not on "any button in the card".)
+    expect(w.find('.tm-card [data-testid="sfw-plate"] button').exists()).toBe(false)
   })
 
   it('the first click reveals and opens nothing; the second opens the lightbox', async () => {

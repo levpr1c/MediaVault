@@ -82,6 +82,37 @@
  * that is still the same item in view.
  *
  * Neither the set nor the forgetting is persisted: a reload still clears both.
+ *
+ * ── A FILE THE COLLECTION KNOWS IS SAFE IS NOT PLATED (2026-11-09) ──────────
+ * `files.content_rating` used to be written by nobody. A background job now fills
+ * it (`src/app/tasks/sfw_classify.py`, taxonomy `general | sensitive |
+ * questionable | explicit`, `RATING_CLASSES` there), and `GET /api/gallery`
+ * ships it per row as `rating` (`media_gallery.py:223`, `schemas.py:21`; `None`
+ * means "not classified yet"). So the mode stops having to guess.
+ *
+ * THE RULE: a row rated **`general`** is drawn with NO plate — the owner's words,
+ * «SFW должен показывать SFW картинки БЕЗ ПРЕДУПРЕЖДЕНИЯ». Everything else keeps
+ * the old mask exactly as it was.
+ *
+ * WHY ONLY `general`, AND WHY `sensitive` STILL PLATES. The switch exists for a
+ * screen somebody else can see; `sensitive` is the taxonomy's own "-Q" bucket —
+ * suggestive, but posted on a public board — and it is not safe to open beside a
+ * colleague. Treating "not explicit" as "fine" would silently widen the mode past
+ * what the rating actually claims, so only the bucket that means *safe anywhere*
+ * is unplated. `questionable` and `explicit` are obviously plated.
+ *
+ * WHY AN ABSENT OR UNKNOWN RATING PLATES. Same principle as `shared/perms.ts`
+ * failing closed: a privacy switch that guesses is worse than one that masks one
+ * already-safe picture too many. `None` (unclassified), `''`, and any string
+ * outside the taxonomy all reach the plate. And because the argument is optional,
+ * every caller that has no rating in its payload keeps its current behaviour
+ * without changing a line — that is deliberate, not an oversight: those surfaces
+ * (content-mgmt cards, `/api/samples`, admin `recent_activity`, remote search
+ * posts) have no rating to pass, and inventing one is forbidden.
+ *
+ * A REVEAL STILL WINS, and the switch is still the outer gate: with the mode OFF
+ * nothing is plated whatever the rating says, and with it ON a revealed path is
+ * unplated whether its rating is missing or not.
  */
 import { reactive, ref, type Ref } from 'vue'
 
@@ -176,16 +207,50 @@ export function forgetReveal(path: string, surface: SfwSurface = 'tile'): void {
  * Should this file's preview and tags be hidden right now — ON THIS SURFACE?
  *
  * `false` when the switch is off, and `false` for a row with no path — a mask
- * that cannot be lifted is worse than no mask. Everything else is masked until
- * its own path lands in the set for the surface being drawn.
+ * that cannot be lifted is worse than no mask. `false` too when the caller knows
+ * the row's rating and it is `general`: the collection already classified it as
+ * safe, so there is nothing to warn about (see "A FILE THE COLLECTION KNOWS IS
+ * SAFE IS NOT PLATED" in the header). Everything else is masked until its own
+ * path lands in the set for the surface being drawn.
+ *
+ * `rating` is `files.content_rating` as a payload spells it — `'general' |
+ * 'sensitive' | 'questionable' | 'explicit'` or `null` — and it is OPTIONAL on
+ * purpose. A caller whose payload has no rating omits it and keeps the old
+ * behaviour; a caller that passes garbage, `null` or `undefined` gets the mask.
+ * A string is accepted rather than the union so an unexpected label can never be
+ * a type error at the call site: it falls through to `false` from
+ * {@link isSfwSafeRating}, i.e. to the plate.
  */
 export function isSfwMasked(
   path: string | null | undefined,
   surface: SfwSurface = 'tile',
+  rating?: string | null,
 ): boolean {
   if (!sfwEnabled.value) return false
   if (typeof path !== 'string' || path.length === 0) return false
+  if (isSfwSafeRating(rating)) return false
   return !revealed[surface].has(path)
+}
+
+/**
+ * The `files.content_rating` values, verbatim from the classifier that writes
+ * them (`src/app/services/sfw_classify.py`'s `RATING_CLASSES`). Exported as a
+ * TYPE, not a runtime list: nothing here needs to own the taxonomy, and a fifth
+ * value added on the backend must be a compile error nowhere and a plate here —
+ * see {@link isSfwSafeRating}.
+ */
+export type SfwRating = 'general' | 'sensitive' | 'questionable' | 'explicit'
+
+/**
+ * The ONE rating that means "safe anywhere": `general`.
+ *
+ * `sensitive` is deliberately NOT included — it is the taxonomy's suggestive
+ * bucket, and the switch exists for a screen somebody else can see (see the
+ * header). A missing, empty, unknown or non-string value is not safe: the mask
+ * fails CLOSED, the same way the permission mirror does.
+ */
+function isSfwSafeRating(rating: string | null | undefined): boolean {
+  return typeof rating === 'string' && rating.trim().toLowerCase() === 'general'
 }
 
 /** Forget every reveal — the reload path, exposed for tests and for a future

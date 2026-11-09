@@ -57,6 +57,7 @@ import AppHeader from '../shared/AppHeader.vue'
 import SfwPlate from '../shared/sfw/SfwPlate.vue'
 import GalleryGrid from '../mediavault/views/gallery/ui/GalleryGrid.vue'
 import Lightbox from '../components/Lightbox.vue'
+import type { LightboxFile } from '../components/Lightbox.vue'
 import { LIGHTBOX_KEY } from '../mediavault/views/gallery/core/lightbox/bridge'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
 import i18n from '../i18n'
@@ -702,10 +703,10 @@ const LIGHTBOX_FILES = [
   { path: PATH_A, name: 'a.png', type: 'image', tags: 'tag1,tag2' },
 ]
 
-function mountLightbox(): VueWrapper {
+function mountLightbox(files: LightboxFile[] = LIGHTBOX_FILES): VueWrapper {
   return track(
     mount(Lightbox, {
-      props: { isOpen: true, currentIndex: 0, data: LIGHTBOX_FILES, tagPanel: true },
+      props: { isOpen: true, currentIndex: 0, data: files, tagPanel: true },
       global: {
         stubs: { Teleport: { template: '<slot />', props: ['to'] }, PhX: true },
       },
@@ -894,5 +895,174 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
     document.dispatchEvent(new CustomEvent('languageChanged'))
     expect(sfwCopy().label).toBe('Показать фото')
     expect(sfwCopy().ok).toBe('ОК')
+  })
+})
+
+/* ── 11 · THE RATING: A FILE THE COLLECTION KNOWS IS SAFE IS NOT PLATED ──
+ *
+ * `files.content_rating` is filled by a background job and `GET /api/gallery`
+ * ships it per row as `rating`, so the mode stops guessing. Only `general` — the
+ * bucket that means "safe anywhere" — goes unplated; everything else keeps the
+ * mask, and an ABSENT rating keeps it too (fail closed, like `shared/perms.ts`).
+ */
+describe('sfw · the rating suppresses the plate, and only for `general`', () => {
+  it('`general` is not masked on either surface', () => {
+    setSfwEnabled(true)
+    expect(isSfwMasked(PATH_A, 'tile', 'general')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'lightbox', 'general')).toBe(false)
+  })
+
+  it('`sensitive` still plates — "not explicit" is not "safe on a shared screen"', () => {
+    setSfwEnabled(true)
+    expect(isSfwMasked(PATH_A, 'tile', 'sensitive')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox', 'sensitive')).toBe(true)
+    // The rule is deliberately NOT "anything but explicit": that would widen the
+    // mode past what the taxonomy claims, so the line sits at `general` alone.
+    expect(isSfwMasked(PATH_A, 'tile', 'general')).toBe(false)
+  })
+
+  it('`questionable` and `explicit` plate', () => {
+    setSfwEnabled(true)
+    expect(isSfwMasked(PATH_A, 'tile', 'questionable')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile', 'explicit')).toBe(true)
+  })
+
+  it('an absent, empty or unknown rating plates — the mask fails closed', () => {
+    setSfwEnabled(true)
+    expect(isSfwMasked(PATH_A, 'tile', undefined), 'no argument at all').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile', null), 'not classified yet').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile', ''), 'empty string').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile', 'nsfw'), 'outside the taxonomy').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile', 'unclassified')).toBe(true)
+  })
+
+  it('a spaced or differently-cased `general` still counts as safe', () => {
+    // The backend writes the classifier's own lowercase label; the trim/lower is
+    // for a payload that came through a JSON round-trip, not a second taxonomy.
+    setSfwEnabled(true)
+    expect(isSfwMasked(PATH_A, 'tile', ' general ')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tile', 'GENERAL')).toBe(false)
+  })
+
+  it('the switch off is never plated, whatever the rating says', () => {
+    setSfwEnabled(false)
+    expect(isSfwMasked(PATH_A, 'tile', 'explicit')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tile', 'questionable')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tile', null)).toBe(false)
+  })
+
+  it('a reveal still wins — and it does not cross the surfaces', () => {
+    setSfwEnabled(true)
+    revealFile(PATH_A, 'tile')
+    expect(isSfwMasked(PATH_A, 'tile', 'explicit'), 'revealed on the wall').toBe(false)
+    expect(isSfwMasked(PATH_A, 'lightbox', 'explicit'), 'the viewer keeps its own answer').toBe(true)
+
+    revealFile(PATH_A, 'lightbox')
+    expect(isSfwMasked(PATH_A, 'lightbox', null), 'a revealed unrated row').toBe(false)
+  })
+})
+
+/* ── 12 · THE LIGHTBOX READS THE RATING OUT OF ITS PAYLOAD ──────────────── */
+
+describe('sfw · the lightbox takes the rating from the row it was opened with', () => {
+  it('a `general` file opens with no plate at all', () => {
+    setSfwEnabled(true)
+    const wrapper = mountLightbox([
+      { path: PATH_A, name: 'a.png', type: 'image', tags: 'tag1', rating: 'general' },
+    ])
+
+    expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
+    expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(false)
+    // The tags stay legible either way — the mask has never been a chip rule here
+    // by accident, and a safe row is not an exception in the other direction.
+    expect(wrapper.findAll('.tag-chip').map((chip) => chip.text())).toContain('tag1')
+  })
+
+  it('`explicit` still plates, and so does a row that carries no rating', () => {
+    setSfwEnabled(true)
+    const explicit = mountLightbox([
+      { path: PATH_A, name: 'a.png', type: 'image', rating: 'explicit' },
+    ])
+    expect(explicit.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('true')
+    expect(explicit.find('[data-testid="lightbox-sfw"]').exists()).toBe(true)
+
+    // `LIGHTBOX_FILES` is the legacy shape: no `rating` key at all.
+    const unrated = mountLightbox()
+    expect(unrated.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('true')
+  })
+})
+
+/* ── 13 · THE PLATE WEARS THE GALLERY TOOLBAR'S MATERIAL ────────────────────
+ *
+ * «кнопку show сделай в дизайне toolbar с gallery v2» (owner, 2026-11-09). The
+ * recipe is the gallery's ONE floating plate — `GalleryPagination.css:114-121`
+ * and `SettingsToolbar.css`'s `.gv-menu` — restated in LITERALS because
+ * `--v2c-*` does not exist in the lightbox IIFE. Asserted as declarations,
+ * because happy-dom has no layout: this pins the numbers, not the pixels.
+ */
+const PLATE_SFC = stripSfcComments(
+  readFileSync(join(process.cwd(), 'src', 'shared', 'sfw', 'SfwPlate.vue'), 'utf8'),
+)
+
+describe('sfw · the plate is a gallery toolbar control', () => {
+  it('the card is the pager/menu material: surface, hairline, radius, shadow stack', () => {
+    const root = cssBlock(PLATE_SFC, '.sfw-plate')
+    expect(root, 'no plate rule').not.toBe('')
+    // 10px: inside the 8-10 the toolbar's own radius takes, and short of the
+    // pager card's 13 because this box is a label plus one button tall.
+    expect(declaration(root, 'border-radius')).toBe('10px')
+    // 8% of the primary, the gallery's edge colour — never the raw accent as a line.
+    expect(declaration(root, 'border')).toBe('1px solid rgba(99, 102, 241, 0.08)')
+    // Opaque `--v2c-surface`, the sort menu's choice: it floats over a photograph.
+    expect(declaration(root, 'background')).toBe('#1a1c26')
+    expect(declaration(root, 'box-shadow')).toBe(
+      '0 1px 2px rgba(0, 0, 0, 0.45), 0 4px 8px rgba(0, 0, 0, 0.45)',
+    )
+    expect(declaration(root, 'font-weight')).toBe('600')
+  })
+
+  it('the stamp keeps an 8px corner and the pager card\'s 88% surface mix', () => {
+    const stamp = cssBlock(PLATE_SFC, '.sfw-plate--passive')
+    expect(declaration(stamp, 'border-radius')).toBe('8px')
+    expect(declaration(stamp, 'background')).toBe('rgba(26, 28, 38, 0.88)')
+    expect(declaration(stamp, 'font-weight')).toBe('600')
+    // The measured `nowrap` fix is not part of the redesign and must survive it.
+    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate--passive .sfw-plate__label'), 'white-space')).toBe('nowrap')
+  })
+
+  it('the confirm button is a `.gv-btn`, and presses into the selected plate', () => {
+    const btn = cssBlock(PLATE_SFC, '.sfw-plate__btn')
+    // Resting is transparent inside a `1px solid transparent` box, exactly as
+    // `.gv-btn` (`SettingsToolbar.css:166-175`), so no state can reflow the plate.
+    expect(declaration(btn, 'background')).toBe('transparent')
+    expect(declaration(btn, 'border')).toBe('1px solid transparent')
+    expect(declaration(btn, 'border-radius')).toBe('8px')
+
+    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate__btn:hover'), 'border-color')).toBe(
+      'rgba(99, 102, 241, 0.22)',
+    )
+
+    // `SettingsToolbar.css:229-236`, the owner's "the selected control wears the
+    // pager's plate" rule: `primary-container` wash + `on-primary-container` ink.
+    const pressed = cssBlock(PLATE_SFC, '.sfw-plate__btn:active')
+    expect(declaration(pressed, 'background')).toBe('rgba(99, 102, 241, 0.12)')
+    expect(declaration(pressed, 'color')).toBe('#d6d7ff')
+    expect(declaration(pressed, 'border-color')).toBe('rgba(99, 102, 241, 0.22)')
+
+    expect(declaration(cssBlock(PLATE_SFC, '.sfw-plate__btn:focus-visible'), 'outline')).toBe(
+      '2px solid #6366f1',
+    )
+  })
+
+  it('declares no motion the reduced-motion gate does not cover', () => {
+    const gate = atRuleBody(PLATE_SFC, '@media (prefers-reduced-motion: reduce)')
+    expect(gate, 'the plate lost its reduced-motion gate').not.toBe('')
+    expect(declaration(gate, 'animation')).toBe('none')
+    expect(declaration(gate, 'transition')).toBe('none')
+
+    // The press is PAINT, not geometry: the old `scale(0.97)` on `:active` is gone
+    // because the toolbar it mirrors states a press in colour, not in size.
+    expect(PLATE_SFC).not.toContain('scale(0.97)')
+    expect(cssBlock(PLATE_SFC, '.sfw-plate__btn:active')).not.toContain('transform')
   })
 })

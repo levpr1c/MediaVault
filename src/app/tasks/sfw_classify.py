@@ -145,6 +145,27 @@ def _finish(status: str, error: str = '') -> None:
         _progress['error'] = error
 
 
+def _resolve_media(rel_path: str, media_settings: dict) -> str | None:
+    """Разрешить путь файла для классификации.
+
+    ``allow_restricted=True`` здесь ОБЯЗАТЕЛЕН и не является ослаблением
+    границы. `is_restricted_path` (`nhentai/`, `comics/`) — это гейт ОТДАЧИ:
+    он отвечает на вопрос «кому можно ПОКАЗАТЬ файл», а не «можно ли его
+    прочитать внутри процесса». Все HTTP-маршруты (`routes/media.py`,
+    `routes/comics/`, `routes/samples.py`) уже зовут `_safe_media_path` с
+    `allow_restricted=True`; без флага оставались ровно фоновые задачи.
+
+    Цена ошибки была измерена на живой библиотеке: 488 из 491 строк без
+    рейтинга лежат в `Downloads/nHentai/...` — файлы есть на диске, но
+    классификатор получал `None`, писал `skipped not_found` и НИКОГДА не
+    заполнял `content_rating`. Отчёт при этом выглядел как «готово,
+    491 пропущен».
+    """
+    if not rel_path:
+        return None
+    return _safe_media_path(rel_path, media_settings, allow_restricted=True)
+
+
 async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
     """Тело прогона. Пишет прогресс в `_progress`, рейтинг — в БД по одному файлу."""
     global _cancel
@@ -158,7 +179,7 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
                              total=_progress['total'])
                     _finish(STATUS_CANCELLED)
                     return
-                abs_path = _safe_media_path(rel_path, media_settings) if rel_path else None
+                abs_path = _resolve_media(rel_path, media_settings)
                 if not abs_path or not os.path.isfile(abs_path):
                     _progress['skipped'] += 1
                     _progress['index'] = index

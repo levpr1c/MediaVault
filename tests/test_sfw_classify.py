@@ -104,7 +104,7 @@ def media_files(reset_job, tmp_path, monkeypatch):
         path.write_bytes(b'\xff\xd8\xff\xd9')  # содержимое не читается: модель подменена
         created.append(path)
     monkeypatch.setattr(job, '_safe_media_path',
-                        lambda rel_path, _settings=None: str(tmp_path / os.path.basename(rel_path)))
+                        lambda rel_path, _settings=None, **_kw: str(tmp_path / os.path.basename(rel_path)))
     yield created
 
 
@@ -200,6 +200,28 @@ async def test_job_without_model_uses_tags_and_marks_source(media_files, monkeyp
     assert status['sources'] == {'model': 0, 'tags': 3}
     assert status['counts']['explicit'] == 3
     _cleanup(_JOB_PREFIX)
+
+
+async def test_restricted_folders_are_resolved_not_skipped(reset_job, tmp_path, monkeypatch):
+    """`nhentai/` и `comics/` — гейт ОТДАЧИ, а не запрет чтения из задачи.
+
+    Регрессия, измеренная на живой библиотеке: 488 из 491 строк без рейтинга
+    лежали в `Downloads/nHentai/...`; `_safe_media_path` без
+    `allow_restricted=True` возвращал `None`, задача писала `skipped not_found`
+    и не заполняла `content_rating` НИКОГДА. Файлы при этом были на диске.
+    """
+    page = tmp_path / 'nhentai' / '1.jpg'
+    page.parent.mkdir(parents=True)
+    page.write_bytes(b'\xff\xd8\xff\xd9')
+
+    monkeypatch.setitem(live_settings, 'media_dir', str(tmp_path))
+    monkeypatch.setitem(live_settings, 'downloads_dir', '')
+
+    assert job._resolve_media('nhentai/1.jpg', live_settings) == str(page)
+    # Абсолютный путь внутри того же корня разрешается так же.
+    assert job._resolve_media(str(page), live_settings) == str(page)
+    # Пустой путь — не файл, а не «корень media_dir».
+    assert job._resolve_media('', live_settings) is None
 
 
 async def test_unrated_filter_selects_only_empty_ratings(reset_job):

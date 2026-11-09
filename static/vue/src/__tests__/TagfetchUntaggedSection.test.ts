@@ -28,6 +28,7 @@ import i18n from '../i18n'
 import en from '../i18n/locales/en.json'
 import UntaggedSection from '../content-mgmt/components/tagfetch/UntaggedSection.vue'
 import { resetIncludeComicsForTests } from '../content-mgmt/components/tagfetch/includeComics'
+import { resetUntaggedForTests } from '../content-mgmt/composables/useUntagged'
 import { resetSfwForTests, setSfwEnabled } from '../shared/sfw'
 
 const NEVER_PATH = 'Downloads/never.png'
@@ -123,6 +124,9 @@ beforeEach(() => {
   i18n.global.locale.value = 'en'
   resetSfwForTests()
   resetIncludeComicsForTests()
+  // The queue is a module singleton since the portal gave it three readers; a
+  // fresh mount must start from a fresh instance, not from the previous test's.
+  resetUntaggedForTests()
 })
 
 afterEach(() => {

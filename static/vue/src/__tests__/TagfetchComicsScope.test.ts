@@ -33,6 +33,7 @@ import UntaggedSection from '../content-mgmt/components/tagfetch/UntaggedSection
 import { createContentMgmtRouter } from '../content-mgmt/router'
 import { resetIncludeComicsForTests, INCLUDE_COMICS_STORAGE_KEY } from '../content-mgmt/components/tagfetch/includeComics'
 import { resetSfwForTests } from '../shared/sfw'
+import { resetUntaggedForTests } from '../content-mgmt/composables/useUntagged'
 
 type Call = { url: string; init?: RequestInit }
 
@@ -65,6 +66,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', makeMemoryStorage())
   resetIncludeComicsForTests()
   resetSfwForTests()
+  resetUntaggedForTests()
 })
 
 afterEach(() => {

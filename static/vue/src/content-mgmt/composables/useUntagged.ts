@@ -26,6 +26,16 @@
  * backend answers immediately with a task id, because a POST that streams would
  * hold the request open for hours. `/api/tagfetch/retry/status` is the readout;
  * the interval lives here and nowhere else, and it is torn down with the view.
+ *
+ * WHY THIS IS A SINGLETON (2026-11-09, tagfetch portal). The queue is now read
+ * from three places at once — the landing's «Библиотека» strip, mode 03's list and
+ * the job dock — and two instances would mean two `GET /api/tagfetch/untagged`
+ * calls plus two poll loops on `/retry/status`, i.e. two answers to «what is
+ * running» that can disagree. One instance, created by whichever consumer mounts
+ * first, is the whole point of «a mode is a lens, the queue is the truth». The
+ * portal root touches this composable in its own setup, so `onUnmounted` below
+ * binds to the portal and the poll stops when the owner leaves tagfetch — not
+ * when a strip or a mode happens to unmount.
  */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Ref } from 'vue'
@@ -108,6 +118,20 @@ function emptyPayload(filter: UntaggedFilter, folder: string): UntaggedPayload {
 }
 
 export function useUntagged() {
+  if (sharedUntagged === null) sharedUntagged = createUntagged()
+  return sharedUntagged
+}
+
+/** The single live instance, or null before the first consumer mounted. */
+let sharedUntagged: ReturnType<typeof createUntagged> | null = null
+
+/** Suite hook: module state outlives a wrapper, so tests must reset it. */
+export function resetUntaggedForTests(): void {
+  sharedUntagged?.stopPolling()
+  sharedUntagged = null
+}
+
+function createUntagged() {
   const payload = ref<UntaggedPayload>(emptyPayload('all', '')) as Ref<UntaggedPayload>
   const filter = ref<UntaggedFilter>('all')
   const folder = ref<string>('')

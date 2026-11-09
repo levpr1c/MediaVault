@@ -38,6 +38,19 @@ import IncludeComicsToggle from './IncludeComicsToggle.vue'
 
 const { t } = useI18n()
 
+const props = withDefaults(
+  defineProps<{
+    /**
+     * Show this section's own progress bar. Default `true` keeps the standalone
+     * section exactly as it was; the portal's mode 03 passes `false` because the
+     * job dock is the ONE place a running job is drawn — two bars for one run is
+     * the defect the dock exists to remove.
+     */
+    showJob?: boolean
+  }>(),
+  { showJob: true },
+)
+
 const {
   items,
   counts,
@@ -186,14 +199,14 @@ function onRetryAll(): void {
     </label>
 
     <!-- Job progress: the run is server-side, this only reads it -->
-    <div v-if="jobActive && job" class="tu-job" data-testid="tu-job">
+    <div v-if="props.showJob && jobActive && job" class="tu-job" data-testid="tu-job">
       <div class="tu-job-line">
         <span>{{ t('cm.tagfetch.untagged.retrying', { done: job.done, total: job.total }) }}</span>
         <span class="tu-job-pct">{{ jobProgress }}%</span>
       </div>
       <div class="tu-job-bar"><span :style="{ width: `${jobProgress}%` }" /></div>
     </div>
-    <p v-else-if="job && job.status === 'done'" class="tu-job-done">
+    <p v-else-if="props.showJob && job && job.status === 'done'" class="tu-job-done">
       {{ t('cm.tagfetch.untagged.retryDone', {
         matched: job.matched,
         untagged: job.still_untagged,

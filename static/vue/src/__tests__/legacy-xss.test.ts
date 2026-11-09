@@ -5,20 +5,20 @@ import { join } from 'node:path'
 /* ═══════════════════════════════════════════════════════════════
  * Legacy-JS XSS remediation (F-12 / F-13 / F-20).
  *
- * The legacy vanilla-JS files (static/legacy) have NO module system and
- * are served as-is. They are IIFEs that attach to `window` (Shared,
- * MediaVaultTags, ManualTagfetch). There is no bundler, so the only way
- * to unit-test them is to read the real source and evaluate it inside the
- * happy-dom `window`, then exercise the actual HTML-building functions
- * with malicious input and assert the output is escaped.
+ * The shell modules (static/vue/src/shell/) are verbatim ports of the old
+ * vanilla-JS files: classic IIFEs that attach to `window` (Shared,
+ * MediaVaultTags, ManualTagfetch) and carry no imports/exports. That is why
+ * they can still be read as source and evaluated inside the happy-dom
+ * `window` — then the actual HTML-building functions are exercised with
+ * malicious input and the output is asserted to be escaped.
  *
  * Covered:
- *  - F-12: manual-v2.js onclick/ondrop attribute values built from
+ *  - F-12: manualV2.ts onclick/ondrop attribute values built from
  *    user-controlled file paths/tags go through Shared.escAttr.
  *  - F-13: Shared.notify renders via textContent (no HTML injection);
  *    <a>-link rendering ONLY via Shared.sanitizeNotifyHtml (whitelist
  *    http/https hrefs) + explicit Shared.notifyHtml opt-in.
- *  - F-20: tags.js data-tag attribute values go through Shared.escAttr.
+ *  - F-20: galleryTags.ts data-tag attribute values go through Shared.escAttr.
  *
  * NOTE on attribute assertions: after innerHTML round-trip the browser
  * re-serializes attribute values, decoding &gt;/&lt; but KEEPING &quot;.
@@ -26,12 +26,12 @@ import { join } from 'node:path'
  * value cannot break out of a double-quoted attribute — we assert that.
  * ═══════════════════════════════════════════════════════════════ */
 
-const LEGACY = join(process.cwd(), '../legacy')
+const SHELL = join(process.cwd(), 'src/shell')
 
 const MALICIOUS_ATTR = '"><script>alert(1)</script>'
 
 function readLegacy(rel: string): string {
-  return readFileSync(join(LEGACY, rel), 'utf8')
+  return readFileSync(join(SHELL, rel), 'utf8')
 }
 
 /** Evaluate a legacy IIFE source inside the happy-dom window. */
@@ -58,7 +58,7 @@ beforeEach(() => {
   const existing = document.getElementById('toastContainer')
   if (existing) existing.remove()
 
-  evalInWindow(readLegacy('shared/utils.js'))
+  evalInWindow(readLegacy('utils.ts'))
   Shared = (window as any).Shared
   expect(typeof Shared.escAttr).toBe('function')
 })
@@ -181,7 +181,7 @@ describe('F-20 — tags.js data-tag values are escaped', () => {
     // tags.js references Shared + MediaVaultAPI (only used in loadCategories,
     // not in the render fns under test) + internal _catCache/_catList/_tagToCatName.
     ;(window as any).MediaVaultAPI = {}
-    evalInWindow(readLegacy('shared/gallery/tags.js'))
+    evalInWindow(readLegacy('galleryTags.ts'))
     MediaVaultTags = (window as any).MediaVaultTags
     expect(typeof MediaVaultTags.renderPopularTags).toBe('function')
   }
@@ -233,7 +233,7 @@ describe('F-12 — manual-v2.js onclick/ondrop attribute values are escaped', ()
     // window.CONFIG (only in init()).
     ;(window as any).TagfetchAPI = {}
     ;(window as any).CONFIG = {}
-    evalInWindow(readLegacy('tagfetch/manual/manual-v2.js'))
+    evalInWindow(readLegacy('manualV2.ts'))
     ManualTagfetch = (window as any).ManualTagfetch
     expect(typeof ManualTagfetch.renderDbTags).toBe('function')
   }

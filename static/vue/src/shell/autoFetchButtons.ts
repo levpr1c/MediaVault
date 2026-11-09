@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/tagfetch/auto/auto-fetch-buttons.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// Auto Fetch cluster globals.
 /* Tagfetch auto — "Auto Fetch" cluster.
  *
  * MOVED VERBATIM out of the inline <script> at the bottom of
@@ -90,3 +93,16 @@ function _startEnrichMetadata() {
     _afPoll();
   }).catch(function(e) { alert(e.message) });
 }
+
+// Classic-script globals: every `function` above used to be a property of
+// `window` because the file was a <script>. A module keeps them local, so they
+// are republished here — the four `af-start-*` buttons reach them by name
+// through the delegated dispatcher in actions.ts.
+window._afShowProgress = _afShowProgress;
+window._afHideProgress = _afHideProgress;
+window._afStopPoll = _afStopPoll;
+window._afPoll = _afPoll;
+window._startAutoFetchAll = _startAutoFetchAll;
+window._startAutoFetchGallery = _startAutoFetchGallery;
+window._startAutoFetchComics = _startAutoFetchComics;
+window._startEnrichMetadata = _startEnrichMetadata;

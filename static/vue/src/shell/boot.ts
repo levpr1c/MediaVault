@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/boot.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// Pre-paint head boot (theme/effects/log level) — separate classic entry.
 /* Head boot — runs BEFORE any stylesheet-visible paint decision and before logger.js.
  *
  * Replaces three inline <script> blocks that used to sit in the shells

@@ -535,13 +535,15 @@ def create_app(settings: dict | None = None) -> FastAPI:
 
     # ── Static files ──
     # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
-    # (templates/legacy JS/css → /static/{css,dist,favicon,fonts,legacy}).
-    # NOT served: /static/vue (TS/Vue source — build once into dist/) and
-    # /static/lib (vendored three.module.js — dead, no runtime consumers).
+    # (templates → /static/{css,dist,favicon,fonts}). NOT served: /static/vue
+    # (TS/Vue source — build once into dist/) and /static/lib (vendored
+    # three.module.js — dead, no runtime consumers).
+    # `static/legacy` was deleted in pass 2 and its live modules are TypeScript
+    # under `static/vue/src/shell/`, so there is no sixth mount to keep.
     # CacheControlledStatic: content-hashed chunk -> immutable, everything
     # else -> no-cache, so a deploy is visible on the next load.
     static_dir = os.path.join(_basedir, 'static')
-    for sub in ('css', 'dist', 'favicon', 'fonts', 'legacy'):
+    for sub in ('css', 'dist', 'favicon', 'fonts'):
         sub_dir = os.path.join(static_dir, sub)
         if os.path.isdir(sub_dir):
             app.mount(

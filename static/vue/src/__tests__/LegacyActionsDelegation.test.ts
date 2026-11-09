@@ -1,6 +1,8 @@
 /**
- * `static/legacy/shared/actions.js` — the delegated dispatcher that replaced every
- * inline `on*=` attribute in `templates/**`.
+ * `static/vue/src/shell/actions.ts` — the delegated dispatcher that replaced every
+ * inline `on*=` attribute in `templates/**`. It is a verbatim port of the old
+ * `static/legacy/shared/actions.js`, still a classic IIFE with no imports/exports,
+ * which is why it can be read as source and executed as one.
  *
  * This file exists because that replacement is only safe if the delegation really is
  * behaviour-identical: the CSP forbids inline handlers (`script-src-attr` has no hash
@@ -15,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const SOURCE = readFileSync(join(__dirname, '../../../legacy/shared/actions.js'), 'utf8')
+const SOURCE = readFileSync(join(__dirname, '../shell/actions.ts'), 'utf8')
 
 interface Calls {
   [key: string]: unknown[][]
@@ -204,7 +206,7 @@ describe('tagfetch auto (tagfetch/auto.html)', () => {
 
 describe('failure modes', () => {
   it('an action whose owning file is not loaded logs instead of throwing', () => {
-    // `static/legacy/shared/logger.js` defines MV_LOGGER on every legacy page.
+    // `src/shell/logger.ts` defines MV_LOGGER on every shell page.
     const warn = vi.fn()
     ;(window as unknown as Record<string, unknown>).MV_LOGGER = { warn }
     delete (window as unknown as Record<string, unknown>).MediaVault

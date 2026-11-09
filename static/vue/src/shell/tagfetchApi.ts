@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/tagfetch/api.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// TagfetchAPI endpoint client.
 // ============================================================
 // API-клиент Tagfetch: обход директорий, получение тегов,
 // автосканирование, настройки, очистка данных

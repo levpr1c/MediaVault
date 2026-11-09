@@ -42,16 +42,14 @@ def test_removed_gallery_aliases_are_404(auth_client):
         assert response.status_code == 404, url
 
 
-def test_legacy_gallery_stays_reachable_unlinked(auth_client):
-    """GET /mediavault/gallery-legacy → 200 (vanilla-JS gallery, never deleted).
+def test_legacy_gallery_is_gone(auth_client):
+    """GET /mediavault/gallery-legacy → 404 (owner, pass 2: «у нас уже галерея v2»).
 
-    It is not linked from navigation any more, but the owner forbids removing
-    it and a test elsewhere asserts its files exist; this path is how it stays
-    reachable without being the default.
+    The route, `templates/shared/gallery.html` and `static/legacy/` itself were
+    removed; the vanilla gallery has no second address and no files to serve.
     """
-    response = auth_client.get('/mediavault/gallery-legacy')
-    assert response.status_code == 200
-    assert 'shared/gallery.js' in response.text or 'gallery.js' in response.text
+    response = auth_client.get('/mediavault/gallery-legacy', follow_redirects=False)
+    assert response.status_code == 404
 
 
 def test_comics_page(auth_client):
@@ -126,3 +124,23 @@ def test_api_tags(auth_client):
     """GET /api/tags/autocomplete?q=test → 200 (admin auth required)."""
     response = auth_client.get('/api/tags/autocomplete', params={'q': 'test'})
     assert response.status_code == 200
+
+
+def test_base_shell_pages_load_the_built_shell_not_legacy_files(auth_client):
+    """The three remaining `base.html` pages must reference the bundle, not `static/legacy/`.
+
+    Pass 2 moved `base.html`'s eleven legacy `<script>` tags into
+    `static/vue/src/shell/` (built to `/static/dist/lightbox.js`) plus the
+    pre-paint entry `/static/dist/shell/boot.js`. `static/legacy/` is deleted, so
+    any surviving reference here would be a 404 at runtime — silent, because the
+    page itself still returns 200.
+    """
+    for url in ('/popular-tags', '/content-mgmt/tags-auto', '/content-mgmt/tags-manual'):
+        response = auth_client.get(url)
+        assert response.status_code == 200, url
+        html = response.text
+        assert '/static/legacy/' not in html, f'{url} still references deleted legacy files'
+        assert '/static/dist/shell/boot.js' in html, f'{url} lost the pre-paint boot entry'
+        assert '/static/dist/lightbox.js' in html, f'{url} lost the shell bundle'
+        # The per-render config block is still a non-executable JSON block.
+        assert 'id="mv-boot-config"' in html, f'{url} lost the boot config block'

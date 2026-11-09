@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/gallery/tags.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// MediaVaultTags chips/categories/popular tags.
 // ============================================================
 // Работа с тегами: категории, чипсы, популярные теги,
 // группировка по категориям, автокомплит

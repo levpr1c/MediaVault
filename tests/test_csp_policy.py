@@ -12,12 +12,13 @@ apart, and neither of them fails loudly in a browser:
    covered by a hash, so a single reintroduced attribute silently re-opens what the whole
    pass exists to close. This file asserts there are none left.
 
-The pass moved every constant block into `static/legacy/` (effects boot, log level,
-`CONFIG`, CSRF fetch hook, `CMHeader`, the tagfetch auto-fetch cluster) and every handler
-into `static/legacy/shared/actions.js`, so the hash list is EMPTY today. The machinery
-stays: hashing is the correct escape hatch for the next block that must run before a file
-can be fetched, and the assertion below is what makes "empty" a guarantee rather than a
-hope.
+Pass 1 moved every constant block out of the shells (effects boot, log level, `CONFIG`,
+CSRF fetch hook, `CMHeader`, the tagfetch auto-fetch cluster) and every handler into a
+delegated dispatcher. Pass 2 then moved those files themselves into the TypeScript bundle
+(`static/vue/src/shell/`), so the hash list is EMPTY and **no template carries an inline
+`<script>` at all**. The machinery stays: hashing is the correct escape hatch for the next
+block that must run before a file can be fetched, and the assertion below is what makes
+"empty" a guarantee rather than a hope.
 """
 
 import re
@@ -152,8 +153,8 @@ def test_declared_hashes_are_exactly_the_inline_blocks_in_the_templates():
     """THE DRIFT TEST. A one-byte edit in a template must fail here, not in a browser."""
     computed = tuple(_hash_for(body) for _, body in _inline_script_bodies())
     assert computed == tuple(INLINE_SCRIPT_HASHES), (
-        'templates/** and csp.INLINE_SCRIPT_HASHES disagree — either move the block to '
-        'static/legacy/, or add its _hash_for() to the tuple'
+        'templates/** and csp.INLINE_SCRIPT_HASHES disagree — either move the block into '
+        'a built script under static/vue/src/shell/, or add its _hash_for() to the tuple'
     )
 
 
@@ -168,37 +169,46 @@ def test_no_template_carries_an_inline_event_handler():
     ]
     assert offenders == [], (
         'inline handlers cannot be hashed (script-src-attr). Use data-action="…" and add '
-        'an entry to static/legacy/shared/actions.js instead: ' + ', '.join(offenders)
+        'an entry to static/vue/src/shell/actions.ts instead: ' + ', '.join(offenders)
     )
 
 
-def test_only_the_hashed_csrf_hook_stays_inline():
-    """Per-render values must not sit in a `<script>`: unhashable by definition.
+def test_no_template_carries_an_inline_script_block():
+    """Nothing is inline any more — the CSRF hook became a built file too.
 
-    The CSRF hook is the one deliberate survivor (it must install before login, and the
-    anonymous static gate would 404 a file for it on `login`/`setup`). Everything else
-    that used to be inline is a file under `static/legacy/`.
+    It used to be the one hashed survivor because it had to install before login and the
+    anonymous static gate would 404 a file for it. It is
+    `static/vue/src/shell/csrfFetch.ts` now, built into `/static/dist/shell/boot.js`,
+    which the gate serves to an anonymous session by exact path
+    (`app/static_cache.py`). So: zero inline blocks, zero hashes, and this assertion is
+    what keeps it that way.
     """
     found = sorted({str(path.relative_to(ROOT)) for path, _ in _inline_script_bodies()})
-    assert found == ['templates/shared/csrf.html'], f'unexpected inline <script> blocks: {found}'
+    assert found == [], f'unexpected inline <script> blocks: {found}'
 
 
 def test_moved_blocks_are_referenced_by_the_shells_that_used_them():
     """The other half of the move: hashing is pointless if the file is not loaded."""
     expected = {
-        'base.html': [
-            '/static/legacy/shared/boot.js',
-            '/static/legacy/shared/boot-config.js',
-            '/static/legacy/shared/actions.js',
+        # boot is the pre-paint entry; lightbox.js is the shell bundle
+        # (src/main.ts -> src/shell/index.ts), which is where every legacy
+        # module base.html used to load now lives.
+        'base.html': ['/static/dist/shell/boot.js', '/static/dist/lightbox.js'],
+        'home.html': ['/static/dist/shell/boot.js'],
+        'login.html': ['/static/dist/shell/boot.js'],
+        'setup.html': ['/static/dist/shell/boot.js'],
+        # the four SPA shells need the CSRF hook in boot.js: they POST through raw
+        # fetch(), not shared/api.ts.
+        'mediavault.html': [
+            '/static/dist/shell/boot.js',
+            '/static/dist/mediavault/assets/mediavault.js',
         ],
-        'home.html': ['/static/legacy/shared/boot.js'],
-        'login.html': ['/static/legacy/shared/boot.js'],
-        'setup.html': ['/static/legacy/shared/boot.js'],
-        'tagfetch/auto.html': ['/static/legacy/tagfetch/auto/auto-fetch-buttons.js'],
-        'mediavault.html': ['/static/dist/mediavault/assets/mediavault.js'],
-        'admin.html': ['/static/dist/admin/assets/admin.js'],
-        'content-mgmt.html': ['/static/dist/content-mgmt/assets/content-mgmt.js'],
-        'settings.html': ['/static/dist/settings/assets/settings.js'],
+        'admin.html': ['/static/dist/shell/boot.js', '/static/dist/admin/assets/admin.js'],
+        'content-mgmt.html': [
+            '/static/dist/shell/boot.js',
+            '/static/dist/content-mgmt/assets/content-mgmt.js',
+        ],
+        'settings.html': ['/static/dist/shell/boot.js', '/static/dist/settings/assets/settings.js'],
     }
     for name, scripts in expected.items():
         source = (TEMPLATES / name).read_text(encoding='utf-8')

@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/tagfetch/manual/manual-v2.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// ManualTagfetch UI.
 // ============================================================
 // Manual Tagfetch v2: file browser, fetch (R34+Dan), drag-to-tag
 // ============================================================

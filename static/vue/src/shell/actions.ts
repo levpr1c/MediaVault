@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/actions.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// Delegated data-action dispatcher (CSP: no inline handlers).
 /* Delegated DOM actions — the replacement for every inline `on*=` attribute in
  * `templates/**`.
  *

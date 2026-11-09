@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/init.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// Per-page init dispatcher — runs last.
 // ============================================================
 // Инициализация страницы: запуск нужного JS-модуля
 // в зависимости от текущей страницы (tagfetch/mediavault/content)

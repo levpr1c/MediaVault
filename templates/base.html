@@ -2,10 +2,12 @@
 <html lang="{{ lang }}" data-theme="{{ s.theme }}" data-effects-level="{{ s.get('effects_level', 3) }}" data-three-bg="{{ '1' if s.get('effects_level', 3) >= 3 else '0' }}" data-log-level="{{ s.get('log_level', 'info') }}"{% if s.get('effects_level', 3) <= 1 %} data-no-effects{% endif %}>
 <head>
 {# Head boot (effects-level cookie, log level, hidden-tab tracking) used to be an
-   inline <script> here. It now lives in static/legacy/shared/boot.js: `script-src`
+   inline <script> here. It lives in `static/vue/src/shell/boot.ts` now and is
+   built to /static/dist/shell/boot.js as a separate CLASSIC entry: `script-src`
    in src/app/csp.py has no 'unsafe-inline', and a classic script in <head> blocks
-   parsing exactly like the inline block did, so nothing flashes. #}
-<script src="/static/legacy/shared/boot.js"></script>
+   parsing exactly like the inline block did, so nothing flashes. A module would
+   execute after parsing, which is why boot is not part of the shell bundle. #}
+<script src="/static/dist/shell/boot.js"></script>
 {% from 'shared/macros.html' import theme_buttons, brand_icon with context %}
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -27,7 +29,6 @@
 {% block head_extra %}{% endblock %}
 <link rel="stylesheet" href="/static/css/mediavault.css?v=10">
 <link rel="stylesheet" href="/static/dist/mediavault-vue.css?v=10">
-<script src="/static/legacy/shared/logger.js"></script>
 </head>
 <body>
 {% block body_start %}{% endblock %}
@@ -35,9 +36,9 @@
    (server data can never be hashed, and script-src has no 'unsafe-inline'), so it
    is emitted as a NON-EXECUTABLE JSON data block — the parser never treats
    `type="application/json"` as a script, CSP does not apply to it — and
-   /static/legacy/shared/boot-config.js turns it into `window.CONFIG`, the global
-   every legacy module reads. `tojson` escapes `<`, `>`, `&` and quotes, so this is
-   also stricter than the old `page: '{{ page }}'` string interpolation. #}
+   `src/shell/bootConfig.ts` (in the shell bundle) turns it into `window.CONFIG`,
+   the global every shell module reads. `tojson` escapes `<`, `>`, `&` and quotes,
+   so this is also stricter than the old `page: '{{ page }}'` string interpolation. #}
 <script type="application/json" id="mv-boot-config">{
   "mediaDir": {{ (s.media_dir if s is defined else '')|tojson }},
   "mediaDirExists": {{ 'true' if media_dir_exists is defined and media_dir_exists else 'false' }},
@@ -48,12 +49,6 @@
   "cacheBuster": {{ s.cache_buster|default(0)|tojson }},
   "isAdmin": {{ 'true' if session.get('role') in ('admin', 'god') else 'false' }}
 }</script>
-<script src="/static/legacy/shared/boot-config.js"></script>
-<script src="/static/legacy/shared/actions.js"></script>
-<script src="/static/legacy/shared/utils.js"></script>
-<script src="/static/legacy/shared/mobile-search.js"></script>
-<script src="/static/legacy/shared/api.js"></script>
-<script src="/static/legacy/shared/grid/shared-grid.js"></script>
 <div id="app">
 {% block header %}
 {% if page and page != 'home' %}
@@ -315,24 +310,16 @@
 </div>
 </div>
 {% block scripts %}
-<script src="/static/legacy/tagfetch/api.js"></script>
-<script src="/static/legacy/tagfetch/manual/manual-v2.js"></script>
-<!-- auto/auto.js migrated to TS — loaded via Vite bundle in main.ts -->
-
-<script src="/static/legacy/tagfetch/tagfetch.js"></script>
-<script src="/static/legacy/mediavault/api.js"></script>
-<script src="/static/legacy/shared/gallery/tags.js"></script>
-<script src="/static/legacy/shared/gallery/gallery.js"></script>
+{# ONE script for the whole shell stack. `static/vue/src/main.ts` imports
+   `src/shell/index.ts`, whose import order is the old <script> order, so this
+   IIFE bundle carries what used to be eleven separate files (logger, boot
+   config, actions, utils, api, tagfetch, mediavault api, gallery tags, auto
+   fetch, manual tagfetch, page init). `static/vue/src/shell/boot.ts` is the
+   separate pre-paint entry and is loaded in <head> above. #}
 <script src="/static/dist/lightbox.js"></script>
-<!-- lightbox.js migrated to TS ES module — loaded via Vite bundle in main.ts -->
-<script src="/static/legacy/mediavault/db.js"></script>
-<script src="/static/legacy/mediavault/mediavault.js"></script>
-<script src="/static/legacy/shared/init.js"></script>
-{# CMHeader (the content-mgmt header dropdowns) used to be an inline IIFE right here.
-   It is defined in /static/legacy/shared/actions.js, next to the delegated listener
-   that replaces the inline `CMHeader.toggle(...)` attributes. Keeping one copy
-   also means the close-all-on-blur behaviour the IIFE owned is still in exactly one
-   place. #}
+{# CMHeader (the content-mgmt header dropdowns) lives in `src/shell/actions.ts`,
+   next to the delegated listener that replaced the inline `CMHeader.toggle(...)`
+   attributes — one copy, and the close-all-on-blur behaviour is still in it. #}
 {% endblock %}
 </body>
 </html>

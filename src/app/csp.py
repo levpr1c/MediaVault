@@ -21,7 +21,8 @@ Two consequences are load-bearing and were paid for in this pass:
    works is ``'unsafe-inline'`` (or ``'unsafe-hashes'``, which re-opens the same door
    for every attribute). So every ``on*="…"`` in ``templates/**`` was replaced with a
    ``data-action="…"`` attribute plus ONE delegated listener,
-   ``static/legacy/shared/actions.js``.
+   ``static/vue/src/shell/actions.ts`` (it was `static/legacy/shared/actions.js`
+   until pass 2 moved the whole legacy inventory into the bundle).
 2. **Constant inline ``<script>`` blocks are hashed, not trusted.** ``_hash_for()``
    below computes the source expression for a block's exact bytes, and
    ``INLINE_SCRIPT_HASHES`` is the literal list of the hashes the policy carries.
@@ -30,19 +31,18 @@ Two consequences are load-bearing and were paid for in this pass:
    in production (a broken hash is not a loud failure — the browser just refuses to
    run the block and the page degrades at runtime).
 
-   **Exactly one block is hashed today**: the CSRF `fetch` hook in
-   ``templates/shared/csrf.html``. Every other constant block that used to live in the
-   shells (effects-level boot, log level, ``CONFIG``, ``CMHeader``, the tagfetch
-   auto-fetch helpers) moved to a file under ``static/legacy/``, which is both smaller in
-   the HTML and cacheable.
-
-   The CSRF hook is the exception because it must run on the pages nobody is logged in
-   on yet, and the static gate serves an anonymous session only ``dist/portal/*``,
-   ``css/*``, ``fonts/*``, ``favicon/*`` and the single file ``legacy/shared/boot.js``
-   (``app/static_cache.py``). A file for it would 404 on ``/login`` and ``/setup`` —
-   and ``/setup`` POSTs, so the page would be dead on arrival. Constant bytes, no
-   server data, one hash. That is the whole rule: **move it if it can be a file; hash it
-   only if it has to be inline.**
+   **No block is hashed today, and the machinery is kept on purpose.** The last
+   one — the CSRF `fetch` hook in ``templates/shared/csrf.html`` — moved into the
+   bundle (`static/vue/src/shell/csrfFetch.ts`, built with the pre-paint entry to
+   ``/static/dist/shell/boot.js``) once that file became anonymous-readable
+   (``app/static_cache.py:UNAUTHENTICATED_STATIC_FILES``). Every other constant
+   block that used to live in the shells (effects-level boot, log level,
+   ``CONFIG``, ``CMHeader``, the tagfetch auto-fetch helpers) had already moved to
+   a script file; those are TypeScript under ``static/vue/src/shell/`` now and are
+   built into ``dist/``, so there is nothing left inline to hash. ``_hash_for`` and
+   ``INLINE_SCRIPT_HASHES`` stay because a future inline block still has exactly
+   one correct home, and ``tests/test_csp_policy.py`` still enforces both
+   directions of the correspondence.
 
 The relaxations below are deliberate and each has a reason, not a habit:
 
@@ -99,10 +99,9 @@ def _hash_for(block: str) -> str:
 # a missing entry means a blocked block nobody notices, a stale entry means a policy that
 # quietly stops matching.
 #
-#   templates/shared/csrf.html — signed double-submit fetch hook (see module docstring)
-INLINE_SCRIPT_HASHES: tuple[str, ...] = (
-    "'sha256-WRw8dRnopzhCxRe5z2/jLiW24SAwLvczyw+SnYu4Sa4='",
-)
+# EMPTY since pass 2: the CSRF hook was the last inline block and it is
+# `static/vue/src/shell/csrfFetch.ts` in the built shell bundle now.
+INLINE_SCRIPT_HASHES: tuple[str, ...] = ()
 
 _SCRIPT_SRC = ' '.join(("script-src 'self'", *INLINE_SCRIPT_HASHES))
 

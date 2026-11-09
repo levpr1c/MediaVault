@@ -58,42 +58,50 @@ def cache_control_for(name: str) -> str:
 
 
 # ── Unauthenticated static allow-list ─────────────────────────────────────
-# The five mounts carry no auth of their own: an `app.mount()` is a Starlette
+# The mounts carry no auth of their own: an `app.mount()` is a Starlette
 # sub-app, so FastAPI `Depends` never runs for it and `auth_redirect` used to
-# skip /static/ wholesale. That left the whole legacy JS inventory and every
-# built bundle readable before login. The gate lives in
-# `app/__init__.py:auth_redirect_middleware` (it needs the session, which only
-# the outer ServerSessionMiddleware provides); this list is its policy.
+# skip /static/ wholesale. That left every built bundle readable before login.
+# The gate lives in `app/__init__.py:auth_redirect_middleware` (it needs the
+# session, which only the outer ServerSessionMiddleware provides); this list is
+# its policy.
 #
 # The login / setup / home shells must boot BEFORE anyone can log in, so
 # exactly what those three templates reference stays anonymous:
-#   * dist/portal/* — portal.html/css/js plus its hashed woff chunks
-#                     (templates/{login,setup,home}.html, nothing else)
+#   * dist/portal/* — portal.js/css (templates/{login,setup,home}.html)
+#   * dist/assets/* — the shared ES chunks + font files the single-config build
+#                     emits OUTSIDE the per-app dirs (`vue-i18n-<hash>.js`,
+#                     `i18n-<hash>.js`, `MedeoSansVariable...woff2`). The portal
+#                     entry imports them, so without this prefix `/login` and
+#                     `/setup` load a bundle that 404s its own dependencies and
+#                     never mounts — measured, not theoretical. They are built
+#                     JS/CSS/font output, the same class of file as dist/portal/;
+#                     no source lives in dist/ (sourcemaps are off).
 #   * favicon/*     — the <link rel="icon"> of every shell
 #   * fonts/*       — self-hosted faces referenced from css/
 #   * css/*         — the hand-rolled stylesheets the templates link
-# Everything else — `legacy/**` and the other `dist/<build>/**` — answers 404
-# until the session is authenticated. 404, not 403: a 403 confirms the file
-# exists, which is the enumeration the gate is meant to stop.
+# Everything else — the other `dist/<build>/**` — answers 404 until the session
+# is authenticated. 404, not 403: a 403 confirms the file exists, which is the
+# enumeration the gate is meant to stop.
 #
 # Zero users is deliberately NOT represented here. The middleware skips this
 # gate entirely while the `users` table is empty (bootstrap needs /setup), so
 # the open-access window stays a whole-app property, not a per-path one.
 UNAUTHENTICATED_STATIC_PREFIXES = (
     '/static/css/',
+    '/static/dist/assets/',
     '/static/dist/portal/',
     '/static/favicon/',
     '/static/fonts/',
 )
 
 # Exact files outside those prefixes that an open page needs. `login.html`,
-# `setup.html` and `home.html` each load exactly one legacy script in <head>:
-# `/static/legacy/shared/boot.js`, which applies `data-log-level` and the
-# `mv-effects-level` cookie to <html> before first paint (it replaced the
-# inline boot blocks when the CSP dropped 'unsafe-inline'). Exact paths, not a
-# prefix: the rest of `legacy/` stays a post-login asset.
+# `setup.html` and `home.html` each load exactly one shell script in <head>:
+# `/static/dist/shell/boot.js` — the pre-paint boot (theme / effects cookie /
+# log level) plus the CSRF `fetch` hook, built from
+# `static/vue/src/shell/prepaint.ts`. Exact path, not a prefix: the rest of
+# `dist/` stays a post-login asset.
 UNAUTHENTICATED_STATIC_FILES = frozenset({
-    '/static/legacy/shared/boot.js',
+    '/static/dist/shell/boot.js',
 })
 
 
@@ -110,15 +118,14 @@ def static_allowed_unauthenticated(path: str) -> bool:
 
 
 # ── S1: per-mount extension allow-list ───────────────────────────────────
-# The auth gate below/above decides WHO may read these mounts; this decides
-# WHAT is readable at all — measured on disk, not guessed:
-#   * legacy/** is 14 .js files fetched by templates/base.html — plus 3 .ts
-#     sources and a KB (`static/legacy/AGENTS.md`) that nothing fetches and
-#     that used to be downloadable by any authenticated session. The owner
-#     protects `static/legacy` from deletion, so the files stay and the mount
-#     stops serving them.
+# The auth gate above decides WHO may read these mounts; this decides WHAT is
+# readable at all — measured on disk, not guessed:
 #   * css/** is 4 .css; fonts/** is 6 .woff2; favicon/** is 4 .svg.
-#   * dist/** is the six Vite builds: .js/.css plus .woff/.woff2 chunks.
+#   * dist/** is the six Vite builds plus the shell bundle: .js/.css plus
+#     .woff/.woff2 chunks. `dist/shell/boot.js` is the one pre-login file the
+#     auth gate above lifts out of it.
+# The `legacy` mount is GONE: `static/legacy/` was deleted in pass 2 and its live
+# modules are TypeScript under `static/vue/src/shell/`, built into `dist/`.
 # A path outside the set answers 404 through StaticFiles' own error path, so
 # it is indistinguishable from a missing file.
 STATIC_MOUNT_EXTENSIONS: dict[str, frozenset[str]] = {
@@ -131,7 +138,6 @@ STATIC_MOUNT_EXTENSIONS: dict[str, frozenset[str]] = {
     }),
     'favicon': frozenset({'.svg', '.ico', '.png'}),
     'fonts': frozenset({'.woff2', '.woff'}),
-    'legacy': frozenset({'.js'}),
 }
 
 

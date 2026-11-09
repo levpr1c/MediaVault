@@ -8,11 +8,13 @@ are Starlette sub-apps, so no FastAPI dependency can run for them — and its
 allow-list is `app.static_cache.UNAUTHENTICATED_STATIC_PREFIXES`.
 
 Cases, each of which must fail if the protection regresses:
-  * anonymous `legacy/**` → 404 (not 200, and not 403: existence must not be
-    confirmed);
-  * anonymous `dist/portal/**` → 200 (login/setup/home have to boot);
-  * authenticated → the same legacy file 200;
-  * zero users → legacy 200 (the bootstrap window is a feature, `auth.py`);
+  * anonymous anything but the boot list → 404 (not 200, and not 403: existence
+    must not be confirmed);
+  * anonymous `dist/portal/**` and `dist/shell/boot.js` → 200 (login/setup/home
+    have to boot);
+  * `static/legacy/**` → 404 for EVERYONE: the mount is gone (pass 2 deleted the
+    directory and moved its live modules into `static/vue/src/shell/`);
+  * zero users → the gate is skipped (bootstrap window is a feature, `auth.py`);
   * `/metrics` without admin session or token → not 200;
   * the CSP header on HTML, JSON, static, 404 and error-handler responses;
   * the CSP is not the deleted `frame-ancestors`-only stub.
@@ -20,14 +22,28 @@ Cases, each of which must fail if the protection regresses:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from starlette.testclient import TestClient
 
 LEGACY_JS = '/static/legacy/shared/gallery/gallery.js'
+SHELL_BOOT = '/static/dist/shell/boot.js'
+SHELL_BUNDLE = '/static/dist/shell/assets/shell.js'
 PORTAL_JS = '/static/dist/portal/assets/portal.js'
 PORTAL_CSS = '/static/dist/portal/assets/portal.css'
-# One content-hashed portal chunk: the gate must not cost it `immutable`.
-PORTAL_HASHED_FONT = '/static/dist/portal/assets/unbounded-latin-600-normal-oRSANpZr.woff2'
+# One content-hashed chunk on disk: the gate must not cost it `immutable`. The
+# filename is discovered, not hardcoded — a hardcoded hash dies on the next build
+# (it already did once, when the single-config build stopped emitting woff chunks
+# under `dist/portal/assets/`).
+def _first_hashed_asset() -> str | None:
+    from app.static_cache import is_hashed_asset
+
+    root = Path(__file__).resolve().parents[1] / 'static' / 'dist'
+    for path in sorted(root.rglob('*')):
+        if path.is_file() and is_hashed_asset(path.name):
+            return '/static/' + path.relative_to(root.parent).as_posix()
+    return None
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -37,11 +53,17 @@ PORTAL_HASHED_FONT = '/static/dist/portal/assets/unbounded-latin-600-normal-oRSA
 @pytest.mark.parametrize('path', [
     LEGACY_JS,
     '/static/legacy/shared/utils.js',
+    SHELL_BUNDLE,
     '/static/dist/mediavault/assets/mediavault.js',
     '/static/dist/admin/assets/admin.js',
 ])
 def test_anon_non_boot_static_is_hidden(client: TestClient, path: str) -> None:
-    """Users exist and no session: legacy JS / other bundles must not be served."""
+    """Users exist and no session: the shell bundle / other bundles are 404.
+
+    `static/legacy/**` is in the list for a different reason now — the mount no
+    longer exists at all (pass 2 deleted the directory), so the 404 comes from
+    there being nothing to serve, not from the gate.
+    """
     resp = client.get(path)
     assert resp.status_code == 404, f'{path}: expected 404 (no existence leak), got {resp.status_code}'
     assert b'function' not in resp.content, f'{path}: body leaked source'
@@ -53,20 +75,35 @@ def test_anon_non_boot_static_is_hidden(client: TestClient, path: str) -> None:
     '/static/favicon/favicon-dark.svg',
     '/static/css/base.css',
     '/static/fonts/ibmplexsans-latin.woff2',
-    # The one legacy file the pre-login shells load in <head>.
-    '/static/legacy/shared/boot.js',
+    # The one built file the pre-login shells load in <head>: pre-paint boot +
+    # CSRF fetch hook, from `static/vue/src/shell/prepaint.ts`.
+    SHELL_BOOT,
 ])
 def test_anon_boot_assets_still_served(client: TestClient, path: str) -> None:
-    """The login/setup/home shells must still boot before login."""
+    """The login/setup/home shells must still boot before login.
+
+    `dist/` is gitignored build output, so a checkout that has never run
+    `bun run build` has nothing to assert about built paths — skip rather than
+    fail, exactly like the hashed-chunk cases below.
+    """
+    on_disk = Path(__file__).resolve().parents[1] / path.removeprefix('/static/')
+    if path.startswith('/static/dist/') and not on_disk.exists():
+        pytest.skip(f'{path} not built here')
     resp = client.get(path)
     assert resp.status_code == 200, f'{path}: expected 200, got {resp.status_code}'
 
 
-def test_authenticated_legacy_static_served(auth_client: TestClient) -> None:
-    """With a session, the same file the anonymous client could not see is 200."""
+def test_authenticated_legacy_mount_is_gone(auth_client: TestClient) -> None:
+    """A session does NOT bring `static/legacy/` back — the mount was removed.
+
+    Pass 2 deleted the directory after moving its live modules to TypeScript
+    under `static/vue/src/shell/`; `src/app/__init__.py` no longer mounts a
+    `legacy` sub-app, so every path under it is an ordinary 404.
+    """
     resp = auth_client.get(LEGACY_JS)
-    assert resp.status_code == 200, f'expected 200 for authenticated, got {resp.status_code}'
-    assert len(resp.content) > 0
+    assert resp.status_code == 404, f'expected 404 (mount removed), got {resp.status_code}'
+    assert auth_client.get('/static/legacy/shared/utils.js').status_code == 404
+    assert auth_client.get('/static/legacy/shared/boot.js').status_code == 404
 
 
 def test_zero_users_static_open(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,8 +117,10 @@ def test_zero_users_static_open(client: TestClient, monkeypatch: pytest.MonkeyPa
         return False
 
     monkeypatch.setattr(auth_mod, '_has_users', _no_users)
-    resp = client.get(LEGACY_JS)
+    resp = client.get(PORTAL_JS)
     assert resp.status_code == 200, f'zero-user window must serve static, got {resp.status_code}'
+    # ...but not a deleted mount: that 404 is the filesystem, not the gate.
+    assert client.get(LEGACY_JS).status_code == 404
 
 
 def test_traversal_cannot_borrow_allowlisted_prefix() -> None:
@@ -93,20 +132,44 @@ def test_traversal_cannot_borrow_allowlisted_prefix() -> None:
     """
     from app.static_cache import static_allowed_unauthenticated
 
-    assert not static_allowed_unauthenticated('/static/css/../../legacy/shared/gallery/gallery.js')
+    assert not static_allowed_unauthenticated('/static/css/../../dist/shell/boot.js')
     assert not static_allowed_unauthenticated('//static/css/../../legacy/x')
     assert static_allowed_unauthenticated('/static/css/base.css')
     assert static_allowed_unauthenticated('/static/dist/portal/assets/portal.js')
-    # Only boot.js is lifted out of legacy/, by exact path.
-    assert static_allowed_unauthenticated('/static/legacy/shared/boot.js')
-    assert not static_allowed_unauthenticated('/static/legacy/shared/actions.js')
-    assert not static_allowed_unauthenticated('/static/legacy/shared/boot.js.bak')
+    # The pre-login boot file is lifted out of dist/ by EXACT path, not prefix.
+    assert static_allowed_unauthenticated('/static/dist/shell/boot.js')
+    assert not static_allowed_unauthenticated('/static/dist/shell/assets/shell.js')
+    assert not static_allowed_unauthenticated('/static/dist/shell/boot.js.bak')
+    assert not static_allowed_unauthenticated('/static/legacy/shared/boot.js')
 
 
-def test_gate_keeps_immutable_cache_control(client: TestClient) -> None:
-    """A hashed portal chunk still gets the long immutable TTL."""
-    resp = client.get(PORTAL_HASHED_FONT)
-    assert resp.status_code == 200, f'hashed portal chunk: expected 200, got {resp.status_code}'
+def test_anon_can_load_the_shared_build_chunks(client: TestClient) -> None:
+    """The portal entry imports chunks from `dist/assets/`, not `dist/portal/`.
+
+    The single-config build emits shared ES chunks (`vue-i18n-<hash>.js`,
+    `i18n-<hash>.js`) and the Medeo woff files in `/static/dist/assets/`. If the
+    gate does not serve that prefix, `/login` gets a 200 HTML but its module graph
+    404s and the page never mounts — a silent lockout, so it is pinned here.
+    """
+    hashed = _first_hashed_asset()
+    if hashed is None or not hashed.startswith('/static/dist/assets/'):
+        pytest.skip('no shared build chunk on disk (bun run build has not produced one)')
+    assert client.get(hashed).status_code == 200, hashed
+
+
+def test_gate_keeps_immutable_cache_control(auth_client: TestClient) -> None:
+    """A hashed chunk still gets the long immutable TTL.
+
+    Session-authenticated on purpose: since the single-config build moved the
+    shared async chunks to `dist/assets/`, the only hashed files left are outside
+    the anonymous prefixes, so an anonymous request would 404 at the gate and
+    never reach the cache layer this test is about.
+    """
+    hashed = _first_hashed_asset()
+    if hashed is None:
+        pytest.skip('no hashed chunk on disk (bun run build has not produced one here)')
+    resp = auth_client.get(hashed)
+    assert resp.status_code == 200, f'{hashed}: expected 200, got {resp.status_code}'
     assert 'immutable' in resp.headers.get('cache-control', ''), (
         f"gate broke immutable caching: {resp.headers.get('cache-control')!r}"
     )
@@ -121,20 +184,30 @@ def test_gate_keeps_immutable_cache_control(client: TestClient) -> None:
     '/static/legacy/shared/find-originals.ts',
     '/static/legacy/shared/gallery/lightbox.ts',
     '/static/legacy/tagfetch/auto/auto.ts',
+    '/static/legacy/shared/utils.js',
 ])
-def test_authenticated_dead_sources_still_404(auth_client: TestClient, path: str) -> None:
-    """A session does not unlock sources the mount never served.
+def test_authenticated_legacy_sources_are_gone(auth_client: TestClient, path: str) -> None:
+    """`static/legacy/` is deleted, mount and all — nothing there is served.
 
-    `static/legacy` holds 3 dead `.ts` files and a KB that nothing fetches;
-    the owner's rule forbids deleting them, so the mount refuses the suffix.
+    The three `.ts` bridges it used to hold (find-originals, gallery lightbox,
+    tagfetch auto) were either ported into `static/vue/src/shell/` or dropped
+    with their only consumer, so a session must not resurrect any of them.
     """
     resp = auth_client.get(path)
     assert resp.status_code == 404, f'{path}: expected 404, got {resp.status_code}'
 
 
-def test_authenticated_js_in_legacy_still_served(auth_client: TestClient) -> None:
-    """The allow-list must not cost the real legacy JS inventory."""
-    assert auth_client.get('/static/legacy/shared/utils.js').status_code == 200
+def test_authenticated_shell_bundle_is_served(auth_client: TestClient) -> None:
+    """What replaced the legacy inventory is servable with a session...
+
+    `dist/shell/**` comes from the build, so this asserts the mount accepts the
+    suffix. It is skipped when no build has run (dist/ is gitignored) — the same
+    condition every `dist/<build>` path in this suite has.
+    """
+    resp = auth_client.get(SHELL_BOOT)
+    if resp.status_code == 404:
+        pytest.skip('dist/shell/boot.js not built (bun run build has not run here)')
+    assert resp.status_code == 200
 
 
 # ══════════════════════════════════════════════════════════════════

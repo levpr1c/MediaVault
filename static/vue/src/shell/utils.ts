@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/utils.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// Shared namespace: esc/notify/i18n/theme/reorder helpers.
 // ============================================================
 // Общие утилиты: экранирование HTML, уведомления, тема,
 // интернационализация (i18n), форматирование размера,

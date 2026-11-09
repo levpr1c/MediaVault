@@ -47,10 +47,9 @@
 </div>
 {% block scripts %}
 {{ super() }}
-{# The "Auto Fetch" cluster used to be an inline <script> here. It now lives in
-   static/legacy/tagfetch/auto/auto-fetch-buttons.js — script-src has no
-   'unsafe-inline' (src/app/csp.py), and a 70-line block in every response is the
-   worse trade. #}
-<script src="/static/legacy/tagfetch/auto/auto-fetch-buttons.js"></script>
+{# The "Auto Fetch" cluster lives in `src/shell/autoFetchButtons.ts` now and
+   ships with the shell bundle base.html loads — no separate <script> here.
+   `script-src` in src/app/csp.py still has no 'unsafe-inline', which is why the
+   cluster was never allowed to stay inline. #}
 {% endblock %}
 {% endblock %}

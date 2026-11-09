@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/mediavault/api.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// MediaVaultAPI URL/endpoint client.
 // ============================================================
 // API-клиент MediaVault: получение файлов, превью, информации,
 // сохранение тегов, категории

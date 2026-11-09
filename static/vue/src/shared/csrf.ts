@@ -3,11 +3,12 @@
  *
  * The server issues a NON-HttpOnly `csrf` cookie on any response that arrives
  * without one; every mutating `/api/` request must echo it in `X-CSRF-Token`.
- * The universal writer-side hook is the inline bootstrap in
- * `templates/shared/csrf.html` (it wraps `window.fetch`), because the six
- * bundles, `static/legacy/` and the lightbox IIFE share no fetch helper and
- * plenty of call sites use raw `fetch()`. This module is the explicit path for
- * `shared/api.ts` so the API layer is correct even without that bootstrap.
+ * The universal writer-side hook is `shell/csrfFetch.ts` (it wraps
+ * `window.fetch`), built into `/static/dist/shell/boot.js` and loaded as a
+ * classic script by every HTML shell — because the six bundles and plenty of
+ * raw `fetch()` call sites share no fetch helper. (It used to be the hashed
+ * inline block in `templates/shared/csrf.html`.) This module is the explicit
+ * path for `shared/api.ts` so the API layer is correct even without that hook.
  */
 
 export const CSRF_COOKIE = 'csrf'

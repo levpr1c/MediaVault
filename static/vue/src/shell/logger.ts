@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/logger.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// MV_LOGGER console facade.
 // MediaVault Logger — structured console logging with levels
 // Usage: MV_LOGGER.info('msg'), MV_LOGGER.debug('msg'), etc.
 // Level set via: MV_LOGGER.setLevel('debug')
@@ -35,3 +38,8 @@ var MV_LOGGER = window.MV_LOGGER || {};
   var initLevel = window.__MV_LOG_LEVEL || localStorage.getItem('mv_log_level') || 'info';
   MV_LOGGER.setLevel(initLevel);
 })();
+
+// A classic script's top-level `var MV_LOGGER` WAS `window.MV_LOGGER`; a module's
+// is not. Publish it explicitly so boot-config.ts and actions.ts keep warning
+// through the same facade.
+window.MV_LOGGER = MV_LOGGER;

@@ -1,79 +1,30 @@
 {#
   CSRF bootstrap — signed double-submit (see src/app/csrf.py).
 
-  Included by every page shell that can mutate state. It has to be a plain
-  inline script, not a module: the six Vite bundles, the vanilla
-  `static/legacy/` pages and the lightbox IIFE share no fetch helper, and
-  several call sites use raw `fetch()` directly, so the only place that covers
-  all writers is the global one.
+  THE HOOK MOVED INTO THE BUNDLE. It used to be a constant inline <script> here,
+  hashed into `script-src` (see `src/app/csp.py`). It is now
+  `static/vue/src/shell/csrfFetch.ts`, built with `boot.ts` into
+  `/static/dist/shell/boot.js`, and every shell that includes this partial loads
+  that file as a classic <script> in <head>:
 
-  WHY INLINE AND NOT A FILE. Everything else that used to be an inline block in
-  these shells moved to `static/legacy/` (see `src/app/csp.py`). This one stays,
-  and it is HASHED instead:
-    * `/login`, `/setup` and `/` must install the hook BEFORE anyone is logged in;
-    * since the static gate only serves `dist/portal/*`, `css/*`, `fonts/*`,
-      `favicon/*` and the single file `legacy/shared/boot.js` to an anonymous
-      session (`app/static_cache.py:UNAUTHENTICATED_STATIC_FILES`), a file here
-      would 404 on exactly the pages that need it — and `/setup` POSTs, which is
-      a CSRF-checked mutation, so the page would be dead on arrival;
-    * a constant block with no server data can be hashed, which is what
-      `INLINE_SCRIPT_HASHES` in `src/app/csp.py` is for. `tests/test_csp_policy.py`
-      recomputes this hash from these bytes, so editing the code below without
-      updating the policy fails the suite instead of 403-ing every POST at runtime.
+    base.html, admin.html, settings.html, content-mgmt.html, mediavault.html,
+    login.html, setup.html, home.html
 
-  It does two things and nothing else:
-    1. mirrors the non-HttpOnly `csrf` cookie into `X-CSRF-Token` on
-       same-origin mutating `/api/` requests;
+  Why a file works now when it could not before: `/login`, `/setup` and `/` are
+  the pages nobody is logged in on, and the static gate serves an anonymous
+  session only `dist/portal/*`, `dist/shell/boot.js`, `css/*`, `fonts/*` and
+  `favicon/*` (`app/static_cache.py:UNAUTHENTICATED_STATIC_FILES`). boot.js is
+  on that list, so the hook arrives before the first POST on `/setup`.
+
+  The two things it does are unchanged:
+    1. mirrors the non-HttpOnly `csrf` cookie into `X-CSRF-Token` on same-origin
+       mutating `/api/` requests;
     2. on a 403 that arrived with NO token, retries once — the 403 itself
-       installed the cookie (that is how a tab opened before CSRF shipped,
-       or a session whose cookie expired, recovers without a reload).
+       installed the cookie (that is how a tab opened before CSRF shipped, or a
+       session whose cookie expired, recovers without a reload).
+
+  This partial is kept as the one place that explains the contract, so the eight
+  shells keep a single include instead of a repeated comment. It intentionally
+  emits NO <script> block: `script-src` in `src/app/csp.py` now carries no
+  inline hash at all.
 #}
-<script>
-  (function () {
-    var orig = window.fetch;
-    if (!orig) return;
-    var MUTATING = { POST: 1, PUT: 1, PATCH: 1, DELETE: 1 };
-
-    function token() {
-      try {
-        var m = document.cookie.match(/(?:^|;\s*)csrf=([^;]*)/);
-        return m ? decodeURIComponent(m[1]) : '';
-      } catch (e) {
-        return '';
-      }
-    }
-
-    function withToken(init, t) {
-      var next = {};
-      if (init) for (var k in init) if (Object.prototype.hasOwnProperty.call(init, k)) next[k] = init[k];
-      var h = new Headers((init && init.headers) || {});
-      h.set('X-CSRF-Token', t);
-      next.headers = h;
-      return next;
-    }
-
-    function isApi(url) {
-      return typeof url === 'string' && url.indexOf('/api/') !== -1;
-    }
-
-    window.fetch = function (input, init) {
-      if (!MUTATING[((init && init.method) || (input && input.method) || 'GET').toUpperCase()]) {
-        return orig.call(this, input, init);
-      }
-      var url = typeof input === 'string' ? input : (input && input.url) || '';
-      if (!isApi(url)) return orig.call(this, input, init);
-
-      var sent = token();
-      var first = sent ? withToken(init, sent) : init;
-      var self = this;
-
-      return orig.call(this, input, first).then(function (resp) {
-        if (resp.status !== 403) return resp;
-        var now = token();
-        // No token, or the same one we already sent: a real 403 from the route.
-        if (!now || now === sent) return resp;
-        return orig.call(self, input, withToken(init, now));
-      });
-    };
-  })();
-</script>

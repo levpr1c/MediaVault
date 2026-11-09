@@ -1,3 +1,6 @@
+// @ts-nocheck — verbatim port of the legacy IIFE (static/legacy/shared/boot-config.js).
+// Classic script semantics on purpose: no imports, no exports, globals on `window`.
+// Turns the #mv-boot-config JSON block into window.CONFIG.
 /* Body boot config — the replacement for `var CONFIG = {…}` inline in base.html.
  *
  * WHY: every value below is per-RENDER server data (media_dir, page, subview, theme,

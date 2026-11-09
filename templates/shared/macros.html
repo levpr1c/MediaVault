@@ -19,7 +19,8 @@
 {% endmacro %}
 
 {# ── Поле пароля с кнопкой-глазом ── #}
-{# `action` is a data-action for static/legacy/shared/actions.js — an inline
+{# `action` is a data-action for the delegated dispatcher in
+   `static/vue/src/shell/actions.ts` — an inline
    onclick would be refused by the CSP (script-src-attr has no hash escape). #}
 {% macro password_field(name, label, id=none, placeholder='', cls='pw-wrap', toggle_class='pw-toggle', action='toggle-password', input_class='') %}
   {% set field_id = id or name %}

@@ -157,9 +157,12 @@ async def mediavault_gallery_route(request: Request, user: dict = Depends(requir
     serves it: the migration-era `/gallery-v2` / `/gallery-vue` routes are deleted
     rather than redirected (owner, 2026-11-08: «не нужно старые бесполезные URL»).
     A stale bookmark is a 404 — deliberately, because a compatibility alias is an
-    address nobody re-checks. The legacy vanilla-JS page keeps its own explicit
-    path, `/mediavault/gallery-legacy`, which nothing links to and which is the
-    only reason its files stay servable (owner: «legacy НЕ удалять»).
+    address nobody re-checks.
+
+    The vanilla-JS gallery that used to live at `/mediavault/gallery-legacy` is
+    GONE (owner, pass 2: «у нас уже галерея v2, так что очищай»): its route,
+    `templates/shared/gallery.html` and all of `static/legacy/` were removed, so
+    `/mediavault/gallery-legacy` is now an ordinary 404.
     """
     s = _get_settings()
     mv_role, mv_permissions = await _mv_shell_auth(request)
@@ -167,18 +170,6 @@ async def mediavault_gallery_route(request: Request, user: dict = Depends(requir
         request, 'mediavault.html', page='mediavault', subview='gallery', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
     )
-
-
-@pages_router.get('/mediavault/gallery-legacy')
-async def mediavault_gallery_legacy_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """The vanilla-JS gallery, kept on disk and reachable, but unlinked.
-
-    Its files (`static/legacy/shared/gallery/gallery.js`, `templates/shared/gallery.html`)
-    are untouched — this route exists so the default-gallery move never has to
-    delete or edit them.
-    """
-    s = _get_settings()
-    return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
 
 
 @pages_router.get('/mediavault')
@@ -220,18 +211,6 @@ async def mediavault_new_route(request: Request, user: dict = Depends(require_pe
         request, 'mediavault.html', page='mediavault', subview='new', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
     )
-
-
-@pages_router.get('/mediavault/gallery-legacy')
-async def mediavault_gallery_legacy_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """The vanilla-JS gallery, kept on disk and reachable, but unlinked.
-
-    Its files (`static/legacy/shared/gallery/gallery.js`, `templates/shared/gallery.html`)
-    are untouched — this route exists so the default-gallery move never has to
-    delete or edit them.
-    """
-    s = _get_settings()
-    return render_template(request, 'shared/gallery.html', page='mediavault', subview='gallery', s=s)
 
 
 @pages_router.get('/mediavault')

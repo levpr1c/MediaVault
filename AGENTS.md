@@ -262,13 +262,17 @@ Measured from the live DB on 2026-10-16 (`~/.local/share/MediaVault/MediaVaultDa
   `?folder=comics` is dimension-aware; the comics catalog itself has no dimensions at all.
 
 ## FRONTEND FACTS
-- SIX independent builds: `vite.config.ts` (lightbox, IIFE) plus
-  `vite.{admin,mediavault,content-mgmt,settings,portal}.config.ts`. `bun run build` = `vue-tsc --noEmit`
-  (gates all six), then the bare `vite build` (lightbox) SERIALLY first, then
-  `concurrently --kill-others-on-fail` over the five `build:*` scripts — one SPA failing kills all.
+- **ONE build (2026-11-09)**: a single `vite.config.ts` with three `BUILD_STEP` steps —
+  `apps` (the five SPA entries, one shared module graph), `lightbox` (IIFE),
+  `shell` (`dist/shell/boot.js`, the pre-paint boot). `bun run build` =
+  `vue-tsc --noEmit && vite build && BUILD_STEP=lightbox vite build && BUILD_STEP=shell vite build`.
+  The five `vite.*.config.ts` files and `concurrently` are gone; `cssCodeSplit` is `true`
+  (with `false` all five apps collapsed into one 376 KB stylesheet). dist: 10 MB → **4.3 MB**,
+  JS 4426 → 2210 KB; 16 chunks shared by ≥2 apps.
 - **The frontend package manager is BUN (1.4.4), not npm.** `static/vue/bun.lock` (text format,
   `lockfileVersion: 2`) is the lockfile of record; `bun install` migrated it from npm's
-  `package-lock.json` with an IDENTICAL resolution — 294/294 `name@version` specs, zero drift.
+  `package-lock.json` with an IDENTICAL resolution — 294/294 `name@version` specs, zero drift. Bumped 2026-11-09
+to vue 3.5.45 / vue-router 5.4 / pinia 4.1 / vue-i18n 11.4.18 / motion-v 2.11.1 / vite 8.3.7 / vitest 5.1.
   `package-lock.json` is still committed on purpose: `src/__tests__/motionPluginSources.ts:88` reads
   its bytes (`LOCK_PATH`), and deleting it fails 4 assertions in `MotionPluginWiring.test.ts`. Nothing
   installs from it any more; remove only together with that guard.

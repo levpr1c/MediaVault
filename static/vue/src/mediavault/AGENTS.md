@@ -56,8 +56,7 @@ mediavault/
 | `/comics/:id` | `views/ComicReaderView.vue` | live |
 | `/search` | `views/search/SearchView.vue` | live |
 | `/new` (`router.ts:44`) | `views/new/NewSearchView.vue` | live — поиск v2, РЯДОМ с `/search`, не вместо него |
-| `/gallery-vue` (`router.ts:50`) | нет | **`redirect: '/gallery-v2'`** — надгробие удалённой закладки gen1 (так и сказано в комментарии исходника) |
-| `/gallery-v2` (`router.ts:55`) | `views/gallery/GalleryView.vue` | единственная Vue-галерея |
+| `/gallery` | `views/gallery/GalleryView.vue` | единственная Vue-галерея; `/gallery-v2` и `/gallery-vue` УДАЛЕНЫ из роутера (`98e786b`), а не перенаправлены |
 
 **`views/new/` — вторая поверхность поиска, и она не трогает первую.** `/search` монтирует
 `components/ContentSearch.vue` и ищет по ЛОКАЛЬНОЙ библиотеке, открывая локальные файлы; `/new` спрашивает
@@ -205,11 +204,11 @@ sequence-гард от гонки запросов), `advance.ts` (водяно�
 - **`window.innerWidth` ЗАПРЕЩЁН по всему проекту и КОНТРОЛИРУЕТСЯ ТЕСТАМИ**: **12 сьютов** ассертят его отсутствие, а чтений в коде НОЛЬ. Используй ResizeObserver / `useMediaQuery` / `useViewportSize`. Каждое оставшееся вхождение литерала в `src/` — комментарий, говорящий, что он запрещён.
 - **Никакого `backdrop-filter` / `backdrop-blur` на поверхности grid или тайлов галереи.** Запрещено начисто: bento-фотозона, к которой это относилось, удалена.
 - НЕ добавляй Tailwind в эту сборку.
-- НЕ добавляй npm-зависимость без явного одобрения пользователя. `@ibm/plex-sans` и `@fontsource/unbounded` уже в `package.json`; двухсемейственное шрифтовое решение выше ратифицировало их использование.
+- НЕ добавляй npm-зависимость без явного одобрения пользователя. `medeo-font` и `@fontsource/unbounded` уже в `package.json` (2026-11-09: `@ibm/plex-sans` удалён — 0 импортёров, проект на `medeo`); двухсемейственное шрифтовое решение выше ратифицировало их использование.
 - НЕ мутируй общее хранилище из кода вьюх (D-STORE выше).
 - НЕ разрешай тайл по индексу соседа.
 - НЕ добавляй кап `max-width` ни к вьюхе, ни к стене.
-- НЕ удаляй `templates/shared/gallery.html` или `static/legacy/shared/gallery/gallery.js`, и не удаляй режим `column` у `masonry-wall.vue`: к нему закреплены пять продакшн-потребителей.
+- НЕ удаляй режим `column` у `masonry-wall.vue`: к нему закреплены пять продакшн-потребителей. (`templates/shared/gallery.html` и `static/legacy/shared/gallery/gallery.js` УДАЛЕНЫ в `9a213de` по решению владельца — «у нас уже галерея v2, так что очищай»; правило про них снято, правило про `masonry-wall` остаётся.)
 - НЕ форкай новую генерацию галереи. Правило упаковки установлено (row-major, абсолютные боксы): меняй `core/layout/masonry.ts` и пусть `GalleryGrid` продолжает его использовать.
 - ~~**НЕ трогать ничего под `views/gallery/`, пока она не в git.**~~ **РЕШЕНО 2026-10-16** — она в git (`d24c926`), так что `git clean -fd` больше её не удаляет. Обычная осторожность остаётся для любого следующего грязного дерева: сначала читай `git status`.
 

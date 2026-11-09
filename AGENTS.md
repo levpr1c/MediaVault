@@ -183,7 +183,7 @@ where each generation ended up rather than a live divergence.
 
 | gen | artifact | in git | on disk | outcome |
 |---|---|---|---|---|
-| legacy | `static/legacy/shared/gallery/gallery.js` | tracked | present | vanilla JS, still the ONLY gallery linked from navigation (`MediaVaultApp.vue:20`). Owner **wants its behaviour kept** and explicitly forbids deleting it |
+| legacy | `static/legacy/shared/gallery/gallery.js` | **deleted `9a213de`** | **GONE** | vanilla JS. Served `/mediavault/gallery` until 2026-11-08, then became `/mediavault/gallery-legacy`; the owner then said «у нас уже галерея v2, так что очищай», so the gallery, its template, its route and all of `static/legacy/` were removed together. Nothing links it; the path 404s |
 | **A — committed, then discarded** | `static/vue/src/mediavault/views/gallery-v2/` | **46 paths, deleted in `d24c926`** | **DELETED** | what all 22 commits (2026-10-04..05) built: `V2JustifiedWall` + `V2BentoGrid` + a pure packer under `rows/` (`packRows.ts` 217, `solveRow.ts` 78, `packGrid.ts` 121, `aspect.ts` 134, `constants.ts` 130, `radius.ts` 27). Its i18n keys `galleryV2.layout{Masonry,Rows,Bento}` are now **orphaned — 0 code reads** |
 | **B — LIVE** | `static/vue/src/mediavault/views/gallery/` | **33 files, tracked since `d24c926`** (untracked before that) | **33 files** | the gallery actually on screen. Its suites live in `src/__tests__/` (`GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*`, `Gallery*` generally — 46 files), committed in the same commit |
 | earlier | gen1 `views/GalleryVueView.vue`, gen4 `71639c8` | — | — | gen4 was REVERTED 36 min later by `a91a036` («Визуальный слой не взлетел»). Recorded only by its deletion |
@@ -194,10 +194,7 @@ The real assembly seam is **`views/gallery/ui/GalleryView.vue` (599 lines)**, wh
 `GalleryEmptyState`, `SettingsToolbar`. **`GalleryToolbar` and `GalleryWall` do not exist anywhere in the
 tree**: the 2026-10-08 revision of this file described a 147-line seam that mounted them, and that
 revision was refactored on disk (last write 2026-10-14) into the `core/` + `ui/` layout above.
-`router.ts:41-49` keeps `/gallery-vue` as `redirect: '/gallery-v2'` (a tombstone for the deleted gen1
-bookmark) and points `/gallery-v2` at `./views/gallery/GalleryView.vue`. Server side `routes/pages.py`
-serves three shells — `:146` `/mediavault/gallery` (legacy), `:180` `/mediavault/gallery-vue`, `:191`
-`/mediavault/gallery-v2` — and the two `/gallery-*` shells render the same `mediavault.html`.
+`router.ts` has **one** gallery route: `/gallery` → `./views/gallery/GalleryView.vue`. The migration-era `/gallery-v2` and gen1's `/gallery-vue` were DELETED (not redirected) in `98e786b` / `aa8661b`, and `routes/pages.py` serves exactly one gallery shell at `/mediavault/gallery` (`require_permission('view')`). A stale bookmark is a 404 by design — the owner asked for one address and no compatibility aliases.
 
 - **ROW-MAJOR IS DELIVERED, and it is delivered by ABSOLUTE BOXES, not by a CSS grid.** `core/layout/masonry.ts:225` does `const column = index % columns` and pushes placements **in index order** (`:230`); `ui/GalleryGrid.vue` renders `v-for="entry in tiles"` straight off that array, each tile absolutely positioned. So DOM order == items order == left-to-right visual order, with no per-column wrappers to re-create a stride. The owner declared row-major sacred on 2026-09-19 («ROW-MAJOR sacred, самая важная часть»); the failure it guards against was MEASURED on the old gen2 wall at 1440px — 2832 cards across 5 columns, the first card of each column at DOM index 0 / 567 / 1134 / 1700 / 2266, a **567-node stride** that walked Tab and screen readers 567 cards down column 1 before reaching column 2. **Do not reintroduce a column-dealing packer.**
 - **The wall is `views/gallery/core/layout/` plus `ui/GalleryGrid.vue` for the boxes.** The live modes are **`masonry` and `fixed`** — `GridMode = 'masonry' | 'fixed'` (`core/types.ts:28`), `GRID_MODES` with default `gridMode: 'masonry'` (`core/store/prefs.ts:102`, `:120`), picked in `ui/SettingsToolbar.vue:196-201`. There is **no Bento and no «Ряды» in the live gallery**; those exist only in the discarded generation A.
@@ -299,7 +296,7 @@ to vue 3.5.45 / vue-router 5.4 / pinia 4.1 / vue-i18n 11.4.18 / motion-v 2.11.1 
   Icons: `@phosphor-icons/vue` only.
 - `window.innerWidth` is banned; **12 suites** assert its absence and there are ZERO code reads (every
   occurrence under `src/` is a comment saying it is banned). The one real read in the repo is legacy:
-  `static/legacy/shared/gallery/gallery.js:285`. `.desktop-only` exists only in legacy CSS, never in Vue.
+  `static/legacy/shared/gallery/gallery.js:285` — a file that no longer exists (`9a213de`); it is kept here only as the record of the one real `innerWidth` read the repo ever had. `.desktop-only` exists only in legacy CSS, never in Vue.
 - Portal serves 3 pages from ONE bundle via mount-id sniffing (`src/portal/portal.ts:4`).
   `static/vue/*.html` are build inputs only; production serves `templates/`.
 
@@ -454,7 +451,7 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   `static/css/mediavault-vue.css` (committed duplicate of a Vite OUTPUT name),
   `scripts/i18n-check.py` (standalone, not in CI). The "Three.js BG" README claim was
   **RESOLVED 2026-10-03** — re-verified dead first (zero imports across `src/`, `templates/`,
-  `static/vue/src`, `static/legacy`; only the "no runtime consumers" comment and the security test
+  `static/vue/src`; only the "no runtime consumers" comment and the security test
   that asserts it is NOT served), then the false row was removed from BOTH `README.md` and
   `README.ru.md`. `static/lib/three.module.js` itself is still on disk, so the security test that
   references it still has a subject; deleting the file would break that test.
@@ -462,7 +459,7 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
   repo**. Never source of truth.
 - **Subdirectory knowledge bases (17):** `src`, `src/alembic`, `src/app`, `src/app/routes`,
   `src/app/routes/comics`, `src/app/services`, `src/app/tasks`, `src/backends`,
-  `static/legacy`, `static/vue` (+`src/admin`, +`src/content-mgmt`), `static/vue/src/mediavault`,
+  `static/vue` (+`src/admin`, +`src/content-mgmt`), `static/vue/src/mediavault`,
   `static/vue/src/portal`, `static/vue/src/shared`, `tests`, `docs`.
   `src/plugins/AGENTS.md` went with its directory in pass 2c (18 → 17), so `git ls-files | grep -c
   'AGENTS.md$'` is 18 now (root + 17 nested). No KB covers `src/sources/` yet.

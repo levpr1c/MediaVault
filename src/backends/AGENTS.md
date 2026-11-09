@@ -60,9 +60,8 @@ DB-половина — `tests/test_tagfetch_disconnect_db_session.py:46`: от�
 
 ## ОТЗАЕРКАЛЕННО НА ФРОНТЕНДЕ (ни то ни другое не под `static/vue/`)
 
-`static/legacy/shared/find-originals.ts` (464) и `static/legacy/tagfetch/auto/auto.ts` (458) — клиентские близнецы, и ре-имплементируют они только половину с отменой: `auto.ts:33` держит `AbortController`,
-созданный на `:273`, `.abort()` на `:366`, его сигнал запряжён в `fetch('/api/auto_scan')` на `static/legacy/tagfetch/api.js:53`. `find-originals.ts` использует другую модель: опрос `:289` плюс явный `POST
-/api/find-originals-cancel/{taskId}` на `:334`. Ни один не знает про proxy kwargs, ретрай-циклы или UA.
+Бывшие клиентские близнецы (`static/legacy/shared/find-originals.ts` и `static/legacy/tagfetch/auto/auto.ts`) **удалены в `9a213de`**; живой аналог теперь один — `static/vue/src/shell/auto.ts`, перенесённый дословно, и ре-имплементируют они только половину с отменой: `auto.ts:33` держит `AbortController`,
+созданный на `:273`, `.abort()` на `:366`, его сигнал запряжён в `fetch('/api/auto_scan')` (ныне `static/vue/src/shell/tagfetchApi.ts`). Удалённый `find-originals.ts` использовал другую модель — опрос плюс явный `POST /api/find-originals-cancel/{taskId}`; эту модель наследует `auth.ts`-эквивалент в `shell/`. Ни один не знает про proxy kwargs, ретрай-циклы или UA.
 
 ## СОГЛАШЕНИЯ
 

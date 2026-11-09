@@ -177,6 +177,7 @@ function containerToken(s: Section): string {
               'v2c-tile--on': selected === section.id,
             }"
             type="button"
+            :aria-expanded="selected === section.id"
             :style="{
               '--v2c-accent': accentToken(section),
               '--v2c-container': containerToken(section),
@@ -240,7 +241,11 @@ function containerToken(s: Section): string {
             <span class="v2c-panel-dot" :style="{ background: accentToken(selectedSection) }" />
             <h4 class="v2c-panel-title">
               {{ t('portal.quickAccess') }}
-              <span class="v2c-panel-app" :style="{ color: accentToken(selectedSection) }">
+              <!-- Hue stays on the dot to the left; the NAME is plain ink.
+                   Цвет секции как цвет ТЕКСТА не проходил контраст в светлой
+                   теме (см. блок HOME 2026-11-09 в style.css: 2.57:1 / 2.77:1
+                   у secondary/tertiary на белом), поэтому inline-стиль снят. -->
+              <span class="v2c-panel-app">
                 {{ isManagementSelected ? t('portal.sections.management') : t(selectedSection.nameKey) }}
               </span>
             </h4>
@@ -251,11 +256,7 @@ function containerToken(s: Section): string {
             :key="pg.section.id"
             :class="isManagementSelected ? 'v2c-panel-group' : undefined"
           >
-            <span
-              v-if="isManagementSelected"
-              class="v2c-panel-group-label"
-              :style="{ color: accentToken(pg.section) }"
-            >
+            <span v-if="isManagementSelected" class="v2c-panel-group-label">
               {{ t(pg.section.nameKey) }}
             </span>
             <div class="v2c-pills">
@@ -299,10 +300,7 @@ function containerToken(s: Section): string {
                 :layout="true"
                 :transition="{ type: 'spring', stiffness: 220, damping: 26 }"
               >
-                <span
-                  class="v2c-group-label"
-                  :style="{ color: group.accent }"
-                >
+                <span class="v2c-group-label">
                   {{ group.label }}
                 </span>
                 <div class="v2c-pills">

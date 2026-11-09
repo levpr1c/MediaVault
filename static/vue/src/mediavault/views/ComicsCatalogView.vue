@@ -493,18 +493,31 @@ onMounted(() => {
 }
 
 .cc-card {
-  /* Vision 2f M3 glass-card redesign: rounded 28px, glass surface, tonal border */
+  /* ── Угол — ШКАЛА ГАЛЕРЕИ, а не vision 2f ────────────────────────────────
+     Владелец 2026-11-09: «скругление сделай как в gallery, чтобы было более
+     квадратные превью». Здесь стоял vision-2f-шный 28px: на карточке шириной
+     ~190-280px это читалось как леденец, и превью переставали быть превью.
+
+     Источник значения — ЖИВАЯ плитка галереи, `GalleryTile.vue:735`
+     (`border-radius: 8px`, унаследованный от `static/css/base.css:74`), а не
+     выдуманное число. В этой сборке то же значение отдаёт токен
+     `--radius-sm: 8px` (`mediavault/style.css:127`), поэтому берём токен с
+     фолбэком — форма `var(--token, fallback)` принята в проекте на случай,
+     если токен не окажется в :root. Токен НЕ переопределяем и не переименовываем.
+
+     `backdrop-filter` убран вместе с 28px: это была вторая половина того же
+     рецепта, и на повторяющейся сетке он запрещён дизайн-записью проекта
+     (каждая из десятков карточек пересчитывает блюр под собой). Поверхность
+     стала чуть плотнее (92% вместо 88%), чтобы тон не потерялся без блюра. */
   display: flex;
   flex-direction: column;
   border: 1px solid color-mix(in srgb, var(--v2c-primary) 8%, transparent);
-  border-radius: 28px;
-  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+  border-radius: var(--radius-sm, 8px);
+  background: color-mix(in srgb, var(--v2c-surface) 92%, transparent);
   overflow: hidden;
   text-decoration: none;
   color: inherit;
   cursor: pointer;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.3),
     0 4px 8px rgba(0, 0, 0, 0.3);
@@ -530,10 +543,13 @@ onMounted(() => {
 
 .cc-cover {
   position: relative;
+  /* Пропорция обложки НЕ трогается: 3/4 — это поведение каталога, и оно
+     остаётся. Правится только угол: он концентричен карточке (тот же 8px), иначе
+     на уменьшённом радиусе верхние углы обложки торчали бы из-под карточки. */
   aspect-ratio: 3 / 4;
   background: var(--v2c-surface-container);
   overflow: hidden;
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--radius-sm, 8px) var(--radius-sm, 8px) 0 0;
 }
 
 .cc-cover-img {
@@ -711,6 +727,40 @@ onMounted(() => {
   }
   .cc-h1 {
     font-size: 18px;
+  }
+}
+
+/* ─── prefers-reduced-motion ───────────────────────────────────────────────
+   До этого блока в файле не было НИ ОДНОГО гейта, хотя движения здесь пять
+   видов: дрейф фоновых блобов (28s/32s infinite), шиммер скелетонов (1.2s
+   infinite), спиннер, подъём карточки и зум обложки по hover. По правилу
+   проекта каждая анимация обязана гейтиться — здесь гасятся все сразу.
+   `transition: none` вместе с `transform: none` важен именно парой: без
+   второго карточка под курсором всё равно прыгала бы на -4px, просто мгновенно. */
+@media (prefers-reduced-motion: reduce) {
+  .cc-root::before,
+  .cc-root::after,
+  .cc-spin,
+  .cc-cover--skeleton {
+    animation: none;
+  }
+
+  .cc-card,
+  .cc-cover-img,
+  .cc-card-title,
+  .cc-scan,
+  .cc-refresh,
+  .cc-retry {
+    transition: none;
+  }
+
+  .cc-card:hover {
+    transform: none;
+  }
+
+  .cc-card:hover .cc-cover-img {
+    transform: none;
+    filter: none;
   }
 }
 </style>

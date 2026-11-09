@@ -657,7 +657,8 @@
       "sortByNewest": "Newest first",
       "sortByOldest": "Oldest first",
       "fileCount": "{n} files",
-      "uncategorized": "Uncategorized"
+      "uncategorized": "Uncategorized",
+      "markForSearch": "Mark tag “{tag}” for search"
     }
   },
   "mv": {
@@ -793,12 +794,13 @@
       "pageSizeAll": "All",
       "pagerPrev": "Prev",
       "pagerNext": "Next",
-      "tileTags": "Tags ({n})"
+      "tileTags": "Tags ({n})",
+      "tagToggle": "Select tag “{tag}” for search"
     },
     "new": {
       "eyebrow": "New posts",
       "title": "What's new",
-      "subtitle": "Find what the sites have published for a tag — and stop re-reading what you have already seen.",
+      "subtitle": "What the sites published for a tag after the newest post you already own.",
       "sourcesLabel": "Sources",
       "topTags": "Popular tags",
       "topTagsHint": "Busiest tags, from different categories",
@@ -815,24 +817,22 @@
       "periodWeek": "Week",
       "periodMonth": "Month",
       "periodAll": "All time",
-      "periodLockedHint": "Not used here: in “new since last visit” the window does not apply.",
+      "periodFromLibraryHint": "Not used: the cut-off is the newest post in your library.",
+      "watermarkPeriod": "Last week — no local file for this tag carries a post date",
+      "watermarkLibrary": "New since {when} · from your library",
+      "watermarkLibraryId": "Newer than your post #{id} · from your library",
+      "watermarkEvidence": "{dated} of {sampled} local files carry a post date",
+      "watermarkDownloaded": "newest copy downloaded {when}",
+      "openSourceTab": "Open the post on {source}",
+      "searchTag": "Search the {tag} tag",
+      "pageNav": "Pages",
+      "pagePrev": "Back",
+      "pageNext": "Next",
+      "pageOf": "Page {page} of {pages}",
       "aiLabel": "AI",
       "aiExclude": "No AI",
       "aiInclude": "All",
       "aiOnly": "AI only",
-      "modeLabel": "Mode",
-      "modePeriod": "Window",
-      "modeSince": "New since last visit",
-      "modePeriodHint": "Everything published inside the chosen window.",
-      "modeSinceHint": "Only posts newer than the last one you marked as seen.",
-      "watermark": "Newer than {when}",
-      "markSeen": "Mark as seen",
-      "markSeenHint": "Moves your watermark to the newest shown post of each source ({sources}). Next time, “new since last visit” shows only what appeared after that.",
-      "markSeenBusy": "Marking…",
-      "markSeenDone": "Watermark moved",
-      "markSeenSourcesAria": "Sources updated: {n}",
-      "markSeenFail": "Could not move the watermark",
-      "markSeenEmpty": "Nothing to mark yet",
       "results": "Posts",
       "resultsCountAria": "{n} posts",
       "truncated": "Only the newest were returned — the source had more.",
@@ -865,9 +865,9 @@
       "management": "Admin & Settings"
     },
     "subtitle": {
-      "mediavault": "Gallery, comics and search",
-      "content": "Tags, categories, aliases, comics, tagfetch",
-      "admin": "Users, database, keys, plugins",
+      "mediavault": "Gallery, comics, search, what's new",
+      "content": "Tags, categories, comics editor, tag fetch",
+      "admin": "Users, database, keys, diagnostics",
       "settings": "Application preferences"
     },
     "quickAccess": "Quick access",
@@ -877,6 +877,7 @@
     "items": {
       "gallery": "Gallery",
       "search": "Search",
+      "new": "What's new",
       "comics": "Comics",
       "tags": "Tags",
       "tagCategories": "Tag categories",

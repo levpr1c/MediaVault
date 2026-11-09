@@ -8,6 +8,7 @@ import {
   PhImages,
   PhBookOpen,
   PhMagnifyingGlass,
+  PhCompass,
   PhSparkle,
   PhTag,
   PhTagSimple,
@@ -48,6 +49,14 @@ export const SECTIONS: readonly Section[] = [
       { id: 'gallery', labelKey: 'portal.items.gallery', href: '/mediavault/gallery', icon: PhImages, perm: 'view' },
       { id: 'comics', labelKey: 'portal.items.comics', href: '/mediavault/comics', icon: PhBookOpen, perm: 'comics' },
       { id: 'search', labelKey: 'portal.items.search', href: '/mediavault/search', icon: PhMagnifyingGlass, perm: 'search' },
+      /* `/mediavault/new` — поиск v2 по САЙТАМ, вторая поверхность рядом с
+         `/search` (локальная библиотека). Право то же, что у серверной оболочки
+         (`src/app/routes/pages.py`: `/mediavault/new` под `search`), иконка и
+         порядок скопированы с навигации самого SPA (`MediaVaultApp.vue:70`:
+         Галерея | Комиксы | Поиск | Новое, `PhCompass`). Пропуск этой строки —
+         единственное расхождение портала с тем, что приложение реально
+         отдаёт сегодня. */
+      { id: 'new', labelKey: 'portal.items.new', href: '/mediavault/new', icon: PhCompass, perm: 'search' },
     ],
   },
   {

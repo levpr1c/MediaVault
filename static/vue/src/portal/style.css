@@ -2404,3 +2404,95 @@ html.page-hidden .grain {
   right: 0;
   margin-inline: auto;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   HOME (2026-11-09) — refresh, appended strictly after the frozen home region.
+
+   Три правки, все — по замеру, а не по вкусу.
+
+   1. ЦВЕТ СЕКЦИИ ПЕРЕСТАЛ БЫТЬ ЦВЕТОМ ТЕКСТА. В замороженном регионе секции
+      красят свои подписи (`.v2c-group-label`, `.v2c-panel-group-label`,
+      `.v2c-panel-app`). Контраст на своей же поверхности:
+        --v2c-secondary  #f59e0b на #1a1c26 = 7.90:1  ·  #e09000 на #ffffff = 2.57:1
+        --v2c-tertiary   #34d399 на #1a1c26 = 8.82:1  ·  #20b080 на #ffffff = 2.77:1
+        --v2c-primary    #6366f1 на #1a1c26 = 3.80:1
+      Тёмная тема проходит, СВЕТЛАЯ — нет, а это текст 10–11px, которому нужны
+      4.5:1, а не 3:1. Тон остался на точках и иконках (не текст — требование
+      к нему не применяется); подписи переведены на текстовые токены:
+      on-surface-variant 5.44:1 (тёмная) / 4.85:1 (светлая),
+      on-surface 12.61:1 / 14.96:1.
+
+   2. ЯРЛЫК ПИЛЮЛИ ПЕРЕСТАЛ БЫТЬ ПРИЗМАТИЧЕСКИМ. `.v2c-pill-label` несли
+      gradient-text — второй призматический текст после BrandWordmark, — и он же
+      бесконечно крутил `v2f-prism-shift` на каждой пилюле. В светлой теме
+      градиент давал 1.45:1 (teal) / 2.06:1 (orange) / 3.33:1 (magenta) на
+      #f0f0f8. Теперь это плотные чернила: 12.61:1 (тёмная) / 14.96:1 (светлая).
+      Владелец призматического текста остался ровно один — BrandWordmark.
+
+   3. КЛАВИАТУРА. Плитка — настоящая `<button>`, но ни у неё, ни у пилюль не было
+      ни одного `:focus-visible`: клавиатурный пользователь видел только UA-кольцо.
+      Правила ниже дают кольцо в акценте СЕКЦИИ для плитки и в акценте портала
+      для пилюли, плюс повторяют hover-грани, чтобы карточка отвечала фокусу так
+      же, как курсору. Цвет кольца — акцент, смешанный на 72% с текстовыми
+      чернилами: сырой акцент в светлой теме не добирает 3:1 (2.37:1 у secondary).
+
+   Ни одно новое правило не объявляет `transition`/`animation` — намеренно:
+   кольцо фокуса обязано появляться мгновенно, а гард `PortalMotionGates`
+   проверяет КАЖДЫЙ селектор с движением на наличие reduce-гейта.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.v2c-panel-app {
+  color: var(--v2c-on-surface);
+  /* Заголовок панели — надзаголовок капсом («QUICK ACCESS»), а имя приложения
+     внутри него капсом же и читалось как продолжение строки. Снимаем капс
+     ТОЛЬКО с имени: это имя собственное, и на плитках оно тоже в обычном
+     регистре («MediaVault», не «MEDIAVAULT»). */
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.v2c-group-label,
+.v2c-panel-group-label {
+  color: var(--v2c-on-surface-variant);
+}
+
+.v2c-pill-label {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: var(--v2c-on-surface);
+  animation: none;
+}
+
+.v2c-pill:hover .v2c-pill-label {
+  color: var(--v2c-on-surface);
+}
+
+.v2c-tile:focus-visible {
+  /* 72% toward the surface ink, not the raw accent: the raw secondary (#e09000)
+     on the light page is 2.37:1, under the 3:1 a focus indicator needs. The mix
+     lands at 6.16–10.68:1 (dark) and 3.86–7.05:1 (light) for the four section
+     hues — see the block header for the numbers. */
+  --v2c-focus-ring: color-mix(in srgb, var(--v2c-accent) 72%, var(--v2c-on-surface));
+  outline: 2px solid var(--v2c-focus-ring);
+  outline-offset: 3px;
+  border-color: color-mix(in srgb, var(--v2c-accent) 34%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--v2c-accent) 18%, transparent),
+    0 8px 20px color-mix(in srgb, var(--v2c-shadow) 60%, transparent);
+}
+
+.v2c-tile:focus-visible::before {
+  opacity: 1;
+}
+
+.v2c-pill:focus-visible {
+  outline: 2px solid var(--v2c-focus-ring-pill);
+  outline-offset: 2px;
+  color: var(--v2c-on-surface);
+  background: var(--v2c-surface-container-high);
+}
+
+.v2c-pill {
+  --v2c-focus-ring-pill: color-mix(in srgb, var(--v2c-primary) 72%, var(--v2c-on-surface));
+}

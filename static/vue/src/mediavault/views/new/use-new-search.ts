@@ -2,20 +2,26 @@
  * Search v2 — the whole state model, in one composable.
  *
  * ── THE MODEL, IN ONE SENTENCE ──────────────────────────────────────────────
- * ONE chosen tag (or none) plus three persisted-nowhere controls
- * (`period`, `ai`, `mode`) produce ONE request; the response is held as a feed
- * (`posts`, `since`, `truncated`, `sourceErrors`) that is rendered verbatim and
- * never re-derived. There is no client-side filtering, no second copy of the
- * results, and no "optimistic" post list — every card on screen came from the
- * last completed request whose parameters are still the current ones.
+ * ONE chosen tag plus two controls (`period`, `ai`) and a page number produce ONE
+ * request; the response is held as a page (`posts`, `total`, `page`, `pages`,
+ * `watermark`, `truncated`, `sourceErrors`) that is rendered verbatim and never
+ * re-derived. There is no client-side filtering and no second copy of the
+ * results.
  *
- * ── WHY THAT LAST CLAUSE NEEDS A SEQUENCE NUMBER ────────────────────────────
- * Controls change the request, and a reader can click three of them in 200ms.
- * Two requests then race, and the loser rewriting `posts` after the winner is
- * the classic "the grid shows the old window under the new controls" defect —
- * the controls and the results disagree with no visible cause. Every request
- * takes `searchToken`; a response whose token is no longer current is DROPPED,
- * not applied. The same guard covers `markSeen`'s slow POST.
+ * ── WHY THERE IS NO "MARK AS SEEN" ANY MORE ─────────────────────────────────
+ * The cut-off is not a client decision. The server derives it from the owner's
+ * own library (`files.post_date`), so this composable has nothing to write and
+ * therefore no write path: no `advance()` call, no `seenTaken` latch, no
+ * "partial success" state. `watermark` is READ from every response and displayed;
+ * `watermark.source` is what the view uses to say "from your library" versus
+ * "last week" instead of implying a date it did not use.
+ *
+ * ── WHY THAT NEEDS A SEQUENCE NUMBER ────────────────────────────────────────
+ * Controls change the request, and a reader can click three of them in 200ms, or
+ * page twice while the first page is still in flight. Two requests then race, and
+ * the loser rewriting `posts` after the winner is the classic "the grid shows the
+ * old page under the new controls" defect. Every request takes `searchToken`; a
+ * response whose token is no longer current is DROPPED, not applied.
  *
  * ── WHY `status` IS A UNION AND NOT A `loading` BOOLEAN ─────────────────────
  * "still loading" and "loaded, and it was empty" are different screens, and a
@@ -24,102 +30,106 @@
  *
  * ── WHAT IS DELIBERATELY *NOT* HERE ─────────────────────────────────────────
  * No persistence (no localStorage, no URL writes — the project bans address-bar
- * state), no polling, no caching of a previous tag's feed, and no auto-refresh
- * after `markSeen()`. The last one is a decision, not an omission: silently
- * emptying the grid the reader is looking at is how they lose a post they meant
- * to open.
+ * state), no polling, no cross-tag caching (the server caches one feed for page
+ * turns; the client does not cache at all).
  */
 
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 
-import { advanceTargets } from './advance'
 import { createNewSearchApi, type NewSearchApi } from './api'
 import {
+  PER_PAGE,
   SOURCES,
   TOP_TAGS_LIMIT,
   type AiFilter,
-  type Mode,
   type NewPost,
   type Period,
   type SourceError,
   type TagStat,
+  type Watermark,
 } from './types'
 
 /** What the results area is saying. `idle` = no tag yet, not "nothing found". */
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
-/** The one-shot outcome line under the watermark button. */
-export type SeenNotice = 'none' | 'done' | 'failed' | 'empty'
+const EMPTY_WATERMARK: Watermark = {
+  source: 'period',
+  post_date: null,
+  post_id: null,
+  from_source: null,
+  sampled: 0,
+  dated: 0,
+  downloaded_at: null,
+}
 
 export interface NewSearch {
   // ── inputs
   tag: Ref<string | null>
   period: Ref<Period>
   ai: Ref<AiFilter>
-  mode: Ref<Mode>
+  page: Ref<number>
   // ── data
   topTags: Ref<TagStat[]>
   topTagsStatus: Ref<LoadStatus>
   posts: Ref<NewPost[]>
-  since: Ref<string | null>
+  total: Ref<number>
+  perPage: Ref<number>
+  pages: Ref<number>
+  watermark: Ref<Watermark>
   truncated: Ref<boolean>
   sourceErrors: Ref<SourceError[]>
   status: Ref<LoadStatus>
   error: Ref<string | null>
-  // ── watermark
-  advancing: Ref<boolean>
-  seenNotice: Ref<SeenNotice>
-  seenSources: Ref<number>
-  canMarkSeen: ComputedRef<boolean>
-  seenTaken: Ref<boolean>
+  // ── derived
+  /** True only once a response has said the cut-off came from the library. */
+  periodIsUnused: ComputedRef<boolean>
+  canPrev: ComputedRef<boolean>
+  canNext: ComputedRef<boolean>
   // ── actions
   loadTopTags: () => Promise<void>
   pickTag: (tag: string) => Promise<void>
   setPeriod: (period: Period) => Promise<void>
   setAi: (ai: AiFilter) => Promise<void>
-  setMode: (mode: Mode) => Promise<void>
+  setPage: (page: number) => Promise<void>
+  nextPage: () => Promise<void>
+  prevPage: () => Promise<void>
   runSearch: () => Promise<void>
-  markSeen: () => Promise<void>
 }
 
 export function useNewSearch(api: NewSearchApi = createNewSearchApi()): NewSearch {
   const tag = ref<string | null>(null)
   const period = ref<Period>('week')
   const ai = ref<AiFilter>('exclude')
-  const mode = ref<Mode>('period')
+  const page = ref<number>(1)
 
   const topTags = ref<TagStat[]>([])
   const topTagsStatus = ref<LoadStatus>('idle')
 
   const posts = ref<NewPost[]>([])
-  const since = ref<string | null>(null)
+  const total = ref(0)
+  const perPage = ref(PER_PAGE)
+  const pages = ref(0)
+  const watermark = ref<Watermark>(EMPTY_WATERMARK)
   const truncated = ref(false)
   const sourceErrors = ref<SourceError[]>([])
   const status = ref<LoadStatus>('idle')
   const error = ref<string | null>(null)
 
-  const advancing = ref<boolean>(false)
-  const seenNotice = ref<SeenNotice>('none')
-  const seenSources = ref<number>(0)
-  /** The watermark may only move once per feed: a second click would re-post the same rows. */
-  const seenTaken = ref<boolean>(false)
-
   let searchToken = 0
   let topTagsToken = 0
 
-  const canMarkSeen = computed<boolean>(
-    () => tag.value !== null && posts.value.length > 0 && !advancing.value && !seenTaken.value,
-  )
+  const periodIsUnused = computed<boolean>(() => watermark.value.source === 'library')
+  const canPrev = computed<boolean>(() => status.value !== 'loading' && page.value > 1)
+  const canNext = computed<boolean>(() => status.value !== 'loading' && page.value < pages.value)
 
   function clearFeed(): void {
     posts.value = []
-    since.value = null
+    total.value = 0
+    pages.value = 0
+    watermark.value = EMPTY_WATERMARK
     truncated.value = false
     sourceErrors.value = []
     error.value = null
-    seenTaken.value = false
-    seenNotice.value = 'none'
-    seenSources.value = 0
   }
 
   async function loadTopTags(): Promise<void> {
@@ -156,24 +166,24 @@ export function useNewSearch(api: NewSearchApi = createNewSearchApi()): NewSearc
         sources: SOURCES,
         period: period.value,
         ai: ai.value,
-        mode: mode.value,
+        page: page.value,
       })
       if (token !== searchToken) return
       posts.value = body.posts
-      since.value = body.since
+      total.value = body.total
+      perPage.value = body.per_page
+      pages.value = body.pages
+      // The SERVER decides which page it answered (a clamped request answers the
+      // last page); adopt it so the paginator cannot point at a page that is not
+      // on screen.
+      page.value = body.page
+      watermark.value = body.watermark
       truncated.value = body.truncated
       sourceErrors.value = body.errors
-      // A NEW feed is a NEW watermark opportunity: the old "already marked" flag
-      // described posts that are no longer on screen.
-      seenTaken.value = false
-      seenNotice.value = 'none'
       status.value = 'ready'
     } catch (err) {
       if (token !== searchToken) return
-      posts.value = []
-      since.value = null
-      truncated.value = false
-      sourceErrors.value = []
+      clearFeed()
       error.value = err instanceof Error ? err.message : String(err)
       status.value = 'error'
     }
@@ -183,6 +193,7 @@ export function useNewSearch(api: NewSearchApi = createNewSearchApi()): NewSearc
     const chosen = next.trim()
     if (chosen === '') return
     tag.value = chosen
+    page.value = 1
     // The previous tag's cards go IMMEDIATELY, before the new request settles.
     // Leaving them under the new tag's heading is the one state where the screen
     // asserts a fact that is false.
@@ -194,75 +205,62 @@ export function useNewSearch(api: NewSearchApi = createNewSearchApi()): NewSearc
   async function setPeriod(next: Period): Promise<void> {
     if (period.value === next) return
     period.value = next
+    // A window change describes a DIFFERENT feed, so page 1 is the only honest page.
+    page.value = 1
     if (tag.value !== null) await runSearch()
   }
 
   async function setAi(next: AiFilter): Promise<void> {
     if (ai.value === next) return
     ai.value = next
+    page.value = 1
     if (tag.value !== null) await runSearch()
   }
 
-  async function setMode(next: Mode): Promise<void> {
-    if (mode.value === next) return
-    mode.value = next
+  async function setPage(next: number): Promise<void> {
+    if (!Number.isFinite(next)) return
+    const bounded = Math.max(1, Math.min(pages.value || 1, Math.trunc(next)))
+    if (bounded === page.value) return
+    page.value = bounded
     if (tag.value !== null) await runSearch()
   }
 
-  async function markSeen(): Promise<void> {
-    const currentTag = tag.value
-    if (currentTag === null || advancing.value || seenTaken.value) return
-    const targets = advanceTargets(posts.value, currentTag)
-    if (targets.length === 0) {
-      seenNotice.value = 'empty'
-      return
-    }
+  async function nextPage(): Promise<void> {
+    if (!canNext.value) return
+    await setPage(page.value + 1)
+  }
 
-    const token = searchToken
-    advancing.value = true
-    seenNotice.value = 'none'
-    const results = await Promise.allSettled(targets.map((body) => api.advance(body)))
-    advancing.value = false
-    // A response that arrived after the feed changed describes posts that are no
-    // longer on screen, so it may not claim they were marked.
-    if (token !== searchToken) return
-
-    const done = results.filter((result) => result.status === 'fulfilled').length
-    seenSources.value = done
-    if (done === targets.length) {
-      seenTaken.value = true
-      seenNotice.value = 'done'
-    } else {
-      // Partial success is NOT reported as success: the sources that failed still
-      // have their old watermark, and the next `since` search will show them again.
-      seenNotice.value = 'failed'
-    }
+  async function prevPage(): Promise<void> {
+    if (!canPrev.value) return
+    await setPage(page.value - 1)
   }
 
   return {
     tag,
     period,
     ai,
-    mode,
+    page,
     topTags,
     topTagsStatus,
     posts,
-    since,
+    total,
+    perPage,
+    pages,
+    watermark,
     truncated,
     sourceErrors,
     status,
     error,
-    advancing,
-    seenNotice,
-    seenSources,
-    canMarkSeen,
-    seenTaken,
+    periodIsUnused,
+    canPrev,
+    canNext,
     loadTopTags,
     pickTag,
     setPeriod,
     setAi,
-    setMode,
+    setPage,
+    nextPage,
+    prevPage,
     runSearch,
-    markSeen,
   }
 }

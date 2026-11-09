@@ -56,12 +56,18 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     page_urls = []
     api_tags = []
     api_tag_types = {}
+    # nhentai's own upload date for this gallery (v2 `upload_date` is a unix
+    # second count — measured against the live API). Stays None when the
+    # metadata call fails, so `files.post_date` stays NULL rather than being
+    # faked from the download time.
+    gallery_post_date = None
     try:
         async with httpx.AsyncClient(**proxy_client_kwargs(s)) as client:
             r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
                                 headers={'User-Agent': UA})
             if r.status_code == 200:
                 d = r.json()
+                gallery_post_date = d.get('upload_date')
                 for t in d.get('tags', []):
                     name = t.get('name', '')
                     ttype = t.get('type', 'tag')
@@ -143,7 +149,8 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                 existing=existing, extra_tags=tags_str,
                 file_tags=[(tag, 'nhentai') for tag in api_tags] if api_tags else None,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, dims_always=True, source='nhentai')
+                include_mtime=False, dims_always=True, source='nhentai',
+                post_id=str(gid), post_date=gallery_post_date)
             await session.commit()
         count += 1
 

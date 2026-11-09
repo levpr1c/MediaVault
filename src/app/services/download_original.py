@@ -18,7 +18,8 @@ from .. import state as _state
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
 from ..database import get_async_session
 from ..logging_setup import get_logger
-from ..services.content_search_download import safe_download_extension
+from ..services.content_search_download import resolve_post_stamp, safe_download_extension
+from ..services.db_index import coerce_post_date, coerce_post_id
 from ..services.trash import trash_file
 
 log = get_logger(__name__)
@@ -70,8 +71,16 @@ def _validate_download_url(url: str) -> bool:
 
 async def download_and_store_original(
     md5: str, file_url: str, source: str, tags: list[str] | str,
+    post_id=None, post_date=None,
 ) -> dict[str, object]:
     """Download file from *file_url*, store in media_dir under the source dir.
+
+    *post_id* / *post_date* are the source post this file came from, already
+    known by the caller from the md5 lookup that produced *file_url*. They are
+    written to ``files.post_id`` / ``files.post_date`` (``services.search_v2``
+    reads them to derive the "what's new" watermark). ``None`` stores NULL —
+    ``mtime`` is never substituted, because it is the download time and always
+    later than the post.
 
     Returns ``{'ok': True, 'path': ..., 'tags': ...}`` on success or
     ``{'error': ...}`` on failure.
@@ -111,6 +120,12 @@ async def download_and_store_original(
     tags_str = ','.join(tags) if isinstance(tags, list) else tags
     ftype = 'image'
     mtime = int(time.time())
+    if post_date is None and not post_id:
+        # The caller brought no post identity, so spend ONE md5→post lookup (the
+        # same query the tag fetch already makes) instead of storing a row whose
+        # date nobody knows. Failure is silent by design: the columns stay NULL.
+        stamp = await resolve_post_stamp(source, md5=md5, settings=_state.settings)
+        post_id, post_date = stamp.get('post_id'), stamp.get('post_date')
     async with get_async_session() as session:
         # Remove sample files from disk first — but never outright: they move
         # into <media_dir>/.mv-trash/. A failed move keeps the file, and with it
@@ -138,8 +153,11 @@ async def download_and_store_original(
         # Insert new file
         await session.execute(
             # TODO(db_index): unify with services/db_index.index_downloaded_file (different column schema — out of P2 scope)
-            text('INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags) VALUES (:path, :name, :type, :size, :mtime, :tags)'),
-            {'path': rel_path, 'name': filename, 'type': ftype, 'size': len(r.content), 'mtime': mtime, 'tags': tags_str},
+            text('INSERT OR REPLACE INTO files (path, name, type, size, mtime, tags, post_date, post_id) '
+                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :post_date, :post_id)'),
+            {'path': rel_path, 'name': filename, 'type': ftype, 'size': len(r.content), 'mtime': mtime,
+             'tags': tags_str,
+             'post_date': coerce_post_date(post_date), 'post_id': coerce_post_id(post_id)},
         )
         await session.commit()
     log.info(

@@ -1,16 +1,23 @@
 /**
- * Search v2 — the two pure modules, tested without a DOM.
+ * Search v2 — the pure modules, tested without a DOM.
  *
- * `advance.ts` decides WHAT "mark as seen" writes, and `tags.ts` decides WHICH
- * tags the strip shows. Both are the kind of logic that looks obvious and is not:
- * the watermark can move backwards, and a "popular tags" strip can be fifteen
- * copies of one category.
+ * Three of them, each the kind of logic that looks obvious and is not:
+ *
+ *   · `tags.ts`  — a "popular tags" strip can be fifteen copies of one category;
+ *   · `wall.ts`  — a masonry wall that deals by column destroys the reading order,
+ *                  and this file pins the property that makes it row-major;
+ *   · `format.ts` — the server sends epoch SECONDS, and `new Date(seconds)` is 1970.
+ *
+ * `advance.ts` used to be here. It is gone with the "mark as seen" button: the
+ * watermark is derived on the server from `files.post_date`, so there is nothing
+ * left for the client to compute or write.
  */
 import { describe, expect, it } from 'vitest'
 
-import { advanceTargets, newestPerSource } from '../mediavault/views/new/advance'
+import { formatDate, formatDateTime, formatScore, toEpoch } from '../mediavault/views/new/format'
 import { bucketByCategory, diversifyByCategory } from '../mediavault/views/new/tags'
 import type { NewPost, TagStat } from '../mediavault/views/new/types'
+import { CARD_FOOT_HEIGHT, WALL_GAP, packWall, postRatio } from '../mediavault/views/new/wall'
 
 function post(overrides: Partial<NewPost> & Pick<NewPost, 'source' | 'id'>): NewPost {
   return {
@@ -19,7 +26,9 @@ function post(overrides: Partial<NewPost> & Pick<NewPost, 'source' | 'id'>): New
     file_url: '',
     tags: [],
     score: 0,
-    created_at: '2026-11-01T00:00:00Z',
+    created_at: 1_760_000_000,
+    width: 1000,
+    height: 1000,
     is_ai: false,
     ...overrides,
   }
@@ -28,59 +37,6 @@ function post(overrides: Partial<NewPost> & Pick<NewPost, 'source' | 'id'>): New
 function tag(name: string, category: string, count = 10): TagStat {
   return { tag: name, category, count }
 }
-
-describe('advanceTargets', () => {
-  it('emits ONE body per source, carrying the NEWEST shown id', () => {
-    const feed = [
-      post({ source: 'rule34', id: 100, created_at: '2026-10-01T00:00:00Z' }),
-      post({ source: 'danbooru', id: '500', created_at: '2026-10-05T00:00:00Z' }),
-      post({ source: 'rule34', id: 300, created_at: '2026-10-03T00:00:00Z' }),
-    ]
-
-    // The writer parses `last_id` with `int()`, so a numeric id goes out as a number.
-    expect(advanceTargets(feed, 'reiko_kaneko')).toEqual([
-      { tag: 'reiko_kaneko', source: 'rule34', last_id: 300 },
-      { tag: 'reiko_kaneko', source: 'danbooru', last_id: 500 },
-    ])
-  })
-
-  it('orders by created_at, NOT by array position', () => {
-    const feed = [
-      post({ source: 'rule34', id: 999, created_at: '2026-10-09T00:00:00Z' }),
-      post({ source: 'rule34', id: 1, created_at: '2026-10-01T00:00:00Z' }),
-    ]
-    // The first element is the newest here, which is the case array order gets
-    // RIGHT; the reversed feed below is the case it gets wrong.
-    expect(advanceTargets(feed, 't')[0].last_id).toBe(999)
-    expect(advanceTargets([...feed].reverse(), 't')[0].last_id).toBe(999)
-  })
-
-  it('tie-breaks an identical timestamp by id, so two runs agree', () => {
-    const feed = [
-      post({ source: 'danbooru', id: '19', created_at: '2026-10-01T00:00:00Z' }),
-      post({ source: 'danbooru', id: '20', created_at: '2026-10-01T00:00:00Z' }),
-    ]
-    expect(advanceTargets(feed, 't')[0].last_id).toBe(20)
-  })
-
-  it('posts an ancient row over an unparseable one', () => {
-    const feed = [
-      post({ source: 'rule34', id: 7, created_at: 'not a date' }),
-      post({ source: 'rule34', id: 5, created_at: '2001-01-01T00:00:00Z' }),
-    ]
-    expect(advanceTargets(feed, 't')[0].last_id).toBe(5)
-  })
-
-  it('makes NO call for an empty feed and NO call without a tag', () => {
-    expect(advanceTargets([], 't')).toEqual([])
-    expect(advanceTargets([post({ source: 'rule34', id: 1 })], '')).toEqual([])
-  })
-
-  it('newestPerSource skips rows with no source', () => {
-    const feed = [post({ source: '', id: 1 }), post({ source: 'rule34', id: 2 })]
-    expect([...newestPerSource(feed).keys()]).toEqual(['rule34'])
-  })
-})
 
 describe('diversifyByCategory', () => {
   /** Fifteen general tags — what a raw count-descending endpoint returns on this corpus. */
@@ -152,5 +108,95 @@ describe('diversifyByCategory', () => {
   it('drops rows with no tag name, and honours limit 0', () => {
     expect(diversifyByCategory([tag('', 'general'), tag('ok', 'general')], 5).map((r) => r.tag)).toEqual(['ok'])
     expect(diversifyByCategory([tag('ok', 'general')], 0)).toEqual([])
+  })
+})
+
+describe('wall geometry', () => {
+  it('derives a ratio from the payload and treats 0×0 as the neutral square', () => {
+    expect(postRatio({ width: 1000, height: 2000 })).toBeCloseTo(0.5)
+    expect(postRatio({ width: 1000, height: 500 })).toBeCloseTo(2)
+    // A source that omits dimensions must not produce an aspect of 0 (invalid CSS)
+    // nor an infinite height.
+    expect(postRatio({ width: 0, height: 0 })).toBe(1)
+    expect(postRatio({ width: NaN, height: 100 })).toBe(1)
+  })
+
+  it('caps a very tall preview at the 9:21 floor instead of letting it run away', () => {
+    // 1:20 is far below 9:21, so the box is floored at 9/21 rather than 0.05.
+    // The floor is applied one EPSILON low on purpose (see thumb-ratio.ts): float
+    // noise from a large source must not decide whether the item is floored.
+    expect(postRatio({ width: 100, height: 2000 })).toBeCloseTo(9 / 21, 4)
+    expect(postRatio({ width: 100, height: 2000 })).toBeLessThan(0.55)
+  })
+
+  it('orders placements row-major: index N sits left of index N+1 until the row wraps', () => {
+    const posts = Array.from({ length: 6 }, (_, i) => post({ source: 'rule34', id: i }))
+    const layout = packWall(posts, 600)
+
+    expect(layout.columns).toBeGreaterThan(1)
+    expect(layout.placements).toHaveLength(6)
+    // Placements come back IN INPUT ORDER — that is what makes DOM order the
+    // reading order. A column-dealing packer would have returned them shuffled.
+    expect(layout.placements.map((p) => p.index)).toEqual([0, 1, 2, 3, 4, 5])
+    // The first row increases in x and shares a y, whatever the heights are.
+    const firstRow = layout.placements.slice(0, layout.columns)
+    expect(firstRow.every((p) => p.y === 0)).toBe(true)
+    expect(firstRow.map((p) => p.x)).toEqual([...firstRow.map((p) => p.x)].sort((a, b) => a - b))
+    expect(new Set(firstRow.map((p) => p.column)).size).toBe(layout.columns)
+  })
+
+  it('reserves the tag band below every plate, so the next tile cannot collide with it', () => {
+    const posts = [post({ source: 'rule34', id: 1 }), post({ source: 'rule34', id: 2 })]
+    // One column, so tile 2 lands under tile 1 in the SAME column and the only
+    // thing separating them is the reserve.
+    const withFoot = packWall(posts, 200)
+    const second = withFoot.placements[1]
+    const first = withFoot.placements[0]
+    expect(second.y).toBeCloseTo(first.height + CARD_FOOT_HEIGHT + WALL_GAP, 6)
+  })
+
+  it('never over- or under-fills the container and collapses to one column at width 0', () => {
+    const posts = [post({ source: 'rule34', id: 1 }), post({ source: 'rule34', id: 2 })]
+    const layout = packWall(posts, 600)
+    const used = layout.colWidth * layout.columns + WALL_GAP * (layout.columns - 1)
+    expect(used).toBeCloseTo(600, 6)
+
+    const collapsed = packWall(posts, 0)
+    expect(collapsed.columns).toBe(1)
+    expect(collapsed.placements.every((p) => p.x === 0)).toBe(true)
+  })
+
+  it('packs an empty page into zero height rather than an infinite one', () => {
+    const layout = packWall([], 600)
+    expect(layout.containerHeight).toBe(0)
+    expect(layout.placements).toEqual([])
+  })
+})
+
+describe('format', () => {
+  it('reads epoch SECONDS, not milliseconds', () => {
+    // 1_760_000_000 s is 2025-10-09; the same number read as ms would be 1970.
+    expect(formatDate(1_760_000_000)).toMatch(/2025/)
+    // `formatDateTime` carries no year (it is a compact stamp), so the day is what
+    // proves the scale: seconds → 9 Oct, milliseconds → 21 Jan 1970.
+    expect(formatDateTime(1_760_000_000)).toMatch(/окт|Oct/)
+  })
+
+  it('renders NOTHING for an absent or unreadable date instead of 1970', () => {
+    expect(formatDate(0)).toBe('')
+    expect(formatDate(null)).toBe('')
+    expect(formatDate(undefined)).toBe('')
+    expect(formatDateTime(0)).toBe('')
+  })
+
+  it('still accepts an ISO string, because one field is still ISO', () => {
+    expect(formatDate('2026-11-09T21:13:00Z')).toMatch(/2026/)
+    expect(toEpoch('2026-11-09T21:13:00Z')).toBeGreaterThan(1_700_000_000)
+  })
+
+  it('never renders a score that is not a real number', () => {
+    expect(formatScore(0)).toBe('0')
+    expect(formatScore(NaN)).toBe('')
+    expect(formatScore(undefined)).toBe('')
   })
 })

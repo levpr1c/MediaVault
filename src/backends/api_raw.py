@@ -110,7 +110,15 @@ class ApiRawBackend:
                                 return {'tags': tags,
                                         'file_url': file_url,
                                         'preview_url': data[0].get('preview_url', ''),
-                                        'tag_info': self._parse_r34_tag_info(data[0].get('tag_info', []))}
+                                        'tag_info': self._parse_r34_tag_info(data[0].get('tag_info', [])),
+                                        'post_id': str(data[0].get('id', '') or ''),
+                                        # rule34's DAPI has NO created_at field at all
+                                        # (measured against the live API: the JSON and
+                                        # XML payloads both omit it). `change` is the only
+                                        # date it serves — last-modified, which for a post
+                                        # that was never edited IS its upload time.
+                                        'changed_at': data[0].get('change'),
+                                        'created_at': data[0].get('created_at', '')}
                         last_error = None
                     else:
                         last_error = f'http_{r.status_code}'
@@ -170,7 +178,12 @@ class ApiRawBackend:
                             return {'tags': tags,
                                     'file_url': file_url,
                                     'preview_url': data[0].get('preview_url', ''),
-                                    'tag_info': self._parse_r34_tag_info(data[0].get('tag_info', []))}
+                                    'tag_info': self._parse_r34_tag_info(data[0].get('tag_info', [])),
+                                    'post_id': str(data[0].get('id', '') or ''),
+                                    # Same measurement as `_fetch_rule34`: no
+                                    # `created_at` on rule34, `change` is the only date.
+                                    'changed_at': data[0].get('change'),
+                                    'created_at': data[0].get('created_at', '')}
                         last_error = None
                     else:
                         last_error = 'empty_body' if r.status_code == 200 else f'http_{r.status_code}'
@@ -247,6 +260,8 @@ class ApiRawBackend:
                                     'file_url': fu,
                                     'large_file_url': p.get('large_file_url', '') or fu,
                                     'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
+                                    'post_id': str(p.get('id', '') or ''),
+                                    'created_at': p.get('created_at', ''),
                                     'source': 'danbooru'}
                         last_error = None
                     elif r.status_code == 401:
@@ -278,6 +293,8 @@ class ApiRawBackend:
                                         'file_url': fu,
                                         'large_file_url': p.get('large_file_url', '') or fu,
                                         'preview_file_url': p.get('preview_file_url', '') or fu.replace('/original/', '/preview/'),
+                                        'post_id': str(p.get('id', '') or ''),
+                                        'created_at': p.get('created_at', ''),
                                         'source': 'danbooru'}
                             last_error = None
                         else:

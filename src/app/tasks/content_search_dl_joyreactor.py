@@ -175,7 +175,13 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
                 existing=existing, extra_tags=all_tags,
                 file_tags=[(tag, 'joyreactor') for tag in all_tags] if all_tags else None,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, source='joyreactor')
+                include_mtime=False, source='joyreactor',
+                post_id=str(post_numeric),
+                # `Post.created_at` is an aware datetime parsed by the GraphQL
+                # parser (backends/joyreactor/models.py); coerce_post_date turns
+                # it into epoch seconds. `getattr` keeps duck-typed posts (tests,
+                # older parsers) working — a missing date stays NULL.
+                post_date=getattr(details.post, 'created_at', None))
             await session.commit()
         count += 1
 

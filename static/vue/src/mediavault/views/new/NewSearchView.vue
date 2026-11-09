@@ -1,49 +1,58 @@
 <script setup lang="ts">
 /**
- * Search v2 — "what's new by tag".
+ * Search v2 — "what's new by tag", cut at the newest post the owner already owns.
  *
  * ── WHERE THIS PAGE SITS ────────────────────────────────────────────────────
  * Beside `/search`, never instead of it. `views/search/SearchView.vue` mounts
  * `ContentSearch.vue` and is untouched by this directory: that view searches the
  * LOCAL library by file and opens local files; this one asks the SOURCES what
- * they have published for a tag and opens their pages. Two questions, two pages,
- * one nav row.
+ * they have published for a tag and opens it in the shared lightbox. Two
+ * questions, two pages, one nav row.
  *
- * ── THE COMPOSITION, AND WHY IT IS ASYMMETRIC ───────────────────────────────
+ * ── THE ONE SENTENCE THAT MAKES THIS PAGE HONEST ────────────────────────────
+ * The reader is told WHERE the cut-off came from, in `watermark.source`'s own
+ * terms: either "новое после <date> · из вашей библиотеки" (the newest post you
+ * already own) or "за неделю" (no dated local file, so a window). Printing a date
+ * the server did not use — or a download time labelled as a post date — is the
+ * failure this page exists to avoid, so the readout is derived from the response,
+ * never assumed. When a watermark rests on 1 of 10 sampled files, the line says so.
+ *
+ * ── THE COMPOSITION ─────────────────────────────────────────────────────────
  * A full-width strip of popular tags on top (the fastest way in, and the only
  * thing that needs the whole width), then an asymmetric deck: a fixed 296px rail
  * of controls and a fluid results area. The rail is sticky, because the controls
  * are the page's state — scrolling fifteen rows down and losing sight of which
- * window you asked for is how a reader misreads their own results.
+ * query produced these cards is how a reader misreads their own results.
  *
- * ── WHAT THIS FILE OWNS, AND WHAT IT DOES NOT ───────────────────────────────
- * It owns: layout, the mount-time strip fetch, and wiring controls to the state
+ * ── WHAT THIS FILE OWNS ─────────────────────────────────────────────────────
+ * Layout, the mount-time strip fetch, and wiring controls to the state
  * composable. It does NOT own state (`use-new-search.ts`), endpoints (`api.ts`),
- * watermark arithmetic (`advance.ts`), diversification (`tags.ts`) or any of the
- * four visual blocks (`components/*`). Every one of those is separately testable
- * precisely because it is not in here.
+ * wall arithmetic (`wall.ts`), the lightbox bridge (`lightbox.ts`) or any of the
+ * visual blocks (`components/*`) — each is separately testable because it is not
+ * in here.
  */
 
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhCheckCircle, PhWarningCircle } from '@phosphor-icons/vue'
 
-import SourceNotices from './components/SourceNotices.vue'
 import ResultsGrid from './components/ResultsGrid.vue'
+import ResultsPagination from './components/ResultsPagination.vue'
 import SearchControls from './components/SearchControls.vue'
+import SourceNotices from './components/SourceNotices.vue'
 import TagCombobox from './components/TagCombobox.vue'
 import TopTagsStrip from './components/TopTagsStrip.vue'
 import { createNewSearchApi } from './api'
-import { formatDateTime } from './format'
+import { formatDate, formatDateTime } from './format'
+import { markTag, openPostLightbox } from './lightbox'
 import { useNewSearch } from './use-new-search'
 import { SOURCES, TOP_TAGS_LIMIT } from './types'
 
 const { t } = useI18n()
 
 /**
- * ONE api instance for the whole page: the composable and the typeahead must
- * speak to the same client, and a second `createNewSearchApi()` would be a second
- * seam with no benefit.
+ * ONE api instance for the whole page: the composable and the typeahead must speak
+ * to the same client, and a second `createNewSearchApi()` would be a second seam
+ * with no benefit.
  */
 const api = createNewSearchApi()
 
@@ -51,26 +60,27 @@ const {
   tag,
   period,
   ai,
-  mode,
+  page,
   topTags,
   topTagsStatus,
   posts,
-  since,
+  total,
+  pages,
+  watermark,
   truncated,
   sourceErrors,
   status,
   error,
-  advancing,
-  seenNotice,
-  seenSources,
-  canMarkSeen,
+  periodIsUnused,
+  canPrev,
+  canNext,
   loadTopTags,
   pickTag,
   setPeriod,
   setAi,
-  setMode,
+  nextPage,
+  prevPage,
   runSearch,
-  markSeen,
 } = useNewSearch(api)
 
 onMounted(() => {
@@ -81,6 +91,56 @@ onMounted(() => {
 function clearTag(): void {
   tag.value = null
   void runSearch()
+}
+
+/**
+ * The watermark readout, in the three shapes it can honestly take.
+ *
+ *   library + a date  → "новое после 25 Oct 2026 · из вашей библиотеки"
+ *   library, no date  → "новее вашего поста #<id> · из вашей библиотеки" (r34 serves
+ *                       no per-post date at all, so the id is what the cut used)
+ *   period            → "за неделю" — the library had nothing dated for this tag
+ *
+ * `downloaded_at` is appended only when it adds a fact the reader cannot otherwise
+ * see, and it is labelled a DOWNLOAD date: it is the newest local copy's mtime, it
+ * is never the watermark, and it must never be read as one.
+ */
+const watermarkLine = computed<string>(() => {
+  const mark = watermark.value
+  if (mark.source !== 'library') return t('mv.new.watermarkPeriod')
+  if (mark.post_date) {
+    return t('mv.new.watermarkLibrary', { when: formatDate(mark.post_date) })
+  }
+  return t('mv.new.watermarkLibraryId', { id: mark.post_id ?? '?' })
+})
+
+/** "1 из 10" — how thin the evidence is, stated where the claim is made. */
+const watermarkEvidence = computed<string>(() => {
+  const mark = watermark.value
+  if (mark.source !== 'library' || mark.sampled === 0) return ''
+  return t('mv.new.watermarkEvidence', { dated: mark.dated, sampled: mark.sampled })
+})
+
+const downloadedLine = computed<string>(() => {
+  const mark = watermark.value
+  if (mark.source !== 'library' || !mark.downloaded_at) return ''
+  return t('mv.new.watermarkDownloaded', { when: formatDateTime(mark.downloaded_at) })
+})
+
+/**
+ * A card was clicked: open the shared lightbox on that index.
+ *
+ * The lightbox renders the WHOLE current page, so the arrows walk the cards the
+ * reader is looking at and stop at the page edge — the page's own pagination stays
+ * the only way to reach the rest of the feed.
+ */
+function onOpen(index: number): void {
+  if (!openPostLightbox(posts.value, index, markTag)) {
+    // No `window.Lb` on this page (a build without the lightbox mount): fall back
+    // to the post itself rather than swallowing the click.
+    const post = posts.value[index]
+    if (post) window.open(post.url, '_blank', 'noopener')
+  }
 }
 </script>
 
@@ -113,52 +173,10 @@ function clearTag(): void {
         <SearchControls
           :period="period"
           :ai="ai"
-          :mode="mode"
+          :period-locked="periodIsUnused"
           @update:period="setPeriod"
           @update:ai="setAi"
-          @update:mode="setMode"
         />
-
-        <!--
-          The watermark action, with its consequences spelled out. The owner's
-          requirement was explicit UI about what "mark as seen" does — so the
-          panel states the rule (newest shown post per source), the effect (the
-          next `since` search starts after those), and the result of the last
-          click. Nothing here is inferred by the reader.
-        -->
-        <section class="nw-seen" aria-labelledby="nw-seen-title">
-          <div class="nw-seen-head">
-            <h2 id="nw-seen-title" class="nw-caps">{{ t('mv.new.markSeen') }}</h2>
-            <span class="nw-hairline" aria-hidden="true" />
-          </div>
-          <p class="nw-note">{{ t('mv.new.markSeenHint', { sources: SOURCES.join(' · ') }) }}</p>
-          <button
-            class="nw-seen-btn"
-            type="button"
-            data-testid="nw-mark-seen"
-            :disabled="!canMarkSeen"
-            @click="markSeen"
-          >
-            <PhCheckCircle :size="14" weight="bold" aria-hidden="true" />
-            {{ advancing ? t('mv.new.markSeenBusy') : t('mv.new.markSeen') }}
-          </button>
-
-          <p v-if="seenNotice === 'done'" class="nw-seen-status" role="status" data-testid="nw-seen-done">
-            {{ t('mv.new.markSeenDone') }}
-            <span
-              class="nw-seen-count"
-              :aria-label="t('mv.new.markSeenSourcesAria', { n: seenSources })"
-              :title="t('mv.new.markSeenSourcesAria', { n: seenSources })"
-            >{{ seenSources }}</span>
-          </p>
-          <p v-else-if="seenNotice === 'failed'" class="nw-seen-status" role="status" data-testid="nw-seen-failed">
-            <PhWarningCircle :size="12" weight="fill" aria-hidden="true" />
-            {{ t('mv.new.markSeenFail') }}
-          </p>
-          <p v-else-if="seenNotice === 'empty'" class="nw-seen-status" data-testid="nw-seen-empty">
-            {{ t('mv.new.markSeenEmpty') }}
-          </p>
-        </section>
       </aside>
 
       <section class="nw-main" aria-labelledby="nw-results-title">
@@ -166,14 +184,27 @@ function clearTag(): void {
           <h2 id="nw-results-title" class="nw-caps">{{ t('mv.new.results') }}</h2>
           <span class="nw-hairline" aria-hidden="true" />
           <span v-if="tag !== null" class="nw-query" data-testid="nw-active-tag">{{ tag }}</span>
-          <span class="nw-count" :aria-label="t('mv.new.resultsCountAria', { n: posts.length })">
-            {{ posts.length }}
+          <span class="nw-count" :aria-label="t('mv.new.resultsCountAria', { n: total })">
+            {{ total }}
           </span>
         </div>
 
-        <!-- The watermark's own readout: which instant `mode=since` is cutting at. -->
-        <p v-if="mode === 'since' && since" class="nw-watermark" data-testid="nw-watermark">
-          {{ t('mv.new.watermark', { when: formatDateTime(since) }) }}
+        <!-- The cut-off, in the server's own terms. This line is the whole
+             feature: it says which watermark was applied, and never claims a date
+             the server did not use. -->
+        <p
+          v-if="status === 'ready' && tag !== null"
+          class="nw-watermark"
+          data-testid="nw-watermark"
+          :data-source="watermark.source"
+        >
+          <span class="nw-watermark-claim">{{ watermarkLine }}</span>
+          <span v-if="watermarkEvidence" class="nw-watermark-aside" data-testid="nw-watermark-evidence">
+            {{ watermarkEvidence }}
+          </span>
+          <span v-if="downloadedLine" class="nw-watermark-aside" data-testid="nw-watermark-downloaded">
+            {{ downloadedLine }}
+          </span>
         </p>
 
         <p v-if="truncated && status === 'ready'" class="nw-truncated" data-testid="nw-truncated">
@@ -187,6 +218,18 @@ function clearTag(): void {
           :posts="posts"
           :error="error"
           @retry="runSearch"
+          @open="onOpen"
+          @pick-tag="pickTag"
+        />
+
+        <ResultsPagination
+          :page="page"
+          :pages="pages"
+          :total="total"
+          :can-prev="canPrev"
+          :can-next="canNext"
+          @prev="prevPage"
+          @next="nextPage"
         />
       </section>
     </div>
@@ -194,7 +237,7 @@ function clearTag(): void {
 </template>
 
 <style scoped>
-/* Page gutter. No `max-width` cap on the deck: the results are a grid and a cap
+/* Page gutter. No `max-width` cap on the deck: the results are a wall and a cap
    would only narrow the columns, which is the failure the gallery already
    recorded. Copy blocks get a MEASURE (`ch`), which is a typographic limit, not a
    layout cap. */
@@ -267,7 +310,7 @@ function clearTag(): void {
 
 /* ---------- deck ----------
    296px rail + fluid results. The rail is a panel because it holds the page's
-   state; the results are not boxed, so the grid stays the brightest thing on
+   state; the results are not boxed, so the wall stays the brightest thing on
    screen. */
 .nw-deck {
   display: grid;
@@ -331,81 +374,27 @@ function clearTag(): void {
   color: var(--text2);
 }
 
+/* The claim and its caveats: one line, wrapping, with the evidence dimmer than
+   the claim so the sentence reads first. */
 .nw-watermark,
 .nw-truncated {
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--text2);
-}
-
-/* ---------- the watermark panel ---------- */
-.nw-seen {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: baseline;
   gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
-.nw-seen-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.nw-seen-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary) 55%, transparent);
-  border-radius: var(--radius-sm);
-  background: var(--v2c-primary-container);
-  color: var(--v2c-on-primary-container);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--transition), opacity var(--transition);
-}
-
-.nw-seen-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--v2c-primary) 26%, transparent);
-}
-
-.nw-seen-btn:focus-visible {
-  outline: 2px solid var(--v2c-primary);
-  outline-offset: 2px;
-}
-
-/* Disabled, not hidden: the action must be discoverable before it is available,
-   which is also how the reader learns it applies to the posts below. */
-.nw-seen-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.nw-seen-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   font-size: 11px;
   line-height: 1.45;
-  color: var(--text);
-}
-
-.nw-seen-count {
-  padding: 1px 6px;
-  border-radius: var(--radius-chip);
-  background: var(--surface2);
-  font-variant-numeric: tabular-nums;
   color: var(--text2);
 }
 
-.nw-note {
-  font-size: 11px;
-  line-height: 1.5;
+.nw-watermark-claim {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.nw-watermark-aside {
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
   color: var(--text2);
 }
 
@@ -421,8 +410,8 @@ function clearTag(): void {
 
 /* ---------- narrow ----------
    One column. The rail un-sticks (a sticky panel above a scrolling list would
-   follow the reader over the cards) and comes first, because the controls are
-   how anything gets on screen at all. */
+   follow the reader over the cards) and comes first, because the controls are how
+   anything gets on screen at all. */
 @media (max-width: 980px) {
   .nw-page {
     padding: 20px 16px 48px;
@@ -436,12 +425,6 @@ function clearTag(): void {
   .nw-rail {
     position: static;
     gap: 16px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nw-seen-btn {
-    transition: none;
   }
 }
 </style>

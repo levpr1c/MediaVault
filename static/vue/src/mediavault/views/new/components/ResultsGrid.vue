@@ -1,6 +1,13 @@
 <script setup lang="ts">
 /**
- * The results area, and its four states.
+ * The results area: a masonry wall, its four states, and the pagination.
+ *
+ * ── THE WALL IS ABSOLUTE BOXES, NOT CSS COLUMNS ─────────────────────────────
+ * `packWall` (see `wall.ts`) hands back one box per post in FEED ORDER, and this
+ * template renders `v-for="entry in tiles"` straight off that array. DOM order is
+ * therefore the order of the feed, which is the order the reader reads: left to
+ * right, then down. CSS columns or a shortest-column packer would deal the cards
+ * per column and walk the keyboard down the first column before the second.
  *
  * ── IDLE IS NOT EMPTY ───────────────────────────────────────────────────────
  * `idle` means no tag has been chosen. `ready` with zero posts means the tag was
@@ -8,24 +15,27 @@
  * them into one blank grid is how a page looks broken when it is merely waiting.
  *
  * ── LOADING HAS THE GRID'S OWN GEOMETRY ─────────────────────────────────────
- * Eight skeleton plates at the same column width and aspect as a real card, so
- * the grid does not jump when the payload lands. No shimmer inside the plates:
- * one pulse on the plate is enough, and it is gated for reduced motion.
+ * Skeleton plates at the same column width and a portrait ratio, so the wall does
+ * not jump when the payload lands. No shimmer inside the plates: one pulse on the
+ * plate is enough, and it is gated for reduced motion.
  *
  * ── ERROR KEEPS THE SERVER'S WORDS ──────────────────────────────────────────
- * The `error` string is the request's own failure message. It is shown small,
- * under the human sentence, because "Could not load posts" alone tells a reader
- * nothing they can act on and a stack trace tells them nothing they can read.
+ * The `error` string is the request's own failure message, shown small under the
+ * human sentence: "Could not load posts" alone tells a reader nothing they can act
+ * on, and a stack trace tells them nothing they can read.
  */
 
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhArrowClockwise, PhCursorClick, PhMagnifyingGlass, PhWarningOctagon } from '@phosphor-icons/vue'
 
 import PostCard from './PostCard.vue'
+import { useElementWidth } from '../use-element-width'
+import { packWall } from '../wall'
 import type { LoadStatus } from '../use-new-search'
 import type { NewPost } from '../types'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     status: LoadStatus
     posts: NewPost[]
@@ -36,14 +46,33 @@ withDefaults(
   { skeletons: 8 },
 )
 
-const emit = defineEmits<{ retry: [] }>()
+const emit = defineEmits<{ retry: []; open: [index: number]; 'pick-tag': [tag: string] }>()
 
 const { t } = useI18n()
+
+const wallEl = ref<HTMLElement | null>(null)
+const wallWidth = useElementWidth(wallEl)
+
+/** One absolute box per post; recomputed when the page or the wall width changes. */
+const tiles = computed(() => packWall(props.posts, wallWidth.value))
+
+const wallHeight = computed(() => `${tiles.value.containerHeight}px`)
+
+function boxStyle(index: number): Record<string, string> {
+  const box = tiles.value.placements[index]
+  if (!box) return { display: 'none' }
+  return {
+    position: 'absolute',
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+    transform: `translate(${box.x}px, ${box.y}px)`,
+  }
+}
 </script>
 
 <template>
   <div class="nw-results">
-    <div v-if="status === 'loading'" class="nw-grid" aria-busy="true" data-testid="nw-loading">
+    <div v-if="status === 'loading'" class="nw-skeletons" aria-busy="true" data-testid="nw-loading">
       <div v-for="n in skeletons" :key="n" class="nw-skeleton" aria-hidden="true" />
       <p class="nw-state" role="status">
         <span class="nw-state-title">{{ t('mv.new.loading') }}</span>
@@ -73,8 +102,24 @@ const { t } = useI18n()
       <span class="nw-state-sub">{{ t('mv.new.idleSub') }}</span>
     </div>
 
-    <div v-else class="nw-grid" data-testid="nw-grid">
-      <PostCard v-for="post in posts" :key="`${post.source}:${post.id}`" :post="post" />
+    <!-- The wall. `height` comes from the packer, so the absolutely positioned
+         tiles still occupy real space in the page flow. -->
+    <div
+      v-else
+      ref="wallEl"
+      class="nw-wall"
+      data-testid="nw-grid"
+      :style="{ height: wallHeight }"
+    >
+      <div
+        v-for="(post, index) in posts"
+        :key="`${post.source}:${post.id}`"
+        class="nw-slot"
+        :style="boxStyle(index)"
+        :data-path="`${post.source}:${post.id}`"
+      >
+        <PostCard :post="post" @open="emit('open', index)" @pick-tag="emit('pick-tag', $event)" />
+      </div>
     </div>
   </div>
 </template>
@@ -84,11 +129,26 @@ const { t } = useI18n()
   min-width: 0;
 }
 
-/* Auto-fill, never a fixed column count: the rail is fixed but the window is
-   not, and the project's responsive rule is media queries / auto-fill, never a
-   JS width read. 190px is the gallery's S-density floor, so a card is never
-   narrower than a card in the wall. */
-.nw-grid {
+/* The wall itself is position: relative with a height the packer wrote, and every
+   slot is absolutely placed inside it. No grid, no columns, no flow: the DOM order
+   IS the reading order (see wall.ts). */
+.nw-wall {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.nw-slot {
+  /* Box sizing is the packer's arithmetic talking, so the border must not add to
+     it — otherwise every tile is 2px wider than the column it was placed in. */
+  box-sizing: border-box;
+  top: 0;
+  left: 0;
+}
+
+/* Loading: the same measure as the wall's narrowest column, so the layout does
+   not jump when real cards arrive. */
+.nw-skeletons {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 16px;
@@ -104,7 +164,7 @@ const { t } = useI18n()
 
 /* The four states share one shape: icon, sentence, one line of detail, one
    action. Centred in a band rather than floated, so the page keeps its rhythm
-   with the grid absent. */
+   with the wall absent. */
 .nw-state {
   display: flex;
   flex-direction: column;
@@ -120,7 +180,7 @@ const { t } = useI18n()
 
 /* In the loading branch the status line sits UNDER a grid of plates, so the
    band must not claim the full viewport again. */
-.nw-grid > .nw-state {
+.nw-skeletons > .nw-state {
   grid-column: 1 / -1;
   padding: 18px 20px;
   border: 0;

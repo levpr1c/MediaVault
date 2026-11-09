@@ -1,31 +1,42 @@
 <script setup lang="ts">
 /**
- * One post card. The whole card is the link — there is exactly one action.
+ * One post card. The plate opens the shared lightbox; the tag chips search a tag.
+ *
+ * ── WHY THE CARD IS NOT A LINK ANY MORE ─────────────────────────────────────
+ * The owner asked for "открытие в лайтбоксе", so a click opens `window.Lb`. A card
+ * that navigated away instead would make the lightbox unreachable, and a card that
+ * did both would have one click with two outcomes. The post's own page is still
+ * one click away — a dedicated anchor in the card's foot — because "open on the
+ * source" is a real thing a reader wants and it must not be lost in the change.
+ *
+ * ── WHY THE TAGS ARE BUTTONS AND NOT SPANS ──────────────────────────────────
+ * "По нажатию по тегам надо делать поиск" is only true if the chips are
+ * reachable: a span with a click handler is invisible to Tab and to a screen
+ * reader. They are real `<button>`s, and they sit OUTSIDE the plate's button
+ * because a button inside a button is invalid HTML and the inner one wins the
+ * click.
  *
  * ── WHAT THE CARD IS ALLOWED TO SAY ─────────────────────────────────────────
- * Only the nine contract fields. No rating, no dimensions, no "already in your
- * library" flag: the endpoint does not return them, and a card that guesses is a
- * card that will be wrong. What it does say is what a reader needs to decide
- * whether to click: the preview, where it came from, its score, its date, its
- * tags, and — loudly — whether it is AI-generated.
+ * Only the fields the contract returns. No rating, no "already in your library"
+ * flag: the endpoint does not return them, and a card that guesses is a card that
+ * will be wrong. It says what a reader needs to decide whether to open: the
+ * preview, where it came from, its score, its date, its tags, and — loudly —
+ * whether it is AI-generated.
  *
  * ── WHY `is_ai` IS NOT A HOVER-ONLY CHIP ────────────────────────────────────
  * The owner's requirement is "visibly marked", and a mark that appears on hover
  * is not visible: most readers scan a grid without hovering, and a keyboard user
  * may never trigger it. So the AI mark is a permanent badge on the plate plus a
- * hatched edge on the media box. It is on the `<img>`'s own corner, not in the
- * text block, so it cannot be scrolled out of view.
+ * hatched edge on the media box.
  *
  * ── WHY THE PREVIEW IS PROXIED AND THE LINK IS NOT ──────────────────────────
  * `cdn.donmai.us` is IP-blocked for browsers, so preview URLs on those hosts go
  * through `proxiedCdnUrl()` (`shared/cdnProxy.ts` — the repo's existing rule).
- * `url` is the POST, opened directly in a new tab: proxying it would turn "open
- * on the source" into "open our copy", which is a different promise.
  */
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhArrowUp, PhImageBroken, PhSparkle } from '@phosphor-icons/vue'
+import { PhArrowUp, PhArrowSquareOut, PhImageBroken, PhSparkle } from '@phosphor-icons/vue'
 
 import { proxiedCdnUrl } from '../../../../shared/cdnProxy'
 import { isSfwMasked, revealFile } from '../../../../shared/sfw'
@@ -35,31 +46,34 @@ import type { NewPost } from '../types'
 
 const props = defineProps<{ post: NewPost }>()
 
+const emit = defineEmits<{ open: []; 'pick-tag': [tag: string] }>()
+
 const { t } = useI18n()
 
 /**
- * ── SFW: THE CARD IS ITS OWN REVEAL, AND THE LINK WAITS ──────────────────────
+ * ── SFW: THE CARD IS ITS OWN REVEAL, AND THE LIGHTBOX WAITS ──────────────────
  * A `NewPost` has no filesystem path — it is a post on somebody else's site — so
- * the reveal key is the pair the grid already keys its `v-for` on
- * (`source:id`). It is a client-side label for an in-memory set; nothing parses
- * it, and it can never collide with a library path because those start with `/`.
+ * the reveal key is the pair the wall already keys its `v-for` on (`source:id`).
+ * It is a client-side label for an in-memory set; nothing parses it, and it can
+ * never collide with a library path because those start with `/`.
  *
- * Activation here IS the link: the whole card is an `<a target="_blank">`. While
- * the mask is up, a click is intercepted (`preventDefault`) and only lifts the
- * plate — otherwise the first click would navigate away from the very card the
- * reader was trying to uncover, and the mode would leak the preview into a new
- * tab. The second click opens the post exactly as it always did. Same rule as
- * the tag manager's cards (`FilesTab.vue`) and the scan results
+ * While the mask is up, a click is intercepted (`preventDefault`) and only lifts
+ * the plate — otherwise the first click would open the very media the reader was
+ * trying to uncover. The second click opens it exactly as it always would. Same
+ * rule as the tag manager's cards (`FilesTab.vue`) and the scan results
  * (`AutoResultsGrid.vue`); the plate is the passive `SfwVeil`, so there is no
- * button inside a link.
+ * button inside a button.
  */
 const sfwKey = computed<string>(() => `${props.post.source}:${props.post.id}`)
 const sfwMasked = computed<boolean>(() => isSfwMasked(sfwKey.value, 'tile'))
 
 function onActivate(event: MouseEvent): void {
-  if (!sfwMasked.value) return
-  event.preventDefault()
-  revealFile(sfwKey.value, 'tile')
+  if (sfwMasked.value) {
+    event.preventDefault()
+    revealFile(sfwKey.value, 'tile')
+    return
+  }
+  emit('open')
 }
 
 /** Preview hosts can 403; a broken-image glyph is a state, a broken `<img>` is noise. */
@@ -67,10 +81,9 @@ const previewFailed = ref(false)
 
 /**
  * `post.url` arrives in a remote booru's JSON, and Vue does not sanitise
- * `href`: a `javascript:` (or `data:`) value would execute on THIS origin
- * when the card is clicked. Only absolute http(s) URLs reach the anchor;
- * anything else is rendered inert. The card's preview already has its own
- * proxy guard (`proxiedCdnUrl`), this is the link side of the same rule.
+ * `href`: a `javascript:` (or `data:`) value would execute on THIS origin when
+ * the link is clicked. Only absolute http(s) URLs reach the anchor; anything
+ * else is rendered inert.
  */
 function safeHttpUrl(url: string | undefined | null): string {
   const raw = (url ?? '').trim()
@@ -83,111 +96,141 @@ const preview = computed<string>(() => proxiedCdnUrl(props.post.preview_url))
 const score = computed<string>(() => formatScore(props.post.score))
 const date = computed<string>(() => formatDate(props.post.created_at))
 
-/** Three chips and a `+n`. More than four tag words is a paragraph, not a label. */
-const VISIBLE_TAGS = 3
+/** Two chips and a `+n`: the foot is one 42px band, not a paragraph. */
+const VISIBLE_TAGS = 2
 const shownTags = computed<string[]>(() => (props.post.tags ?? []).slice(0, VISIBLE_TAGS))
 const hiddenTags = computed<number>(() => Math.max(0, (props.post.tags ?? []).length - VISIBLE_TAGS))
 const allTags = computed<string>(() => (props.post.tags ?? []).join(', '))
 
 const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post.source }))
+const sourceLabel = computed<string>(() => t('mv.new.openSourceTab', { source: props.post.source }))
 </script>
 
 <template>
-  <a
+  <article
     class="nw-card"
     data-testid="nw-card"
     :data-source="post.source"
     :data-ai="post.is_ai ? 'true' : undefined"
-    :href="postHref"
-    target="_blank"
-    rel="noopener noreferrer"
-    :title="openLabel"
-    :aria-label="post.is_ai ? `${openLabel} — ${t('mv.new.aiBadgeAria')}` : openLabel"
     :data-sfw-mask="sfwMasked ? 'true' : 'false'"
-    @click="onActivate"
   >
-    <div class="nw-card-media" :data-ai="post.is_ai ? 'true' : undefined">
-      <img
-        v-if="preview !== '' && !previewFailed"
-        class="nw-card-img"
-        :src="preview"
-        :alt="post.tags?.length ? allTags : openLabel"
-        loading="lazy"
-        decoding="async"
-        referrerpolicy="no-referrer"
-        @error="previewFailed = true"
-      />
-      <div v-else class="nw-card-broken" data-testid="nw-card-broken">
-        <PhImageBroken :size="22" aria-hidden="true" />
-        <span>{{ t('mv.new.previewFailed') }}</span>
-      </div>
-
-      <!-- The plate. `.nw-card-media` is the positioned box (`position: relative`
-           above), and the veil never takes the pointer: the link underneath owns
-           the reveal. -->
-      <SfwVeil v-if="sfwMasked" />
-
-      <span class="nw-badge nw-badge--source" data-testid="nw-card-source">{{ post.source }}</span>
-
-      <!-- Permanent, never hover-revealed: the owner's "visibly marked" is a
-           statement about scanning, not about hovering. -->
-      <span v-if="post.is_ai" class="nw-badge nw-badge--ai" data-testid="nw-card-ai">
-        <PhSparkle :size="10" weight="fill" aria-hidden="true" />
-        {{ t('mv.new.aiBadge') }}
-      </span>
-
-      <!-- Score and date ride a scrim at the foot of the plate, so they stay
-           readable over a white preview as well as a black one. -->
-      <div class="nw-card-meta">
-        <span v-if="score !== ''" class="nw-card-score" data-testid="nw-card-score">
-          <PhArrowUp :size="10" weight="bold" aria-hidden="true" />
-          {{ score }}
+    <button
+      class="nw-card-hit"
+      type="button"
+      data-testid="nw-card-open"
+      :title="openLabel"
+      :aria-label="post.is_ai ? `${openLabel} — ${t('mv.new.aiBadgeAria')}` : openLabel"
+      @click="onActivate"
+    >
+      <span class="nw-card-media" :data-ai="post.is_ai ? 'true' : undefined">
+        <img
+          v-if="preview !== '' && !previewFailed"
+          class="nw-card-img"
+          :src="preview"
+          :alt="post.tags?.length ? allTags : openLabel"
+          loading="lazy"
+          decoding="async"
+          referrerpolicy="no-referrer"
+          @error="previewFailed = true"
+        />
+        <span v-else class="nw-card-broken" data-testid="nw-card-broken">
+          <PhImageBroken :size="22" aria-hidden="true" />
+          <span class="nw-card-broken-text">{{ t('mv.new.previewFailed') }}</span>
         </span>
-        <time v-if="date !== ''" class="nw-card-date" :datetime="post.created_at">{{ date }}</time>
-      </div>
-    </div>
 
+        <!-- The plate. `.nw-card-media` is the positioned box and the veil never
+             takes the pointer: the button underneath owns the reveal. -->
+        <SfwVeil v-if="sfwMasked" />
+
+        <span class="nw-badge nw-badge--source" data-testid="nw-card-source">{{ post.source }}</span>
+
+        <!-- Permanent, never hover-revealed: the owner's "visibly marked" is a
+             statement about scanning, not about hovering. -->
+        <span v-if="post.is_ai" class="nw-badge nw-badge--ai" data-testid="nw-card-ai">
+          <PhSparkle :size="10" weight="fill" aria-hidden="true" />
+          {{ t('mv.new.aiBadge') }}
+        </span>
+
+        <!-- Score and date ride a scrim at the foot of the plate, so they stay
+             readable over a white preview as well as a black one. -->
+        <span class="nw-card-meta">
+          <span v-if="score !== ''" class="nw-card-score" data-testid="nw-card-score">
+            <PhArrowUp :size="10" weight="bold" aria-hidden="true" />
+            {{ score }}
+          </span>
+          <time v-if="date !== ''" class="nw-card-date">{{ date }}</time>
+        </span>
+      </span>
+    </button>
+
+    <!-- Outside the plate's button on purpose: nested buttons are invalid, and the
+         inner one would swallow the click. -->
     <div class="nw-card-foot">
-      <span v-for="tag in shownTags" :key="tag" class="nw-card-tag">{{ tag }}</span>
+      <button
+        v-for="tag in shownTags"
+        :key="tag"
+        class="nw-card-tag"
+        type="button"
+        data-testid="nw-card-tag"
+        :aria-label="t('mv.new.searchTag', { tag })"
+        @click="emit('pick-tag', tag)"
+      >{{ tag }}</button>
       <span v-if="hiddenTags > 0" class="nw-card-tag nw-card-tag--more" data-testid="nw-card-more">
         {{ t('mv.new.tagMore', { n: hiddenTags }) }}
       </span>
       <span v-if="shownTags.length === 0" class="nw-card-tag nw-card-tag--more">
         {{ t('mv.new.noTags') }}
       </span>
+      <a
+        class="nw-card-src"
+        data-testid="nw-card-source-link"
+        :href="postHref"
+        target="_blank"
+        rel="noopener noreferrer"
+        :aria-label="sourceLabel"
+        :title="sourceLabel"
+      >
+        <PhArrowSquareOut :size="12" weight="bold" aria-hidden="true" />
+      </a>
     </div>
-  </a>
+  </article>
 </template>
 
 <style scoped>
+/* The slot is an absolutely positioned box whose height IS the plate's height, so
+   the tag band hangs below it (`top: 100%`) — the same contract the packer reserves
+   through `extraHeights` (wall.ts). Nothing here measures anything. */
 .nw-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  position: relative;
+  height: 100%;
   min-width: 0;
-  text-decoration: none;
+}
+
+.nw-card-hit {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: inherit;
-  border-radius: var(--radius-md);
-  transition: transform var(--transition);
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
 }
 
-/* One hover moment, on the plate: the card lifts a hair and takes the tile
-   shadow the gallery uses, so the grid reads as one family. */
-.nw-card:hover {
-  transform: translateY(-2px);
-}
-
-.nw-card:focus-visible {
+.nw-card-hit:focus-visible {
   outline: 2px solid var(--v2c-primary);
   outline-offset: 3px;
+  border-radius: var(--radius-md);
 }
 
 .nw-card-media {
   position: relative;
+  display: block;
   overflow: hidden;
-  /* Portrait by default: the live library is 80% portrait, and a preview plate
-     that matches the corpus crops less of what the reader is judging. */
-  aspect-ratio: 4 / 5;
+  width: 100%;
+  height: 100%;
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -196,7 +239,7 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
     border-color var(--transition);
 }
 
-.nw-card:hover .nw-card-media {
+.nw-card-hit:hover .nw-card-media {
   box-shadow: var(--tile-shadow-hover);
   border-color: var(--border-light);
 }
@@ -211,13 +254,13 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
   display: block;
   width: 100%;
   height: 100%;
-  /* Mandatory, not stylistic: the source may serve a different aspect than the
-     card, and `contain` would letterbox into the surface colour. */
+  /* Mandatory, not stylistic: the packer sized this box from the PAYLOAD ratio,
+     and the source may serve a differently cropped preview. */
   object-fit: cover;
   transition: transform 0.35s ease;
 }
 
-.nw-card:hover .nw-card-img {
+.nw-card-hit:hover .nw-card-img {
   transform: scale(1.03);
 }
 
@@ -232,6 +275,11 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
   text-align: center;
   font-size: 11px;
   color: var(--text2);
+}
+
+.nw-card-broken-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- badges ----------
@@ -296,41 +344,88 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
   opacity: 0.85;
 }
 
-/* ---------- tags ---------- */
+/* ---------- tags ----------
+   Hangs under the plate in the band the packer reserved. One row, clipped rather
+   than wrapped: a wrapped second row would collide with the next card. */
 .nw-card-foot {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
-  min-width: 0;
-  padding: 0 2px;
+  height: 42px;
+  padding: 4px 2px 0;
+  overflow: hidden;
 }
 
 .nw-card-tag {
-  max-width: 100%;
+  min-width: 0;
+  max-width: 50%;
   padding: 2px 6px;
+  border: 0;
   border-radius: var(--radius-chip);
   background: var(--surface2);
   color: var(--text2);
+  font-family: inherit;
   font-size: 10px;
   line-height: 1.5;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.nw-card-tag:hover {
+  background: var(--surface3);
+  color: var(--text);
+}
+
+.nw-card-tag:focus-visible {
+  outline: 2px solid var(--v2c-primary);
+  outline-offset: 1px;
 }
 
 .nw-card-tag--more {
+  flex-shrink: 0;
   background: transparent;
   border: 1px solid var(--border);
+  cursor: default;
+}
+
+.nw-card-src {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: var(--radius-chip);
+  color: var(--text2);
+  transition: color var(--transition), background var(--transition);
+}
+
+.nw-card-src:hover {
+  color: var(--text);
+  background: var(--surface2);
+}
+
+.nw-card-src:focus-visible {
+  outline: 2px solid var(--v2c-primary);
+  outline-offset: 1px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nw-card,
   .nw-card-media,
-  .nw-card-img {
+  .nw-card-img,
+  .nw-card-tag,
+  .nw-card-src {
     transition: none;
   }
 
-  .nw-card:hover,
-  .nw-card:hover .nw-card-img {
+  .nw-card-hit:hover .nw-card-img {
     transform: none;
   }
 }

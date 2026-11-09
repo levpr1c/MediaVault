@@ -1,37 +1,44 @@
 <script setup lang="ts">
 /**
- * The three controls — period, AI, mode — as three segmented groups.
+ * The two controls — period and AI — as two segmented groups.
+ *
+ * ── WHERE THE MODE GROUP WENT ───────────────────────────────────────────────
+ * There used to be a third group: "window" vs "new since last visit". Both halves
+ * are gone, and not for space reasons. The cut-off is no longer a choice the
+ * reader makes — the server derives it from the owner's own library — so a control
+ * offering "don't do that" would be a control that changes nothing, which is the
+ * one thing this file's own header already refuses.
+ *
+ * ── WHY THE PERIOD GROUP GOES QUIET WHEN THE LIBRARY ANSWERED ───────────────
+ * `period` survives only as the FALLBACK for a tag whose local files carry no post
+ * date. When `watermark.source === 'library'` the server ignores it entirely, so
+ * the group is disabled AND says why. It is `aria-disabled` + no-ops rather than
+ * native `disabled`, so it stays legible and can still explain itself (the same
+ * idiom the mode group used).
  *
  * ── WHY SEGMENTED BUTTONS AND NOT A `<select>` ──────────────────────────────
- * There are 4 / 3 / 2 options, all of them short, and every one changes a request
- * the reader is watching land. A native select hides the alternatives behind a
- * click and reports the choice only after the list closes; a segmented row shows
- * the whole domain, so "what else can I ask for" is answerable without opening
- * anything. This is the same shape the gallery toolbar uses for density/grid.
+ * There are 4 / 3 options, all short, and every one changes a request the reader
+ * is watching land. A native select hides the alternatives behind a click and
+ * reports the choice only after the list closes; a segmented row shows the whole
+ * domain, so "what else can I ask for" is answerable without opening anything.
  *
  * ── WHY `aria-pressed` AND NOT `role="radio"` ───────────────────────────────
  * These are toggles that fire immediately — there is no form, no confirm step,
  * and every state is already the applied state. `aria-pressed` describes that
  * exactly; a radiogroup would announce a selection model with no submit.
- *
- * ── WHY THE PERIOD GROUP CAN GO QUIET ───────────────────────────────────────
- * In `since` mode the server ignores the window entirely (it filters on the
- * watermark). Disabling the group is the honest rendering: a live control that
- * changes nothing is worse than a disabled one that says so. It is `inert` in
- * behaviour (`aria-disabled` + no-ops), not `disabled`, so it stays legible and
- * still explains itself.
  */
 
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { AiFilter, Mode, Period } from '../types'
-import { AI_FILTERS, MODES, PERIODS } from '../types'
+import type { AiFilter, Period } from '../types'
+import { AI_FILTERS, PERIODS } from '../types'
 
 const props = defineProps<{
   period: Period
   ai: AiFilter
-  mode: Mode
+  /** True when the server's cut-off came from the library, so the window is unused. */
+  periodLocked: boolean
 }>()
 
 const { t } = useI18n()
@@ -49,36 +56,22 @@ const aiLabels = computed<Record<AiFilter, string>>(() => ({
   only: t('mv.new.aiOnly'),
 }))
 
-const modeLabels = computed<Record<Mode, string>>(() => ({
-  period: t('mv.new.modePeriod'),
-  since: t('mv.new.modeSince'),
-}))
-
-/** One line describing what the CURRENT mode does — the control explains itself. */
-const modeHint = computed<string>(() =>
-  props.mode === 'since' ? t('mv.new.modeSinceHint') : t('mv.new.modePeriodHint'),
-)
-
 const emit = defineEmits<{
   'update:period': [period: Period]
   'update:ai': [ai: AiFilter]
-  'update:mode': [mode: Mode]
 }>()
 
-/** `since` mode makes the window meaningless; the group reflects that. */
-const periodLocked = (): boolean => props.mode === 'since'
-
 function choosePeriod(next: Period): void {
-  if (periodLocked()) return
+  if (props.periodLocked) return
   emit('update:period', next)
 }
 </script>
 
 <template>
   <div class="nw-controls">
-    <div class="nw-group" role="group" :aria-label="t('mv.new.periodLabel')" :aria-disabled="periodLocked()">
+    <div class="nw-group" role="group" :aria-label="t('mv.new.periodLabel')" :aria-disabled="periodLocked">
       <span class="nw-caps">{{ t('mv.new.periodLabel') }}</span>
-      <div class="nw-seg" :data-locked="periodLocked() ? 'true' : undefined" data-testid="nw-period">
+      <div class="nw-seg" :data-locked="periodLocked ? 'true' : undefined" data-testid="nw-period">
         <button
           v-for="value in PERIODS"
           :key="value"
@@ -86,11 +79,11 @@ function choosePeriod(next: Period): void {
           type="button"
           :data-value="value"
           :aria-pressed="value === period"
-          :aria-disabled="periodLocked()"
+          :aria-disabled="periodLocked"
           @click="choosePeriod(value)"
         >{{ periodLabels[value] }}</button>
       </div>
-      <p v-if="periodLocked()" class="nw-note" data-testid="nw-period-locked">{{ t('mv.new.periodLockedHint') }}</p>
+      <p v-if="periodLocked" class="nw-note" data-testid="nw-period-locked">{{ t('mv.new.periodFromLibraryHint') }}</p>
     </div>
 
     <div class="nw-group" role="group" :aria-label="t('mv.new.aiLabel')">
@@ -106,22 +99,6 @@ function choosePeriod(next: Period): void {
           @click="emit('update:ai', value)"
         >{{ aiLabels[value] }}</button>
       </div>
-    </div>
-
-    <div class="nw-group" role="group" :aria-label="t('mv.new.modeLabel')">
-      <span class="nw-caps">{{ t('mv.new.modeLabel') }}</span>
-      <div class="nw-seg nw-seg--wide" data-testid="nw-mode">
-        <button
-          v-for="value in MODES"
-          :key="value"
-          class="nw-seg-btn"
-          type="button"
-          :data-value="value"
-          :aria-pressed="value === mode"
-          @click="emit('update:mode', value)"
-        >{{ modeLabels[value] }}</button>
-      </div>
-      <p class="nw-note" data-testid="nw-mode-hint">{{ modeHint }}</p>
     </div>
   </div>
 </template>
@@ -201,14 +178,6 @@ function choosePeriod(next: Period): void {
 .nw-seg[data-locked='true'] .nw-seg-btn:hover {
   background: transparent;
   color: var(--text2);
-}
-
-/* Mode labels are sentences ("New since last visit"), so the two segments get
-   room to breathe instead of being squeezed to 50% of a narrow rail. */
-.nw-seg--wide .nw-seg-btn {
-  padding: 6px 6px;
-  font-size: 11px;
-  line-height: 1.25;
 }
 
 .nw-note {

@@ -21,6 +21,8 @@ from .media_helpers import (
     compute_md5,
     find_file_in_db,
 )
+from .content_search_download import resolve_r34_post_stamp
+from .db_index import coerce_post_date, coerce_post_id
 
 log = get_logger(__name__)
 
@@ -170,6 +172,12 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
         log.info('fetch', path=rel_path, md5=md5, r34=len(r34_tags), dan=len(dan_tags))
     r34_map = cast(dict, r34_result)
     dan_map = cast(dict, dan_result)
+    # Post identity, derived from the payloads above — no extra request. rule34
+    # answers with `change` (it has no `created_at`), danbooru with `created_at`;
+    # `resolve_r34_post_stamp` owns that asymmetry. Consumers write these into
+    # `files.post_id` / `files.post_date`; a miss stays None so the row keeps
+    # NULL instead of borrowing the download time.
+    r34_stamp = resolve_r34_post_stamp(r34_result) if isinstance(r34_result, dict) else {}
     return {
         'r34': r34_map.get('tags', []),
         'r34_image': r34_map.get('file_url', ''),
@@ -185,5 +193,7 @@ async def fetch_file_tags(rel_path: str, filepath: str, settings: dict) -> dict:
         'dan_preview': dan_map.get('large_file_url', '') or dan_map.get('preview_url', ''),
         'db_tags': db_tags,
         'tag_categories': tag_categories,
-        'md5': md5
+        'md5': md5,
+        'post_id': r34_stamp.get('post_id') or coerce_post_id(dan_map.get('post_id')),
+        'post_date': r34_stamp.get('post_date') or coerce_post_date(dan_map.get('created_at')),
     }

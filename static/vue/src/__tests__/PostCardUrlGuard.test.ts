@@ -20,7 +20,9 @@ const BASE: NewPost = {
   file_url: 'https://img.rule34.xxx/1.png',
   tags: ['solo'],
   score: 3,
-  created_at: '2026-11-01T00:00:00Z',
+  created_at: 1_761_955_200,
+  width: 1200,
+  height: 900,
   is_ai: false,
 }
 
@@ -34,23 +36,25 @@ function mountCard(url: string) {
 describe('PostCard href guard', () => {
   it('keeps a normal http(s) post URL', () => {
     const wrapper = mountCard('https://danbooru.donmai.us/posts/42')
-    expect(wrapper.get('[data-testid="nw-card"]').attributes('href')).toBe(
+    // The card itself opens the lightbox now; the post page lives in the foot's
+    // dedicated anchor, which is the href this guard is about.
+    expect(wrapper.get('[data-testid="nw-card-source-link"]').attributes('href')).toBe(
       'https://danbooru.donmai.us/posts/42',
     )
   })
 
   it('renders a javascript: URL as an inert #', () => {
     const wrapper = mountCard('javascript:alert(document.cookie)')
-    expect(wrapper.get('[data-testid="nw-card"]').attributes('href')).toBe('#')
+    expect(wrapper.get('[data-testid="nw-card-source-link"]').attributes('href')).toBe('#')
   })
 
   it('renders a data: URL as an inert #', () => {
     const wrapper = mountCard('data:text/html,<script>alert(1)</script>')
-    expect(wrapper.get('[data-testid="nw-card"]').attributes('href')).toBe('#')
+    expect(wrapper.get('[data-testid="nw-card-source-link"]').attributes('href')).toBe('#')
   })
 
   it('renders an empty URL as an inert #', () => {
     const wrapper = mountCard('')
-    expect(wrapper.get('[data-testid="nw-card"]').attributes('href')).toBe('#')
+    expect(wrapper.get('[data-testid="nw-card-source-link"]').attributes('href')).toBe('#')
   })
 })

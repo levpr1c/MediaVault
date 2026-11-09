@@ -13,6 +13,8 @@ Contract:
 - Computes auto tags + stat + dimensions + aspect-ratio tag + merged tags.
 - UPDATE path merges with existing tags; INSERT path adds phash for images.
 - source_site stamped on INSERT, backfilled (COALESCE) on UPDATE; never commits.
+- post_date / post_id are written on INSERT and backfilled (COALESCE) on
+  UPDATE — see ``coerce_post_date`` for why a missing date stays NULL.
 - file_tags rows written ONLY when file_tags list is passed
   (dl_file and the single-file block never wrote them).
 - Never commits — the caller owns the session.
@@ -22,6 +24,7 @@ Contract:
 import os
 import re
 import time
+from datetime import UTC, datetime
 
 from sqlalchemy import text
 
@@ -48,6 +51,11 @@ _RAW_SOURCE_TO_SITE = {
     'realbooru': 'realbooru', 'gelbooru': 'gelbooru', 'e621': 'e621',
     'joyreactor': 'joyreactor',
 }
+
+#: Epoch values above this are milliseconds, not seconds. 1e11 seconds is the
+#: year 5138, 1e11 milliseconds is 1973 — nothing a booru can publish, so the
+#: two scales cannot be confused. See ``coerce_post_date``.
+_EPOCH_MS_THRESHOLD = 100_000_000_000
 
 
 def meta_only_tags(tags: str | None) -> str:
@@ -79,6 +87,80 @@ def meta_only_tags(tags: str | None) -> str:
     return ','.join(kept)
 
 
+def coerce_post_date(value):
+    """Normalise a source post date to unix SECONDS, or ``None``.
+
+    ── WHY THIS REFUSES TO GUESS ───────────────────────────────────────────────
+    The column exists so that "what's new" can cut at the newest POST the owner
+    already has, instead of at the newest FILE. Those two are not the same
+    instant and they never can be: a file is downloaded after its post is
+    published, so ``mtime`` is always LATER than the post date. Substituting one
+    for the other would silently hide every post published between the upload
+    and the download — the exact defect the column was added to remove. So any
+    value this function cannot read confidently answers ``None`` and the row
+    keeps ``post_date IS NULL``; ``search_v2`` reports ``watermark_source:
+    'period'`` when that leaves it without a date, rather than pretending.
+
+    Accepted, because these are the shapes the sources actually serve:
+      * ``int`` / ``float`` epoch seconds (rule34 ``change``, nhentai
+        ``upload_date``, danbooru ``created_at`` after JSON parse);
+      * epoch MILLISECONDS — anything past ``_MS_THRESHOLD`` is divided by 1000
+        (a 1970-second date is impossible for a booru post, a 1970-millisecond
+        one is 55 years out, so the split is unambiguous);
+      * ISO-8601 strings (danbooru / yande.re ``created_at``), with or without
+        ``Z``, naive treated as UTC;
+      * ``datetime`` (JoyReactor's ``Post.created_at``), naive treated as UTC.
+
+    Rejected: ``0``/negative (no source sends a real post dated 1970, and 0 is
+    what a ``.get()`` default produces — that is "absent", not a date), bools
+    (``True`` is not a timestamp), and every unparseable string.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo else value.replace(tzinfo=UTC)
+        try:
+            epoch = int(dt.timestamp())
+        except (OverflowError, OSError, ValueError):
+            return None
+        return epoch if epoch > 0 else None
+    if isinstance(value, (int, float)):
+        number = int(value)
+        if number > _EPOCH_MS_THRESHOLD:
+            number //= 1000
+        return number if number > 0 else None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return coerce_post_date(int(raw))
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+    except ValueError:
+        for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d'):
+            try:
+                dt = datetime.strptime(raw, fmt).replace(tzinfo=UTC)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    epoch = int(dt.timestamp())
+    return epoch if epoch > 0 else None
+
+
+def coerce_post_id(value):
+    """Post id as a stripped string, or ``None``. Never invented, never numeric."""
+    if value is None or isinstance(value, bool):
+        return None
+    raw = str(value).strip()
+    return raw or None
+
+
 def canonical_source_site(raw_source):
     """Map a raw download `source` to canonical `files.source_site`.
 
@@ -103,7 +185,8 @@ def canonical_source_site(raw_source):
 
 async def index_downloaded_file(session, *, rel_path, target_path, ftype, existing,
                                 extra_tags='', file_tags=None, folder_map=None,
-                                include_mtime=True, dims_always=False, source=None):
+                                include_mtime=True, dims_always=False, source=None,
+                                post_date=None, post_id=None):
     """Index one downloaded file into files (+ optionally file_tags).
 
     existing: row-mapping with ['tags']/.get('width'/'height'), or None
@@ -119,8 +202,16 @@ async def index_downloaded_file(session, *, rel_path, target_path, ftype, existi
         'realbooru', 'gelbooru', 'e621', 'joyreactor', or any other source id).
         Canonicalized via canonical_source_site(); None (default) preserves
         the old behavior for callers that don't pass a site.
+    post_date: the SOURCE's publication time for this file (epoch seconds, ISO
+        string, ms epoch or datetime — normalised by ``coerce_post_date``).
+        ``None`` (default) stores NULL: callers that do not know the post must
+        not pass ``mtime`` instead. Read by ``services.search_v2`` to derive the
+        "what's new" watermark.
+    post_id: the post this file came from, same source. ``None`` stores NULL.
     """
     site = canonical_source_site(source)
+    stamp_date = coerce_post_date(post_date)
+    stamp_id = coerce_post_id(post_id)
     if isinstance(extra_tags, str):
         extra_iter = (t.strip() for t in extra_tags.split(','))
     else:
@@ -160,6 +251,15 @@ async def index_downloaded_file(session, *, rel_path, target_path, ftype, existi
             # tell NULL from set — SQL-side backfill is the safe form.)
             sql += ', source_site=COALESCE(source_site, :source_site)'
             params['source_site'] = site
+        if stamp_date is not None:
+            # Same backfill-only shape as source_site, for the same reason: the
+            # UPDATE path also fires for a re-download whose caller could not
+            # read a date, and NULL must not erase a date already stored.
+            sql += ', post_date=COALESCE(post_date, :post_date)'
+            params['post_date'] = stamp_date
+        if stamp_id is not None:
+            sql += ', post_id=COALESCE(post_id, :post_id)'
+            params['post_id'] = stamp_id
         # site None (unknown source) → column untouched here; backfill-at-scan
         # via infer_site_from_path() owns it. content_rating is never written
         # here (unavailable at write time — recon branch A verdict).
@@ -168,12 +268,12 @@ async def index_downloaded_file(session, *, rel_path, target_path, ftype, existi
     else:
         phash = compute_dhash(target_path) if ftype == 'image' else ''
         await session.execute(
-            text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, source_site) '
-                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :source_site)'),
+            text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, folder_type, phash, source_site, post_date, post_id) '
+                 'VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :folder_type, :phash, :source_site, :post_date, :post_id)'),
             {'path': rel_path, 'name': os.path.basename(rel_path), 'type': ftype, 'size': stat.st_size,
              'mtime': int(stat.st_mtime), 'tags': merged, 'width': w, 'height': h,
              'created_at': int(time.time()), 'folder_type': folder_type, 'phash': phash,
-             'source_site': site}
+             'source_site': site, 'post_date': stamp_date, 'post_id': stamp_id}
         )
     # `file_tags` is NO LONGER WRITTEN (2026-11-04). Nothing in the app ever read it
     # back — ten writers, zero SELECTs, and the live table holds 0 rows — so every

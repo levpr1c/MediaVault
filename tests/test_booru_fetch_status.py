@@ -93,6 +93,12 @@ async def test_a_200_with_tags_is_unchanged(install_transport):
     GREEN before the change and GREEN after it. This is the counterweight: if a
     later edit folds the `'error'` key into the success path, or drops any of
     these keys, this fails.
+
+    `post_id` / `created_at` are the ONE deliberate addition since (search v2
+    writes them to `files.post_date`/`files.post_id` at download time, so the
+    "what's new" watermark needs no second request). They are empty strings here
+    because this fixture's post carries neither — which is exactly the NULL
+    policy: absent stays absent.
     """
     def handler(request):
         return httpx.Response(200, json=[_danbooru_post()])
@@ -110,6 +116,8 @@ async def test_a_200_with_tags_is_unchanged(install_transport):
         'file_url': 'https://example.test/original.jpg',
         'large_file_url': 'https://example.test/large.jpg',
         'preview_file_url': 'https://example.test/preview.jpg',
+        'post_id': '',
+        'created_at': '',
         'source': 'danbooru',
     }
     assert 'error' not in out, "the success shape must not grow the discriminator"
@@ -135,6 +143,10 @@ async def test_a_200_with_tags_is_unchanged_on_rule34(install_transport):
         'file_url': 'https://example.test/r34.jpg',
         'preview_url': 'https://example.test/r34_prev.jpg',
         'tag_info': {'bfs_r34_a': 'artist'},
+        # rule34 serves no `created_at` at all — `changed_at` is its only date.
+        'post_id': '',
+        'changed_at': None,
+        'created_at': '',
     }
     assert 'error' not in out, "the success shape must not grow the discriminator"
 

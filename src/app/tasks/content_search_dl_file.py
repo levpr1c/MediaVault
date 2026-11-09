@@ -18,7 +18,8 @@ from backends.hentaichan.transport import DEFAULT_BASE_URL as _HENTAICHAN_BASE_U
 _SOURCE_REFERER = {'hentaichan': f'{_HENTAICHAN_BASE_URL}/'}
 
 
-async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict, post_id: str = ''):
+async def bg_download_file(url: str, source: str, tags_str: str, tags_by_category: dict, post_id: str = '',
+                           post_date=None):
     """Download helper that returns dict or raises on error."""
     s = load_settings()
     media_dir = s.get('media_dir', '')
@@ -63,6 +64,18 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
         was_downloaded = True
 
     if tags_str:
+        # ── Post identity, resolved BEFORE the row is written ───────────────────
+        # rule34's date comes from the same keyed lookup the category step below
+        # already makes (`_ensure_r34_download_categories`), so it is resolved
+        # once, here, and used for both. Every other source's date comes in with
+        # the search payload the caller already has (`post_date` argument) —
+        # never from `mtime`, which is the download time and always later than
+        # the post.
+        stamp = {'post_id': None, 'post_date': None}
+        if raw_source.strip().lower() in ('r34', 'rule34'):
+            stamp = await _ensure_r34_download_categories(
+                source=raw_source, tags=tags_str, post_id=post_id,
+                settings=s, target_path=target_path)
         rel_path = os.path.relpath(target_path, media_dir)
         existing = await find_file_in_db(rel_path)
         ext = os.path.splitext(target_path)[1].lower()
@@ -75,7 +88,9 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
                 session, rel_path=rel_path, target_path=target_path, ftype=ftype,
                 existing=existing, extra_tags=tags_str,
                 folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=True, source=raw_source)
+                include_mtime=True, source=raw_source,
+                post_id=post_id or stamp.get('post_id'),
+                post_date=post_date if post_date is not None else stamp.get('post_date'))
             await session.commit()
 
     # E621 ships the same native buckets (tag_artist/tag_character/...) as
@@ -90,9 +105,5 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
         cat_source = 'e621' if source.lower() == 'e621' else 'danbooru'
         await _ensure_categories(dr, source=cat_source)
 
-    if raw_source.strip().lower() in ('r34', 'rule34'):
-        await _ensure_r34_download_categories(
-            source=raw_source, tags=tags_str, post_id=post_id,
-            settings=s, target_path=target_path)
-
-    return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str)}
+    return {'path': target_path, 'exists': not was_downloaded, 'tags_saved': bool(tags_str),
+            'post_id': post_id or stamp.get('post_id'), 'post_date': post_date if post_date is not None else stamp.get('post_date')}

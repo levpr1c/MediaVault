@@ -1,12 +1,17 @@
 """Search v2 routes — the "new posts by tag" reading page.
 
-Four endpoints, all behind ``require_auth`` because they read the owner's own
+Three endpoints, all behind ``require_auth`` because they read the owner's own
 library or spend the owner's source traffic:
 
 * ``GET  /api/new/top-tags``  — category-spread local tag strip
 * ``GET  /api/new/tags``      — local tag search with local counts
-* ``GET  /api/new/posts``     — new posts from the external sources
-* ``POST /api/new/advance``   — move the per-tag/per-source watermark
+* ``GET  /api/new/posts``     — everything published for a tag after the newest
+  post the owner already owns
+
+There is deliberately NO "mark as seen" endpoint: the cut-off is derived from
+``files.post_date`` (written by the download paths), not from a button. The
+``search_watermarks`` table keeps its rows — schema rule — but nothing reads or
+writes it any more.
 
 Business logic lives in ``services/search_v2.py``. Nothing here touches the
 existing content-search endpoints.
@@ -20,11 +25,11 @@ from ..logging_setup import get_logger
 from ..services.search_v2 import (
     DEFAULT_TAG_SEARCH,
     DEFAULT_TOP_TAGS,
+    MAX_PAGE_SIZE,
     MAX_TAG_LENGTH,
     MAX_TAG_SEARCH,
     MAX_TOP_TAGS,
-    SUPPORTED_SOURCES,
-    advance_watermark,
+    NEW_PAGE_SIZE,
     fetch_new_posts,
     normalize_source_ids,
     search_local_tags,
@@ -37,7 +42,6 @@ new_search_router = APIRouter()
 
 _PERIODS = {'day', 'week', 'month', 'all'}
 _AI_MODES = {'exclude', 'include', 'only'}
-_MODES = {'period', 'since'}
 
 
 def _int_param(request: Request, name: str, default: int, low: int, high: int) -> int:
@@ -67,10 +71,12 @@ async def api_new_tags(request: Request, user: dict = Depends(require_auth)):
 
 @new_search_router.get('/api/new/posts', response_model=dict)
 async def api_new_posts(request: Request, user: dict = Depends(require_auth)):
-    """Search the selected sources for new posts of one tag.
+    """Everything published for one tag after the newest post the owner owns.
 
     ``sources`` defaults to rule34,danbooru; unknown sources are reported in
-    ``errors`` rather than failing the whole request.
+    ``errors`` rather than failing the whole request. ``period`` is the FALLBACK
+    window used only when the library has no dated file for this tag — the
+    response says which of the two applied in ``watermark.source``.
     """
     tag = (request.query_params.get('tag') or '').strip()
     if not tag:
@@ -83,9 +89,8 @@ async def api_new_posts(request: Request, user: dict = Depends(require_auth)):
     ai_mode = (request.query_params.get('ai') or 'exclude').strip().lower()
     if ai_mode not in _AI_MODES:
         return JSONResponse(status_code=400, content={'error': 'invalid_ai_mode'})
-    mode = (request.query_params.get('mode') or 'period').strip().lower()
-    if mode not in _MODES:
-        return JSONResponse(status_code=400, content={'error': 'invalid_mode'})
+    page = _int_param(request, 'page', 1, 1, 10_000)
+    per_page = _int_param(request, 'per_page', NEW_PAGE_SIZE, 1, MAX_PAGE_SIZE)
 
     source_ids = normalize_source_ids(request.query_params.get('sources') or 'rule34,danbooru')
     log.debug(
@@ -94,39 +99,10 @@ async def api_new_posts(request: Request, user: dict = Depends(require_auth)):
         sources=source_ids,
         period=period,
         ai=ai_mode,
-        mode=mode,
+        page=page,
+        per_page=per_page,
         user=user.get('username', ''),
     )
-    return await fetch_new_posts(tag, source_ids, period=period, ai_mode=ai_mode, mode=mode)
-
-
-@new_search_router.post('/api/new/advance', response_model=dict)
-async def api_new_advance(request: Request, user: dict = Depends(require_auth)):
-    """Upsert the watermark for (tag, source). It only moves forward."""
-    data = await request.json()
-    if not isinstance(data, dict):
-        return JSONResponse(status_code=400, content={'error': 'no_data'})
-    tag = str(data.get('tag') or '').strip()
-    source = str(data.get('source') or '').strip().lower()
-    if not tag:
-        return JSONResponse(status_code=400, content={'error': 'tag_required'})
-    if len(tag) > MAX_TAG_LENGTH:
-        return JSONResponse(status_code=400, content={'error': 'tag_too_long'})
-    if source not in SUPPORTED_SOURCES:
-        return JSONResponse(status_code=400, content={'error': 'unsupported_source'})
-    try:
-        last_id = int(data.get('last_id'))
-    except (TypeError, ValueError):
-        return JSONResponse(status_code=400, content={'error': 'invalid_last_id'})
-    if last_id < 0:
-        return JSONResponse(status_code=400, content={'error': 'invalid_last_id'})
-
-    await advance_watermark(tag, source, last_id)
-    log.debug(
-        '[SearchV2] advance',
-        tag=tag[:80],
-        source=source,
-        last_id=last_id,
-        user=user.get('username', ''),
+    return await fetch_new_posts(
+        tag, source_ids, period=period, ai_mode=ai_mode, page=page, per_page=per_page,
     )
-    return {'ok': True}

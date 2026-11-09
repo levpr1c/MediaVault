@@ -123,6 +123,13 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
     tags_str = (data.get('tags') or '').strip()
     tags_by_category = data.get('tags_by_category') or {}
     post_id = str(data.get('post_id') or data.get('id') or '').strip()
+    # The post's publication date, straight from the search payload the caller
+    # is already holding (`created_at` is what every booru result carries). It
+    # lands in `files.post_date`, which is what derives the "what's new"
+    # watermark — so an absent value stays absent instead of being replaced by
+    # the download time. sources that cannot supply it (the caller omits the
+    # key) simply store NULL.
+    post_date = data.get('post_date', data.get('created_at'))
     log.debug(
         '[ContentSearch] download_async',
         source=source,
@@ -133,7 +140,8 @@ async def api_content_search_download_async(request: Request, user: dict = Depen
         log.debug('[ContentSearch] download_async: missing url or source, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing url or source'})
 
-    task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category, post_id)
+    task_id = start_background_task('single', bg_download_file, url, source, tags_str, tags_by_category, post_id,
+                                    post_date)
     log.debug('[ContentSearch] download_async: started', task_id=task_id, source=source)
     from ..services import metrics
     metrics.record_download(source)

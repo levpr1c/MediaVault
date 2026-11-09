@@ -32,6 +32,7 @@ import { computed, type ComponentPublicInstance, type CSSProperties } from 'vue'
 
 import type { GalleryStyleMode } from '@/shared/galleryCardStyle'
 import { isSfwMasked } from '@/shared/sfw'
+import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/shared/tagSelect'
 
 import { originalUrl, previewUrl } from '../core/data/media'
 import type { Placement } from '../core/layout/masonry'
@@ -51,6 +52,7 @@ import {
   galleryChipLines,
 } from './use-gallery-card-style'
 import TileBackdrop from './TileBackdrop.vue'
+import { t } from './gallery-i18n'
 
 const props = withDefaults(defineProps<{
   /** The row this tile renders. Never a subset — the grid passes `paged`. */
@@ -271,6 +273,28 @@ const sfwMasked = computed<boolean>(() => isSfwMasked(props.item.path, 'tile'))
 /** One activation, one meaning: open this tile in the shared lightbox. */
 function onActivate(): void {
   emit('open', props.placement.index)
+}
+
+/**
+ * ── A CHIP CLICK IS NOT A TILE CLICK (2026-11-09) ───────────────────────────
+ * The owner's rule: «нажал на тег — … плюс тег выделяется … Можно выбрать
+ * несколько». So a click on a caption chip MARKS the tag for the shared search
+ * selection and must not open the viewer — a reader picking two chips off two
+ * tiles would otherwise be thrown into the lightbox on the first one.
+ *
+ * `.stop` is what makes that true: the strip lives INSIDE `BUTTON.gv-tile`, and a
+ * chip is a `<button type="button">` of its own (the brief's contract — every chip
+ * is a real control with `aria-pressed`). Nested buttons are invalid per the HTML
+ * *content model*, but not per the DOM: Vue compiles this template to
+ * `createElement` calls, never through the HTML parser, so the tree is built
+ * exactly as written and both controls get their own hit area and tab stop. The
+ * DOM-level nesting is the only structure available while the tile itself must
+ * stay `<button class="gv-tile">` — `GalleryUiFormControlFonts` and
+ * `GalleryUiTileCardStyleModes` both pin that element by regex, and the tile's
+ * single meaning ("open this") is what those suites protect.
+ */
+function onChipClick(tag: string): void {
+  toggleSelectedTag(tag)
 }
 
 /**
@@ -677,12 +701,18 @@ const metaStyle = computed<CSSProperties>(() =>
           the only member anything filters on.
         -->
         <span class="gv-chips" :ref="setStrip">
-          <span
+          <button
             v-for="chip in chips"
             :key="chip.tag"
             class="gv-chip"
+            type="button"
+            :data-tag="chip.tag"
+            :title="chip.tag"
+            :aria-label="t('mv.gallery.tagToggle', { tag: chip.tag })"
+            :aria-pressed="isTagSelected(chip.tag)"
             :style="{ '--gv-meta-colour': slotPaint(chip) }"
-          >{{ chip.label }}</span>
+            @click.stop="onChipClick(chip.tag)"
+          >{{ chip.label }}</button>
         </span>
       </span>
     </span>
@@ -1570,14 +1600,21 @@ const metaStyle = computed<CSSProperties>(() =>
     at 12px type inside an explicit `line-height: 12px` the glyph ink box is the
     line box, and the margin box below reserves 18px for it.
 
-    NOT PORTED, each with its reason: the sidebar's `border: none` and
-    `text-align: left` (`GallerySidebar.css:429-436`, `:453-470`) are repairs for a
-    `<button>` — a form control keeps `border: 2px outset ButtonBorder` and
-    `text-align: center` from the UA sheet whether the author wants them or not,
-    and THAT chip is a button. This one is a `<span>` and has neither; `.gv-tile`
-    already states `text-align: left` for its children. The sidebar's
-    `transition: opacity 0.15s ease` is a hover tint and this chip has no hover
-    state — the tile does, and the tile's own `transition` owns it.
+    NOW PORTED TOO, because this chip became a `<button>` (2026-11-09): the
+    sidebar's `border: none` and `text-align: left` (`GallerySidebar.css:429-436`,
+    `:453-470`) are repairs for a form control — a `<button>` keeps
+    `border: 2px outset ButtonBorder` and `text-align: center` from the UA sheet
+    whether the author wants them or not. The chip had to become a real control so
+    a reader can MARK a tag without opening the viewer (see `onChipClick`), so the
+    two repairs are now required here as well: without `border: none` the UA's 2px
+    outset edge lands INSIDE the 18px box this strip is measured at, and the
+    caption arithmetic silently gets 4px taller. `pointer-events: auto` is the
+    third: `.gv-meta` is `pointer-events: none` so the strip cannot swallow the
+    tile's own click, and a control that cannot receive a click is not one.
+
+    The sidebar's `transition: opacity 0.15s ease` stays unported — the state
+    change here is a paint swap on click, and motion is not this change's to add
+    (`GalleryUiFxMotionGates`).
 
     `GalleryTileChipSidebarGeometry.test.ts` asserts every one of these against the
     sidebar's OWN sheet rather than against a literal, so the two chips cannot
@@ -1587,6 +1624,9 @@ const metaStyle = computed<CSSProperties>(() =>
   padding: 2px 6px;
   font-size: 12px;
   font-weight: 400;
+  border: none;
+  text-align: left;
+  pointer-events: auto;
 
   /*
     The chip is an INLINE BLOCK, not a flex item. The 4px `gap` of the sidebar's
@@ -1668,6 +1708,37 @@ const metaStyle = computed<CSSProperties>(() =>
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* ── THE TWO CHIP STATES (2026-11-09) ────────────────────────────────────────
+   The base rule above is the SELECTED state and is byte-identical to what shipped
+   before — legibility transform included, so `GalleryUiAccessibilityFloor`'s 50%
+   assertion still reads the truth. The owner's rule is that an unmarked chip is
+   «цвет МЕНЕЕ насыщенный», so REST overrides exactly one declaration: the ratio the
+   ink is mixed toward white. 34% instead of 50% keeps the hue recognisable while
+   reading as "not chosen", and `background` follows automatically because it is a
+   `currentColor` mix — so the wash pales with the label instead of dimming it.
+
+   Contrast is IMPROVED by the move (more white in the ink = more luminance on the
+   dark plate), which is why the rest state needs no floor of its own here; the
+   numbers on the shared side live in `shared/tagChipStyle.ts`.
+
+   `[aria-pressed]` is the state carrier, and the ring plus 700 below are TWO
+   non-colour signals — the hard rule that colour is never the only cue. Same pair
+   the sidebar's chip already uses, so the wall and the panel agree. */
+.gv-chip:not([aria-pressed='true']) {
+  color: color-mix(in srgb, var(--gv-meta-colour, white) 26%, white);
+}
+
+.gv-chip[aria-pressed='true'] {
+  box-shadow: 0 0 0 1px currentColor;
+  font-weight: 700;
+}
+
+/* A chip is focusable, so it needs its own ring — the tile's is on the tile. */
+.gv-chip:focus-visible {
+  outline: 2px solid var(--focus-ring, currentColor);
+  outline-offset: 1px;
 }
 
 /*

@@ -5,6 +5,7 @@ import i18n from '../i18n'
 import FilesTab from '../content-mgmt/components/tabs/FilesTab.vue'
 import type { CategoryVm } from '../content-mgmt/components/tabs/tab-types'
 import type { GalleryFile, UseFileFiltersReturn } from '../content-mgmt/composables/useFileFilters'
+import { tagChipStyle } from '../shared/tagChipStyle'
 
 /* GAP-2: FilesTab 4-chip preview uses server-verbatim colors (shell's
  * /api/categories list via displayTags); lightbox open attaches
@@ -101,8 +102,13 @@ describe('GAP-2 FilesTab preview chips', () => {
     const chips = w.findAll('.tm-card-chips .cm-chip')
     expect(chips.length).toBeGreaterThan(0)
     const picasso = chips.find((c) => c.text() === 'picasso')!
-    // #0a0b0c → rgb(10, 11, 12); local artist fallback would be 255,68,68.
-    expect(picasso.attributes('style') ?? '').toMatch(/10,\s*11,\s*12/)
+    // The SERVER's colour is the source, not the local artist fallback (255,68,68).
+    // Since 2026-11-09 the chip renders its REST state too, where `shared/tagChipStyle`
+    // mutes the ink and lifts a colour that cannot clear 4.5:1 — `#0a0b0c` is one of
+    // those. So the expectation is the helper's answer for the SERVER colour; the
+    // second line still rules the fallback out, which is the property under test.
+    const REST = tagChipStyle('#0a0b0c', false)
+    expect(picasso.attributes('style') ?? '').toMatch(new RegExp(REST.color.replace('#', '')))
     expect(picasso.attributes('style') ?? '').not.toMatch(/255,\s*68,\s*68/)
     w.unmount()
   })
@@ -111,7 +117,8 @@ describe('GAP-2 FilesTab preview chips', () => {
     const w = mountTab([makeFile()], [], { picasso: 'artist' })
     await flushPromises()
     const picasso = w.findAll('.tm-card-chips .cm-chip').find((c) => c.text() === 'picasso')!
-    expect(picasso.attributes('style') ?? '').toMatch(/255,\s*68,\s*68/)
+    const REST = tagChipStyle('#ff4444', false)
+    expect(picasso.attributes('style') ?? '').toMatch(new RegExp(REST.color.replace('#', '')))
     w.unmount()
   })
 })

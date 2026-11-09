@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import LightboxPanel from '../components/LightboxPanel.vue'
+import { tagChipWash } from '../shared/tagChipStyle'
 
 /* ───── Mount helper ───── */
 function mountPanel(props: Record<string, unknown> = {}): VueWrapper {
@@ -55,8 +56,13 @@ describe('LightboxPanel.vue tagsByCategory prop', () => {
 
     const chip = wrapper.findAll('.tag-chip').find(c => c.text() === 'artist:a')!
     const style = chip.attributes('style') || ''
-    expect(style).toMatch(/ff4444|255,\s*68,\s*68/)
-    expect(style).toMatch(/rgba\(\s*255,\s*68,\s*68/)
+    // 2026-11-09: an UNSELECTED chip is the muted pair from `shared/tagChipStyle`
+    // — same hue, 55% of the chroma (`#d56e6e` for `#ff4444`) and 55% of the wash.
+    // The selected state is the group colour itself; both are asserted in
+    // `TagSelect.test.ts`, so this one now pins the rest state only.
+    const REST = tagChipWash('#ff4444', false, 0.08)
+    expect(style).toMatch(/d56e6e|213,\s*110,\s*110/)
+    expect(style.replace(/\s+/g, '')).toContain(REST.background.replace(/\s+/g, ''))
     // -webkit-text-stroke не сериализуется happy-dom (vendor-prefixed CSSOM property)
 
     wrapper.unmount()

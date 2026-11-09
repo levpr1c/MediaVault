@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ContentSearch from '../mediavault/components/ContentSearch.vue'
 import { resetDownloadGatesState } from '../mediavault/utils/shellAuth'
+import { tagChipWash } from '../shared/tagChipStyle'
 
 const mockNotify = vi.hoisted(() => vi.fn())
 
@@ -413,6 +414,11 @@ function inlineStyle(el: Element): string {
   return (el as HTMLElement).style.cssText
 }
 
+/** Whitespace-insensitive compare: happy-dom reformats `rgba(1,2,3,0.5)` on read. */
+function squash(value: string): string {
+  return value.replace(/\s+/g, '')
+}
+
 function strokeOf(el: Element): string {
   // happy-dom хранит vendor-prefixed WebkitTextStroke под ключом WebkitTextStroke,
   // но не сериализует его в cssText (см. LightboxPanel.test.ts)
@@ -448,10 +454,15 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     const labelStyle = inlineStyle(artistGroup.find('.cs-tag-group-label').element)
     expect(labelStyle).toMatch(/#ff4444|255,\s*68,\s*68/)
 
+    // 2026-11-09: a chip at REST is the muted pair from `shared/tagChipStyle.ts`
+    // — 55% of the chroma and 55% of the wash — so the literals are read off the
+    // helper rather than restated here. Both states clear 4.5:1; see
+    // `TagSelect.test.ts` for the table.
+    const REST_ARTIST = tagChipWash('#ff4444', false, 0.08)
     const chipStyleText = inlineStyle(artistGroup.find('.cs-tag-chip').element)
-    expect(chipStyleText).toMatch(/rgba\(255,\s*68,\s*68,\s*0\.08\)/)
-    expect(chipStyleText).toMatch(/#ff4444|255,\s*68,\s*68/)
-    expect(strokeOf(artistGroup.find('.cs-tag-chip').element)).toBe('0.5px #ff4444')
+    expect(squash(chipStyleText)).toContain(squash(REST_ARTIST.background))
+    expect(chipStyleText).toMatch(/#d56e6e|213,\s*110,\s*110/)
+    expect(strokeOf(artistGroup.find('.cs-tag-chip').element)).toBe(REST_ARTIST.WebkitTextStroke)
 
     const uncatChipStyle = inlineStyle(uncatGroup.find('.cs-tag-chip').element)
     expect(uncatChipStyle).not.toMatch(/rgba\(/)
@@ -482,9 +493,10 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     const labelStyle = inlineStyle(group.find('.cs-tag-group-label').element)
     expect(labelStyle).toMatch(/#ffaa00|255,\s*170,\s*0/)
 
+    const REST_ORANGE = tagChipWash('#ffaa00', false, 0.08)
     const chipStyleText = inlineStyle(group.find('.cs-tag-chip').element)
-    expect(chipStyleText).toMatch(/rgba\(255,\s*170,\s*0,\s*0\.08\)/)
-    expect(strokeOf(group.find('.cs-tag-chip').element)).toBe('0.5px #ffaa00')
+    expect(squash(chipStyleText)).toContain(squash(REST_ORANGE.background))
+    expect(strokeOf(group.find('.cs-tag-chip').element)).toBe(REST_ORANGE.WebkitTextStroke)
 
     wrapper.unmount()
   })
@@ -507,10 +519,13 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
       cat_colors: {},
     })
 
+    // `#888888` has no chroma to give up, so both states share the ink; only the
+    // wash and the `aria-pressed` ring/weight distinguish them.
+    const REST_GREY = tagChipWash('#888888', false, 0.08)
     const chipStyleText = inlineStyle(wrapper.find('.cs-tag-chip').element)
-    expect(chipStyleText).toMatch(/rgba\(136,\s*136,\s*136,\s*0\.08\)/)
+    expect(squash(chipStyleText)).toContain(squash(REST_GREY.background))
     expect(chipStyleText).toMatch(/#888/)
-    expect(strokeOf(wrapper.find('.cs-tag-chip').element)).toBe('0.5px #888')
+    expect(strokeOf(wrapper.find('.cs-tag-chip').element)).toBe(REST_GREY.WebkitTextStroke)
 
     wrapper.unmount()
   })

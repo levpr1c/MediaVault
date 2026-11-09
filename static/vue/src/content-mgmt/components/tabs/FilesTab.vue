@@ -30,7 +30,10 @@ import type { LightboxFile } from '../../../components/Lightbox.vue'
 import { isSfwMasked, revealFile } from '../../../shared/sfw'
 import SfwVeil from '../../../shared/sfw/SfwVeil.vue'
 import VideoBadge from '../common/VideoBadge.vue'
-import { CATEGORY_COLORS, chipStyle } from '../tagfetch/categoryColors'
+import { CATEGORY_COLORS } from '../tagfetch/categoryColors'
+// One chip paint for every surface that can mark a tag — see `shared/tagChipStyle`.
+import { tagChipStyle } from '@/shared/tagChipStyle'
+import { isSelected, toggleTag } from '@/shared/tagSelect'
 import { errorText, notify, parseTags, readApiError } from '../../utils'
 import type { CategoryVm } from './tab-types'
 import type { GalleryFile, UseFileFiltersReturn } from '../../composables/useFileFilters'
@@ -89,6 +92,15 @@ function catColor(cat: string): string {
 function tagColor(tag: string): string {
   const cat = props.tagCategoryMap[tag]
   return catColor(cat ?? '')
+}
+
+/**
+ * The chip's inline paint in its CURRENT state: muted at rest, the category
+ * colour once marked. One helper for the whole app, so this row cannot drift from
+ * the gallery, the lightbox or the search cards.
+ */
+function tagChipPaint(tag: string): Record<string, string> {
+  return tagChipStyle(tagColor(tag), isSelected(tag))
 }
 
 // ── File helpers / computed views ────────────────────────────────────────────
@@ -364,14 +376,22 @@ function activateCard(file: GalleryFile): void {
               <div class="tm-card-name" :title="item.name">{{ item.name }}</div>
 
               <div v-if="fileTagChips(item).length > 0" class="tm-card-chips">
-                <span
+                <!-- A real control since 2026-11-09: the click MARKS the tag for the
+                     shared search selection instead of doing nothing. `@click.stop`
+                     keeps the card's own selection gesture out of it. -->
+                <button
                   v-for="tag in fileTagChips(item)"
                   :key="tag"
-                  class="cm-chip cm-chip--static"
-                  :style="chipStyle(tagColor(tag))"
+                  type="button"
+                  class="cm-chip cm-chip--static cm-chip--tag"
+                  :data-tag="tag"
+                  :aria-pressed="isSelected(tag)"
+                  :aria-label="t('cm.tags.markForSearch', { tag })"
+                  :style="tagChipPaint(tag)"
+                  @click.stop="toggleTag(tag)"
                 >
                   {{ tag }}
-                </span>
+                </button>
               </div>
               <div v-else class="tm-card-notags">{{ t('cm.tags.noPageTags') }}</div>
             </div>

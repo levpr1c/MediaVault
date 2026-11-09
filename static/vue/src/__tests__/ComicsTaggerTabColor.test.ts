@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import i18n from '../i18n'
 import ComicsTaggerTab from '../content-mgmt/components/tabs/ComicsTaggerTab.vue'
+import { tagChipStyle } from '../shared/tagChipStyle'
 
 /* GAP-3: page-tag chips + suggestion colors resolve server-verbatim
  * (full categories list color wins; the local map is fallback only).
@@ -63,8 +64,14 @@ describe('GAP-3 ComicsTaggerTab tag colors', () => {
 
     const chip = document.body.querySelector('.cpv-tag-chip') as HTMLElement | null
     expect(chip).not.toBeNull()
-    // #0a0b0c → rgb(10, 11, 12); local artist fallback would be 255,68,68.
-    expect(chip!.style.cssText).toMatch(/10,\s*11,\s*12/)
+    // The SERVER's colour is the source, not the local artist fallback (255,68,68).
+    // Since 2026-11-09 the chip also renders its REST state, where the shared helper
+    // mutes the ink and lifts anything that cannot clear 4.5:1 — `#0a0b0c` is one of
+    // those, so the assertion compares against the helper's own answer for the
+    // server colour instead of its literal bytes. The property under test (server
+    // wins) is unchanged, and the second line still rules the fallback out.
+    const REST = tagChipStyle('#0a0b0c', false)
+    expect(chip!.style.cssText).toMatch(new RegExp(REST.color.replace('#', '')))
     expect(chip!.style.cssText).not.toMatch(/255,\s*68,\s*68/)
 
     const suggestion = document.body.querySelector('.cpv-tag-suggestion') as HTMLElement | null
@@ -93,7 +100,9 @@ describe('GAP-3 ComicsTaggerTab tag colors', () => {
 
     const chip = document.body.querySelector('.cpv-tag-chip') as HTMLElement | null
     expect(chip).not.toBeNull()
-    expect(chip!.style.cssText).toMatch(/255,\s*68,\s*68/)
+    // The local map's artist red, in its REST form (the chip is unselected here).
+    const REST = tagChipStyle('#ff4444', false)
+    expect(chip!.style.cssText).toMatch(new RegExp(REST.color.replace('#', '')))
 
     w.unmount()
   })

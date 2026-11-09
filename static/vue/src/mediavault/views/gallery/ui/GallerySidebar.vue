@@ -69,9 +69,15 @@
 //   prop-driven component would need a second edit to that file. `GalleryGrid`
 //   already reads the store directly; so does this.
 
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 
 import { useGalleryStore } from '../../../stores/useGallery'
+import {
+  clearSelection,
+  isSelected as isTagSelected,
+  tagSelection,
+  toggleTag as toggleSelectedTag,
+} from '@/shared/tagSelect'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
 import {
@@ -111,10 +117,59 @@ const groups = computed(() => sidebarGroups(store.items, store.categories))
 // one.
 onMounted(() => {
   void ensureCategoryMap()
+  /*
+   * THE PERSISTED FILTER ARRIVES AS A SELECTION. `store.selectedTags` is restored
+   * from prefs, so a reader who left the wall filtered comes back to a wall that is
+   * still filtered — and the chips have to SAY so. Without this seed the chips
+   * would paint at rest while `filtered` was narrowed, which is the one state this
+   * panel must never show: a filter with no chip pressed. Seeding also makes the
+   * lightbox's «Искать · N» honest for that reader.
+   */
+  for (const tag of store.selectedTags) {
+    if (!isTagSelected(tag)) toggleSelectedTag(tag)
+  }
 })
 
 function isSelected(tag: string): boolean {
-  return store.selectedTags.includes(tag)
+  return isTagSelected(tag)
+}
+
+/*
+ * ── ONE CLICK, TWO CONSEQUENCES, AND THEY ARE NOT THE SAME THING ────────────
+ * A chip click in THIS panel has always filtered the wall (`store.toggleTag`,
+ * persisted in prefs). Since 2026-11-09 it also MARKS the tag for the shared
+ * search selection, so the lightbox can carry it to `/mediavault/search`. Both
+ * happen on every click here, so the two sets can never disagree about a tag the
+ * panel itself changed.
+ *
+ * The sets are nevertheless separate objects, and that is deliberate: a click on
+ * a TILE's caption marks a tag without filtering the wall, because narrowing a
+ * 2832-tile wall out from under the reader's cursor while they pick a second tag
+ * is not a search, it is an ambush — and two tags that never co-occur would leave
+ * an empty wall instead of a selection.
+ *
+ * The one way they can drift is an external CLEAR: the lightbox's «Сбросить» and
+ * the post-navigation clear both empty the shared selection directly. The watch
+ * below re-converges them — the filter cannot outlive the selection it mirrors,
+ * because a wall filtered by nothing with no chip pressed is exactly the
+ * affordance bug this convergence prevents.
+ */
+function onChipClick(tag: string): void {
+  store.toggleTag(tag)
+  toggleSelectedTag(tag)
+}
+
+watch(
+  () => tagSelection.value.length,
+  (length) => {
+    if (length === 0 && store.selectedTags.length > 0) clearSelectionAndFilter()
+  },
+)
+
+/** Both halves, in the order that leaves no frame showing one without the other. */
+function clearSelectionAndFilter(): void {
+  store.clearTags()
+  clearSelection()
 }
 </script>
 
@@ -212,8 +267,8 @@ function isSelected(tag: string): boolean {
             :data-tag="chip.tag"
             :title="chip.tag"
             :aria-pressed="isSelected(chip.tag)"
-            :style="sidebarChipPaint(chip)"
-            @click="store.toggleTag(chip.tag)"
+            :style="sidebarChipPaint(chip, isSelected(chip.tag))"
+            @click="onChipClick(chip.tag)"
           >{{ chip.label }} <span class="gv-chip-count">({{ chip.count }})</span></button>
         </div>
 

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { CsResultWithSource } from '../hooks/useSearch'
-import { FALLBACK_CAT_COLORS, hexToRgba as _hexToRgba } from '../../shared/color'
+import { FALLBACK_CAT_COLORS } from '../../shared/color'
 import { proxiedCdnUrl } from '../../shared/cdnProxy'
 import { isSfwMasked, revealFile } from '../../shared/sfw'
+import { isSelected, toggleTag } from '../../shared/tagSelect'
+import { tagChipWash } from '../../shared/tagChipStyle'
 import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 
 /* ───────── Props / Emits ─────────
@@ -85,18 +87,20 @@ function getTruncatedTags(r: CsResultWithSource): string {
 /** hex (#rrggbb / #rgb) → rgba string, рецепт LightboxPanel.vue:50-55 + поддержка 3-значного hex */
 
 /**
- * Inline-стиль цветного чипа категории (Б7а): background rgba(color, 0.08) +
- * WebkitTextStroke 0.5px color + color — как в LightboxPanel.vue (без border).
- * Uncategorized — нейтральный (без инлайн-стиля).
+ * Клик по чипу — это ВЫБОР, а не открытие поста (2026-11-09, правило владельца:
+ * «нажал на тег — … плюс тег выделяется … Можно выбрать несколько»). Карточка —
+ * `<div @click>`, поэтому `.stop` обязателен: без него выбор тега открывал бы
+ * лайтбокс, и второй тег выбрать было бы уже негде.
  */
-function chipStyle(cat: string): Record<string, string> | undefined {
+function onChipClick(tag: string): void {
+  toggleTag(tag)
+}
+
+/** Paint of one chip in its CURRENT state — rest is muted, selected is the colour. */
+function chipPaint(cat: string, tag: string): Record<string, string> | undefined {
   if (cat === 'uncategorized') return undefined
   const color = props.catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888'
-  return {
-    color,
-    background: _hexToRgba(color, 0.08),
-    WebkitTextStroke: '0.5px ' + color,
-  }
+  return { ...tagChipWash(color, isSelected(tag), 0.08) } as unknown as Record<string, string>
 }
 
 function getSourceLabel(r: CsResultWithSource): string {
@@ -181,7 +185,17 @@ function getFileCount(r: CsResultWithSource): number {
             <span class="cs-tag-group-label" :style="{ color: catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888' }">
               {{ cat }}
             </span>
-            <span v-for="tag in tags.slice(0, 3)" :key="tag" class="cs-tag-chip" :style="chipStyle(cat)">{{ tag }}</span>
+            <button
+              v-for="tag in tags.slice(0, 3)"
+              :key="tag"
+              type="button"
+              class="cs-tag-chip"
+              :data-tag="tag"
+              :title="tag"
+              :aria-pressed="isSelected(tag)"
+              :style="chipPaint(cat, tag)"
+              @click.stop="onChipClick(tag)"
+            >{{ tag }}</button>
             <span v-if="tags.length > 3" class="cs-tag-more">+{{ tags.length - 3 }}</span>
           </div>
         </div>
@@ -328,14 +342,32 @@ function getFileCount(r: CsResultWithSource): number {
 
 .cs-tag-chip {
   font-size: 10px;
+  /* `font-family: inherit` because this chip is a `<button>` (2026-11-09): a form
+     control never inherits the UA family, and this card does not sit inside
+     `.gv-view`'s control rule. */
+  font-family: inherit;
+  font-weight: inherit;
+  line-height: 1.5;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--surface2, #2a2a2a);
   color: var(--text2, #aaa);
+  cursor: pointer;
   /* transparent border — цветные чипы больше не получают инлайн-border (как в
      лайтбоксе: rgba фон 0.08 + WebkitTextStroke 0.5px); border сохранён для
      стабильной высоты чипов между цветными и нейтральными */
   border: 1px solid transparent;
+}
+
+/* Selected: ring + weight, so the state has a non-colour carrier. */
+.cs-tag-chip[aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
+.cs-tag-chip:focus-visible {
+  outline: 2px solid var(--primary, #6366f1);
+  outline-offset: 1px;
 }
 
 .cs-tag-group {

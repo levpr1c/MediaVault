@@ -172,17 +172,20 @@ describe('tile chip · geometry is the sidebar chip’s, not a pill’s', () => 
     expect(declaration(CHIP, 'letter-spacing')).toBeNull()
   })
 
-  it('adds no border and no ad-hoc text-align — both are `<button>` repairs', () => {
-    // `GallerySidebar.css:429-436` and `:453-470` explain the sidebar's `border:
-    // none` and `text-align: left`: a `<button>` keeps `border: 2px outset
-    // ButtonBorder` and `text-align: center` from the UA sheet whether the author
-    // wants them or not. THIS chip is a `<span>`, which has neither. Porting the
-    // repairs would be two declarations defending against a UA sheet that does not
-    // apply — and the `.gv-tile` itself already states `text-align: left`
-    // (`GalleryTile.vue:552`) for its own children.
-    expect(declaration(CHIP, 'border')).toBeNull()
-    expect(declaration(CHIP, 'border-width')).toBeNull()
-    expect(declaration(CHIP, 'text-align')).toBeNull()
+  it('carries BOTH `<button>` repairs now that it is a button (2026-11-09)', () => {
+    // This assertion used to pin the repairs' ABSENCE, and it was right: the chip
+    // was a `<span>`, and a span has neither a UA border nor a UA text-align, so
+    // porting `GallerySidebar.css:429-436` / `:453-470` would have been two
+    // declarations defending against a sheet that never applies.
+    //
+    // The chip is a REAL `<button type="button">` now — a click marks the tag for
+    // the shared search selection, so it has to be a control — and that flips the
+    // premise. Both repairs are required, and `border` is not cosmetic: a UA
+    // `2px outset` edge inside this box would make every painted caption row 4px
+    // taller than `GALLERY_CHIP_ROW_HEIGHT` reserves. The sidebar's own values are
+    // still the reference, so the two chips stay in lockstep.
+    expect(declaration(CHIP, 'border')).toBe('none')
+    expect(declaration(CHIP, 'text-align')).toBe('left')
   })
 
   it('is still an inline-block top-aligned to its row', () => {

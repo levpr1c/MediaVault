@@ -481,6 +481,32 @@ a:hover {
   font-size: 11px;
 }
 
+/* ── A TAG CHIP IS A CONTROL (2026-11-09) ───────────────────────────────────
+   `.cm-chip--static` stays the READ-ONLY presentation for a tag that is merely
+   listed. `--tag` is the same box, made clickable: the click marks the tag for
+   the shared search selection (`shared/tagSelect.ts`), so the element is a real
+   `<button type="button">` with `aria-pressed`, and these three declarations are
+   its repairs. `border` is NOT one of them — `.cm-chip` already declares a
+   transparent 1px border, which is what keeps a coloured and a neutral chip the
+   same height. */
+.cm-chip--tag {
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+}
+
+.cm-chip--tag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Selected: ring + weight, so colour is never the only signal. The INK comes from
+   `shared/tagChipStyle.ts` inline, where it also carries the 4.5:1 floor. */
+.cm-chip--tag[aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
 /* Dense tier — the mockup's own chip (10px, 1px 6px). Cards in the scan hall
    are 220px wide, which is why the tagfetch results need the smaller cut. */
 .cm-chip--dense {

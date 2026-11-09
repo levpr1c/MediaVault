@@ -271,7 +271,11 @@ describe('tag labels · the DB key a filter runs on is never decoded', () => {
   it('the sidebar chip filters on `chip.tag` and renders `chip.label`', () => {
     const template = SIDEBAR.slice(SIDEBAR.indexOf('<template'), SIDEBAR.lastIndexOf('</template>'))
     expect(template).toMatch(/:data-tag="chip\.tag"/)
-    expect(template).toMatch(/store\.toggleTag\(chip\.tag\)/)
+    // The click still hands the RAW key to the store — it goes through
+    // `onChipClick` since 2026-11-09 (the click also marks the tag for the shared
+    // search selection), and that handler passes `tag` straight to `store.toggleTag`.
+    expect(template).toMatch(/@click="onChipClick\(chip\.tag\)"/)
+    expect(SIDEBAR).toMatch(/function onChipClick\(tag: string\)[\s\S]{0,200}store\.toggleTag\(tag\)/)
     expect(template).toMatch(/\{\{ chip\.label \}\}/)
     // The tile keys its `v-for` on the identity for the same reason.
     expect(TILE_CODE).toMatch(/:key="chip\.tag"/)

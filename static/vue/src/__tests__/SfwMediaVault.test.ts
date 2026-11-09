@@ -68,7 +68,9 @@ const POST: NewPost = {
   file_url: 'https://cdn.example.test/4711.full.jpg',
   tags: ['alpha', 'beta', 'gamma', 'delta'],
   score: 12,
-  created_at: '2026-01-02T03:04:05Z',
+  created_at: 1_767_323_645,
+  width: 1000,
+  height: 1500,
   is_ai: false,
 }
 
@@ -174,14 +176,14 @@ describe('sfw · the «Новое» results grid', () => {
     const w = mountPost()
     const key = `${POST.source}:${POST.id}`
 
-    const first = clickEvent(w.get('.nw-card').element)
+    const first = clickEvent(w.get('[data-testid="nw-card-open"]').element)
     await flushPromises()
-    expect(first.defaultPrevented, 'a masked card must not navigate away').toBe(true)
+    expect(first.defaultPrevented, 'a masked card must not open the media it is covering').toBe(true)
     expect(isSfwMasked(key)).toBe(false)
     expect(w.get('.nw-card').attributes('data-sfw-mask')).toBe('false')
     expect(w.find('[data-testid="sfw-veil"]').exists()).toBe(false)
 
-    const second = clickEvent(w.get('.nw-card').element)
+    const second = clickEvent(w.get('[data-testid="nw-card-open"]').element)
     await flushPromises()
     expect(second.defaultPrevented).toBe(false)
   })
@@ -191,7 +193,7 @@ describe('sfw · the «Новое» results grid', () => {
 
     expect(w.get('.nw-card').attributes('data-sfw-mask')).toBe('false')
     expect(w.find('[data-testid="sfw-veil"]').exists()).toBe(false)
-    const ev = clickEvent(w.get('.nw-card').element)
+    const ev = clickEvent(w.get('[data-testid="nw-card-open"]').element)
     expect(ev.defaultPrevented).toBe(false)
   })
 })

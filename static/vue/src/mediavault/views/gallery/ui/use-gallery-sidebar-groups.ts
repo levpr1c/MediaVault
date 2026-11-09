@@ -49,6 +49,7 @@ import { ref, type CSSProperties } from 'vue'
 import { shallowRef } from 'vue'
 
 import { requestJson } from '@/shared/api'
+import { tagChipWash } from '@/shared/tagChipStyle'
 
 import type { GalleryFile } from '../core/types'
 
@@ -544,7 +545,7 @@ export function hexToRgba(hex: string, alpha: number): string {
  * for it — a fabricated category colour would read as a taxonomy the endpoint
  * never returned. (With this seed every tag is covered; the branch is a guard.)
  */
-export function sidebarChipPaint(chip: SidebarChip): CSSProperties {
+export function sidebarChipPaint(chip: SidebarChip, selected = false): CSSProperties {
   const colour = chip.colour
   if (colour === undefined) {
     return {
@@ -556,13 +557,25 @@ export function sidebarChipPaint(chip: SidebarChip): CSSProperties {
       WebkitTextStroke: '0.5px var(--v2c-on-surface-variant)',
     }
   }
+  /*
+    THE TWO STATES COME FROM THE SHARED HELPER (2026-11-09). `tagChipWash` owns
+    the desaturate-then-lift arithmetic and the 4.5:1 floor; this function owns
+    only the box (12px type, `3px 7px`) and the fact that the paint is INLINE.
+    `CHIP_ALPHA` stays the call site's own number, which is the whole reason the
+    helper takes it as an argument instead of hardcoding one.
+
+    At rest the wash keeps 55% of that alpha and the ink drops to 55% chroma, so a
+    chip nobody has picked reads as "not chosen" without the label going dim —
+    see `shared/tagChipStyle.ts` for why opacity was rejected.
+  */
+  const wash = tagChipWash(colour, selected, CHIP_ALPHA)
   return {
     cursor: 'pointer',
     fontSize: '12px',
     padding: '3px 7px',
-    color: colour,
-    background: hexToRgba(colour, CHIP_ALPHA),
-    WebkitTextStroke: `0.5px ${colour}`,
+    color: wash.color,
+    background: wash.background,
+    WebkitTextStroke: wash.WebkitTextStroke,
   }
 }
 

@@ -142,7 +142,13 @@ describe('sidebar chips · what the alignment fix must not cost', () => {
     const tpl = templateOf('GallerySidebar.vue')
     expect(tpl).toMatch(/<button[\s\S]{0,240}class="gv-chip"[\s\S]{0,400}type="button"/)
     expect(tpl).toMatch(/aria-pressed="isSelected\(chip\.tag\)"/)
-    expect(tpl).toMatch(/@click="store\.toggleTag\(chip\.tag\)"/)
+    expect(tpl).toMatch(/@click="onChipClick\(chip\.tag\)"/)
+    // The handler still keys on the RAW tag, never on `chip.label` — read from the
+    // whole file, because the handler lives in `<script setup>`, which `templateOf`
+    // strips.
+    expect(readUi('GallerySidebar.vue')).toMatch(
+      /function onChipClick\(tag: string\)[\s\S]{0,200}store\.toggleTag\(tag\)/,
+    )
     expect(cssBlock(SIDEBAR_CSS, ".gv-chip[aria-pressed='true']")).not.toBe('')
     expect(stripComments(SIDEBAR_CSS)).toMatch(/outline:\s*2px solid var\(--v2c-primary\)/)
   })

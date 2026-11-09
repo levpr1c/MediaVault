@@ -42,6 +42,7 @@ import {
   type SidebarChip,
   type TagFamily,
 } from '../mediavault/views/gallery/ui/use-gallery-sidebar-groups'
+import { contrastRatio, readHex, tagInk } from '../shared/tagChipStyle'
 
 /** 25 artists: one family deliberately PAST `MAX_CHIPS_PER_GROUP` (20). */
 const ARTISTS = Array.from({ length: 25 }, (_, i) => `artist_${String(i).padStart(2, '0')}`)
@@ -209,19 +210,48 @@ describe('sidebarGroups', () => {
 })
 
 describe('chip paint', () => {
-  it('paints the tag hex at the legacy 12% alpha', () => {
-    // `useGallerySidebarGroups.ts:374-404`. The check is per-TAG, which is only
-    // checkable because this build paints with the tag's own hex.
+  /*
+   * 2026-11-09 — THE PAINT BECAME TWO-STATE, AND THE CHECK MOVED WITH IT.
+   * A chip renders the tag's own hex when SELECTED (which is the property this
+   * assertion always pinned: the sidebar paints per-TAG, not per-group) and the
+   * muted pair from `shared/tagChipStyle.ts` at rest. One thing did change on
+   * purpose: an ink that cannot clear 4.5:1 against the panel is LIFTED, so a
+   * fixture whose artist colour is `#000000` comes back as a readable grey rather
+   * than as invisible text. That is the accessibility floor, not a recolour — a
+   * colour that already passes is returned byte-identically.
+   */
+  it('paints the tag’s own hex at the legacy 12% alpha when selected', () => {
     const first = groupOf('artist')[0]
     if (first === undefined) throw new Error('no artist chips')
     const colour = CATEGORIES[first.tag]
     if (colour === undefined) throw new Error(`no colour for ${first.tag}`)
-    const paint = sidebarChipPaint({ tag: first.tag, label: first.label, count: 1, colour })
-    expect(paint['color']).toBe(colour)
-    expect(paint['background']).toBe(hexToRgba(colour, CHIP_ALPHA))
-    expect(paint['WebkitTextStroke']).toBe(`0.5px ${colour}`)
+    const paint = sidebarChipPaint({ tag: first.tag, label: first.label, count: 1, colour }, true)
+    const ink = tagInk(colour, true)
+    expect(paint['color']).toBe(ink)
+    // The washed-but-readable case keeps the hex itself: no lift when it passes.
+    if (contrastRatio(colour, '#181818') >= 4.5) expect(ink).toBe(colour)
+    // `washRgba` (the shared helper) writes `rgba(133,133,133,0.12)`; the legacy
+    // `hexToRgba` in this module writes it with spaces. Same declaration, so the
+    // comparison normalises rather than pinning one spelling.
+    const squash = (v: unknown): string => String(v).replace(/\s+/g, '')
+    expect(squash(paint['background'])).toBe(squash(hexToRgba(ink, CHIP_ALPHA)))
+    expect(paint['WebkitTextStroke']).toBe(`0.5px ${ink}`)
     expect(paint['fontSize']).toBe('12px')
     expect(paint['padding']).toBe('3px 7px')
+  })
+
+  it('mutes an unselected chip without inventing a colour', () => {
+    const first = groupOf('artist')[0]
+    if (first === undefined) throw new Error('no artist chips')
+    const colour = CATEGORIES[first.tag]!
+    const rest = sidebarChipPaint({ tag: first.tag, label: first.label, count: 1, colour }, false)
+    const selected = sidebarChipPaint({ tag: first.tag, label: first.label, count: 1, colour }, true)
+    const restHex = readHex(String(rest['color']))
+    expect(restHex, 'rest ink must still be a colour, never a token or empty').not.toBeNull()
+    // Muting never costs contrast: both states clear the AA floor.
+    expect(contrastRatio(String(rest['color']), '#181818')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(String(selected['color']), '#181818')).toBeGreaterThanOrEqual(4.5)
+    expect(rest['WebkitTextStroke']).toBe(`0.5px ${String(rest['color'])}`)
   })
 
   it('covers every chip this corpus renders', () => {

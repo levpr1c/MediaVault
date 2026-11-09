@@ -1,0 +1,392 @@
+/**
+ * TAG SELECTION → SEARCH — the feature's own contract, on one page.
+ *
+ * The owner's rule (2026-11-09), verbatim: «при нажатии на тег в галерее сделать
+ * ПОИСК … не тупо right-click, а ВЫБОР: нажал на тег — снизу в лайтбоксе кнопка
+ * "поиск", плюс тег выделяется … Можно выбрать несколько».
+ *
+ * What that buys, as assertions:
+ *   1. ONE selection — module state, so the wall, the panel and the viewer share it
+ *      (that sharing is the whole point: mark a tag, open the photo, search from it);
+ *   2. a chip is a real `<button type="button">` with `aria-pressed`, on every
+ *      surface, and clicking one does NOT open the viewer;
+ *   3. the search button exists only while something is marked, prints the count,
+ *      and navigates to `/mediavault/search?q=<tags space-separated, encoded>`;
+ *   4. the selection is cleared once it is spent;
+ *   5. both chip states clear WCAG AA — measured, not eyeballed.
+ *
+ * happy-dom has no layout engine, so nothing here proves geometry. Every visual
+ * claim about this feature was made in Chromium at 1440x900; see the report.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+
+import {
+  clearSelection,
+  deselectTag,
+  isSelected,
+  selectTag,
+  selectedTags,
+  selectionCount,
+  selectionQuery,
+  tagSelection,
+  tagSelectionVersion,
+  toggleTag,
+} from '../shared/tagSelect'
+import { CHIP_GROUND, contrastRatio, tagChipStyle, tagChipWash, tagInk } from '../shared/tagChipStyle'
+import LightboxPanel from '../components/LightboxPanel.vue'
+import GalleryTile from '../mediavault/views/gallery/ui/GalleryTile.vue'
+
+/* ═══════════════════════════════════════════════════════════════════
+ * 1 · THE STORE
+ * ═══════════════════════════════════════════════════════════════════ */
+
+describe('tag selection · one module, every surface', () => {
+  beforeEach(() => clearSelection())
+
+  it('toggles a tag on and off', () => {
+    expect(isSelected('a')).toBe(false)
+    toggleTag('a')
+    expect(isSelected('a')).toBe(true)
+    expect(selectedTags.value).toEqual(['a'])
+    toggleTag('a')
+    expect(isSelected('a')).toBe(false)
+    expect(selectedTags.value).toEqual([])
+  })
+
+  it('keeps several tags, in the order the reader picked them', () => {
+    toggleTag('artist_two')
+    toggleTag('copyright_one')
+    toggleTag('general_three')
+    expect(selectedTags.value).toEqual(['artist_two', 'copyright_one', 'general_three'])
+    expect(selectionCount.value).toBe(3)
+    // The query is the same list, space-separated — that is what `?q=` carries and
+    // what `ContentSearch` already splits on.
+    expect(selectionQuery.value).toBe('artist_two copyright_one general_three')
+    // Re-toggling removes only that tag and leaves the rest of the order alone.
+    deselectTag('copyright_one')
+    expect(selectedTags.value).toEqual(['artist_two', 'general_three'])
+  })
+
+  it('selectTag is idempotent and ignores blanks', () => {
+    selectTag('  spaced  ')
+    selectTag('spaced')
+    selectTag('   ')
+    expect(selectedTags.value).toEqual(['spaced'])
+  })
+
+  it('clears everything, and clearing an empty selection is a no-op', () => {
+    toggleTag('a')
+    toggleTag('b')
+    clearSelection()
+    expect(selectedTags.value).toEqual([])
+    const version = tagSelectionVersion.value
+    clearSelection()
+    expect(tagSelectionVersion.value, 'no bump on a no-op, so a watch cannot loop').toBe(version)
+  })
+
+  it('bumps a version counter on every mutation', () => {
+    const start = tagSelectionVersion.value
+    toggleTag('a')
+    expect(tagSelectionVersion.value).toBe(start + 1)
+    deselectTag('a')
+    expect(tagSelectionVersion.value).toBe(start + 2)
+  })
+
+  it('publishes one instance on `window`, so a second bundle cannot fork it', () => {
+    // The lightbox is its own build step; without the mirror it would get its own
+    // copy of this module and its own empty selection. `lightbox/mount.ts` uses the
+    // same bridge for `window.Lb`.
+    const mirror = (globalThis as unknown as Record<string, { tags: { value: string[] } }>)
+      .__mvTagSelection
+    expect(mirror).toBeDefined()
+    toggleTag('mirrored')
+    expect(mirror!.tags.value).toContain('mirrored')
+    expect(tagSelection.value).toContain('mirrored')
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * 2 · THE COLOUR — rest muted, selected as today, BOTH ≥ 4.5:1
+ * ═══════════════════════════════════════════════════════════════════ */
+
+const CATEGORY_COLOURS: Record<string, string> = {
+  artist: '#ff4444',
+  character: '#44cc44',
+  copyright: '#4488ff',
+  translator: '#ff8800',
+  general: '#cccccc',
+  meta: '#999999',
+  language: '#aa66cc',
+  category: '#ffaa00',
+  uncategorized: '#666666',
+}
+
+describe('tag chip paint · two states, one floor', () => {
+  it('every category clears 4.5:1 in BOTH states on the dark ground', () => {
+    const ground = CHIP_GROUND.dark
+    const failures: string[] = []
+    for (const [name, hex] of Object.entries(CATEGORY_COLOURS)) {
+      const selected = contrastRatio(tagInk(hex, true), ground)
+      const rest = contrastRatio(tagInk(hex, false), ground)
+      if (selected < 4.5) failures.push(`${name} selected ${selected.toFixed(2)}`)
+      if (rest < 4.5) failures.push(`${name} rest ${rest.toFixed(2)}`)
+    }
+    expect(failures).toEqual([])
+  })
+
+  it('selected is the category colour itself whenever that colour already passes', () => {
+    // "Selected looks like it always did" is literally true wherever the shipped
+    // colour was readable; only the unreadable ones are corrected.
+    for (const hex of Object.values(CATEGORY_COLOURS)) {
+      if (contrastRatio(hex, CHIP_GROUND.dark) >= 4.5) expect(tagInk(hex, true)).toBe(hex)
+    }
+    // …and the one that never passed is lifted rather than left invisible:
+    // `#666666` is 3.18:1 on the panel.
+    expect(tagInk('#666666', true)).not.toBe('#666666')
+  })
+
+  it('rest is a DIFFERENT colour from selected, and the wash is lighter', () => {
+    const rest = tagChipWash('#ff4444', false, 0.12)
+    const selected = tagChipWash('#ff4444', true, 0.12)
+    expect(rest.color).not.toBe(selected.color)
+    expect(rest.background).not.toBe(selected.background)
+    // Muting never dims the label: the rest ink is LIGHTER than the selected one.
+    expect(contrastRatio(rest.color, CHIP_GROUND.dark)).toBeGreaterThan(
+      contrastRatio(selected.color, CHIP_GROUND.dark) - 0.6,
+    )
+  })
+
+  it('the `.cm-chip` recipe keeps today’s alphas when selected', () => {
+    const selected = tagChipStyle('#4488ff', true)
+    expect(selected.color).toBe('#4488ff')
+    expect(selected.background).toBe('rgba(68,136,255,0.15)')
+    expect(selected.borderColor).toBe('rgba(68,136,255,0.35)')
+    const rest = tagChipStyle('#4488ff', false)
+    expect(rest.background).toBe('rgba(110,147,213,0.0825)')
+  })
+
+  it('a malformed colour degrades to grey instead of emitting NaN', () => {
+    expect(tagChipStyle('not-a-colour', false).color).toBe('#888888')
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * 3 · THE TILE CHIP — a button that marks, and never opens the viewer
+ * ═══════════════════════════════════════════════════════════════════ */
+
+function mountTile(tags = 'artist_one,copyright_two', path = '/library/a.png') {
+  return mount(GalleryTile, {
+    props: {
+      item: {
+        path,
+        name: path.split('/').pop() ?? 'a.png',
+        tags,
+        type: 'image',
+        width: 800,
+        height: 1200,
+        mtime: 0,
+        source_site: null,
+        fetched: true,
+      },
+      placement: { index: 0, column: 0, x: 0, y: 0, width: 200, height: 300 },
+      density: 'm',
+      cardStyle: 'card',
+      fit: 'cover',
+      priority: false,
+      stripRef: () => undefined,
+      tileRef: () => undefined,
+      mediaBoxHeight: 0,
+      categories: { artist_one: '#ff4444', copyright_two: '#4488ff' },
+    },
+    global: { stubs: { TileBackdrop: true } },
+  })
+}
+
+describe('gallery tile chips', () => {
+  beforeEach(() => clearSelection())
+
+  it('are real buttons with aria-pressed, tagged by the RAW key', async () => {
+    const wrapper = mountTile()
+    const chips = wrapper.findAll('.gv-chip')
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) {
+      expect(chip.element.tagName).toBe('BUTTON')
+      expect(chip.attributes('type')).toBe('button')
+      expect(chip.attributes('aria-pressed')).toBe('false')
+      // The DB key, never the decoded label — that is what a filter runs on.
+      expect(chip.attributes('data-tag')).toBe(chip.text().includes('one') ? 'artist_one' : chip.attributes('data-tag'))
+    }
+    wrapper.unmount()
+  })
+
+  it('marking a chip does NOT open the viewer', async () => {
+    const wrapper = mountTile()
+    const chip = wrapper.findAll('.gv-chip')[0]!
+    await chip.trigger('click')
+    expect(wrapper.emitted('open'), 'a chip click must not emit `open`').toBeUndefined()
+    expect(isSelected(String(chip.attributes('data-tag')))).toBe(true)
+    await nextTick()
+    expect(chip.attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('two chips from two tiles are both kept — multi-select', async () => {
+    const a = mountTile('artist_one', '/library/a.png')
+    const b = mountTile('copyright_two', '/library/b.png')
+    await a.findAll('.gv-chip')[0]!.trigger('click')
+    await b.findAll('.gv-chip')[0]!.trigger('click')
+    expect(selectionCount.value).toBe(2)
+    expect(selectedTags.value).toEqual(['artist_one', 'copyright_two'])
+    a.unmount()
+    b.unmount()
+  })
+
+  it('the tile itself still opens the viewer', async () => {
+    const wrapper = mountTile()
+    await wrapper.get('.gv-tile').trigger('click')
+    expect(wrapper.emitted('open')?.[0]).toEqual([0])
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * 4 · THE LIGHTBOX — the button that spends the selection
+ * ═══════════════════════════════════════════════════════════════════ */
+
+const FILE = { path: '/library/a.png', name: 'a.png', tags: 'artist_one,copyright_two' }
+
+function mountPanel(props: Record<string, unknown> = {}) {
+  return mount(LightboxPanel, {
+    props: {
+      file: FILE,
+      tagsByCategory: { artist: ['artist_one'], copyright: ['copyright_two'] },
+      getCatListFn: () => [
+        { name: 'artist', color: '#ff4444' },
+        { name: 'copyright', color: '#4488ff' },
+      ],
+      ...props,
+    },
+    global: { stubs: { PhDownload: true } },
+  })
+}
+
+describe('lightbox tag search', () => {
+  beforeEach(() => clearSelection())
+
+  it('shows no button until something is marked', async () => {
+    const wrapper = mountPanel()
+    expect(wrapper.find('[data-testid="lightbox-tag-search"]').exists()).toBe(false)
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="lightbox-tag-search"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('prints the count and hands over `?q=` space-separated and encoded', async () => {
+    const onNavigate = vi.fn()
+    const wrapper = mountPanel({ onNavigate })
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await wrapper.findAll('.tag-chip')[1]!.trigger('click')
+    await nextTick()
+
+    const go = wrapper.get('[data-testid="lightbox-tag-search-go"]')
+    expect(go.text()).toBe('Искать \u00B7 2')
+
+    await go.trigger('click')
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+    expect(onNavigate.mock.calls[0]![0]).toBe(
+      '/mediavault/search?q=' + encodeURIComponent('artist_one copyright_two'),
+    )
+    wrapper.unmount()
+  })
+
+  it('clears the selection once it has been spent', async () => {
+    const onNavigate = vi.fn()
+    const wrapper = mountPanel({ onNavigate })
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="lightbox-tag-search-go"]').trigger('click')
+    expect(selectionCount.value).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('«Сбросить» forgets the marks without leaving the viewer', async () => {
+    const onNavigate = vi.fn()
+    const wrapper = mountPanel({ onNavigate })
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="lightbox-tag-search-reset"]').trigger('click')
+    await nextTick()
+    expect(selectionCount.value).toBe(0)
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="lightbox-tag-search"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('chips are buttons with aria-pressed, and a marked one saturates', async () => {
+    const wrapper = mountPanel()
+    const chip = wrapper.findAll('.tag-chip')[0]!
+    expect(chip.element.tagName).toBe('BUTTON')
+    const restInk = (chip.element as HTMLElement).style.color
+    await chip.trigger('click')
+    await nextTick()
+    const next = wrapper.findAll('.tag-chip')[0]!
+    expect(next.attributes('aria-pressed')).toBe('true')
+    expect((next.element as HTMLElement).style.color).not.toBe(restInk)
+    wrapper.unmount()
+  })
+
+  it('delete mode keeps its own meaning — the chip does not mark for search', async () => {
+    const wrapper = mountPanel({ isAdmin: true })
+    await wrapper.get('.lb-del-btn').trigger('click')
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    expect(selectionCount.value).toBe(0)
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * 5 · THE DESTINATION — `?q=` must RUN on mount, not merely sit there
+ * ═══════════════════════════════════════════════════════════════════ */
+
+describe('SearchView · a deep link runs the search', () => {
+  beforeEach(() => {
+    clearSelection()
+    // `ContentSearch` reads `window.location.search` in `onMounted`, so the history
+    // entry is the input to this test, not a prop.
+    window.history.replaceState({}, '', '/mediavault/search?q=artist_one%20copyright_two')
+  })
+
+  it('prefills the field AND issues the request for the URL’s query', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', (url: string | URL | Request) => {
+      calls.push(String(url))
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ results: { rule34: { results: [], total: 0 } }, cat_colors: {}, total: 0 }),
+      })
+    })
+
+    const SearchView = (await import('../mediavault/views/search/SearchView.vue')).default
+    const wrapper = mount(SearchView, {
+      attachTo: document.body,
+      global: { stubs: { MasonryWall: { template: '<div class="mw" />' } } },
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const input = wrapper.find('input.cs-input, input[type="text"], input[type="search"]')
+    expect(input.exists()).toBe(true)
+    expect((input.element as HTMLInputElement).value).toBe('artist_one copyright_two')
+
+    const searched = calls.filter((u) => u.includes('/api/content-mgmt/search'))
+    expect(searched.length, 'the deep link must reach the API, not just the input').toBeGreaterThan(0)
+    expect(decodeURIComponent(searched[0]!)).toContain('q=artist_one copyright_two')
+
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+})

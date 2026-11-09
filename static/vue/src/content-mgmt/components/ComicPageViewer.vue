@@ -21,6 +21,8 @@ import ModalShell from '../../shared/modal/ModalShell.vue'
 import { isSfwMasked, revealFile, sfwCopy } from '../../shared/sfw'
 import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 import { chipStyle } from './tagfetch/categoryColors'
+import { tagChipStyle } from '@/shared/tagChipStyle'
+import { isSelected, toggleTag } from '@/shared/tagSelect'
 import type { ComicPage } from '../../shared/viewer/types'
 
 export type TagSuggestion = { name: string }
@@ -245,13 +247,29 @@ watch(() => props.show, (open) => {
               </div>
 
               <div class="cpv-tag-list">
+                <!--
+                  THE CHIP IS A CONTAINER, NOT A CONTROL (2026-11-09). It already
+                  holds a real remove `<button>`, so it cannot itself be a button —
+                  two nested controls is invalid even for the DOM-level build. The
+                  LABEL therefore becomes its own `<button type="button">` and the
+                  container keeps the paint, which is the state the helper computes.
+                  Both states are also carried by an underline, so the choice is
+                  never signalled by colour alone.
+                -->
                 <span
                   v-for="tag in (currentPageTags ?? [])"
                   :key="tag"
                   class="cm-chip cm-chip--static cpv-tag-chip"
-                  :style="chipStyle(tagColor?.(tag) ?? '#ccc')"
+                  :style="tagChipStyle(tagColor?.(tag) ?? '#ccc', isSelected(tag))"
+                  :aria-pressed="isSelected(tag)"
                 >
-                  {{ tag }}
+                  <button
+                    type="button"
+                    class="cpv-tag-mark"
+                    :aria-pressed="isSelected(tag)"
+                    :aria-label="t('cm.tags.markForSearch', { tag })"
+                    @click.stop="toggleTag(tag)"
+                  >{{ tag }}</button>
                   <button
                     type="button"
                     class="cpv-tag-remove"
@@ -566,6 +584,33 @@ watch(() => props.show, (open) => {
   align-items: center;
   gap: 4px;
   padding: 2px 6px 2px 9px;
+}
+
+/* The label half of the chip, and the half that carries the MARK (2026-11-09). A
+   `<button>` inside the chip's `<span>`, because the chip already contains the
+   remove control. Reset to look like the text it replaces, then give the selected
+   state an underline as the non-colour cue. */
+.cpv-tag-mark {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cpv-tag-mark:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cpv-tag-mark[aria-pressed='true'] {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .cpv-tag-remove {

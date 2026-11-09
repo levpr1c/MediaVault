@@ -66,7 +66,7 @@ sequence-гард от гонки запросов), `advance.ts` (водяно�
 разные категории, порядок по count), `format.ts`, `views/new/components/*`. Мока нет в `src/` вообще:
 и тесты, и скриншоты подменяют сеть на границе (`globalThis.fetch` / Playwright `page.route`).
 
-На сервере `src/app/routes/pages.py` отдаёт ЧЕТЫРЕ страничные оболочки: `:146` `/mediavault/gallery` (легаси), `:180` `/mediavault/new` (поиск v2, та же `mediavault.html` и то же право `search`, что у `/search`), `:193` `/mediavault/gallery-vue`, `:204` `/mediavault/gallery-v2`. Обе оболочки `/gallery-*` рендерят один и тот же `mediavault.html`, так что то, что появится, решает роутер: `/gallery-vue` приземляется на `/gallery-v2`, который рендерит `GalleryView.vue`. `/gallery-vue` НЕ вторая галерея и НЕ имеет второго бэкенда.
+На сервере `src/app/routes/pages.py` отдаёт ДВЕ страничные оболочки галереи/поиска: `/mediavault/gallery` (Vue-галерея) и `/mediavault/new` (поиск v2, та же `mediavault.html` и то же право `search`, что у `/search`). Маршрутов `/mediavault/gallery-vue` и `/mediavault/gallery-v2` больше нет — удалены в `98e786b`, а не перенаправлены; старый букмарк получает 404.
 
 `/mediavault/gallery` (легаси vanilla JS) связана только из навигации (`MediaVaultApp.vue:20`). **Её НИКОГДА нельзя удалять** (владелец: «legacy НЕ удалять ни при каких условиях») — она остаётся фолбэком на неопределённый срок. Никогда не добавляй второй `AppHeader`; `MediaVaultApp.vue` владеет единственным. Слот `#nav` заполняет ТОЛЬКО он (content-mgmt и settings свой слот не передают), поэтому четвёртый пункт «Новое» ни в одну другую сборку не попадает.
 

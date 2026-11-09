@@ -266,282 +266,580 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   width: min(340px, 100%);
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   FIRST-RUN WIZARD (setup) — vision 2f, ported from `setup-mockup`
+   --------------------------------------------------------------------------
+   ОДНА стеклянная карточка 880px на дрейфующем фоне портала. Внутри — шапка
+   (бренд + тема, прогресс, инфо-строка), сцена шага и подвал (Назад, точки
+   шагов, Пропустить + главное действие). Классы шапки/секций/полей/кнопок
+   сохранены от предыдущей вёрстки там, где совпадает СМЫСЛ, — новые имена
+   только у того, чего раньше не было (.setup-stage, .setup-step-heading,
+   .setup-subtitle, .setup-theme-btn, .segmented-group/-label, .keys-group-name,
+   .setup-summary*). Список «мёртвых» имён удалён вместе с разметкой:
+   .setup-header-title-row (шапка больше не двухколоночная) и
+   .setup-media-title-gap (измеренный спейсер высотой 50.5px — DEPARTURE 3).
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ─── Карточка: отступы живут в шапке, сцене и подвале, а не в карточке ─── */
+.portal-card--setup {
+  width: 100%;
+  max-width: 880px;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-hero);
+}
+
+.portal-card--login {
+  width: min(340px, 100%);
+}
+
+/* ─── Шапка: бренд + переключатель темы ─── */
 .setup-header {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px 0;
+}
+
+.setup-header-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 22px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--input-border);
-}
-
-/* ─── Ряд заголовка: колонка — h1 сверху, текст этапа ПОД ним ───
-   .setup-header .sub перекрывает общий .portal-card .sub { margin-top: 6px }
-   (этот общий класс использует и login-карточка). Заголовок и подзаголовок
-   стопкой слева (flex-direction: column), инфо-зона — справа в шапке
-   (.setup-info-zone, max-width 55%) и переносит строки при длинном тексте. */
-.setup-header-title-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-}
-
-.setup-header .sub {
-  margin-top: 0;
-}
-
-/* ─── Инфо-зона «зачем и почему» (справа в шапке) ───
-   Постоянного резерва НЕТ: пустая зона занимает 0 ширины и 0 отступа
-   (:empty → opacity 0 + margin-top 0), непустая появляется при hover/focus
-   с микро-фейдом (opacity 0.15s) и margin-top 6px. flex-basis auto без
-   содержимого = 0 — правый столбец не резервирует место; длинный текст
-   переносится (max-width 55%). */
-.setup-info-zone {
-  min-height: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 55%;
-  margin-top: 6px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--fg-dim);
-  opacity: 1;
-  transition: opacity 0.15s ease;
-}
-
-.setup-info-zone:empty {
-  opacity: 0;
-  margin-top: 0;
-}
-
-/* ─── Секции шага 2: заголовок-лейбл + контент ─── */
-.setup-section {
-  margin-bottom: 18px;
-}
-
-.setup-section-title {
-  margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-}
-
-/* ─── Шаг 2 в три колонки: Режим | Оформление | Эффекты ───
-   На узких экранах (<720px) — одна колонка. Внутри колонки 1/3 ширины
-   сегмент уровней (4 кнопки) переносится на 2×2, радио-карточки
-   deployment допускают wrap вместо сжатия до нечитаемости. */
-.setup-step2-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-
-.setup-step2-grid .setup-section {
-  margin-bottom: 0;
-}
-
-.setup-step2-grid .segmented {
   flex-wrap: wrap;
 }
 
-.setup-step2-grid .segmented .segmented-btn {
-  flex: 1 1 calc(50% - 4px);
-  padding: 8px 6px;
-  font-size: 12px;
+.setup-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
 
-@media (max-width: 720px) {
+.setup-brand h1 {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  color: var(--fg);
+}
+
+.setup-subtitle {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+}
+
+.setup-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  transition:
+    color var(--transition),
+    border-color var(--transition),
+    background-color var(--transition);
+}
+
+.setup-theme-btn:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+  background: var(--surface2);
+}
+
+.setup-theme-btn:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* ─── Инфо-строка «зачем и почему» ───
+   Пустая по умолчанию и БЕЗ резерва высоты: трек 0fr схлопывается, поэтому
+   шапка ровно той же высоты с текстом и без него. `margin-top: 0` на пустом
+   элементе оставляет строку line-box, и шапка дёргается на 1px, когда текст
+   появляется впервые. */
+.setup-info-zone {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+  transition: grid-template-rows var(--step-transition) var(--ease-out);
+}
+
+.setup-info-zone.is-empty {
+  grid-template-rows: 0fr;
+}
+
+.setup-info-zone > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ─── Сцена: одна ячейка на сменяющиеся шаги ───
+   Переход directional и `mode="out-in"` (см. SetupApp.vue): уходящий шаг
+   сначала уезжает, входящий приезжает после. Двигаются только transform и
+   opacity, поэтому оба остаются на композиторе. */
+.setup-stage {
+  padding: 24px 28px;
+  min-width: 0;
+}
+
+.setup-step-panel {
+  min-width: 0;
+}
+
+.setup-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Заголовок шага — цель фокуса после смены шага. Это место назначения, а не
+   контрол, поэтому кольцо не рисуется: пользователь и так видит, что экран
+   сменился, а `<h2 tabindex="-1">` не интерактивен. */
+.setup-step-heading {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.setup-step-heading:focus,
+.setup-step-heading:focus-visible {
+  outline: none;
+}
+
+.step-body-enter-active,
+.step-body-leave-active,
+.step-body-back-enter-active,
+.step-body-back-leave-active {
+  transition:
+    opacity var(--step-transition) var(--ease-out),
+    transform var(--step-transition) var(--ease-out);
+}
+
+.step-body-enter-from {
+  opacity: 0;
+  transform: translateX(28px);
+}
+
+.step-body-leave-to {
+  opacity: 0;
+  transform: translateX(-28px);
+}
+
+.step-body-back-enter-from {
+  opacity: 0;
+  transform: translateX(-28px);
+}
+
+.step-body-back-leave-to {
+  opacity: 0;
+  transform: translateX(28px);
+}
+
+/* Шаг 1: три поля в одну строку на широком экране, столбиком на узком. */
+.setup-account-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* ─── Секция шага: заголовок + содержимое ─── */
+.setup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.setup-section-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text2);
+}
+
+/* ─── Шаг 2 в три колонки: Режим | Оформление | Эффекты ───
+   Пропорции из макета (1.25 / 1 / 1.1): колонке режима нужен воздух под две
+   карточки с описаниями, колонке эффектов — место под сегменты с цифрами. */
+.setup-step2-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1.1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
   .setup-step2-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-/* ─── Сегментный контрол (уровни эффектов 3|2|1|0) ───
-   Горизонтальный сегмент-контрол: фон-подложка контейнера, активная
-   кнопка — акцент. Внутри кнопки: номер (b/.seg-num) + короткая подпись. */
+@media (max-width: 700px) {
+  .setup-step2-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ─── Сегментный контрол (тема | язык | уровни эффектов) ───
+   `radiogroup` из настоящих кнопок: каждый вариант применяется сразу, поэтому
+   выпадающий список спрятал бы выбор за вторым кликом. Радиус — ярус кнопки
+   (8px) у трека и чипа (6px) у опции. */
 .segmented {
   display: flex;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
   background: var(--input-bg);
 }
 
 .segmented-btn {
-  flex: 1;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 8px;
+  flex: 1 1 auto;
+  min-width: fit-content;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-chip);
   background: transparent;
   color: var(--fg-dim);
   font-family: var(--font);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.3;
   cursor: pointer;
-  transition: background 0.2s, color 0.2s;
+  transition:
+    background-color var(--transition),
+    color var(--transition),
+    border-color var(--transition);
 }
 
-.segmented-btn:hover {
+.segmented-btn:hover:not(.active) {
   color: var(--fg);
+  border-color: var(--border-light);
+  background: var(--surface2);
 }
 
+/* Активная опция несёт границу, а не только заливку: граница — единственное,
+   что выживает в ч/б скриншоте. Текст на янтаре — `--accent-contrast`
+   (#121212 в тёмной, #ffffff в светлой): белый на #f59e0b даёт 2.15:1 и
+   проваливает порог 4.5:1 для мелкого текста. */
 .segmented-btn.active {
   background: var(--accent);
-  color: #fff;
+  border-color: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .segmented-btn .seg-num {
   display: block;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
-/* ─── Шаг 3: mediaDir | API-ключи (2 колонки) ───
-   Построчное выравнивание: label «Медиа-каталог» и заголовок «API-ключи»
-   стоят на одной строке (одинаковые метрики .keys-group-title ниже).
-   Скрытый спейсер .setup-media-title-gap (та же высота, что у заголовков
-   rule34/danbooru) ставит input mediaDir на строку полей ввода —
-   текст с текстом, поля с полями. */
+.segmented-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+
+.segmented-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.segmented-group + .segmented-group {
+  margin-top: 10px;
+}
+
+.segmented-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--fg-dim);
+}
+
+/* Четыре уровня эффектов в узкой колонке: две ровные колонки, а не жадный
+   перенос (русские подписи упаковывались 1 / 1 / 2 в три строки). */
+.setup-step2-grid .segmented-group .segmented,
+.setup-section > .segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.setup-step2-grid .segmented .segmented-btn,
+.setup-section > .segmented .segmented-btn {
+  min-width: 0;
+}
+
+/* ─── Шаг 3: медиа-каталог | ключи API ───
+   Две колонки, `align-items: start`, и КАЖДАЯ начинается строкой заголовка —
+   поэтому поле под левым заголовком и поле под правым встают на одну высоту
+   потому, что так устроена сетка. Никакого спейсера с вымеренной высотой:
+   прежний .setup-media-title-gap держал 50.5px = «gap + 10px + строка label
+   18px + gap поля 4px», и ломался от любой смены шрифта, паддинга или языка. */
 .setup-media-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 24px;
   align-items: start;
 }
 
-.setup-media-row > .portal-field {
+.setup-media-row > .setup-section > .portal-field {
   margin-bottom: 0;
 }
 
-/* Label «Медиа-каталог» в метриках .keys-group-title, чтобы выровнять
-   его по строке заголовка «API-ключи». Только прямой потомок строки
-   (первая колонка) — лейблы полей keys-grid не затрагиваются. */
-.setup-media-row > .portal-field label {
-  margin: 0 0 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  text-transform: uppercase;
-}
-
-/* Разделитель левой колонки шага 3: повторяет высоту заголовков rule34/danbooru
-   (.keys-group-title), чтобы input mediaDir встал на строку полей ввода —
-   текст с текстом, поля с полями. Высота = строка h4-заголовков (16.5px) +
-   gap keys-group (10px) + строка label поля (18px) + gap поля (4px) ≈ 50.5px,
-   + margin-bottom 4px = отступ правой колонки от h4 до первой строки инпутов. */
-.setup-media-title-gap {
-  visibility: hidden;
-  height: 50.5px;
-}
-
-/* ─── Сетка пар API-ключей: rule34 | danbooru (2 колонки) ─── */
+/* ─── Сетка пар API-ключей: rule34 | danbooru ─── */
 .keys-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 
 .keys-group {
-  display: grid;
-  gap: 10px;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .keys-group-title {
-  margin: 0 0 4px;
-  font-size: 11px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.3px;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--fg-dim);
 }
 
-/* ─── Успех: зелёный статус перед авто-редиректом ─── */
+.keys-group-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.keys-group-name {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-dim);
+}
+
+.keys-group .portal-field {
+  margin-bottom: 0;
+}
+
+.segmented-group .segmented {
+  margin: 0;
+}
+
+/* ─── Успех: статус перед авто-редиректом на /login ─── */
 .portal-success {
-  margin-top: 22px;
-  padding: 26px 20px;
+  margin: 0;
+  padding: 26px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   text-align: center;
-  border: 1px solid var(--success);
-  border-radius: var(--radius-sm);
-  background: rgba(102, 187, 106, 0.12);
+  border-top: 1px solid var(--glass-border);
 }
 
 .portal-success-icon {
   width: 44px;
   height: 44px;
-  margin: 0 auto 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
-  font-weight: 700;
-  color: #fff;
+  color: var(--accent-contrast);
   border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 24px rgba(102, 187, 106, 0.45);
+  background: var(--accent);
+  box-shadow: 0 0 20px var(--accent-glow);
 }
 
 .portal-success p {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--success);
+  color: var(--accent);
 }
 
-/* ─── Шаги мастера setup ─── */
+.setup-success-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.setup-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  width: 100%;
+  margin: 4px 0 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--input-bg);
+  text-align: left;
+}
+
+.setup-summary-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setup-summary-row dt {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.setup-summary-row dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.setup-summary-row dd.is-muted {
+  color: var(--fg-dim);
+}
+
+.setup-success-btn {
+  flex: 0 0 auto;
+  min-width: 160px;
+}
+
+/* ─── Степпер: настоящие кнопки-точки ───
+   Три точки по 8px невидимы клавиатуре, если это не кнопки: у каждой есть
+   aria-label и aria-current, недостигнутый шаг — `:disabled`, а не
+   `visibility: hidden` (скрытую точку нельзя ни обойти Tab'ом, ни озвучить).
+   `::after` даёт 24px зону попадания, не увеличивая саму точку. */
 .portal-steps {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .portal-steps .step {
-  flex: 1;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--input-border);
-  transition: background var(--transition);
+  position: relative;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--border-light);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--transition),
+    border-color var(--transition),
+    box-shadow var(--transition),
+    transform var(--transition);
+}
+
+.portal-steps .step::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.portal-steps .step:hover:not(:disabled) {
+  border-color: var(--fg-dim);
+  background: var(--surface2);
+  transform: scale(1.25);
+}
+
+.portal-steps .step.done {
+  background: var(--accent);
+  border-color: var(--accent);
+  opacity: 0.55;
 }
 
 .portal-steps .step.active {
   background: var(--accent);
-  box-shadow: 0 0 12px var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+  transform: scale(1.25);
 }
 
-.portal-steps .step.done {
-  background: var(--success);
+.portal-steps .step:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
-/* ─── Нижняя навигация setup: степпер по центру, кнопки по бокам ─── */
+.portal-steps .step:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* ─── Подвал: Назад слева, точки по центру, Пропустить + действие справа ───
+   Каждая сторона получает свой `min-content` как ПОЛ, а делят они только
+   остаток. Прежний `1fr auto 1fr` давал треку нулевой пол (min-width: 0 на
+   элементе довершал), поэтому правую сторону можно было сжать ниже ширины
+   «Пропустить» + «Завершить настройку» (299px по-русски) и кнопки вылезали
+   из карточки на степпер. */
 .setup-footer {
-  margin-top: 24px;
-  padding-top: 18px;
-  border-top: 1px solid var(--input-border);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
   align-items: center;
   gap: 12px;
-}
-
-.setup-footer .portal-steps {
-  width: 200px;
-  justify-self: center;
+  padding: 16px 28px 20px;
+  border-top: 1px solid var(--glass-border);
 }
 
 .setup-nav {
   display: flex;
-  gap: 10px;
-  min-width: 0;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
+/* Both sides are content-sized and pinned to their own edge. Without this the
+   grid item keeps its content width and sits CENTREd in its track (measured at
+   360px: the action row started 19px inside the left padding and stopped 18px
+   short of the right one), so "finish" looked like it belonged to the middle of
+   the card rather than to its corner. */
+.setup-nav--left {
+  justify-self: start;
+}
+
 .setup-nav--right {
+  justify-self: end;
   justify-content: flex-end;
 }
 
@@ -551,8 +849,10 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 11px 18px;
   min-width: 108px;
+  padding: 10px 16px;
+  border-radius: var(--radius-btn);
+  font-size: 14px;
 }
 
 .setup-nav-btn--forward {
@@ -562,6 +862,77 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
 .setup-nav-spacer {
   width: 108px;
   visibility: hidden;
+}
+
+/* Телефон: три колонки не помещаются — точки уходят своей строкой, действия
+   под ними. ЛЕВАЯ колонка здесь `auto` (одна кнопка), правая тянется: при
+   двух кнопках по 299px правая WRAP'ится, а не наезжает на «Назад». */
+@media (max-width: 480px) {
+  /* One column, three rows: dots, Back, actions. A two-column grid was tried
+     first and MEASURED at 360px in Russian — the right group (Пропустить 113px
+     + Завершить 132px + 8px gap = 253px) does not fit beside Back, so it wrapped
+     to its own row anyway, just with the left column left holding a track open
+     and the actions starting from the LEFT edge instead of the right one. Same
+     three rows, honest alignment, no track that cannot be filled. */
+  .setup-footer {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 10px;
+  }
+
+  .portal-steps {
+    grid-row: 1;
+    grid-column: 1;
+    justify-self: center;
+  }
+
+  .setup-nav--left {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .setup-nav--right {
+    grid-row: 3;
+    grid-column: 1;
+    justify-content: flex-end;
+  }
+
+  .setup-nav-spacer {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .setup-header {
+    padding: 20px 18px 0;
+  }
+
+  .setup-stage {
+    padding: 20px 18px;
+  }
+
+  .setup-footer {
+    padding: 14px 18px 18px;
+  }
+
+  .setup-account-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setup-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .setup-media-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .keys-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ─── Формы ─── */
@@ -739,40 +1110,79 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   border-color: var(--accent);
 }
 
-/* ─── Радио-карточки deployment ─── */
+/* ─── Радио-карточки deployment (шаг 2) ───
+   Настоящий `<input type="radio">` виден и красится `accent-color`, а не
+   прячется под `opacity: 0`: карточка целиком кликабельна (label), а фокус
+   остаётся на нативном контроле, поэтому кольцо рисуется на карточке через
+   `:focus-within`. Сетка из двух строк — заголовок и описание — с точкой,
+   занимающей обе: строки двух карточек выравниваются, как бы ни переносился
+   русский текст. */
 .portal-radio {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 14px;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 0;
 }
 
 .portal-radio label {
-  flex: 1;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: start;
+  padding: 11px 13px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
   background: var(--input-bg);
   cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
+  transition:
+    border-color var(--transition),
+    background-color var(--transition),
+    box-shadow var(--transition);
 }
 
+.portal-radio label:hover {
+  border-color: var(--border-light);
+  background: var(--surface2);
+}
+
+/* Активная карточка несёт границу и ореол, а не только заливку — граница
+   переживает ч/б скриншот. */
 .portal-radio label.selected {
   border-color: var(--accent);
-  background: rgba(99, 102, 241, 0.12);
+  background: var(--accent-glow);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.portal-radio label:focus-within {
+  box-shadow: 0 0 0 2px var(--accent-glow);
 }
 
 .portal-radio input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .portal-radio .radio-title {
-  display: block;
+  grid-column: 2;
+  grid-row: 1;
   font-size: 13px;
   font-weight: 600;
   color: var(--fg);
+}
+
+.portal-radio .radio-desc {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-dim);
 }
 
 /* ─── Аккордеон «Другие источники» ───
@@ -918,35 +1328,18 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   }
 }
 
-/* Мобильные (<768px): одна колонка, пояснение уходит под формы,
-   нижняя навигация перестраивается: степпер сверху, кнопки по центру */
+/* Мобильные (<768px): страничный отступ и свободное место под широкую карточку.
+   ВСЁ остальное (шапка, сцена, грид шага 2, колонки шага 3, подвал) уже
+   перестраивается собственными брейкпоинтами выше — 980 / 860 / 760 / 700 /
+   560 / 480. Здесь стоял старый responsive-слой предыдущей вёрстки, и он же
+   перебивал подвал: `.setup-footer { display: flex; justify-content: center }`
+   объявлен ПОСЛЕ нового блока, поэтому на экране 360px точки и кнопки
+   центрировались по одной (замерено: ряд действий начинался в 19px от левого
+   паддинга и кончался в 18px от правого), а `justify-self` на гриде не делал
+   ничего, потому что контейнер был уже не гридом. */
 @media (max-width: 767px) {
-  .setup-header {
-    flex-direction: column;
-    gap: 8px;
-  }
-  .setup-info-zone {
-    max-width: 100%;
-  }
-  .setup-media-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
-  }
   .portal-shell {
-    padding: 40px 16px;
-  }
-  .setup-footer {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 12px 16px;
-  }
-  .setup-footer .portal-steps {
-    order: -1;
-    width: min(220px, 100%);
-  }
-  .setup-nav {
-    flex: 0 0 auto;
+    padding: 24px 16px;
   }
 }
 
@@ -1777,78 +2170,126 @@ html[data-no-effects] .v2c-bg .blob {
    ══════════════════════════════════════════════════════════════════════════ */
 
 .m3p-scope {
-  /* Section-scoped tokens — global :root stays untouched. */
-  --m3p-accent: #f59e0b;
-  --m3p-accent-hover: #d97706;
-  --m3p-accent-glow: rgba(245, 158, 11, 0.14);
+  /* Section-scoped tokens — global :root stays untouched.
+     ------------------------------------------------------------------------
+     VISION 2F MERGE (login + setup). Both pages used to be a private dialect
+     (`--m3p-*` = amber, everything else = portal indigo) sitting on portal's
+     `--accent: #6366f1`. The mockup for the setup wizard carried its own token
+     file with the SAME glass/radius language as `content-mgmt/style.css`, so
+     rather than grow a third dialect the vision-2f vocabulary is adopted INSIDE
+     this scope and `--accent` is re-pointed at amber:
+       · content-mgmt's NAMES win (--radius-hero/-card/-chip, --accent-contrast,
+         --glass-*): they are the repo's established 2f vocabulary, and its
+         radius scale (6/8/10/12/14) is byte-identical to the mockup's.
+       · content-mgmt's VALUES win: `--accent: #f59e0b` (dark) / `#b45309`
+         (light) beats portal's `#6366f1` here and m3p's old `#d97706`. Measured:
+         #d97706 on white is 3.19:1 — it fails the 4.5:1 small-text floor; the
+         #b45309 pair is 5.02:1. The dark pair is 8.72:1.
+       · AMBER WINS OVER INDIGO for login and setup; `--accent` is untouched
+         everywhere else, so the home page keeps #6366f1. That is the whole
+         scope of this merge.
+       · `--shadow` is NOT redefined: in this build it is a box-shadow, not the
+         colour it is in content-mgmt, and shadow literals live in
+         `--glass-shadow` instead.
+     The old `--m3p-*` names are kept as aliases so every rule that reads them
+     still resolves — nothing is renamed and nothing is deleted. */
+  --accent: #f59e0b;
+  --accent-hover: #d97706;
+  --accent-glow: rgba(245, 158, 11, 0.14);
+  /* The ink ON a filled accent surface. #fff on #f59e0b is 2.15:1 — it fails;
+     #121212 on #f59e0b is 8.72:1. The light theme flips to white because its
+     accent is the darker #b45309 (5.02:1). */
+  --accent-contrast: #121212;
+
+  /* Surfaces, adopted from content-mgmt (the 2f anchor). */
+  --surface: #1e1e1e;
+  --text: #e0e0e0;
+  --text2: #999;
+  --border: #333;
+  --border-light: #555;
+
+  /* Radii: the 2f scale. Pills (999px) stay count-badges-only; dots are 50%. */
+  --radius-hero: 14px;
+  --radius-card: 10px;
+  --radius-btn: 8px;
+  --radius-chip: 6px;
+
+  /* Glass family — one recipe, values from content-mgmt/style.css. */
+  --glass-bg: color-mix(in srgb, var(--surface) 88%, transparent);
+  --glass-border: color-mix(in srgb, var(--accent) 8%, transparent);
+  --glass-border-strong: color-mix(in srgb, var(--accent) 22%, transparent);
+  --glass-blur: 12px;
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
+  --glass-shadow-lift: 0 10px 28px rgba(0, 0, 0, 0.3);
+
+  /* Motion, from the mockup: portal had no step-transition token. */
+  --step-transition: 0.26s;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --m3p-accent: var(--accent);
+  --m3p-accent-hover: var(--accent-hover);
+  --m3p-accent-glow: var(--accent-glow);
   --m3p-r-hero: 14px;
   --m3p-r-panel: 12px;
   --m3p-r-card: 10px;
   --m3p-r-btn: 8px;
   --m3p-r-chip: 6px;
-  --m3p-prism: linear-gradient(135deg,
-    #ff0080, #ff8c00, #40e0d0, #f59e0b, #a855f7, #ff0080);
+  /* `--m3p-prism` was removed with the prismatic login border: it had exactly
+     one reader and that reader is gone. BrandWordmark owns the only gradient. */
 }
 
-/* Light theme: darker amber pair for contrast (mirrors CM restyle convention). */
+/* Light theme: content-mgmt's contrast-safe amber pair, and the glass ratios it
+   raises on purpose (8% of a near-black amber on white is invisible). */
 html[data-theme="light"] .m3p-scope {
-  --m3p-accent: #d97706;
-  --m3p-accent-hover: #b45309;
-  --m3p-accent-glow: rgba(217, 119, 6, 0.16);
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-glow: rgba(180, 83, 9, 0.14);
+  --accent-contrast: #ffffff;
+  --surface: #ffffff;
+  --text: #1a1a1a;
+  --text2: #666;
+  --border: #ddd;
+  --border-light: #eee;
+  --glass-bg: color-mix(in srgb, var(--surface) 84%, transparent);
+  --glass-border: color-mix(in srgb, var(--accent) 14%, transparent);
+  --glass-border-strong: color-mix(in srgb, var(--accent) 34%, transparent);
+  --glass-blur: 10px;
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 6px 18px rgba(0, 0, 0, 0.1);
+  --glass-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.1);
+  /* The portal's light danger (#d64545) measures 3.91:1 ON ITS OWN 10% wash —
+     under the 4.5:1 floor for the error sentence. #b3261e is the same hue at
+     5.91:1 there (6.53:1 on the bare card). Dark keeps #ff6b6b (5.32:1). */
+  --danger: #b3261e;
 }
 
-/* ── Shared card language ───────────────────────────────────────────────── */
+/* ── Login: the vision-2f floating card ───────────────────────────────────
+   ONE card, one amber hairline, a two-layer shadow and a 12px blur — the same
+   recipe as `.glass-panel` in `content-mgmt/style.css`, expressed through the
+   tokens above. Deliberately transition-FREE: a container that animates its own
+   `backdrop-filter` forces a repaint of everything behind it on every frame.
+   The GPU patch further down lowers the blur to 6px for this build.
 
+   NO PRISMATIC GRADIENT. The animated `::before` border mask that used to live
+   here is gone with its `@keyframes m3pPrismShift`: gradient belongs to
+   `BrandWordmark` and nowhere else on this page. */
 .m3p-login-card {
   position: relative;
   z-index: 1;
   width: min(380px, 100%);
-  padding: 38px 32px 30px;
-  border-radius: var(--m3p-r-hero);
+  padding: 32px 24px 24px;
+  /* The ELEVATED 2f hairline (22% accent), not the 8% panel one: on a dark
+     drifting scene 8% of amber is an edge nobody can see, and this card has no
+     second surface behind it to draw the boundary for it. */
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-hero);
   background: var(--glass-bg);
   /* Glass: backdrop-filter allowed HERE only (login card). */
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  backdrop-filter: blur(16px) saturate(160%);
-  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--glass-shadow);
 }
 
-/* Prismatic border mask — Safari pair REQUIRED:
-   -webkit-mask-composite:xor AND mask-composite:exclude. */
-.m3p-login-card::before {
-  content: '';
-  position: absolute;
-  inset: -1.75px;
-  border-radius: inherit;
-  padding: 3.5px;
-  background: var(--m3p-prism);
-  background-size: 300% 300%;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  animation: m3pPrismShift 6s linear infinite;
-  pointer-events: none;
-}
-
-.m3p-login-card:hover::before,
-.m3p-login-card:focus-within::before {
-  opacity: 1;
-}
-
-@keyframes m3pPrismShift {
-  from { background-position: 0% 50%; }
-  to { background-position: 100% 50%; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .m3p-login-card::before {
-    animation: none;
-  }
-}
-
-/* Unbounded wordmark with prism gradient on "Vault". */
+/* Unbounded wordmark. The gradient on "Vault" is `BrandWordmark`'s own. */
 .m3p-login-card h1,
 .m3p-setup-card h1 {
   font-family: 'Unbounded', var(--font);
@@ -1856,11 +2297,22 @@ html[data-theme="light"] .m3p-scope {
   letter-spacing: 0.4px;
 }
 
-/* `.m3p-wordmark-prism` (the prism-clipped "Vault" span) was deleted here
-   2026-11-09: no element in `LoginApp` / `SetupApp` / `HomeApp` ever carried
-   the class (`BrandWordmark` owns the wordmark), so it and its own
-   `prefers-reduced-motion` block styled nothing. `@keyframes m3pPrismShift`
-   STAYS — the login card's `::before` hairline animates with it. */
+/* One card on its own page is not a page title: 26px (the portal default) shouts
+   over a 380px card. The wizard keeps the larger size — it is a shell header. */
+.m3p-login-card h1 {
+  font-size: 22px;
+}
+
+/* The login card's own rhythm: 24px between the wordmark block, the fields and
+   the action (spacing ladder 4/8/12/16/20/24/32). */
+.m3p-login-card h1 {
+  margin-bottom: 4px;
+}
+
+.m3p-login-card .sub {
+  margin-top: 0;
+  margin-bottom: 24px;
+}
 
 /* ── Login atmosphere: HOME scene, mirrored (top-right / bottom-left) ──────
    Reuses .v2c-bg / .blob--a / .blob--b from the HOME-FREEZE region so the
@@ -1882,6 +2334,26 @@ html[data-theme="light"] .m3p-scope {
 
 .m3p-bg-mirror {
   transform: scaleX(-1);
+}
+
+/* ── Login atmosphere, re-tinted to the page accent ────────────────────────
+   The scene is the home scene mirrored, so positions are untouched (the
+   cross-document handoff below depends on them). Only the two radial fills
+   change: they descend from `--accent`, which inside `.m3p-scope` is amber, so
+   the drifting background and the amber card read as one surface instead of an
+   indigo backdrop with a warm panel on top. Same two discs, two opacities —
+   the vision-2f blob recipe. */
+.m3p-bg-mirror .blob--a {
+  background: radial-gradient(circle at 35% 35%, var(--accent), transparent 70%);
+}
+
+.m3p-bg-mirror .blob--b {
+  background: radial-gradient(circle at 60% 40%, var(--accent), transparent 70%);
+  opacity: 0.22;
+}
+
+[data-theme="light"] .m3p-bg-mirror .blob--b {
+  opacity: 0.16;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1940,46 +2412,70 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
   }
 }
 
-/* ── Login fields / buttons (amber focus ring, radii scale) ─────────────── */
+/* ── Login fields / buttons — vision 2f, amber ────────────────────────────
+   Measured pairs (WCAG 2.1, relative luminance):
+     #f59e0b on #121212 ....... 8.72:1   dark accent text/link/ring
+     #121212 on #f59e0b ....... 8.72:1   the label ON an amber button
+     #ffffff on #f59e0b ....... 2.15:1   FAILS — never used
+     #b45309 on #ffffff ....... 5.02:1   light accent
+     #ffffff on #b45309 ....... 5.02:1   the label ON a light amber button
+     #d97706 on #ffffff ....... 3.19:1   FAILS — the old m3p light pair
+   The ink is never `#fff` on the dark theme; it is `--accent-contrast`, which
+   flips to white only when the accent darkens in the light theme. */
 
 .m3p-login-card .m3p-field input[type="text"],
 .m3p-login-card .m3p-field input[type="password"],
 .m3p-login-card .m3p-field input[type="url"] {
-  border-radius: var(--m3p-r-btn);
+  border-radius: var(--radius-btn);
 }
 
 .m3p-login-card .m3p-field input:focus {
-  border-color: var(--m3p-accent);
-  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .m3p-eye {
-  border-radius: var(--m3p-r-chip);
+  border-radius: var(--radius-chip);
 }
 
 .m3p-eye:hover {
-  color: var(--m3p-accent);
+  color: var(--accent);
 }
 
+/* Flat amber, not a gradient: vision 2f is matte. The gradient went to the
+   wordmark, which owns gradient text. */
 .m3p-btn-primary {
-  border-radius: var(--m3p-r-btn);
-  background: linear-gradient(135deg, var(--m3p-accent), var(--m3p-accent-hover));
-  color: #fff;
+  border-radius: var(--radius-btn);
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .m3p-btn-primary:not(:disabled):hover {
+  background: var(--accent-hover);
   transform: translateY(-1px);
-  box-shadow: 0 8px 24px var(--m3p-accent-glow), 0 4px 16px rgba(245, 158, 11, 0.28);
-  filter: brightness(1.05);
+  box-shadow: 0 4px 16px var(--accent-glow);
 }
 
+/* A focus indicator has to be VISIBLE: a 14%-alpha glow is not. Solid amber
+   outline instead — 8.72:1 against the dark card, 5.02:1 against the light one. */
 .m3p-scope .btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* The three small controls that are not `.btn` were falling back to the
+   browser's own ring — in Firefox a BLUE one, seen on the login card's eye
+   toggle at 1440x900. Same amber ring, measured with the same numbers. */
+.m3p-scope .portal-eye:focus-visible,
+.m3p-scope .portal-link:focus-visible,
+.m3p-scope .portal-collapse-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .m3p-login-card .portal-error {
-  border-radius: var(--m3p-r-chip);
+  border-radius: var(--radius-chip);
 }
 
 /* `.m3p-login-foot` (+ `a` / `a:hover`) was deleted here 2026-11-09: the login
@@ -1987,57 +2483,54 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
    carried the class, so three rules and one reduced-motion participant styled
    nothing. */
 
-/* ── Setup alignment to the same language ───────────────────────────────── */
+/* ── Setup: the same card language ──────────────────────────────────────── */
 
 .m3p-setup-card {
   position: relative;
   z-index: 1;
-  border-radius: var(--m3p-r-panel);
+  border-radius: var(--radius-hero);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--glass-shadow);
 }
 
 .m3p-setup-card .portal-field input[type="text"],
 .m3p-setup-card .portal-field input[type="password"],
 .m3p-setup-card .portal-field input[type="url"] {
-  border-radius: var(--m3p-r-btn);
+  border-radius: var(--radius-btn);
 }
 
 .m3p-setup-card .portal-field input:focus {
-  border-color: var(--m3p-accent);
-  box-shadow: 0 0 0 3px var(--m3p-accent-glow);
-}
-
-.m3p-setup-card .segmented-btn.active {
-  background: var(--m3p-accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
 .m3p-setup-card .portal-radio label.selected {
-  border-color: var(--m3p-accent);
-  background: var(--m3p-accent-glow);
+  border-color: var(--accent);
+  background: var(--accent-glow);
 }
 
 .m3p-setup-card .portal-collapse-toggle {
-  color: var(--m3p-accent);
-}
-
-.m3p-setup-card .portal-steps .step.active {
-  background: var(--m3p-accent);
-  box-shadow: 0 0 12px var(--m3p-accent-glow);
+  color: var(--accent);
 }
 
 .m3p-setup-card .btn-ghost:not(:disabled):hover {
   color: var(--fg);
-  border-color: var(--m3p-accent);
+  border-color: var(--accent);
 }
 
 .m3p-setup-card .btn-primary {
-  border-radius: var(--m3p-r-btn);
-  background: linear-gradient(135deg, var(--m3p-accent), var(--m3p-accent-hover));
+  border-radius: var(--radius-btn);
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .m3p-setup-card .btn-primary:not(:disabled):hover {
+  background: var(--accent-hover);
   transform: translateY(-1px);
-  box-shadow: 0 8px 24px var(--m3p-accent-glow), 0 4px 16px rgba(245, 158, 11, 0.28);
-  filter: brightness(1.05);
+  box-shadow: 0 4px 16px var(--accent-glow);
 }
 
 .m3p-setup-card .portal-error {
@@ -2046,10 +2539,11 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
 
 /* ── Setup progress bar (replaces the "шаг N/3" text label) ─────────────── */
 
+/* The bar lives inside the header, which already spaces its children (16px). */
 .m3p-progress {
   display: flex;
   gap: 6px;
-  margin: 2px 0 16px;
+  margin: 0;
 }
 
 .m3p-progress-seg {
@@ -2177,9 +2671,10 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
   background-size: 150% 150%;
 }
 
-/* Анимации не должны перерисовываться слишком активно */
-.v2c-pill-label,
-.m3p-login-card::before {
+/* Анимации не должны перерисовываться слишком активно.
+   `.m3p-login-card::before` left this list when the prism border was removed —
+   BrandWordmark's own gradient is the only animated text effect on the page. */
+.v2c-pill-label {
   animation-duration: 10s;
 }
 
@@ -2280,7 +2775,6 @@ html[data-effects-level="2"] .v2c-banner::after {
 
   .v2c-bg .blob,
   .v2c-glow-crt,
-  .m3p-login-card::before,
   .v2c-banner::after {
     animation: none !important;
   }
@@ -2495,4 +2989,79 @@ html.page-hidden .grain {
 
 .v2c-pill {
   --v2c-focus-ring-pill: color-mix(in srgb, var(--v2c-primary) 72%, var(--v2c-on-surface));
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   SETUP + LOGIN — closing block (2026-11-09)
+   Appended last on purpose: these are overrides of primitives declared earlier
+   (.portal-error), and the reduce-motion gate must be the LAST media query in
+   the file so nothing below can re-arm the motion it switches off.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* The step-1 error is ALWAYS MOUNTED (role="alert" has to be in the DOM for a
+   screen reader to announce the change), so the empty state must not reserve a
+   line — `display: none`, not `visibility: hidden`. */
+.portal-error.is-empty {
+  display: none;
+}
+
+/* Inside a step the error belongs to the flow of the step body (which already
+   has 18px gaps); below it, the server refusal belongs to the card. */
+.setup-step-body .portal-error {
+  margin: 0;
+}
+
+.setup-stage + .portal-error {
+  margin: 0 28px 16px;
+}
+
+@media (max-width: 760px) {
+  .setup-stage + .portal-error {
+    margin: 0 18px 16px;
+  }
+}
+
+/* ── Reduced motion: every selector this port added ──
+   The step swap, the info-line collapse, the theme button, the segmented
+   options and the stepper dots. `.portal-radio label` is repeated here because
+   its transition was re-declared in this pass (grid + shadow instead of
+   flex + background). Nothing moves under `prefers-reduced-motion: reduce`. */
+@media (prefers-reduced-motion: reduce) {
+  .step-body-enter-active,
+  .step-body-leave-active,
+  .step-body-back-enter-active,
+  .step-body-back-leave-active,
+  .setup-info-zone,
+  .setup-theme-btn,
+  .segmented-btn,
+  .portal-steps .step,
+  .portal-radio label,
+  .m3p-progress-seg {
+    transition: none !important;
+  }
+
+  .step-body-enter-from,
+  .step-body-leave-to,
+  .step-body-back-enter-from,
+  .step-body-back-leave-to {
+    transform: none;
+  }
+
+  .portal-steps .step.active,
+  .portal-steps .step:hover:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* Effect levels 1-0 kill the same motion without asking the OS. */
+html[data-no-effects] .step-body-enter-active,
+html[data-no-effects] .step-body-leave-active,
+html[data-no-effects] .step-body-back-enter-active,
+html[data-no-effects] .step-body-back-leave-active,
+html[data-no-effects] .setup-info-zone,
+html[data-no-effects] .setup-theme-btn,
+html[data-no-effects] .segmented-btn,
+html[data-no-effects] .portal-steps .step,
+html[data-no-effects] .portal-radio label {
+  transition: none !important;
 }

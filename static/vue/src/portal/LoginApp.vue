@@ -6,11 +6,17 @@ import PortalToolbar from './PortalToolbar.vue'
 import BrandWordmark from '../shared/BrandWordmark.vue'
 
 /**
- * LoginApp — glass-карточка входа (portal bundle).
+ * LoginApp — карточка входа (portal bundle, vision 2f).
  * Контракт POST /api/login (auth.py): {username,password} → {ok:true} | 401
  * {error: wrong_credentials} | 400 {error: no_users|no data}.
  * При включённой 2FA login возвращает {ok:true, twofa:true} — тогда второй
  * шаг POST /api/auth/2fa/verify {code} или /api/auth/2fa/recovery {code}.
+ *
+ * Стиль — язык vision 2f (content-mgmt/style.css): янтарный акцент, радиусы
+ * 14 / 10 / 8 / 6, стеклянная карточка с янтарным волоском и двухслойной
+ * тенью. Призматический градиент с карточки снят: gradient-text принадлежит
+ * `BrandWordmark` и никому больше. Разметка и классы прежние — весь рестайл
+ * живёт в `portal/style.css` (.m3p-scope / .m3p-login-card / .m3p-btn-primary).
  */
 const { t } = useI18n()
 
@@ -119,6 +125,9 @@ function backToLogin(): void {
             type="text"
             name="username"
             autocomplete="username"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
             :placeholder="t('portal.login.username')"
             autofocus
           />
@@ -147,7 +156,9 @@ function backToLogin(): void {
           </div>
         </div>
 
-        <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
+        <!-- Always mounted with an empty body: a live region announces the
+             CHANGE, so the message cannot be missed by a screen reader. -->
+        <p class="portal-error" :class="{ 'is-empty': error === '' }" role="alert">{{ error }}</p>
 
         <div class="portal-actions">
           <button class="btn btn-primary m3p-btn-primary" type="submit" :disabled="loading">
@@ -174,7 +185,7 @@ function backToLogin(): void {
           />
         </div>
 
-        <p v-if="error" class="portal-error" role="alert">{{ error }}</p>
+        <p class="portal-error" :class="{ 'is-empty': error === '' }" role="alert">{{ error }}</p>
 
         <div class="portal-actions">
           <button class="btn btn-primary m3p-btn-primary" type="submit" :disabled="loading">

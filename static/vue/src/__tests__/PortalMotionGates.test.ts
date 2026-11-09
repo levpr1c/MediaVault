@@ -59,6 +59,28 @@ function read(path: string): string {
   return readFileSync(path, 'utf8')
 }
 
+/**
+ * Every `.vue` source in the portal build, as paths relative to `src/portal`.
+ *
+ * RECURSIVE on purpose. `readdirSync` used to be one level deep, which was true
+ * only while the build was a flat folder: the setup wizard now lives in
+ * `src/portal/setup/` (core + ui), and a non-recursive walk both CRASHED on the
+ * subdirectory (`EISDIR: illegal operation on a directory`) and would have
+ * silently stopped covering eight components had it merely skipped them. A guard
+ * whose coverage depends on the folder depth is not a guard.
+ */
+function vueFiles(dir: string = PORTAL_DIR, prefix = ''): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+    if (entry.isDirectory()) out.push(...vueFiles(join(dir, entry.name), rel))
+    else if (entry.name.endsWith('.vue')) out.push(rel)
+  }
+  return out
+}
+
+const VUE_FILES = vueFiles()
+
 /** Strip comments, preserving newlines so reported line numbers stay usable. */
 function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
@@ -184,9 +206,7 @@ describe('portal build is self-contained (no cross-build class or token leak)', 
   /** Selectors this build ships CSS for: portal/style.css + portal-local
    *  scoped blocks + the one shared component the portal compiles. */
   const styledHere = new Set<string>()
-  for (const source of [CSS, sharedCss, ...readdirSync(PORTAL_DIR)
-    .filter((f) => f.endsWith('.vue'))
-    .map((f) => read(join(PORTAL_DIR, f)))]) {
+  for (const source of [CSS, sharedCss, ...VUE_FILES.map((f) => read(join(PORTAL_DIR, f)))]) {
     for (const m of source.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) styledHere.add(m[1]!)
   }
 
@@ -200,7 +220,7 @@ describe('portal build is self-contained (no cross-build class or token leak)', 
 
   it('styles every class a portal template references', () => {
     const unstyled: string[] = []
-    for (const file of readdirSync(PORTAL_DIR).filter((f) => f.endsWith('.vue'))) {
+    for (const file of VUE_FILES) {
       const source = read(join(PORTAL_DIR, file))
       const template = source.slice(source.indexOf('<template>'))
       // Only literal `class="a b c"`; `:class="{ … }"` bindings are Vue
@@ -241,7 +261,7 @@ describe('portal build is self-contained (no cross-build class or token leak)', 
     // The original hypothesis. Portal must carry its own motion, never name a
     // class whose CSS only exists in mediavault/admin/content-mgmt style.css.
     const offenders: string[] = []
-    for (const file of readdirSync(PORTAL_DIR)) {
+    for (const file of VUE_FILES) {
       const source = read(join(PORTAL_DIR, file))
       if (/\bfx-[a-z]/.test(source)) offenders.push(file)
     }
@@ -313,11 +333,30 @@ describe('the home tile button keeps its hover animation', () => {
 
 describe('portal springs honour prefers-reduced-motion in JS', () => {
   // motion-v defaults to `reducedMotion: "never"`; CSS cannot reach a spring.
-  for (const file of ['HomeApp.vue', 'AccountDropdown.vue', 'SetupApp.vue']) {
+  //
+  // `SetupApp.vue` left this list in the vision-2f pass: the wizard no longer
+  // mounts a single `motion.*` component, so there is no spring to gate in JS.
+  // Its step swap is a plain CSS `<Transition>` whose classes are covered by the
+  // reduce block that test 3 above scans — asserted separately below, so the
+  // migration cannot become a hole.
+  for (const file of ['HomeApp.vue', 'AccountDropdown.vue']) {
     it(`${file} opts into reduced-motion="user"`, () => {
       expect(read(join(PORTAL_DIR, file))).toContain('reduced-motion="user"')
     })
   }
+
+  it('the setup wizard animates in CSS only, and every step class is gated', () => {
+    const setupApp = read(join(PORTAL_DIR, 'SetupApp.vue'))
+    expect(setupApp).not.toMatch(/motion-v|MotionConfig|<motion\./)
+    // The transition names the template actually uses...
+    for (const name of ['step-body', 'step-body-back']) {
+      expect(setupApp).toContain(`'${name}'`)
+    }
+    // ...must exist in the stylesheet AND be inside a reduce gate.
+    const gate = CSS.slice(CSS.lastIndexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(gate).toContain('.step-body-enter-active')
+    expect(gate).toContain('.step-body-back-leave-active')
+  })
 
   it('documents that motion-v defaults to "never"', () => {
     // If a future motion-v flips the default, this guard must be revisited.

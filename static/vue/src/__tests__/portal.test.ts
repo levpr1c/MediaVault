@@ -473,16 +473,65 @@ describe('portal style.css — toolbar cards + prism border (C9)', () => {
     expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-border: #ddd')
   })
 
-  it('prismatic border on the login card is ~2px thicker and stays centered', () => {
-    const prism = cssBlock('.m3p-login-card::before')
-    expect(prism).toContain('padding: 3.5px')
-    expect(prism).toContain('inset: -1.75px')
+  it('the login card is the vision-2f glass surface, not a prismatic border', () => {
+    // The animated prism `::before` is gone: gradient belongs to BrandWordmark
+    // and to nothing else on this page.
+    expect(cssBlock('.m3p-login-card::before')).toBe('')
+    // Matched as a RULE / a DECLARATION, because the block comments above now
+    // name both in order to record that they are gone.
+    expect(PORTAL_CSS_SOURCE).not.toMatch(/@keyframes m3pPrismShift\s*\{/)
+    expect(PORTAL_CSS_SOURCE).not.toMatch(/--m3p-prism:/)
+
+    const card = cssBlock('.m3p-login-card')
+    // The ELEVATED hairline: 8% of amber on a dark drifting scene is an edge
+    // nobody can see, and this card has no second surface behind it.
+    expect(card).toContain('border: 1px solid var(--glass-border-strong)')
+    expect(card).toContain('border-radius: var(--radius-hero)')
+    expect(card).toContain('box-shadow: var(--glass-shadow)')
+  })
+
+  it('the amber scope re-points --accent for login and setup only', () => {
+    // Vision 2f values win inside `.m3p-scope`; the global (home) accent is
+    // untouched, which is the whole scope of the merge.
+    const scope = cssBlock('.m3p-scope')
+    expect(scope).toContain('--accent: #f59e0b')
+    expect(scope).toContain('--accent-contrast: #121212')
+    expect(scope).toContain('--radius-hero: 14px')
+    expect(scope).toContain('--radius-chip: 6px')
+    expect(PORTAL_CSS_SOURCE).toContain('--accent: #6366f1')
+    // The dark amber pair is 8.72:1; #fff on amber is 2.15:1 and must not be
+    // used as button ink.
+    expect(cssBlock('.m3p-btn-primary')).toContain('color: var(--accent-contrast)')
+    expect(cssBlock('.m3p-setup-card .btn-primary')).toContain('color: var(--accent-contrast)')
   })
 })
 
-describe('SetupApp (portal)', () => {
+describe('SetupApp (portal) — the wizard shell', () => {
+  /**
+   * `stubs: { transition: false }` matters. @vue/test-utils stubs `<Transition>`
+   * by default, which removes the `mode="out-in"` behaviour AND the
+   * `@after-enter` hook that moves focus — the two things this screen is
+   * tested for. The real component resolves in a frame here, because a DOM
+   * without a layout engine reports a zero-length transition.
+   */
   function mountSetup(): VueWrapper {
-    return mount(SetupApp, { global: { plugins: [i18n, MotionPlugin] } })
+    return mount(SetupApp, {
+      global: { plugins: [i18n, MotionPlugin], stubs: { transition: false } },
+      attachTo: document.body,
+    })
+  }
+
+  /**
+   * The step body is swapped with `<Transition mode="out-in">`, so the incoming
+   * component mounts only after the outgoing one has left. In a DOM without a
+   * layout engine that leave is resolved on a frame callback, not on a promise —
+   * so the wait is a real timer, not `flushPromises`.
+   */
+  async function settle(): Promise<void> {
+    await flushPromises()
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(80)
+    else await new Promise((resolve) => setTimeout(resolve, 60))
+    await flushPromises()
   }
 
   async function fillAccount(
@@ -492,26 +541,56 @@ describe('SetupApp (portal)', () => {
     await wrapper.find('#mv-setup-username').setValue(opts.username ?? 'god')
     await wrapper.find('#mv-setup-password').setValue(opts.password ?? 'godpass1')
     await wrapper.find('#mv-setup-confirm').setValue(opts.confirm ?? opts.password ?? 'godpass1')
-  }
-
-  async function submitStep(wrapper: VueWrapper): Promise<void> {
-    await wrapper.find('form').trigger('submit')
     await flushPromises()
   }
 
-  it('renders 3-step wizard with wide layout and context info card', () => {
+  /** Enter on the card's single form — the same path as clicking the primary
+   *  button, because that button is `type="submit"`. */
+  async function submitStep(wrapper: VueWrapper): Promise<void> {
+    await wrapper.find('form').trigger('submit')
+    await settle()
+  }
+
+  async function goToDeployment(wrapper: VueWrapper): Promise<void> {
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+  }
+
+  async function goToMedia(wrapper: VueWrapper): Promise<void> {
+    await goToDeployment(wrapper)
+    await submitStep(wrapper)
+  }
+
+  it('renders the 880px card, the 3-segment progress bar and the real stepper buttons', () => {
     const wrapper = mountSetup()
-    expect(wrapper.findAll('.portal-steps .step')).toHaveLength(3)
+
+    expect(wrapper.find('.portal-card--setup').exists()).toBe(true)
     expect(wrapper.find('#mv-setup-username').exists()).toBe(true)
-    // T18: текстовая метка «шаг N» заменена прогресс-баром (сегмент 1 активен)
+
+    // Progress bar: three segments, the first is active (role=progressbar).
+    const bar = wrapper.find('.m3p-progress')
+    expect(bar.attributes('role')).toBe('progressbar')
+    expect(bar.attributes('aria-valuenow')).toBe('1')
     const segs = wrapper.findAll('.m3p-progress-seg')
     expect(segs).toHaveLength(3)
     expect(segs[0]?.classes()).toContain('active')
+
+    // Stepper: three REAL buttons, current one announced with aria-current.
+    const dots = wrapper.findAll('.portal-steps .step')
+    expect(dots).toHaveLength(3)
+    expect(dots[0]?.element.tagName).toBe('BUTTON')
+    expect(dots[0]?.attributes('aria-current')).toBe('step')
+    expect(dots[1]?.attributes('aria-current')).toBeUndefined()
+    // …and the steps not yet reached cannot be jumped to.
+    expect(dots[1]?.attributes('disabled')).toBeDefined()
+    expect(dots[2]?.attributes('disabled')).toBeDefined()
+    expect(dots[0]?.attributes('aria-label')).toContain('Owner account')
+
+    // Header: brand + the per-step sentence, no right-hand "what you get" panel.
+    expect(wrapper.find('.setup-subtitle').text()).toContain('Create the owner account')
+    expect(wrapper.find('.setup-info-zone').exists()).toBe(true)
     expect(wrapper.find('.portal-grid').exists()).toBe(false)
     expect(wrapper.find('.portal-info').exists()).toBe(false)
-    expect(wrapper.find('.setup-info-zone').exists()).toBe(true)
-    expect(wrapper.findAll('.setup-section')).toHaveLength(0)
-    expect(wrapper.text()).toContain('Create the owner account')
   })
 
   it('does not render the PortalToolbar on setup (toolbar stays on login only)', () => {
@@ -519,40 +598,38 @@ describe('SetupApp (portal)', () => {
     expect(wrapper.findComponent(PortalToolbar).exists()).toBe(false)
   })
 
-  it('setup header stacks title above step text and places info zone on the right (cssBlock)', () => {
-    const header = cssBlock('.setup-header')
-    expect(header).toContain('display: flex')
-    expect(header).toContain('justify-content: space-between')
-    expect(header).toContain('align-items: flex-start')
-    const row = cssBlock('.setup-header-title-row')
-    expect(row).toContain('flex-direction: column')
+  it('collapses the info line with a 0fr grid track instead of reserving a row', () => {
     const zone = cssBlock('.setup-info-zone')
-    expect(zone).toContain('max-width: 55%')
+    expect(zone).toContain('display: grid')
+    expect(zone).toContain('grid-template-rows: 1fr')
+    const empty = cssBlock('.setup-info-zone.is-empty')
+    expect(empty).toContain('grid-template-rows: 0fr')
+    // The header is a single column: brand row, progress, info line.
+    const header = cssBlock('.setup-header')
+    expect(header).toContain('flex-direction: column')
   })
 
-  it('validates: empty username blocks next', async () => {
+  it('validates: empty username blocks next and says what is wrong', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper, { username: '', password: 'godpass1', confirm: 'godpass1' })
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
+    await submitStep(wrapper)
     expect(wrapper.find('.portal-error').text()).toContain('Username is required')
     expect(wrapper.find('#mv-setup-username').exists()).toBe(true)
+    expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeDefined()
   })
 
   it('validates: short password blocks next', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper, { password: 'abc', confirm: 'abc' })
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
+    await submitStep(wrapper)
     expect(wrapper.find('.portal-error').text()).toContain('at least 8 characters')
   })
 
-  it('shows password hint and keeps next disabled with 7-char password', async () => {
+  it('shows the password hint from the same constant and keeps next disabled at 7 chars', async () => {
     const wrapper = mountSetup()
-    // Подсказка видна сразу, до ввода (8 есть и в en, и в ru текстах)
+    // The hint is visible before typing (8 appears in both en and ru strings).
     expect(wrapper.find('.portal-hint').text()).toContain('8')
     await fillAccount(wrapper, { password: '1234567', confirm: '1234567' })
-    await flushPromises()
     expect(wrapper.find('.portal-hint').classes()).toContain('portal-hint-bad')
     expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeDefined()
   })
@@ -560,9 +637,46 @@ describe('SetupApp (portal)', () => {
   it('validates: password mismatch blocks next', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper, { password: 'godpass1', confirm: 'otherpass' })
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
+    await submitStep(wrapper)
     expect(wrapper.find('.portal-error').text()).toContain('do not match')
+  })
+
+  it('marks the step error as a live region and keeps it mounted while empty', async () => {
+    const wrapper = mountSetup()
+    const error = wrapper.find('.portal-error')
+    // Mounted from the first render, empty and collapsed: a live region has to be
+    // in the DOM before the text arrives to be announced.
+    expect(error.exists()).toBe(true)
+    expect(error.attributes('role')).toBe('alert')
+    expect(error.classes()).toContain('is-empty')
+    expect(error.text()).toBe('')
+
+    await fillAccount(wrapper, { username: '' })
+    expect(wrapper.find('.portal-error').classes()).not.toContain('is-empty')
+  })
+
+  it('Enter on an invalid step explains itself instead of doing nothing', async () => {
+    const wrapper = mountSetup()
+    // The primary button is disabled, so the browser fires no submit event at
+    // all; the key press still has to produce an answer.
+    await wrapper.find('#mv-setup-username').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.find('.portal-error').text()).toContain('Username is required')
+  })
+
+  it('moves focus to the incoming step heading', async () => {
+    const wrapper = mountSetup()
+    await fillAccount(wrapper)
+    await submitStep(wrapper)
+    const heading = wrapper.find('[data-step-heading]')
+    expect(heading.exists()).toBe(true)
+    // The heading names the STEP ("Mode and appearance"); the section titles
+    // below it ("Deployment mode" / "Appearance" / "Effects") name its parts.
+    expect(heading.text()).toBe('Mode and appearance')
+    // Focus lands on the Transition's `@after-enter`, i.e. one frame after the
+    // incoming step mounts — waited for, not slept on, so a loaded machine cannot
+    // make this a coin toss.
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading.element), { timeout: 2000 })
   })
 
   it('walks through all 3 steps', async () => {
@@ -570,78 +684,84 @@ describe('SetupApp (portal)', () => {
     const activeSeg = (i: number) => wrapper.findAll('.m3p-progress-seg')[i]?.classes()
     await fillAccount(wrapper)
     await submitStep(wrapper)
-    // T18: шаги различаются по прогресс-бару — текстовая метка «шаг N» удалена
     expect(activeSeg(1)).toContain('active')
 
     await submitStep(wrapper)
     expect(activeSeg(2)).toContain('active')
 
-    await wrapper.find('.btn-ghost').trigger('click')
-    await flushPromises()
+    await wrapper.find('.setup-nav--left .btn-ghost').trigger('click')
+    await settle()
     expect(activeSeg(1)).toContain('active')
   })
 
   it('has no skip button on step 1', () => {
     const wrapper = mountSetup()
-    expect(wrapper.find('.btn-ghost').exists()).toBe(false)
+    expect(wrapper.find('.setup-nav--right .btn-ghost').exists()).toBe(false)
   })
 
-  it('shows deployment, appearance and performance sections on step 2 with empty info zone', async () => {
+  it('shows three sections on step 2 and fills the info line on hover', async () => {
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-
-    expect(wrapper.findAll('.setup-section')).toHaveLength(3)
-    expect(wrapper.text()).toContain('Deployment mode')
-    expect(wrapper.find('.setup-info-zone').text()).toBe('')
-
-    await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
-    await flushPromises()
-    expect(wrapper.find('.setup-info-zone').text()).toBe('')
-  })
-
-  it('wraps the three step-2 sections in the setup-step2-grid (3-column layout)', async () => {
-    const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
+    await goToDeployment(wrapper)
 
     const grid = wrapper.find('.setup-step2-grid')
     expect(grid.exists()).toBe(true)
     expect(grid.findAll('.setup-section')).toHaveLength(3)
-    // CSS-контракт: grid-обёртка строит 3 равные колонки (конвенция cssBlock)
-    expect(cssBlock('.setup-step2-grid')).toContain('grid-template-columns: repeat(3, 1fr)')
-    // Все сегменты шага 2 унифицированы — компактного варианта --sm больше нет
+    expect(wrapper.text()).toContain('Deployment mode')
+    expect(cssBlock('.setup-step2-grid')).toContain('grid-template-columns: 1.25fr 1fr 1.1fr')
     expect(PORTAL_CSS_SOURCE).not.toContain('segmented--sm')
+
+    const zone = wrapper.find('.setup-info-zone')
+    expect(zone.text()).toBe('')
+    expect(zone.classes()).toContain('is-empty')
+
+    await wrapper.find('.setup-step2-grid .setup-section').trigger('mouseenter')
+    await flushPromises()
+    expect(zone.text()).toContain('localhost')
+    await wrapper.find('.setup-step2-grid .setup-section').trigger('mouseleave')
+    await flushPromises()
+    expect(zone.text()).toBe('')
+  })
+
+  it('deployment radio cards are real radios inside the label', async () => {
+    const wrapper = mountSetup()
+    await goToDeployment(wrapper)
+
+    await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('input[name="deployment"][value="public"]').element).toHaveProperty('checked', true)
+    expect(wrapper.findAll('.portal-radio label.selected')).toHaveLength(1)
   })
 
   it('shows media dir and API keys on step 3; other sources open on toggle', async () => {
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
+    await goToMedia(wrapper)
 
-    // rule34 + danbooru visible immediately, without any click
+    // The two primary sources are visible immediately, without any click.
     expect(wrapper.findAll('.keys-group').length).toBeGreaterThanOrEqual(2)
     expect(wrapper.find('#mv-setup-rule34-uid').exists()).toBe(true)
     expect(wrapper.find('#mv-setup-danbooru-login').exists()).toBe(true)
     expect(wrapper.find('#mv-setup-mediadir').exists()).toBe(true)
-    // CSS-контракт: спейсер ставит input mediaDir на строку полей ввода
-    expect(cssBlock('.setup-media-title-gap')).toContain('visibility: hidden')
-    expect(cssBlock('.setup-media-title-gap')).toContain('height: 50.5px')
 
-    // «Other sources» body is always in the DOM — visibility is the .open class
+    // DEPARTURE 3: the columns line up because both open with a heading row.
+    // The measured 50.5px spacer is gone from both the DOM and the stylesheet.
+    expect(wrapper.find('.setup-media-title-gap').exists()).toBe(false)
+    expect(cssBlock('.setup-media-title-gap')).toBe('')
+    expect(PORTAL_CSS_SOURCE).not.toContain('height: 50.5px')
+
+    // The accordion body is always in the DOM — visibility is the `.open` class.
     const collapse = wrapper.find('.portal-collapse')
-    expect(wrapper.find('.portal-collapse-body').exists()).toBe(true)
     expect(collapse.classes()).not.toContain('open')
     expect(wrapper.find('#mv-setup-nhentai-key').exists()).toBe(true)
+    expect(wrapper.find('.portal-collapse-toggle').attributes('aria-expanded')).toBe('false')
 
     await wrapper.find('.portal-collapse-toggle').trigger('click')
     await flushPromises()
     expect(wrapper.find('.portal-collapse').classes()).toContain('open')
+    expect(wrapper.find('.portal-collapse-toggle').attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('#mv-setup-nhentai-key').exists()).toBe(true)
   })
 
-  it('posts full body to /setup, shows success status, redirects after ~600ms', async () => {
+  it('posts the full body to /setup, then shows the success panel and redirects', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' }))
     vi.stubGlobal('fetch', fetchMock)
@@ -653,14 +773,12 @@ describe('SetupApp (portal)', () => {
     await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
     await submitStep(wrapper)
     await wrapper.find('#mv-setup-mediadir').setValue('~/media')
-    await submitStep(wrapper)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
 
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toBe('/setup')
-    expect(init).toMatchObject({
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-    })
+    expect(init).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'application/json' } })
     const body = JSON.parse((init as RequestInit).body as string) as Record<string, unknown>
     expect(body.username).toBe('god')
     expect(body.password).toBe('godpass1')
@@ -679,76 +797,84 @@ describe('SetupApp (portal)', () => {
     expect(spy.calls).toContain('/login')
   })
 
+  it('the success panel reports the payload it sent', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' })))
+    const wrapper = mountSetup()
+    await fillAccount(wrapper, { username: 'owner' })
+    await submitStep(wrapper)
+    await wrapper.find('input[name="deployment"][value="public"]').setValue(true)
+    await submitStep(wrapper)
+    await wrapper.find('#mv-setup-mediadir').setValue('/srv/library')
+    await wrapper.find('.portal-collapse-toggle').trigger('click')
+    await wrapper.find('#mv-setup-rule34-uid').setValue('4242')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    const summary = wrapper.find('.setup-summary').text()
+    expect(summary).toContain('owner')
+    expect(summary).toContain('/srv/library')
+    expect(summary).toContain('rule34')
+  })
+
   it('info zone fills on hover and focus and empties on leave', async () => {
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
+    await goToMedia(wrapper)
 
     const zone = wrapper.find('.setup-info-zone')
     expect(zone.text()).toBe('')
 
-    await wrapper.find('[data-help="MediaDir"]').trigger('mouseenter')
+    const section = wrapper.findAll('.setup-media-row .setup-section')[0]!
+    await section.trigger('mouseenter')
     await flushPromises()
     expect(zone.text()).toContain('media library')
-    await wrapper.find('[data-help="MediaDir"]').trigger('mouseleave')
+    await section.trigger('mouseleave')
     await flushPromises()
     expect(zone.text()).toBe('')
 
-    await wrapper.find('#mv-setup-mediadir').trigger('focusin')
+    await wrapper.find('#mv-setup-mediadir').trigger('focus')
     await flushPromises()
-    expect(zone.text()).toContain('media library')
-    await wrapper.find('#mv-setup-mediadir').trigger('focusout')
-    await flushPromises()
-    expect(zone.text()).toBe('')
-  })
-
-  it('level segments carry data-help and fill the info zone on hover', async () => {
-    const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-
-    const level3 = wrapper.find('[data-help="Level3"]')
-    expect(level3.exists()).toBe(true)
-    expect(level3.text()).toContain('All effects')
-
-    await level3.trigger('mouseenter')
-    await flushPromises()
-    expect(wrapper.find('.setup-info-zone').text()).toContain('Maximum effects')
-
-    await level3.trigger('mouseleave')
+    expect(wrapper.find('.setup-info-zone').text()).toContain('media library')
+    await wrapper.find('#mv-setup-mediadir').trigger('blur')
     await flushPromises()
     expect(wrapper.find('.setup-info-zone').text()).toBe('')
   })
 
-  it('clicking a level segment writes the mv-effects-level cookie and html data attribute', async () => {
+  it('clicking a level segment writes the mv-effects-level cookie and html attribute', async () => {
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
+    await goToDeployment(wrapper)
 
-    const level2 = wrapper.find('[data-help="Level2"]')
-    expect(level2.exists()).toBe(true)
-    await level2.trigger('click')
+    const level2 = wrapper.findAll('.segmented-btn').find((b) => b.text().includes('2'))
+    expect(level2).toBeDefined()
+    await level2!.trigger('click')
     await flushPromises()
 
-    // applyLevel: cookie (per-device персист, как mediavault_lang) + атрибуты <html>
     expect(document.cookie).toContain('mv-effects-level=2')
     expect(document.documentElement.dataset.effectsLevel).toBe('2')
     expect(document.documentElement.dataset.threeBg).toBe('0')
   })
 
-  it('skip on step 3 posts /setup with empty media_dir and credentials', async () => {
+  it('the effects segmented control is a radiogroup with one tab stop', async () => {
+    const wrapper = mountSetup()
+    await goToDeployment(wrapper)
+
+    const group = wrapper.findAll('[role="radiogroup"]').at(-1)!
+    expect(group.attributes('aria-label')).toBe('Effects')
+    const radios = group.findAll('[role="radio"]')
+    expect(radios).toHaveLength(4)
+    // Roving tabindex: exactly one option is reachable with Tab.
+    expect(radios.filter((r) => r.attributes('tabindex') === '0')).toHaveLength(1)
+    expect(radios[0]?.attributes('aria-checked')).toBe('true')
+  })
+
+  it('skip on step 3 posts /setup with an empty media_dir and no credentials', async () => {
     vi.useFakeTimers()
     const fetchMock = vi.fn().mockResolvedValue(okJson({ ok: true, redirect: '/login' }))
     vi.stubGlobal('fetch', fetchMock)
 
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
+    await goToMedia(wrapper)
     await wrapper.find('#mv-setup-mediadir').setValue('~/media')
     await wrapper.find('.portal-collapse-toggle').trigger('click')
-    await flushPromises()
     await wrapper.find('#mv-setup-rule34-uid').setValue('u1')
 
     const ghostButtons = wrapper.findAll('.btn-ghost')
@@ -769,17 +895,15 @@ describe('SetupApp (portal)', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
+    await goToMedia(wrapper)
 
     await wrapper.find('.portal-collapse-toggle').trigger('click')
     await flushPromises()
     await wrapper.find('#mv-setup-rule34-uid').setValue('u1')
-    await wrapper.find('#mv-setup-rule34-key').setValue('')
     await wrapper.find('#mv-setup-danbooru-login').setValue('')
     await wrapper.find('#mv-setup-danbooru-key').setValue('dk')
-    await submitStep(wrapper)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
 
     const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string) as {
       credentials: Record<string, Record<string, string>>
@@ -794,10 +918,9 @@ describe('SetupApp (portal)', () => {
     const spy = stubLocation()
 
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
+    await goToMedia(wrapper)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
 
     expect(wrapper.find('.portal-error').text()).toContain('already taken')
     expect(spy.calls).toHaveLength(0)
@@ -806,49 +929,45 @@ describe('SetupApp (portal)', () => {
   it('shows already_setup error on 404', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(failJson(404, { error: 'already_setup' })))
     const wrapper = mountSetup()
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
-    await submitStep(wrapper)
+    await goToMedia(wrapper)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
 
     expect(wrapper.find('.portal-error').text()).toContain('already set up')
   })
 
-  it('stepper marks completed steps as done and current step as active', async () => {
+  it('stepper marks completed steps as done and lets you jump back to them', async () => {
     const wrapper = mountSetup()
 
     let steps = wrapper.findAll('.portal-steps .step')
-    expect(steps).toHaveLength(3)
     expect(steps[0]!.classes()).toContain('active')
     expect(steps.some((s) => s.classes().includes('done'))).toBe(false)
 
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await flushPromises()
+    await goToDeployment(wrapper)
     steps = wrapper.findAll('.portal-steps .step')
     expect(steps[0]!.classes()).toContain('done')
     expect(steps[1]!.classes()).toContain('active')
-    expect(steps[2]!.classes()).not.toContain('done')
+    expect(steps[1]!.attributes('aria-current')).toBe('step')
+
+    // A reached step is a button you may click; an unreached one is disabled.
+    expect(steps[0]!.attributes('disabled')).toBeUndefined()
+    await steps[0]!.trigger('click')
+    await settle()
+    expect(wrapper.findAll('.m3p-progress-seg')[0]?.classes()).toContain('active')
   })
 
   it('side back button is hidden on step 1 and navigates backward from step 2', async () => {
     const wrapper = mountSetup()
     expect(wrapper.find('.setup-nav--left .btn-ghost').exists()).toBe(false)
 
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await flushPromises()
-
+    await goToDeployment(wrapper)
     const back = wrapper.find('.setup-nav--left .btn-ghost')
     expect(back.exists()).toBe(true)
     expect(back.text()).toContain('Back')
 
     await back.trigger('click')
-    await flushPromises()
-    // T18: возврат на шаг 1 проверяется по прогресс-бару (метка «шаг N» удалена)
-    const segsAfterBack = wrapper.findAll('.m3p-progress-seg')
-    expect(segsAfterBack[0]?.classes()).toContain('active')
-    expect(segsAfterBack[1]?.classes()).not.toContain('done')
+    await settle()
+    expect(wrapper.findAll('.m3p-progress-seg')[0]?.classes()).toContain('active')
     expect(wrapper.find('.setup-nav--left .btn-ghost').exists()).toBe(false)
   })
 
@@ -856,27 +975,24 @@ describe('SetupApp (portal)', () => {
     const wrapper = mountSetup()
     expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeDefined()
 
-    await wrapper.find('#mv-setup-username').setValue('god')
-    await wrapper.find('#mv-setup-password').setValue('godpass1')
-    await wrapper.find('#mv-setup-confirm').setValue('godpass1')
-    await flushPromises()
+    await fillAccount(wrapper)
     expect(wrapper.find('.setup-nav-btn--forward').attributes('disabled')).toBeUndefined()
   })
 
-  it('side forward button advances steps and labels the last step Finish', async () => {
+  it('the primary button is a submit and labels the last step Finish setup', async () => {
     const wrapper = mountSetup()
     await fillAccount(wrapper)
     await flushPromises()
 
     const fwd = wrapper.find('.setup-nav-btn--forward')
+    expect(fwd.attributes('type')).toBe('submit')
     expect(fwd.text()).toContain('Next')
     await fwd.trigger('click')
-    await flushPromises()
-    // T18: прогресс-бар вместо текстовой метки шага
+    await settle()
     expect(wrapper.findAll('.m3p-progress-seg')[1]?.classes()).toContain('active')
 
     await wrapper.find('.setup-nav-btn--forward').trigger('click')
-    await flushPromises()
+    await settle()
     expect(wrapper.findAll('.m3p-progress-seg')[2]?.classes()).toContain('active')
     expect(wrapper.find('.setup-nav-btn--forward').text()).toContain('Finish setup')
   })
@@ -889,13 +1005,10 @@ describe('SetupApp (portal)', () => {
     const wrapper = mountSetup()
     expect(wrapper.find('.setup-nav--right .btn-ghost').exists()).toBe(false)
 
-    await fillAccount(wrapper)
-    await submitStep(wrapper)
-    await flushPromises()
+    await goToDeployment(wrapper)
     expect(wrapper.find('.setup-nav--right .btn-ghost').exists()).toBe(false)
 
     await submitStep(wrapper)
-    await flushPromises()
     const skip = wrapper.find('.setup-nav--right .btn-ghost')
     expect(skip.exists()).toBe(true)
     expect(skip.text()).toContain('Skip')

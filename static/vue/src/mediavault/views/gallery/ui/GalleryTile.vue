@@ -1,10 +1,18 @@
 <script setup lang="ts">
-// One gallery tile — a single packed box, a blurred copy of its own thumbnail
-// behind it, a static preview, and the metadata strip that sits over both.
+// One gallery tile — a single packed box holding the picture button, the
+// blurred copy of the thumbnail behind it, and the metadata strip beside them.
 //
-// The backdrop layer is `TileBackdrop.vue`, a direct child of the `<button>`
-// below and a SIBLING of `.gv-media` — the same shape as legacy's `.file-card`,
-// whose `.file-card-body` holds the blur and whose `.file-card-content` holds
+// ── THREE PEERS, AND WHY ────────────────────────────────────────────────────
+// `TileBackdrop` (paint), `button.gv-tile__hit` (the photograph and the viewer)
+// and `.gv-meta` (the caption and its chips) are SIBLINGS inside this tile. They
+// cannot be nested: the chips are `<button aria-pressed>`s and the picture is a
+// `<button>` too, and a button inside a button is invalid per the HTML content
+// model. The `role="listitem"` container is what holds them together, and
+// `data-path` on it is the identity the wall resolves a tile by.
+//
+// The backdrop layer is a direct child of that container and a SIBLING of the
+// picture button — the same shape as legacy's `.file-card`, whose
+// `.file-card-body` holds the blur and whose `.file-card-content` holds
 // everything legible (`mediavault.css:106-124`). Nothing in this file lays out
 // that layer; it bleeds 30px past the packed box and is clipped by the
 // `overflow: hidden` below.
@@ -257,12 +265,12 @@ const source = computed(() => previewUrl(props.item))
  * The owner's report — «при нажатии на фото открывается лайтбокс, но фото в нём
  * тоже блюр» — is the interaction: the PICTURE is the door to the viewer and the
  * «Show photo» plate is the thing that reveals the tile in place. And a plate
- * with its own `<button>` cannot live inside this element: this is already a
- * `<button>` (the template comment below explains why), HTML forbids a button
- * inside a button, and a `<span role="button">` would be a fake control with no
- * keyboard activation and no tab stop. So the plate is a real button rendered by
- * `GalleryGrid.vue` over the packed cell, OUTSIDE this element and keyed by
- * `path`, and this file keeps only the mask it paints.
+ * with its own `<button>` cannot live inside this cell: the cell's own controls are
+ * buttons too (the picture, the chips), HTML forbids a button inside a button, and
+ * a `<span role="button">` would be a fake control with no keyboard activation and
+ * no tab stop. So the plate is a real button rendered by `GalleryGrid.vue` over the
+ * packed cell, a SIBLING of this element and keyed by `path`, and this file keeps
+ * only the mask it paints.
  *
  * Read from the shared module directly (not a prop) for the same reason
  * `density` / `cardStyle` are threaded and the store is not: the switch is one
@@ -282,16 +290,12 @@ function onActivate(): void {
  * selection and must not open the viewer — a reader picking two chips off two
  * tiles would otherwise be thrown into the lightbox on the first one.
  *
- * `.stop` is what makes that true: the strip lives INSIDE `BUTTON.gv-tile`, and a
- * chip is a `<button type="button">` of its own (the brief's contract — every chip
- * is a real control with `aria-pressed`). Nested buttons are invalid per the HTML
- * *content model*, but not per the DOM: Vue compiles this template to
- * `createElement` calls, never through the HTML parser, so the tree is built
- * exactly as written and both controls get their own hit area and tab stop. The
- * DOM-level nesting is the only structure available while the tile itself must
- * stay `<button class="gv-tile">` — `GalleryUiFormControlFonts` and
- * `GalleryUiTileCardStyleModes` both pin that element by regex, and the tile's
- * single meaning ("open this") is what those suites protect.
+ * TWO REASONS, AND BOTH MATTER. The chips are not INSIDE the picture button any
+ * more (that nesting was invalid HTML — see the template), so their click never
+ * reaches it in the first place; `.stop` keeps that true as a statement of intent
+ * rather than as the mechanism, and it is what would still be correct if a
+ * container-level handler ever appeared. The `aria-pressed` state is the chip's
+ * own; nothing here opens anything.
  */
 function onChipClick(tag: string): void {
   toggleSelectedTag(tag)
@@ -428,10 +432,10 @@ const mediaBoxHeight = computed<number>(() =>
  */
 const box = computed<Record<string, string>>(() => ({
   width: `${props.placement.width}px`,
-  // OCCUPIED height, not the media height: in `below` mode the caption is INSIDE
-  // this box (so the tile's own `overflow: hidden` keeps clipping `TileBackdrop`'s
-  // 30px bleed), and the packer already reserved the same 28px for it through
-  // `MasonryOptions.extraHeights`. The two numbers come from one constant
+  // OCCUPIED height, not the media height: in `below` mode the caption is a row
+  // INSIDE this box, under the picture (`metaStyle` puts it at
+  // `placement.height`), and the packer already reserved the same 28px for it
+  // through `MasonryOptions.extraHeights`. The two numbers come from one constant
   // (`GALLERY_BELOW_CAPTION_HEIGHT`), so the box cannot be shorter than the space
   // the next tile was placed after.
   height: `${props.placement.height + captionHeight.value}px`,
@@ -444,11 +448,15 @@ const box = computed<Record<string, string>>(() => ({
 }))
 
 /**
- * The media box. `below` only. `.gv-media` is `position: absolute; inset: 0`, so its
- * height comes from the tile box — which in this mode is 28px taller than the image.
- * An inline `height` resolves the over-constrained case (CSS 2.1 §10.6.4 drops
- * `bottom`), so the media box stops at the image's own bottom and the caption gets
- * the rest.
+ * The media box. Its containing block is now the PICTURE BUTTON (`hitStyle` is
+ * `placement.height`), so `inset: 0` already stops at the image's bottom edge and
+ * the caption row below it is not this box's business any more.
+ *
+ * The inline `height` in `below` is therefore belt-and-braces rather than the
+ * mechanism that used to resolve the over-constrained case (CSS 2.1 §10.6.4 drops
+ * `bottom`): it restates the button's own height so a future change to the button's
+ * box cannot silently stretch the picture over the caption. One number, two
+ * declarations, both from the Placement.
  *
  * It also publishes the backdrop custom properties in EVERY mode, not just `below`:
  * the blurred copy inside this box is generated only for `card` / `simple`, but the
@@ -475,22 +483,62 @@ const metaStyle = computed<CSSProperties>(() =>
     : {},
 )
 
+/**
+ * ── THE PICTURE BUTTON'S BOX (2026-11-09) ───────────────────────────────────
+ * `placement.height` and nothing else: the button IS the photograph, so it is
+ * exactly the box the packer reserved for the image. In `card` / `simple` that
+ * is the whole tile (`captionHeight` is `0` there), and in `below` it stops at
+ * the image's bottom edge — the caption row below it is a plate with text on it,
+ * not part of the picture, so it is not part of the control either.
+ *
+ * An inline height rather than `inset: 0` on the tile box, because in `below` the
+ * tile is TALLER than its image. The width is 100% in the sheet: the packer gives
+ * every tile its column's full width.
+ */
+const hitStyle = computed<Record<string, string>>(() => ({
+  height: `${props.placement.height}px`,
+}))
+
 </script>
 
 <template>
   <!--
-    A `<button>`, not a `<div>`: `DemoLightboxOverlay` captures
-    `document.activeElement` on open and restores it on close, so a
-    non-focusable tile turns that restore into a silent no-op.
+    ── A CONTAINER, NOT A BUTTON (2026-11-09) ──────────────────────────────────
+    This element used to BE the `<button>` that opens the viewer, and the tag
+    chips in its caption are `<button aria-pressed>`s. A button inside a button is
+    invalid per the HTML content model, and the accessibility tree's answer for it
+    is undefined — the same objection that already moved the SFW plate out of here
+    and made it a real `<button>` SIBLING (`GalleryGrid.vue`'s `.gv-sfw-reveal`
+    cell). So the tile is a `<div role="listitem">` holding three peers:
 
-    `role="listitem"` sits on the button itself so the wall's `role="list"` has
-    the children it requires. The cost is that the button role is replaced by
-    the listitem role in the accessibility tree; the focus behaviour that the
-    lightbox depends on is unaffected. Deliberate — recorded in the task risks.
+      1. `TileBackdrop` — the blurred copy of this tile's own thumbnail (paint
+         only, `aria-hidden` inside, `pointer-events: none`);
+      2. `button.gv-tile__hit` — the photograph. It is the control that opens the
+         viewer, it is the Tab stop, and its accessible name is the file name. The
+         whole media layer set lives inside it, so the picture is what you press;
+      3. `span.gv-meta` — the caption strip, a sibling of the button. Its chips are
+         real `<button aria-pressed>`s with stops of their own.
+
+    WHY THAT ORDER: DOM order is Tab order, so the picture comes first (the primary
+    action, and the thing a reader lands on when scanning the wall), then the chips
+    that belong to it, then — because `GalleryGrid` renders it after the tile — the
+    SFW reveal plate for that cell. Reading order is the same: the photograph, the
+    tags that describe it, then the control that unblurs it. Putting the plate
+    between the two halves of a tile would split one item's content across an
+    unrelated control; it looks like a peer of the tile, and in the DOM it is one.
+
+    `role="listitem"` sits on THIS element and no longer replaces a button role. It
+    used to sit on the button itself, which meant a screen reader was told "list
+    item" where the sighted reader saw a control — the button role was being
+    deleted by the listitem role. Both are now true at once, and the wall's
+    `role="list"` still has the children it requires.
+
+    The lightbox restores `document.activeElement` on close, which is what a
+    focusable element under the pointer is for: the picture button takes that focus
+    and `DemoLightboxOverlay` still has something real to restore.
   -->
-  <button
+  <div
     class="gv-tile"
-    type="button"
     role="listitem"
     :data-card-style="cardStyle"
     :data-density="density"
@@ -500,7 +548,6 @@ const metaStyle = computed<CSSProperties>(() =>
     :data-sfw-mask="sfwMasked ? 'true' : 'false'"
     :style="box"
     :ref="setTile"
-    @click="onActivate"
   >
     <!--
       The blurred backdrop, FIRST so it paints first. A sibling of `.gv-media`,
@@ -520,15 +567,44 @@ const metaStyle = computed<CSSProperties>(() =>
     <TileBackdrop :item="item" :source="source" :media-height="mediaBoxHeight" />
 
     <!--
-      The media box is sized ENTIRELY by the Placement. `.gv-media` is the stable
-      class todo 10's hover composable targets when it mounts the always-present
-      original layer underneath this `<img>`.
+      ── THE PICTURE BUTTON ────────────────────────────────────────────────────
+      One control, one meaning: open this file in the shared lightbox. It is the
+      tile's ONLY Tab stop for the picture and its box is exactly the media box
+      (`hitStyle` = `placement.height`), so pressing anywhere on the photograph —
+      including the caption band in `card` / `simple`, where the strip is
+      `pointer-events: none` over it — lands here.
 
-      `pointerenter` / `pointerleave` are attached IMPERATIVELY by
-      `useHoverPreview` rather than bound here, because a coarse pointer must
-      end up with no pointer listener on this button at all.
+      `aria-label` is the file name, and it is the tile's accessible name now: the
+      `<img>` inside carries `alt=""` + `aria-hidden` because a name said twice is
+      noise. `cursor` / `padding` / `border` are neutralised in the sheet so the
+      control looks like the photograph it covers and not like a UA button.
+
+      `@click` — and NOT on the container — is what keeps a chip click out of the
+      viewer even after the chips stop being descendants of a button.
     -->
-    <span class="gv-media" :style="mediaStyle">
+    <button
+      class="gv-tile__hit"
+      type="button"
+      :aria-label="item.name"
+      :style="hitStyle"
+      @click="onActivate"
+    >
+      <!--
+        The media box is sized ENTIRELY by the Placement. `.gv-media` is the stable
+        class todo 10's hover composable targets when it mounts the always-present
+        original layer underneath this `<img>`.
+
+        It is INSIDE the picture button, so `inset: 0` resolves against that
+        button's box — which is the image box in every mode — and the flight's
+        `scale()` / `blur()` on this element still move the picture and only the
+        picture.
+
+        `pointerenter` / `pointerleave` are attached IMPERATIVELY by
+        `useHoverPreview` to the TILE (`setTile`), not bound here, because a coarse
+        pointer must end up with no pointer listener at all. The button is a
+        descendant, so its pointer events reach the tile by bubbling.
+      -->
+      <span class="gv-media" :style="mediaStyle">
       <!--
         THE GHOST. The photograph THIS CARD IS LEAVING, painted over the live
         `<img>` for the length of a page flight and faded 1 → 0 across `morph` — the
@@ -569,10 +645,19 @@ const metaStyle = computed<CSSProperties>(() =>
         decoding="sync"
       />
 
+      <!--
+        THE PREVIEW. `alt=""` + `aria-hidden` (2026-11-09): the picture button
+        wrapping this box carries the file name as its `aria-label`, and this image
+        is the visible content of that control. Naming it here as well would
+        announce "a.png, a.png" — one name per control.
+
+        It is also no longer the tile's name source; the button's label is.
+      -->
       <img
         class="gv-img"
         :src="source"
-        :alt="item.name"
+        alt=""
+        aria-hidden="true"
         loading="lazy"
         decoding="async"
         :fetchpriority="priority ? 'high' : 'low'"
@@ -675,45 +760,63 @@ const metaStyle = computed<CSSProperties>(() =>
           </svg>{{ extension }}
         </span>
       </span>
+      </span>
+    </button>
 
-      <span class="gv-meta" :style="metaStyle">
-        <!--
-          ONE strip, for every tile kind. There is no `v-if="isVideo"` here any
-          more and there must not be one added back: a clip's chips come from the
-          same `pickPriorityTags` call as an image's, are clamped by the same
-          `data-chip-lines` budget, and reserve the same caption rows
-          (`galleryCaptionLines` takes no media type at all). The format label
-          lives in the badge above, so nothing is displaced by rendering this.
+    <!--
+      ── THE CAPTION IS A SIBLING OF THE PICTURE BUTTON ──────────────────────────
+      It used to live INSIDE `.gv-media`, which is why the media box was both the
+      caption's containing block and its clipper (and why `below` needed an
+      `overflow: visible` exception). Now it is a peer of the button: the chips are
+      `<button aria-pressed>`s, and a button may not be a descendant of a button.
 
-          NO `aria-hidden` — it was there while the strip was always-on decoration.
-          In `simple` the strip is REVEALED by interaction, and a revealed element
-          that is hidden from the accessibility tree is a keyboard affordance that
-          reaches sighted users only: the exact "no screen-reader path" the KB
-          records. The chips are real content (a real vocabulary tag the reader can
-          filter on), so they are in the tree in all three modes — and now on video
-          tiles too, which is the accessibility floor this change restores.
-          `pointer-events: none` on `.gv-meta` below keeps them from swallowing the
-          tile's own click.
+      WHAT THAT COSTS, recorded rather than discovered later:
+        · the flight's `filter: blur()` on `.gv-media` no longer covers the chips,
+          so a page change keeps a sharp caption over a receding photograph. That
+          is the only sane reading of "the picture is the subject";
+        · the chips paint above the picture button by `z-index` (`.gv-meta` is 1,
+          the button is `auto` at step 6 of this tile's own context) instead of by
+          being the last child of the media box. `.gv-badge`'s 2 still sits inside
+          the media box's own context, which is where that badge lives.
+    -->
+    <span class="gv-meta" :style="metaStyle">
+      <!--
+        ONE strip, for every tile kind. There is no `v-if="isVideo"` here any
+        more and there must not be one added back: a clip's chips come from the
+        same `pickPriorityTags` call as an image's, are clamped by the same
+        `data-chip-lines` budget, and reserve the same caption rows
+        (`galleryCaptionLines` takes no media type at all). The format label
+        lives in the badge above, so nothing is displaced by rendering this.
 
-          `chip.label`, not `chip.tag`: the key carries scraper HTML escapes
-          (`lana&#039;s_mother_(pokemon)`) and this is the one place they are
-          resolved for a reader. The `:key` stays `chip.tag` — the identity, and
-          the only member anything filters on.
-        -->
-        <span class="gv-chips" :ref="setStrip">
-          <button
-            v-for="chip in chips"
-            :key="chip.tag"
-            class="gv-chip"
-            type="button"
-            :data-tag="chip.tag"
-            :title="chip.tag"
-            :aria-label="t('mv.gallery.tagToggle', { tag: chip.tag })"
-            :aria-pressed="isTagSelected(chip.tag)"
-            :style="{ '--gv-meta-colour': slotPaint(chip) }"
-            @click.stop="onChipClick(chip.tag)"
-          >{{ chip.label }}</button>
-        </span>
+        NO `aria-hidden` — it was there while the strip was always-on decoration.
+        In `simple` the strip is REVEALED by interaction, and a revealed element
+        that is hidden from the accessibility tree is a keyboard affordance that
+        reaches sighted users only: the exact "no screen-reader path" the KB
+        records. The chips are real content (a real vocabulary tag the reader can
+        filter on), so they are in the tree in all three modes — and now on video
+        tiles too, which is the accessibility floor this change restores.
+        `pointer-events: none` on `.gv-meta` below keeps the strip's empty ground
+        from swallowing the tile's own click; the chips themselves restore
+        `pointer-events: auto` and are the only thing here that takes a press.
+
+        `chip.label`, not `chip.tag`: the key carries scraper HTML escapes
+        (`lana&#039;s_mother_(pokemon)`) and this is the one place they are
+        resolved for a reader. The `:key` stays `chip.tag` — the identity, and
+        the only member anything filters on.
+      -->
+      <span class="gv-chips" :ref="setStrip">
+        <button
+          v-for="chip in chips"
+          :key="chip.tag"
+          class="gv-chip"
+          type="button"
+          :data-tag="chip.tag"
+          :title="chip.tag"
+          :aria-label="t('mv.gallery.tagToggle', { tag: chip.tag })"
+          :aria-pressed="isTagSelected(chip.tag)"
+          :style="{ '--gv-meta-colour': slotPaint(chip) }"
+          @click.stop="onChipClick(chip.tag)"
+        >{{ chip.label }}</button>
       </span>
     </span>
 
@@ -721,14 +824,14 @@ const metaStyle = computed<CSSProperties>(() =>
       THE SFW PLATE IS NOT HERE ANY MORE — `GalleryGrid.vue` renders it, one real
       `<button>` per masked cell, OUTSIDE this element and keyed by `path`.
 
-      It has to be outside: this element is a `<button>`, so a plate button
-      inside it would be invalid HTML with no tab stop of its own, and a
-      `<span role="button">` is a fake control. Keeping the plate out here also
-      leaves THIS button meaning exactly one thing — open the viewer — which is
-      the interaction the owner asked for: the picture is the door, the plate is
-      the reveal. See the `sfwMasked` note in the script.
+      It has to be outside: it is the cell's own control, this element is the cell,
+      and a control that replaces another control's picture is a sibling of it, not
+      a child — which is now true of the caption's chips too. Keeping the plate out
+      here also leaves `button.gv-tile__hit` meaning exactly one thing — open the
+      viewer — which is the interaction the owner asked for: the picture is the
+      door, the plate is the reveal. See the `sfwMasked` note in the script.
     -->
-  </button>
+  </div>
 </template>
 
 <style scoped>
@@ -821,10 +924,56 @@ const metaStyle = computed<CSSProperties>(() =>
   box-shadow: 0 2px 8px var(--v2c-shadow);
 }
 
-.gv-tile:focus-visible {
+.gv-tile:has(> .gv-tile__hit:focus-visible) {
   box-shadow:
     var(--focus-ring),
     0 2px 8px var(--v2c-shadow);
+}
+
+/*
+  ── THE PICTURE BUTTON (2026-11-09) ─────────────────────────────────────────
+  The control that opens the viewer, and the only thing in the tile that is one
+  (the chips are controls of their own, in the caption beside it).
+
+  SIZE: `inset: 0 0 auto 0` + the inline `height` from `hitStyle` — the packed
+  image box. `position: absolute` rather than a wrapper in flow, so the media box
+  inside it keeps its `inset: 0` contract and nothing about the packed geometry
+  moves (`inset` resolves against this box, which IS the image box in every mode).
+
+  IT RESETS LIKE A CONTROL: a `<button>` arrives with the UA's `padding`, `border`,
+  background and `text-align`, and all four would land inside the box the packer
+  reserved. `font: inherit` is not tidiness either — the UA assigns form controls a
+  `font` SHORTHAND, which outranks inheritance, so without it this button computes
+  the platform UI font instead of `--font` (the defect `GalleryUiFormControlFonts`
+  was written for; `.gv-view :deep(button)` also covers it, and this is the local
+  belt to that braces).
+
+  `outline: none` on the resting state, and the RING IS DRAWN ON THE TILE
+  (`:has(> .gv-tile__hit:focus-visible)` above). A ring on this button would be
+  clipped to nothing: its box is the tile's own box in `card` / `simple`, and
+  `.gv-tile`'s `overflow: hidden` clips every descendant's ink at that edge — a
+  3px outer box-shadow would have zero visible pixels. The tile's shadow is the
+  element's own, which its own `overflow` never clips.
+
+  `cursor: pointer` stays on the tile too, so the caption's empty ground reads as
+  part of the same target — which it is: it is `pointer-events: none` over the
+  button and the press falls through to it.
+*/
+.gv-tile__hit {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
 }
 
 /* ---------- media ---------- */
@@ -861,33 +1010,25 @@ const metaStyle = computed<CSSProperties>(() =>
 }
 
 /*
-  ── `below`: THE MEDIA BOX HAS TO STOP CLIPPING ───────────────────────────────
-  `.gv-meta` is this element's CHILD — the `<span class="gv-media">` opens at
-  `GalleryTile.vue:280` and the strip is nested inside it at `:349` — so
-  `.gv-media` is both the caption's containing block AND its clipper. In
-  `card` / `simple` that clip is the whole point: the scrim lives inside the
-  image, and the backdrop behind it is intentional.
+  ── `below`: THE MEDIA BOX NO LONGER HAS TO STOP CLIPPING ─────────────────────
+  It used to. `.gv-meta` was ``.gv-media`'s CHILD, so that box was both the
+  caption's containing block and its clipper, and in `below` the caption's own
+  `top` (`props.placement.height`) is EXACTLY this box's height — all 28px of the
+  row fell outside the clip and painted nothing. Measured on the running app at
+  277px, `below`, one tile: `.gv-media` rect y 138..337 and `.gv-meta` rect y
+  337..365, two disjoint boxes, and a screenshot of the second shows the blurred
+  backdrop and nothing else. The fix at the time was
+  `.gv-tile[data-card-style='below'] .gv-media { overflow: visible }`.
 
-  In `below` it is the defect. The caption's own `top` is `props.placement.height`
-  (`metaStyle` below), which is EXACTLY this box's height, so all 28px of the row
-  fall outside the clip and the caption paints nothing at all. Measured on the
-  running app at 277px, `below`, one tile: `.gv-media` rect y 138..337 and
-  `.gv-meta` rect y 337..365 — two disjoint boxes — and a screenshot of the second
-  shows the blurred backdrop and nothing else. The layout arithmetic is right and
-  the overlaps are 0; only the paint is wrong.
-
-  `overflow: visible` is the whole fix, and it is safe here BECAUSE nothing else
-  escapes. Every image layer is exactly this box — `.gv-img` is `height: 100%` of
-  it, `.gv-original` / `.gv-video` are `inset: 0` — and `object-fit: cover` crops
-  INSIDE a replaced element's own box, so the 9:21 top-crop further down this file
-  never depended on this clip in the first place. `.gv-badge` sits at `top: 8px`.
-  The caption is the only descendant that leaves; `.gv-tile`'s own
-  `overflow: hidden` still clips it to the tile, and it lands on the OPAQUE plate
-  declared in the `below` `.gv-meta` rule below, never on the backdrop.
+  THAT EXCEPTION IS GONE (2026-11-09), because its cause is gone: the caption is a
+  SIBLING of the picture button now (the chips are `<button>`s, and a button may
+  not live inside a button), so nothing has to escape this box any more. It keeps
+  `overflow: hidden` in every mode — which is also what clips `.gv-media::before`'s
+  `inset: 0 -30px` horizontal bleed — and a mode-specific exception that relaxes a
+  clip nothing crosses is exactly the kind of rule that hides the next defect.
+  `GalleryTileBelowCaptionSurface` was rewritten with it: it now asserts the
+  caption is NOT a descendant, which is the fact that made the exception obsolete.
 */
-.gv-tile[data-card-style='below'] .gv-media {
-  overflow: visible;
-}
 
 /* ---------- no flight veil: the photograph recedes, the card does not ---------- */
 /*
@@ -1439,9 +1580,25 @@ const metaStyle = computed<CSSProperties>(() =>
     transform 360ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-/* Two triggers, one declaration. Both must be here for the reveal to be reachable. */
+/*
+  Two triggers, one declaration. Both must be here for the reveal to be reachable.
+
+  ── `:focus-within`, NOT `:focus-visible` (2026-11-09) ────────────────────────
+  `:focus-visible` used to be on `.gv-tile` because the TILE was the `<button>`.
+  It is a `<div>` now, so that pseudo can never match it again and the reveal would
+  have silently become hover-only — the recorded defect, one mechanism later.
+
+  The record says `:focus-within` was the BROKEN half once, and it was: it was
+  driven by chips that were non-focusable `<span>`s, so it never matched anything a
+  keyboard could reach. That precondition is gone — the picture button and every
+  chip are real `<button>`s inside this element — so `:focus-within` is now exactly
+  the right question to ask of the container: "is a keyboard user standing on any
+  control of this tile?" Focusing the picture reveals the strip; tabbing on into a
+  chip keeps it revealed, which is the only way a keyboard reader can SEE the chip
+  they are standing on.
+*/
 .gv-tile[data-card-style='simple']:hover .gv-meta,
-.gv-tile[data-card-style='simple']:focus-visible .gv-meta {
+.gv-tile[data-card-style='simple']:focus-within .gv-meta {
   opacity: 1;
   transform: translateY(0);
 }

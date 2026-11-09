@@ -26,13 +26,14 @@ import type { GalleryStyleMode } from '../shared/galleryCardStyle'
  *   .gv-chips    SPAN    y 342..360   "1girls · ass · blush · breasts · closed_eyes"
  *
  * The layout arithmetic is CORRECT — 227 = 199 + 28, the caption is below the
- * image, tile overlaps are 0 — and the paint is wrong twice over:
+ * image, tile overlaps are 0 — and the paint was wrong twice over:
  *
- *   1. `.gv-meta` is a CHILD of `.gv-media` (`GalleryTile.vue`, the strip is
- *      nested inside the media span), so `.gv-media` is its clipper. Its own
- *      inline `top` is `placement.height` — EXACTLY the media box's height — so
- *      the entire 28px row falls outside the clip and paints NOTHING. The two
- *      rects above are disjoint: that is what a clipped child looks like.
+ *   1. `.gv-meta` USED TO BE a CHILD of `.gv-media`, so `.gv-media` was its
+ *      clipper. Its own inline `top` is `placement.height` — EXACTLY the media
+ *      box's height — so the entire 28px row fell outside the clip and painted
+ *      NOTHING. The two rects above are disjoint: that is what a clipped child
+ *      looks like. (Fixed then with `overflow: visible` on the media box in
+ *      `below`.)
  *   2. `.gv-backdrop` is a child of the TILE, not of `.gv-media`, and its
  *      `inset: -30px` sizes it to the tile — so `blur(16px)` reaches 30px below
  *      the image, straight under the text that was supposed to be there.
@@ -41,11 +42,21 @@ import type { GalleryStyleMode } from '../shared/galleryCardStyle'
  * those modes the strip overlays the bottom of the IMAGE, so a backdrop behind
  * it is the design (legacy's `.file-card-bg`, `mediavault.css:106-124`).
  *
+ * ── DEFECT 1'S CAUSE IS GONE (2026-11-09), AND SO IS ITS FIX ───────
+ * The caption is no longer a descendant of `.gv-media` at all: the chips are
+ * `<button aria-pressed>`s and the picture is a `<button>` too, so the caption is
+ * a SIBLING of the picture button (a button inside a button is invalid HTML). That
+ * removes the clip by STRUCTURE instead of by exception, and the
+ * `.gv-tile[data-card-style='below'] .gv-media { overflow: visible }` rule was
+ * deleted with it — the media box now keeps `overflow: hidden` in every mode, the
+ * way `card` / `simple` need it. §1 below asserts the new nesting, which is the
+ * fact that made the exception obsolete.
+ *
  * ── WHY SOURCE + A MOUNT, AND WHY NOT A LAYOUT ASSERTION ───────────
  * happy-dom has no layout engine and no cascade: it cannot tell us what is
  * painted. What it CAN prove is real: the inline styles Vue actually wrote and
  * the real DOM nesting, which is most of this defect (the box the browser
- * reported is the box these styles produce). The cascade — `overflow: visible`
+ * reported is the box these styles produce). The cascade — the media box's clip
  * and the plate's opacity — is asserted against the stylesheet TEXT with the
  * repo's own `cssBlock` / `declaration` helpers, for the same reason every other
  * gallery guard does. Nothing here claims the row LOOKS right.
@@ -103,34 +114,39 @@ function px(value: string | null): number {
 
 /* ── 1 · THE CLIP ────────────────────────────────────────────────── */
 
-describe('below · the caption is a row, so the media box must stop clipping it', () => {
-  it('the caption really is NESTED inside .gv-media — the fact that makes the clip fatal', () => {
-    const media = mountTile('below').get('.gv-media').element
-    expect(media.querySelector('.gv-meta')).not.toBeNull()
+describe('below · the caption is a row on the tile, a SIBLING of the picture button', () => {
+  it('the caption is NOT nested inside .gv-media — the structural fix, not a clip exception', () => {
+    const wrapper = mountTile('below')
+    const media = wrapper.get('.gv-media').element
+    // 2026-11-09: the chips are `<button aria-pressed>`s, so the strip cannot be a
+    // descendant of the picture button and therefore is not a descendant of the
+    // media box inside it either. This is the fact that made
+    // `overflow: visible` on the media box obsolete.
+    expect(media.querySelector('.gv-meta')).toBeNull()
+    const tile = wrapper.get('.gv-tile').element
+    const meta = wrapper.get('.gv-meta').element
+    const hit = wrapper.get('.gv-tile__hit').element
+    expect(tile.contains(meta)).toBe(true)
+    expect(meta.parentElement).toBe(hit.parentElement)
     // And the backdrop is a child of the TILE, so `overflow: hidden` on the tile
     // — not on the media — is what has ever bounded it.
-    const tile = mountTile('below').get('.gv-tile').element
     expect(tile.querySelector('.gv-backdrop')).not.toBeNull()
     expect(media.querySelector('.gv-backdrop')).toBeNull()
   })
 
-  it('the base media box still clips — `card` / `simple` depend on it and must not change', () => {
-    // The scrim IS an overlay in those two modes and lives inside the image box,
-    // so the clip is their design. `below` relaxes it per-mode rather than the
-    // sheet relaxing it for everyone.
+  it('the media box clips in EVERY mode — the `below` exception is deleted with its cause', () => {
+    // `card` / `simple` depend on this clip: the scrim IS an overlay inside the
+    // image box. `below` used to relax it per-mode because the caption lived
+    // inside; it does not any more, and a rule that relaxes a clip nothing
+    // crosses is the kind of exception that hides the next defect.
     expect(declaration(cssBlock(TILE_CSS, '.gv-media'), 'overflow')).toBe('hidden')
+    expect(
+      cssBlock(TILE_CSS, ".gv-tile[data-card-style='below'] .gv-media"),
+      'a `below` media-box rule is back — nothing needs to escape that box any more',
+    ).toBe('')
   })
 
-  it('`below` relaxes exactly that clip, and only that clip', () => {
-    const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='below'] .gv-media")
-    expect(rule, 'no `below` rule for the media box').not.toBe('')
-    expect(declaration(rule, 'overflow')).toBe('visible')
-    // Nothing else about the box moves: its geometry is the packer's, inline.
-    expect(declaration(rule, 'height')).toBeNull()
-    expect(declaration(rule, 'position')).toBeNull()
-  })
-
-  it('the caption is anchored at the image bottom, so with the clip relaxed it is ON the tile', () => {
+  it('the caption is anchored at the image bottom, and the tile still contains it', () => {
     const wrapper = mountTile('below')
     const meta = wrapper.get('.gv-meta').attributes('style') ?? ''
     expect(meta).toContain(`top: ${IMAGE_HEIGHT}px`)
@@ -140,6 +156,9 @@ describe('below · the caption is a row, so the media box must stop clipping it'
     const box = wrapper.get('.gv-tile').attributes('style') ?? ''
     expect(box).toContain(`height: ${IMAGE_HEIGHT + GALLERY_BELOW_CAPTION_HEIGHT}px`)
     expect(declaration(cssBlock(TILE_CSS, '.gv-tile'), 'overflow')).toBe('hidden')
+    // …and the picture button stops at the image, so the caption is not part of
+    // the control that opens the viewer.
+    expect(wrapper.get('.gv-tile__hit').attributes('style')).toContain(`height: ${IMAGE_HEIGHT}px`)
   })
 })
 

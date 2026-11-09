@@ -18,18 +18,21 @@
  * happy-dom has no layout engine, so nothing here proves geometry. Every visual
  * claim about this feature was made in Chromium at 1440x900; see the report.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 import {
+  TAG_SELECT_COPY,
   clearSelection,
   deselectTag,
   isSelected,
+  resetTagSelectCopyForTests,
   selectTag,
   selectedTags,
   selectionCount,
   selectionQuery,
+  tagSelectCopy,
   tagSelection,
   tagSelectionVersion,
   toggleTag,
@@ -243,9 +246,98 @@ describe('gallery tile chips', () => {
     b.unmount()
   })
 
-  it('the tile itself still opens the viewer', async () => {
+  it('the picture button opens the viewer', async () => {
     const wrapper = mountTile()
-    await wrapper.get('.gv-tile').trigger('click')
+    await wrapper.get('.gv-tile__hit').trigger('click')
+    expect(wrapper.emitted('open')?.[0]).toEqual([0])
+    wrapper.unmount()
+  })
+
+  /**
+   * ── THE CONTENT MODEL (2026-11-09) ─────────────────────────────────────────
+   * The tile used to BE the `<button>` that opened the viewer, and these chips are
+   * `<button aria-pressed>`s inside it. Browsers coped; the content model forbids
+   * it and the accessibility tree's answer was undefined (the `role="listitem"`
+   * on the button also deleted the button role, so AT saw a list item where the
+   * reader saw a control). The tile is now a `<div role="listitem">` whose picture
+   * is a real `<button>`, and the caption's chips are its SIBLINGS.
+   */
+  it('is not a button, and holds exactly one picture button plus one per chip', () => {
+    const wrapper = mountTile()
+    const tile = wrapper.get('.gv-tile')
+    expect(tile.element.tagName).toBe('DIV')
+    // The wall's `role="list"` still has the child it requires, and the button
+    // role is no longer swallowed by it.
+    expect(tile.attributes('role')).toBe('listitem')
+    expect(tile.attributes('data-path')).toBe('/library/a.png')
+
+    const picture = wrapper.findAll('button.gv-tile__hit')
+    expect(picture).toHaveLength(1)
+    expect(picture[0]!.attributes('type')).toBe('button')
+    // Its accessible name is the file's — the `<img>` inside is decorative, so the
+    // name is said once.
+    expect(picture[0]!.attributes('aria-label')).toBe('a.png')
+    expect(wrapper.get('.gv-img').attributes('alt')).toBe('')
+    expect(wrapper.get('.gv-img').attributes('aria-hidden')).toBe('true')
+
+    // Exactly one `<button>` per chip and no other control on the tile.
+    const buttons = wrapper.findAll('button')
+    const chips = wrapper.findAll('button.gv-chip')
+    expect(chips.length).toBeGreaterThan(0)
+    expect(buttons).toHaveLength(chips.length + 1)
+
+    // …and NO button is inside another one. The chip buttons are the caption's, a
+    // sibling of the picture button, not its descendants.
+    for (const chip of chips) expect(picture[0]!.element.contains(chip.element)).toBe(false)
+    expect(tile.element.contains(picture[0]!.element)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('the caption is a sibling of the picture button, not part of it', () => {
+    const wrapper = mountTile()
+    const hit = wrapper.get('.gv-tile__hit').element
+    const meta = wrapper.get('.gv-meta').element
+    expect(hit.contains(meta)).toBe(false)
+    expect(meta.parentElement).toBe(hit.parentElement)
+    // The SFW plate stays a sibling of the whole tile (see `GalleryGrid.vue`), so
+    // this tree has exactly one level of controls and no nesting of them.
+    expect(meta.parentElement!.tagName).toBe('DIV')
+    wrapper.unmount()
+  })
+
+  it('keyboard Tab reaches the picture first and then the chips, in DOM order', () => {
+    // happy-dom implements no sequential focus navigation, so what is asserted is
+    // the thing that DECIDES it: every stop is a native control with no `tabindex`
+    // override, ordered picture-then-chips in the DOM. (Firefox/Chromium measured
+    // in the report — see the browser pass.)
+    const wrapper = mountTile()
+    const stops = [
+      wrapper.get('.gv-tile__hit').element,
+      ...wrapper.findAll('button.gv-chip').map((chip) => chip.element),
+    ]
+    for (const stop of stops) {
+      expect(stop.tagName).toBe('BUTTON')
+      expect(stop.getAttribute('tabindex')).toBeNull()
+      expect((stop as HTMLButtonElement).disabled).toBe(false)
+    }
+    // Document order, from the DOM itself rather than from the array above.
+    const ordered = [...wrapper.get('.gv-tile').element.querySelectorAll('button')]
+    expect(ordered).toEqual(stops)
+    // The container is not a stop of its own: no tabindex, and a div cannot be one.
+    expect(wrapper.get('.gv-tile').attributes('tabindex')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('a chip toggles selection and leaves the viewer shut, from a real click', async () => {
+    const wrapper = mountTile()
+    const chip = wrapper.findAll('.gv-chip')[0]!
+    const tag = String(chip.attributes('data-tag'))
+    await chip.trigger('click')
+    await nextTick()
+    expect(isSelected(tag)).toBe(true)
+    expect(wrapper.emitted('open')).toBeUndefined()
+    // …and the picture button still works afterwards, on the same tile.
+    await wrapper.get('.gv-tile__hit').trigger('click')
     expect(wrapper.emitted('open')?.[0]).toEqual([0])
     wrapper.unmount()
   })
@@ -292,7 +384,9 @@ describe('lightbox tag search', () => {
     await nextTick()
 
     const go = wrapper.get('[data-testid="lightbox-tag-search-go"]')
-    expect(go.text()).toBe('Искать \u00B7 2')
+    // The label comes from `tagSelectCopy()`, which reads `<html lang>` — this
+    // environment's is empty, i.e. English. The Russian default is gone.
+    expect(go.text()).toBe('Search \u00B7 2')
 
     await go.trigger('click')
     expect(onNavigate).toHaveBeenCalledTimes(1)
@@ -343,6 +437,77 @@ describe('lightbox tag search', () => {
     await wrapper.get('.lb-del-btn').trigger('click')
     await wrapper.findAll('.tag-chip')[0]!.trigger('click')
     expect(selectionCount.value).toBe(0)
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * 4b · THE LABEL — the page's language, not a Russian literal
+ * ═══════════════════════════════════════════════════════════════════ */
+
+describe('tag search copy · reads <html lang>, follows languageChanged', () => {
+  function setLang(lang: string): void {
+    document.documentElement.lang = lang
+    document.dispatchEvent(new CustomEvent('languageChanged'))
+  }
+
+  beforeEach(() => {
+    clearSelection()
+    setLang('en')
+  })
+
+  afterEach(() => {
+    setLang('')
+    resetTagSelectCopyForTests()
+  })
+
+  it('defaults to the page language instead of a hard-coded Russian string', async () => {
+    expect(tagSelectCopy()).toEqual(TAG_SELECT_COPY.en)
+    const wrapper = mountPanel()
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    const go = wrapper.get('[data-testid="lightbox-tag-search-go"]')
+    const reset = wrapper.get('[data-testid="lightbox-tag-search-reset"]')
+    expect(go.text()).toBe('Search \u00B7 1')
+    expect(reset.text()).toBe('Reset')
+    // …and neither string is the Russian literal any more.
+    expect(wrapper.text()).not.toContain('Искать')
+    expect(wrapper.text()).not.toContain('Сбросить')
+    wrapper.unmount()
+  })
+
+  it('flips to Russian when the page says ru — without a reload', async () => {
+    const wrapper = mountPanel()
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Search \u00B7 1')
+
+    setLang('ru')
+    await nextTick()
+    // Reactive through the module's `ref`: the same mounted panel re-labels, which
+    // is what the lightbox's own build (no i18n instance at all) needs.
+    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Искать \u00B7 1')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-reset"]').text()).toBe('Сбросить')
+    wrapper.unmount()
+  })
+
+  it('anything that is not ru* is English, including an empty lang', async () => {
+    for (const lang of ['', 'en', 'en-US', 'de', 'uk']) {
+      setLang(lang)
+      expect(tagSelectCopy(), `lang=${lang || '(empty)'}`).toEqual(TAG_SELECT_COPY.en)
+    }
+    setLang('ru-RU')
+    expect(tagSelectCopy()).toEqual(TAG_SELECT_COPY.ru)
+    expect(tagSelectCopy().label).toBe('Искать')
+    expect(tagSelectCopy().reset).toBe('Сбросить')
+  })
+
+  it('a caller that owns i18n still overrides both labels', async () => {
+    const wrapper = mountPanel({ searchLabel: 'Find', resetLabel: 'Clear' })
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Find \u00B7 1')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-reset"]').text()).toBe('Clear')
     wrapper.unmount()
   })
 })

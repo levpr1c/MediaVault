@@ -502,7 +502,14 @@ describe('tag labels · a wrapped chip is a TALLER chip, and the wall reserves i
   it('wrapping did not cost the tile its keyboard reveal or its a11y floor', () => {
     // The reveal hangs off `.gv-tile` itself and the chips are content in the
     // accessibility tree; the wrap changed geometry only.
-    expect(TILE_CSS).toMatch(/\.gv-tile\[data-card-style='simple'\]:focus-visible \.gv-meta/)
+    //
+    // `:focus-within`, not `:focus-visible`, since 2026-11-09: the tile is a
+    // `<div role="listitem">` now (its picture is a `<button>` of its own), and a
+    // div can never match `:focus-visible`. The container-level question is "is a
+    // keyboard user standing on any control of this tile" — the picture button or
+    // a chip — which is exactly what `:focus-within` asks and what the picture
+    // button being a real control makes reachable.
+    expect(TILE_CSS).toMatch(/\.gv-tile\[data-card-style='simple'\]:focus-within \.gv-meta/)
     expect(cssBlock(TILE_CSS, '.gv-chips')).not.toMatch(/display:\s*none|visibility:\s*hidden/)
   })
 })

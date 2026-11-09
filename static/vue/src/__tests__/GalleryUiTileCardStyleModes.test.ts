@@ -168,12 +168,18 @@ describe('card style · three modes, three paint states', () => {
 
 describe('card style · simple mode is reachable without a mouse', () => {
   const SIMPLE_REVEAL =
-    ".gv-tile[data-card-style='simple']:hover .gv-meta,\n.gv-tile[data-card-style='simple']:focus-visible .gv-meta"
+    ".gv-tile[data-card-style='simple']:hover .gv-meta,\n.gv-tile[data-card-style='simple']:focus-within .gv-meta"
 
-  it('the reveal rule lists BOTH :hover and :focus-visible', () => {
-    // The exact selector list. If a future edit drops `:focus-visible`, the reveal
+  it('the reveal rule lists BOTH :hover and :focus-within', () => {
+    // The exact selector list. If a future edit drops the focus arm, the reveal
     // becomes hover-only again and this row goes red — which is the defect the KB
     // records as already having happened once.
+    //
+    // `:focus-within` and not `:focus-visible` since 2026-11-09: `.gv-tile` is a
+    // `<div role="listitem">` now (its picture is a `<button>` of its own, because
+    // the caption's chips are buttons and a button may not be inside a button), and
+    // a div can never match `:focus-visible`. The container-level question is "is a
+    // keyboard user standing on ANY control of this tile?" — see the row below.
     expect(TILE_CSS).toContain(SIMPLE_REVEAL)
     expect(cssBlock(TILE_CSS, SIMPLE_REVEAL).trim()).toBe('opacity: 1;\n  transform: translateY(0);')
   })
@@ -186,18 +192,38 @@ describe('card style · simple mode is reachable without a mouse', () => {
     expect(interactive.length).toBeGreaterThan(0)
     for (const selector of interactive) {
       if (selector.includes(':hover')) expect(selector, `hover-only reveal: ${selector}`).toMatch(
-        /:focus-visible/,
+        /:focus-within/,
       )
     }
   })
 
-  it('the focused element is the TILE, and the tile is a real <button>', () => {
-    // The recorded defect was `:focus-within` driven by non-focusable chips. This
-    // drives the reveal from the focusable element itself, so the pseudo has
-    // something a keyboard can actually land on.
-    expect(TILE_TEMPLATE).toMatch(/<button[\s\S]{0,80}class="gv-tile"/)
-    expect(TILE_TEMPLATE).toMatch(/type="button"/)
-    expect(TILE_CSS).not.toMatch(/:focus-within/)
+  it('the focused element is INSIDE the tile, and every control there is a real <button>', () => {
+    // The recorded defect was `:focus-within` driven by non-focusable chips, so
+    // the pseudo never matched anything a keyboard could reach. That precondition
+    // is gone, not ignored: the tile holds exactly the controls a keyboard can
+    // land on — the picture button and one button per chip — and `:focus-within`
+    // is therefore the correct container-level question.
+    //
+    // The tile itself must NOT be a button any more either: that is what made the
+    // chips invalid HTML in the first place.
+    expect(TILE_TEMPLATE).toMatch(/<div[\s\S]{0,200}class="gv-tile"/)
+    expect(TILE_TEMPLATE).toMatch(/<button[\s\S]{0,160}class="gv-tile__hit"[\s\S]{0,200}type="button"/)
+    expect(TILE_TEMPLATE).toMatch(/<button[\s\S]{0,200}class="gv-chip"[\s\S]{0,200}type="button"/)
+    // …and no `<button>` wraps another `<button>`, which is the invariant both of
+    // those rows exist to protect. Counted from the template's own tag stream,
+    // with HTML comments removed — this file's prose quotes the markup it explains.
+    const markup = TILE_TEMPLATE.replace(/<!--[\s\S]*?-->/g, '')
+    const tags = [...markup.matchAll(/<(\/?)(button)\b/g)].map((m) => m[1] as string)
+    let depth = 0
+    let nested = false
+    for (const closing of tags) {
+      if (closing === '/') depth -= 1
+      else {
+        if (depth > 0) nested = true
+        depth += 1
+      }
+    }
+    expect(nested, 'a nested <button> is back in GalleryTile.vue').toBe(false)
   })
 
   it('the revealed strip is in the accessibility tree, not just on screen', () => {
@@ -273,7 +299,7 @@ describe('card style · simple mode is reachable without a mouse', () => {
     // which would leave the scrim a pixel off the tile's bottom edge.
     const shown = cssBlock(
       TILE_CSS,
-      ".gv-tile[data-card-style='simple']:hover .gv-meta,\n.gv-tile[data-card-style='simple']:focus-visible .gv-meta",
+      ".gv-tile[data-card-style='simple']:hover .gv-meta,\n.gv-tile[data-card-style='simple']:focus-within .gv-meta",
     )
     expect(declaration(shown, 'transform')).toBe('translateY(0)')
     // Half the old travel over 1.8× the time: peak velocity drops from 30px per

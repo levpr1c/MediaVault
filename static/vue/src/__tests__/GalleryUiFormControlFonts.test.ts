@@ -85,10 +85,13 @@ describe('gallery ui/: form controls are SELECTED, so they can follow the page',
     // leaves a rule that matches `.gv-view` alone and reads as correct in review,
     // so the regression is asserted rather than left to the next reader's care.
     expect(view).not.toMatch(/\.gv-view\s+(?:button|input|select|textarea)\s*[,{]/)
-    // Proof the crossing is necessary rather than defensive: the two controls the
+    // Proof the crossing is necessary rather than defensive: the controls the
     // defect was measured on are declared by components this rule does not live in.
     expect(view, '.gv-tile must not be rendered by the view that holds the rule').not.toContain('gv-tile')
-    expect(templateOf('GalleryTile.vue')).toMatch(/<button[\s\S]{0,120}class="gv-tile"/)
+    // `.gv-tile` itself is a `<div role="listitem">` since 2026-11-09 (a `<button>`
+    // may not contain the caption's chip buttons), so the CONTROL on a tile is the
+    // picture button inside it. That is the element the UA `font` shorthand hits.
+    expect(templateOf('GalleryTile.vue')).toMatch(/<button[\s\S]{0,160}class="gv-tile__hit"/)
   })
 
   it('does NOT reset font-size at the root, because a type selector would outrank the controls', () => {
@@ -106,11 +109,12 @@ describe('gallery ui/: form controls are SELECTED, so they can follow the page',
     // because the fix is a TYPE selector and the chips are `.gv-chip`, not
     // `button`. Naming the three measured classes pins the two facts the fix
     // leans on — they are `<button>`s, and they are rendered by child components.
-    // Named, not scanned, because the tile's meta strip also has `.gv-chip`s and
-    // those are `<span>`s (`GalleryTile.vue:289-295`).
+    // `.gv-tile` was in this list while the tile ITSELF was the button; since
+    // 2026-11-09 the tile is a `<div role="listitem">` and the control is the
+    // picture button inside it, which is the element the shorthand costs.
     const measured: [string, string][] = [
       ['gv-chip', 'GallerySidebar.vue'],
-      ['gv-tile', 'GalleryTile.vue'],
+      ['gv-tile__hit', 'GalleryTile.vue'],
       ['gv-scrim', 'GallerySidebar.vue'],
     ]
     for (const [cls, file] of measured) {

@@ -952,8 +952,14 @@ describe('GalleryTile — the layers it renders', () => {
 
     await hoverTile(wrapper, pending)
 
+    // `.gv-meta` is NOT in this list any more (2026-11-09): the caption is a
+    // SIBLING of the picture button, because its chips are `<button>`s and a
+    // button may not be a descendant of a button. What this row still pins is the
+    // thing it was written for — the hover layers sit DIRECTLY in the media box,
+    // with no wrapper to re-order them or to break `inset: 0`.
     const layers = Array.from(wrapper.get('.gv-media').element.children).map((child) => child.className)
-    expect(layers).toEqual(['gv-img', 'gv-original', 'gv-meta'])
+    expect(layers).toEqual(['gv-img', 'gv-original'])
+    expect(wrapper.get('.gv-media').element.closest('button.gv-tile__hit')).not.toBeNull()
   })
 
   it('publishes data-state, which is the hook the browser counts decodes with', async () => {
@@ -1037,7 +1043,7 @@ describe('GalleryTile — the layers it renders', () => {
     // never receives a src and never leaves `idle`, because the `<video>` is the
     // hover layer and the cap is not spent on it.
     const layers = Array.from(wrapper.get('.gv-media').element.children).map((child) => child.className)
-    expect(layers).toEqual(['gv-img', 'gv-original', 'gv-video', 'gv-badge', 'gv-meta'])
+    expect(layers).toEqual(['gv-img', 'gv-original', 'gv-video', 'gv-badge'])
     expect(wrapper.get('.gv-original').attributes('data-state')).toBe('idle')
     expect(wrapper.get('.gv-original').attributes('src')).toBeUndefined()
     expect(wrapper.findAll('video')).toHaveLength(1)

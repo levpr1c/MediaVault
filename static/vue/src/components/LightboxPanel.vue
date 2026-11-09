@@ -5,7 +5,14 @@ import { FALLBACK_CAT_COLORS, hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
 // ONE selection for every surface — see `shared/tagSelect.ts` for why this is
 // module state rather than a store, and why it is not persisted.
-import { clearSelection, isSelected, selectedTags, selectionCount, toggleTag } from '../shared/tagSelect'
+import {
+  clearSelection,
+  isSelected,
+  selectedTags,
+  selectionCount,
+  tagSelectCopy,
+  toggleTag,
+} from '../shared/tagSelect'
 // The chip's rest/selected paint, with the 4.5:1 floor computed rather than
 // assumed. Literal colours only reach the DOM from here (hex is DATA), so this
 // panel keeps compiling into the lightbox IIFE with no build tokens.
@@ -51,9 +58,15 @@ const props = defineProps<{
    * behaviour for the lightbox IIFE — it has no router and never will.
    */
   onNavigate?: ((url: string) => void) | null
-  /** «Искать» — the button label. The lightbox build has no i18n, so it is a prop. */
+  /**
+   * «Искать» — the button label. OPTIONAL, and its default is the page's own
+   * language (`tagSelectCopy()`, in `shared/tagSelect.ts`): this panel compiles
+   * into the lightbox IIFE, which registers no i18n, so the copy is read off
+   * `<html lang>` and follows `languageChanged` there. A caller that owns an i18n
+   * instance — content-mgmt's lightbox — may still pass its own `t()` string.
+   */
   searchLabel?: string
-  /** «Сбросить» — the selection reset beside it. */
+  /** «Сбросить» — the selection reset beside it. Same default, same override. */
   resetLabel?: string
   /** Category → tags source of truth (Content Search `_tagsByCategory`); overrides file.tags grouping */
   tagsByCategory?: Record<string, string[]>
@@ -465,13 +478,13 @@ function handleDownload(): void {
         data-testid="lightbox-tag-search-go"
         :title="selectionText"
         @click="runTagSearch"
-      >{{ (searchLabel || 'Искать') + ' \u00B7 ' + selectionTotal }}</button>
+      >{{ (searchLabel || tagSelectCopy().label) + ' \u00B7 ' + selectionTotal }}</button>
       <button
         type="button"
         class="lb-tagsel__reset"
         data-testid="lightbox-tag-search-reset"
         @click="resetSelection"
-      >{{ resetLabel || 'Сбросить' }}</button>
+      >{{ resetLabel || tagSelectCopy().reset }}</button>
     </div>
   </div>
 </template>

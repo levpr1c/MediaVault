@@ -314,7 +314,7 @@ describe('sfw · a reveal on one surface never reveals the other', () => {
 /* ── 4 · THE WALL: THE PICTURE OPENS THE VIEWER, THE PLATE REVEALS ──────── */
 
 describe('sfw · the picture is the door, the plate is the reveal', () => {
-  it('a masked tile renders the mask, and the plate is OUTSIDE the tile button', async () => {
+  it('a masked tile renders the mask, and the plate is OUTSIDE the tile\'s own controls', async () => {
     setSfwEnabled(true)
     const wall = mountWall()
     await nextTick()
@@ -323,8 +323,9 @@ describe('sfw · the picture is the door, the plate is the reveal', () => {
     expect(tile.attributes('data-sfw-mask')).toBe('true')
     expect(tile.attributes('role')).toBe('listitem')
 
-    // The plate exists, and it is NOT a descendant of the tile: a button inside a
-    // button is invalid HTML and would have no tab stop of its own.
+    // The plate exists, and it is NOT a descendant of the tile: the tile's own
+    // controls are buttons (its picture, and one per chip), so a plate button inside
+    // it would be invalid HTML with no tab stop of its own.
     const plate = wall.get('[data-testid="sfw-plate"]')
     expect(wall.get('[data-testid="sfw-reveal"]').element.tagName).toBe('BUTTON')
     expect(tile.element.contains(plate.element), 'the plate must live outside the tile').toBe(false)
@@ -336,7 +337,10 @@ describe('sfw · the picture is the door, the plate is the reveal', () => {
     const wall = mountWall()
     await nextTick()
 
-    await wall.get('.gv-tile').trigger('click')
+    // The picture is its own button since 2026-11-09 (the tile is a
+    // `<div role="listitem">` so that the caption's chips could be buttons);
+    // clicking it is the same gesture it always was.
+    await wall.get('.gv-tile__hit').trigger('click')
 
     expect(openSpy, 'the picture must still open the viewer').toHaveBeenCalledTimes(1)
     expect(isSfwMasked(PATH_A, 'tile'), 'opening the viewer reveals nothing').toBe(true)
@@ -360,8 +364,9 @@ describe('sfw · the picture is the door, the plate is the reveal', () => {
     expect(wall.find('[data-testid="sfw-plate"]').exists()).toBe(false)
 
     // The control that revealed itself is gone, so the focus goes to the photo it
-    // uncovered rather than to <body>.
-    expect(document.activeElement).toBe(wall.get('.gv-tile').element)
+    // uncovered rather than to <body> — specifically to the tile's picture BUTTON,
+    // the only focusable thing the tile has now that the tile itself is a div.
+    expect(document.activeElement).toBe(wall.get('.gv-tile__hit').element)
 
     // And the lightbox copy is UNTOUCHED by that reveal.
     expect(isSfwMasked(PATH_A, 'lightbox'), 'the viewer stays masked').toBe(true)
@@ -373,7 +378,7 @@ describe('sfw · the picture is the door, the plate is the reveal', () => {
 
     expect(wall.find('[data-testid="sfw-plate"]').exists()).toBe(false)
     expect(wall.find('.gv-sfw-cell').exists()).toBe(false)
-    await wall.get('.gv-tile').trigger('click')
+    await wall.get('.gv-tile__hit').trigger('click')
     expect(openSpy).toHaveBeenCalledTimes(1)
   })
 })
@@ -395,17 +400,17 @@ describe('sfw · keyboard reaches the plate and the tile', () => {
     ;(reveal.element as HTMLElement).focus()
     expect(document.activeElement).toBe(reveal.element)
 
-    // The two controls are distinct people in the tab order: one per tile each.
-    expect(wall.findAll('button.gv-tile')).toHaveLength(1)
+    // The two controls are distinct people in the tab order: one per cell each.
+    expect(wall.findAll('button.gv-tile__hit')).toHaveLength(1)
     expect(wall.findAll('button[data-testid="sfw-reveal"]')).toHaveLength(1)
   })
 
-  it('Enter on the plate reveals; Enter on the tile opens the viewer', async () => {
+  it('Enter on the plate reveals; Enter on the picture opens the viewer', async () => {
     setSfwEnabled(true)
     const wall = mountWall()
     await nextTick()
 
-    await pressEnter(wall.get('.gv-tile'))
+    await pressEnter(wall.get('.gv-tile__hit'))
     expect(openSpy).toHaveBeenCalledTimes(1)
     expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
 

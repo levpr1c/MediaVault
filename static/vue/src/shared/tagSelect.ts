@@ -143,3 +143,65 @@ export function clearSelection(): void {
   state.tags.value = []
   bump()
 }
+
+/**
+ * ── THE SELECTION'S COPY, IN THE PAGE'S OWN LANGUAGE (2026-11-09) ───────────
+ * «Искать · 3» and «Сбросить» are painted by `components/LightboxPanel.vue`,
+ * which compiles into the LIGHTBOX IIFE — a build that registers no i18n instance
+ * at all (`src/i18n/index.ts` is imported by the five SPAs, never by
+ * `lightbox/mount.ts`). So `t()` is not available where these two strings are
+ * read, and the panel used to fall back to a hard-coded Russian literal: on an
+ * English page the button said «Искать».
+ *
+ * `shared/sfw/index.ts`'s `sfwCopy()` had already solved exactly this problem for
+ * the SFW plate, and this is the same mechanism, not a second one: read the page
+ * language off `<html lang>` — the one signal both builds agree on, since the SPA
+ * i18n initialises from it and the legacy shell renders it from the settings — and
+ * keep it in a `ref` the header's `languageChanged` event updates, so a template
+ * that calls {@link tagSelectCopy} re-labels without a reload.
+ *
+ * WHY HERE AND NOT A `shared/tagSelectCopy.ts`. The two strings belong to this
+ * control and nothing else reads them; a second file would be a second place to
+ * forget when the button grows a third label. The module is already shared by both
+ * builds, and it already owns the state these labels describe (the count is
+ * `selectionCount`).
+ */
+export interface TagSelectCopy {
+  /** The action: «Искать» in the page's language. The panel prints `label · count`. */
+  readonly label: string
+  /** «Сбросить» — forget every mark without leaving the viewer. */
+  readonly reset: string
+}
+
+export const TAG_SELECT_COPY: Readonly<Record<'ru' | 'en', TagSelectCopy>> = {
+  ru: { label: 'Искать', reset: 'Сбросить' },
+  en: { label: 'Search', reset: 'Reset' },
+}
+
+/** The page language, as `<html lang>` spells it. Anything not `ru*` is `en`. */
+function detectLang(): 'ru' | 'en' {
+  try {
+    return (document.documentElement.lang || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en'
+  } catch {
+    return 'en'
+  }
+}
+
+/** Reactive, so a template calling {@link tagSelectCopy} tracks the language. */
+const uiLang = ref<'ru' | 'en'>(detectLang())
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('languageChanged', () => {
+    uiLang.value = detectLang()
+  })
+}
+
+/** The copy for the current page language. */
+export function tagSelectCopy(): TagSelectCopy {
+  return uiLang.value === 'ru' ? TAG_SELECT_COPY.ru : TAG_SELECT_COPY.en
+}
+
+/** Put the language back to the page's own. Test helper only. */
+export function resetTagSelectCopyForTests(): void {
+  uiLang.value = detectLang()
+}

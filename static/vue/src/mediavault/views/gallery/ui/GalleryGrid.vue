@@ -185,7 +185,7 @@ function flightSafeMeasurements(): ReadonlyMap<string, number> {
  *
  * ── IT READS THE WALL, NOT THE REGISTRY ─────────────────────────────────────
  * The registry is keyed by `path`, and a tile's key is its SLOT (`slot.key`, the
- * index in the page) — so the `<button class="gv-tile">` node survives a page
+ * index in the page) — so the `<div class="gv-tile">` node survives a page
  * change and its `:strip-ref` is never re-invoked. `byPath` therefore still
  * describes the page that just left, and measuring it filed real heights under
  * paths that were no longer on screen: the map described nothing visible and the
@@ -441,9 +441,11 @@ function sfwMasked(path: string): boolean {
  * The plate is the control that disappears when it succeeds, and a focused
  * element that is removed takes the focus with it: without this, a keyboard
  * reader presses Enter on «Show photo» and lands on `<body>`, with the whole
- * wall behind them and no way back to the picture they just uncovered. The tile
- * is the element that remains, it is already focusable and already carries the
- * reveal in its accessible name, so it is where the focus belongs.
+ * wall behind them and no way back to the picture they just uncovered. The
+ * element that remains is the tile's PICTURE BUTTON (`button.gv-tile__hit`,
+ * 2026-11-09): the tile itself is a `<div role="listitem">` and a div cannot hold
+ * focus, so the focus goes to the one control inside it that means "open this
+ * picture" — the same key the plate was standing in front of.
  *
  * By `path`, never by index: `data-path` is the wall's identity contract, and a
  * page change can renumber everything between the click and the tick below.
@@ -455,7 +457,8 @@ async function revealTile(path: string): Promise<void> {
   if (wall === null) return
   for (const tile of wall.querySelectorAll<HTMLElement>('.gv-tile')) {
     if (tile.dataset.path === path) {
-      tile.focus()
+      const picture = tile.querySelector<HTMLElement>('.gv-tile__hit')
+      ;(picture ?? tile).focus()
       return
     }
   }
@@ -622,12 +625,13 @@ onBeforeUnmount(() => {
       <!--
         ── THE SFW REVEAL PLATE ────────────────────────────────────────────────
         A REAL `<button>`, and it is a SIBLING of the tile rather than a child of
-        it: the tile is already a `<button role="listitem">`, so a button inside
-        it would be invalid HTML with no tab stop of its own, and a
-        `<span role="button">` is a fake control. Only the GRID can host it,
-        because the grid is what knows each slot's packed box — the plate is
-        positioned from the SAME `Placement` the tile is translated by, so the two
-        cannot drift apart while the wall is at rest.
+        it: the tile is a `<div role="listitem">` whose own controls are buttons
+        (the picture and the tag chips), so a plate button inside it would be
+        invalid HTML with no tab stop of its own, and a `<span role="button">` is a
+        fake control. Only the GRID can host it, because the grid is what knows
+        each slot's packed box — the plate is positioned from the SAME `Placement`
+        the tile is translated by, so the two cannot drift apart while the wall is
+        at rest.
 
         THE INTERACTION IT SPLITS (owner, verbatim): «при нажатии на фото, не на
         кнопку show foto, открывается лайтбокс, но фото в нём тоже блюр». The
@@ -637,8 +641,16 @@ onBeforeUnmount(() => {
 
         So the cell is `pointer-events: none` and only the plate takes the pointer:
         every pixel of the photograph that is not the stamp falls through to the
-        tile underneath, which is what keeps the picture the door. (It also keeps
-        the hover preview alive on a masked tile — nothing is covering it.)
+        picture button underneath, which is what keeps the picture the door. (It
+        also keeps the hover preview alive on a masked tile — nothing is covering
+        it.)
+
+        TAB ORDER IS PICTURE → CHIPS → PLATE, and that order is the DOM's. The cell
+        is rendered after the tile, so the plate comes last for its slot: a reader
+        moving through a masked wall hears "the photo, its tags, the control that
+        unblurs it" before moving to the next photo. Interleaving the plate between
+        the picture and its caption would split one item's content around a control
+        that belongs to the whole cell.
 
         THE CELL CARRIES NO ROLE, deliberately. The wall is `role="list"` and its
         items are its PHOTOGRAPHS; a reveal control is not a second photograph, so

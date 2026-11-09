@@ -167,11 +167,31 @@ describe('accessibility floor · a focus ring on every interactive control', () 
   })
 
   it('the tile carries the view-declared --focus-ring, not an ad-hoc shadow', () => {
+    // The ring is on the TILE, not on `button.gv-tile__hit` (2026-11-09): the
+    // picture button's box is the tile's own box in `card` / `simple`, and
+    // `.gv-tile`'s `overflow: hidden` clips every descendant's ink at that edge —
+    // a 3px outer shadow there would have zero visible pixels. So the button's
+    // focus is projected onto the container with `:has()`, whose shadow is the
+    // element's own and which its own overflow never clips.
     const rings = Object.entries(ALL_FOCUS_RULES).filter(
-      ([key]) => key.startsWith('GalleryTile.vue') && key.endsWith('.gv-tile'),
+      ([key]) =>
+        key.startsWith('GalleryTile.vue') &&
+        key.includes('.gv-tile:has(') &&
+        key.includes('.gv-tile__hit:focus-visible'),
     )
-    expect(rings.length, 'GalleryTile.vue has no :focus-visible ring for .gv-tile').toBeGreaterThan(0)
+    expect(
+      rings.length,
+      'GalleryTile.vue no longer projects the picture button\'s focus onto .gv-tile',
+    ).toBeGreaterThan(0)
     expect(rings.some(([, pair]) => pair[1].includes('var(--focus-ring)'))).toBe(true)
+    // And the button itself draws nothing: a ring there is clipped to nothing, so
+    // declaring one would be a rule that reads like a floor and paints no pixel.
+    expect(
+      Object.keys(ALL_FOCUS_RULES).filter(
+        (key) => key.startsWith('GalleryTile.vue') && key.endsWith('.gv-tile__hit'),
+      ),
+      'the picture button must not declare its own focus ring — it would be clipped',
+    ).toEqual([])
   })
 
   it('--focus-ring is declared by the view it belongs to, and is not an empty ring', () => {

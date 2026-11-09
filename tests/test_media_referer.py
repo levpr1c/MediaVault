@@ -88,6 +88,10 @@ async def test_retry_timeouts_unchanged(monkeypatch):
 
 
 # ── api_media route: upstream error handling (behaviour unchanged) ───────
+# F1: /api/media's external branch only accepts /api/cdn's allow-listed hosts,
+# so the route-level cases use a CDN URL (the referer unit tests above keep
+# joyreactor, where _proxy_with_retry is called directly).
+_ALLOWED_CDN_URL = 'https://cdn.donmai.us/original/ab/cd/x.jpg'
 
 
 def test_upstream_500_logs_warning_with_status(auth_client, caplog, monkeypatch):
@@ -96,10 +100,10 @@ def test_upstream_500_logs_warning_with_status(auth_client, caplog, monkeypatch)
 
     monkeypatch.setattr(media_module, '_proxy_with_retry', fake_proxy)
     with caplog.at_level(logging.WARNING):
-        resp = auth_client.get('/api/media', params={'path': _JR_CDN_URL})
+        resp = auth_client.get('/api/media', params={'path': _ALLOWED_CDN_URL})
     assert resp.status_code == 502
     assert '500' in caplog.text
-    assert _JR_CDN_URL in caplog.text
+    assert _ALLOWED_CDN_URL in caplog.text
 
 
 @pytest.mark.parametrize('status', [403, 404])
@@ -108,5 +112,5 @@ def test_upstream_403_404_passthrough_no_502(auth_client, monkeypatch, status):
         return httpx.Response(status, headers={'content-type': 'text/plain'}, content=b'blocked')
 
     monkeypatch.setattr(media_module, '_proxy_with_retry', fake_proxy)
-    resp = auth_client.get('/api/media', params={'path': _JR_CDN_URL})
+    resp = auth_client.get('/api/media', params={'path': _ALLOWED_CDN_URL})
     assert resp.status_code == status

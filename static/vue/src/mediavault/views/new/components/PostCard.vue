@@ -65,6 +65,20 @@ function onActivate(event: MouseEvent): void {
 /** Preview hosts can 403; a broken-image glyph is a state, a broken `<img>` is noise. */
 const previewFailed = ref(false)
 
+/**
+ * `post.url` arrives in a remote booru's JSON, and Vue does not sanitise
+ * `href`: a `javascript:` (or `data:`) value would execute on THIS origin
+ * when the card is clicked. Only absolute http(s) URLs reach the anchor;
+ * anything else is rendered inert. The card's preview already has its own
+ * proxy guard (`proxiedCdnUrl`), this is the link side of the same rule.
+ */
+function safeHttpUrl(url: string | undefined | null): string {
+  const raw = (url ?? '').trim()
+  return /^https?:\/\//i.test(raw) ? raw : '#'
+}
+
+const postHref = computed<string>(() => safeHttpUrl(props.post.url))
+
 const preview = computed<string>(() => proxiedCdnUrl(props.post.preview_url))
 const score = computed<string>(() => formatScore(props.post.score))
 const date = computed<string>(() => formatDate(props.post.created_at))
@@ -84,7 +98,7 @@ const openLabel = computed<string>(() => t('mv.new.openOn', { source: props.post
     data-testid="nw-card"
     :data-source="post.source"
     :data-ai="post.is_ai ? 'true' : undefined"
-    :href="post.url"
+    :href="postHref"
     target="_blank"
     rel="noopener noreferrer"
     :title="openLabel"

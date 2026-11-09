@@ -72,6 +72,51 @@ _CDN_PROXY_MAX_VIDEO_BYTES = 500 * 1024 * 1024
 _CDN_PROXY_CHUNK_BYTES = 64 * 1024
 _CDN_PROXY_REFERER = 'https://danbooru.donmai.us/'
 
+# ── Proxied response content-type allow-list (I2) ─────────────────────────
+# An upstream `image/svg+xml` is a same-origin SCRIPT when navigated to, not
+# an image; `Content-Disposition` cannot save it because browsers render SVG
+# inline. Only these types may be relayed inline; any other `image/*` is
+# downgraded to an opaque attachment, and non-media types are rejected by the
+# caller (they always were). video/* passes as-is (playback needs inline).
+_PROXY_INLINE_IMAGE_TYPES = frozenset({
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+    'image/apng', 'image/bmp', 'image/avif',
+})
+
+# The external branch of /api/media (`?path=http…`) shares /api/cdn's exact
+# host allow-list: without it any authenticated user could make the server
+# fetch arbitrary public URLs (SSRF guard only blocks private ranges). A new
+# legitimate flow must add its host HERE, explicitly, with the caller named.
+_EXTERNAL_MEDIA_ALLOWED_HOSTS = _CDN_PROXY_ALLOWED_HOSTS
+
+
+def _is_external_media_url_allowed(url: str) -> bool:
+    """True only for http(s) URLs on an explicitly allow-listed host."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ('http', 'https'):
+        return False
+    return (parsed.hostname or '').lower() in _EXTERNAL_MEDIA_ALLOWED_HOSTS
+
+
+def _sanitize_proxy_content_type(raw: str) -> tuple[str | None, bool]:
+    """Map an upstream content-type to what we are willing to relay.
+
+    Returns ``(media_type, inline)``. ``media_type`` is None when the type is
+    not media at all (caller decides the error); an unsafe ``image/*`` such as
+    ``image/svg+xml`` comes back as ``application/octet-stream`` with
+    ``inline=False`` so the caller adds ``Content-Disposition: attachment``.
+    """
+    ct = (raw or '').split(';')[0].strip().lower()
+    if ct.startswith('video/') or ct in _PROXY_INLINE_IMAGE_TYPES:
+        return ct, True
+    if ct.startswith('image/'):
+        return 'application/octet-stream', False
+    return None, False
+
+
 
 def _cdn_cap_for_content_type(content_type: str) -> int:
     """Per-type upstream cap enforced without buffering: video/* → 500 MB, else 50 MB."""
@@ -187,16 +232,26 @@ async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
 
 async def _proxy_external(filepath: str, is_head: bool) -> Response:
     """Proxy an external HTTP URL through the SSRF-guarded client (api_media helper)."""
+    # F1: the SSRF guard below only blocks private ranges; without a host
+    # allow-list /api/media?path=http… is an authenticated open relay.
+    if not _is_external_media_url_allowed(filepath):
+        log.warning(
+            'api_media: external URL host not allow-listed',
+            host=(urlparse(filepath).hostname or ''),
+        )
+        raise HTTPException(404)
     try:
         upstream = await _proxy_with_retry(filepath)
         if upstream.status_code != 200:
             if upstream.status_code in (403, 404):
                 # Pass through CDN blocks / not found as a plain Response
-                # (cannot return httpx.Response — FastAPI jsonable_encoder hits TransportSocket)
+                # (cannot return httpx.Response — FastAPI jsonable_encoder hits TransportSocket).
+                # Never relay the upstream document type: an error page served
+                # inline on our origin is the same hazard as I1.
                 return Response(
                     content=upstream.content[:10 * 1024 * 1024],
                     status_code=upstream.status_code,
-                    media_type=upstream.headers.get('content-type', 'text/plain'),
+                    media_type='text/plain',
                 )
             log.warning(
                 'api_media: upstream returned for',
@@ -205,10 +260,11 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                 filepath=filepath,
             )
             raise HTTPException(502, detail=f'Upstream returned {upstream.status_code}')
-        ct = upstream.headers.get('content-type', 'application/octet-stream')
-        if not ct.startswith('image/') and not ct.startswith('video/'):
-            log.debug('api_media: upstream content-type is not an image or video', ct=ct)
-            if 'text/html' in ct:
+        raw_ct = upstream.headers.get('content-type', 'application/octet-stream')
+        ct, inline = _sanitize_proxy_content_type(raw_ct)
+        if ct is None:
+            log.debug('api_media: upstream content-type is not an image or video', ct=raw_ct)
+            if 'text/html' in raw_ct:
                 log.warning(
                     'api_media: upstream returned non-image content (text/html) for',
                     status_code=upstream.status_code,
@@ -217,6 +273,9 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                 )
                 raise HTTPException(502, detail='Upstream returned non-image content (text/html)')
             raise HTTPException(404)
+        headers = {}
+        if not inline:
+            headers['Content-Disposition'] = 'attachment'
         _PROXY_MAX_BYTES = 10 * 1024 * 1024
         body = upstream.content[:_PROXY_MAX_BYTES]
         if is_head:
@@ -225,14 +284,10 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                 media_type=ct,
                 headers={
                     'Content-Length': str(len(body)),
-                    'X-Content-Type-Options': 'nosniff',
+                    **headers,
                 },
             )
-        return Response(
-            content=body,
-            media_type=ct,
-            headers={'X-Content-Type-Options': 'nosniff'},
-        )
+        return Response(content=body, media_type=ct, headers=headers)
     except httpx.HTTPError as e:
         log.debug('api_media: proxy error for', filepath=filepath, error=e)
         raise HTTPException(502, detail=f'Proxy error: {e}') from e
@@ -404,7 +459,8 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
         log.debug('api_cdn: upstream', status_code=upstream.status_code, host=host)
         return JSONResponse(status_code=502, content={'error': 'upstream_error'})
     ct = upstream.headers.get('content-type', '').split(';')[0].strip().lower()
-    if not ct.startswith('image/') and not ct.startswith('video/'):
+    relay_ct, inline = _sanitize_proxy_content_type(ct)
+    if relay_ct is None:
         await _aclose_upstream()
         return JSONResponse(status_code=502, content={'error': 'unsupported_content_type'})
     cap = _cdn_cap_for_content_type(ct)
@@ -418,6 +474,10 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
         'Cache-Control': 'public, max-age=86400',
         'Accept-Ranges': upstream.headers.get('accept-ranges', 'bytes'),
     }
+    if not inline:
+        # image/svg+xml (and any non-allow-listed image type) must never
+        # render as a same-origin document.
+        out_headers['Content-Disposition'] = 'attachment'
     if 'content-length' in upstream.headers:
         out_headers['Content-Length'] = upstream.headers['content-length']
     if status == 206 and 'content-range' in upstream.headers:
@@ -441,11 +501,11 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
         finally:
             await _aclose_upstream()
 
-    log.debug('api_cdn: streaming', host=host, ct=ct, status=status)
+    log.debug('api_cdn: streaming', host=host, ct=relay_ct, status=status)
     return SafeStreamingResponse(
         _cdn_body(),
         status_code=status,
-        media_type=ct,
+        media_type=relay_ct,
         headers=out_headers,
     )
 

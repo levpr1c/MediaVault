@@ -8,7 +8,7 @@ import httpx
 
 from ..config import HTTP_TIMEOUT_LONG, UA, load_settings, proxy_client_kwargs
 from ..database import _ensure_categories, find_file_in_db, get_async_session
-from ..services.content_search_download import _ensure_r34_download_categories
+from ..services.content_search_download import _ensure_r34_download_categories, safe_download_extension
 from ..services.db_index import index_downloaded_file
 from ..services.media_helpers import get_file_type
 from backends.hentaichan.transport import DEFAULT_BASE_URL as _HENTAICHAN_BASE_URL
@@ -37,8 +37,14 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
     target_dir = os.path.join(media_dir, dl_dir, source)
     os.makedirs(target_dir, exist_ok=True)
 
+    # The remote URL decides the NAME, so its extension must be clamped here too:
+    # a source that serves `evil.html` would otherwise plant a document inside the
+    # library, and `/api/media` serves the library tree. `safe_download_extension`
+    # is the same rule the synchronous path uses — one policy, two call sites.
     filename = os.path.basename(urlparse(url).path) or 'download'
     filename = os.path.basename(filename)
+    stem, _raw_ext = os.path.splitext(filename)
+    filename = (stem or 'download') + safe_download_extension(url)
     target_path = os.path.join(target_dir, filename)
 
     was_downloaded = False

@@ -18,6 +18,7 @@ from .. import state as _state
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
 from ..database import get_async_session
 from ..logging_setup import get_logger
+from ..services.content_search_download import safe_download_extension
 from ..services.trash import trash_file
 
 log = get_logger(__name__)
@@ -87,7 +88,10 @@ async def download_and_store_original(
     # SSRF defense-in-depth: re-check r.url in case follow_redirects is enabled later.
     if not await asyncio.to_thread(_validate_download_url, str(r.url)):
         return {'error': 'blocked_url'}
-    ext = os.path.splitext(file_url.split('?')[0])[1] or '.jpg'
+    # Extension is attacker-influenced: it comes from the remote URL and it
+    # decides what /api/media renders later. Clamped to real media extensions
+    # (`.html`/`.svg` on a hostile booru would plant an executable document).
+    ext = safe_download_extension(file_url)
     filename = f'{md5}{ext}'
 
     # Map source to download directory (same logic as content-search)

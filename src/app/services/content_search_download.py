@@ -9,12 +9,37 @@ No route handlers here — only callable operations.
 """
 
 import asyncio
+import os
+from urllib.parse import urlparse
 
+from ..config import _AUDIO_EXTS, _IMAGE_EXTS, _VIDEO_EXTS
 from ..database import _ensure_r34_categories
 from ..logging_setup import get_logger
 from .media_helpers import compute_md5
 
 log = get_logger(__name__)
+
+# ── Remote filename clamp ─────────────────────────────────────────────────
+# A download's extension comes from a REMOTE URL, i.e. from third-party JSON,
+# and it decides two things: the name on disk and — via the media serve layer
+# — what a browser later renders when that file is opened. A booru that names
+# its file `x.html` or `x.svg` would otherwise plant an executable document in
+# media_dir. Only the project's own media extensions survive; anything else
+# falls back to the historical default. This is not cosmetic sanitisation.
+_SAFE_DOWNLOAD_EXTS = _IMAGE_EXTS | _VIDEO_EXTS | _AUDIO_EXTS
+
+
+def safe_download_extension(url: str, default: str = '.jpg') -> str:
+    """Return the URL-path extension only if it is a real media extension."""
+    try:
+        ext = os.path.splitext(urlparse(url).path)[1].lower()
+    except (TypeError, ValueError):
+        return default
+    if ext in _SAFE_DOWNLOAD_EXTS:
+        return ext
+    if ext:
+        log.warning('download: dropped unsafe remote extension', ext=ext)
+    return default
 
 _SOURCE_FOLDER = {
     'r34': 'Rule34', 'dan': 'Danbooru',

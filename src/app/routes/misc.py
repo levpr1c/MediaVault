@@ -20,6 +20,7 @@ from .. import state as _state
 from ..auth import _auth_required, require_admin, require_auth
 from ..config import load_settings, save_settings
 from ..database import _has_non_meta_tags, get_async_session
+from ..static_cache import app_extra_css
 from ..logging_setup import get_logger
 from ..i18n import LOCALE
 from ..schemas import (CredentialBackendResponse, CredentialStatusResponse, FilesWithoutTagsResponse,
@@ -63,7 +64,8 @@ async def setup_page(request: Request):
     if await _has_users():
         return RedirectResponse('/login', status_code=303)
     s = load_settings()
-    return render_template(request, 'setup.html', page='setup', s=s, theme=s.get('theme', 'dark'))
+    return render_template(request, 'setup.html', page='setup', s=s, theme=s.get('theme', 'dark'),
+                           extra_css=app_extra_css('portal'))
 
 
 @misc_router.post('/setup')
@@ -187,7 +189,8 @@ async def settings_page(request: Request, user: dict = Depends(require_permissio
     username = request.session.get('username', '')
     return render_template(request, 'settings.html', page='settings', theme=theme, s=s,
                            username=username,
-                           LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False))
+                           LOCALE_JSON=json.dumps(LOCALE, ensure_ascii=False),
+                           extra_css=app_extra_css('settings'))
 
 
 # ─── API: Settings ───────────────────────────
@@ -378,7 +381,13 @@ async def api_download_original(request: Request, user: dict = Depends(require_a
     tags = data.get('tags', [])
     if not md5 or not file_url:
         return JSONResponse(status_code=400, content={'error': 'md5 and file_url required'})
-    result = await download_and_store_original(md5, file_url, source, tags)
+    # Post identity, when the caller already has it from the md5 lookup that
+    # produced this URL. Absent stays absent: a NULL `post_date` costs the
+    # "what's new" watermark one sample, a fabricated one costs it correctness.
+    result = await download_and_store_original(
+        md5, file_url, source, tags,
+        post_id=data.get('post_id'),
+        post_date=data.get('post_date', data.get('created_at')))
     if 'error' in result:
         return JSONResponse(status_code=400, content={'error': result['error']})
     return result

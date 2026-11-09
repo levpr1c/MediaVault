@@ -17,6 +17,7 @@ from .. import render_template
 from ..auth import require_admin
 from ..config import load_settings
 from ..database import get_async_session
+from ..static_cache import app_extra_css
 from ..schemas import SourcesResponse
 from ..services.source_testing import (
     _EXTRA_SOURCES,
@@ -45,7 +46,8 @@ async def _error_stream(message: str):
 async def admin_vue_page(request: Request, user: dict = Depends(require_admin)):
     s = load_settings()
     return render_template(request, 'admin.html', page='admin', s=s,
-                           self_id=await _current_user_id(request))
+                           self_id=await _current_user_id(request),
+                           extra_css=app_extra_css('admin'))
 
 
 @admin_vue_router.get('/admin/{path:path}')
@@ -53,7 +55,8 @@ async def admin_vue_catch_all(request: Request, path: str, user: dict = Depends(
     """Catch-all для Vue Router HTML5 history mode."""
     s = load_settings()
     return render_template(request, 'admin.html', page='admin', s=s,
-                           self_id=await _current_user_id(request))
+                           self_id=await _current_user_id(request),
+                           extra_css=app_extra_css('admin'))
 
 
 async def _current_user_id(request: Request) -> int:

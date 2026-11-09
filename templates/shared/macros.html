@@ -6,6 +6,18 @@
     {% import 'shared/macros.html' as m %}
 #}
 
+{# ── Хешированные CSS общих чанков, которые обязан подключить шелл ──
+   Vite выпускает CSS общего чанка отдельным хешированным ассетом и вставил бы
+   за него <link> в СВОЙ HTML — но `templates/**` написан руками, поэтому
+   инъекции не происходит и страница остаётся без стилей компонента
+   (`assets/AppHeader-<hash>.css`: логотип 1219×1219, шапка 1411px).
+   Список приходит с сервера: `dist/app-css.json` → `app.static_cache.app_extra_css`
+   → context `extra_css`. Пустой список — это нормальный холодный старт без
+   сборки, поэтому `or []` вместо обязательного аргумента. #}
+{% macro extra_stylesheets(hrefs) %}
+{% for href in hrefs or [] %}<link rel="stylesheet" href="{{ href }}">
+{% endfor %}{% endmacro %}
+
 {# ── Логотип раздела: material/library, цвет зависит от раздела (MV/CM/Admin) ── #}
 {% macro brand_icon(path) %}
   {% if path.startswith('/content-mgmt/') %}

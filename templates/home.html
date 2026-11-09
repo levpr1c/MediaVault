@@ -12,6 +12,7 @@
 <title>MediaVault — Home</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-dark.svg?v=3">
 <link rel="stylesheet" href="/static/dist/portal/assets/portal.css">
+{% from 'shared/macros.html' import extra_stylesheets with context %}{{ extra_stylesheets(extra_css) }}
 </head>
 <body>
 {# Per-render config as a data attribute, not a <script>. The value changes with

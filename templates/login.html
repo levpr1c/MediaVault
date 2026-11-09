@@ -11,6 +11,7 @@
 <title>{{ _('secLoginTitle') }} — MediaVault</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-dark.svg?v=3">
 <link rel="stylesheet" href="/static/dist/portal/assets/portal.css">
+{% from 'shared/macros.html' import extra_stylesheets with context %}{{ extra_stylesheets(extra_css) }}
 </head>
 <body>
 <div id="mv-login" class="m3p-scope"></div>

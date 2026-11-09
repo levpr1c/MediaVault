@@ -17,9 +17,22 @@ from sqlalchemy import text
 from .. import render_template
 from ..config import SETTINGS_FILE
 from ..database import get_async_session
+from ..static_cache import app_extra_css
 from .admin import require_any_permission, require_permission
 
 pages_router = APIRouter()
+
+
+def _extra_css(app: str) -> list[str]:
+    """Hashed shared-chunk stylesheets for `app`'s shell ([] when dist/ is unbuilt).
+
+    `templates/**` is hand-written HTML, so Vite never injects the `<link>` for
+    a stylesheet owned by a SHARED chunk — the per-app entry CSS is hardcoded in
+    the template, everything else comes from `dist/app-css.json` through this
+    helper. The build fact lives in `app.static_cache`; this is only the call
+    site, so every shell renders from one source.
+    """
+    return app_extra_css(app)
 
 # Живые SPA-роуты CM (включая alias'ы router.ts: tags-manage/tags-group/comics-edit).
 # /search + /search-legacy намеренно отсутствуют — удалены в C6.
@@ -121,7 +134,8 @@ async def login_page(request: Request):
     if request.session.get('authenticated'):
         return RedirectResponse('/', status_code=303)
     s = _get_settings()
-    return render_template(request, 'login.html', page='login', s=s, theme=s.get('theme', 'dark'))
+    return render_template(request, 'login.html', page='login', s=s, theme=s.get('theme', 'dark'),
+                           extra_css=_extra_css('portal'))
 
 
 @pages_router.get('/')
@@ -134,7 +148,8 @@ async def index(request: Request, user: dict = Depends(require_permission('view'
         media_dir_empty = not (os.path.isdir(media_dir) and os.listdir(media_dir))
     mv_home_config = {'media_dir': media_dir, 'media_dir_empty': media_dir_empty}
     return render_template(
-        request, 'home.html', page='home', s=s, mv_home_config=mv_home_config, theme=s.get('theme', 'dark')
+        request, 'home.html', page='home', s=s, mv_home_config=mv_home_config, theme=s.get('theme', 'dark'),
+        extra_css=_extra_css('portal'),
     )
 
 
@@ -169,6 +184,7 @@ async def mediavault_gallery_route(request: Request, user: dict = Depends(requir
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='gallery', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -186,6 +202,7 @@ async def mediavault_spa_base(request: Request, user: dict = Depends(require_per
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='comics', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -197,6 +214,7 @@ async def mediavault_search_route(request: Request, user: dict = Depends(require
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='search', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -210,6 +228,7 @@ async def mediavault_new_route(request: Request, user: dict = Depends(require_pe
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='new', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -227,6 +246,7 @@ async def mediavault_spa_base(request: Request, user: dict = Depends(require_per
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='comics', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -238,6 +258,7 @@ async def mediavault_search_route(request: Request, user: dict = Depends(require
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='search', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -251,6 +272,7 @@ async def mediavault_new_route(request: Request, user: dict = Depends(require_pe
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='new', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -274,6 +296,7 @@ async def mediavault_comics_catchall(request: Request, path: str, user: dict = D
     return render_template(
         request, 'mediavault.html', page='mediavault', subview='comics', s=s,
         mv_role=mv_role, mv_permissions=mv_permissions,
+        extra_css=_extra_css('mediavault'),
     )
 
 
@@ -335,28 +358,28 @@ async def content_mgmt_tags_manual(request: Request, user: dict = Depends(requir
 async def content_mgmt_tags_manage(request: Request, user: dict = Depends(require_permission('tag'))):
     """Tags management → Content Management SPA shell (tabs Files/Groups)."""
     s = _get_settings()
-    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s, extra_css=_extra_css('content-mgmt'))
 
 
 @pages_router.get('/content-mgmt/tags-group')
 async def content_mgmt_tags_group(request: Request, user: dict = Depends(require_permission('tag'))):
     """Tag groups/categories → Content Management SPA shell."""
     s = _get_settings()
-    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s, extra_css=_extra_css('content-mgmt'))
 
 
 @pages_router.get('/content-mgmt/comics-edit')
 async def content_mgmt_comics_edit(request: Request, user: dict = Depends(require_permission('comics-edit'))):
     """Comics editor → Content Management SPA shell."""
     s = _get_settings()
-    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s, extra_css=_extra_css('content-mgmt'))
 
 
 @pages_router.get('/content-mgmt/')
 async def content_mgmt_index(request: Request, user: dict = Depends(require_any_permission('tag', 'comics-edit'))):
     """Content Management SPA base (trailing slash for createWebHistory)."""
     s = _get_settings()
-    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s, extra_css=_extra_css('content-mgmt'))
 
 
 @pages_router.get('/content-mgmt/{path:path}')
@@ -370,4 +393,4 @@ async def content_mgmt_catchall(request: Request, path: str, user: dict = Depend
     if path not in _LIVE_CM_SPA_PATHS:
         raise HTTPException(status_code=404, detail='Not Found')
     s = _get_settings()
-    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s)
+    return render_template(request, 'content-mgmt.html', page='content-mgmt', s=s, extra_css=_extra_css('content-mgmt'))

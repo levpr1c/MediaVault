@@ -9,6 +9,7 @@
 <title>MediaVault — Comics</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon/favicon-mv.svg?v=2">
 <link rel="stylesheet" href="/static/dist/mediavault/assets/mediavault.css">
+{% from 'shared/macros.html' import extra_stylesheets with context %}{{ extra_stylesheets(extra_css) }}
 </head>
 <body class="dark">
 {# Role + permissions are rendered ONCE here, server-side, by `_mv_shell_auth`

@@ -12,7 +12,8 @@ Rule:
 
 Экспорт: is_hashed_asset, cache_control_for, CacheControlledStatic,
          UNAUTHENTICATED_STATIC_PREFIXES, UNAUTHENTICATED_STATIC_FILES,
-         prelogin_assets, reload_prelogin_assets, static_allowed_unauthenticated
+         prelogin_assets, reload_prelogin_assets, static_allowed_unauthenticated,
+         app_extra_css, reload_app_css
 """
 
 import json
@@ -272,6 +273,144 @@ def static_allowed_unauthenticated(path: str) -> bool:
     if normalized in exact:
         return True
     return not exact and any(normalized.startswith(prefix) for prefix in _FALLBACK_DIST_PREFIXES)
+
+
+# ── Per-app shared-chunk stylesheets (`dist/app-css.json`) ────────────────
+# What this solves: `templates/**` is hand-written HTML, so Vite never injects
+# the `<link>` for a stylesheet that belongs to a SHARED chunk. `cssCodeSplit`
+# gives every entry its own `<app>/assets/<app>.css` (hardcoded in the template)
+# plus one hashed CSS asset per shared chunk — `assets/AppHeader-<hash>.css` is
+# imported STATICALLY by the mediavault and content-mgmt entries, and no runtime
+# helper fetches it (`__vite__mapDeps` covers dynamic imports only). Measured
+# 2026-11-09: without that link the brand logo rendered 1219x1219 and the header
+# 1411px, `#appHeader` swallowed the viewport and the gallery wall fell to a
+# height of 0. `dist/app-css.json` is written by the `apps` Vite step
+# (`static/vue/buildPlugins.ts` → `appCssManifestPlugin`) and holds only those
+# hashed extras: the entry's own CSS is excluded because the template already
+# links it and its path is a fixed output contract.
+APP_CSS_MANIFEST = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    'static', 'dist', 'app-css.json',
+)
+
+# app name → absolute hrefs. Immutable once loaded; replaced wholesale on reload.
+_app_css_cache: dict[str, tuple[str, ...]] | None = None
+_app_css_stamp: tuple[int, int] | None = None
+_app_css_checked_at = 0.0
+# The "no build here" warning is per process, not per request: a checkout that
+# never ran `bun run build` would otherwise log it on every page render.
+_app_css_missing_warned = False
+_app_css_lock = threading.Lock()
+
+
+def _stat_app_css() -> tuple[int, int] | None:
+    """Identity of the app-css manifest right now, or None if it is not there."""
+    try:
+        st = os.stat(APP_CSS_MANIFEST)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _read_app_css_manifest() -> dict[str, tuple[str, ...]] | None:
+    """`{app: (href, …)}` from `dist/app-css.json`, or None when unusable.
+
+    Accepts either the wrapped shape the plugin writes (`{"apps": {...}}`) or a
+    bare `{app: [...]}` mapping. Only `/static/dist/**/*.css` strings survive
+    the filter: this list ends up in a `href`, so a manifest that grew a
+    `javascript:` entry (or a `..` traversal) must not reach the page.
+    """
+    try:
+        with open(APP_CSS_MANIFEST, encoding='utf-8') as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    inner = payload.get('apps')
+    raw = inner if isinstance(inner, dict) else payload
+    parsed: dict[str, tuple[str, ...]] = {}
+    for app, entries in raw.items():
+        if not isinstance(app, str) or not isinstance(entries, list):
+            continue
+        hrefs = tuple(
+            posixpath.normpath(entry)
+            for entry in entries
+            if isinstance(entry, str) and entry.startswith('/static/dist/') and entry.endswith('.css')
+        )
+        if hrefs:
+            parsed[app] = hrefs
+    return parsed
+
+
+def app_extra_css(app: str) -> list[str]:
+    """Hashed shared-chunk stylesheets a shell must link, for one app name.
+
+    Same staleness rule as `prelogin_assets`: stat the manifest at most once per
+    `_MANIFEST_TTL_SECONDS` and re-read it only when it moved, so a `bun run
+    build` is picked up without a restart.
+
+    Fails SAFE, never open: no manifest (or an unreadable one) → `[]` and one
+    warning per process. Falling back to "every CSS file in `dist/`" would load
+    the other four apps' stylesheets on every page and re-open exactly the
+    cross-app leakage this list is narrow to avoid.
+    """
+    with _app_css_lock:
+        loaded = _resolved_app_css()
+    return list(loaded.get(app, ()))
+
+
+def _resolved_app_css() -> dict[str, tuple[str, ...]]:
+    """Cold start and staleness reload; caller holds `_app_css_lock`."""
+    global _app_css_cache, _app_css_stamp, _app_css_checked_at, _app_css_missing_warned
+
+    now = time.monotonic()
+    if _app_css_cache is not None and now - _app_css_checked_at < _MANIFEST_TTL_SECONDS:
+        return _app_css_cache
+
+    if _app_css_cache is None:
+        _app_css_stamp = _stat_app_css()
+        _app_css_checked_at = now
+        loaded = _read_app_css_manifest()
+        if loaded is None:
+            if not _app_css_missing_warned:
+                _app_css_missing_warned = True
+                log.warning(
+                    'app css manifest missing — shells link only their entry CSS; run `bun run build`',
+                    manifest=APP_CSS_MANIFEST,
+                )
+            loaded = {}
+        _app_css_cache = loaded
+        return loaded
+
+    _app_css_checked_at = now
+    stamp = _stat_app_css()
+    if stamp == _app_css_stamp:
+        return _app_css_cache
+
+    # The file moved (or vanished). Consume the new identity either way.
+    _app_css_stamp = stamp
+    loaded = _read_app_css_manifest()
+    if loaded is None:
+        log.warning(
+            'app css manifest changed but is unreadable — keeping the previous stylesheet list',
+            manifest=APP_CSS_MANIFEST,
+        )
+        return _app_css_cache
+    _app_css_cache = loaded
+    log.info('app css manifest reloaded — a rebuild was picked up without a restart', apps=len(loaded))
+    return loaded
+
+
+def reload_app_css() -> dict[str, tuple[str, ...]]:
+    """Drop the cached manifest (tests, or a rebuild picked up without restart)."""
+    global _app_css_cache, _app_css_stamp, _app_css_checked_at, _app_css_missing_warned
+    with _app_css_lock:
+        _app_css_cache = None
+        _app_css_stamp = None
+        _app_css_checked_at = 0.0
+        _app_css_missing_warned = False
+        return _resolved_app_css()
 
 
 # ── S1: per-mount extension allow-list ───────────────────────────────────

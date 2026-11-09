@@ -1,5 +1,5 @@
 /**
- * Two build-time plugins that keep `static/dist/` honest.
+ * Three build-time plugins that keep `static/dist/` honest.
  *
  * ── 1. preloginManifestPlugin ────────────────────────────────────────────
  * `/login`, `/setup` and `/` boot from `dist/portal/` plus the shared chunks
@@ -22,7 +22,37 @@
  * never run `bun run build`) narrows to `dist/portal/` + `shell/boot.js`, which
  * keeps `/setup` mountable while the fonts and shared chunks 404.
  *
- * ── 2. cleanAppsOutputPlugin ─────────────────────────────────────────────
+ * ── 2. appCssManifestPlugin ──────────────────────────────────────────────
+ * The five SPA shells are hand-written HTML (`templates/**`), not Vite's
+ * generated HTML, so Vite can never inject the `<link>` for a stylesheet that
+ * belongs to a SHARED chunk. With five entries in one build, `cssCodeSplit`
+ * emits one CSS bundle per entry (mapped onto `<app>/assets/<app>.css`, which
+ * the templates hardcode) PLUS one hashed CSS asset per shared chunk
+ * (`assets/AppHeader-<hash>.css`). When such a chunk is imported STATICALLY by
+ * an entry, no runtime helper loads its CSS: `__vite__mapDeps` only covers
+ * dynamic imports. Measured on the 2026-11-09 build: `/settings` (which reaches
+ * `AppHeader` through a lazy chunk, so the preload helper did inject the link)
+ * rendered the brand at 22x22 and the header at 56px, while
+ * `/mediavault/gallery` and `/content-mgmt/` got the same chunk statically —
+ * the stylesheet was simply never requested, the brand blew up to 1219x1219 and
+ * the header to 1411px, pushing the gallery wall to a height of 0. It reads as
+ * "the app is broken", not as a missing stylesheet.
+ *
+ * So this plugin walks the STATIC import graph of every app entry in the Vite
+ * manifest and writes `dist/app-css.json`:
+ *
+ *     { "version": 1, "generatedBy": "…", "apps": { "mediavault": ["/static/dist/assets/AppHeader-<hash>.css", …] } }
+ *
+ * The ENTRY's own `<app>/assets/<app>.css` is deliberately EXCLUDED: it is not
+ * hashed, its path is a fixed contract (`vite.config.ts` `assetFileNames`, and
+ * `tests/test_static_gate.py::test_every_template_dist_path_exists` fails if a
+ * template names a file the build did not emit), and the templates already link
+ * it. Listing it again would render the same `<link>` twice on every page.
+ * `app-css.json` therefore carries exactly what a template CANNOT know: the
+ * content-hashed shared-chunk stylesheets. `app/static_cache.py` reads it and
+ * `templates/**` links it; a missing manifest yields no links, never a glob.
+ *
+ * ── 3. cleanAppsOutputPlugin ─────────────────────────────────────────────
  * The three steps share `../dist`. `emptyOutDir: true` in the `apps` step (the
  * first one) would delete `dist/lightbox.js`, `dist/mediavault-vue.css` and
  * `dist/shell/boot.js` — produced by the OTHER two steps, which a bare
@@ -142,7 +172,92 @@ export function preloginManifestPlugin(): Plugin {
   }
 }
 
+/** Manifest key of an app entry: `vite.config.ts` names entries by app. */
+function entryKey(app: string): string {
+  return `src/${app}/${app}.ts`
+}
+
+/**
+ * Content-hashed stylesheets a browser must be TOLD about, for one app entry.
+ *
+ * Pure on purpose (a unit test drives it with a synthetic manifest): the only
+ * inputs are the Vite manifest and the app name. Walk is STATIC imports only —
+ * a dynamic import's CSS is awaited by Vite's own preload helper, so following
+ * it here would link every lazy view's stylesheet on the first paint.
+ *
+ * Returns absolute URLs (`/static/dist/assets/…`), sorted and de-duplicated:
+ * one shared chunk's CSS is listed by every chunk that re-exports it, and a
+ * duplicate `<link>` is a wasted request even when the browser collapses it.
+ * The entry's own `<app>/assets/<app>.css` is dropped — see the file header.
+ */
+export function collectAppCss(manifest: Record<string, ManifestChunk>, app: string): string[] {
+  const key = entryKey(app)
+  const entry = manifest[key]
+  if (entry === undefined) {
+    throw new Error(`app-css: no "${key}" entry in the Vite manifest`)
+  }
+
+  const ownCss = `${app}/assets/${app}.css`
+  const css = new Set<string>()
+  const visited = new Set<string>()
+  const queue: string[] = [key]
+  while (queue.length > 0) {
+    const chunkKey = queue.pop() as string
+    if (visited.has(chunkKey)) continue
+    visited.add(chunkKey)
+    const chunk = manifest[chunkKey]
+    if (!chunk) continue
+    for (const file of chunk.css ?? []) {
+      if (file !== ownCss) css.add(file)
+    }
+    // Static imports only. `dynamicImports` is deliberately not followed.
+    for (const dependency of chunk.imports ?? []) queue.push(dependency)
+  }
+
+  return [...css].sort().map((file) => `${PUBLIC_PREFIX}${file}`)
+}
+
+export function appCssManifestPlugin(): Plugin {
+  let outDir = ''
+  return {
+    name: 'mediavault:app-css-manifest',
+    apply: 'build',
+    configResolved(config) {
+      outDir = config.build.outDir
+    },
+    closeBundle() {
+      const manifestPath = join(outDir, '.vite', 'manifest.json')
+      if (!existsSync(manifestPath)) {
+        throw new Error(
+          'app-css-manifest: `build.manifest` must stay enabled in the apps step — '
+            + 'dist/app-css.json cannot be derived without it',
+        )
+      }
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, ManifestChunk>
+      const apps: Record<string, string[]> = {}
+      for (const app of APP_OUTPUT_DIRS) apps[app] = collectAppCss(manifest, app)
+      writeFileSync(
+        join(outDir, 'app-css.json'),
+        `${JSON.stringify(
+          {
+            version: 1,
+            generatedBy: 'vite apps build — static import graph of each app entry (entry CSS excluded)',
+            apps,
+          },
+          null,
+          2,
+        )}\n`,
+      )
+      this.info(
+        `app-css-manifest: ${Object.values(apps).reduce((n, list) => n + list.length, 0)} shared stylesheet(s) for ${APP_OUTPUT_DIRS.length} apps`,
+      )
+    },
+  }
+}
+
 export function cleanAppsOutputPlugin(): Plugin {
+
+
   let outDir = ''
   return {
     name: 'mediavault:clean-apps-output',
@@ -159,6 +274,7 @@ export function cleanAppsOutputPlugin(): Plugin {
         rmSync(join(outDir, dir), { recursive: true, force: true })
       }
       rmSync(join(outDir, 'prelogin-assets.json'), { force: true })
+      rmSync(join(outDir, 'app-css.json'), { force: true })
       rmSync(join(outDir, '.vite'), { recursive: true, force: true })
     },
   }

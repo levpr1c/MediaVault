@@ -3,7 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
-import { cleanAppsOutputPlugin, preloginManifestPlugin } from './buildPlugins.ts'
+import { cleanAppsOutputPlugin, appCssManifestPlugin, preloginManifestPlugin } from './buildPlugins.ts'
 
 /**
  * ONE Vite config for the whole frontend. Three build steps, one command
@@ -134,7 +134,7 @@ const shellBootConfig = {
 const appConfig = {
   ...shared,
   base: '/static/dist/',
-  plugins: [vue(), tailwindcss(), cleanAppsOutputPlugin(), preloginManifestPlugin()],
+  plugins: [vue(), tailwindcss(), cleanAppsOutputPlugin(), preloginManifestPlugin(), appCssManifestPlugin()],
   build: {
     outDir: r('../dist'),
     // NOT `true`. The three steps share ../dist and this one runs first, so
@@ -146,9 +146,12 @@ const appConfig = {
     // stack. `emptyOutDir: false` here is also what keeps Vite quiet about an
     // outDir outside the project root.
     emptyOutDir: false,
-    // `dist/.vite/manifest.json` is the input to `preloginManifestPlugin`,
-    // which derives `dist/prelogin-assets.json` (the anonymous asset set) from
-    // the portal entry's static import graph. Do not turn this off.
+    // `dist/.vite/manifest.json` is the input to `preloginManifestPlugin`, which
+    // derives `dist/prelogin-assets.json` (the anonymous asset set) from the
+    // portal entry's static import graph, AND to `appCssManifestPlugin`, which
+    // derives `dist/app-css.json` (the hashed shared-chunk CSS each shell has to
+    // link, since `templates/**` is hand-written HTML and Vite never sees it).
+    // Do not turn this off.
     manifest: true,
     // NOT the old `false`. With five entries in one build, `false` collapses every
     // app's CSS into a single `/static/dist/assets/style-<hash>.css` — which both

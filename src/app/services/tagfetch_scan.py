@@ -185,7 +185,9 @@ async def auto_scan_generator(paths: list[str], scan_type: str, total_all: int, 
         for idx, rel_path in enumerate(paths, 1):
             log.debug('[Tagfetch] auto_scan: file progress', file=os.path.basename(rel_path), index=idx, total=total)
             try:
-                filepath = _safe_media_path(rel_path, settings)
+                # `allow_restricted=True` — see tagfetch_gallery.py: the
+                # restriction is a SERVING gate, not a read ban.
+                filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
                 if not filepath or not os.path.exists(filepath):
                     yield f'data: {json.dumps({"type": "progress", "index": idx, "total": total, "status": "skip", "reason": "not_found"})}\n\n'
                     log.info('auto_scan: skipped not_found', index=idx, total=total, file=os.path.basename(rel_path))

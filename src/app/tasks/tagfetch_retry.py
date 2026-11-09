@@ -181,7 +181,9 @@ async def retry_untagged_job(task_id: str, paths: list[str]) -> None:
 
 async def _retry_one(rel_path: str) -> str:
     """Retry a single file; returns one of the outcome keys on the job record."""
-    filepath = _safe_media_path(rel_path, settings)
+    # `allow_restricted=True` — see tagfetch_gallery.py: the restriction is a
+    # SERVING gate, so a real file must not be reported as `missing`.
+    filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
     if not filepath or not os.path.exists(filepath):
         return 'missing'
 

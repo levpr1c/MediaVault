@@ -80,7 +80,12 @@ async def _gallery_auto_tagfetch_bg(media_dir):
     saved = errors = skipped = 0
     for idx, rel_path in enumerate(all_files, 1):
         try:
-            filepath = _safe_media_path(rel_path, settings)
+            # `allow_restricted=True`: `nhentai/` and `comics/` are a
+            # SERVING gate (who may look at the file), not a ban on reading
+            # it inside the process. Without the flag every such file fell
+            # through as `not_found` while sitting on disk — measured
+            # 2026-11-10: 488 live rows, the whole `nhentai` source.
+            filepath = _safe_media_path(rel_path, settings, allow_restricted=True)
             if not filepath or not os.path.exists(filepath):
                 skipped += 1
                 continue

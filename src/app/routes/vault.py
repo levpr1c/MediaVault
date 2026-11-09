@@ -63,6 +63,22 @@ async def api_vault_unlock(request: Request, user: dict = Depends(require_admin)
             _state.credential_store.set('vault_password', password)
         except Exception as e:
             log.error('vault: keyring save failed', error=e)
+    # ── Re-arm the SFW classification after a LATE mount ──────────────────────
+    # The startup run resolves every path through `_safe_media_path`, so with the
+    # vault still closed it finds nothing on disk, records `skipped`, finishes
+    # `DONE` and never retries — a false "готово" with an empty
+    # `files.content_rating`. Measured 2026-11-10: 491 files skipped that way
+    # while every one of them existed on the mounted volume. `maybe_autostart()`
+    # is the cheapest honest re-arm: it re-counts pending rows and no-ops when a
+    # run is already going, when nothing is pending, or after an explicit cancel.
+    # Failure here must never fail the unlock: the mount is already up.
+    from ..tasks import sfw_classify as _sfw_job
+
+    try:
+        decision = await _sfw_job.maybe_autostart()
+        log.info('vault: sfw re-arm', decision=decision)
+    except Exception as e:
+        log.warning('vault: sfw re-arm failed', error=e)
     return {'ok': True, 'state': vm.state}
 
 

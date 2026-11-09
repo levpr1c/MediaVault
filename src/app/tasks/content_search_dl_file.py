@@ -8,10 +8,13 @@ import httpx
 
 from ..config import HTTP_TIMEOUT_LONG, UA, load_settings, proxy_client_kwargs
 from ..database import _ensure_categories, find_file_in_db, get_async_session
+from ..logging_setup import get_logger
 from ..services.content_search_download import _ensure_r34_download_categories, safe_download_extension
 from ..services.db_index import index_downloaded_file
 from ..services.media_helpers import get_file_type
 from backends.hentaichan.transport import DEFAULT_BASE_URL as _HENTAICHAN_BASE_URL
+
+log = get_logger(__name__)
 
 #: The HentaiChan CDN rejects hotlinks; it wants the site itself as Referer.
 #: The base URL is owned by the client (backends/hentaichan/transport.py).
@@ -93,6 +96,27 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
                 post_date=post_date if post_date is not None else stamp.get('post_date'))
             await session.commit()
 
+        # ── Классифицировать СРАЗУ, а не на следующем старте ──────────────────
+        # Владелец: «если бы кнопка работала, у всех фото была бы метка». Она
+        # работает, но триггер был только стартовый, поэтому всё скачанное за
+        # сессию висело без `content_rating` до перезапуска — измерено на его
+        # собственном файле (скачан 04:12, рейтинг пуст, а в базе 7 из 7 новых
+        # загрузок уже с `post_date`).
+        #
+        # `maybe_autostart`, а не отдельный прогон по одному пути: он сам
+        # пересчитывает очередь (после этой загрузки — ровно новые строки),
+        # ничего не делает, если прогон уже идёт, и не тянет модель, когда
+        # классифицировать нечего. Импорт внутри функции — `tasks` не должен
+        # образовывать ребро на уровне модуля.
+        from .sfw_classify import maybe_autostart as _sfw_maybe_autostart
+
+        try:
+            decision = await _sfw_maybe_autostart()
+            log.debug('download: sfw classify after download', decision=decision)
+        except Exception as e:
+            # Загрузка уже состоялась и закоммичена — классификация не имеет
+            # права её ронять.
+            log.warning('download: sfw classify after download failed', error=e)
     # E621 ships the same native buckets (tag_artist/tag_character/...) as
     # Danbooru, so the same dict shape persists with its own source value.
     # Realbooru/Gelbooru have NO typed source anywhere — they intentionally

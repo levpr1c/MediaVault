@@ -119,13 +119,22 @@ async def test_success_line_lists_sites_and_counts(caplog, monkeypatch, scan_fil
     caplog.set_level(logging.INFO, logger='mediavault')
     caplog.clear()
     await _drain([scan_file])
-    lines = [r.getMessage() for r in caplog.records if 'auto_scan[1/1]' in r.getMessage()]
+    # Контракт изменился вместе с переездом логов на structlog (`5ede954`):
+    # printf-строка `auto_scan[1/1] ... artist:2` стала событием
+    # `auto_scan: lookup result` с полями. Тест проверяет то, что реально
+    # печатается, а не исчезнувший формат — иначе он охранял бы строку, которой
+    # больше нет ни в одном логе.
+    lines = [r.getMessage() for r in caplog.records if 'auto_scan: lookup result' in r.getMessage()]
     assert len(lines) == 1
     line = lines[0]
-    assert 'rule34+danbooru' in line
-    assert '5 tags' in line
-    assert 'artist:2' in line and 'character:0' in line
-    assert 'copyright:1' in line and 'general:2' in line and 'meta:0' in line
+    # Запись structlog приходит в caplog как repr словаря событий: проверяем
+    # ИМЯ события и поля, а не конкретный рендер, чтобы тест не ломался от смены
+    # форматтера.
+    assert "'event': 'auto_scan: lookup result'" in line
+    assert "'tried': 'rule34+danbooru'" in line
+    assert "'tags': 5" in line
+    assert "'artist': 2" in line and "'character': 0" in line
+    assert "'copyright': 1" in line and "'general': 2" in line and "'meta': 0" in line
 
 
 async def test_lookup_failure_logs_error_line(caplog, monkeypatch, scan_file, no_db_writes):
@@ -137,13 +146,16 @@ async def test_lookup_failure_logs_error_line(caplog, monkeypatch, scan_file, no
     caplog.clear()
     await _drain([scan_file])
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert any('auto_scan[1/1]' in m and 'ERROR' in m for m in errors)
+    # Событие `auto_scan: ERROR` с полями index/total/path/error — то, что
+    # оператор видит в терминале сегодня.
+    assert any("'event': 'auto_scan: ERROR'" in m and "'error':" in m for m in errors), errors
 
 
 async def test_prefilter_skip_logs_skipped_line(caplog, no_db_writes):
     caplog.set_level(logging.INFO, logger='mediavault')
     caplog.clear()
     await _drain(['astl-scope/missing-astl.jpg'])
-    lines = [r.getMessage() for r in caplog.records if 'auto_scan[1/1]' in r.getMessage()]
+    lines = [r.getMessage() for r in caplog.records if 'auto_scan: skipped not_found' in r.getMessage()]
     assert len(lines) == 1
-    assert 'skipped not_found' in lines[0]
+    assert "'index': 1" in lines[0] and "'total': 1" in lines[0]
+    assert "'file': 'missing-astl.jpg'" in lines[0]

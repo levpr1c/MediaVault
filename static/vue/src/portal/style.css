@@ -26,7 +26,6 @@
 :root {
   --font: 'Medeo Sans', sans-serif;
   --accent: #6366f1;
-  --accent-hover: #8b5cf6;
   --fg: #e7e7f5;
   --fg-dim: #9d9db8;
   --glass-bg: rgba(24, 24, 44, 0.42);
@@ -70,7 +69,6 @@ html {
 html[data-theme="light"] {
   color-scheme: light;
   --accent: #4f46e5;
-  --accent-hover: #7c3aed;
   --fg: #1c1c33;
   --fg-dim: #62627f;
   --glass-bg: rgba(255, 255, 255, 0.55);
@@ -520,15 +518,6 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   background: var(--success);
 }
 
-.portal-step-label {
-  margin: 0 0 16px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--fg-dim);
-}
-
 /* ─── Нижняя навигация setup: степпер по центру, кнопки по бокам ─── */
 .setup-footer {
   margin-top: 24px;
@@ -902,18 +891,6 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   background: var(--toolbar-btn-bg-hover);
   border-color: var(--accent);
   transform: translateY(-1px);
-}
-
-.portal-footer {
-  position: fixed;
-  left: 14px;
-  bottom: 10px;
-  z-index: 6;
-  font-size: 11px;
-  letter-spacing: 0.3px;
-  color: var(--fg-dim);
-  opacity: 0.85;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 /* ─── Loading-спиннер ─── */
@@ -1879,20 +1856,11 @@ html[data-theme="light"] .m3p-scope {
   letter-spacing: 0.4px;
 }
 
-.m3p-wordmark-prism {
-  background: var(--m3p-prism);
-  background-size: 300% 300%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: m3pPrismShift 6s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .m3p-wordmark-prism {
-    animation: none;
-  }
-}
+/* `.m3p-wordmark-prism` (the prism-clipped "Vault" span) was deleted here
+   2026-11-09: no element in `LoginApp` / `SetupApp` / `HomeApp` ever carried
+   the class (`BrandWordmark` owns the wordmark), so it and its own
+   `prefers-reduced-motion` block styled nothing. `@keyframes m3pPrismShift`
+   STAYS — the login card's `::before` hairline animates with it. */
 
 /* ── Login atmosphere: HOME scene, mirrored (top-right / bottom-left) ──────
    Reuses .v2c-bg / .blob--a / .blob--b from the HOME-FREEZE region so the
@@ -2014,24 +1982,10 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
   border-radius: var(--m3p-r-chip);
 }
 
-.m3p-login-foot {
-  margin: 18px 0 0;
-  font-size: 12px;
-  color: var(--fg-dim);
-  text-align: center;
-}
-
-.m3p-login-foot a {
-  color: var(--m3p-accent);
-  font-weight: 600;
-  text-decoration: none;
-  transition: color 0.2s ease;
-}
-
-.m3p-login-foot a:hover {
-  color: var(--m3p-accent-hover);
-  text-decoration: underline;
-}
+/* `.m3p-login-foot` (+ `a` / `a:hover`) was deleted here 2026-11-09: the login
+   card's footer element was removed from `LoginApp.vue` and nothing else ever
+   carried the class, so three rules and one reduced-motion participant styled
+   nothing. */
 
 /* ── Setup alignment to the same language ───────────────────────────────── */
 
@@ -2177,7 +2131,6 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
 .layer,
 .conic,
 .v2c-bg .blob,
-.m3p-blob,
 .v2c-glow-wrap,
 .v2c-glow-crt {
   will-change: auto;
@@ -2185,10 +2138,6 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
 
 /* Меньше дорогих blur-операций */
 .v2c-bg .blob {
-  filter: blur(var(--perf-blob-blur));
-}
-
-.m3p-blob {
   filter: blur(var(--perf-blob-blur));
 }
 
@@ -2230,7 +2179,6 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
 
 /* Анимации не должны перерисовываться слишком активно */
 .v2c-pill-label,
-.m3p-wordmark-prism,
 .m3p-login-card::before {
   animation-duration: 10s;
 }
@@ -2245,14 +2193,12 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
    существует. Регресс-гард: `src/__tests__/PortalMotionGates.test.ts`. */
 
 /* ── Только один движущийся blob ── */
-.v2c-bg .blob--a,
-.m3p-blob--a {
+.v2c-bg .blob--a {
   filter: blur(var(--perf-blob-blur));
   animation-duration: 50s;
 }
 
-.v2c-bg .blob--b,
-.m3p-blob--b {
+.v2c-bg .blob--b {
   animation: none !important;
 }
 
@@ -2261,7 +2207,6 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
 /* Level 0 — почти без нагрузки */
 html[data-effects-level="0"] .portal-bg,
 html[data-effects-level="0"] .v2c-bg,
-html[data-effects-level="0"] .m3p-atmo,
 html[data-effects-level="0"] > body > .grain,
 html[data-effects-level="0"] .grain {
   display: none !important;
@@ -2288,8 +2233,7 @@ html[data-effects-level="1"] .grain {
   display: none;
 }
 
-html[data-effects-level="1"] .v2c-bg .blob,
-html[data-effects-level="1"] .m3p-blob {
+html[data-effects-level="1"] .v2c-bg .blob {
   filter: blur(24px);
   animation-duration: 60s;
 }
@@ -2306,21 +2250,17 @@ html[data-effects-level="2"] .grain {
   display: none;
 }
 
-html[data-effects-level="2"] .v2c-bg .blob--b,
-html[data-effects-level="2"] .m3p-blob--b {
+html[data-effects-level="2"] .v2c-bg .blob--b {
   animation: none;
 }
 
-html[data-effects-level="2"] .v2c-bg .blob,
-html[data-effects-level="2"] .m3p-blob {
+html[data-effects-level="2"] .v2c-bg .blob {
   filter: blur(40px);
 }
 
 /* Fix: level 2 должен глушить blobs тоже (был баг) */
 html[data-effects-level="2"] .v2c-bg .blob,
-html[data-effects-level="2"] .m3p-blob,
 html[data-effects-level="2"] .v2c-glow-crt,
-html[data-effects-level="2"] .m3p-wordmark-prism,
 html[data-effects-level="2"] .v2c-banner::after {
   animation: none;
 }
@@ -2339,10 +2279,8 @@ html[data-effects-level="2"] .v2c-banner::after {
   }
 
   .v2c-bg .blob,
-  .m3p-blob,
   .v2c-glow-crt,
   .m3p-login-card::before,
-  .m3p-wordmark-prism,
   .v2c-banner::after {
     animation: none !important;
   }
@@ -2361,7 +2299,6 @@ html[data-effects-level="2"] .v2c-banner::after {
 
 /* ── Page hidden: pause CSS animations ── */
 html.page-hidden .v2c-bg .blob,
-html.page-hidden .m3p-blob,
 html.page-hidden .v2c-glow-crt,
 html.page-hidden .grain {
   animation-play-state: paused !important;
@@ -2400,7 +2337,6 @@ html.page-hidden .grain {
   .portal-radio label,
   .portal-toolbar button,
   .portal-spinner,
-  .m3p-login-foot a,
   .v2c-bg,
   .v2c-bg .blob,
   .v2c-bg .blob--a,

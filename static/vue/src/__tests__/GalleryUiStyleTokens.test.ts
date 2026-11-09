@@ -128,10 +128,15 @@ describe('mediavault style.css · the light block stays a COLOURS-ONLY override'
     expect(offenders, `light must not restyle: ${offenders.join(', ')}`).toEqual([])
   })
 
-  it('records the 18 tokens that deliberately have NO light override', () => {
-    // A SNAPSHOT, and saying so is the point: the count is high, it is known, and
-    // it is the honest state of a theme-neutral layer. A change here is a decision
-    // somebody makes, not drift nobody notices.
+  it('records the tokens that deliberately have NO light override', () => {
+    // A SNAPSHOT, and saying so is the point: the list is long, it is known, and
+    // it is the honest state of a theme-neutral layer. A change here is a
+    // decision somebody makes, not drift nobody notices.
+    //
+    // 2026-11-09: the five `--pt-*` status colours left the dark block — their
+    // ONLY reader in the tree is `admin/components/SourceTestBar.vue`, which is
+    // another bundle, so in this build they were declared and never read (see
+    // the note where they used to sit in `mediavault/style.css`).
     const inLight = new Set(declaredIn(light))
     const themeNeutral = declaredIn(dark).filter((name) => !inLight.has(name))
     expect(themeNeutral).toEqual([
@@ -140,11 +145,6 @@ describe('mediavault style.css · the light block stays a COLOURS-ONLY override'
       '--danger',
       '--success',
       '--warning',
-      '--pt-ok',
-      '--pt-err',
-      '--pt-run',
-      '--pt-idle',
-      '--pt-track',
       '--radius',
       '--font',
       '--font-display',

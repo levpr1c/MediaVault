@@ -44,11 +44,9 @@
   --danger:#ef5350;
   --success:#66bb6a;
   --warning:#ffc107;
-  --pt-ok:#22c55e;
-  --pt-err:#ef4444;
-  --pt-run:#3b82f6;
-  --pt-idle:#4b5563;
-  --pt-track:#374151;
+  /* `--pt-*` status colours deleted 2026-11-09: their only reader in the whole
+     tree is `admin/components/SourceTestBar.vue`, i.e. another bundle. Kept in
+     `admin/style.css`, where they are actually read. */
   /* Radius scale v2 (M3 Prismatic adapted): hero 14 / panels 12 / cards 10 /
      buttons 8 (= --radius, the var() default most components use) / chips 6.
      Pills 999px = count badges ONLY; dots/circles 50%. Keep overrides on scale. */
@@ -61,12 +59,13 @@
   --font:'Medeo Sans',sans-serif;
   --font-btn:'Medeo Sans',sans-serif;
   --font-heading:'Medeo Sans',sans-serif;
-  --z-sticky:150;
+  /* z-ladder trimmed 2026-11-09: `--z-lightbox` / `--z-sticky` / `--z-toast`
+     had zero `var()` reads (the live rungs are dropdown 100 / overlay 200 /
+     modal 300, plus `--z-grain` in the chrome block below). Add a rung back by
+     name when something stacks — never rename the survivors. */
   --z-dropdown:100;
   --z-overlay:200;
   --z-modal:300;
-  --z-lightbox:1000;
-  --z-toast:10000;
 }
 
 /* ═══ Vision 2F glass tokens (tagfetch) ═══
@@ -167,15 +166,13 @@
    `--focus-ring` is the box-shadow `.action-btn:focus-visible` already
    spelled out literally (`0 0 0 2px var(--bg), 0 0 16px var(--accent-glow)`)
    — same value, named once so the mockup's ring can be the ring everywhere.
-   `--sweep` / `--spin-fast` are the mockup's progress-sweep and fast-spinner
-   durations; `--transition-slow` the 0.3s tier that stood as a literal in the
-   FX recipes. `--z-grain` is a NEW rung between the sticky tier (150) and the
-   overlay/scrim (200): the grain textures the page, never a dialog. */
+   `--transition-slow` is the 0.3s tier that stood as a literal in the FX
+   recipes. `--z-grain` is a NEW rung between the chrome tiers (dropdown 100 /
+   overlay 200) and sits below the scrim: the grain textures the page, never a
+   dialog. */
 :root {
   --transition-fast:0.15s ease;
   --transition-slow:0.3s ease;
-  --spin-fast:0.8s linear;
-  --sweep:1.6s linear;
   --focus-ring:0 0 0 2px var(--bg), 0 0 16px var(--accent-glow);
   --blob-drift-a:26s;
   --blob-drift-b:34s;

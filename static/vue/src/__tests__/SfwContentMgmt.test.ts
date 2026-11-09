@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { computed, ref } from 'vue'
 
-import i18n from '../i18n'
+import i18n, { loadLocaleMessages } from '../i18n'
 import FilesTab from '../content-mgmt/components/tabs/FilesTab.vue'
 import AutoResultsGrid from '../content-mgmt/components/tagfetch/AutoResultsGrid.vue'
 import SfwToggle from '../content-mgmt/components/SfwToggle.vue'
@@ -320,23 +320,28 @@ describe('sfw · tag chips are blurred wherever they are rendered', () => {
 /* ── 5 · THE LABEL: WHAT IT SAYS, IN BOTH LOCALES ─────────────────────────── */
 
 describe('sfw · the toggle says what it does', () => {
-  function labelIn(locale: 'en' | 'ru', key: string): string {
+  /* `ru` is a lazy chunk since 2026-11-09 (`src/i18n/index.ts`): assigning
+     `locale.value` only QUEUES the load, so a suite that asserts Russian TEXT
+     must await it. The default locale is still eager. */
+  async function labelIn(locale: 'en' | 'ru', key: string): Promise<string> {
     i18n.global.locale.value = locale
+    await loadLocaleMessages(locale)
     return i18n.global.t(key)
   }
 
-  it('the gallery switch is not called "Hide previews" any more', () => {
-    expect(labelIn('en', 'mv.gallery.sfwLabel')).toBe('SFW mode')
-    expect(labelIn('ru', 'mv.gallery.sfwLabel')).toBe('Прикрыть содержимое')
+  it('the gallery switch is not called "Hide previews" any more', async () => {
+    expect(await labelIn('en', 'mv.gallery.sfwLabel')).toBe('SFW mode')
+    expect(await labelIn('ru', 'mv.gallery.sfwLabel')).toBe('Прикрыть содержимое')
   })
 
-  it('content-mgmt carries its own label pair', () => {
-    expect(labelIn('en', 'cm.sfw.label')).toBe('SFW mode')
-    expect(labelIn('ru', 'cm.sfw.label')).toBe('Прикрыть содержимое')
+  it('content-mgmt carries its own label pair', async () => {
+    expect(await labelIn('en', 'cm.sfw.label')).toBe('SFW mode')
+    expect(await labelIn('ru', 'cm.sfw.label')).toBe('Прикрыть содержимое')
   })
 
   it('the content-mgmt toggle renders the label and reports its state', async () => {
     i18n.global.locale.value = 'ru'
+    await loadLocaleMessages('ru')
     const w = track(mount(SfwToggle, { global: { plugins: [i18n] } }))
 
     expect(w.text()).toContain('Прикрыть содержимое')

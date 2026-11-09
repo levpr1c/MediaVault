@@ -47,7 +47,6 @@
   --text:#e0e0e0;
   --text2:#999;
   --accent:#64b5f6;
-  --accent-hover:#42a5f5;
   --border:#333;
   --border-light:#555;
   --accent-glow:rgba(100,181,246,0.12);
@@ -57,11 +56,12 @@
   --danger:#ef5350;
   --success:#66bb6a;
   --warning:#ffc107;
-  --pt-ok:#22c55e;
-  --pt-err:#ef4444;
-  --pt-run:#3b82f6;
-  --pt-idle:#4b5563;
-  --pt-track:#374151;
+  /* `--pt-ok/err/run/idle/track` were deleted here 2026-11-09: the five
+     status colours are read by exactly one file, `admin/components/
+     SourceTestBar.vue`, which belongs to the admin bundle — zero reads in
+     this build's reachable graph. They are still declared where they are
+     used (`admin/style.css`); a token NAME is never portable between builds,
+     so nothing else needs them here. */
   --radius:8px;
   --font:'Medeo Sans',sans-serif;
   /* ─── Шкала мокапа gallery-v3.html:14-45 (T10, только НОВЫЕ имена — общие
@@ -141,7 +141,6 @@
   --text:#1a1a1a;
   --text2:#666;
   --accent:#4a90d9;
-  --accent-hover:#357abd;
   --border:#ddd;
   --surface3:#d4d4d4;
   --border-light:#eee;

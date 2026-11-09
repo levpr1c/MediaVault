@@ -438,8 +438,17 @@ onUnmounted(() => {
   z-index: 200;
   display: flex;
   flex-direction: column;
-  background: var(--v2c-bg);
-  color: var(--v2c-on-surface);
+  /* `ComicViewer` is mounted by FOUR builds, but the `--v2c-*` M3 scale is
+     declared only in mediavault and portal. In admin (DB file viewer) and
+     content-mgmt (comic preview) these four reads used to resolve to nothing,
+     so `.cv-root` painted no background at all — the reader floated on
+     whatever was behind it. The literals are mediavault's dark-theme values,
+     the same shape `shared/notify/NotifyHost.vue` uses (`var(--text, #e0e0e0)`);
+     they are fallbacks, never declarations, so the two builds that DO define
+     the scale are untouched. Do not "fix" this by defining `--v2c-*` in the
+     other builds — that scale is protected per-build. */
+  background: var(--v2c-bg, #0f1119);
+  color: var(--v2c-on-surface, #e2e3ee);
   overflow: hidden;
 }
 
@@ -492,8 +501,8 @@ onUnmounted(() => {
   justify-content: center;
   padding: 48px;
   background:
-    radial-gradient(1200px 700px at 50% -5%, var(--v2c-primary-container), transparent 70%),
-    linear-gradient(135deg, var(--v2c-bg) 25%, var(--v2c-surface-container) 100%);
+    radial-gradient(1200px 700px at 50% -5%, var(--v2c-primary-container, rgba(99, 102, 241, 0.12)), transparent 70%),
+    linear-gradient(135deg, var(--v2c-bg, #0f1119) 25%, var(--v2c-surface-container, #1e2030) 100%);
   border-radius: 28px;
   overflow: hidden;
 }

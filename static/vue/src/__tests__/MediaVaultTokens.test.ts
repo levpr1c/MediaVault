@@ -78,21 +78,37 @@ const PORTAL_ONLY =
  *  `v2c-surface` — единственный, у кого фолбэк был с рождения (`portal/style.css`);
  *  `v2c-primary` — фолбэк появился на порте 2026-10-11: 21 чтение в `views/gallery/ui/`
  *  перешло на `var(--v2c-primary, #6366f1)`, потому что галерея унаследовала
- *  индигентовую шкалу, а не mediavault-голубой `--accent`. */
-const NO_FALLBACK = [...V2C.filter((name) => name !== 'v2c-surface' && name !== 'v2c-primary'), ...GLASS, ...INPUT]
+ *  индигентовую шкалу, а не mediavault-голубой `--accent`.
+ *  2026-11-09: `v2c-primary-container` / `v2c-bg` / `v2c-surface-container` /
+ *  `v2c-on-surface` joined them — `shared/viewer/ComicViewer.vue` (mounted by
+ *  FOUR builds, `--v2c-*` declared in only two) now reads all four with the
+ *  mediavault dark literal, so admin/content-mgmt stop rendering the reader on a
+ *  transparent background. Four fewer "bare" anchors is the measured result. */
+const FALLBACK_READ = new Set([
+  'v2c-primary', 'v2c-primary-container', 'v2c-bg', 'v2c-surface',
+  'v2c-surface-container', 'v2c-on-surface',
+])
+const NO_FALLBACK = [...V2C.filter((name) => !FALLBACK_READ.has(name)), ...GLASS, ...INPUT]
 const UNFALLBACKED: Record<string, string> =
   Object.fromEntries(NO_FALLBACK.map((name) => [name, PORTAL_ONLY]))
-/* 'font-display' — задача 18 (GalleryEmptyState.vue): фолбэк обязателен, инвариант само-ссылки. */
-const FALLBACK_OF = ['v2c-primary', 'v2c-surface', ...TILE_SHADOW, 'font-display', 'font']
+/* 'font-display' — задача 18 (GalleryEmptyState.vue): фолбэк обязателен, инвариант само-ссылки.
+   Порядок — это порядок PROTECTED, потому что ниже он сравнивается с фильтром
+   по тому же списку. */
+const FALLBACK_OF = [
+  'v2c-primary', 'v2c-primary-container', 'v2c-bg', 'v2c-surface',
+  'v2c-surface-container', 'v2c-on-surface',
+  ...TILE_SHADOW, 'font-display', 'font',
+]
 
 const SOURCE = sourcesUnder(SRC_DIR)
 
-/** Замер на 2026-10-08, пересчитан 2026-10-11 на порте галереи. Расхождение с ним —
- *  падение, а не молчаливая правка; единственное изменение — `v2c-primary`. */
+/** Замер на 2026-10-08, пересчитан 2026-10-11 на порте галереи, пересчитан
+ *  2026-11-09 после `ComicViewer`-фолбэков. Расхождение с ним — падение, а не
+ *  молчаливая правка. */
 const MEASURED: Record<string, Kind> = {
-  'v2c-primary': 'fallback', 'v2c-primary-container': 'bare', 'v2c-bg': 'bare',
-  'v2c-surface': 'fallback', 'v2c-surface-container': 'bare',
-  'v2c-surface-container-high': 'bare', 'v2c-on-surface': 'bare',
+  'v2c-primary': 'fallback', 'v2c-primary-container': 'fallback', 'v2c-bg': 'fallback',
+  'v2c-surface': 'fallback', 'v2c-surface-container': 'fallback',
+  'v2c-surface-container-high': 'bare', 'v2c-on-surface': 'fallback',
   'v2c-on-surface-variant': 'bare', 'v2c-on-primary-container': 'bare',
   'v2c-shadow': 'bare', 'glass-bg': 'bare', 'glass-border': 'bare',
   'input-bg': 'bare', 'input-border': 'bare', 'font-display': 'fallback', font: 'fallback',
@@ -164,7 +180,6 @@ describe('mediavault light block stays a COLOURS-ONLY override', () => {
     const themeNeutral = [
       'radius', 'radius-chip', 'radius-sm', 'radius-md', 'radius-lg', 'radius-xl',
       'transition', 'theme-transition', 'danger', 'success', 'warning', 'font', 'font-display',
-      'pt-ok', 'pt-err', 'pt-run', 'pt-idle', 'pt-track',
     ]
     for (const name of themeNeutral) expect(tokenIn(light, name), `light must not override --${name}`).toBeNull()
   })

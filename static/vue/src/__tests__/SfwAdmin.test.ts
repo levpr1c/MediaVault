@@ -39,7 +39,7 @@ import { nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
 
-import i18n from '../i18n'
+import i18n, { loadLocaleMessages } from '../i18n'
 import AdminApp from '../admin/AdminApp.vue'
 import { createAdminRouter } from '../admin/router'
 import DashboardView from '../admin/views/DashboardView.vue'
@@ -488,17 +488,19 @@ describe('sfw · the show/hide control lives in the admin chrome', () => {
     expect(wrapper.get('.admin-sidebar-footer').findAll('button, a')).toHaveLength(4)
   })
 
-  it('is named in BOTH locales', () => {
+  it('is named in BOTH locales', async () => {
     i18n.global.locale.value = 'ru'
+    // `ru` is a lazy chunk (`src/i18n/index.ts`): the assignment above only
+    // queues the load, so a suite asserting Russian TEXT awaits it.
+    await loadLocaleMessages('ru')
     const wrapper = mountShell()
     const [toggle] = wrapper.findAll('[data-testid="sfw-toggle"]')
     expect(toggle!.attributes('aria-label')).toBe('Прикрыть содержимое')
 
     i18n.global.locale.value = 'en'
-    return nextTick().then(() => {
-      const [again] = wrapper.findAll('[data-testid="sfw-toggle"]')
-      expect(again!.attributes('aria-label')).toBe('SFW mode')
-    })
+    await nextTick()
+    const [again] = wrapper.findAll('[data-testid="sfw-toggle"]')
+    expect(again!.attributes('aria-label')).toBe('SFW mode')
   })
 
   it('clicking it flips the shared flag, the storage byte and its own aria-pressed', async () => {

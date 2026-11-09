@@ -150,10 +150,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
         :transition="{ type: 'spring', stiffness: 420, damping: 30 }"
         @keydown="onListboxKeydown"
       >
+        <!-- `st-dd-opt` MUST be a static class: the base block at the bottom of
+             this file (padding / flex / colour / pointer / radius) hangs off it,
+             while the `--active` / `--selected` modifiers only ever restate the
+             background. Without it the base rule matched nothing at all, so every
+             option rendered as an unstyled 0-padding <li> that ignored its own
+             `:hover` state as well. -->
         <li
           v-for="(o, i) in options"
           :key="o.value"
           ref="optEls"
+          class="st-dd-opt"
           role="option"
           :aria-selected="o.value === modelValue"
           :class="{ 'st-dd-opt--active': i === activeIndex, 'st-dd-opt--selected': o.value === modelValue }"

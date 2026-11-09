@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import i18n from '../i18n'
+import i18n, { loadLocaleMessages } from '../i18n'
 import AccessView from '../admin/views/AccessView.vue'
 import type { AdminUser } from '../admin/stores/useAdminStore'
 
@@ -32,9 +32,13 @@ function mountView() {
   })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   document.body.innerHTML = '<div id="mv-admin-app" data-self-id="1"></div>'
   i18n.global.locale.value = 'ru'
+  // `ru` is a LAZY chunk now (`src/i18n/index.ts`), and `import()` always
+  // resolves asynchronously, so the assignment above only queues the load.
+  // Await it here — this is the suite that asserts Russian TEXT.
+  await loadLocaleMessages('ru')
 })
 
 afterEach(() => {

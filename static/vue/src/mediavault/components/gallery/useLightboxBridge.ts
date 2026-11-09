@@ -6,7 +6,7 @@
 // Kept OUT of FlowGrid/FlowTile (sibling todo 12 owns FlowGrid lines).
 // The view imports these helpers so its <script setup> stays ~60 lines.
 //
-// Contents:
+// Contents (post-cleanup 2026-11-09):
 // - isVideoItem(): ext-based detection, mirrors legacy gallery.js:383-385
 //   (+ item.type fallback, same as FlowTile).
 // - mediaUrlFor(): `/api/media?path=` builder (same as FlowTile downloadUrl
@@ -17,16 +17,24 @@
 //   source 'tag_editor' like legacy manual-v2.js:514; only wired when
 //   canTag — backend require_admin is the real gate, this is UX-hiding
 //   per the D1 front-gate idiom), onSearchByTag → caller store query.
-// - attachVideoPreview(): delegated hover autoplay on a grid container.
-//   Legacy semantics (gallery.js:495-554 playPreview/stopPreview): video
-//   tile hover → muted+loop+playsInline autoplay overlay; teardown on
-//   mouseleave AND on scroll-out (IntersectionObserver) AND on detach/
-//   unmount. No orphan players: overlay div is removed, video paused.
+//
+// REMOVED 2026-11-09 (dead: zero production callers, verified per symbol):
+// `attachVideoPreview` and its whole hover-preview port (VIDEO_PREVIEW_CLASS,
+// VideoPreviewSelectors, prefersReducedMotion, stopPreview), `orderedGalleryTags`
+// + GalleryCardTag, `galleryTagChipStyle`, and `getGalleryCategoryColor` (whose
+// only caller was the chip style). The live gallery does hover preview in
+// `views/gallery/core/preview/use-hover-preview.ts` and re-implemented the tag
+// grouping in `views/gallery/core/data/media.ts:262-277`; nothing on screen ever
+// called into the ported legacy path. `resetLightboxCategoryCache` stays: it has
+// no production caller, but it is the only way the suite can reset this module's
+// category cache between cases (the cache is module-level closure state, so a
+// test cannot reach it otherwise). `applyTagsByCategoryToOpenData` stays too —
+// it is module-private and `ensureLightboxCategories` calls it, which is what
+// back-fills a cold open (asserted by two cases in useLightboxBridge.test.ts).
 
 import { reactive } from 'vue'
 import type { GalleryFile as GalleryItem } from '@/mediavault/views/gallery/core/types'
 import type { CatItem, LightboxFile } from '@/components/Lightbox.vue'
-import { FALLBACK_CAT_COLORS, chipBg } from '@/shared/color'
 
 const VIDEO_EXTS: readonly string[] = ['mp4', 'webm', 'mov', 'avi', 'mkv']
 
@@ -153,45 +161,9 @@ export function getGalleryTagCategory(tag: string): string {
   return _lbCatState.map[tag] ?? ''
 }
 
-/** Server-verbatim color for a category (card chips); existing fallback only. */
-export function getGalleryCategoryColor(cat: string): string {
-  const found = _lbCatState.list.find((c) => c.name === cat)
-  return found?.color ?? FALLBACK_CAT_COLORS[cat] ?? '#888'
-}
-
-/** Inline chip style for a tag; {} when categories are unloaded (flat CSS wins). */
-export function galleryTagChipStyle(tag: string): Record<string, string> {
-  const cat = getGalleryTagCategory(tag)
-  if (!cat) return {}
-  const color = getGalleryCategoryColor(cat)
-  return { color, background: chipBg(color, 0.15), borderColor: chipBg(color, 0.35) }
-}
-
-/** One card chip: tag + its server category ('' while the cache is cold). */
-export interface GalleryCardTag {
-  tag: string
-  cat: string
-}
-
-/**
- * Card chip list in server group order (buildGalleryTagsByCategory flattened).
- * Cold/offline cache → raw CSV order (today's flat list, byte-identical).
- */
-export function orderedGalleryTags(tagsCsv: string): GalleryCardTag[] {
-  const raw = (tagsCsv || '')
-    .split(',')
-    .map((t) => t.trim())
-    .filter(Boolean)
-  const grouped = buildGalleryTagsByCategory(tagsCsv)
-  if (!grouped) return raw.map((tag) => ({ tag, cat: getGalleryTagCategory(tag) }))
-  const out: GalleryCardTag[] = []
-  for (const cat of Object.keys(grouped)) {
-    for (const tag of grouped[cat] ?? []) out.push({ tag, cat })
-  }
-  return out
-}
-
-/** Reset the module category cache (tests; mirrors TagSidebar.resetCategoryCache). */
+/** Reset the module category cache (tests; mirrors TagSidebar.resetCategoryCache).
+ *  No production caller by design — the cache is module-level and lives for the
+ *  page's lifetime; only a test needs to go back to the cold state. */
 export function resetLightboxCategoryCache(): void {
   _lbCatLoaded = false
   _lbCatInflight = null
@@ -303,142 +275,4 @@ export function openGalleryLightbox(
     ...(ctx.canTag ? { onSaveTags: saveTags } : {}),
     onSearchByTag: ctx.onSearchByTag,
   })
-}
-
-// ─── Hover video preview (delegated, legacy playPreview parity) ─────────────
-
-/** Overlay class (anchored here; view styles it — cssBlock-safe `gv-*`). */
-export const VIDEO_PREVIEW_CLASS = 'gv-video-preview'
-
-function prefersReducedMotion(): boolean {
-  try {
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  } catch {
-    return false
-  }
-}
-
-function stopPreview(state: { overlay: HTMLElement | null; tile: Element | null; io: IntersectionObserver | null }): void {
-  const video = state.overlay?.querySelector('video')
-  if (video) {
-    try {
-      video.pause()
-      video.removeAttribute('src')
-    } catch {
-      // Teardown must never throw.
-    }
-  }
-  state.overlay?.remove()
-  state.overlay = null
-  if (state.tile && state.io) {
-    try {
-      state.io.unobserve(state.tile)
-    } catch {
-      // Already detached — ignore.
-    }
-  }
-  state.tile = null
-}
-
-/**
- * Selectors locating hover-preview tiles + their thumb stage inside a tile.
- * W4-1: v2 renders `.gv2-card/.gv2-bento-card` (photo zones `.gv2-ph` /
- * `.gv2-bento-ph`), so the caller passes those; v1 keeps the defaults.
- */
-export interface VideoPreviewSelectors {
-  /** Tile root selector (must carry `data-path`). Default `.flow-tile`. */
-  tileSelector?: string
-  /** Thumb stage inside the tile the overlay mounts into. Default `.flow-tile-preview`. */
-  stageSelector?: string
-}
-
-/**
- * Attach delegated mouseover/mouseout hover-autoplay to a grid container.
- * Tiles resolve to items by `data-path` (FlowTile root key);
- * `getItems` must return the same array the grid renders (FlowGrid expose
- * `visibleItems`). Path lookup (not sibling index) survives the T13
- * `div.gallery-column` grouping, where siblings are column-grouped.
- * Returns a detach fn (removes listeners, stops preview, disconnects IO).
- */
-export function attachVideoPreview(
-  root: HTMLElement,
-  getItems: () => GalleryItem[],
-  selectors: VideoPreviewSelectors = {},
-): () => void {
-  const tileSelector = selectors.tileSelector ?? '.flow-tile'
-  const stageSelector = selectors.stageSelector ?? '.flow-tile-preview'
-  const state: { overlay: HTMLElement | null; tile: Element | null; io: IntersectionObserver | null } = {
-    overlay: null,
-    tile: null,
-    io: null,
-  }
-
-  if (typeof IntersectionObserver !== 'undefined') {
-    state.io = new IntersectionObserver(
-      (entries: IntersectionObserverEntry[]) => {
-        for (const e of entries) {
-          if (!e.isIntersecting && e.target === state.tile) stopPreview(state)
-        }
-      },
-      { threshold: 0 },
-    )
-  }
-
-  function startPreview(tile: Element): void {
-    // Tiles resolve to items by `data-path` (FlowTile root carries it):
-    // since T13 masonry groups tiles into `div.gallery-column` tracks,
-    // siblings are column-grouped, so a sibling index no longer equals
-    // the visibleItems index — the path is the key.
-    const path = tile.getAttribute('data-path')
-    const item = path ? getItems().find((it) => it.path === path) : undefined
-    if (!item || !isVideoItem(item)) return
-    if (prefersReducedMotion()) return
-    const stage = tile.querySelector(stageSelector)
-    if (!stage) return
-    const overlay = document.createElement('div')
-    overlay.className = VIDEO_PREVIEW_CLASS
-    const video = document.createElement('video')
-    video.src = mediaUrlFor(item.path)
-    video.muted = true
-    video.loop = true
-    video.playsInline = true
-    video.setAttribute('muted', '')
-    video.setAttribute('playsinline', '')
-    overlay.appendChild(video)
-    stage.appendChild(overlay)
-    state.overlay = overlay
-    state.tile = tile
-    state.io?.observe(tile)
-    void video.play().catch(() => {
-      // Autoplay blocked — thumb stays visible underneath.
-    })
-  }
-
-  function onMouseOver(e: MouseEvent): void {
-    const target = e.target as Element | null
-    const tile = target?.closest?.(tileSelector) ?? null
-    if (!tile || tile === state.tile) return
-    if (state.tile) stopPreview(state)
-    startPreview(tile)
-  }
-
-  function onMouseOut(e: MouseEvent): void {
-    const target = e.target as Element | null
-    const tile = target?.closest?.(tileSelector) ?? null
-    if (!tile || tile !== state.tile) return
-    const related = e.relatedTarget as Element | null
-    if (related?.closest?.(tileSelector) === tile) return
-    stopPreview(state)
-  }
-
-  root.addEventListener('mouseover', onMouseOver)
-  root.addEventListener('mouseout', onMouseOut)
-
-  return () => {
-    root.removeEventListener('mouseover', onMouseOver)
-    root.removeEventListener('mouseout', onMouseOut)
-    stopPreview(state)
-    state.io?.disconnect()
-    state.io = null
-  }
 }

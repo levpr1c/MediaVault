@@ -31,7 +31,6 @@
   --text:#e0e0e0;
   --text2:#999;
   --accent:#64b5f6;
-  --accent-hover:#42a5f5;
   --border:#333;
   --border-light:#555;
   --accent-glow:rgba(100,181,246,0.12);
@@ -42,9 +41,7 @@
   --danger:#ef5350;
   --success:#66bb6a;
   --font:'Medeo Sans',sans-serif;
-  --font-btn:'Medeo Sans',sans-serif;
   --radius:8px;
-  --z-toast:10000;
 }
 
 /* ─── M3 Prismatic tokens ─── */
@@ -52,12 +49,11 @@
   --font-display:'Unbounded','Medeo Sans',sans-serif;
   --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
   --ease-out:cubic-bezier(0.22,1,0.36,1);
-  --ease-pop:cubic-bezier(0.34,1.56,0.64,1);
 }
 
 /* ─── Светлая тема (зеркало base.css light) ───
    [data-theme="light"] объявлен ПОСЛЕ :root — специфичность одинаковая (0,1,0),
-   каскад решает в пользу светлых токенов. danger/success/radius/font/z-toast
+   каскад решает в пользу светлых токенов. danger/success/radius/font
    и остальные нейтральные токены остаются из :root. */
 [data-theme="light"] {
   --bg:#f5f5f5;
@@ -66,7 +62,6 @@
   --text:#1a1a1a;
   --text2:#666;
   --accent:#4a90d9;
-  --accent-hover:#357abd;
   --border:#ddd;
   --shadow:rgba(0,0,0,0.1);
   --overlay:rgba(0,0,0,0.6);

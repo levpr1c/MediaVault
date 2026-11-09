@@ -8,7 +8,13 @@ const echartsMocks = vi.hoisted(() => ({
   init: vi.fn(),
 }))
 
-vi.mock('echarts', () => ({
+/* `useECharts` imports the TREE-SHAKEABLE entry (`echarts/core`) plus one
+   registrar call for the charts/components the dashboard uses, so the mock has
+   to answer `echarts/core` — mocking the root `'echarts'` package no longer
+   intercepts anything (that import is types-only now, and erased). `use` must
+   exist because the module registers its parts at import time. */
+vi.mock('echarts/core', () => ({
+  use: vi.fn(),
   init: (dom: unknown) => {
     echartsMocks.init(dom)
     return { setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }

@@ -110,6 +110,7 @@ export interface SetupWizard {
   finish: () => Promise<boolean>
   skipMedia: () => Promise<boolean>
   payload: () => SetupPayload
+  dispose: () => void
 }
 
 /**
@@ -142,6 +143,17 @@ export function createSetupWizard(initialLanguage: Language = 'en'): SetupWizard
   const finished = ref(false)
   const pending = ref(false)
   const submitError = ref<SubmitError>('')
+  /**
+   * The one pending navigation this module can create.
+   *
+   * The success screen is shown for 600 ms before `/login`, and that timer used
+   * to be fire-and-forget. It outlived the wizard: the
+   * `portal.test.ts > shows username_taken error on 400` case failed because a
+   * PREVIOUS test's redirect fired inside it (the location stub is shared), and
+   * in the app the same timer navigates a user who has already left the page.
+   * So the id is kept and `dispose()` clears it — `SetupApp` calls it on unmount.
+   */
+  let redirectTimer: number | undefined
   /**
    * Set by the shell when the user TRIES to leave an invalid step (Enter on a
    * step whose forward button is disabled). It turns the step's own error on, so
@@ -274,7 +286,7 @@ export function createSetupWizard(initialLanguage: Language = 'en'): SetupWizard
       })
       if (res.ok) {
         finished.value = true
-        window.setTimeout(() => {
+        redirectTimer = window.setTimeout(() => {
           window.location.href = '/login'
         }, SUCCESS_REDIRECT_MS)
         return true
@@ -373,6 +385,13 @@ export function createSetupWizard(initialLanguage: Language = 'en'): SetupWizard
     finish,
     skipMedia,
     payload,
+    /** Cancel the pending `/login` redirect. Called when the wizard unmounts. */
+    dispose: (): void => {
+      if (redirectTimer !== undefined) {
+        window.clearTimeout(redirectTimer)
+        redirectTimer = undefined
+      }
+    },
   }
 }
 

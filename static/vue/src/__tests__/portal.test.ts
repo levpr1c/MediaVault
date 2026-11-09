@@ -27,6 +27,9 @@ interface MockResponse {
   json: () => Promise<unknown>
 }
 
+/** Every {@link mountSetup} wrapper, unmounted in `afterEach` (see the comment there). */
+const mountedWrappers: VueWrapper[] = []
+
 function okJson(data: unknown): MockResponse {
   return { ok: true, status: 200, json: async () => data }
 }
@@ -93,6 +96,16 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Unmount FIRST: the wizard's pending `/login` redirect is cancelled in its
+  // `onBeforeUnmount`, so unmounting must happen while the timers are still the
+  // ones it scheduled.
+  for (const wrapper of mountedWrappers.splice(0)) {
+    try {
+      wrapper.unmount()
+    } catch {
+      // A wrapper whose component already unmounted itself.
+    }
+  }
   vi.useRealTimers()
   // localStorage-стаб ещё на месте — чистим ДО unstubAllGlobals.
   localStorage.removeItem('mv-theme')
@@ -515,10 +528,17 @@ describe('SetupApp (portal) — the wizard shell', () => {
    * without a layout engine reports a zero-length transition.
    */
   function mountSetup(): VueWrapper {
-    return mount(SetupApp, {
+    const wrapper = mount(SetupApp, {
       global: { plugins: [i18n, MotionPlugin], stubs: { transition: false } },
       attachTo: document.body,
     })
+    // Tracked, because a SUCCESSFUL submit schedules `/login` 600 ms out. Without
+    // unmounting, that timer fires inside the NEXT test and writes to ITS
+    // `window.location` stub — which is exactly how `username_taken` failed with
+    // `expected ['/login'] to have a length of 0`. `SetupApp.onBeforeUnmount`
+    // now calls `wizard.dispose()`, so unmounting is what cancels it.
+    mountedWrappers.push(wrapper)
+    return wrapper
   }
 
   /**

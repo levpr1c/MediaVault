@@ -29,7 +29,7 @@
  * Next and Finish, ONE password-length constant behind every string, and no
  * measured spacer between the step-3 columns.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import PortalBackground from './PortalBackground.vue'
@@ -44,6 +44,9 @@ import { provideWizard } from './setup/wizard'
 const { locale, t } = useI18n()
 
 const wizard = provideWizard(locale.value === 'ru' ? 'ru' : 'en')
+// The success screen schedules `/login` 600 ms out. Leaving the page inside that
+// window must not navigate the user out of wherever they went.
+onBeforeUnmount(() => wizard.dispose())
 const { form, step, stepIndex, direction, finished, pending, submitError, forwardDisabled } = wizard
 
 /** The info line's text: filled by the step body on hover/focus, never persisted. */

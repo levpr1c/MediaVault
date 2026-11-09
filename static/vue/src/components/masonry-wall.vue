@@ -302,9 +302,31 @@ function appendTail(from: number): void {
 const resizeObserver =
   typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(debounce(() => redraw()))
 
+// The wall element can be ABSENT — at mount and later. Five parents toggle this
+// component with `v-if`, and this file's own comments at `fillColumns` record
+// that the element disappears "via v-if, before mount, after unmount". The old
+// `observe(wall.value!)` therefore threw
+// `TypeError: ResizeObserver.observe: Argument 1 is not an object` inside a
+// lifecycle hook, which takes the whole component's mount down with it (seen in
+// the live app, not in a suite: happy-dom has no layout engine and no observer).
+// The observer is now bound to the ELEMENT through a watcher: it attaches when
+// the element appears and detaches when it goes away, so it can never be left
+// observing a detached node and can never be handed a null.
+const observedWall = ref<HTMLDivElement | null>(null)
+
+function bindWallObserver(el: HTMLDivElement | null | undefined): void {
+  const next = el ?? null
+  if (observedWall.value === next) return
+  if (observedWall.value) resizeObserver?.unobserve(observedWall.value)
+  observedWall.value = next
+  if (next) resizeObserver?.observe(next)
+}
+
+watch(wall, bindWallObserver, { flush: 'post' })
+
 onMounted(async () => {
   await redraw()
-  resizeObserver?.observe(wall.value!)
+  bindWallObserver(wall.value)
 })
 
 onBeforeUnmount(() => {
@@ -312,9 +334,7 @@ onBeforeUnmount(() => {
   // (await nextTick) exit via the redraw-id check instead of touching a
   // detached wall ref.
   currentRedrawId++
-  if (wall.value) {
-    resizeObserver?.unobserve(wall.value)
-  }
+  bindWallObserver(null)
 })
 
 // Watch the LENGTH, not the reference: consumers stream results into the same

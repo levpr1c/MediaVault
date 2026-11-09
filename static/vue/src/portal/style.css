@@ -967,8 +967,23 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   opacity: 0.7;
 }
 
+/* Focus is NOT a box outline (owner, on the live login card: «убери обводку»).
+   What was there: `border-color: var(--accent)` plus a `0 0 0 3px` amber glow —
+   a painted rectangle around the whole field, and every input in the card grew
+   one the moment it was focused.
+
+   What is there now: the neutral hairline never moves, and the state is an
+   INSET bar along the BOTTOM edge only — `#f59e0b` on the field surface is
+   7.9:1, so focus stays perceivable without colour alone (WCAG 2.4.7 / 1.4.11)
+   while nothing is drawn around the box.
+
+   Do NOT bring back an amber fill here: the border is a 14%-alpha white, and
+   any background painted under it (the default `background-clip` is
+   border-box) shows through and turns the hairline amber again. Measured at 3x
+   on the live card — that is what the first attempt did. */
 .portal-field input:focus {
-  border-color: var(--accent);
+  border-color: var(--input-border);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* ─── Поле пароля с переключателем show/hide ─── */
@@ -2429,9 +2444,13 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
   border-radius: var(--radius-btn);
 }
 
+/* The login card inherits the field recipe above; this block used to REPLACE it
+   with `border-color: var(--accent)` plus a `0 0 0 3px` glow — the amber
+   rectangle the owner asked to remove. The override now only restates the same
+   two declarations so no other rule in the file can re-add an accent border. */
 .m3p-login-card .m3p-field input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
+  border-color: var(--input-border);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .m3p-eye {
@@ -2502,9 +2521,12 @@ html[data-effects-level="0"]:not([style*="--x:"])::view-transition-new(root) {
   border-radius: var(--radius-btn);
 }
 
+/* Same recipe as the login card: no box outline, a bottom bar only. The wizard
+   and the login page are one field language; leaving the outline on one of them
+   would make the pair look like two designs. */
 .m3p-setup-card .portal-field input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
+  border-color: var(--input-border);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .m3p-setup-card .portal-radio label.selected {

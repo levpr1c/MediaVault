@@ -98,13 +98,20 @@ describe('buildSpreadLayout — видео-страницы (F1, isSingle)', () 
 })
 
 describe('ComicViewer.vue — режим spread', () => {
-  it('тулбар: ровно 3 кнопки режимов (Page/Spread/Scroll)', async () => {
+  it('тулбар: три кнопки режимов (Page/Spread/Scroll) и Full screen следом', async () => {
     const wrapper = mountViewer()
     await nextTick()
 
-    const modeButtons = wrapper.findAll('.cv-tool-group')[0]!.findAll('.cv-tool-btn')
-    const labels = modeButtons.map((b) => b.attributes('aria-label'))
-    expect(labels).toEqual(['Page mode', 'Spread mode', 'Scroll mode'])
+    // Порядок взят из шаблона `ComicViewer.vue:372-401`: Page, Spread, Full screen,
+    // Scroll. Full screen — ДЕЙСТВИЕ, а не четвёртый режим, поэтому он стоит
+    // между режимами и не участвует в проверке «активного режима» ниже.
+    const toolButtons = wrapper.findAll('.cv-tool-group')[0]!.findAll('.cv-tool-btn')
+    const labels = toolButtons.map((b) => b.attributes('aria-label'))
+    expect(labels).toEqual(['Page mode', 'Spread mode', 'Full screen', 'Scroll mode'])
+
+    const modeLabels = labels.filter((l) => l !== 'Full screen')
+    expect(modeLabels).toEqual(['Page mode', 'Spread mode', 'Scroll mode'])
+    const modeButtons = toolButtons.filter((b) => b.attributes('aria-label') !== 'Full screen')
 
     // по умолчанию активен постраничный режим
     expect(modeButtons[0]!.classes()).toContain('cv-tool-btn--active')

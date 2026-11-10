@@ -80,6 +80,67 @@ KIND_REAL = 'real'
 #: результат, но не должен превращать «не считали» в сентинель.
 DB_KINDS: tuple[str, ...] = (KIND_ART, KIND_REAL, 'comic', 'unknown')
 
+#: Теги, которые ОПРОВЕРГАЮТ вердикт модели `real`.
+#:
+#: Владелец, 2026-11-11: «если у фото есть тег 3d, ну наверное это не real; я бы
+#: смотрел сначала на meta-tags, а потом на значение real/art». Это ровно тот
+#: случай, который дал ему «под Real видны арты»: на его корпусе
+#: `peterh_lewd` — 9 art / 2 real, `geulimykun` — 27 art / 3 real, то есть
+#: 3D-рендеры (Koikatsu/Blender) проходят как фотографии, потому что по текстуре
+#: они фотореалистичны. Это записанный failure mode этой модели, а не дефект
+#: подключения.
+#:
+#: Правило применяется НА ЧТЕНИИ, а не при классификации: теги приходят позже
+#: (tagfetch, ручная правка), и вердикт, зашитый в колонку навсегда, разошёлся бы
+#: с ними. Сама колонка остаётся честной записью того, что сказала модель.
+#:
+#: Список — единственный рычаг. `cosplay` здесь НЕТ намеренно: косплей — это
+#: фотография живого человека, пусть и одетого как персонаж.
+TAG_DENIES_REAL: frozenset[str] = frozenset({
+    '3d',
+    '3d_(artwork)',
+    '3d_animation',
+    '3d_model',
+    'blender_(software)',
+    'render',
+    'realistic',
+})
+
+
+def effective_kind(
+    tags: str | None,
+    kind: str | None,
+    drawing_tags: frozenset[str] | set[str] = frozenset(),
+) -> str | None:
+    """Итоговый вид строки: СНАЧАЛА теги, ПОТОМ вердикт модели.
+
+    Два независимых тег-сигнала, оба переопределяют только `real` → `art`:
+
+    1. `TAG_DENIES_REAL` — теги вида `3d` / `render`, то есть прямое указание,
+       как картинка сделана.
+    2. `drawing_tags` — теги категорий `artist` / `character` / `copyright`
+       (`tag_category_members`), которые передаёт вызывающий. Это оказалось
+       РЕШАЮЩИМ на живом корпусе: у шести ложных `real` из Rule34 тега `3d` нет
+       вообще, зато есть полный буровский набор (`asuka_langley`, `peterh_lewd`).
+       Фотография живого человека не несёт тега персонажа; рисунок — почти
+       всегда.
+
+    Обратное направление (`art` → `real`) не делается никогда: тег `photo` стоит
+    на 96% корпуса и не значит ничего.
+
+    `None` остаётся `None`: строка, которую модель не смотрела, не получает
+    вердикта из тегов, иначе фильтр `Real` начал бы показывать то, что никто не
+    классифицировал.
+    """
+    if kind != KIND_REAL:
+        return kind
+    tokens = {token.strip().lower() for token in (tags or '').split(',') if token.strip()}
+    if tokens & TAG_DENIES_REAL:
+        return KIND_ART
+    if drawing_tags and tokens & drawing_tags:
+        return KIND_ART
+    return kind
+
 INSTALL_HINT = 'uv sync --extra tagger'
 
 _DOWNLOAD_CHUNK = 1 << 20

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from ..config import _DB_PATH
 from ..database import _has_non_meta_tags, get_async_session
 from ..logging_setup import get_logger
+from .content_kind import effective_kind
 from .media_helpers import (
     _GALLERY_PER_PAGE_CAP,
     _GALLERY_SORT_ORDERS,
@@ -217,13 +218,25 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 rows = result.fetchall()
             tag_colors, _ = await _get_tag_categories()
             categories = tag_colors
+            # Теги категорий `artist` / `character` / `copyright` — сигнал «это
+            # рисунок», который перебивает вердикт модели (владелец, 2026-11-11:
+            # «сначала meta-tags, потом real/art»). Один запрос на страницу,
+            # индекс по `category` есть с `c7e3a9f1b2d4`.
+            drawing_tags = {
+                (row[0] or '').strip().lower()
+                for row in (await session.execute(
+                    text("SELECT tag_name FROM tag_category_members "
+                         "WHERE category IN ('artist', 'character', 'copyright')")
+                )).fetchall()
+                if row[0]
+            }
             seen = set()
             files = []
             for r in rows:
                 if r[0] in seen:
                     continue
                 seen.add(r[0])
-                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'content_kind': r[9] or None, 'fetched': _has_non_meta_tags(r[2] or '')})
+                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'content_kind': effective_kind(r[2], r[9] or None, drawing_tags), 'fetched': _has_non_meta_tags(r[2] or '')})
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             downloads_dir = settings.get('downloads_dir', 'Downloads')

@@ -22,6 +22,7 @@ import pytest
 
 from app.config import _DB_PATH
 from app.services import content_kind
+from app.services.content_kind import effective_kind
 from app.state import settings as live_settings
 from app.tasks import content_kind_job as job
 
@@ -393,3 +394,48 @@ def test_gallery_payload_carries_content_kind(auth_client):
         assert by_name[f'{stem}-c.jpg']['content_kind'] is None
     finally:
         _cleanup(_GALLERY_PREFIX)
+
+
+# ── Теги перебивают вердикт модели (владелец, 2026-11-11) ────────────────────
+#
+# «если у фото есть тег 3d, наверное это не real; я бы смотрел сначала на
+# meta-tags, а потом на значение real/art». Измерено на живом корпусе: из 91
+# строки `real` шесть переворачиваются в `art` — у всех шести нет тега `3d`,
+# зато есть полный буровский набор (`asuka_langley`, `peterh_lewd`). Поэтому
+# сигналов два, и второй (категории artist/character/copyright) — тот, который
+# на этих данных реально сработал.
+
+
+def test_3d_tag_overrides_a_real_verdict():
+    assert effective_kind('1girl, 3d, solo', 'real') == 'art'
+    assert effective_kind('3d_(artwork)', 'real') == 'art'
+    assert effective_kind('blender_(software), render', 'real') == 'art'
+
+
+def test_artist_and_character_tags_override_a_real_verdict():
+    drawing = {'asuka_langley', 'peterh_lewd'}
+    assert effective_kind('1girl, asuka_langley', 'real', drawing) == 'art'
+    assert effective_kind('1girl, peterh_lewd', 'real', drawing) == 'art'
+    # Совпадение по границе токена, а не по подстроке: `asuka_langley_alt`
+    # не должен пользоваться чужим тегом.
+    assert effective_kind('asuka_langley_alt', 'real', drawing) == 'real'
+
+
+def test_a_plain_photo_stays_real():
+    assert effective_kind('photo', 'real', {'asuka_langley'}) == 'real'
+    assert effective_kind('', 'real', set()) == 'real'
+    # Косплей — фотография живого человека и остаётся `real`: тег `cosplay`
+    # лежит в категории `general`, поэтому в drawing-наборе его нет, а в
+    # `TAG_DENIES_REAL` его нет тем более.
+    assert effective_kind('cosplay', 'real', {'asuka_langley'}) == 'real'
+
+
+def test_tags_never_invent_a_verdict_for_an_unclassified_row():
+    # `None` — «модель не смотрела». Тег не имеет права выдать вердикт, иначе
+    # фильтр `Real` показывал бы то, что никто не классифицировал.
+    assert effective_kind('3d, asuka_langley', None, {'asuka_langley'}) is None
+
+
+def test_only_real_is_overridden_never_art():
+    assert effective_kind('photo', 'art', {'asuka_langley'}) == 'art'
+    assert effective_kind('photo', 'unknown', set()) == 'unknown'

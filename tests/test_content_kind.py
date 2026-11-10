@@ -22,7 +22,7 @@ import pytest
 
 from app.config import _DB_PATH
 from app.services import content_kind
-from app.services.content_kind import effective_kind
+from app.services.content_kind import decide_kind, effective_kind
 from app.state import settings as live_settings
 from app.tasks import content_kind_job as job
 
@@ -439,3 +439,25 @@ def test_tags_never_invent_a_verdict_for_an_unclassified_row():
 def test_only_real_is_overridden_never_art():
     assert effective_kind('photo', 'art', {'asuka_langley'}) == 'art'
     assert effective_kind('photo', 'unknown', set()) == 'unknown'
+
+
+# ── Порог уверенности: `unknown`, а не уверенная ложь ────────────────────────
+
+
+def test_a_confident_verdict_is_kept():
+    assert decide_kind('real', 0.99) == 'real'
+    assert decide_kind('art', 0.96) == 'art'
+    assert decide_kind('real', 0.75) == 'real'
+
+
+def test_an_unsure_verdict_becomes_unknown():
+    assert decide_kind('real', 0.51) == 'unknown'
+    assert decide_kind('art', 0.30) == 'unknown'
+    assert decide_kind('real', None) == 'unknown'
+    assert decide_kind('real', 'не число') == 'unknown'
+
+
+def test_the_threshold_never_touches_a_non_verdict():
+    # `None` — «не смотрели», и порог не имеет права превратить его в «не поняли».
+    assert decide_kind(None, 0.1) is None
+    assert decide_kind('unknown', 0.1) == 'unknown'

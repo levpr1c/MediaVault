@@ -96,6 +96,31 @@ DB_KINDS: tuple[str, ...] = (KIND_ART, KIND_REAL, 'comic', 'unknown')
 #:
 #: Список — единственный рычаг. `cosplay` здесь НЕТ намеренно: косплей — это
 #: фотография живого человека, пусть и одетого как персонаж.
+#: Ниже этой уверенности вердикт не пишется как `art`/`real`, а становится
+#: `unknown`. Замер по живым файлам (`scripts/content_kind_probe.py`, 2026-11-11):
+#: настоящие фото 0.958-0.985, а 3D-рендеры, которые модель ошибочно зовёт
+#: фотографией, — 0.900-0.989. Окна между классами НЕТ, поэтому порог стоит
+#: низко: он ловит не «3D», а честную нерешимость. Ложные `real` переворачивает
+#: тег-правило (`effective_kind`).
+MIN_KIND_CONFIDENCE = 0.75
+
+
+def decide_kind(kind: str | None, score: object, min_confidence: float = MIN_KIND_CONFIDENCE) -> str | None:
+    """Вердикт для записи в БД: ярлык модели, либо `unknown` при низкой уверенности.
+
+    `None` (модель не смотрела) остаётся `None` — это «не смотрели», а не «не
+    поняли». `unknown` — «посмотрели и не поняли», и именно его фильтр `Real` не
+    показывает.
+    """
+    if kind not in (KIND_ART, KIND_REAL):
+        return kind
+    try:
+        confidence = float(score or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    return 'unknown' if confidence < min_confidence else kind
+
+
 TAG_DENIES_REAL: frozenset[str] = frozenset({
     '3d',
     '3d_(artwork)',

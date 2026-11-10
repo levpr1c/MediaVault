@@ -637,6 +637,65 @@ async def api_sfw_classify_cancel(request: Request, user: dict = Depends(require
     return {'ok': True, 'cancelled': requested, **job.get_status()}
 
 
+# ── Backfill post dates (files.post_date / post_id у уже скачанных) ───────
+#
+# Три эндпоинта, один реестр (`tasks/backfill_post_dates.py`): POST запускает
+# прогон (или присоединяется к идущему), GET отдаёт прогресс + размер очереди,
+# POST /cancel просит остановиться. Пишутся только `files.post_date` /
+# `files.post_id`, и только если там ещё пусто (COALESCE).
+
+
+@admin_router.post('/api/admin/backfill-dates', response_model=dict)
+async def api_backfill_dates_start(request: Request, user: dict = Depends(require_admin)):
+    """Прогнать до-заполнение дат. Тело: ``{limit?: int}`` (по умолчанию 400)."""
+    from ..tasks import backfill_post_dates as job
+
+    data, err = await _sfw_body(request)
+    if err:
+        return err
+    try:
+        limit = int(data.get('limit') or job.DEFAULT_LIMIT)
+    except (TypeError, ValueError):
+        return JSONResponse(status_code=400, content={'error': 'invalid_limit'})
+    limit = max(0, min(limit, job.MAX_LIMIT))
+    result = await job.start(limit=limit, trigger='manual')
+    if result.get('already_running'):
+        return JSONResponse(status_code=409, content=result)
+    if not result.get('ok'):
+        return JSONResponse(status_code=400, content=result)
+    return result
+
+
+@admin_router.get('/api/admin/backfill-dates/status', response_model=dict)
+async def api_backfill_dates_status(request: Request, user: dict = Depends(require_admin)):
+    """Прогресс последнего прогона + живой размер очереди (для текста кнопки)."""
+    from ..tasks import backfill_post_dates as job
+
+    from ..state import settings as _live_settings
+
+    status = job.get_status()
+    status['auto_backfill'] = bool(_live_settings.get('backfill_dates_auto', False))
+    status['cancel_commands'] = job.cancel_commands()
+    status['last_decision'] = job.last_decision()
+    try:
+        status['pending'] = await job.count_pending()
+    except Exception as e:
+        # Статус важнее счётчика: прогон продолжается, панель просто не рисует
+        # строку «в очереди».
+        status['pending'] = 0
+        log.warning('backfill_post_dates: pending read failed', error=e)
+    return status
+
+
+@admin_router.post('/api/admin/backfill-dates/cancel', response_model=dict)
+async def api_backfill_dates_cancel(request: Request, user: dict = Depends(require_admin)):
+    """Попросить прогон остановиться; уже записанные даты остаются."""
+    from ..tasks import backfill_post_dates as job
+
+    requested = job.request_cancel()
+    return {'ok': True, 'cancelled': requested, **job.get_status()}
+
+
 @admin_router.get('/api/admin/dashboard', response_model=DashboardResponse)
 async def api_admin_dashboard(request: Request, user: dict = Depends(require_admin)):
     async with get_async_session() as session:

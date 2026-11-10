@@ -598,6 +598,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.media import media_router
     from .routes.metrics import metrics_router
     from .routes.misc import misc_router
+    from .routes.new_feeds import new_feeds_router
     from .routes.new_search import new_search_router
     from .routes.pages import pages_router
     from .routes.realtime import realtime_router
@@ -617,6 +618,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(tagfetch_comics_router)
     app.include_router(content_search_router)
     app.include_router(new_search_router)
+    app.include_router(new_feeds_router)
     app.include_router(db_mgmt_router)
     app.include_router(dedup_router)
     app.include_router(samples_router)

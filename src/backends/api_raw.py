@@ -745,6 +745,12 @@ class ApiRawBackend:
                     'height': self._r34_search_int(p.get('height', 0)),
                     'score': self._r34_search_int(p.get('score', 0)),
                     'created_at': p.get('created_at', ''),
+                    # Rule34's DAPI JSON sends NO `created_at` — its date field
+                    # is `change` (last modified, epoch seconds; verified against
+                    # the live API 2026-11-10). Consumers that need a date at all
+                    # (the artist-feed walk, which must stop at a boundary) read
+                    # it from here; dropping it made a whole page look undated.
+                    'change': p.get('change', ''),
                     'owner': p.get('owner', ''),
                     'source': 'rule34',
                 })

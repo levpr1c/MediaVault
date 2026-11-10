@@ -16,8 +16,11 @@ alembic/
 
 Цепочка, без ветвей и merge-ревизий: `61d7cb7f61ee` базовая → `9129b98e22d4` metrics_history →
 `8ab4e405b4a9` роли/права → `c7e3a9f1b2d4` 6 перф-индексов → `2b9efd46e0e3` TOTP 2FA →
-`9f2c4a1b7e3d` source_site. Эта head до 2026-10-16 была **НЕ В GIT** (чистый чекаут раньше останавливался
-на `2b9efd46e0e3`); сейчас он закоммичен, значит HEAD и свежий клон согласованы.
+`9f2c4a1b7e3d` source_site → `7b3e5d2a91c4` sessions → `c4a8e1f7d2b6` trash → `e3a7c9d12f80`
+search_watermarks → `a4d8f1c67b02` totp replay guard → `b3f7d9c21e45` ix_comic_pages_file_path →
+`d4f1a8c93b57` post_date/post_id → `f1a7c3d90e42` **artist_feeds (HEAD)**. Ревизия `9f2c4a1b7e3d`
+до 2026-10-16 была **НЕ В GIT** (чистый чекаут раньше останавливался на `2b9efd46e0e3`); сейчас
+закоммичены все, значит HEAD и свежий клон согласованы.
 
 ## ГДЕ ИСКАТЬ
 
@@ -49,7 +52,7 @@ alembic/
 |---|---|
 | `metadata.create_all()`, или любой DDL в `models.py`/`database.py` | Ноль попаданий в `src/`. Схема — только Alembic |
 | `DROP TABLE` на живых данных | Зачистки — DELETE + VACUUM. `downgrade()` может дропнуть то, что создал его собственный `upgrade()` (`versions/9129b98e22d4:37`, базовая `:177-178`) |
-| Добавить head, не поправив приколотые тесты | 4 сьюта хардкодят id: `tests/test_role_migration.py:25`, `tests/test_migration_source_site.py:30-31`, `tests/test_perf_indexes.py:153`, `:367` (`downgrade(cfg,'-3')`), `:411` (`ver=='2b9efd46e0e3'`), `:419` (`ver=='9f2c4a1b7e3d'`). Новый head вменяет `-4` и сдвигает обе цели. Исключение — `tests/test_migrations.py:82`: `get_current_head()`, выживает |
+| Добавить head, не поправив приколотые тесты | Три сьюта хардкодят id/шаги: `tests/test_role_migration.py:25`, `tests/test_migration_source_site.py:30-31`, `tests/test_perf_indexes.py:153`, `:367` (`downgrade(cfg,'-10')` — счётчик ШАГОВ, растёт с каждым новым head выше `c7e3a9f1b2d4`), `:411` (`ver=='2b9efd46e0e3'`), `:419` (`ver=='9f2c4a1b7e3d'`). Последние два — по id и переживают новый head; шаговый ломается. Исключение — `tests/test_migrations.py:82`: `get_current_head()`, выживает |
 | Гнать CLI из корня репозитория | `alembic.ini:21` — `prepend_sys_path = .` относительно каталога самого ini. Используйте `cwd=src` с `-c alembic.ini`, НЕ `-c src/alembic.ini` |
 | Ретаргетировать БД через `alembic.ini:89` | Мёртвый placeholder. `env.py:23` — единственный канал: `MEDIAVAULT_ALEMBIC_DB_PATH`, иначе `app.config._DB_PATH` |
 | Убрать `cfg.config_file_name = None` из in-process upgrade | Все 4 вызывающих его ставят (`app/__init__.py:149`, `app/routes/db_mgmt.py:110`, `tests/conftest.py:97`, `tests/test_perf_indexes.py:32`). `fileConfig(disable_existing_loggers=True)` в env.py тогда убивает логирование приложения всему процессу. Читайте `script_location` ПЕРВЫМ — он мемоизирован (`app/__init__.py:144`, `app/routes/db_mgmt.py:109`) |

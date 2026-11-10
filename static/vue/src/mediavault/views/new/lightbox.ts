@@ -26,10 +26,38 @@
 
 import { toggleTag } from '../../../shared/tagSelect'
 import type { LightboxFile } from '../../../components/Lightbox.vue'
-import type { NewPost } from './types'
+import type { FeedPost, NewPost } from './types'
 
 /** Where a tag search lands once the shared selection is spent. */
 export const LOCAL_SEARCH_PATH = '/mediavault/search'
+
+/**
+ * A feed post, in the shape the shared lightbox and the full-feed card speak.
+ *
+ * The three facts a `FeedPost` has no opinion about arrive as their "the source did
+ * not say" values: `score: 0` (hidden by `formatScore`), `created_at: 0` when the
+ * post carries no date (hidden by `formatDate`), and `0 × 0` dimensions, which the
+ * lightbox treats as unknown. `is_ai` is `false` — the feed contract does not
+ * classify posts, and a badge invented here would be a claim about somebody's art.
+ *
+ * `page_url` becomes `url`, which is what both consumers expect: the card's "open on
+ * the source" anchor and the lightbox's `_source` breadcrumb.
+ */
+export function feedPostToNewPost(post: FeedPost): NewPost {
+  return {
+    source: post.source,
+    id: post.id,
+    url: post.page_url,
+    preview_url: post.thumb,
+    file_url: post.file_url,
+    tags: post.tags,
+    score: 0,
+    created_at: post.date_known && typeof post.post_date === 'number' ? post.post_date : 0,
+    width: 0,
+    height: 0,
+    is_ai: false,
+  }
+}
 
 /** The media key for one post: the remote file when known, else its identity. */
 function mediaPath(post: NewPost): string {
@@ -84,4 +112,20 @@ export function openPostLightbox(
     prefix: 'nw',
   })
   return true
+}
+
+/**
+ * Open the shared lightbox on one feed's posts — the strip and the full-feed sheet
+ * both walk the posts they are drawing, so a card click never depends on which
+ * component rendered it.
+ *
+ * Returns false when `window.Lb` is missing, so the caller can fall back to the
+ * post's own page instead of swallowing the click.
+ */
+export function openFeedLightbox(
+  posts: readonly FeedPost[],
+  index: number,
+  onTagClick: (tag: string) => void = markTag,
+): boolean {
+  return openPostLightbox(posts.map(feedPostToNewPost), index, onTagClick)
 }

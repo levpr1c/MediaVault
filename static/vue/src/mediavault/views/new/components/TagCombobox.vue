@@ -41,6 +41,13 @@ const props = defineProps<{
   value: string | null
   /** `/api/new/tags` — injected so the field never builds its own client. */
   searchTags: (query: string) => Promise<TagStat[]>
+  /**
+   * Override for the field's caption. The feeds page uses this field to add an
+   * ARTIST, and a field labelled «Тег» in a dialog headed «Добавить артиста» reads
+   * as two different questions; the default is the old caption, so nothing that
+   * already mounts this component changes.
+   */
+  label?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -176,7 +183,7 @@ onBeforeUnmount(cancelPending)
 
 <template>
   <div class="nw-field">
-    <label class="nw-caps" for="nw-tag-input">{{ t('mv.new.tagLabel') }}</label>
+    <label class="nw-caps" for="nw-tag-input">{{ label ?? t('mv.new.tagLabel') }}</label>
     <div class="nw-field-box">
       <PhMagnifyingGlass class="nw-field-icon" :size="16" aria-hidden="true" />
       <input
@@ -193,7 +200,7 @@ onBeforeUnmount(cancelPending)
         :aria-expanded="panelOpen"
         :aria-controls="LISTBOX_ID"
         :aria-activedescendant="activeId"
-        :aria-label="t('mv.new.tagLabel')"
+        :aria-label="label ?? t('mv.new.tagLabel')"
         :placeholder="t('mv.new.tagPlaceholder')"
         :value="draft"
         @input="onInput"

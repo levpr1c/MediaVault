@@ -36,7 +36,7 @@
 
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhArrowUp, PhArrowSquareOut, PhImageBroken, PhSparkle } from '@phosphor-icons/vue'
+import { PhArrowUp, PhArrowSquareOut, PhCheck, PhImageBroken, PhSparkle } from '@phosphor-icons/vue'
 
 import { proxiedCdnUrl } from '../../../../shared/cdnProxy'
 import { isSfwMasked, revealFile } from '../../../../shared/sfw'
@@ -44,7 +44,23 @@ import SfwVeil from '../../../../shared/sfw/SfwVeil.vue'
 import { formatDate, formatScore } from '../format'
 import type { NewPost } from '../types'
 
-const props = defineProps<{ post: NewPost }>()
+const props = defineProps<{
+  post: NewPost
+  /**
+   * This post is already on disk. The feed page marks such a post instead of hiding
+   * it (owner: «скачанное не исчезает, помечается "уже у тебя"»), and the mark is a
+   * chip in the meta band plus a rule on the plate's left edge — the same pair the
+   * feed strip draws, so the two sizes read as one vocabulary.
+   */
+  alreadyLocal?: boolean
+  /**
+   * Render the score. A feed post has none — the feed contract carries no votes — and
+   * `formatScore(0)` would print `↑ 0`, which is a claim that the community scored it
+   * zero. The card keeps the field (the wall still uses it) and hides the chip on the
+   * one surface that has no score to show.
+   */
+  showScore?: boolean
+}>()
 
 const emit = defineEmits<{ open: []; 'pick-tag': [tag: string] }>()
 
@@ -93,7 +109,7 @@ function safeHttpUrl(url: string | undefined | null): string {
 const postHref = computed<string>(() => safeHttpUrl(props.post.url))
 
 const preview = computed<string>(() => proxiedCdnUrl(props.post.preview_url))
-const score = computed<string>(() => formatScore(props.post.score))
+const score = computed<string>(() => (props.showScore === false ? '' : formatScore(props.post.score)))
 const date = computed<string>(() => formatDate(props.post.created_at))
 
 /** Two chips and a `+n`: the foot is one 42px band, not a paragraph. */
@@ -112,6 +128,7 @@ const sourceLabel = computed<string>(() => t('mv.new.openSourceTab', { source: p
     data-testid="nw-card"
     :data-source="post.source"
     :data-ai="post.is_ai ? 'true' : undefined"
+    :data-local="alreadyLocal ? 'true' : undefined"
     :data-sfw-mask="sfwMasked ? 'true' : 'false'"
   >
     <button
@@ -154,6 +171,10 @@ const sourceLabel = computed<string>(() => t('mv.new.openSourceTab', { source: p
         <!-- Score and date ride a scrim at the foot of the plate, so they stay
              readable over a white preview as well as a black one. -->
         <span class="nw-card-meta">
+          <span v-if="alreadyLocal" class="nw-card-local" data-testid="nw-card-local">
+            <PhCheck :size="9" weight="bold" aria-hidden="true" />
+            {{ t('mv.new.feeds.alreadyLocal') }}
+          </span>
           <span v-if="score !== ''" class="nw-card-score" data-testid="nw-card-score">
             <PhArrowUp :size="10" weight="bold" aria-hidden="true" />
             {{ score }}
@@ -338,6 +359,23 @@ const sourceLabel = computed<string>(() => t('mv.new.openSourceTab', { source: p
   align-items: center;
   gap: 3px;
   font-weight: 600;
+}
+
+/* «Уже у тебя» — the same green the strip uses, on the same dark scrim. It comes
+   BEFORE the score so the fact that answers "is this new?" is read first. */
+.nw-card-local {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: auto;
+  font-weight: 600;
+  color: var(--brand);
+}
+
+/* The plate's left edge, the same rule the strip's thumb carries: a downloaded post
+   is marked at both sizes, and the mark survives a white preview. */
+.nw-card[data-local='true'] .nw-card-media {
+  border-left: 2px solid var(--brand);
 }
 
 .nw-card-date {

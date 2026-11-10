@@ -284,16 +284,27 @@ export function isSfwMasked(
 export type SfwRating = 'general' | 'sensitive' | 'questionable' | 'explicit'
 
 /**
- * The ratings drawn WITHOUT a plate. `explicit` is their complement, and it is
- * the only plated one.
+ * The ratings drawn WITHOUT a plate. Everything else — `explicit`,
+ * `questionable`, and any value we do not recognise — is plated.
  *
- * `sensitive` and `questionable` are deliberately in this list — they are the
- * bands the owner calls "sfw art", and plating them is the defect he reported
- * (see the header's numbers). Tightening the mode back to `general`-only, or
- * widening it to "anything but explicit", is an edit to THIS list and nothing
- * else has to move.
+ * ── THIS LIST CHANGED ON 2026-11-10, AFTER THE OWNER LOOKED AT THE WALL ─────
+ * It used to be `['general', 'sensitive', 'questionable']`, on the theory that
+ * the middle two bands were "sfw art". Measured on his live gallery with the mode
+ * ON: 30 visible tiles, 13 plated — and all 13 were `explicit`, while the other
+ * 17 (`questionable` 15, `sensitive` 2) were fully drawn. His word for what he
+ * saw: «ПОРНО арты видно, хотя врублен sfw мод».
+ *
+ * The band that made him file the ORIGINAL complaint (a clothed character in a
+ * tank top) is `sensitive`, and it is the one band that still stays visible.
+ * `questionable` is the classifier's "explicit but not provably an act" verdict —
+ * on a drawn corpus it is mostly nudity, so it belongs under the plate. That is a
+ * judgement about his corpus, not about the taxonomy: the numbers are
+ * general 84 · sensitive 488 · questionable 809 · explicit 1507 · unrated 3, and
+ * `sensitive` is the smallest band of the three.
+ *
+ * Tighten or widen by editing THIS list and nothing else.
  */
-const SFW_PLAIN_RATINGS: readonly string[] = ['general', 'sensitive', 'questionable']
+const SFW_PLAIN_RATINGS: readonly string[] = ['general', 'sensitive']
 
 /**
  * Is this rating drawn WITHOUT a plate? `true` for exactly the members of

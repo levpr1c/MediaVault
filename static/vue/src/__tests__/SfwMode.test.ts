@@ -948,32 +948,40 @@ describe('sfw · the mask arrives and leaves instead of popping', () => {
   })
 })
 
-/* ── 11 · THE RATING: ONLY `explicit` (AND "NO ANSWER") IS PLATED ─────────
+/* ── 11 · THE RATING: ONLY `general` AND `sensitive` ARE DRAWN PLAIN ──────
  *
  * `files.content_rating` is filled by a background job and `GET /api/gallery`
- * ships it per row as `rating`, so the mode stops guessing. Retuned 2026-11-10
- * after the owner's «откровенно sfw арты имеют блюр»: `general`, `sensitive` and
- * `questionable` are all drawn plain — those two middle bands ARE the "sfw art"
- * he meant — and only `explicit` plus an ABSENT rating keeps the mask (fail
- * closed, like `shared/perms.ts`).
+ * ships it per row as `rating`, so the mode stops guessing.
  *
- * Live numbers behind the change (`sqlite3 -readonly`, 2981 rows, 2026-11-10):
- * explicit 1506 · questionable 809 · sensitive 488 · general 84 · no rating 94.
- * 1381 rows plain, 1600 plated.
+ * Retuned TWICE on 2026-11-10, both times because the owner looked at the wall:
+ *   1. first he filed «откровенно sfw арты имеют блюр» — a CLOTHED character was
+ *      plated, so `sensitive`/`questionable` were opened;
+ *   2. then, with the mode on, he reported «ПОРНО арты видно». Measured on the
+ *      live wall: 30 tiles, 13 plated, ALL 13 `explicit`, and the 15
+ *      `questionable` drawn in full. On a drawn corpus `questionable` is mostly
+ *      nudity, so it went back under the plate; `sensitive` stayed open because
+ *      that is the band his original complaint was about.
+ *
+ * Live numbers (`sqlite3 -readonly`, 2891 rated rows, 2026-11-10):
+ * general 84 · sensitive 488 · questionable 809 · explicit 1507 · unrated 3.
+ * 572 plain, 2319 plated. An ABSENT rating is plated too (fail closed, like
+ * `shared/perms.ts`).
  */
-describe('sfw · the rating suppresses the plate for every band but `explicit`', () => {
-  it('`general`, `sensitive` and `questionable` are not masked on either surface', () => {
+describe('sfw · the rating suppresses the plate for the two safe bands', () => {
+  it('`general` and `sensitive` are not masked on either surface', () => {
     setSfwEnabled(true)
-    for (const rating of ['general', 'sensitive', 'questionable']) {
+    for (const rating of ['general', 'sensitive']) {
       expect(isSfwMasked(PATH_A, 'tile', rating), rating).toBe(false)
       expect(isSfwMasked(PATH_A, 'lightbox', rating), rating).toBe(false)
     }
   })
 
-  it('`explicit` still plates — that is the one band that claims more', () => {
+  it('`explicit` and `questionable` plate — the owner saw both on his wall', () => {
     setSfwEnabled(true)
-    expect(isSfwMasked(PATH_A, 'tile', 'explicit')).toBe(true)
-    expect(isSfwMasked(PATH_A, 'lightbox', 'explicit')).toBe(true)
+    for (const rating of ['explicit', 'questionable']) {
+      expect(isSfwMasked(PATH_A, 'tile', rating), rating).toBe(true)
+      expect(isSfwMasked(PATH_A, 'lightbox', rating), rating).toBe(true)
+    }
   })
 
   it('an absent, empty or unknown rating plates — the mask fails closed', () => {
@@ -992,7 +1000,7 @@ describe('sfw · the rating suppresses the plate for every band but `explicit`',
     setSfwEnabled(true)
     expect(isSfwMasked(PATH_A, 'tile', ' general ')).toBe(false)
     expect(isSfwMasked(PATH_A, 'tile', 'GENERAL')).toBe(false)
-    expect(isSfwMasked(PATH_A, 'tile', ' Questionable ')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'tile', ' SENSITIVE ')).toBe(false)
     expect(isSfwMasked(PATH_A, 'tile', 'EXPLICIT'), 'the plated band is not case-sensitive to dodge').toBe(true)
   })
 
@@ -1017,10 +1025,10 @@ describe('sfw · the rating suppresses the plate for every band but `explicit`',
 /* ── 12 · THE LIGHTBOX READS THE RATING OUT OF ITS PAYLOAD ──────────────── */
 
 describe('sfw · the lightbox takes the rating from the row it was opened with', () => {
-  it('a `questionable` file opens with no plate at all — «откровенно sfw арты»', () => {
+  it('a `sensitive` file opens with no plate at all — «откровенно sfw арты»', () => {
     setSfwEnabled(true)
     const wrapper = mountLightbox([
-      { path: PATH_A, name: 'a.png', type: 'image', tags: 'tag1', rating: 'questionable' },
+      { path: PATH_A, name: 'a.png', type: 'image', tags: 'tag1', rating: 'sensitive' },
     ])
 
     expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')

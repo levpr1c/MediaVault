@@ -41,7 +41,7 @@ import { FEED_PAGE_LIMIT } from './feed-logic'
 /** The three (plus one) calls this page makes. One method per endpoint, nothing speculative. */
 export interface NewFeedsApi {
   feeds(): Promise<FeedsResponse>
-  feed(query: FeedQuery): Promise<FeedPage>
+  feed(query: FeedQuery, signal?: AbortSignal): Promise<FeedPage>
   searchTags(query: string, limit?: number): Promise<TagStat[]>
   mutate(tag: string, action: FeedAction): Promise<void>
 }
@@ -206,9 +206,14 @@ export function createNewFeedsApi(): NewFeedsApi {
         rethrowMissing(error)
       }
     },
-    async feed(query) {
+    async feed(query, signal) {
       try {
-        return asFeedPage(await requestJson<unknown>(feedUrl(query)), query.tag)
+        // The signal is the page's, not the API's: leaving the view aborts every
+        // feed request instead of letting a 12-second queue drain into a page
+        // nobody is looking at (measured: ~60 requests kept arriving after the
+        // reader had already navigated to the gallery).
+        const init = signal ? { signal } : undefined
+        return asFeedPage(await requestJson<unknown>(feedUrl(query), init), query.tag)
       } catch (error) {
         rethrowMissing(error)
       }

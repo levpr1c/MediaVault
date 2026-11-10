@@ -108,6 +108,13 @@ export interface UseFeeds {
   removeArtist: (tag: string) => Promise<boolean>
   searchArtistTags: (query: string) => Promise<TagStat[]>
   toggleSource: (id: string) => void
+  /**
+   * Abort every in-flight feed request. `FeedsView` calls it in `onBeforeUnmount`:
+   * one feed is ~12 s across five sources, and the cards below the fold keep
+   * loading as the reader scrolls, so without this the server keeps answering long
+   * after the reader has left (measured: ~60 requests over two minutes).
+   */
+  dispose: () => void
   /** True while a mutation (add/remove) is in flight; the picker's button reads it. */
   mutating: Ref<boolean>
 }
@@ -123,6 +130,48 @@ export function useFeeds(api: NewFeedsApi = createNewFeedsApi()): UseFeeds {
 
   let feedsToken = 0
   const tokens = new Map<string, number>()
+
+  /**
+   * One abort handle per in-flight feed request, plus a hard cap on how many run
+   * at once.
+   *
+   * Both exist because of ONE measured report: the owner scrolled the list, left
+   * for `/mediavault/gallery`, and the server kept answering `GET /api/new/feed/…`
+   * for another two minutes — ~60 requests, each ~12 s (five sources apiece),
+   * roughly six of them overlapping. A 12-second request is not something a
+   * `disconnect()`ed `IntersectionObserver` can stop: the fetch was already in
+   * flight and nothing owned it. So every request now has an owner, and leaving
+   * the page aborts the lot instead of letting the queue drain into a page nobody
+   * is looking at.
+   */
+  const inflight = new Map<string, AbortController>()
+  const MAX_PARALLEL = 3
+  let running = 0
+  const waiting: Array<() => void> = []
+  let disposed = false
+
+  async function acquireSlot(): Promise<void> {
+    if (running < MAX_PARALLEL) {
+      running += 1
+      return
+    }
+    await new Promise<void>((resolve) => waiting.push(resolve))
+    running += 1
+  }
+
+  function releaseSlot(): void {
+    running = Math.max(0, running - 1)
+    const next = waiting.shift()
+    if (next) next()
+  }
+
+  /** Abort every in-flight feed request and refuse new ones. Called on unmount. */
+  function dispose(): void {
+    disposed = true
+    for (const controller of inflight.values()) controller.abort()
+    inflight.clear()
+    waiting.splice(0)
+  }
 
   const sourcesKey = computed<string>(() => [...sources.value].sort().join(','))
 
@@ -180,6 +229,7 @@ export function useFeeds(api: NewFeedsApi = createNewFeedsApi()): UseFeeds {
    * already has.
    */
   async function ensureFeed(tag: string): Promise<void> {
+    if (disposed) return
     const runtime = runtimeFor(tag)
     if (runtime.status === 'loading' || runtime.loadingMore) return
     const key = cacheKey(tag, sources.value)
@@ -208,8 +258,15 @@ export function useFeeds(api: NewFeedsApi = createNewFeedsApi()): UseFeeds {
       loadingMore: more,
     })
 
+    await acquireSlot()
+    const controller = new AbortController()
+    // One owner per tag: a second request for the same feed supersedes the first
+    // instead of racing it, which is what the token guard only fixed AFTER the
+    // bytes had arrived.
+    inflight.get(tag)?.abort()
+    inflight.set(tag, controller)
     try {
-      const page = await api.feed({ tag, sources: sources.value, cursor })
+      const page = await api.feed({ tag, sources: sources.value, cursor }, controller.signal)
       // A stale answer is dropped, not applied: the source row may have moved on.
       if (token !== currentToken(tag)) return
       const merged = more ? mergePages(runtimeFor(tag).page, page) : page
@@ -219,6 +276,10 @@ export function useFeeds(api: NewFeedsApi = createNewFeedsApi()): UseFeeds {
       // from a cursor the reader has already spent.
       if (!more) pageCache.set(cacheKey(tag, sources.value), { page, at })
     } catch (error) {
+      // An abort is not a failure: the reader left, or a newer request for this
+      // feed replaced this one. Painting an error here would blame the server for
+      // a decision the client made.
+      if (controller.signal.aborted || isAbortError(error)) return
       if (token !== currentToken(tag)) return
       if (error instanceof FeedEndpointMissing) {
         putRuntime(tag, { status: 'unavailable', page: null, error: null, at: 0, loadingMore: false })
@@ -231,6 +292,9 @@ export function useFeeds(api: NewFeedsApi = createNewFeedsApi()): UseFeeds {
         at: previous.at,
         loadingMore: false,
       })
+    } finally {
+      if (inflight.get(tag) === controller) inflight.delete(tag)
+      releaseSlot()
     }
   }
 
@@ -325,7 +389,15 @@ export function useFeeds(api: NewFeedsApi = createNewFeedsApi()): UseFeeds {
     searchArtistTags,
     toggleSource,
     mutating,
+    dispose,
   }
+}
+
+/** `AbortController.abort()` surfaces as a DOMException in every browser we ship to. */
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException
+    ? error.name === 'AbortError'
+    : error instanceof Error && error.name === 'AbortError'
 }
 
 function errorText(error: unknown): string {

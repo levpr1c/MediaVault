@@ -40,7 +40,7 @@
  * testable because it is not in here.
  */
 
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PhArrowsClockwise, PhPlus, PhUsersThree } from '@phosphor-icons/vue'
 
@@ -72,6 +72,7 @@ const {
   searchArtistTags,
   toggleSource,
   mutating,
+  dispose,
 } = useFeeds()
 
 /** Which extra panel is open. Only one at a time: both are modal layers. */
@@ -106,6 +107,13 @@ const openRuntime = computed(() => (openTag.value === null ? null : runtimeFor(o
 
 onMounted(() => {
   void loadFeeds()
+})
+
+// Leaving the page stops the queue. Each feed costs ~12 s (five sources), and the
+// cards below the fold start loading as the reader scrolls — without this the
+// server keeps answering for minutes after the reader is somewhere else.
+onBeforeUnmount(() => {
+  dispose()
 })
 
 function onNeedLoad(tag: string): void {

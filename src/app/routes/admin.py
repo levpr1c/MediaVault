@@ -637,6 +637,81 @@ async def api_sfw_classify_cancel(request: Request, user: dict = Depends(require
     return {'ok': True, 'cancelled': requested, **job.get_status()}
 
 
+# ── Art/real классификация (модель anime_real_cls) ─────────────────────────
+#
+# Три эндпоинта, один реестр (`tasks/content_kind_job.py`): POST запускает прогон
+# (или присоединяется к идущему), GET отдаёт прогресс + доступность модели,
+# POST /cancel просит остановиться. Результат едет в `files.content_kind` —
+# ОТДЕЛЬНУЮ колонку, не в `content_class` (там другой словарь, см. миграцию
+# `a83f5d1c9e70`).
+
+
+@admin_router.post('/api/admin/content-kind', response_model=dict)
+async def api_content_kind_start(request: Request, user: dict = Depends(require_admin)):
+    """Прогнать классификацию «фотография / рисунок». Тело: ``{limit?: int, force?: bool}``.
+
+    `force` перезаписывает уже размеченные строки; без него берутся только
+    `content_kind IS NULL`. Модель докачивается на первом прогоне (16.8 МБ) —
+    отказ extra возвращает 400 с подсказкой, как его включить.
+    """
+    from ..services import content_kind as _kind
+    from ..tasks import content_kind_job as job
+
+    data, err = await _sfw_body(request)
+    if err:
+        return err
+    try:
+        limit = int(data.get('limit') or 0)
+    except (TypeError, ValueError):
+        return JSONResponse(status_code=400, content={'error': 'invalid_limit'})
+    limit = max(0, min(limit, 100_000))
+    force = bool(data.get('force'))
+    availability = _kind.status()
+    if not availability['available']:
+        return JSONResponse(status_code=400, content={
+            'error': 'tagger_not_installed',
+            'hint': _kind.INSTALL_HINT,
+            'reason': availability['reason'],
+        })
+    result = await job.start(limit=limit, force=force, trigger='manual')
+    if result.get('already_running'):
+        return JSONResponse(status_code=409, content=result)
+    if not result.get('ok'):
+        return JSONResponse(status_code=400, content=result)
+    return result
+
+
+@admin_router.get('/api/admin/content-kind/status', response_model=dict)
+async def api_content_kind_status(request: Request, user: dict = Depends(require_admin)):
+    """Прогресс последнего прогона + проба модели + живое распределение колонки."""
+    from ..services import content_kind as _kind
+    from ..tasks import content_kind_job as job
+
+    from ..state import settings as _live_settings
+
+    status = job.get_status()
+    status['model'] = _kind.status()
+    status['auto_classify'] = bool(_live_settings.get(job.AUTO_SETTING, True))
+    status['cancel_commands'] = job.cancel_commands()
+    status['last_decision'] = job.last_decision()
+    try:
+        status['distribution'] = await job.distribution()
+    except Exception as e:
+        # Статус важнее распределения: панель просто не нарисует строку «в библиотеке».
+        status['distribution'] = {}
+        log.warning('content_kind: distribution read failed', error=e)
+    return status
+
+
+@admin_router.post('/api/admin/content-kind/cancel', response_model=dict)
+async def api_content_kind_cancel(request: Request, user: dict = Depends(require_admin)):
+    """Попросить прогон остановиться; уже записанные значения остаются."""
+    from ..tasks import content_kind_job as job
+
+    requested = job.request_cancel()
+    return {'ok': True, 'cancelled': requested, **job.get_status()}
+
+
 # ── Backfill post dates (files.post_date / post_id у уже скачанных) ───────
 #
 # Три эндпоинта, один реестр (`tasks/backfill_post_dates.py`): POST запускает

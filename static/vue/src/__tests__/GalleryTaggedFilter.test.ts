@@ -511,7 +511,12 @@ describe('tagged · the control in the toolbar', () => {
       ),
     ]
 
-    expect(order).toEqual(['density', 'sort', 'grid', 'folder', 'site', 'tagged', 'per-page'])
+    // `kind` (art/real pills) joined the content filters on 2026-11-10 and sits
+    // BEFORE `site`: measured at 1440x900 the strip is one scrolling row, and ten
+    // site pills filled it first, leaving `Real` at x=1479 — off screen. A filter
+    // the reader cannot reach is not a filter, so the kind group comes right after
+    // `folder`. `tagged` is still the last content filter, `per-page` still last.
+    expect(order).toEqual(['density', 'sort', 'grid', 'folder', 'kind', 'site', 'tagged', 'per-page'])
     expect(order[order.length - 1]).toBe('per-page')
   })
 })

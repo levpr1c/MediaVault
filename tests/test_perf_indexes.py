@@ -366,10 +366,10 @@ class TestDowngradeRemovesIndexes:
         # 9f2c4a1b7e3d (source_site), 7b3e5d2a91c4 (sessions),
         # c4a8e1f7d2b6 (trash), e3a7c9d12f80 (search_watermarks),
         # a4d8f1c67b02 (totp replay guard), b3f7d9c21e45
-        # (ix_comic_pages_file_path), d4f1a8c93b57 (post_date/post_id) и
-        # f1a7c3d90e42 (artist_feeds) — чтобы снять индексы, откатываемся на
-        # 10 шагов.
-        command.downgrade(cfg, '-10')
+        # (ix_comic_pages_file_path), d4f1a8c93b57 (post_date/post_id),
+        # f1a7c3d90e42 (artist_feeds) и a83f5d1c9e70 (content_kind) — чтобы
+        # снять индексы, откатываемся на 11 шагов.
+        command.downgrade(cfg, '-11')
 
         conn = sqlite3.connect(perf_db)
         idx_names = {

@@ -73,7 +73,7 @@
 
 import { requestJson } from '@/shared/api'
 
-import type { GalleryFile, GalleryResponse, MediaType } from '../types'
+import type { ContentKind, GalleryFile, GalleryResponse, MediaType } from '../types'
 
 /** Server-side cap (`media_gallery.py:65` → `media_helpers.py:374`). */
 export const GALLERY_FETCH_PER_PAGE = 200
@@ -109,6 +109,7 @@ interface WireFile {
   source_site?: unknown
   fetched?: unknown
   rating?: unknown
+  content_kind?: unknown
 }
 
 /**
@@ -133,6 +134,21 @@ function toNumber(raw: unknown): number {
  */
 function toMediaType(raw: unknown): MediaType {
   return typeof raw === 'string' && raw.toLowerCase() === 'video' ? 'video' : 'image'
+}
+
+/**
+ * `files.content_kind` as the classifier wrote it, or `null` for a row nobody
+ * has classified.
+ *
+ * The vocabulary is COPIED (four values, `content_kind_job.py` / migration
+ * `a83f5d1c9e70`) and deliberately CLOSED: an unrecognised string becomes
+ * `null` ("never classified") rather than being passed through as a truthy
+ * kind. Passing it through would let a future server value decide the client's
+ * filter behaviour, and a wrong-but-present kind is worse than an absent one —
+ * `Real` is a claim about a file's provenance.
+ */
+function toContentKind(raw: unknown): ContentKind | null {
+  return raw === 'art' || raw === 'real' || raw === 'comic' || raw === 'unknown' ? raw : null
 }
 
 /**
@@ -165,6 +181,11 @@ function toGalleryFile(raw: WireFile): GalleryFile | null {
     // visible tiles plated while the payload carried 15 `questionable`, 13
     // `explicit` and 2 `sensitive`.
     rating: typeof raw.rating === 'string' && raw.rating !== '' ? raw.rating : null,
+    // `files.content_kind` — the art/real classifier's verdict (`:20` serialises
+    // the column, `media_gallery.py` maps it to `content_kind`). Dropping it here
+    // would be the exact bug `rating` had: a field the server sends and the type
+    // drops is a field nothing can read, filters included.
+    content_kind: toContentKind(raw.content_kind),
   }
 }
 

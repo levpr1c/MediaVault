@@ -65,6 +65,18 @@ export type FolderFilter = 'all' | FolderKey | (string & {})
 export type SiteFilter = 'all' | (string & {})
 
 /**
+ * The art/real pills: `All / Art / Real` (owner's third classifier).
+ *
+ * Only two of the column's four values are OFFERED. `comic` and `unknown` are
+ * not kinds a reader asks for — one is "these are comic pages, never asked", the
+ * other is "the model could not tell" — and a pill is a claim, so neither gets
+ * one. They stay visible under `All` and are excluded by BOTH other pills: the
+ * `Real` pill tests `=== 'real'`, never `!== 'art'`, so an unclassified row can
+ * never be presented as a photograph.
+ */
+export type KindFilter = 'all' | 'art' | 'real'
+
+/**
  * The offered values of a BOOLEAN preference, so `mergeStored` can narrow through
  * the same `oneOf` helper every enumerated field uses instead of carrying a second
  * spelling of "is this a boolean".
@@ -81,6 +93,7 @@ export interface GalleryPrefs {
   readonly selectedTags: readonly string[]
   folder: FolderFilter
   site: SiteFilter
+  kind: KindFilter
   perPage: PerPageSetting
   gridMode: GridMode
   density: Density
@@ -117,6 +130,9 @@ export const COMICS_SOURCE_IDS: readonly string[] = ['hentaichan', 'nhentai']
 export const SORT_KEYS: readonly SortKey[] = ['name', 'newest', 'oldest']
 export const FOLDER_FILTERS: readonly FolderFilter[] = ['all', 'gallery', 'downloads', 'comics']
 
+/** `All` first: it is the resting value, and the row renders in this order. */
+export const KIND_FILTERS: readonly KindFilter[] = ['all', 'art', 'real']
+
 export const GRID_MODES: readonly GridMode[] = ['masonry', 'fixed']
 export const DENSITIES: readonly Density[] = ['s', 'm', 'l']
 export const FITS: readonly Fit[] = ['cover', 'contain']
@@ -134,6 +150,7 @@ export function defaultPrefs(): GalleryPrefs {
     selectedTags: [],
     folder: 'all',
     site: 'all',
+    kind: 'all',
     perPage: 30,
     gridMode: 'masonry',
     density: 'm',
@@ -179,6 +196,7 @@ function mergeStored(stored: Record<string, unknown>): GalleryPrefs {
     selectedTags: stringArrayOf(stored['selectedTags']) ?? [...fallback.selectedTags],
     folder: oneOf(stored['folder'], FOLDER_FILTERS) ?? fallback.folder,
     site: typeof stored['site'] === 'string' ? stored['site'] : fallback.site,
+    kind: oneOf(stored['kind'], KIND_FILTERS) ?? fallback.kind,
     perPage: oneOf(stored['perPage'], PER_PAGE_SETTINGS) ?? fallback.perPage,
     gridMode: oneOf(stored['gridMode'], GRID_MODES) ?? fallback.gridMode,
     density: oneOf(stored['density'], DENSITIES) ?? fallback.density,

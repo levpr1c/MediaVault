@@ -31,6 +31,17 @@ export type Fit = 'cover' | 'contain'
 
 export type Density = 's' | 'm' | 'l'
 
+/**
+ * `files.content_kind` — the art/real classifier's answer
+ * (`tasks/content_kind_job.py`, column added by `a83f5d1c9e70`).
+ *
+ * Four values, and `comic` / `unknown` are NOT shades of `art`: `unknown` means
+ * the model LOOKED and could not tell, `comic` is reserved for comic pages that
+ * are never asked about at all. That is why the `Real` pill tests `=== 'real'`
+ * rather than `!== 'art'`: an unclassified row must never be shown as a photo.
+ */
+export type ContentKind = 'art' | 'real' | 'comic' | 'unknown'
+
 export interface GalleryFile {
   path: string
   name: string
@@ -58,6 +69,17 @@ export interface GalleryFile {
    * pass it explicitly and both are covered by `SfwMode.test.ts`.
    */
   rating?: string | null
+  /**
+   * `files.content_kind` — `art | real | comic | unknown`, or `null` when the row
+   * has never been classified (`a83f5d1c9e70`, `tasks/content_kind_job.py`).
+   *
+   * OPTIONAL for the same reason as `rating`: two dozen test fixtures build
+   * `GalleryFile` literals, and the two production call sites pass it through.
+   * The wire name is kept (snake_case, like `source_site`) so a reader can grep
+   * one spelling on both sides — the `rating` field already cost a live bug
+   * because the mapper dropped a column the server was sending.
+   */
+  content_kind?: ContentKind | null
 }
 
 export interface GalleryResponse {

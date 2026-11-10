@@ -97,13 +97,14 @@
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, type ComponentPublicInstance, type CSSProperties } from 'vue'
 
-import type { FolderFilter, PerPage, SiteFilter } from '../core/store/prefs'
+import type { FolderFilter, KindFilter, PerPage, SiteFilter } from '../core/store/prefs'
 import {
   DENSITIES,
   DENSITY_TARGET_WIDTH,
   FITS,
   FOLDER_FILTERS,
   GRID_MODES,
+  KIND_FILTERS,
   PER_PAGE_ALL,
   PER_PAGE_OPTIONS,
   SORT_KEYS,
@@ -156,6 +157,21 @@ const gridLabels = computed<Readonly<Record<GridMode, string>>>(() => ({
 const fitLabels = computed<Readonly<Record<Fit, string>>>(() => ({
   cover: t('mv.gallery.fitCover'),
   contain: t('mv.gallery.fitContain'),
+}))
+
+/**
+ * «Photograph or drawing?» — the third classifier's pills.
+ *
+ * Only `All / Art / Real` are offered. The column has four values, but the two
+ * left out are not reader choices: `comic` is a population never asked about and
+ * `unknown` is «the model could not tell». Both stay under `All` and are excluded
+ * by the other two pills (strict equality in the store's `onKind`), so `Real`
+ * never shows an unclassified row.
+ */
+const kindLabels = computed<Readonly<Record<KindFilter, string>>>(() => ({
+  all: t('mv.gallery.kindAll'),
+  art: t('mv.gallery.kindArt'),
+  real: t('mv.gallery.kindReal'),
 }))
 
 const folderLabels = computed<Readonly<Record<FolderFilter, string>>>(() => ({
@@ -260,6 +276,28 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
           ? store.folder === 'all'
           : store.folder !== 'all' && store.folder.split(',').includes(folder),
         select: () => store.toggleFolder(folder),
+      })),
+    },
+    {
+      key: 'kind',
+      label: t('mv.gallery.groupKind'),
+      // Placed BEFORE the site group, not after it. Measured at 1440x900: the
+      // strip is a single scrolling row and ten site pills fill it first, so the
+      // three kind buttons sat at x=1439..1526 — one pixel of `Real` on screen
+      // and the rest past the right edge. A filter the reader cannot reach is a
+      // filter that does not exist, so the content KIND comes right after the
+      // folder group and the site list (which the reader picks less often) keeps
+      // its place further right.
+      //
+      // It filters CLIENT-SIDE over the whole collection the gallery already
+      // holds (`core/data/media.ts` fetches everything once), and `All` is a
+      // value of the setting, not a toggled-off state — three mutually
+      // exclusive values, one button each.
+      options: KIND_FILTERS.map((kind: KindFilter) => ({
+        value: kind,
+        label: kindLabels.value[kind],
+        pressed: store.kind === kind,
+        select: () => store.setKind(kind),
       })),
     },
     {

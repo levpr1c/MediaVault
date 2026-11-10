@@ -90,6 +90,10 @@ _TEST_SETTINGS = {
     # против общей temp-БД, параллельно с проверками других тестов.
     # Сам хук при этом проверяется напрямую (tests/test_sfw_classify.py).
     'sfw_auto_classify': False,
+    # То же для art/real: `TestClient(app)` поднимает lifespan на каждый тест, и
+    # с включённым ключом любая image-строка общей temp-БД уехала бы в настоящий
+    # инференс. Сам хук проверяется напрямую (tests/test_content_kind.py).
+    'content_kind_auto': False,
 }
 
 _app = create_app(settings=_TEST_SETTINGS)

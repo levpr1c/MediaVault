@@ -58,8 +58,8 @@ Verified 2026-10-03: those 10 pass in isolation (`10 passed in 5.88s`) and the 5
 
 Adding a revision at HEAD breaks 3 suites; they hardcode revision ids or step counts.
 * `tests/test_role_migration.py:25` `PREV_REV = '9129b98e22d4'`, used at `:140` — цель по id, новый head её не двигает.
-* `tests/test_perf_indexes.py:367` `command.downgrade(cfg, '-10')` — ШАГИ, а не id: каждый новый head выше
-  `c7e3a9f1b2d4` обязан увеличить это число (было `-9` до ревизии `f1a7c3d90e42`). `:411` / `:419` — по id
+* `tests/test_perf_indexes.py:367` `command.downgrade(cfg, '-11')` — ШАГИ, а не id: каждый новый head выше
+  `c7e3a9f1b2d4` обязан увеличить это число (было `-9` до `f1a7c3d90e42`, `-10` до `a83f5d1c9e70`). `:413` / `:417` — по id
   (`9f2c4a1b7e3d`) и переживают новый head.
 * `tests/test_migration_source_site.py` pins `2b9efd46e0e3` by id and downgrades to it by id — переживает.
 * `tests/test_migrations.py:82` is the exception: it resolves `get_current_head()` and survives a new head.

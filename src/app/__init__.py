@@ -233,6 +233,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as e:
         log.warning('sfw_classify: startup check failed', error=e)
 
+    # Art/real (фотография vs рисунок): те же правила — ОДИН дешёвый COUNT, пока
+    # классифицировать нечего, и модель не грузится в lifespan (задача уходит в
+    # цикл, сервер начинает отвечать сразу). Отказ не должен мешать старту.
+    try:
+        from .tasks.content_kind_job import maybe_autostart as kind_maybe_autostart
+
+        await kind_maybe_autostart()
+    except Exception as e:
+        log.warning('content_kind: startup check failed', error=e)
+
     yield  # ── shutdown below ──
 
     if _app_state.vault_manager is not None:

@@ -38,7 +38,7 @@ _OLD_FLAT_KEYS = [
 ]
 
 _SETTINGS_DIRECT_KEYS = ('media_dir', 'theme', 'fetch_backend', 'browser_cache', 'gallery_dir', 'comics_dir', 'downloads_dir',
-                         'proxy_url', 'show_gallery_tags', 'sfw_auto_classify',
+                         'proxy_url', 'show_gallery_tags', 'sfw_auto_classify', 'content_kind_auto',
                          'vault_path', 'vault_mountpoint', 'cryptomator_cli_path', 'vault_idle_minutes', 'vault_grace_seconds')
 
 _DOWNLOAD_ROLES = ('user', 'moderator', 'admin', 'god')
@@ -194,7 +194,7 @@ def apply_settings_update(data: dict[str, Any], *, is_admin: bool) -> dict[str, 
                 rejected[k] = 'unknown_theme'
                 continue
             s[k] = data[k]
-        elif k == 'sfw_auto_classify':
+        elif k in ('sfw_auto_classify', 'content_kind_auto'):
             # Строгий bool: `bool('false') is True` — единственная причина, по
             # которой булев ключ нельзя писать «как есть».
             if not isinstance(data[k], bool):

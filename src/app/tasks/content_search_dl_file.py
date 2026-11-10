@@ -117,6 +117,17 @@ async def bg_download_file(url: str, source: str, tags_str: str, tags_by_categor
             # Загрузка уже состоялась и закоммичена — классификация не имеет
             # права её ронять.
             log.warning('download: sfw classify after download failed', error=e)
+
+        # Art/real — та же причина и та же форма: только что вставленная строка
+        # имеет `content_kind = NULL`, поэтому `maybe_autostart` подхватит ровно
+        # новые строки и не тронет уже размеченные.
+        from .content_kind_job import maybe_autostart as _kind_maybe_autostart
+
+        try:
+            decision = await _kind_maybe_autostart()
+            log.debug('download: content kind after download', decision=decision)
+        except Exception as e:
+            log.warning('download: content kind after download failed', error=e)
     # E621 ships the same native buckets (tag_artist/tag_character/...) as
     # Danbooru, so the same dict shape persists with its own source value.
     # Realbooru/Gelbooru have NO typed source anywhere — they intentionally

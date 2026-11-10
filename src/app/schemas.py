@@ -18,6 +18,10 @@ class GalleryFile(BaseModel):
     mtime: int | None = None
     source_site: str | None = None
     rating: str | None = None
+    # `files.content_kind` — `art | real | comic | unknown`, or None when the
+    # row was never classified (see `alembic/versions/a83f5d1c9e70`). Separate
+    # from `content_class` on purpose: that column carries a different vocabulary.
+    content_kind: str | None = None
     fetched: bool = False
 
 

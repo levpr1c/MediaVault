@@ -92,6 +92,7 @@ import type { Density, Fit, GalleryFile, GridMode, SortKey } from '../views/gall
 import {
   COMICS_SOURCE_IDS,
   type FolderFilter,
+  type KindFilter,
   type PerPage,
   PER_PAGE_ALL,
   type PerPageSetting,
@@ -107,6 +108,7 @@ export {
   FITS,
   FOLDER_FILTERS,
   GRID_MODES,
+  KIND_FILTERS,
   PER_PAGE_ALL,
   PER_PAGE_OPTIONS,
   PER_PAGE_SETTINGS,
@@ -260,6 +262,30 @@ function onSite(item: GalleryFile, site: SiteFilter): boolean {
 }
 
 /**
+ * «Photograph or drawing?» — the art/real pills, answered from the row's own
+ * `content_kind` (`files.content_kind`, `a83f5d1c9e70`).
+ *
+ * `all` passes everything, including `comic` and `unknown`. The other two are
+ * STRICT EQUALITY on purpose:
+ *
+ *   • `real` asks «this is a photograph», so a `null` / `unknown` / `comic` row
+ *     must not appear. The wrong version of this predicate (`!== 'art'`) would
+ *     show every unclassified row as a photo — 2891 rows on the first day
+ *     before the classifier has run at all.
+ *   • `art` is equally strict: `unknown` means the model looked and could not
+ *     tell, which is not a drawing, and `comic` is a separate population that
+ *     this pill was never asked about.
+ *
+ * An unknown FUTURE value cannot reach here: the wire mapper
+ * (`core/data/media.ts::toContentKind`) narrows to the four known strings and
+ * degrades anything else to `null`.
+ */
+function onKind(item: GalleryFile, kind: KindFilter): boolean {
+  if (!kind || kind === 'all') return true
+  return item.content_kind === kind
+}
+
+/**
  * «Show only files that carry real tags» — the backend's `?tagged=1`, read off
  * the row instead of re-derived from it.
  *
@@ -339,6 +365,7 @@ export const useGalleryStore = defineStore('gallery', () => {
   const sort = ref<SortKey>(prefs.sort)
   const folder = ref<FolderFilter>(prefs.folder)
   const site = ref<SiteFilter>(prefs.site)
+  const kind = ref<KindFilter>(prefs.kind)
   const page = ref(1)
   const perPage = ref<PerPageSetting>(prefs.perPage)
   const gridMode = ref<GridMode>(prefs.gridMode)
@@ -361,6 +388,7 @@ export const useGalleryStore = defineStore('gallery', () => {
       selectedTags: selectedTags.value,
       folder: folder.value,
       site: site.value,
+      kind: kind.value,
       perPage: perPage.value,
       gridMode: gridMode.value,
       density: density.value,
@@ -379,6 +407,7 @@ export const useGalleryStore = defineStore('gallery', () => {
         carriesAllTags(item, tags) &&
         inFolder(item, folder.value) &&
         onSite(item, site.value) &&
+        onKind(item, kind.value) &&
         (!taggedOnly.value || isTagged(item)),
     )
   })
@@ -550,6 +579,13 @@ export const useGalleryStore = defineStore('gallery', () => {
     persist()
   }
 
+  function setKind(next: KindFilter): void {
+    kind.value = next
+    page.value = 1
+    resetFeed()
+    persist()
+  }
+
   function toggleFolder(next: FolderFilter): void {
     if (next === 'all') { setFolder('all'); return }
     const current = folder.value === 'all' ? [] : folder.value.split(',').filter(Boolean)
@@ -636,6 +672,8 @@ export const useGalleryStore = defineStore('gallery', () => {
     sort,
     folder,
     site,
+    kind,
+    setKind,
     toggleFolder,
     toggleSite,
     page,

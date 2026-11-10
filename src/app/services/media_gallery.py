@@ -26,12 +26,15 @@ from .media_helpers import (
 
 log = get_logger(__name__)
 
-# Девять колонок: восемь прежних (path,name,tags,type,width,height,mtime,source_site)
+# Десять колонок: восемь прежних (path,name,tags,type,width,height,mtime,source_site)
 # плюс `content_rating` — его пишет только SFW/NSFW-прогон
-# (`tasks/sfw_classify.py`), отдаётся построчно как `rating` (None = не считали).
+# (`tasks/sfw_classify.py`), отдаётся построчно как `rating` (None = не считали),
+# и `content_kind` — его пишет art/real-прогон (`tasks/content_kind_job.py`),
+# отдаётся как `content_kind` (None = не считали; `unknown` = смотрели и не смогли).
 # Порядок колонок заморожен: индексы в маппинге строк ниже — часть контракта.
 _GALLERY_SELECT = (
-    'SELECT path, name, tags, type, width, height, mtime, source_site, content_rating FROM files'
+    'SELECT path, name, tags, type, width, height, mtime, source_site, content_rating,'
+    ' content_kind FROM files'
 )
 
 
@@ -220,7 +223,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 if r[0] in seen:
                     continue
                 seen.add(r[0])
-                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'fetched': _has_non_meta_tags(r[2] or '')})
+                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'content_kind': r[9] or None, 'fetched': _has_non_meta_tags(r[2] or '')})
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             downloads_dir = settings.get('downloads_dir', 'Downloads')

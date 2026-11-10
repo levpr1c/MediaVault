@@ -642,13 +642,16 @@ describe('ITEM 5b · opening the menu cannot blank the strip', () => {
     // Not "the menu is present" — the STRIP is unchanged. This is the receipt for
     // "with the menu open, every toolbar group is still painted and laid out".
     expect(stripGroups()).toEqual(before)
-    // ITEM 7 added the `tagged` toggle between `site` and `per-page`, so this
-    // receipt is 7 groups rather than 6. It is a receipt and not a "nothing
+    // ITEM 7 added the `tagged` toggle between `site` and `per-page`, and the
+    // art/real pills (`kind`) joined the content filters on 2026-11-10, so this
+    // receipt is 8 groups rather than 6. It is a receipt and not a "nothing
     // changed" assertion: what it protects is that opening the menu leaves the
     // STRIP alone, and that every group is still painted while it is open.
-    expect(stripGroups()).toEqual(['density', 'sort', 'grid', 'folder', 'site', 'tagged', 'per-page'])
+    expect(stripGroups()).toEqual([
+      'density', 'sort', 'grid', 'folder', 'kind', 'site', 'tagged', 'per-page',
+    ])
     expect([...root().querySelectorAll('.gv-btn')]).toHaveLength(paintedBefore)
-    expect(root().querySelectorAll('[data-slot="toolbar"] [role="group"]')).toHaveLength(7)
+    expect(root().querySelectorAll('[data-slot="toolbar"] [role="group"]')).toHaveLength(8)
   })
 
   it('the strip declares a vertical overflow that is NOT a scrollport', () => {

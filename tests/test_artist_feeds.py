@@ -158,6 +158,7 @@ def test_assemble_keeps_pinned_tag_without_local_files():
     assert feeds == [{
         'tag': 'ghost',
         'label': 'ghost',
+        'kind': 'artist',
         'pinned': True,
         'position': 0,
         'local_count': 0,
@@ -238,6 +239,95 @@ async def test_non_artist_tag_never_becomes_a_computed_feed():
     try:
         await _file('photo,zzfeedgeneral,landscape', post_date=1_700_000_500)
         assert await _mine() == []
+    finally:
+        await _purge()
+
+
+# ── per-tag wall boundaries (DB) ─────────────────────────────────────────
+
+
+async def test_tag_stats_returns_a_separate_boundary_per_selected_tag():
+    """Два тега — две границы, и ни один не может украсть дату у другого.
+
+    Это ядро стены: «each selected tag keeps its OWN newness boundary».
+    """
+    second = 'zzfeedcopyright'
+    await _purge()
+    try:
+        # Один файл несёт ОБА тега: у каждого счётчик свой, границы независимы.
+        await _file(f'photo,{TAG}', post_date=1_766_300_000)   # 2025-12-16
+        await _file(f'photo,{second}', post_date=1_761_000_000)  # 2025-10-21
+        await _file(f'photo,{second}', post_date=None)
+
+        stats = await af.tag_stats([TAG, second, 'zzfeednodate'])
+
+        assert stats[TAG]['local_count'] == 1
+        assert stats[TAG]['post_date'] == 1_766_300_000
+        assert stats[second]['local_count'] == 2
+        assert stats[second]['dated_count'] == 1
+        assert stats[second]['post_date'] == 1_761_000_000
+        # Тег без файлов всё равно получает запись — нулями, а не исключением.
+        assert stats['zzfeednodate'] == {
+            'tag': 'zzfeednodate', 'local_count': 0, 'dated_count': 0, 'post_date': None,
+        }
+    finally:
+        await _purge()
+
+
+async def test_tag_stats_drops_the_boundary_when_no_file_is_dated():
+    """Файлы есть, но ни один не датирован → post_date=None (wall его выбросит)."""
+    await _purge()
+    try:
+        await _file(f'photo,{TAG}', post_date=None)
+
+        stats = await af.tag_stats([TAG])
+
+        assert stats[TAG]['local_count'] == 1
+        assert stats[TAG]['post_date'] is None
+        assert af.boundary_payload(stats[TAG]['post_date']) == {
+            'post_date': None, 'source': 'none',
+        }
+    finally:
+        await _purge()
+
+
+async def test_tag_kinds_prefers_the_category_and_falls_back_to_the_saved_row():
+    """kind = категория тега, иначе сохранённая закладка, иначе artist."""
+    await _purge()
+    try:
+        await _artist(TAG)
+        async with get_async_session() as session:
+            await session.execute(
+                text(
+                    "INSERT OR REPLACE INTO tag_category_members (tag_name, category, source) "
+                    "VALUES ('zzfeedcopykind', 'copyright', 'auto')"
+                )
+            )
+            await session.commit()
+        await af.add_feed('zzfeedsavedkind', 'character')
+
+        kinds = await af.tag_kinds([TAG, 'zzfeedcopykind', 'zzfeedsavedkind', 'zzfeedunknown'])
+
+        assert kinds[TAG] == 'artist'
+        assert kinds['zzfeedcopykind'] == 'copyright'
+        assert kinds['zzfeedsavedkind'] == 'character'
+        assert kinds['zzfeedunknown'] == 'artist'
+    finally:
+        await _purge()
+
+
+async def test_kind_round_trips_through_the_saved_row():
+    """add(kind) сохраняет тип, list_feeds его возвращает, повторный add не меняет."""
+    await _purge()
+    try:
+        await af.mutate_feed('zzfeedkindrow', 'add', 'copyright')
+        feed = next(feed for feed in await _feeds() if feed['tag'] == 'zzfeedkindrow')
+        assert feed['kind'] == 'copyright'
+
+        # Идемпотентность: INSERT OR IGNORE не перезаписывает выбранный тип.
+        await af.mutate_feed('zzfeedkindrow', 'add', 'artist')
+        feed = next(feed for feed in await _feeds() if feed['tag'] == 'zzfeedkindrow')
+        assert feed['kind'] == 'copyright'
     finally:
         await _purge()
 
@@ -380,7 +470,8 @@ def test_get_allows_user_with_search_permission(auth_client):
         assert isinstance(data['feeds'], list)
         assert data['default_count'] == af.DEFAULT_TOP_FEEDS == 5
         assert set(data['feeds'][0]) == {
-            'tag', 'label', 'pinned', 'position', 'local_count', 'dated_count', 'boundary',
+            'tag', 'label', 'kind', 'pinned', 'position', 'local_count', 'dated_count',
+            'boundary',
         }
         assert data['feeds'][0]['tag'] == 'zzfeedshape'
     finally:
@@ -402,6 +493,27 @@ def test_post_denied_for_regular_user(user_client):
     assert user_client.post(
         '/api/new/feeds', json={'tag': 'zzfeedx', 'action': 'add'}
     ).status_code == 403
+
+
+def test_post_round_trips_kind_and_rejects_an_unknown_one(auth_client):
+    tag = 'zzfeedkindapi'
+    try:
+        resp = auth_client.post(
+            '/api/new/feeds', json={'tag': tag, 'action': 'add', 'kind': 'character'}
+        )
+        assert resp.status_code == 200
+
+        data = auth_client.get('/api/new/feeds').json()
+        row = next(feed for feed in data['feeds'] if feed['tag'] == tag)
+        assert row['kind'] == 'character'
+
+        bad = auth_client.post(
+            '/api/new/feeds', json={'tag': tag, 'action': 'add', 'kind': 'copyrightt'}
+        )
+        assert bad.status_code == 400
+        assert bad.json() == {'error': 'invalid_kind'}
+    finally:
+        auth_client.post('/api/new/feeds', json={'tag': tag, 'action': 'remove'})
 
 
 def test_post_add_remove_and_reorder(auth_client):
@@ -506,13 +618,22 @@ def test_migration_creates_and_drops_artist_feeds(tmp_path, monkeypatch):
     command.upgrade(cfg, 'head')
     assert 'artist_feeds' in _tables(db_path)
     assert _columns(db_path, 'artist_feeds') == {
-        'id', 'tag', 'position', 'enabled', 'created_at',
+        'id', 'tag', 'position', 'enabled', 'created_at', 'kind',
     }
     # tag UNIQUE — на этом держится идемпотентность add
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute(
             "INSERT INTO artist_feeds (tag, position, enabled, created_at) VALUES ('a', 0, 1, 0)"
+        )
+        # Строка без `kind` — это строка из прошлого, и она артист:
+        # `DEFAULT 'artist'` в миграции c3e8a51d7b90 не украшение.
+        assert conn.execute(
+            "SELECT kind FROM artist_feeds WHERE tag = 'a'"
+        ).fetchone() == ('artist',)
+        conn.execute(
+            "INSERT INTO artist_feeds (tag, position, enabled, created_at, kind) "
+            "VALUES ('b', 1, 1, 0, 'copyright')"
         )
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
@@ -530,3 +651,45 @@ def test_migration_creates_and_drops_artist_feeds(tmp_path, monkeypatch):
 
     command.upgrade(cfg, 'head')
     assert 'artist_feeds' in _tables(db_path)
+
+
+def test_migration_kind_column_drops_and_returns_alone(tmp_path, monkeypatch):
+    """Шаг c3e8a51d7b90: downgrade снимает колонку, upgrade возвращает её с default.
+
+    Закладки при этом не теряются: колонка — не таблица.
+    """
+    db_path = tmp_path / 'feed_kind.db'
+    cfg = _alembic_cfg(db_path, monkeypatch)
+
+    command.upgrade(cfg, 'head')
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute(
+            "INSERT INTO artist_feeds (tag, position, enabled, created_at, kind) "
+            "VALUES ('keep_me', 0, 1, 0, 'character')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    command.downgrade(cfg, 'a83f5d1c9e70')
+    assert _version(db_path) == 'a83f5d1c9e70'
+    assert 'kind' not in _columns(db_path, 'artist_feeds')
+    conn = sqlite3.connect(str(db_path))
+    try:
+        assert conn.execute(
+            "SELECT tag FROM artist_feeds WHERE tag = 'keep_me'"
+        ).fetchone() == ('keep_me',)
+    finally:
+        conn.close()
+
+    command.upgrade(cfg, 'head')
+    assert 'kind' in _columns(db_path, 'artist_feeds')
+    conn = sqlite3.connect(str(db_path))
+    try:
+        # Старая строка не «переехала» в другую категорию: default — artist.
+        assert conn.execute(
+            "SELECT kind FROM artist_feeds WHERE tag = 'keep_me'"
+        ).fetchone() == ('artist',)
+    finally:
+        conn.close()

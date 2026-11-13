@@ -54,6 +54,14 @@ log = get_logger(__name__)
 #: Категория, которая делает тег артистом. Одно место, где это записано.
 ARTIST_CATEGORY = 'artist'
 
+#: Категории, которые страница даёт выбирать на стене (owner, 2026-11-14).
+WALL_CATEGORIES = frozenset({'artist', 'copyright', 'character'})
+
+#: Значения `artist_feeds.kind` (миграция c3e8a51d7b90). Совпадают с именами
+#: категорий намеренно: «чем был тег» и «в какой он категории» — один словарь.
+FEED_KINDS = tuple(sorted(WALL_CATEGORIES))
+DEFAULT_KIND = 'artist'
+
 #: «5 самых частых» — размер стартового набора страницы. Не пишется в БД:
 #: это длина головы вычисляемого блока, которую называет ответ (``default_count``).
 DEFAULT_TOP_FEEDS = 5
@@ -104,6 +112,22 @@ _BOUNDARY_SQL = (
     " ORDER BY local_count DESC, _tag ASC"
 )
 
+# Тот же проход, но по ЗАДАННОМУ списку тегов вместо категории: стене нужна
+# граница у каждого выбранного тега, будь он артистом, копирайтом или
+# персонажем, и она обязана считаться по тому же правилу, что и у ленты.
+# Метки `:tag0..:tagN` подставляет вызывающий; второго токенизатора нет.
+_TAG_BOUNDARY_SQL = (
+    _SPLIT_CTE
+    + " SELECT LOWER(TRIM(_tok)) AS _tag,"
+    "        COUNT(DISTINCT _path) AS local_count,"
+    "        COUNT(DISTINCT CASE WHEN _post_date > 0 THEN _path END) AS dated_count,"
+    "        MAX(CASE WHEN _post_date > 0 THEN _post_date END) AS boundary"
+    " FROM _sp"
+    " WHERE TRIM(_tok) <> ''"
+    "   AND LOWER(TRIM(_tok)) IN ({marks})"
+    " GROUP BY _tag"
+)
+
 
 # ── Pure helpers (unit-tested without a DB) ────────────────────────────────
 
@@ -144,10 +168,21 @@ def boundary_payload(post_date: object) -> dict:
     return {'post_date': date, 'source': 'library'}
 
 
-def _feed(tag: str, *, pinned: bool, position: int, stats: dict) -> dict:
+def normalize_kind(kind: object) -> str:
+    """Каноническая форма ``kind``: одно из ``FEED_KINDS``, иначе ``artist``.
+
+    Неизвестное значение — не повод для 500: строка, сохранённая до миграции
+    ``c3e8a51d7b90`` или руками, по определению была артистом.
+    """
+    value = str(kind or '').strip().lower()
+    return value if value in WALL_CATEGORIES else DEFAULT_KIND
+
+
+def _feed(tag: str, *, pinned: bool, position: int, stats: dict, kind: str = DEFAULT_KIND) -> dict:
     return {
         'tag': tag,
         'label': display_label(tag),
+        'kind': normalize_kind(kind),
         'pinned': pinned,
         'position': int(position),
         'local_count': int(stats.get('local_count') or 0),
@@ -184,7 +219,7 @@ def assemble_feeds(pinned: list[dict], counted: list[dict]) -> list[dict]:
             continue
         seen.add(tag)
         feeds.append(_feed(tag, pinned=True, position=int(row.get('position') or 0),
-                           stats=stats_by_tag.get(tag, {})))
+                           stats=stats_by_tag.get(tag, {}), kind=row.get('kind')))
 
     computed = sorted(
         ((normalize_tag(row.get('tag')), row) for row in counted if normalize_tag(row.get('tag'))),
@@ -211,9 +246,9 @@ async def _pinned_rows() -> list[dict]:
     """
     async with get_async_session() as session:
         rows = (await session.execute(
-            text('SELECT tag, position FROM artist_feeds ORDER BY position ASC, tag ASC')
+            text('SELECT tag, position, kind FROM artist_feeds ORDER BY position ASC, tag ASC')
         )).fetchall()
-    return [{'tag': tag, 'position': position} for tag, position in rows]
+    return [{'tag': tag, 'position': position, 'kind': kind} for tag, position, kind in rows]
 
 
 async def _artist_stats() -> list[dict]:
@@ -231,6 +266,90 @@ async def _artist_stats() -> list[dict]:
         }
         for tag, local_count, dated_count, boundary in rows
     ]
+
+
+def _tag_marks(tags: list[str]) -> tuple[str, dict[str, str]]:
+    """``:tag0, :tag1, …`` плюс параметры для ``_TAG_BOUNDARY_SQL``."""
+    params = {f'tag{index}': tag for index, tag in enumerate(tags)}
+    marks = ', '.join(f':tag{index}' for index in range(len(tags)))
+    return marks, params
+
+
+async def tag_stats(tags: list[str]) -> dict[str, dict]:
+    """Граница и счётчики по КАЖДОМУ из переданных тегов за один проход.
+
+    Это тот же рекурсивный CSV-split, что и у списка лент, но ограниченный
+    списком тегов, а не категорией ``artist``: стене «Что нового» нужны
+    артист, копирайт и персонаж в одном запросе, и у каждого своя граница
+    (решение владельца: «each selected tag keeps its OWN newness boundary»).
+
+    Возвращает запись для КАЖДОГО запрошенного тега, в том числе для тега, у
+    которого нет ни одного файла: нули и ``post_date=None`` — это утверждение
+    о библиотеке, а не сбой, и вызывающий по нему отличит «нет даты» от
+    «не спросили».
+    """
+    wanted = [normalize_tag(tag) for tag in tags if normalize_tag(tag)]
+    if not wanted:
+        return {}
+    marks, params = _tag_marks(wanted)
+    async with get_async_session() as session:
+        rows = (await session.execute(
+            text(_TAG_BOUNDARY_SQL.format(marks=marks)), params
+        )).fetchall()
+    found = {
+        tag: {
+            'tag': tag,
+            'local_count': local_count or 0,
+            'dated_count': dated_count or 0,
+            'post_date': boundary,
+        }
+        for tag, local_count, dated_count, boundary in rows
+    }
+    for tag in wanted:
+        found.setdefault(tag, {
+            'tag': tag, 'local_count': 0, 'dated_count': 0, 'post_date': None,
+        })
+    return found
+
+
+async def tag_kinds(tags: list[str]) -> dict[str, str]:
+    """``kind`` каждого тега: категория ``tag_category_members``, иначе строка
+    ``artist_feeds``, иначе ``artist``.
+
+    Категория выигрывает, потому что она отвечает на вопрос «что это за тег
+    сейчас»; сохранённая закладка нужна только для тега, о котором категории
+    ничего не известно. Значение вне трёх выбираемых категорий не выдумывается:
+    ``normalize_kind`` сводит его к ``artist``.
+    """
+    wanted = [normalize_tag(tag) for tag in tags if normalize_tag(tag)]
+    if not wanted:
+        return {}
+    marks, params = _tag_marks(wanted)
+    async with get_async_session() as session:
+        category_rows = (await session.execute(
+            text(
+                'SELECT LOWER(tag_name), LOWER(category) FROM tag_category_members '
+                f'WHERE LOWER(tag_name) IN ({marks})'
+            ),
+            params,
+        )).fetchall()
+        saved_rows = (await session.execute(
+            text(
+                'SELECT tag, kind FROM artist_feeds '
+                f'WHERE tag IN ({marks})'
+            ),
+            params,
+        )).fetchall()
+
+    kinds: dict[str, str] = {}
+    for tag, kind in saved_rows:
+        kinds[normalize_tag(tag)] = normalize_kind(kind)
+    for tag, category in category_rows:
+        value = str(category or '').strip().lower()
+        if value in WALL_CATEGORIES:
+            kinds[normalize_tag(tag)] = value
+    return {tag: kinds.get(tag, DEFAULT_KIND) for tag in wanted}
+
 
 
 async def list_feeds() -> dict:
@@ -255,11 +374,13 @@ async def list_feeds() -> dict:
     }
 
 
-async def add_feed(tag: str) -> None:
+async def add_feed(tag: str, kind: str = DEFAULT_KIND) -> None:
     """Добавить ручную строку в конец ручного блока. Идемпотентно.
 
     ``INSERT OR IGNORE`` — потому что единственный конфликт здесь и есть
     повторное добавление (UNIQUE ``tag``), а оно должно быть no-op, а не 500.
+    Поэтому повторное добавление НЕ перезаписывает ``kind`` существующей
+    закладки: тип выбирают один раз, вместе с тегом.
     """
     async with get_async_session() as session:
         position = (await session.execute(
@@ -267,10 +388,15 @@ async def add_feed(tag: str) -> None:
         )).scalar_one()
         await session.execute(
             text(
-                'INSERT OR IGNORE INTO artist_feeds (tag, position, enabled, created_at) '
-                'VALUES (:tag, :position, 1, :created_at)'
+                'INSERT OR IGNORE INTO artist_feeds (tag, position, enabled, created_at, kind) '
+                'VALUES (:tag, :position, 1, :created_at, :kind)'
             ),
-            {'tag': tag, 'position': position, 'created_at': int(time.time())},
+            {
+                'tag': tag,
+                'position': position,
+                'created_at': int(time.time()),
+                'kind': normalize_kind(kind),
+            },
         )
         await session.commit()
 
@@ -313,15 +439,16 @@ async def move_feed(tag: str, delta: int) -> bool:
     return True
 
 
-async def mutate_feed(tag: str, action: str) -> bool:
+async def mutate_feed(tag: str, action: str, kind: str = DEFAULT_KIND) -> bool:
     """Единая точка мутации: ``add`` / ``remove`` / ``up`` / ``down``.
 
     ``False`` означает «ручной строки с таким тегом нет» — так ``remove`` и
     перестановки отвечают на артиста, который показан только вычислением.
-    ``add`` всегда ``True`` (в том числе когда строка уже была).
+    ``add`` всегда ``True`` (в том числе когда строка уже была). ``kind``
+    читается только у ``add``; остальные действия его не трогают.
     """
     if action == 'add':
-        await add_feed(tag)
+        await add_feed(tag, kind)
         return True
     if action == 'remove':
         return await remove_feed(tag)

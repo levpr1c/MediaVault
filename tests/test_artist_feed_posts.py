@@ -639,3 +639,294 @@ def test_feed_endpoint_clamps_limit_and_defaults_sources(auth_client, boundary, 
         'rule34': {'ok': True, 'got': 1},
     }
     assert {site for site, _ in calls} == {'danbooru', 'rule34'}
+
+
+# ── the wall: several tags mixed, each with its own boundary ───────────────
+
+
+@pytest.fixture
+def wall_meta(monkeypatch):
+    """Patch the wall's DB half (``tag_stats`` / ``tag_kinds``)."""
+
+    def _set(boundaries: dict[str, int | None], kinds: dict[str, str] | None = None):
+        async def fake_stats(tags):
+            return {
+                tag: {
+                    'tag': tag,
+                    'local_count': 1 if boundaries.get(tag) else 0,
+                    'dated_count': 1 if boundaries.get(tag) else 0,
+                    'post_date': boundaries.get(tag),
+                }
+                for tag in tags
+            }
+
+        async def fake_kinds(tags):
+            return {tag: (kinds or {}).get(tag, 'artist') for tag in tags}
+
+        monkeypatch.setattr(afp, 'tag_stats', fake_stats)
+        monkeypatch.setattr(afp, 'tag_kinds', fake_kinds)
+
+    return _set
+
+
+@pytest.fixture
+def wall_fetch(monkeypatch):
+    """Patch one page fetch, keyed by ``(tag, site)``; returns the call log.
+
+    ``pages`` maps ``{(tag, site): {page: [posts]}}``; a missing page is a short
+    (empty) page, i.e. that pair has nothing left inside its tag's boundary.
+    """
+    calls: list[tuple[str, str, int, int | None]] = []
+
+    def _install(pages: dict, *, exhausted: dict | None = None,
+                 undated: dict | None = None, raises: dict | None = None):
+        async def fake(site, tag, page, limit, boundary_date, settings):
+            calls.append((site, tag, page, boundary_date))
+            if raises and (tag, site) in raises:
+                raise raises[(tag, site)]
+            posts = list((pages.get((tag, site)) or {}).get(page, []))
+            done = (exhausted or {}).get((tag, site), not posts)
+            return posts, done, (undated or {}).get((tag, site), 0)
+
+        monkeypatch.setattr(afp, '_fetch_page', fake)
+        return calls
+
+    return _install
+
+
+def _wall_tag(name: str) -> str:
+    return f'zzwall_{name}'
+
+
+async def test_wall_mixes_tags_and_a_post_matching_two_appears_once(
+    settings, wall_meta, wall_fetch,
+):
+    """Given two selected tags, Then one post answering both is ONE card.
+
+    This is the core of «они смешиваются, а не фильтруют»: the post is not
+    duplicated, and ``matched_tags`` says every selected tag it satisfied.
+    """
+    settings()
+    first, second = _wall_tag('artist'), _wall_tag('copyright')
+    wall_meta({first: 100, second: 100}, kinds={first: 'artist', second: 'copyright'})
+    wall_fetch({
+        (first, 'danbooru'): {1: [_post('danbooru', '1', 900), _post('danbooru', '2', 800)]},
+        (second, 'danbooru'): {1: [_post('danbooru', '1', 900), _post('danbooru', '3', 700)]},
+    })
+
+    result = await afp.wall_posts([first, second], ['danbooru'], limit=10)
+
+    assert [post['id'] for post in result['posts']] == ['1', '2', '3']
+    by_id = {post['id']: post for post in result['posts']}
+    assert by_id['1']['matched_tags'] == [first, second]
+    assert by_id['2']['matched_tags'] == [first]
+    assert by_id['3']['matched_tags'] == [second]
+    # The merged list is ordered by date across tags, not grouped by tag.
+    assert [post['post_date'] for post in result['posts']] == [900, 800, 700]
+    assert result['per_source'] == {'danbooru': {'ok': True, 'got': 3}}
+
+
+async def test_wall_respects_a_different_boundary_per_tag(settings, wall_meta, wall_fetch):
+    """One tag cut at 2026-11-08, another at 2026-10-21 → both are respected.
+
+    The boundary travels into the per-source fetch as that tag's own date, so a
+    source that supports ``date:>=`` is cut at two different points in the same
+    page — not at one shared boundary.
+    """
+    settings()
+    first, second = _wall_tag('a'), _wall_tag('b')
+    newest, older = 1_762_560_000, 1_761_000_000
+    wall_meta({first: newest, second: older})
+    calls = wall_fetch({
+        (first, 'danbooru'): {1: [_post('danbooru', '1', newest + 10)]},
+        (second, 'danbooru'): {1: [_post('danbooru', '2', older + 10)]},
+    })
+
+    result = await afp.wall_posts([first, second], ['danbooru'], limit=10)
+
+    seen = {tag: boundary for _site, tag, _page, boundary in calls}
+    assert seen == {first: newest, second: older}
+    assert result['tags'] == [
+        {'tag': first, 'kind': 'artist',
+         'boundary': {'post_date': newest, 'source': 'library'}},
+        {'tag': second, 'kind': 'artist',
+         'boundary': {'post_date': older, 'source': 'library'}},
+    ]
+    assert [post['id'] for post in result['posts']] == ['1', '2']
+
+
+async def test_wall_drops_a_tag_without_a_dated_local_file(
+    settings, wall_meta, wall_fetch,
+):
+    """«Тогда, наверное, не показывать ничего»: no dated file → not asked at all.
+
+    There is no source-side fallback on the wall, so the tag is absent from the
+    fetch, from the cursor and from the posts — but it is still REPORTED with
+    ``source: 'none'`` so the page can explain the silence.
+    """
+    settings()
+    live, dead = _wall_tag('live'), _wall_tag('dead')
+    wall_meta({live: 100, dead: None})
+    calls = wall_fetch({(live, 'danbooru'): {1: [_post('danbooru', '1', 900)]}})
+
+    result = await afp.wall_posts([live, dead], ['danbooru'], limit=10)
+
+    assert {tag for _site, tag, _page, _boundary in calls} == {live}
+    assert calls[0][:3] == ('danbooru', live, 1)
+    assert result['posts'][0]['id'] == '1'
+    assert result['tags'][1] == {
+        'tag': dead, 'kind': 'artist', 'boundary': {'post_date': None, 'source': 'none'},
+    }
+    assert result['per_source'] == {'danbooru': {'ok': True, 'got': 1}}
+
+
+async def test_wall_cursor_continues_each_tag_source_pair(settings, wall_meta, wall_fetch):
+    """Continuation re-reads at most the page each pair stopped on."""
+    settings()
+    first, second = _wall_tag('c1'), _wall_tag('c2')
+    wall_meta({first: 10, second: 10})
+    calls = wall_fetch({
+        (first, 'danbooru'): {
+            1: [_post('danbooru', 'd1', 100), _post('danbooru', 'd2', 90)],
+            2: [_post('danbooru', 'd4', 50)],
+        },
+        (second, 'danbooru'): {
+            1: [_post('danbooru', 'd3', 95)],
+            2: [_post('danbooru', 'd5', 40)],
+        },
+    })
+
+    first_page = await afp.wall_posts([first, second], ['danbooru'], limit=3)
+    assert [post['id'] for post in first_page['posts']] == ['d1', 'd3', 'd2']
+    assert first_page['next_cursor'] is not None
+    assert calls == [
+        ('danbooru', first, 1, 10),
+        ('danbooru', second, 1, 10),
+    ]
+
+    second_page = await afp.wall_posts(
+        [first, second], ['danbooru'], limit=3, cursor=first_page['next_cursor'],
+    )
+
+    # Neither pair re-reads page 1: both continue at page 2.
+    assert [call[:3] for call in calls[2:4]] == [
+        ('danbooru', first, 2),
+        ('danbooru', second, 2),
+    ]
+    assert not [call for call in calls[2:] if call[2] == 1]
+    assert [post['id'] for post in second_page['posts']] == ['d4', 'd5']
+    assert not {post['id'] for post in first_page['posts']} & {
+        post['id'] for post in second_page['posts']
+    }
+
+
+async def test_wall_failing_pairs_are_isolated_per_source(settings, wall_meta, wall_fetch):
+    """A dead pair costs its entry in ``per_source``; the other tag still renders."""
+    settings()
+    good, bad = _wall_tag('good'), _wall_tag('bad')
+    wall_meta({good: 10, bad: 10})
+    wall_fetch(
+        {(good, 'danbooru'): {1: [_post('danbooru', '1', 900)]}},
+        raises={(bad, 'danbooru'): RuntimeError('boom')},
+    )
+
+    result = await afp.wall_posts([good, bad], ['danbooru'], limit=10)
+
+    assert [post['id'] for post in result['posts']] == ['1']
+    assert result['per_source'] == {'danbooru': {'ok': True, 'got': 1, 'failed_tags': 1}}
+
+
+async def test_wall_source_that_fails_for_every_tag_is_ok_false(settings, wall_meta, wall_fetch):
+    settings()
+    tag = _wall_tag('only')
+    wall_meta({tag: 10})
+    wall_fetch({}, raises={(tag, 'rule34'): RuntimeError('boom')})
+
+    result = await afp.wall_posts([tag], ['rule34'], limit=10)
+
+    assert result['posts'] == []
+    assert result['per_source'] == {'rule34': {'ok': False, 'reason': 'boom'}}
+
+
+async def test_wall_cursor_is_the_same_opaque_format_as_a_feed():
+    token = afp.encode_cursor({'danbooru' + '\x1f' + 'tag': {'page': 2, 'offset': 1}},
+                              1_700_000_000, ['danbooru' + '\x1f' + 'tag'])
+    decoded = afp.decode_cursor(token)
+    assert decoded['sources'] == {'danbooru\x1ftag': {'page': 2, 'offset': 1}}
+
+
+# ── wall route ─────────────────────────────────────────────────────────────
+
+
+def test_wall_endpoint_requires_auth(client):
+    assert client.get('/api/new/wall?tags=fern').status_code == 401
+
+
+def test_wall_endpoint_returns_the_contract_shape(auth_client, settings, wall_meta, wall_fetch):
+    settings()
+    tag = _wall_tag('route')
+    wall_meta({tag: 10}, kinds={tag: 'character'})
+    wall_fetch({(tag, 'danbooru'): {1: [_post('danbooru', '1', 900)]}})
+
+    response = auth_client.get(f'/api/new/wall?tags={tag}&sources=danbooru&limit=5')
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {'tags', 'posts', 'next_cursor', 'per_source'}
+    assert body['tags'] == [{
+        'tag': tag, 'kind': 'character',
+        'boundary': {'post_date': 10, 'source': 'library'},
+    }]
+    assert set(body['posts'][0]) == {
+        'id', 'source', 'post_date', 'thumb', 'file_url', 'page_url', 'tags',
+        'already_local', 'date_known', 'matched_tags',
+    }
+    assert body['posts'][0]['matched_tags'] == [tag]
+
+
+def test_wall_endpoint_requires_at_least_one_tag(auth_client):
+    response = auth_client.get('/api/new/wall?tags=')
+    assert response.status_code == 400
+    assert response.json() == {'error': 'tags_required'}
+
+
+def test_wall_endpoint_caps_the_tag_count(auth_client):
+    tags = ','.join(_wall_tag(f'n{n}') for n in range(afp.MAX_WALL_TAGS + 1))
+    response = auth_client.get(f'/api/new/wall?tags={tags}')
+    assert response.status_code == 400
+    assert response.json() == {'error': 'too_many_tags'}
+
+
+def test_wall_endpoint_rejects_a_broken_cursor(auth_client, settings, wall_meta):
+    settings()
+    wall_meta({_wall_tag('cur'): 10})
+    response = auth_client.get(f'/api/new/wall?tags={_wall_tag("cur")}&cursor=not-a-cursor')
+    assert response.status_code == 400
+    assert response.json() == {'error': 'invalid_cursor'}
+
+
+def test_wall_endpoint_with_no_dated_tag_asks_no_source(auth_client):
+    """A real (unpatched) boundary pass: no dated local file → zero requests.
+
+    This is the owner's «не показывать ничего» wired end to end: the tag is
+    reported with ``source: 'none'``, ``posts`` is empty, and ``per_source``
+    has an entry for every requested site with ``got: 0`` — no source was asked.
+    """
+    tag = _wall_tag('nodated')
+    afp.clear_feed_cache()
+
+    response = auth_client.get(f'/api/new/wall?tags={tag}&sources=danbooru,rule34')
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body['tags'] == [{
+        'tag': tag, 'kind': 'artist',
+        'boundary': {'post_date': None, 'source': 'none'},
+    }]
+    assert body['posts'] == []
+    assert body['next_cursor'] is None
+    assert body['per_source'] == {
+        'danbooru': {'ok': True, 'got': 0},
+        'rule34': {'ok': True, 'got': 0},
+    }
+    afp.clear_feed_cache()

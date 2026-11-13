@@ -44,6 +44,14 @@ request time), ``offset`` is how many posts of that page the previous call
 already emitted, and ``last`` is the date of the last emitted post. The next
 call therefore continues where each source stopped — it re-reads at most the
 last page of a source, never page 1 of everything.
+
+## The wall (``wall_posts``)
+
+The same per-source fetchers and the same date-merge serve the mixed wall: several
+selected tags (artist / copyright / character) whose posts MIX instead of filtering
+each other, each tag cut at its OWN library boundary. One request per
+``(tag, source)`` pair — no site can OR tags in one query — so the per-page request
+count is ``active_tags × sources`` (plus bounded refills); see ``wall_posts``.
 """
 
 from __future__ import annotations
@@ -63,7 +71,15 @@ from .. import state as _state
 from ..config import API_DELAY, load_settings
 from ..database import get_async_session
 from ..logging_setup import get_logger
-from .artist_feeds import MAX_TAG_LENGTH, boundary_payload, list_feeds, normalize_tag
+from .artist_feeds import (
+    DEFAULT_KIND,
+    MAX_TAG_LENGTH,
+    boundary_payload,
+    list_feeds,
+    normalize_tag,
+    tag_kinds,
+    tag_stats,
+)
 from .search_v2 import parse_created_at
 
 log = get_logger(__name__)
@@ -109,6 +125,21 @@ SOURCE_TIMEOUT = 20.0
 #: Cached per (tag, sources, cursor, limit) in the shared ``state.api_cache``
 #: (5-minute TTL, cleared on a settings write — the same cache tagfetch uses).
 CACHE_PREFIX = 'artistfeed'
+
+#: The wall («Что нового» as ONE mixed wall of tags) honours at most this many
+#: tags per request. It is the fan-out bound, and it is a real cost: every
+#: active tag costs one request PER SOURCE, because no supported site can OR
+#: several tags in one query (see ``wall_posts``).
+MAX_WALL_TAGS = 8
+
+#: Wall pages live in the SAME ``state.api_cache`` under their own prefix, so a
+#: settings write clears them together with the per-artist pages.
+WALL_CACHE_PREFIX = 'artistwall'
+
+#: Cursor pair separator. Tag names never contain U+001F, and the flat
+#: ``{site<US>tag: {page, offset}}`` map keeps the wall on the SAME cursor
+#: encoder/decoder as one artist's feed — a wall cursor is not a second format.
+_WALL_KEY_SEP = '\x1f'
 
 #: ``files.name`` convention: a downloaded file starts with the post's md5.
 _LOCAL_NAME_WIDTH = 32
@@ -389,6 +420,17 @@ def clear_feed_cache() -> None:
 
 def _cache_key(tag: str, sources: list[str], limit: int, cursor: str | None) -> str:
     return f'{CACHE_PREFIX}:{tag}:{",".join(sources)}:{limit}:{cursor or ""}'
+
+
+def _wall_key(site: str, tag: str) -> str:
+    """Cursor key of one ``(source, tag)`` pair — flat, like a single feed."""
+    return f'{site}{_WALL_KEY_SEP}{tag}'
+
+
+def _wall_cache_key(tags: list[str], sources: list[str], limit: int,
+                    cursor: str | None) -> str:
+    return (f'{WALL_CACHE_PREFIX}:{",".join(tags)}:'
+            f'{",".join(sources)}:{limit}:{cursor or ""}')
 
 
 # ── Per-source fetch ───────────────────────────────────────────────────────
@@ -810,6 +852,291 @@ async def feed_posts(
         '[ArtistFeed] page',
         tag=tag[:80],
         sources=sources,
+        posts=len(posts),
+        cursor_continues=bool(next_cursor),
+    )
+    return response
+
+
+# ── The wall: several tags mixed (OR), each with its own boundary ──────────
+
+
+async def wall_posts(
+    tags: list[str],
+    sources: list[str] | None = None,
+    limit: int = DEFAULT_LIMIT,
+    cursor: str | None = None,
+) -> dict:
+    """ONE page of the mixed wall: every selected tag's new posts, mixed.
+
+    ## Why one request per tag per source, and what that costs
+
+    «Смешиваются, а не фильтруют» means the reader's tags are an OR. No
+    supported site can express it in one query: ``danbooru``'s ``a b`` is AND,
+    ``rule34``/``gelbooru``/``realbooru`` treat a space as AND too, and a
+    metatag-OR is not portable across the six clients. So the honest shape is
+    one request per ``(tag, source)`` pair, and the cost is stated rather than
+    hidden:
+
+        first page of one wall request = len(active_tags) × len(sources)
+
+    With the defaults (2 sources) and the cap ``MAX_WALL_TAGS = 8`` that is at
+    most 16 concurrent requests, each under its own ``SOURCE_TIMEOUT``; a
+    refill (only when the page is short) adds at most
+    ``(MAX_PAGES_PER_REQUEST - 1)`` more per pair. The cursor carries each
+    pair's page/offset, so a continuation does not re-read page 1 of anything.
+
+    ## Boundaries are PER TAG, and a dateless tag is dropped
+
+    Each tag keeps its own ``MAX(files.post_date)`` among the owner's local
+    files (``artist_feeds.tag_stats`` — one recursive CSV pass for the whole
+    tag set). A tag whose ``boundary.source == 'none'`` is removed from the
+    fetch AND from the cursor entirely, because the owner's call is «тогда,
+    наверное, не показывать ничего» — there is no source-side fallback on the
+    wall. It is still reported in ``tags`` with ``source: 'none'`` so the page
+    can explain the silence instead of pretending the tag was never chosen.
+
+    ## Response
+
+        {tags: [{tag, kind, boundary}], posts: [...], next_cursor,
+         per_source: {site: {ok, got, undated?, failed_tags?} | {ok: false, reason}}}
+
+    A post that answers several selected tags appears ONCE; ``matched_tags``
+    names every selected tag it answered. ``already_local`` and the date flags
+    are the same per-post contract as the single-feed page.
+    """
+    selected: list[str] = []
+    for raw in tags or []:
+        tag = normalize_tag(raw)
+        if tag and tag not in selected:
+            selected.append(tag)
+    if not selected:
+        raise ValueError('tags_required')
+    if any(len(tag) > MAX_TAG_LENGTH for tag in selected):
+        raise ValueError('tag_too_long')
+    if len(selected) > MAX_WALL_TAGS:
+        raise ValueError('too_many_tags')
+
+    sources = list(sources or DEFAULT_SOURCES) or list(DEFAULT_SOURCES)
+    try:
+        limit = int(limit or DEFAULT_LIMIT)
+    except (TypeError, ValueError):
+        limit = DEFAULT_LIMIT
+    limit = max(1, min(limit, MAX_LIMIT))
+
+    key = _wall_cache_key(selected, sources, limit, cursor)
+    cached = _state.api_cache.get(key)
+    if cached is not None:
+        log.debug('[ArtistWall] cache HIT', tags=len(selected), cursor=bool(cursor))
+        return cached
+
+    stats = await tag_stats(selected)
+    boundaries = {
+        tag: boundary_payload(stats.get(tag, {}).get('post_date')) for tag in selected
+    }
+    kinds = await tag_kinds(selected)
+    # «нет датированного файла — не показывать ничего»: such a tag never reaches
+    # a source and never enters the cursor.
+    active_tags = [tag for tag in selected if boundaries[tag]['source'] == 'library']
+
+    try:
+        decoded = decode_cursor(cursor) if cursor else None
+    except ValueError as exc:
+        raise ValueError('invalid_cursor') from exc
+
+    saved_states = (decoded or {}).get('sources') or {}
+    covered = set((decoded or {}).get('requested') or [])
+    states: dict[tuple[str, str], dict | None] = {}
+    requested_keys: list[str] = []
+    for tag in active_tags:
+        for site in sources:
+            pair = (tag, site)
+            pair_key = _wall_key(site, tag)
+            requested_keys.append(pair_key)
+            if pair_key in saved_states:
+                states[pair] = saved_states[pair_key]
+            elif pair_key in covered:
+                # Asked last time and absent from the continuation: that pair
+                # gave everything it had inside its tag's boundary.
+                states[pair] = None
+            else:
+                # A brand-new tag/source starts at page 1 (it was selected after
+                # the first page).
+                states[pair] = {'page': 1, 'offset': 0}
+
+    # Registry identity, before any HTTP.
+    per_source_errors: dict[str, dict] = {}
+    for site in sources:
+        if get_source(site) is None:
+            per_source_errors[site] = {'ok': False, 'reason': 'unknown_source'}
+        elif site not in SUPPORTED_SOURCES:
+            per_source_errors[site] = {'ok': False, 'reason': 'unsupported_source'}
+        else:
+            continue
+        for tag in active_tags:
+            states[(tag, site)] = None
+
+    settings = load_settings()
+    pairs: list[tuple[str, str]] = [
+        (tag, site) for tag in active_tags for site in sources
+        if states[(tag, site)] is not None
+    ]
+
+    got: dict[str, int] = dict.fromkeys(sources, 0)
+    undated: dict[str, int] = {}
+    failures: dict[str, list[str]] = {site: [] for site in sources}
+    succeeded: dict[str, bool] = dict.fromkeys(sources, False)
+    next_states: dict[str, dict] = {}
+
+    if pairs:
+        fetched = await asyncio.gather(*(
+            _safe_fetch(
+                site, tag, states[(tag, site)]['page'], limit,
+                boundaries[tag]['post_date'], settings,
+            )
+            for tag, site in pairs
+        ))
+        queues: dict[tuple[str, str], list[dict]] = {}
+        exhausted: dict[tuple[str, str], bool] = {}
+        pages_done: dict[tuple[str, str], int] = {}
+        page_sizes: dict[tuple[str, str], int] = {}
+
+        for pair, (page_posts, done, page_undated, reason) in zip(pairs, fetched, strict=True):
+            tag, site = pair
+            pages_done[pair] = 1
+            if reason is not None:
+                failures[site].append(reason)
+                states[pair] = None
+                continue
+            succeeded[site] = True
+            page_sizes[pair] = len(page_posts)
+            if page_undated:
+                undated[site] = undated.get(site, 0) + page_undated
+            exhausted[pair] = done
+            queues[pair] = page_posts[states[pair]['offset']:]
+
+        by_key: dict[tuple[str, str], dict] = {}
+        emitted: list[dict] = []
+        while len(emitted) < limit:
+            pick: tuple[str, str] | None = None
+            for pair, queue in queues.items():
+                if not queue:
+                    continue
+                if pick is None or _sort_key(queue[0]) > _sort_key(queues[pick][0]):
+                    pick = pair
+            if pick is None:
+                # No queue has a post. Pull ONE more page from any pair that has
+                # more, within this request's per-pair budget.
+                more = False
+                for pair in pairs:
+                    tag, site = pair
+                    state = states.get(pair)
+                    if state is None or queues.get(pair) or exhausted.get(pair, True):
+                        continue
+                    if pages_done.get(pair, 0) >= MAX_PAGES_PER_REQUEST:
+                        continue
+                    await asyncio.sleep(API_DELAY)
+                    next_page = state['page'] + 1
+                    page_posts, done, page_undated, reason = await _safe_fetch(
+                        site, tag, next_page, limit,
+                        boundaries[tag]['post_date'], settings,
+                    )
+                    pages_done[pair] = pages_done.get(pair, 0) + 1
+                    if reason is not None:
+                        failures[site].append(reason)
+                        states[pair] = None
+                        continue
+                    succeeded[site] = True
+                    page_sizes[pair] = len(page_posts)
+                    exhausted[pair] = done
+                    queues[pair] = list(page_posts)
+                    states[pair] = {'page': next_page, 'offset': 0}
+                    if page_undated:
+                        undated[site] = undated.get(site, 0) + page_undated
+                    more = True
+                if not more:
+                    break
+                continue
+
+            post = queues[pick].pop(0)
+            states[pick]['offset'] += 1
+            tag, site = pick
+            ident = (post['source'], post['id'])
+            existing = by_key.get(ident)
+            if existing is not None:
+                # The same post answered another selected tag: one card, and
+                # matched_tags accumulates every tag it satisfied.
+                if tag not in existing['matched_tags']:
+                    existing['matched_tags'].append(tag)
+                continue
+            entry = dict(post)
+            entry['matched_tags'] = [tag]
+            by_key[ident] = entry
+            emitted.append(entry)
+            got[site] = got.get(site, 0) + 1
+        posts = emitted
+
+        for pair in pairs:
+            state = states.get(pair)
+            if state is None or exhausted.get(pair):
+                continue
+            if state['offset'] >= page_sizes.get(pair, 0):
+                next_states[_wall_key(pair[1], pair[0])] = {
+                    'page': state['page'] + 1, 'offset': 0,
+                }
+            else:
+                next_states[_wall_key(pair[1], pair[0])] = {
+                    'page': state['page'], 'offset': state['offset'],
+                }
+    else:
+        posts = []
+
+    await mark_already_local(posts)
+
+    per_source: dict[str, dict] = {}
+    for site in sources:
+        if site in per_source_errors:
+            entry = dict(per_source_errors[site])
+        elif failures[site] and not succeeded[site]:
+            entry = {'ok': False, 'reason': failures[site][0]}
+        else:
+            entry = {'ok': True, 'got': got.get(site, 0)}
+            if failures[site]:
+                entry['failed_tags'] = len(failures[site])
+        if undated.get(site):
+            entry['undated'] = undated[site]
+        per_source[site] = entry
+
+    next_cursor = (
+        encode_cursor(
+            next_states,
+            posts[-1]['post_date'] if posts else None,
+            requested_keys,
+            None,
+        )
+        if next_states
+        else None
+    )
+    response = {
+        'tags': [
+            {
+                'tag': tag,
+                'kind': kinds.get(tag, DEFAULT_KIND),
+                'boundary': boundaries[tag],
+            }
+            for tag in selected
+        ],
+        'posts': posts,
+        'next_cursor': next_cursor,
+        'per_source': per_source,
+    }
+    _state.api_cache[key] = response
+    log.info(
+        '[ArtistWall] page',
+        tags=len(selected),
+        active_tags=len(active_tags),
+        sources=sources,
+        requests=len(pairs),
         posts=len(posts),
         cursor_continues=bool(next_cursor),
     )

@@ -948,6 +948,7 @@
     },
     "gallery": {
       "searchLabel": "Search",
+      "searchPlaceholder": "Search tag…",
       "searchClear": "Clear search",
       "searchSuggest": "Tag suggestions",
       "suggestionFiltered": "Already filtering — choose to remove",

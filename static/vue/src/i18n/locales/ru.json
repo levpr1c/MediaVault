@@ -948,6 +948,7 @@
     },
     "gallery": {
       "searchLabel": "Поиск",
+      "searchPlaceholder": "Поиск тега…",
       "searchClear": "Очистить поиск",
       "searchSuggest": "Варианты тегов",
       "suggestionFiltered": "Уже в фильтре — нажмите, чтобы убрать",

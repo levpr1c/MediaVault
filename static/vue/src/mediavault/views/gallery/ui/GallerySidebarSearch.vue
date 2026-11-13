@@ -67,6 +67,7 @@
 // menu that waited for the store would lag the reader's own typing by 300ms.
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { PhMagnifyingGlass } from '@phosphor-icons/vue'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { t } from './gallery-i18n'
 import {
@@ -272,25 +273,46 @@ onBeforeUnmount(cancelPending)
   <div class="gsb-block">
     <div class="gsb-field" data-testid="sidebar-search-row">
       <div class="gsb-row" role="group" :aria-label="t('mv.gallery.searchLabel')">
-        <input
-          ref="inputRef"
-          class="gsb-input"
-          data-testid="sidebar-search"
-          type="search"
-          name="q"
-          autocomplete="off"
-          role="combobox"
-          aria-autocomplete="list"
-          :aria-label="t('mv.gallery.searchLabel')"
-          :value="draft"
-          :aria-expanded="panelOpen"
-          :aria-controls="LISTBOX_ID"
-          :aria-activedescendant="activeId()"
-          :placeholder="t('mv.gallery.searchLabel')"
-          @input="onInput"
-          @keydown="onKeydown"
-          @blur="closePanel"
-        />
+        <!--
+          The magnifier, LEADING and decorative. It is inside a positioned
+          wrapper rather than in the row, so it overlays the field's own
+          `padding-left` instead of taking width from it — the input keeps the
+          whole row, which is what lets the clear button appear without the
+          field's text column moving.
+
+          `pointer-events: none` (in the sheet) is the whole contract: a click on
+          the glyph must land on the input. `aria-hidden` is the other half — the
+          field already has an accessible name, and a decorative icon read twice
+          ("magnifying glass, Search, edit text") is noise.
+        -->
+        <div class="gsb-input-wrap">
+          <PhMagnifyingGlass
+            class="gsb-icon"
+            :size="15"
+            weight="bold"
+            aria-hidden="true"
+            focusable="false"
+          />
+          <input
+            ref="inputRef"
+            class="gsb-input"
+            data-testid="sidebar-search"
+            type="search"
+            name="q"
+            autocomplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-label="t('mv.gallery.searchLabel')"
+            :value="draft"
+            :aria-expanded="panelOpen"
+            :aria-controls="LISTBOX_ID"
+            :aria-activedescendant="activeId()"
+            :placeholder="t('mv.gallery.searchPlaceholder')"
+            @input="onInput"
+            @keydown="onKeydown"
+            @blur="closePanel"
+          />
+        </div>
         <button
           v-if="draft !== ''"
           class="gsb-clear"
@@ -448,11 +470,12 @@ onBeforeUnmount(cancelPending)
 </template>
 
 <style scoped>
-/* Geometry is `GallerySearchField.vue` from the reference, unchanged: `gap: 4px`,
-   `padding: 6px 8px`, 12px text, a 12px clear glyph, `padding: 5px 8px` on the
-   clear button, and `outline: 2px solid …; outline-offset: -1px` on the input.
-   Colours map onto the M3 tokens; the reference's `--accent` ring is
-   `--v2c-primary` here.
+/* Geometry is `GallerySearchField.vue` from the reference, with THREE owner
+   changes on top of it (2026-11-14): the pill radius, the leading magnifier and
+   the type. Unchanged from the reference: `gap: 4px`, `padding: 6px 8px` on the
+   clear button, a 12px clear glyph, and `outline: 2px solid …; outline-offset:
+   -1px` on the input. Colours map onto the M3 tokens; the reference's `--accent`
+   ring is `--v2c-primary` here.
 
    No `margin: 0` anywhere: tokens.css's reset already zeroes every margin, so the
    reference's "load-bearing" `margin: 0` on the note is dead code in this build. */
@@ -473,19 +496,72 @@ onBeforeUnmount(cancelPending)
 }
 
 .gsb-input {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
-  padding: 6px 8px;
-  font-size: 12px;
+  /* 30px on the left is the ICON's column, not spacing: 9px inset + 15px glyph
+     + 6px before the first character. Stated as padding and not as a sibling
+     box so the field keeps the row's full width and the clear button can appear
+     without the text column shifting. */
+  padding: 6px 8px 6px 30px;
+  /* ONE STEP UP FROM THE REFERENCE, both axes (owner, 2026-11-14:
+     «шрифт очень херовый — сделал бы потолще чуть-чуть»). The reference's 12px
+     at 400 read thin next to the 12px/500 chips below it, in a field whose
+     whole job is a tag name. 13px at 500 keeps it on the panel's weight ladder
+     (chips are 500, headings 700) instead of inventing a 600. */
+  font-size: 13px;
+  font-weight: 500;
   font-family: inherit;
   color: var(--v2c-on-surface);
   background: var(--v2c-surface-container);
   border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  border-radius: 4px;
+  /* THE HEADER PILL'S RADIUS, not a new number. Measured live in Firefox at
+     1440×900 on 2026-11-14: every pill in the header strip and every control in
+     the toolbar computes `border-radius: 8px` (`.app-btn` and `.gv-btn` both read
+     `--radius-sm` through `corners.css`), so this reads the SAME token rather
+     than the literal that would drift from it. 8px, NOT a full round: no pill in
+     this build is a `9999px` capsule — that value is banned outright and counted
+     at zero by `MediaVaultCorners.test.ts`. */
+  border-radius: var(--radius-sm, 8px);
   appearance: none;
 }
 
+/* ---------- the field's icon ----------
+   Overlaid, never in flow: an icon in the flex row would take its 15px out of
+   the input's own width, so the field would be 15px narrower than the one the
+   row was sized for.
+
+   `pointer-events: none` is the contract, not a nicety — the glyph sits on top
+   of the input's own leading padding, so a click aimed at the box must pass
+   through it and land on the INPUT. Verified with `elementFromPoint` at the
+   glyph's centre in both themes: the topmost element there is the `<input>`.
+
+   Centred by `top/bottom: 0` + `margin: auto 0` rather than by a transform: this
+   file declares no motion, and a static `transform` here would be one more line
+   for `GalleryUiFxMotionGates` to reason about for no gain. */
+.gsb-input-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gsb-icon {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 9px;
+  width: 15px;
+  height: 15px;
+  margin: auto 0;
+  color: var(--v2c-on-surface-variant);
+  pointer-events: none;
+}
+
 .gsb-input::placeholder {
+  /* The field's own weight, inherited: `::placeholder` is a child of the input
+     and takes its `font-weight`, so 500 here would be a second answer to the
+     same question. Measured contrast against `--v2c-surface-container`:
+     5.44:1 dark (`#9395a6` on `#1e2030`), 5.17:1 light (`#62627f` on `#eef0fa`) —
+     both above the 4.5:1 floor for text this size. */
   color: var(--v2c-on-surface-variant);
 }
 

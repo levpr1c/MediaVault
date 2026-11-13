@@ -59,6 +59,22 @@ class _FakeHTTPXResponse:
         return None
 
 
+class _FakeHTTPXStream:
+    """`download_post.fetch_original` shape: status + url + async byte stream."""
+
+    status_code = 200
+    url = 'https://img.joyreactor.cc/pics/post/full/probe.jpg'
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def aiter_bytes(self, chunk_size=8192):
+        yield b'fake-image-bytes'
+
+
 class _FakeHTTPXClient:
     """Stands in for httpx.AsyncClient in the download task."""
 
@@ -73,6 +89,9 @@ class _FakeHTTPXClient:
 
     async def get(self, url, headers=None, timeout=None):
         return _FakeHTTPXResponse()
+
+    def stream(self, *args, **kwargs):
+        return _FakeHTTPXStream()
 
 
 class _FakeJRClient:

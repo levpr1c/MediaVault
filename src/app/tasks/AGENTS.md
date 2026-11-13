@@ -20,6 +20,7 @@ pass 2c). Ранняя ревизия этого файла заявляла 288
 | `scan_helpers.py` / `scan_markers.py` | 96 / 133 | Обход ФС + сайдкар-таблицы `auto_scan`/`scan_results` |
 | `content_search*.py` | 34 / 83 / 212 / 195 / 51 / 24 / 47 (`content_search` / `dl_file` / `dl_manga` / `dl_joyreactor` / `manager` / `helpers` / `jr`; 7 файлов, восьмой — `dl_plugin` — удалён) | Фасад над ТРЕМЯ загрузчиками `content_search_dl_*` (`content_search_dl_plugin.py` удалён в pass 2c — он умел качать только через scraper плагина), `content_search_manager`, хелперы, адаптер JoyReactor. Двое из трёх веером через `asyncio.gather(..., return_exceptions=True)` (manga `:108`, joyreactor `:143`), всего одна задача (task) и один `httpx.AsyncClient` на страницу/ассет. Sync `start_background_task` (`:16`) возвращает id `secrets.token_hex(8)` |
 | `tagfetch_gallery.py` / `tagfetch_comics.py` / `tagfetch_comics_enrich.py` | 253 / 351 / 291 | Задачи MD5→тег для галереи / комиксов / обогащения комиксов |
+| `new_feed_download.py` | 66 | Кнопка «Что нового»: `bg_download_wall_post` — тонкая обёртка над `services.download_post.download_post_original` (вход `source/file_url/tags/post_id/post_date/page_url`), ставится через `start_background_task('wall', …)`, то есть прогресс идёт по СУЩЕСТВУЮЩЕМУ `GET /api/content-mgmt/search/task/{id}`. Падение загрузки → `ValueError`, поэтому задача честно `failed` с причиной в `message`. Пишет `source_site`+`post_id`, чем и переключает `already_local` у `services.artist_feed_posts` |
 | `metrics_snapshot.py` / `find_originals.py` | 177 / 95 | метрики: бесконечный `while True`, пишущий `metrics_history` (живая таблица БЕЗ ORM-модели), `stop()` (`:175-177`) — намеренный no-op. find_originals: разрешает `sample_XXX` по MD5, троттлинг 1 с на итерацию (`:56-57`), проверка отмены (`:58-60`) |
 
 ## ПИСАЛЬЩИКИ `width`/`height` — ПОЧЕМУ БЕЗРАЗМЕРНОСТЬ НОРМАЛЬНА
@@ -32,13 +33,15 @@ pass 2c). Ранняя ревизия этого файла заявляла 288
 (`scan_full.py:175`) и клэмпит `Image.MAX_IMAGE_PIXELS` на `100_000_000`, восстанавливая прежнее значение в `finally`
 (`services/media_helpers.py:212`, `:227`).
 
-## ПЯТЬ TODO `db_index` — ЧТО РЕАЛЬНО РАСХОДИТСЯ
+## ТРИ ОСТАВШИХСЯ TODO `db_index` — ЧТО РЕАЛЬНО РАСХОДИТСЯ
 
-Крупнейшая настоящая незавершённая работа в этом репо. Пять одинаковых маркеров `# TODO(db_index): unify with
-services/db_index.index_downloaded_file (different column schema — out of P2 scope)`: `scan_full.py:212`,
-`scan_quick.py:140`, `tagfetch_gallery.py:163`, `tagfetch_comics.py:173`, `services/download_original.py:123`. Цель
+Крупнейшая настоящая незавершённая работа в этом репо. Три одинаковых маркера `# TODO(db_index): unify with
+services/db_index.index_downloaded_file (different column schema — out of P2 scope)`: `scan_full.py:225`,
+`scan_quick.py:142`, `tagfetch_gallery.py:190`. Маркер в `services/download_original.py` закрыт: этот путь теперь пишет строку через
+`services.download_post.index_download` → `index_downloaded_file`, поэтому у оригинала
+появились `source_site`, реальные `width`/`height` и `phash`, которых у него не было. Цель
 `index_downloaded_file` (`services/db_index.py:63`) — INSERT на 12 колонок (`:130`) плюс UPDATE со слиянием тегов (`:112`), который
-`COALESCE`-ом до-заполняет `source_site` (`:120`) и НИКОГДА не коммитит. Пять расходятся тремя путями: НАБОР КОЛОНОК — сканы INSERTят 14
+`COALESCE`-ом до-заполняет `source_site` (`:120`) и НИКОГДА не коммитит. Оставшиеся расходятся тремя путями: НАБОР КОЛОНОК — сканы INSERTят 14
 колонок (12 + `content_rating` + `content_class`), задачи tagfetch INSERTят только 9, значит строка comic-СТРАНИЦЫ, вставленная tagfetch,
 берёт дефолт `folder_type='gallery'` (`alembic/versions/61d7cb7f61ee:65`); РАЗРЕШЕНИЕ САЙТА — `db_index` канонизирует через
 `canonical_source_site()`, сканы используют `infer_site_from_path`; ФОРМА UPDATE — обновляет только `scan_full.py:177`, заменяя целиком
@@ -92,7 +95,7 @@ Traceback teardown при оборванных запросах, описанн�
 - Никогда не превращайте `metrics_snapshot_loop` в one-shot: он спит дольками ≤5 с и перечитывает интервал на каждой дольке, значит
   правки `settings_ops` применяются сразу. Никогда не пере-разбивайте фасады и никогда не направляйте потребителя на `state.scan_progress`,
   не починив обоих читателей выше.
-- Никогда не закрывайте один маркер `TODO(db_index)` изолированно. Унификация означает, что ВСЕ ПЯТЬ приземляются вместе, потому что набор
+- Никогда не закрывайте один маркер `TODO(db_index)` изолированно. Унификация означает, что ВСЕ ТРИ приземляются вместе, потому что набор
   колонок, разрешение сайта и форма UPDATE все расходятся; частичное слияние тихо теряет `content_rating`/`content_class` на
   загрузке или штампует `folder_type='gallery'` на comic-странице.
 - Никогда не пишите выведенный аспект, обрезку или сентинель-размер в задаче: `files` хранит сырые `width`/`height`, а `0` —

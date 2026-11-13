@@ -49,6 +49,11 @@ _SOURCE_FOLDER = {
     # yande.re downloads land in Downloads/Yandere/. `content_classifier.
     # PATH_FOLDER_TO_SITE` maps the folder back, case-insensitively.
     'yandere': 'Yandere',
+    # Canonical site ids resolve to the SAME folder as their raw aliases: a post
+    # saved by the search page (source='dan') and by the «Что нового» wall
+    # (source='danbooru') must not split into two directories. Additive only —
+    # no existing key changed.
+    'rule34': 'Rule34', 'danbooru': 'Danbooru', 'ehentai': 'E-Hentai',
 }
 
 #: Sites whose md5 tag search returns a dated post row (`created_at`). rule34 is

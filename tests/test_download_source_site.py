@@ -96,14 +96,16 @@ def _tmp_settings(tmp_path):
 
 
 class _FakeStreamResp:
+    """The shared `download_post.fetch_original` reads status/url and streams."""
+
+    status_code = 200
+    url = 'http://x/probe.jpg'
+
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *exc_info):
         return False
-
-    def raise_for_status(self):
-        return None
 
     async def aiter_bytes(self, chunk_size=8192):
         yield b'fake-bytes'
@@ -137,7 +139,7 @@ class _FakeMangaResp:
 
 
 class _FakeMangaClient:
-    """httpx.AsyncClient stand-in for the manga twins (api GET + page GET)."""
+    """httpx.AsyncClient stand-in for the manga twins (api GET + stream GET)."""
 
     def __init__(self, *args, **kwargs):
         pass
@@ -150,6 +152,9 @@ class _FakeMangaClient:
 
     async def get(self, *args, **kwargs):
         return _FakeMangaResp()
+
+    def stream(self, *args, **kwargs):
+        return _FakeStreamResp()
 
 
 # ── canonical_source_site() ──────────────────────────────────────────────
@@ -258,16 +263,22 @@ async def test_update_unknown_source_leaves_column_untouched(tmp_path):
 # and `.download_manga`) and their two tests were deleted with the synchronous
 # `POST /api/content-mgmt/search/download[-manga]` endpoints: the SPA only calls
 # the `-async` routes, which run `tasks/content_search_dl_{file,manga}`.
+#
+# The indexing half of all three now lives in ONE place —
+# `services/download_post.index_download` — so these tests patch the shared
+# module: that is what proves the call site passes its own `source` through
+# instead of the task carrying a private copy of the write.
 
 
 async def test_single_file_async_twin_passes_raw_source(tmp_path, monkeypatch):
+    from app.services import download_post as shared
     from app.tasks import content_search_dl_file as mod
 
     captured, fake = _index_capture()
-    monkeypatch.setattr(mod, 'index_downloaded_file', fake)
-    monkeypatch.setattr(mod, 'find_file_in_db', _no_existing)
+    monkeypatch.setattr(shared, 'index_downloaded_file', fake)
+    monkeypatch.setattr(shared, 'find_file_in_db', _no_existing)
     monkeypatch.setattr(mod, 'load_settings', lambda: _tmp_settings(tmp_path))
-    monkeypatch.setattr(mod.httpx, 'AsyncClient', _FakeSingleClient)
+    monkeypatch.setattr(shared.httpx, 'AsyncClient', _FakeSingleClient)
 
     res = await mod.bg_download_file('http://x/f.jpg', 'dan', 'tag1', {})
     assert res['tags_saved'] is True
@@ -275,15 +286,17 @@ async def test_single_file_async_twin_passes_raw_source(tmp_path, monkeypatch):
 
 
 async def test_manga_async_twin_passes_nhentai(tmp_path, monkeypatch):
+    from app.services import download_post as shared
     from app.tasks import content_search_dl_manga as mod
 
     captured, fake = _index_capture()
     fake_session = _FakeSession()
-    monkeypatch.setattr(mod, 'index_downloaded_file', fake)
-    monkeypatch.setattr(mod, 'find_file_in_db', _no_existing)
+    monkeypatch.setattr(shared, 'index_downloaded_file', fake)
+    monkeypatch.setattr(shared, 'find_file_in_db', _no_existing)
     monkeypatch.setattr(mod, 'load_settings', lambda: _tmp_settings(tmp_path))
+    monkeypatch.setattr(shared, 'get_async_session', lambda: _FakeSessionCM(fake_session))
     monkeypatch.setattr(mod, 'get_async_session', lambda: _FakeSessionCM(fake_session))
-    monkeypatch.setattr(mod.httpx, 'AsyncClient', _FakeMangaClient)
+    monkeypatch.setattr(shared.httpx, 'AsyncClient', _FakeMangaClient)
 
     res = await mod.bg_download_manga('99', '1', 1, 'T', 'front')
     assert res['ok'] is True
@@ -291,17 +304,18 @@ async def test_manga_async_twin_passes_nhentai(tmp_path, monkeypatch):
 
 
 async def test_joyreactor_twin_passes_joyreactor(tmp_path, monkeypatch):
+    from app.services import download_post as shared
     from app.tasks import content_search_dl_joyreactor as mod
 
     captured, fake = _index_capture()
-    monkeypatch.setattr(mod, 'index_downloaded_file', fake)
-    monkeypatch.setattr(mod, 'find_file_in_db', _no_existing)
+    monkeypatch.setattr(shared, 'index_downloaded_file', fake)
+    monkeypatch.setattr(shared, 'find_file_in_db', _no_existing)
 
     async def _fake_factory(_settings):
         return _FakeJRClient()
 
     monkeypatch.setattr(mod, 'get_joyreactor_client', _fake_factory)
-    monkeypatch.setattr(mod.httpx, 'AsyncClient', _FakeJoyClient)
+    monkeypatch.setattr(shared.httpx, 'AsyncClient', _FakeJoyClient)
 
     res = await mod.bg_download_joyreactor('42', 'T', 'fate', _tmp_settings(tmp_path), mode='files')
     assert res['ok'] is True
@@ -311,7 +325,7 @@ async def test_joyreactor_twin_passes_joyreactor(tmp_path, monkeypatch):
 # ── Twin fakes (module-level so tests stay flat) ─────────────────────────
 
 
-async def _no_existing(_path):
+async def _no_existing(_path, _settings=None):
     return None
 
 
@@ -344,9 +358,28 @@ class _FakeJoyClient:
     async def get(self, *args, **kwargs):
         return _FakeJoyBytesResp()
 
+    def stream(self, *args, **kwargs):
+        return _FakeJoyStreamResp()
+
     @staticmethod
     def _build_slug(post):
         return 'probe'
+
+
+class _FakeJoyStreamResp:
+    """`download_post.fetch_original` shape: status + url + async byte stream."""
+
+    status_code = 200
+    url = 'http://x/pic.jpg'
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return False
+
+    async def aiter_bytes(self, chunk_size=8192):
+        yield b'fake-joy-bytes'
 
 
 class _FakeJoyBytesResp:

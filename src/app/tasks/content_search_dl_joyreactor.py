@@ -1,4 +1,11 @@
-"""bg_download_joyreactor: загрузка поста JoyReactor через GraphQL-клиент."""
+"""bg_download_joyreactor: загрузка поста JoyReactor через GraphQL-клиент.
+
+Мульти-файловый случай: пост — это КАТАЛОГ и N файлов, поэтому здесь остаются
+только те шаги, которых нет и не может быть у одиночной загрузки — каталог
+поста, параллельный ``asyncio.gather`` и ``metadata.json``. Побайтовая загрузка
+и запись строки идут через общий путь ``services.download_post``
+(``fetch_original`` / ``index_download``), чтобы третьей копии не было.
+"""
 
 import asyncio
 import json
@@ -6,12 +13,9 @@ import os
 import re
 import time
 
-import httpx
-from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
-from ..database import find_file_in_db, get_async_session
+from ..config import HTTP_TIMEOUT_MEDIUM
 from ..logging_setup import get_logger
-from ..services.db_index import index_downloaded_file
-from ..services.media_helpers import get_file_type
+from ..services.download_post import fetch_original, index_download, require_storage
 from backends.joyreactor.factory import get_joyreactor_client
 
 log = get_logger(__name__)
@@ -50,11 +54,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     """
     if mode not in ('files', 'set'):
         raise ValueError(f'Invalid JoyReactor download mode "{mode}"')
-    media_dir = settings.get('media_dir', '')
-    if not media_dir:
-        raise ValueError('Media directory not configured')
-    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
-        raise ValueError('storage_empty')
+    media_dir = require_storage(settings)
 
     # ── Fetch post details via GraphQL ──
     client = await get_joyreactor_client(settings)
@@ -87,10 +87,6 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
         target_dir = joy_dir
     os.makedirs(target_dir, exist_ok=True)
 
-    gd = settings.get('gallery_dir', 'Gallery')
-    cd = settings.get('comics_dir', 'Comics')
-    dd = settings.get('downloads_dir', 'Downloads')
-
     # ── Build tags ──
     all_tags = set()
     if tags_str:
@@ -100,21 +96,16 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
             if tag.name:
                 all_tags.add(tag.name)
 
-    # ── Download all content files ──
-    headers = {
-        'User-Agent': UA,
-        'Referer': 'https://joyreactor.cc/',
-    }
-
     downloaded = {}
     errors = 0
 
     async def _dl_file(url, path):
-        async with httpx.AsyncClient(**proxy_client_kwargs(settings)) as client:
-            r = await client.get(url, headers=headers, timeout=HTTP_TIMEOUT_MEDIUM)
-            r.raise_for_status()
-            with open(path, 'wb') as f:
-                f.write(r.content)
+        # One body download, shared with every other download path. JoyReactor's
+        # CDN demands the site as Referer, hence the explicit value.
+        return await fetch_original(
+            url, path, settings=settings,
+            referer='https://joyreactor.cc/', timeout=HTTP_TIMEOUT_MEDIUM,
+        )
 
     dl_tasks = []
     dl_meta = []
@@ -162,27 +153,25 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
             )
 
     # ── Index downloaded files in DB ──
+    # Sequentially, in post order, one commit per file: the fanout above is the
+    # parallelism, the writes are not (`download_post`'s note on why).
     count = 0
     log.debug('[BgTask] joyreactor: saving files to DB', post=post_id, count=len(downloaded))
     for n in sorted(downloaded):
-        target_path, filename, ext = downloaded[n]
-        rel_path = os.path.relpath(target_path, media_dir)
-        ftype = get_file_type(ext)
-        existing = await find_file_in_db(rel_path)
-        async with get_async_session() as session:
-            await index_downloaded_file(
-                session, rel_path=rel_path, target_path=target_path, ftype=ftype,
-                existing=existing, extra_tags=all_tags,
-                file_tags=[(tag, 'joyreactor') for tag in all_tags] if all_tags else None,
-                folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, source='joyreactor',
-                post_id=str(post_numeric),
-                # `Post.created_at` is an aware datetime parsed by the GraphQL
-                # parser (backends/joyreactor/models.py); coerce_post_date turns
-                # it into epoch seconds. `getattr` keeps duck-typed posts (tests,
-                # older parsers) working — a missing date stays NULL.
-                post_date=getattr(details.post, 'created_at', None))
-            await session.commit()
+        target_path, _filename, _ext = downloaded[n]
+        await index_download(
+            target_path=target_path,
+            settings=settings,
+            source='joyreactor',
+            tags=all_tags,
+            include_mtime=False,
+            post_id=str(post_numeric),
+            # `Post.created_at` is an aware datetime parsed by the GraphQL
+            # parser (backends/joyreactor/models.py); coerce_post_date turns
+            # it into epoch seconds. `getattr` keeps duck-typed posts (tests,
+            # older parsers) working — a missing date stays NULL, never mtime.
+            post_date=getattr(details.post, 'created_at', None),
+        )
         count += 1
 
     # ── metadata.json for set mode ──

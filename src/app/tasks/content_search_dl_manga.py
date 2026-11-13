@@ -1,4 +1,11 @@
-"""bg_download_manga: загрузка nhentai-галереи с индексацией в БД."""
+"""bg_download_manga: загрузка nhentai-галереи с индексацией в БД.
+
+Мульти-файловый случай, как и JoyReactor: страницы качаются параллельно
+(``asyncio.gather``), а строки пишутся последовательно — обе половины берутся
+из общего пути ``services.download_post`` (``fetch_original`` / ``index_download``).
+Здесь остаётся только manga-специфика: метаданные галереи (дата поста и
+типизированные теги), каталог поста, строка ``comics`` и её страницы.
+"""
 
 import asyncio
 import os
@@ -11,9 +18,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
-from ..database import _NHENTAI_TYPE_MAP, find_file_in_db, get_async_session
+from ..database import _NHENTAI_TYPE_MAP, get_async_session
 from ..logging_setup import get_logger
-from ..services.db_index import index_downloaded_file
+from ..services.download_post import fetch_original, index_download, require_storage
 from ..services.trash import trash_file
 
 log = get_logger(__name__)
@@ -22,11 +29,7 @@ log = get_logger(__name__)
 async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite=False):
     """Download helper for manga that returns dict or raises on error."""
     s = load_settings()
-    media_dir = s.get('media_dir', '')
-    if not media_dir:
-        raise ValueError('Media directory not configured')
-    if not os.path.isdir(media_dir) or not os.listdir(media_dir):
-        raise ValueError('storage_empty')
+    media_dir = require_storage(s)
 
     dl_dir = s.get('downloads_dir', 'Downloads')
     folder_name = str(gid)
@@ -48,10 +51,6 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
         log.info('[BgTask] manga: cleared existing files for re-download', gid=gid)
 
     os.makedirs(target_dir, exist_ok=True)
-
-    gd = s.get('gallery_dir', 'Gallery')
-    cd = s.get('comics_dir', 'Comics')
-    dd = s.get('downloads_dir', 'Downloads')
 
     page_urls = []
     api_tags = []
@@ -99,11 +98,10 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
 
     async def _dl(url, path):
-        async with httpx.AsyncClient(**proxy_client_kwargs(s)) as client:
-            r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
-            r.raise_for_status()
-            with open(path, 'wb') as f:
-                f.write(r.content)
+        # One body download, shared with every other download path.
+        return await fetch_original(
+            url, path, settings=s, timeout=HTTP_TIMEOUT_MEDIUM,
+        )
 
     downloaded = {}
     errors = 0
@@ -139,19 +137,20 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     count = 0
     log.debug('[BgTask] manga: saving pages to DB', gid=gid, count=len(downloaded))
     for n in sorted(downloaded):
-        target_path, filename, ext = downloaded[n]
-        rel_path = os.path.relpath(target_path, media_dir)
-        ftype = 'image'
-        existing = await find_file_in_db(rel_path)
-        async with get_async_session() as session:
-            await index_downloaded_file(
-                session, rel_path=rel_path, target_path=target_path, ftype=ftype,
-                existing=existing, extra_tags=tags_str,
-                file_tags=[(tag, 'nhentai') for tag in api_tags] if api_tags else None,
-                folder_map={gd: 'gallery', cd: 'comics', dd: 'downloads'},
-                include_mtime=False, dims_always=True, source='nhentai',
-                post_id=str(gid), post_date=gallery_post_date)
-            await session.commit()
+        target_path, _filename, _ext = downloaded[n]
+        await index_download(
+            target_path=target_path,
+            settings=s,
+            source='nhentai',
+            tags=tags_str,
+            # Pages are images whatever the remote extension says, and their
+            # dimensions are always measured (dims_always).
+            ftype='image',
+            include_mtime=False,
+            dims_always=True,
+            post_id=str(gid),
+            post_date=gallery_post_date,
+        )
         count += 1
 
     comics_id = None

@@ -24,6 +24,7 @@ import { isSfwMasked, revealFile, sfwCopy } from '../../shared/sfw'
 import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 import { chipStyle } from './tagfetch/categoryColors'
 import { tagChipStyle } from '@/shared/tagChipStyle'
+import { uiTheme } from '@/shared/themeSource'
 import { isSelected, toggleTag } from '@/shared/tagSelect'
 import type { ComicPage } from '../../shared/viewer/types'
 
@@ -137,6 +138,21 @@ function revealCurrentPage(): void {
 
 function onTagInput(event: Event): void {
   emit('update:tagSearch', (event.target as HTMLInputElement).value)
+}
+
+/**
+ * The marked/unmarked tag chip's inline paint — `shared/tagChipStyle`, with the
+ * live theme passed in.
+ *
+ * A function rather than an inline call in the template because `uiTheme` is a
+ * ref: the template auto-unwraps a top-level binding, so `uiTheme.value` there
+ * would read `.value` off a string. Reading it HERE keeps the render effect
+ * subscribed, so a theme flip repaints the chip strip — and keeps the helper's
+ * `'dark'` default from measuring a light-theme chip against a dark ground
+ * (measured 2.8:1 on the light comics editor).
+ */
+function pageChipPaint(tag: string): Record<string, string> {
+  return tagChipStyle(props.tagColor?.(tag) ?? '#ccc', isSelected(tag), { theme: uiTheme.value })
 }
 
 // ── Escape key + body overflow ───────────────────────────────────────────────
@@ -266,7 +282,7 @@ watch(() => props.show, (open) => {
                   v-for="tag in (currentPageTags ?? [])"
                   :key="tag"
                   class="cm-chip cm-chip--static cpv-tag-chip"
-                  :style="tagChipStyle(tagColor?.(tag) ?? '#ccc', isSelected(tag))"
+                  :style="pageChipPaint(tag)"
                   :aria-pressed="isSelected(tag)"
                 >
                   <button

@@ -6,6 +6,7 @@ import { proxiedCdnUrl } from '../../shared/cdnProxy'
 import { isSfwMasked, revealFile } from '../../shared/sfw'
 import { isSelected, toggleTag } from '../../shared/tagSelect'
 import { tagChipWash } from '../../shared/tagChipStyle'
+import { uiTheme } from '../../shared/themeSource'
 import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 
 /* ───────── Props / Emits ─────────
@@ -100,7 +101,11 @@ function onChipClick(tag: string): void {
 function chipPaint(cat: string, tag: string): Record<string, string> | undefined {
   if (cat === 'uncategorized') return undefined
   const color = props.catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888'
-  return { ...tagChipWash(color, isSelected(tag), 0.08) } as unknown as Record<string, string>
+  // The theme is passed because this paint is INLINE: `[data-theme="light"]` in
+  // the stylesheet cannot reach it, and a card's own ground is `--surface` —
+  // white in the light theme. Omitted, the helper measured the ink against the
+  // dark ground and every chip landed ~2.8:1 on white.
+  return { ...tagChipWash(color, isSelected(tag), 0.08, uiTheme.value) } as unknown as Record<string, string>
 }
 
 function getSourceLabel(r: CsResultWithSource): string {

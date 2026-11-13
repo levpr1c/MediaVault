@@ -288,9 +288,59 @@ describe('tile chip · the sidebar port cost nothing else', () => {
       'color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88))',
     )
     expect(declaration(CHIP, '-webkit-text-stroke')).toBe('0')
-    // No theme-conditional colour was introduced, so neither theme gained or lost
-    // a legibility case: the chip's ground is the same dark mix in both.
-    expect(TILE_CSS).not.toMatch(/\[data-theme=['"]light['"]\][^{]*\.gv-chip/)
+  })
+
+  it('the light theme has its own half, scoped to the mode whose plate turns light', () => {
+    // 2026-11-14. Until today the chip was theme-blind: a fixed mix TOWARD WHITE
+    // in both themes, which on the light plate read as a pale label in a dark
+    // halo (the owner's «обводка … чёрная»). The counterpart mirrors both
+    // fractions toward BLACK.
+    //
+    // It is SCOPED TO `below` ON PURPOSE, and this assertion is the guard on
+    // that decision: `below` is the one mode whose plate follows the theme
+    // (`GalleryTile.vue:1641` repaints `.gv-meta` as `var(--v2c-surface)`), while
+    // `card` / `simple` keep the fixed black scrim over the photograph in BOTH
+    // themes. A blanket `[data-theme='light'] .gv-chip` would darken the ink on
+    // that scrim and cost ~2:1 on 90 tiles a page. So the absence below is not
+    // tidiness — it is the regression this suite exists to prevent.
+    expect(TILE_CSS).not.toMatch(/\[data-theme=['"]light['"]\]\s+\.gv-chip/)
+    const LIGHT_CHIP = cssBlock(
+      TILE_CSS,
+      "[data-theme='light'] .gv-tile[data-card-style='below'] .gv-chip",
+    )
+    expect(declaration(LIGHT_CHIP, 'color')).toBe(
+      'color-mix(in srgb, var(--gv-meta-colour, black) 50%, black)',
+    )
+    expect(declaration(LIGHT_CHIP, 'background')).toBe(
+      'color-mix(in srgb, currentColor 12%, var(--v2c-surface, #ffffff))',
+    )
+    // Mirrored, not retuned: the same two fractions the dark theme mixes toward
+    // white are mixed toward black here, so "rest reads as not chosen" and
+    // "selected is the colour" keep their distance.
+    const LIGHT_REST = cssBlock(
+      TILE_CSS,
+      "[data-theme='light'] .gv-tile[data-card-style='below'] .gv-chip:not([aria-pressed='true'])",
+    )
+    expect(declaration(LIGHT_REST, 'color')).toBe(
+      'color-mix(in srgb, var(--gv-meta-colour, black) 26%, black)',
+    )
+    // GEOMETRY IS UNTOUCHED: no box declaration may appear in either rule, so the
+    // chip stays the 18px box the packer reserved (`GALLERY_CHIP_ROW_HEIGHT`).
+    for (const rule of [LIGHT_CHIP, LIGHT_REST]) {
+      for (const property of ['padding', 'font-size', 'line-height', 'border-radius', 'margin']) {
+        expect(declaration(rule, property)).toBeNull()
+      }
+    }
+    // The selected ring needs no counterpart: it is `0 0 0 1px currentColor`, so
+    // it is light on the dark plate and dark on the light one.
+    expect(declaration(cssBlock(TILE_CSS, ".gv-chip[aria-pressed='true']"), 'box-shadow')).toBe(
+      '0 0 0 1px currentColor',
+    )
+    // …and nothing here animates, so there is no fourth reduced-motion gate to add.
+    for (const rule of [LIGHT_CHIP, LIGHT_REST]) {
+      expect(declaration(rule, 'transition')).toBeNull()
+      expect(declaration(rule, 'animation')).toBeNull()
+    }
   })
 
   it('the non-truncation contract is intact, stated rather than omitted', () => {

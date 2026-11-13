@@ -1899,6 +1899,49 @@ const hitStyle = computed<Record<string, string>>(() => ({
   font-weight: 700;
 }
 
+/* ── THE LIGHT THEME'S COUNTERPART (2026-11-14) ──────────────────────────────
+   The owner, on the light theme: «такой обводка у тегов, она чёрная… по-моему, она
+   должна быть другой: чёрная для чёрной темы, белая для белой». The chip's ink was
+   a fixed mix TOWARD WHITE in both themes, so on a light plate it painted a pale
+   label inside a darker halo — the "black outline". Nothing about the chip knew the
+   theme existed.
+
+   ⚠ SCOPED TO `below`, NOT TO EVERY `.gv-chip`, and that is the whole reasoning:
+   `below` is the ONE mode whose plate follows the theme — the rule above at `:1641`
+   repaints `.gv-meta` as `var(--v2c-surface)`, which is `#ffffff` in the light block
+   of `mediavault/style.css`. In `card` and `simple` the plate is the FIXED black
+   scrim of `.gv-meta` (`:1505`, `rgba(0,0,0,0.72)` over the photograph), identical
+   in both themes because it is darkening an image rather than painting a surface.
+   Darkening the ink there would put ~2:1 black-on-black on 90 tiles per page — a
+   regression dressed as a theme fix. A `[data-theme='light'] .gv-chip` rule with no
+   `below` in it would do exactly that, so the selector states the plate it is
+   correcting.
+
+   THE MOVE IS MIRRORED, NOT RETUNED: the same two fractions (50% selected, 26% at
+   rest) mix toward BLACK instead of toward white, and the wash follows
+   `currentColor` automatically, compositing over the light plate at the same 12%.
+   Geometry is untouched on purpose — neither rule declares `padding`, `font-size`,
+   `line-height`, `border-radius` or `margin`, so the chip stays the measured 18px
+   box the packer reserved (`GALLERY_CHIP_ROW_HEIGHT`, and
+   `__tests__/GalleryTileChipSidebarGeometry.test.ts` still pins it).
+
+   THE RING SURVIVES BECAUSE IT IS `currentColor`: `box-shadow: 0 0 0 1px
+   currentColor` above needs no counterpart — it is light on the dark plate and dark
+   on the light one, which is the same statement the owner made about the outline.
+   The `font-weight: 700` half of the selected state is likewise inherited.
+
+   No transition is added here, so there is nothing to gate on reduced motion: the
+   theme swap is the page-wide cross-fade every build already runs
+   (`--theme-transition`, gated in `style.css`). */
+[data-theme='light'] .gv-tile[data-card-style='below'] .gv-chip {
+  color: color-mix(in srgb, var(--gv-meta-colour, black) 50%, black);
+  background: color-mix(in srgb, currentColor 12%, var(--v2c-surface, #ffffff));
+}
+
+[data-theme='light'] .gv-tile[data-card-style='below'] .gv-chip:not([aria-pressed='true']) {
+  color: color-mix(in srgb, var(--gv-meta-colour, black) 26%, black);
+}
+
 /* A chip is focusable, so it needs its own ring — the tile's is on the tile. */
 .gv-chip:focus-visible {
   outline: 2px solid var(--focus-ring, currentColor);

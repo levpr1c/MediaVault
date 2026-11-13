@@ -50,6 +50,7 @@ import { shallowRef } from 'vue'
 
 import { requestJson } from '@/shared/api'
 import { tagChipWash } from '@/shared/tagChipStyle'
+import { uiTheme } from '@/shared/themeSource'
 
 import type { GalleryFile } from '../core/types'
 
@@ -567,8 +568,15 @@ export function sidebarChipPaint(chip: SidebarChip, selected = false): CSSProper
     At rest the wash keeps 55% of that alpha and the ink drops to 55% chroma, so a
     chip nobody has picked reads as "not chosen" without the label going dim —
     see `shared/tagChipStyle.ts` for why opacity was rejected.
+
+    THE THEME IS PASSED, NOT ASSUMED (2026-11-14). This function paints INSIDE the
+    panel, so the ground is `--v2c-surface` — white in the light theme — and the
+    helper's `'dark'` default was measuring the ink against `#181818` in both
+    themes. Measured on the live light gallery: `rgba(213,110,110)` at 2.8:1, an
+    unreadable dark-on-white chip. `uiTheme` makes the ref a dependency of the
+    render, so flipping the attribute repaints the chips without a reload.
   */
-  const wash = tagChipWash(colour, selected, CHIP_ALPHA)
+  const wash = tagChipWash(colour, selected, CHIP_ALPHA, uiTheme.value)
   return {
     cursor: 'pointer',
     fontSize: '12px',

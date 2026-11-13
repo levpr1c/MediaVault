@@ -34,6 +34,7 @@ import VideoBadge from '../common/VideoBadge.vue'
 import { CATEGORY_COLORS } from '../tagfetch/categoryColors'
 // One chip paint for every surface that can mark a tag — see `shared/tagChipStyle`.
 import { tagChipStyle } from '@/shared/tagChipStyle'
+import { uiTheme } from '@/shared/themeSource'
 import { isSelected, toggleTag } from '@/shared/tagSelect'
 import { errorText, notify, parseTags, readApiError } from '../../utils'
 import type { CategoryVm } from './tab-types'
@@ -99,9 +100,15 @@ function tagColor(tag: string): string {
  * The chip's inline paint in its CURRENT state: muted at rest, the category
  * colour once marked. One helper for the whole app, so this row cannot drift from
  * the gallery, the lightbox or the search cards.
+ *
+ * The theme rides along because the paint is INLINE: `[data-theme="light"]` in
+ * `content-mgmt/style.css` cannot reach an inline `color`, and this table's ground
+ * is `--surface` — white in the light theme. Left at the helper's `'dark'` default
+ * the ink was measured against the dark ground and the light table painted a
+ * ~2.8:1 label.
  */
 function tagChipPaint(tag: string): Record<string, string> {
-  return tagChipStyle(tagColor(tag), isSelected(tag))
+  return tagChipStyle(tagColor(tag), isSelected(tag), { theme: uiTheme.value })
 }
 
 // ── File helpers / computed views ────────────────────────────────────────────

@@ -2,23 +2,27 @@
  * Page-change flight for the gallery wall.
  *
  * ── WHAT HAPPENS (the `veil` gesture, which is the default) ──────────────────
- * The pictures contract and defocus; the page swaps under that blur while the
- * outgoing picture is held as an opaque copy; every card that exists on BOTH pages
- * is then seen travelling from its old box into its new one — position first, size
- * after, so the card is watched changing shape rather than seen at two sizes — and
- * finally the arriving picture expands back and sharpens.
+ * The pictures contract; the page swaps under the outgoing picture, held as an
+ * opaque copy that cross-dissolves into the arriving one; every card that exists on
+ * BOTH pages is then seen travelling from its old box into its new one — position
+ * first, size after, so the card is watched changing shape rather than seen at two
+ * sizes — and finally the arriving picture expands back.
  *
- *   leave  — `.gv-media` contracts to `--gv-scale` and defocuses. `.gv-tile`'s BOX
- *            does not move here: the plate and the caption row stay exactly where
- *            they are, so the ring the departing picture opens is the card's own
- *            plate. No `src` and no box changes.
+ *   leave  — `.gv-media` contracts to `--gv-scale`. `.gv-tile`'s BOX does not move
+ *            here: the plate and the caption row stay exactly where they are, so the
+ *            ring the departing picture opens is the card's own plate. No `src` and
+ *            no box changes.
  *   morph  — ONE frame: the page is swapped (new rows, NEW placements, the wall's
  *            own height), the outgoing picture is stamped on every slot as its
  *            `ghostSrc` so it can dissolve, and every SURVIVING tile begins the box
  *            morph: `translate` back to the old top-left, `scale` back to the old
  *            size, both flown home under the ghost. See SLOTS AND BOXES below.
- *   reveal — the picture expands to rest, sharpens to `--gv-reveal-blur` and
- *            brightens, on the same wave the departure used.
+ *   reveal — the picture expands back to rest, on the same wave the departure used.
+ *
+ * THERE IS NO LONGER A DEFOCUS IN THIS FLIGHT. It was `filter: blur()` on every
+ * media box and it cost the gesture two thirds of its frames; see
+ * `grid-transition-config.ts`'s `shrinkScale` and `ui/GalleryGrid.vue`'s VEIL block
+ * for the measurements that retired it and for the substitutes that were tried.
  *
  * `deform` is the same skeleton plus travel: the pictures slide aside (and some
  * tilt or flip) on a wave, and the arriving one slides in from the opposite side.
@@ -484,8 +488,8 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     //      wait below.
     await wait(config.durations.morph + FRAME_MS + wave)
 
-    // 3 · REVEAL — the picture slides home (deform) or expands (veil), sharpens to
-    //     `--gv-reveal-blur` and brightens while the ghost has already dissolved. The
+    // 3 · REVEAL — the picture slides home (deform) or expands (veil) and brightens
+    //     while the ghost has already dissolved. The
     //     new grid is what is left. The resolve runs on the same wave, so it needs
     //     the same tail.
     phase.value = 'reveal'

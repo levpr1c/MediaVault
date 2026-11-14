@@ -131,16 +131,15 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-enter-delay',
   // The page flight. ONE source: `gridTransitionVars()` in
   // `core/transition/grid-transition-config.ts` writes the durations, the scale,
-  // the blur and the easings inline on the wall. There is no registered custom
-  // property here any more — the accent colour and its `@property --gv-t`
-  // animatable number are gone, and the flight is transform / opacity / filter.
+  // the retreat's depth and the easings inline on the wall. There is no registered
+  // custom property here any more — the accent colour and its `@property --gv-t`
+  // animatable number are gone, and the flight is transform / opacity only. The
+  // `--gv-blur` / `--gv-reveal-blur` pair this list used to carry was retired
+  // 2026-11-14 with the measurement recorded at that file's `veilOpacity`.
   '--gv-i',
   '--gv-shrink',
-  '--gv-blur-in',
   '--gv-morph',
   '--gv-reveal',
-  '--gv-reveal-blur',
-  '--gv-blur',
   '--gv-scale',
   '--gv-step',
   '--gv-ease-morph',
@@ -155,14 +154,14 @@ const RUNTIME_WRITTEN = new Set([
   // right, slide left, rise + tilt, flip). They hold a full four-function transform
   // list, and `.gv-media` composes them with `--gv-scale`.
   //
-  // `--gv-fx-shrink` / `--gv-fx-blur-delay` / `--gv-blur-in` are written once on the
-  // wall by `gridTransitionVars()` — the deform gesture's three clocks («уменьшение,
-  // ПОТОМ блюр»). `--gv-blur-in` was already whitelisted for the same role and is
-  // now actually written again.
+  // `--gv-fx-shrink` is written once on the wall by `gridTransitionVars()` — the
+  // deform gesture's contraction + slide clock. The two defocus clocks it used to sit
+  // beside (`--gv-fx-blur-delay`, `--gv-blur-in`) were published with it until
+  // 2026-11-14 and are no longer written or read: see the Gaussian's retiral in
+  // `core/transition/grid-transition-config.ts`.
   '--gv-fx',
   '--gv-fx-in',
   '--gv-fx-shrink',
-  '--gv-fx-blur-delay',
   // ── THE BOX MORPH (2026-11-14) ─────────────────────────────────────────────
   // `--gv-from-pos` / `--gv-from-shape` are written PER TILE by `ui/GalleryGrid.vue`'s
   // `tileStyle()` from `TransitionSlot.fromPlacement` — the box the card is leaving,

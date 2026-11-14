@@ -6,31 +6,40 @@
  * BOTH share the box morph in `morph` (that beat belongs to the pack, not to a
  * gesture).
  *
- * `veil` (DEFAULT — the blur-morph the owner reversed back to on 2026-11-14):
- *   1. `leave`  — the PICTURE pulls back inside its own card and defocuses.
+ * `veil` (DEFAULT — the morph the owner reversed back to on 2026-11-14):
+ *   1. `leave`  — the PICTURE pulls back inside its own card and sinks.
  *   2. `morph`  — the page swaps, and every card that exists on both pages TRAVELS
  *                 from its old box to its new one (position first, size after —
- *                 the tail), under a still-opaque blurred ghost of the outgoing
- *                 photograph.
- *   3. `reveal` — the picture expands back to its box and the blur lifts.
+ *                 the tail), under an opaque ghost of the outgoing photograph
+ *                 that cross-dissolves into the arriving one.
+ *   3. `reveal` — the picture expands back to its box.
+ *
+ * THERE IS NO DEFOCUS ANY MORE — since 2026-11-14, by measurement. `filter: blur()` on
+ * a media box is a filter layer, and Firefox re-rasterizes a filter layer inside any
+ * box that animates, every frame; thirty of them cost this flight 2-4x its frame
+ * budget at 1440x900 (p50 50 ms against 17 ms). Every cheap substitute was then built
+ * and measured — the photo layer's own `opacity`, a flat per-tile scrim, a wall-sized
+ * scrim, a scrim on only the tiles on screen — and each one doubles the frame time
+ * while it ramps. Only `transform` stays inside a frame. The whole table, and the way
+ * back (a BAKED small blurred variant out of `/api/thumbnail`), is under `shrinkScale`
+ * and in `ui/GalleryGrid.vue`'s VEIL block.
  *
  * `deform` (the owner's «та самая анимация слайда», restored from `978ad5e` /
  * `7bcde72`, one field away):
  *   1. `leave`  — the PICTURE slides aside inside its own card, a third of the
  *                 wall tilts and a quarter flips on its Y axis, and each tile
- *                 starts `--gv-step` after its left neighbour. It contracts first
- *                 (`--gv-fx-shrink`) and only then defocuses
- *                 (`--gv-fx-blur-delay` + `--gv-blur-in`): «уменьшение, ПОТОМ блюр».
+ *                 starts `--gv-step` after its left neighbour, and it contracts
+ *                 first (`--gv-fx-shrink`) before the wave reaches the swap.
  *   2. `morph`  — the same swap and the same box morph, plus every tile's picture
  *                 jumping to the OPPOSITE vector (`--gv-fx-in`) so the next photo
  *                 arrives from the side the last one did not leave by. The jump
  *                 cannot be seen: the plot is covered by an opaque copy of itself
  *                 and both live inside `.gv-media`, so they move together.
- *   3. `reveal` — the picture slides back to rest, unblurs and brightens, on the
+ *   3. `reveal` — the picture slides back to rest and brightens, on the
  *                 same wave.
  *
  * There is no accent colour anywhere in either: a picture leaves, the page changes
- * under its blur, the next picture arrives.
+ * under its own swap frame, the next picture arrives.
  *
  * ── THE BOX MORPH, AND THE ONE THING IT MUST NOT ANIMATE ─────────────────────
  * The owner, 2026-11-14, with a screenshot: «карточка не меняет свой размер без
@@ -79,7 +88,7 @@
  * still moving for the last ~50 ms after the corner has arrived. The price is the
  * gap it can close while it overshoots: measured on the same sweep, worst pairwise
  * overlap **7.5 px of a 220 px-wide card (1 650 px²), one pair, for ~40 ms** — inside
- * the 5 % ring the card's own plate keeps around the photograph, under `blurMax`, at
+ * the 5 % ring the card's own plate keeps around the photograph, under `shrinkScale`, at
  * the 55 % opacity of the flight. Recorded, and the dial is `easing.shape`.
  *
  * WHAT WAS TRIED AND REJECTED, WITH THE NUMBERS, because it is the obvious idea:
@@ -115,30 +124,34 @@ export type Direction = 'next' | 'prev'
  *              что сейчас, мне не заходит»). Kept first because it is the one
  *              the owner actually ships.
  *   `deform` — «та самая анимация слайда»: every picture slides aside
- *              (and some tilt or flip) INSIDE its own card on a wave, blurs, the
- *              page swaps under the blur, and the arriving picture slides in from
- *              the opposite side. Restored from `978ad5e` / `7bcde72`, whose
- *              per-tile variants were dropped in `b384a65`.
- *   `veil`   — the blur-morph that replaced it: the picture contracts and
- *              defocuses with no travel at all, the page swaps, the blur lifts.
- *              Kept selectable, never forced.
+ *              (and some tilt or flip) INSIDE its own card on a wave, the page
+ *              swaps, and the arriving picture slides in from the opposite side.
+ *              Restored from `978ad5e` / `7bcde72`, whose per-tile variants were
+ *              dropped in `b384a65`.
+ *   `veil`   — the morph that replaced it: the picture contracts with no travel
+ *              at all, the page swaps, the picture expands. Kept selectable,
+ *              never forced.
  *
  * BOTH are safe to run because NEITHER animates the pack: the deform travels
  * `.gv-media`, which is `inset: 0` inside a `overflow: hidden` card and is not a
- * member of the pack, and the veil animates only the picture's scale and filter.
- * The pack itself is replaced in one frame. See the header: the geometry proof
- * belongs to a box morph, and this file no longer has one to prove.
+ * member of the pack, and the veil animates only the picture's scale. The pack
+ * itself is replaced in one frame. See the header: the geometry proof belongs to
+ * a box morph, and this file no longer has one to prove.
  */
 export type PageChangeMotion = 'deform' | 'veil'
 
 /**
  * The deform gesture's own numbers. All of them feed the PICTURE, never the box:
  * `travel` / `lift` / `tilt` become a per-tile `--gv-fx`, `scale` is what
- * `--gv-scale` resolves to in this mode, and the three durations are the
- * «shrink, THEN blur» order the owner asked for — the contraction and the slide
- * start first, the defocus joins `blurDelay` later, and `shrink + blurDelay +
- * blur` has to fit inside `durations.leave` or the swap would land on a picture
- * that is still sharp.
+ * `--gv-scale` resolves to in this mode, and `shrink` is the contraction + slide
+ * leg, which has to fit inside `durations.leave` or the swap would land on a
+ * picture that was still moving.
+ *
+ * `blurDelay` / `blur` USED TO LIVE HERE and are gone with the Gaussian: they
+ * existed to stage «уменьшение, ПОТОМ блюр», and a defocus no longer exists to
+ * stage (`ui/GalleryGrid.vue`'s VEIL block has the measurements). Removing them
+ * rather than leaving them published keeps the rule this file is built on — a
+ * number nobody reads is a number that will disagree with itself.
  */
 export interface DeformMotion {
   /** Px the picture slides aside inside its clipped card. */
@@ -158,20 +171,15 @@ export interface DeformMotion {
   readonly maxSpan: number
   /** The picture's scale at the deepest point of the gesture. */
   readonly scale: number
-  /** The contraction + slide leg, in ms. */
+  /** The contraction + slide leg, in ms. Must fit inside `durations.leave`. */
   readonly shrink: number
-  /** How long `leave` waits before the defocus starts — the «shrink, THEN blur» gap. */
-  readonly blurDelay: number
-  /** The defocus ramp, in ms. `shrink` ⇒ `blurDelay + blur` must fit in `leave`. */
-  readonly blur: number
 }
 
 export interface TransitionConfig {
   /**
    * The gesture. `veil` is the DEFAULT as of 2026-11-14: the owner asked for the
    * deform by name («ТА САМАЯ АНИМАЦИЯ СЛАЙДА ИСЧЕЗЛА»), we restored it, he
-   * lived with it and reversed the call in favour of the blur-morph he had
-   * before. `deform` stays one field away — do not delete either path without
+   * lived with it and reversed the call in favour of the morph he had before. `deform` stays one field away — do not delete either path without
    * him naming it.
    */
   readonly motion: PageChangeMotion
@@ -196,7 +204,7 @@ export interface TransitionConfig {
    * a fully defocused picture.
    */
   readonly durations: {
-    /** The contraction AND the defocus: the picture pulls back and blurs, together. */
+    /** The contraction: the picture pulls back inside its own card. */
     readonly leave: number
     /**
      * The swap, the box morph and the ghost's dissolve. Published as `--gv-morph`
@@ -208,7 +216,7 @@ export interface TransitionConfig {
      * fixed at full length, there is no fraction knob for it.
      */
     readonly morph: number
-    /** The resolve: the picture returns to 1 and the blur lifts to `revealBlur`. */
+    /** The resolve: the picture returns to 1 and its light comes back up. */
     readonly reveal: number
   }
   /**
@@ -261,13 +269,13 @@ export interface TransitionConfig {
   readonly maxStagger: number
   /**
    * THE VEIL'S WAVE — milliseconds between two NEIGHBOURING VISIBLE tiles, applied
-   * to the ghost's dissolve in `morph` and the picture's blur resolve in `reveal`.
+   * to the ghost's dissolve in `morph` and the picture's return in `reveal`.
    *
    * **GEOMETRY IS NEVER STAGGERED** — not `width`, not `height`, not a tile's box
    * animation. Every surviving tile starts its inversion on the swap frame (see
    * `stagger` and the header); the wave delays only what is PAINTED inside the box.
    * A delayed placement would be a delayed snap: a card landing after its
-   * neighbours had already finished changing shape, under a blur that had lifted.
+   * neighbours had already finished changing shape, under a page that had settled.
    *
    * The wave spans `swapStagger × (visibleCount − 1)`, and `visibleCount` is what
    * is ON SCREEN — not what is mounted. The owner's rule is `5 ms × the photo's
@@ -301,22 +309,28 @@ export interface TransitionConfig {
    * value, so it cannot create an overlap — and because it is a paint transform on a
    * box that is not a member of the pack, it cannot open a gap in the pack either.
    * What the number decides is how much of the card's plate shows around the
-   * picture: `0.9` leaves a 5 % ring on every edge.
+   * picture. It was `0.9` — a 5 % ring, a subtle formal detail — for as long as the
+   * ring was only the SECOND cue next to a 16 px defocus. With the defocus retired
+   * (2026-11-14) the contraction is the whole gesture, so it is `0.75`: a 12.5 % ring
+   * on every edge, which is the owner's own description of the beat («фото
+   * уменьшается») at a size that reads at a glance instead of needing a comparison.
+   *
+   * It is still ONE shared value on a box that is not a member of the pack, so it can
+   * neither open a gap in the wall nor create an overlap.
    */
   readonly shrinkScale: number
-  /**
-   * The photograph's deepest blur, in px — `filter: blur(--gv-blur)` on `.gv-media`
-   * in `leave`, frozen at the same value through `morph`.
-   *
-   * It is applied to the PICTURE, not to a copy of it laid over the card, so what
-   * the reader sees dissolving is the photograph they were looking at. The price is
-   * honest: a real Gaussian on every visible media box, unlike pass 2's constant
-   * radius on a veil. It buys the gesture the owner asked for (§3 of the spec) —
-   * the blur has to arrive slowly and stay up while the page changes underneath it.
+  /*
+   * THERE IS NO `blurMax`, NO `revealBlur` AND NO `veilOpacity` ANY MORE, AND THAT IS
+   * THE RESULT, NOT AN OMISSION. The flight's defocus used to be
+   * `filter: blur(16px)` on `.gv-media`; a full-area alpha ramp was the first
+   * substitute tried and it measured as badly as the Gaussian. Both are recorded in
+   * `ui/GalleryGrid.vue`'s VEIL block with the numbers, because the next person to
+   * reach for either of them deserves to know what it costs at thirty tiles. What is
+   * left of the retreat is `shrinkScale` above — a transform, the one property this
+   * engine will animate per frame for free.
    */
-  readonly blurMax: number
   readonly easing: {
-    /** The contraction and the defocus — accelerates out, lands softly. */
+    /** The contraction — accelerates out, lands softly. */
     readonly leave: string
     /**
      * The morph — the box morph's POSITION leg, the ghost's fade, and the wall's
@@ -334,15 +348,9 @@ export interface TransitionConfig {
      * the class doc above).
      */
     readonly shape: string
-    /** The resolve — the picture returns early, the blur lifts gently. */
+    /** The resolve — the picture returns early and settles gently. */
     readonly reveal: string
   }
-  /**
-   * Blur left on the photograph when the flight has fully landed. `0` = resolved.
-   * Published as `--gv-reveal-blur` and read by the `reveal` rule; the key documents
-   * that the resolve ends sharp.
-   */
-  readonly revealBlur: number
   /**
    * The budget for the next page's images to decode. It is spent as the tail of
    * `leave` — the picture contracts whether or not the page is ready, and the swap
@@ -366,14 +374,11 @@ export const GRID_TRANSITION: TransitionConfig = {
     step: 20,
     maxSpan: 160,
     scale: 0.86,
-    // `shrink + blurDelay + blur` must equal `durations.leave`, or the swap lands
-    // on a picture that is still partly sharp. These three are the 150 ms that
-    // `leave` now is, in the same «уменьшение, ПОТОМ блюр» order: the collision with
-    // the shorter flight is why they are smaller than the previous 200/130/170 —
-    // the ORDER is the invariant, the millisecond budget is not.
+    // `shrink` must fit inside `durations.leave` (150 ms) or the swap lands on a
+    // picture that is still sliding. It was 80 of a 200/130/170 budget when the
+    // contraction shared the phase with the defocus; with the defocus retired the
+    // leg keeps its own head start and the remaining 70 ms are the wave's.
     shrink: 80,
-    blurDelay: 30,
-    blur: 40,
   },
   // 490 ms of gesture, down from 940. See the `durations` doc: `morph` kept the
   // largest share because the box morph lives there, and `leave` gave up the most
@@ -382,8 +387,7 @@ export const GRID_TRANSITION: TransitionConfig = {
   stagger: 0,
   maxStagger: 0,
   swapStagger: 5,
-  shrinkScale: 0.9,
-  blurMax: 16,
+  shrinkScale: 0.75,
   easing: {
     leave: 'cubic-bezier(0.4, 0, 0.2, 1)',
     morph: 'cubic-bezier(0.4, 0, 0.2, 1)',
@@ -394,7 +398,6 @@ export const GRID_TRANSITION: TransitionConfig = {
     shape: 'cubic-bezier(0.4, 0, 0.2, 1.25)',
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
-  revealBlur: 0,
   preloadTimeout: 420,
   focus: true,
 }
@@ -469,7 +472,7 @@ export interface DeformVectors {
  * `out` and `back` are the SAME vector with the opposite sign — the picture leaves
  * to one side and the next one arrives from the other. That pair is what turns
  * the gesture into a slide-THROUGH rather than a bounce: the swap frame writes
- * `back` while the card is at full blur and the outgoing copy is still opaque, so
+ * `back` while the outgoing copy is still opaque over it, so
  * the change of side is invisible, and `reveal` then travels from `back` to rest.
  *
  * Every vector carries ALL FOUR transform functions (`translate3d`, `rotate`,
@@ -549,15 +552,12 @@ export function gridTransitionVars(config: TransitionConfig): Record<string, str
     // further (`deform.scale`) than the veil does, and the stylesheet must not
     // learn about two of them.
     '--gv-scale': `${config.motion === 'deform' ? config.deform.scale : config.shrinkScale}`,
-    '--gv-blur': `${config.blurMax}px`,
-    '--gv-reveal-blur': `${config.revealBlur}px`,
-    // THE DEFORM'S THREE CLOCKS. `--gv-fx-shrink` is the contraction + slide leg,
-    // `--gv-fx-blur-delay` is the head start the defocus gives it (the owner's
-    // «уменьшение, ПОТОМ блюр»), and `--gv-blur-in` is the defocus ramp itself.
-    // `shrink + blurDelay + blur` must fit inside `--gv-shrink`.
+    // THE DEFORM'S CLOCK. `--gv-fx-shrink` is the contraction + slide leg, and it has
+    // to fit inside `--gv-shrink` or the swap lands on a picture that is still moving.
+    // The two defocus clocks that used to be published beside it
+    // (`--gv-fx-blur-delay`, `--gv-blur-in`) went with the Gaussian — see
+    // `DeformMotion`. Nothing is left to stage, so nothing is left to publish.
     '--gv-fx-shrink': `${config.deform.shrink}ms`,
-    '--gv-fx-blur-delay': `${config.deform.blurDelay}ms`,
-    '--gv-blur-in': `${config.deform.blur}ms`,
     '--gv-ease-out': config.easing.leave,
     '--gv-ease-morph': config.easing.morph,
     // THE TAIL. The box morph runs TWO animations over the SAME `--gv-morph`: the

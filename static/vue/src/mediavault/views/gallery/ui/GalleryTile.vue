@@ -1028,12 +1028,12 @@ const hitStyle = computed<Record<string, string>>(() => ({
 /* ---------- media ---------- */
 /*
   THE FLIGHT SUBJECT. This box is `inset: 0` inside the card and holds one picture,
-  so it is the thing that shrinks (`scale(--gv-scale)`) and defocuses
-  (`blur(--gv-blur)`) during `leave`, holds both through `morph`, and returns to
-  `scale(1)` / `--gv-reveal-blur` in `reveal`. The phase rules live in
+  so it is the thing that shrinks (`scale(--gv-scale)`) during `leave`, stays there
+  through `morph`, and returns to `scale(1)` in `reveal`. The phase rules live in
   `GalleryGrid.vue` — the wall owns `data-phase` — and this block owns only the
   resting state they start from, which is why it declares no `filter` of its own
-  (`GalleryTileCaptionLegibility` asserts that).
+  (`GalleryTileCaptionLegibility` asserts that). The flight's `filter: blur()` is
+  gone as of 2026-11-14; see `GalleryGrid.vue`'s VEIL block.
 */
 .gv-media {
   position: absolute;
@@ -1089,8 +1089,8 @@ const hitStyle = computed<Record<string, string>>(() => ({
   subject of the flight, which is what pass 2 shipped and what this pass reverses.
 
   What replaced it, both inside the media box so they move with the picture:
-    · the blur itself — `filter: blur(--gv-blur)` on `.gv-media` (`GalleryGrid.vue`),
-      a real Gaussian on the photograph rather than on a copy laid over the card;
+    · the contraction — `scale(--gv-scale)` on `.gv-media` (`GalleryGrid.vue`). A
+      Gaussian lived here until 2026-11-14 and was retired by measurement;
     · the ghost — `img.gv-ghost` in `<template>` above, the same outgoing picture,
       opaque through `leave` and faded 1 → 0 across `morph`.
 
@@ -2002,10 +2002,10 @@ const hitStyle = computed<Record<string, string>>(() => ({
   hover original are the same files they always were, so this adds no fetch and
   no API branch — it hides what is already in the DOM.
 
-  The blur goes on the LAYERS, not on `.gv-media`. That box is the flight's
-  subject: `GalleryGrid.vue` writes `filter: blur(var(--gv-blur))` on it during
-  `leave` / `morph`, so a resting declaration here would either fight the phase
-  rules or be silently replaced by them exactly when the picture is in the air.
+  The mask's blur goes on the LAYERS, not on `.gv-media`. That box is the flight's
+  subject: `GalleryGrid.vue` owns every phase rule that touches it, so a resting
+  declaration here would either fight those rules or be silently replaced by them
+  exactly when the picture is in the air.
   Blurring `.gv-img` / `.gv-original` / `.gv-video` individually also keeps the
   mask on the hover original and the hover clip, which mount on top of the
   preview and would otherwise show the file unobscured under a pointer.

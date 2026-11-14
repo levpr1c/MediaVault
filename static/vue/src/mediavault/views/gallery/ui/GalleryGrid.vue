@@ -941,21 +941,59 @@ onBeforeUnmount(() => {
   animation: none;
 }
 
-/* ── VEIL: contract + defocus in one move ────────────────────────────────────
+/* ── VEIL: contract + sink in one move ───────────────────────────────────────
    The gesture that replaced the deform in `b384a65` and is still selectable. It
    does the same three beats with NO travel: the picture pulls back to
-   `--gv-scale`, dims and blurs together, holds through the swap, then lifts.
+   `--gv-scale`, holds through the swap, then returns.
    One transition, one curve, and every tile at once — the wave here belongs to the
    replacement, not to the departure.
    Gated on `[data-motion='veil']` so it cannot fight the deform rules below —
    those two sets are the only place the two gestures differ, and everything else
-   in this sheet is shared. */
+   in this sheet is shared.
+
+   ── THERE IS NO `filter` IN THIS FLIGHT ANY MORE, AND THAT IS THE FIX ───────
+   The picture used to defocus with `filter: blur(16px)` on `.gv-media`. Measured in
+   Firefox 158 at 1440x900 on the built bundle, one page change, rAF deltas over
+   1.2 s: the shipped flight delivered **19 frames**, p50 **50 ms**, worst **233 ms**
+   — a slideshow, the same read the owner reported («анимации чуток рваные все
+   ещё»). Removing only the media box's Gaussian bought 28 frames; removing only the
+   card's own blurred ground (`--gv-backdrop`, 30 more filter layers) bought 49; both
+   together deliver **63** at p50 **17 ms**. A single wall-sized Gaussian instead of
+   thirty small ones measured *worse* than the thirty (32 frames), `blur(2px)`
+   measured the same as `blur(16px)`, and a 25 %-sized plate scaled back up with
+   `blur(4px)` was no cheaper either, because Firefox rasters a filtered layer at the
+   transform's scale. The price is the SURFACE COUNT, not the radius: any filter
+   layer inside a box that animates is re-rastered every frame.
+
+   ── AND THE REPLACEMENTS FOR IT WERE TRIED AND MEASURED TOO ─────────────────
+   Every cheap substitute was built in the same harness, one page change, in ONE
+   browser instance, five gestures each, frames counted from the frame the wall
+   entered `leave` to the frame it landed:
+
+     the shipped flight (Gaussian on 30 media boxes) ......... p50 50 ms, ~10 f/flight
+     Gaussian kept, the cards' blurred grounds hidden ........ p50 49 ms, ~11 f/flight
+     no Gaussian, contraction only .......................... p50 17 ms, ~24 f/flight
+     + a 0.5 scrim over the photo's own `opacity` ........... p50 33 ms, ~19 f/flight
+     + a 0.5 scrim as a FLAT per-tile layer ................. p50 33 ms, ~16 f/flight
+     + a flat scrim on the 12 tiles on screen only .......... p50 33 ms, ~18 f/flight
+     + one full-wall scrim layer ............................ p50 33 ms, ~19 f/flight
+     the same flight with no motion at all (ceiling) ........ p50 17 ms, ~22 f/flight
+
+   So the blur is not the only thing this engine will not pay for: ANY full-area
+   alpha ramp — on the photo, on a flat layer, on one wall-sized layer, on twelve
+   tiles instead of thirty — drops every frame in the ramp to two vsyncs. Only
+   `transform` stays inside one. What ships is therefore the contraction ALONE, and the
+   depth that made the retreat read (`--gv-veil`) is not in the flight at all.
+
+   What the reader loses is the lens and the dimming. What they keep is the pull-back,
+   the card's plate ringing the picture, the box morph, and the ghost's cross-dissolve
+   under it — the swap is still never a cut. The way back to a real Gaussian is a BAKED
+   small blurred variant out of `/api/thumbnail`: painting a decoded bitmap costs
+   nothing, animating a `filter` costs this budget. `veilOpacity`'s body in the config
+   carries the same table. */
 .gv-wall[data-motion='veil'][data-phase='leave'] :deep(.gv-media) {
-  transform: scale(var(--gv-scale, 0.9));
-  filter: blur(var(--gv-blur, 16px));
-  transition:
-    transform var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out),
-    filter var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out);
+  transform: scale(var(--gv-scale, 0.75));
+  transition: transform var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out);
 }
 
 /* ── DEFORM: THE RESTING STATE, IN THE SAME FUNCTION LIST ────────────────────
@@ -977,10 +1015,12 @@ onBeforeUnmount(() => {
    `--gv-i × --gv-step` after its left neighbour, so the wall leaves as a wave
    rather than as one block.
 
-   THE ORDER IS «уменьшение, ПОТОМ блюр», and it is two clocks: the transform runs
-   `--gv-fx-shrink`, the filter joins `--gv-fx-blur-delay` later and ramps over
-   `--gv-blur-in`. `shrink + blurDelay + blur == durations.leave` by config, so the
-   swap lands on a picture that is already fully defocused.
+   ONE CLOCK: the transform runs `--gv-fx-shrink`, which has to fit inside
+   `durations.leave` or the swap lands on a picture that is still sliding. The
+   `--gv-fx-blur-delay` / `--gv-blur-in` pair that used to stage «уменьшение, ПОТОМ
+   блюр» went with the Gaussian (see the VEIL block) — there is no second property to
+   stage any more, and publishing clocks for nothing is how numbers start disagreeing
+   with themselves.
 
    EVERY FUNCTION IS ALWAYS PRESENT in the transform (`translate3d`, `rotate`,
    `rotateY`, `scale`), even at zero, so two values interpolate function by
@@ -997,20 +1037,14 @@ onBeforeUnmount(() => {
 .gv-wall[data-motion='deform'][data-phase='leave'] :deep(.gv-media) {
   transform: var(--gv-fx, translate3d(0, 0, 0) rotate(0deg) rotateY(0deg))
     scale(var(--gv-scale, 0.86));
-  opacity: 0.55;
-  filter: blur(var(--gv-blur, 16px));
-  transition:
-    transform var(--gv-fx-shrink, 200ms) var(--gv-ease-out, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
-    opacity var(--gv-fx-shrink, 200ms) var(--gv-ease-out, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
-    filter var(--gv-blur-in, 170ms) var(--gv-ease-out, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 20ms) + var(--gv-fx-blur-delay, 130ms));
+  transition: transform var(--gv-fx-shrink, 200ms) var(--gv-ease-out, ease-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 20ms));
 }
 
+
 /* The ghost: the photograph this card is LEAVING, opaque from the first flight
-   frame. It is a child of `.gv-media`, so it scales and blurs with the picture it
-   is a copy of, and it only starts to dissolve in `morph` — see that rule. */
+   frame. It is a child of `.gv-media`, so it scales with the picture it is a copy
+   of, and it only starts to dissolve in `morph` — see that rule. */
 .gv-wall[data-phase='leave'] :deep(.gv-ghost) {
   opacity: 1;
   transition: none;
@@ -1128,8 +1162,7 @@ onBeforeUnmount(() => {
    `transition: none` means the swap frame cannot interpolate anything on the
    picture. A long frame here is a late frame, not a visible move. */
 .gv-wall[data-motion='veil'][data-phase='morph'] :deep(.gv-media) {
-  transform: scale(var(--gv-scale, 0.9));
-  filter: blur(var(--gv-blur, 16px));
+  transform: scale(var(--gv-scale, 0.75));
   transition: none;
 }
 
@@ -1148,8 +1181,6 @@ onBeforeUnmount(() => {
 .gv-wall[data-motion='deform'][data-phase='morph'] :deep(.gv-media) {
   transform: var(--gv-fx-in, translate3d(0, 0, 0) rotate(0deg) rotateY(0deg))
     scale(var(--gv-scale, 0.86));
-  opacity: 0.55;
-  filter: blur(var(--gv-blur, 16px));
   transition: none;
 }
 
@@ -1198,10 +1229,8 @@ onBeforeUnmount(() => {
 
 .gv-wall[data-motion='veil'][data-phase='reveal'] :deep(.gv-media) {
   transform: scale(1);
-  filter: blur(var(--gv-reveal-blur, 0px));
-  transition:
-    transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out) calc(var(--gv-i, 0) * var(--gv-step, 5ms)),
-    filter var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out) calc(var(--gv-i, 0) * var(--gv-step, 5ms));
+  transition: transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 5ms));
 }
 
 /* ── DEFORM: THE PICTURE SLIDES HOME ────────────────────────────────────────
@@ -1215,15 +1244,8 @@ onBeforeUnmount(() => {
    could not land. */
 .gv-wall[data-motion='deform'][data-phase='reveal'] :deep(.gv-media) {
   transform: translate3d(0, 0, 0) rotate(0deg) rotateY(0deg) scale(1);
-  opacity: 1;
-  filter: blur(var(--gv-reveal-blur, 0px));
-  transition:
-    transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
-    opacity var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 20ms)),
-    filter var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
-      calc(var(--gv-i, 0) * var(--gv-step, 20ms));
+  transition: transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
+    calc(var(--gv-i, 0) * var(--gv-step, 20ms));
 }
 
 /* Unmounted by `land()` at the end of this phase. Stated rather than left to the
@@ -1370,8 +1392,8 @@ onBeforeUnmount(() => {
    thing the ring must not show: it is a copy of the same picture, dimmed and
    desaturated, and the freed ring would read as "the photograph's own background"
    instead of the card's plate. It is a pseudo of `.gv-media`, so it scales with the
-   picture and could never leak into the ring on its own — but under `filter:
-   blur(--gv-blur)` on the parent it becomes a visible soft smear at the picture's
+   picture and could never leak into the ring on its own — but under the Gaussian
+   that used to sit on the parent it became a visible soft smear at the picture's
    edge, which is the defect the owner circled. Hidden in ALL THREE phases,
    `transition: none` in all three: it must never ramp.
 
@@ -1386,12 +1408,19 @@ onBeforeUnmount(() => {
    `(0,6,1)`: three classes and three attribute selectors, and no ordering can beat
    it. The attribute is the PRESENCE form on purpose — `below` generates no wash at
    all, so naming the two shipping modes separately would be two selectors that can
-   never match. Verify in the Styles pane: during a flight, the computed opacity of
-   `.gv-media::before` must be `0`. */
+   never match.
+
+   `visibility: hidden` AND NOT A LONE `opacity: 0`: the wash carries the same
+   `filter: blur(16px) brightness(.5) saturate(.5)` as `.gv-backdrop` (`GalleryTile.vue`),
+   which makes it a THIRD filter layer per card, and a transparent layer is still
+   rastered every frame inside a box that is animating. Same fix, same measurement as
+   the backdrop's rule below. Verify in the Styles pane: during a flight, the computed
+   visibility of `.gv-media::before` must be `hidden`. */
 .gv-wall[data-phase='leave'] :deep(.gv-tile[data-card-style] .gv-media::before),
 .gv-wall[data-phase='morph'] :deep(.gv-tile[data-card-style] .gv-media::before),
 .gv-wall[data-phase='reveal'] :deep(.gv-tile[data-card-style] .gv-media::before) {
   opacity: 0;
+  visibility: hidden;
   transition: none;
 }
 
@@ -1400,22 +1429,26 @@ onBeforeUnmount(() => {
    and the `<img>` inside it is opaque. That is measured, and it is why
    `GalleryTileCaptionBlurSurface`'s header exists at all — the whole mask-image
    repair exists BECAUSE the blur was fully occluded. It is a decode-window ground,
-   and during a flight the PICTURE is its own ground. Not painting it removes 90
-   filtered surfaces from the very subtree whose media box is taking
-   `filter: blur()`, which is the cheapest frame available anywhere in this design
-   and the one the frame budget is built on. It is also half of why the ring is the
-   card's plate: with the backdrop and the wash both at `0`, nothing behind the
-   shrinking picture is a picture.
+   and during a flight the PICTURE is its own ground.
+
+   `visibility: hidden` AND NOT `opacity: 0` — THIS IS THE SECOND-HALF FIX, MEASURED.
+   An `opacity: 0` element is still rastered, and this element is 30 more
+   `filter: blur(16px) brightness(.5) saturate(.5)` layers inside boxes that are
+   animating: keeping it merely transparent cost the flight **19 frames per 1.2 s**
+   where hiding it costs nothing, and it was the single largest item in the bill
+   (`opacity: 0` → 19 frames, `visibility: hidden` → 49 with the media box's own
+   Gaussian still in place, 63 once both were gone). A hidden subtree has no display
+   items at all, which is the only state this engine does not repaint.
+
+   The price is one re-raster at the landing frame, when the 30 grounds come back at
+   rest. That frame is after `reveal`, with nothing else moving, and it is paid by
+   `phase: idle` — the flight itself is never charged for it.
 
    The only card that can notice is one whose `<img>` never paints at all (a
    `/api/thumbnail` that answers with nothing for a row that HAS a preview URL): it
    shows its plate for the ~1s instead of a blurred copy of the picture that is
    equally missing. A row with no preview never mounted a backdrop
    (`TileBackdrop.vue`, `v-if="source"`), so there is nothing to hide there.
-
-   `opacity: 0` and not `visibility: hidden` / `display: none`: opacity cannot change
-   layout, and the element is already at `.85`, so there is a value to animate from
-   if that is ever wanted — with `transition: none` here there is nothing to animate.
 
    SPECIFICITY IS THE WHOLE POINT OF THE THREE LEGS. `TileBackdrop.vue`'s own
    `.gv-backdrop` rule is `(0,1,0)` plus its scope attribute = `(0,2,0)`; each leg
@@ -1424,7 +1457,7 @@ onBeforeUnmount(() => {
    `.gv-backdrop` — or inside a `:deep()` that lands on the wrong compound — it would
    lose to the child component's declaration, which is exactly the bug class pass 1
    shipped when the reduced-motion veil gate lost to the phase rules. Verify in the
-   Styles pane: during a flight, `.gv-backdrop`'s COMPUTED opacity must be `0`.
+   Styles pane: during a flight, `.gv-backdrop`'s COMPUTED visibility must be `hidden`.
 
    `TileBackdrop.vue` is NOT touched: `inset: -30px`, the filter and the opacity all
    stay, and `GalleryTileBelowCaptionSurface` keeps reading them from that file. */
@@ -1432,6 +1465,7 @@ onBeforeUnmount(() => {
 .gv-wall[data-phase='morph'] :deep(.gv-backdrop),
 .gv-wall[data-phase='reveal'] :deep(.gv-backdrop) {
   opacity: 0;
+  visibility: hidden;
   transition: none;
 }
 
@@ -1473,15 +1507,11 @@ onBeforeUnmount(() => {
   .gv-wall[data-motion][data-phase='leave'] :deep(.gv-media),
   .gv-wall[data-motion][data-phase='morph'] :deep(.gv-media) {
     transform: none;
-    filter: none;
-    opacity: 1;
     transition: none;
   }
 
   .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-media) {
     transform: none;
-    filter: none;
-    opacity: 1;
     transition: none;
   }
 

@@ -713,42 +713,6 @@ const hitStyle = computed<Record<string, string>>(() => ({
       />
 
       <!--
-        THE BAKED DEFOCUS. A second `<img>` over the SAME box, showing the same
-        photograph out of `/api/thumbnail?…&blur=16` — a small AVIF the server bakes
-        under its own cache key. It is NOT a `filter`: the wall ramps only its
-        `opacity`, so the compositor owns the whole beat.
-
-        WHY THIS AND NOT `filter: blur()`, in one line and with the number: a filter
-        layer inside a box that animates is re-rasterised every frame, and at thirty
-        tiles that cost the flight two thirds of its frames (p50 50 ms against a
-        17 ms budget). A decoded bitmap with an `opacity` ramp, carrying the same
-        ramp and the same area, measured the flight EXACTLY (`ui/GalleryGrid.vue`'s
-        VEIL block, the FLAT-plate row). The price was never the ramp — it was the
-        surface, and a bitmap is not a surface this engine re-rasterises.
-
-        PAINT ORDER: after the ghost (both absolutely positioned, this one at
-        `z-index: 1`) so the defocus covers the outgoing sharp copy and the arriving
-        picture underneath it, and below `.gv-badge`'s `2`, which must stay legible.
-        During `morph` the ghost's dissolve happens THROUGH this layer — the defocus
-        is what the page is changing under, and the resolve is what reveals the new
-        picture.
-
-        `decoding="async"` and no `loading` hint: the visible page is warmed on idle
-        (`warmIdle`), so this is normally a decode-cache hit; when it is not, the
-        layer simply arrives a frame late rather than blocking the swap. `alt=""` +
-        `aria-hidden` because it is the same picture twice, once.
-      -->
-      <img
-        v-if="blurSrc"
-        class="gv-defocus"
-        :src="blurSrc"
-        :style="{ objectFit: fit }"
-        alt=""
-        aria-hidden="true"
-        decoding="async"
-      />
-
-      <!--
         THE PREVIEW. `alt=""` + `aria-hidden` (2026-11-09): the picture button
         wrapping this box carries the file name as its `aria-label`, and this image
         is the visible content of that control. Naming it here as well would
@@ -867,6 +831,59 @@ const hitStyle = computed<Record<string, string>>(() => ({
     </button>
 
     <!--
+      ── THE BAKED DEFOCUS: THE WHOLE PLACE IN THE FRAME, NOT THE PICTURE ────────
+      The same photograph out of `/api/thumbnail?…&blur=16` — a small bitmap the
+      server bakes under its own cache key — ramped by `opacity` alone across the
+      page flight (`ui/GalleryGrid.vue`'s phase rules; the compositor owns the ramp,
+      which is why this node can exist at all — see that file's VEIL block for the
+      two filters this replaced).
+
+      IT IS A SIBLING OF THE PICTURE BUTTON, NOT A CHILD OF `.gv-media`, AND THAT IS
+      THE OWNER'S SECOND COMPLAINT FIXED. «я хочу чтобы не просто фото, а МЕСТО В
+      РАМКЕ ПОД ФОТО, блюрилось» — as a child of the media box it took that box's
+      `scale(var(--gv-scale))` with it, so the defocused picture contracted to 75 %
+      and the ring it opened showed the card's PLATE: a sharp edge around a blurred
+      photograph, in every one of the three card styles. A blurred copy that SHRINKS
+      can never cover the place the shrinking exposes.
+
+      So the defocus no longer scales. It is `inset: 0` on the TILE — the whole card
+      face, `below`'s caption band included — and it stays put while the sharp
+      `.gv-media` contracts underneath it. What the reader sees is one continuous
+      defocused place: the photograph recedes INTO its own blur, the frame is that
+      blur, and there is no seam anywhere because there is only ONE layer.
+
+      WHY NOT A SECOND BLURRED LAYER FOR THE FRAME: two copies of one picture at two
+      scales (a contracted one over a full-size one) meet in a visible content step
+      at the contracted edge — a picture-inside-a-picture, which is exactly the
+      "blurred photo with sharp edges around it" defect one layer further out. One
+      composition or none.
+
+      PAINT ORDER: after the button (`z-index: 1`, the same level as `.gv-media` and
+      therefore above it by DOM order) and before `.gv-meta` (`1`, later), so the
+      chips stay sharp and legible over a defocused place — text is not part of the
+      photograph. During `morph` the page changes UNDER this layer, which is the
+      point of the beat, and `reveal` fades it away to resolve the arriving picture.
+
+      `object-fit: cover` ALWAYS (never the `fit` prop), and that is deliberate: the
+      frame has to be filled by the picture on every side, including the letterbox
+      bars of a `contain` cell in `fixed` mode — those bars are the "place in the
+      frame" this layer exists to defocus.
+
+      `decoding="async"` and no `loading` hint: the visible page is warmed on idle
+      (`warmIdle`), so this is normally a decode-cache hit; when it is not, the layer
+      arrives a frame late rather than blocking the swap. `alt=""` + `aria-hidden`
+      because it is the same picture twice, once.
+    -->
+    <img
+      v-if="blurSrc"
+      class="gv-defocus"
+      :src="blurSrc"
+      alt=""
+      aria-hidden="true"
+      decoding="async"
+    />
+
+    <!--
       ── THE CAPTION IS A SIBLING OF THE PICTURE BUTTON ──────────────────────────
       It used to live INSIDE `.gv-media`, which is why the media box was both the
       caption's containing block and its clipper (and why `below` needed an
@@ -874,9 +891,12 @@ const hitStyle = computed<Record<string, string>>(() => ({
       `<button aria-pressed>`s, and a button may not be a descendant of a button.
 
       WHAT THAT COSTS, recorded rather than discovered later:
-        · the flight's `filter: blur()` on `.gv-media` no longer covers the chips,
-          so a page change keeps a sharp caption over a receding photograph. That
-          is the only sane reading of "the picture is the subject";
+        · the chips are a SIBLING of the photograph, so they are never inside the
+          box that contracts: a page change keeps the tags legible while the
+          picture recedes. Their GROUND is not sharp any more (2026-11-15) — the
+          flight's baked defocus covers the whole card face, `below`'s caption band
+          included, and in that mode `.gv-meta`'s plate goes translucently over it
+          (`ui/GalleryGrid.vue`, the caption-wash block);
         · the chips paint above the picture button by `z-index` (`.gv-meta` is 1,
           the button is `auto` at step 6 of this tile's own context) instead of by
           being the last child of the media box. `.gv-badge`'s 2 still sits inside
@@ -1222,21 +1242,34 @@ const hitStyle = computed<Record<string, string>>(() => ({
 
 /*
   THE BAKED DEFOCUS (`.gv-defocus`) — the layer that gives the page change its lens
-  back without a `filter`.
+  back without a `filter`, and that defocuses the WHOLE PLACE rather than the
+  photograph.
 
-  A `filter: blur()` on this box is a filter LAYER inside a box that animates, and
-  this engine re-rasterises such a layer every frame: measured on the built bundle,
-  30 of them cost the flight p50 50 ms against a 17 ms budget, and every cheaper
-  arrangement of the same idea (`blur(2px)`, a 25%-sized plate scaled back up, one
-  wall-sized Gaussian) measured the same, because the price is the SURFACE COUNT and
-  not the radius. A decoded bitmap is not a filtered surface, so the whole reason
-  the defocus was retired does not apply to this node: it is an ordinary `<img>`
-  whose `opacity` the wall ramps (the ramp itself was measured free — a FLAT plate
-  with the identical ramp measured the flight exactly).
+  A `filter: blur()` on the media box is a filter LAYER inside a box that animates,
+  and this engine re-rasterises such a layer every frame: measured on the built
+  bundle, 30 of them cost the flight p50 50 ms against a 17 ms budget, and every
+  cheaper arrangement of the same idea (`blur(2px)`, a 25%-sized plate scaled back
+  up, one wall-sized Gaussian) measured the same, because the price is the SURFACE
+  COUNT and not the radius. A decoded bitmap is not a filtered surface, so the whole
+  reason the defocus was retired does not apply to this node: it is an ordinary
+  `<img>` whose `opacity` the wall ramps (the ramp itself was measured free — a FLAT
+  plate with the identical ramp measured the flight exactly).
 
-  It sits at `z-index: 1`, i.e. ABOVE the ghost (`0`, the outgoing sharp copy) and
-  above the in-flow preview, BELOW `.gv-badge` (`2`): the extension label stays
-  legible over a defocused picture, and the defocus is what the page changes under.
+  IT IS BOUND TO THE TILE, NOT TO THE MEDIA BOX, and its `inset: 0` is therefore the
+  whole card face — the photograph, the ring that opens around it AND, in `below`,
+  the caption band's area. That is the 2026-11-15 change: inside `.gv-media` it
+  inherited `scale(var(--gv-scale))`, so the defocused picture contracted to 75 % and
+  the ring showed the card's sharp plate — «не просто фото, а МЕСТО В РАМКЕ ПОД ФОТО
+  должно блюриться». Unscaled, it is the one continuous composition the reader sees
+  while the sharp picture recedes into it. `object-fit: cover` unconditionally, so the
+  place is filled on every side even where the photograph is letterboxed.
+
+  It sits at `z-index: 1`: the same level as `.gv-media`, and above it because it
+  comes later in the DOM (`.gv-media` is inside the button). `.gv-meta` is `1` too
+  and later still, so the chips stay sharp and legible over a defocused place. The
+  `.gv-badge` is INSIDE the media box and therefore scales and sits under this layer
+  for the length of the flight — which is correct: it labels the photograph, and the
+  photograph is what is being defocused.
 
   NO `transition` and NO `filter` are declared here, deliberately. The opacity ramp
   belongs to the wall's phases (`ui/GalleryGrid.vue`), which is where every other

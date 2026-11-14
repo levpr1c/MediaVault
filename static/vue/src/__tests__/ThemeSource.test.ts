@@ -83,9 +83,11 @@ describe('themeSource · reads <html data-theme>', () => {
   })
 
   it('follows the attribute without being asked, so a flip repaints', async () => {
-    // The three writers of this attribute (`shell/utils.ts:107`, `AppHeader` via
-    // `shared/fx/themeWave.ts`, `portal/setup/wizard.ts:203`) know nothing about
-    // this module. One observer instead of three call-site notifications.
+    // The writers of this attribute (`AppHeader` via `shared/fx/themeWave.ts`,
+    // `portal/setup/wizard.ts:203`) know nothing about this module. One observer
+    // instead of two call-site notifications. The third writer named here until
+    // 2026-11-15 (`shell/utils.ts`, the deleted base.html theme toggle) went with
+    // the template.
     document.documentElement.setAttribute(THEME_ATTRIBUTE, 'light')
     await flushObserver()
     expect(uiTheme.value).toBe('light')

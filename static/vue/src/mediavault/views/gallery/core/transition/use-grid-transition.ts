@@ -30,6 +30,13 @@
  * variants that lost are in `grid-transition-config.ts`'s `shrinkScale` and
  * `ui/GalleryGrid.vue`'s VEIL block.
  *
+ * IT IS THE CARD'S PLACE, NOT THE PHOTOGRAPH (2026-11-15). The layer is a sibling of
+ * the picture button and `inset: 0` on the tile, so it does NOT inherit `.gv-media`'s
+ * contraction: the ring the contracting photograph opens shows the same blurred
+ * picture continuing instead of the card's sharp plate, and `below`'s caption band
+ * sits on it too. One composition, no seam — and one `<img>` per visible tile, which
+ * is the same count it was when it lived inside the media box (`GalleryTile.vue`).
+ *
  * `deform` is the same skeleton plus travel: the pictures slide aside (and some
  * tilt or flip) on a wave, and the arriving one slides in from the opposite side.
  * One config field away (`GRID_TRANSITION.motion`), never forced.
@@ -182,6 +189,30 @@ const FRAME_MS = 16
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)))
+}
+
+/**
+ * Resolve when the document's web fonts have settled. Total: a browser without
+ * `document.fonts` (or a harness that stubs it away) resolves on the spot.
+ *
+ * ── WHY THE FLIGHT WAITS FOR TYPE ───────────────────────────────────────────
+ * `below`'s caption band is a MEASURED box: the settle reads each strip's painted
+ * height in the swap frame and the packer reserves it. A webfont that arrives after
+ * that read changes every strip's metrics — a chip that wraps one more row is 18px —
+ * and the `ResizeObserver` then delivers a new map, which repacks the wall AFTER the
+ * page change has landed. That is the second shape change, arriving through a
+ * different door than the scale bug in `use-gallery-caption-measure.ts`.
+ *
+ * So type is part of the pre-swap budget, beside the decode: it is started when the
+ * flight starts, given the whole of `leave` as runway, and raced against
+ * `preloadTimeout` exactly as the decode is — a slow font can shorten the blur, it
+ * can never hold the wall in the air or move a card after it lands.
+ */
+export function fontsReady(): Promise<void> {
+  if (typeof document === 'undefined') return Promise.resolve()
+  const fonts = (document as Document & { fonts?: FontFaceSet }).fonts
+  if (fonts === undefined) return Promise.resolve()
+  return fonts.ready.then(() => undefined)
 }
 
 export interface GridTransitionOptions {
@@ -423,8 +454,11 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
 
     // Started here, awaited only in the tail of `leave` — the picture contracts
     // whether or not the next page has finished decoding, and by the time the swap
-    // asks, the decode has had the whole of `leave` as runway.
-    const ready = warmMedia(nextItems.map((item) => previewUrl(item)))
+    // asks, the decode has had the whole of `leave` as runway. Type is on the same
+    // budget and for the same reason: a webfont that lands after the settle moves
+    // every caption row it touches (`fontsReady` above), i.e. it moves cards after
+    // the page change has landed.
+    const ready = Promise.all([warmMedia(nextItems.map((item) => previewUrl(item))), fontsReady()])
 
     // How much later than the phase's own start the LAST visible tile begins. The
     // wall owns this number (it is the only thing that knows what is on screen) and
@@ -486,44 +520,50 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     await nextTick()
     await wait(config.durations.leave + FRAME_MS + leaveWave)
 
-    // 1b · The decode has had the whole of `leave` as runway; take the rest of its
-    //      budget here. Still before the swap frame, so a cold disk can only delay the
-    //      swap — it can never let it paint undecoded pictures.
+    // 1b · The decode — and the type — have had the whole of `leave` as runway; take
+    //      the rest of their budget here. Still before the swap frame, so a cold disk
+    //      can only delay the swap — it can never let it paint undecoded pictures, and
+    //      a font that lands late can never move a caption row after the settle.
     await Promise.race([ready, wait(Math.max(0, config.preloadTimeout - config.durations.leave))])
 
-    // 2 · MORPH — ONE frame: the swap. New rows arrive with the NEW placements and
-    //     every slot's ghost is re-stamped to the photograph it was showing a frame
-    //     ago, so the page changes underneath a still-opaque blurred copy of the
-    //     outgoing picture. THE LAYOUT IS WRITTEN ONCE and never interpolated: each
-    //     surviving slot also receives the placement it is LEAVING (`fromPlacement`,
-    //     set by `mergeSlots`), and the tile's own `morph` animation inverts its new
-    //     box back to that one with `translate` + `scale` and flies it home — a paint
-    //     the compositor owns, not a layout property on the main thread. That is the
-    //     box morph, and `morph` is the phase it needs; the wall's own height rides
-    //     `--gv-morph`, so the pager below does not jump.
+    // 2 · MORPH PRELUDE — the new page is written into the slots under the pack the
+    //     wall is already wearing and BEFORE the phase flips, so this frame is not
+    //     painted and no card is transformed while it is measured. That is what makes
+    //     the settle below a LAYOUT read rather than a transformed one: `leave`'s
+    //     `.gv-tile` rule is a pure `translate3d`, and the box morph — whose
+    //     non-uniform `scale` is the reason this used to publish numbers up to 2.4×
+    //     wrong — has not started. `use-gallery-caption-measure` still divides out a
+    //     painted scale, because the read can be called from anywhere; here that
+    //     factor is exactly 1 and the published height is the observer's own number.
+    //
+    //     The wall's HEIGHT is deliberately NOT written yet: this frame is not
+    //     painted, but the height must change on the frame the phase flips or the
+    //     `--gv-morph` glide has nothing to start from and the pager below jumps.
     let nextSlots = buildSlots(nextItems, options.placements.value, false)
     slots.value = mergeSlots(fromSlots, nextSlots)
-    wallHeight.value = options.height.value
-    phase.value = 'morph'
     await nextTick()
 
     // 2a · THE SETTLE — the caption heights of the page that just mounted, read
-    //      synchronously. Still no paint: `nextTick()` is a microtask, so the swap, the
-    //      settle and the strip re-render all land in the same frame. Do NOT await
-    //      anything macrotask-shaped between here and `reveal`.
+    //      synchronously and untransformed. Still no paint: `nextTick()` is a
+    //      microtask, so the swap, the settle and the strip re-render all land in the
+    //      same frame. Do NOT await anything macrotask-shaped between here and 2c.
     options.onSettled?.()
     await nextTick()
 
     // 2b · Re-point at the settled pack. `use-grid-layout`'s watcher has already
-    //      recomputed, and these two patches are still in the swap frame, so the
-    //      boxes that first paint are the measured ones — no second repack after
-    //      `land()`.
+    //      recomputed, and these patches are still in the swap frame, so the boxes
+    //      that first paint are the measured ones — no second repack after `land()`.
     nextSlots = syncPlacements(nextSlots, options.placements.value)
     slots.value = syncPlacements(slots.value, options.placements.value)
+
+    // 2c · NOW the swap is visible: the phase flips, every surviving card begins its
+    //      box morph on this one frame (`--gv-from-pos` / `--gv-from-shape`), the wall
+    //      height starts its glide, and the ghost begins to dissolve.
     wallHeight.value = options.height.value
+    phase.value = 'morph'
     await nextTick()
 
-    // 2c · Hold the phase for the ghost's dissolve plus the visible wave's tail. The
+    // 2d · Hold the phase for the ghost's dissolve plus the visible wave's tail. The
     //      last visible tile starts its dissolve `wave` late, so the phase is that
     //      much longer or it would flip to `reveal` — and then to `idle` — while the
     //      last tiles are still dissolving. `wave` was read once, above, from the

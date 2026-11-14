@@ -16,8 +16,9 @@
  *
  * ── WHY MODULE STATE AND NOT A PINIA STORE ──────────────────────────────────
  * The same reason `shared/sfw/index.ts` gives, and it is stronger here. The
- * lightbox is its own build step (`BUILD_STEP=lightbox`, an IIFE) mounted from
- * legacy pages, and no Pinia instance exists in it. The gallery SPA and the
+ * lightbox is mounted into a DETACHED app by `lightbox/mount.ts` and used to be
+ * its own IIFE build step (`BUILD_STEP=lightbox`, deleted 2026-11-15); it has no
+ * Pinia instance of its own either way. The gallery SPA and the
  * lightbox panel both render tags; a Pinia store would be readable by exactly one
  * of them. A module-level `ref` is the one shape every build can read.
  *

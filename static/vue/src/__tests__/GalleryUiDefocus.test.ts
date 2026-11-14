@@ -194,6 +194,27 @@ describe('the defocus is a baked picture, not a filter', () => {
     }
   })
 
+  it('the layer covers the WHOLE PLACE — the tile, not the media box', () => {
+    // «я хочу чтобы не просто фото, а МЕСТО В РАМКЕ ПОД ФОТО, блюрилось». As a child of
+    // `.gv-media` the layer inherited that box's `scale(var(--gv-scale))` and shrank
+    // with the photograph, so the ring around it showed the card's PLATE: a sharp edge
+    // around a blurred picture, in all three card styles. It is a sibling of the
+    // picture button now, `inset: 0` on the tile, and it does NOT scale — one
+    // continuous composition, with the sharp picture receding into it.
+    const rule = cssRule(TILE_CSS, '.gv-defocus')
+    expect(rule).toMatch(/inset:\s*0/)
+    expect(rule).toMatch(/object-fit:\s*cover/)
+    // The markup is OUTSIDE the media box: after the picture button, before the strip.
+    const buttonClose = TILE_SOURCE.indexOf('</button>')
+    const plate = TILE_SOURCE.indexOf('class="gv-defocus"')
+    const meta = TILE_SOURCE.indexOf('<span class="gv-meta"')
+    expect(buttonClose).toBeGreaterThan(-1)
+    expect(plate).toBeGreaterThan(buttonClose)
+    expect(meta).toBeGreaterThan(plate)
+    // …and the flight never scales it back down.
+    expect(GRID_CSS).not.toMatch(/gv-defocus[^{]*\{[^}]*transform:\s*scale/)
+  })
+
   it('the ramp is an animation at `leave` and an opacity transition at `reveal`', () => {
     // A newly inserted element has no before-change style, so a `transition` on the
     // `leave` leg would snap instead of ramping — the keyframes are why it does not.
@@ -267,10 +288,13 @@ describe('the layer exists for the flight and for nothing else', () => {
       expect(outgoing.has(path), `${path} is not on the outgoing page`).toBe(true)
     }
 
-    // One `<img>` per tile for the length of the flight — the ghost and the defocus
-    // in addition to the resting pair.
-    expect(during.length).toBe(tilesDuring)
-    expect(mediaImages().length).toBe(tilesDuring * (imagesPerTile + 2))
+    // ONE `<img>` per tile INSIDE the media box for the length of the flight — the
+    // ghost, in addition to the resting pair. The defocus is NOT one of them any more:
+    // it is a sibling of the picture button (counted above, one per tile, unchanged),
+    // because a blurred copy that lives inside `.gv-media` inherits that box's
+    // contraction — and a copy that shrinks with the picture can never cover the ring
+    // its own shrinking opens (`GalleryTile.vue`'s THE BAKED DEFOCUS note).
+    expect(mediaImages().length).toBe(tilesDuring * (imagesPerTile + 1))
 
     // …and the page change lands.
     await waitFor(() => store.page === 2 && defocusNodes().length === 0)

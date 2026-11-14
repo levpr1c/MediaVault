@@ -92,10 +92,14 @@
  * is the position curve with the second control point lifted past 1: the size
  * overshoots its final value by ~3 % and settles back, so the far edge of the card is
  * still moving for the last ~50 ms after the corner has arrived. The price is the
- * gap it can close while it overshoots: measured on the same sweep, worst pairwise
- * overlap **7.5 px of a 220 px-wide card (1 650 px²), one pair, for ~40 ms** — inside
- * the 5 % ring the card's own plate keeps around the photograph, under `shrinkScale`, at
- * the 55 % opacity of the flight. Recorded, and the dial is `easing.shape`.
+ * gap it can close while it overshoots: **0 px**, re-measured 2026-11-15 across a
+ * whole live page change at 1440x900 (`below`, 30 tiles) — no same-column pair ever
+ * overlapped, in any frame, with the overshoot in place. The older "7.5 px of a
+ * 220 px card for ~40 ms" belonged to the MEDIA-box inversion, which also made the
+ * card pop 58 px at the swap itself; the inversion now starts from the box the card
+ * is wearing (`ui/GalleryGrid.vue`'s `occupiedShapeFrom`), so it starts where the
+ * card actually was and the overshoot grows from a correct origin. Recorded, and the
+ * dial is `easing.shape`.
  *
  * WHAT WAS TRIED AND REJECTED, WITH THE NUMBERS, because it is the obvious idea:
  * starting the POSITION earlier than the shape (a temporal lead, 76 % or 88 % of the
@@ -241,8 +245,12 @@ export interface TransitionConfig {
    * (position at 76 % or 88 % of the phase, or the shape on a conventional
    * ease-out-back) makes the axes diverge at the steep part of the curve and closes
    * **50–69 px** of a card against its neighbour — visible. On one clock the pack
-   * never overlaps at all, and with the overshoot alone the worst pair closes 7.5 px
-   * (1 650 px²) for ~40 ms, which is inside the plate's own 5 % ring.
+   * never overlaps at all: re-measured on 2026-11-15 over a whole live page change,
+   * the worst same-column overlap between two cards was **0 px** in every frame, with
+   * the overshoot in place. (That sweep was taken after the inversion began using the
+   * tile's OCCUPIED height rather than the media box's — `ui/GalleryGrid.vue`'s
+   * `occupiedShapeFrom` — which also removed a 58 px shape pop at the swap itself. The
+   * older "7.5 px for ~40 ms" figure belonged to the media-box inversion.)
    *
    * Both numbers are re-measurable: `--gv-ease-shape` is the dial, and the flight is
    * a paused-animation sweep over `--gv-from-pos` / `--gv-from-shape`.
@@ -448,10 +456,11 @@ export interface TransitionConfig {
     readonly reveal: string
   }
   /**
-   * The budget for the next page's images to decode. It is spent as the tail of
-   * `leave` — the picture contracts whether or not the page is ready, and the swap
-   * frame waits for the remainder. A cold disk can therefore only delay the swap,
-   * never let it paint undecoded pictures.
+   * The budget for the next page's images to decode — AND for the document's web
+   * fonts. It is spent as the tail of `leave`: the picture contracts whether or not
+   * the page is ready, and the swap frame waits for the remainder. A cold disk can
+   * therefore only delay the swap, never let it paint undecoded pictures, and a font
+   * that lands late can never move a caption row after the settle has read it.
    */
   readonly preloadTimeout: number
   /** Move focus to the first tile when the flight lands. */
@@ -488,9 +497,9 @@ export const GRID_TRANSITION: TransitionConfig = {
     leave: 'cubic-bezier(0.4, 0, 0.2, 1)',
     morph: 'cubic-bezier(0.4, 0, 0.2, 1)',
     // The tail: `morph`'s curve with y2 lifted from 1 to 1.25 — a ~3 % overshoot
-    // that settles back in the last ~40 ms. Measured cost: 7.5 px of overlap on one
-    // stacked pair (1 650 px²) for ~40 ms; with y2 at 1 it is 0, and with the shape
-    // on a temporal LEAD instead it is 50–69 px. This number IS the trade.
+    // that settles back in the last ~40 ms. Measured cost on the occupied-box
+    // inversion: 0 px of overlap anywhere (2026-11-15); with the shape on a temporal
+    // LEAD instead it is 50–69 px. This number IS the trade.
     shape: 'cubic-bezier(0.4, 0, 0.2, 1.25)',
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
@@ -661,7 +670,9 @@ export function gridTransitionVars(config: TransitionConfig): Record<string, str
     // second control point lifted past 1, so the size overshoots ~3 % and settles
     // back while the corner has already arrived. Two curves, ONE clock: a split
     // clock costs 50–69 px of overlap between stacked cards (measured), this costs
-    // 7.5 px. Read by `ui/GalleryGrid.vue`'s box keyframes and nowhere else.
+    // 0 px (re-measured 2026-11-15 on the occupied-box inversion; the old 7.5 px
+    // came from inverting a media box onto a tile that also carries its caption).
+    // Read by `ui/GalleryGrid.vue`'s box keyframes and nowhere else.
     '--gv-ease-shape': config.easing.shape,
     '--gv-ease-reveal': config.easing.reveal,
   }

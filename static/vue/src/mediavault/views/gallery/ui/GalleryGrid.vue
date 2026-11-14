@@ -46,7 +46,7 @@ import { deformStepFor, deformVectorFor } from '../core/transition/grid-transiti
 import { useGridLayout } from '../core/layout/use-grid-layout'
 import { runWhenIdle, warmIdle } from '../core/transition/preload-media'
 import { useGridTransition } from '../core/transition/use-grid-transition'
-import type { TransitionSlot } from '../core/transition/use-grid-transition'
+import type { TransitionPhase, TransitionSlot } from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
 import { blurUrl } from '../core/data/media'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
@@ -149,18 +149,23 @@ const NO_MEASUREMENTS: ReadonlyMap<string, number> = new Map()
  * is reserved at one height and drawn at another (measured live: 31 tile pairs
  * overlapping by 2–24px). So:
  *
- *   idle   — whatever the observer has. The wall is at rest; that is the truth.
- *   leave  — the LAST SETTLED map, i.e. page N−1's. `invalidateCaptions()` fires
- *            on the page change BEFORE `leave` renders, so the live map is empty
- *            on the first `leave` frame and every tile would repaint at the
- *            estimate while the wall still stands on page N−1's measured pack —
- *            measured live: 10 tile pairs overlapping by 4px. The snapshot is
- *            taken only while the wall is at rest AND the map is non-empty, so
- *            the invalidation itself cannot wipe it.
- *   peak   — the ESTIMATE until the settle runs, then the page's own measured
- *            map. Both patches are in the same swap frame (motion spec §6), so no
- *            frame is ever PAINTED in the first state.
- *   arrive — the measured map.
+ *   settle   — THE PAGE'S OWN MEASURED MAP, from the instant the settle publishes it.
+ *              That is the FIRST branch, ahead of the phase test, because the settle
+ *              now runs in the swap PRELUDE, while `data-phase` still reads `leave`
+ *              (`use-grid-transition` reads an untransformed card so the published
+ *              number is a layout height and not a transformed one). Ordered the other
+ *              way round, the settle would publish into a map the packer was still
+ *              ignoring — and the pack would land on the estimate, repack when the
+ *              phase flipped, and give the owner his two shape changes back.
+ *   idle     — whatever the observer has. The wall is at rest; that is the truth.
+ *   leave    — the LAST SETTLED map, i.e. page N−1's. `invalidateCaptions()` fires
+ *              on the page change BEFORE `leave` renders, so the live map is empty
+ *              on the first `leave` frame and every tile would repaint at the
+ *              estimate while the wall still stands on page N−1's measured pack —
+ *              measured live: 10 tile pairs overlapping by 4px. The snapshot is
+ *              taken only while the wall is at rest AND the map is non-empty, so
+ *              the invalidation itself cannot wipe it.
+ *   morph/reveal — the measured map (the settle has already flipped the flag).
  *
  * `settledInFlight` MUST be reactive, and the spec that said otherwise was wrong in
  * a way that cost the whole mechanism its effect. While the predicate takes the
@@ -174,17 +179,46 @@ const NO_MEASUREMENTS: ReadonlyMap<string, number> = new Map()
  */
 const settledInFlight = ref(false)
 
+/**
+ * THE PHASE, READ LATE — because `extraHeights` is evaluated before `phase` exists.
+ *
+ * `<script setup>` is ordinary top-level code: `phase` arrives from
+ * `useGridTransition` at the bottom of this file, while `useGridLayout` reads
+ * `extraHeights` ONCE during setup to capture its initial value (`watch`'s source
+ * getter runs immediately). With the card style already cached as `below` — a second
+ * mount in one session, or a remount on re-entering `/gallery`, which is exactly what
+ * happens when a reader goes to the comics and comes back — the caption path is taken
+ * during setup and a direct `phase.value` throws
+ * `Cannot access 'phase' before initialization`.
+ *
+ * The indirect answers `idle` until the flight wires the real reader, which is the
+ * truth before any flight, and every branch below still sees the live value from the
+ * first page change onwards (the assignment happens in the same setup, before any
+ * watcher can run).
+ */
+let currentPhase: () => TransitionPhase = () => 'idle'
+
 function flightSafeMeasurements(): ReadonlyMap<string, number> {
-  if (phase.value === 'idle') return captionHeights.value
-  if (phase.value === 'leave') return leaveSnapshot ?? captionHeights.value
-  return settledInFlight.value ? captionHeights.value : NO_MEASUREMENTS
+  if (settledInFlight.value) return captionHeights.value
+  const flightPhase = currentPhase()
+  if (flightPhase === 'idle') return captionHeights.value
+  if (flightPhase === 'leave') return leaveSnapshot ?? captionHeights.value
+  return NO_MEASUREMENTS
 }
 
 /**
  * The settle. Called by the flight once per page change, from inside the swap
- * frame, after the new tiles are in the DOM and before `arrive` renders. See
- * `measureNow` for why reading here is exact and not a guess, and
+ * frame, after the new tiles are in the DOM and before the phase flips to `morph`.
+ * See `measureNow` for why reading here is exact and not a guess, and
  * `use-grid-transition.ts`'s `onSettled` for why it must be synchronous.
+ *
+ * ── IT RUNS ON THE PRELUDE FRAME, WHILE `data-phase` STILL READS `leave` ────
+ * Not a detail: on the `morph` frame every surviving card is painted at its OLD
+ * size (the box morph's inversion), so a rect read there is a `scaleY` multiple of
+ * the truth — 0.265 to 2.415 across one live page change. Both patches are in the
+ * same unpainted frame, so the reader never sees the prelude; the measurement simply
+ * happens where the card is not transformed. `flightSafeMeasurements` therefore
+ * honours the settled map ahead of the phase branch.
  *
  * ── IT READS THE WALL, NOT THE REGISTRY ─────────────────────────────────────
  * The registry is keyed by `path`, and a tile's key is its SLOT (`slot.key`, the
@@ -324,6 +358,12 @@ const { slots, wallHeight, busy, phase, vars: transitionVars, motion, config } =
 })
 
 /**
+ * The phase the predicate reads, bound the moment the flight exists. Everything above
+ * this line has to answer BEFORE it does — see {@link currentPhase}.
+ */
+currentPhase = () => phase.value
+
+/**
  * A new flight re-freezes the predicate. This MUST sit after the destructure
  * above: `phase` is a `const` introduced by it, and `<script setup>` is ordinary
  * top-level code, so a watcher written before it would throw on the TDZ.
@@ -378,14 +418,31 @@ const hasFlown = ref(false)
  */
 const visibleRanks = shallowRef<ReadonlyMap<number, number>>(new Map())
 
+/**
+ * SLOT → the height the card was PAINTED at, captured in the same pre-flight sweep as
+ * {@link visibleRanks}. It is the `from` side of the box morph's shape inversion, and
+ * it has to be measured rather than derived: the outgoing page's caption heights live
+ * in `leaveSnapshot` and the packer has already been re-pointed at the incoming page,
+ * so the wall cannot compute the old occupied box from its own state at the swap.
+ *
+ * Read on the pre-flight frame, where the tile is at rest — `leave` has not scaled
+ * anything, and a card's rect is its layout box — and never again during the flight.
+ */
+const tileHeights = shallowRef<ReadonlyMap<number, number>>(new Map())
+
 function rankVisibleTiles(): void {
   const wall = containerRef.value
   const ranks = new Map<number, number>()
+  const heights = new Map<number, number>()
   if (wall !== null) {
     const viewport = document.documentElement.clientHeight
     let rank = 0
     wall.querySelectorAll<HTMLElement>('.gv-tile').forEach((tile, index) => {
       const rect = tile.getBoundingClientRect()
+      // The box this card is WEARING, for the box morph's shape inversion — see
+      // `tileHeights`. Recorded for every tile, on screen or not: a card that scrolls
+      // out between the click and the swap still has to fly home from its own box.
+      heights.set(index, rect.height)
       if (rect.bottom > 0 && rect.top < viewport) {
         ranks.set(index, rank)
         rank += 1
@@ -393,6 +450,7 @@ function rankVisibleTiles(): void {
     })
   }
   visibleRanks.value = ranks
+  tileHeights.value = heights
 }
 
 watch(busy, (inFlight) => {
@@ -554,16 +612,37 @@ const wallStyle = computed<Record<string, string>>(() => ({
  * size as a `scale` pair relative to the new box. The tile's `morph` animation inverts
  * itself to them and flies home (see THE BOX MORPH in this file's stylesheet).
  *
+ * ── THE SHAPE IS INVERTED ON THE OCCUPIED BOX, NOT ON THE PHOTOGRAPH ────────
+ * `Placement.height` is the MEDIA box. The `.gv-tile` that carries the animation is
+ * taller than that in `below`, by exactly the caption band it reserved — so inverting
+ * on the media ratio scales a box the card does not have. The residual is
+ * `mediaFrom × capTo/mediaTo − capFrom`, i.e. the caption band's own height change
+ * leaking into the card's shape, and it is not small: on one live page change the
+ * first painted `morph` frame was **58 px** off the box the card had been wearing a
+ * frame earlier (worst observed 68 px). The reader sees the card POP at the swap and
+ * then glide — two shape changes where there must be one.
+ *
+ * Both sides are therefore occupied heights: the OLD one is the height the card was
+ * actually painted at, captured by {@link rankVisibleTiles} in the one rect sweep this
+ * component sanctions (the pre-flight frame, before `leave` moved anything); the NEW
+ * one is the packer's media height plus the caption this wall reserved for it — the
+ * same `extraHeights` number the tile writes into its own inline `height`. In the two
+ * overlay modes the caption is `0`, so this reduces to the media ratio exactly.
+ *
+ * A slot with no recorded old height (the first flight after mount, when the sweep
+ * found nothing) falls back to the media ratio, which is what shipped before.
+ *
  * Written ONLY while a `fromPlacement` exists, and only when the box actually
  * changed: no property means no inversion, and the keyframes' fallbacks then make
  * both animations a no-op — which is exactly what a slot the page GREW into, and a
  * LEAVING slot, both need. That absence IS the branch; there is no second flag to
  * keep in sync with it.
  *
- * Both halves come from the PACKER, not from `getBoundingClientRect()`: `masonry.ts`
- * already answered the geometry question twice, and a measured rect would be
- * answering it a third time (and would force a layout read inside the swap frame,
- * which is the one place this design refuses to do work).
+ * The X term is the packer's and nothing else: no card style puts anything beside the
+ * photograph, so `from.width / to.width` IS the occupied ratio. The one measured
+ * number is the old HEIGHT, and it is read in the same sweep that ranks the visible
+ * tiles rather than here — a layout read inside the swap frame is the one thing this
+ * design refuses to do.
  */
 function tileStyle(index: number): Record<string, string> {
   const ranks = visibleRanks.value
@@ -579,13 +658,33 @@ function tileStyle(index: number): Record<string, string> {
   if (slot !== undefined && from !== null) {
     const to = slot.placement
     const scaleX = to.width > 0 ? from.width / to.width : 1
-    const scaleY = to.height > 0 ? from.height / to.height : 1
+    const scaleY = occupiedShapeFrom(index, slot.placement, from)
     if (from.x !== to.x || from.y !== to.y || scaleX !== 1 || scaleY !== 1) {
       style['--gv-from-pos'] = `${from.x}px ${from.y}px`
       style['--gv-from-shape'] = `${scaleX} ${scaleY}`
     }
   }
   return style
+}
+
+/**
+ * `--gv-from-shape`'s Y term: the box the card was WEARING over the box it is going
+ * to, both as OCCUPIED heights (media + the caption band this wall reserved).
+ *
+ * The recorded height is preferred because it is the only value that can describe the
+ * outgoing page: its caption map is the one `leaveSnapshot` holds, and the packer has
+ * already been re-pointed at the incoming page by the time this runs.
+ */
+function occupiedShapeFrom(index: number, to: Placement, from: Placement): number {
+  const toHeight = to.height + (extraHeights.value[to.index] ?? 0)
+  if (toHeight <= 0) return 1
+  const painted = tileHeights.value.get(index)
+  if (painted !== undefined && painted > 0) {
+    const ratio = painted / toHeight
+    return Number.isFinite(ratio) && ratio > 0 ? ratio : 1
+  }
+  const mediaRatio = from.height / to.height
+  return Number.isFinite(mediaRatio) && mediaRatio > 0 ? mediaRatio : 1
 }
 
 /**
@@ -1200,11 +1299,29 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
-/* ── THE DEFOCUS: A BAKED PICTURE, NOT A FILTER ─────────────────────────────
+/* ── THE DEFOCUS: A BAKED PICTURE, NOT A FILTER, AND THE WHOLE PLACE ────────
    `use-grid-transition` stamps `TransitionSlot.blurSrc` on every slot at the start
    of `leave` — `/api/thumbnail?path=…&blur=16`, a small AVIF the server bakes under
-   its own cache key — and the tile renders it as `img.gv-defocus` over the outgoing
-   fast copy. Only `opacity` is animated here, which the compositor owns.
+   its own cache key — and the tile renders it as `img.gv-defocus` over the card.
+   Only `opacity` is animated here, which the compositor owns.
+
+   IT COVERS THE CARD, NOT THE PHOTOGRAPH. `img.gv-defocus` is a sibling of the
+   picture button, `inset: 0` on the `.gv-tile`, so what defocuses is the PLACE the
+   photograph sits in: the photograph, the ring the contraction opens around it, and
+   in `below` the caption band's area too. Until 2026-11-15 it was a child of
+   `.gv-media` and therefore inherited `scale(var(--gv-scale))` — the defocused
+   picture shrank to 75 % and the ring showed the card's sharp plate, which is the
+   owner's complaint («не просто фото, а МЕСТО В РАМКЕ ПОД ФОТО») and a sharp edge
+   around a blurred photograph in all three card styles.
+
+   IT IS NOT A SECOND LAYER FOR THE FRAME, deliberately. Two copies of one picture at
+   two scales — a contracted one over a full-size one — meet in a content step at the
+   contracted edge: a picture inside a picture, which is the same defect one layer
+   further out. One composition, so there is nothing to seam. The cost of that
+   choice is that the contraction is legible during the ramp rather than at the
+   peak: the sharp picture recedes INTO its own blur, and what is left is one
+   defocused place. That is the gesture the owner described («фото уменьшается») and
+   the reading he asked for.
 
    WHY THIS IS THE ONE ARRANGEMENT THAT CAN COME BACK. The Gaussian that used to
    live on `.gv-media` was a filter LAYER inside a box that animates, and this
@@ -1226,6 +1343,11 @@ onBeforeUnmount(() => {
    fades it to 0 over `--gv-reveal`, so the new sharp picture is what resolves out
    of the blur. `land()` clears `blurSrc`, so the node is gone before the wall is
    ever at rest with one.
+
+   THE CHIPS STAY SHARP. `.gv-meta` is the same `z-index` and later in the DOM, so
+   the tag strip paints above this layer: text is not part of the photograph. Its
+   GROUND is, and the leg below is what lets the band's area read as the same
+   defocused place.
 */
 @keyframes gv-defocus-in {
   from {
@@ -1251,6 +1373,31 @@ onBeforeUnmount(() => {
   opacity: 0;
   animation: none;
   transition: opacity var(--gv-reveal, 140ms) var(--gv-ease-reveal, ease-out);
+}
+
+/* ── `below`: THE CAPTION BAND'S AREA IS PART OF THE SAME PLACE ───────────────
+   In `card` / `simple` the strip is an overlay on the photograph, so the defocus
+   above already covers its ground. `below` is the one mode where the caption is a
+   ROW under the picture with its own OPAQUE `--v2c-surface` plate, and an opaque row
+   would punch a sharp rectangle out of a defocused card — the exact defect this pass
+   exists to remove, one row further down.
+
+   So for the length of the flight that plate drops to the TILE's own mix, 88 % of
+   `--v2c-surface` over what is behind it (the defocused place). The percentage is
+   not a taste: it is the number the tile's own plate already uses, and it is chosen
+   for the same reason — 12 % of a WHITE region behind it lifts the effective
+   luminance to ~0.13, which keeps white chip text at ~5.8:1 even over the brightest
+   possible photograph. The chips themselves are untouched, and the strip stays above
+   this layer (`z-index: 1`, later in the DOM), so the tags are as legible mid-flight
+   as they are at rest.
+
+   Specificity `(0,6,0)` — three classes and three attribute selectors — beats the
+   tile's own `(0,4,0)` `below` plate without `!important` and without depending on
+   which sheet the bundler emits first. */
+.gv-wall[data-phase='leave'] :deep(.gv-tile[data-card-style='below'] .gv-meta),
+.gv-wall[data-phase='morph'] :deep(.gv-tile[data-card-style='below'] .gv-meta),
+.gv-wall[data-phase='reveal'] :deep(.gv-tile[data-card-style='below'] .gv-meta) {
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
 }
 
 /* ── MORPH: the swap ────────────────────────────────────────────────────────
@@ -1308,8 +1455,11 @@ onBeforeUnmount(() => {
    What differs is the CURVE. The size runs `--gv-ease-shape`, the position curve with
    its second control point lifted past 1: the rectangle overshoots its final size by
    ~3 % and settles back, so the far edge of the card keeps moving for ~40 ms after
-   its corner has arrived — «с таким хвостом», measured at 7.5 px of overlap, i.e.
-   inside the 5 % ring the card's own plate keeps around the photograph.
+   its corner has arrived — «с таким хвостом». The overlap it can close is **0 px**,
+   re-measured 2026-11-15 over a whole live page change (1440x900, `below`, 30
+   tiles): no same-column pair ever overlapped, in any frame. That is the same sweep
+   that found the inversion was 58 px off at the swap because it scaled the MEDIA
+   box onto a tile that also carries the caption band — see `occupiedShapeFrom`.
 
    WHAT IS *NOT* ANIMATED, still: `width`, `height`, `left`, `top` — any layout
    property. The new pack is written in ONE patch by the packer, and a slow frame is

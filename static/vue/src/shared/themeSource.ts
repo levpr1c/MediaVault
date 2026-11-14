@@ -12,14 +12,15 @@
  * the black halo the owner described: «такой обводка у тегов, она чёрная… чёрная
  * для чёрной темы, белая для белой».
  *
- * ── ONE SOURCE, ONE WRITER ──────────────────────────────────────────────────
- * The attribute is flipped in three places that all write `<html data-theme>`:
- * the shell's own toggle (`shell/utils.ts:107`), `shared/AppHeader.vue` through
- * `shared/fx/themeWave.ts`, and the portal's self-heal
- * (`portal/setup/wizard.ts:203`). None of them owns a store, so this module does
- * not ask them to change: it OBSERVES the attribute. That keeps the direction of
- * the dependency one-way (theme source lives where the attribute lives) and makes
- * the module usable from a build that has no header at all.
+ * ── ONE SOURCE, TWO WRITERS ─────────────────────────────────────────────────
+ * The attribute is flipped in two places, and both of them write
+ * `<html data-theme>`: `shared/AppHeader.vue` through `shared/fx/themeWave.ts`,
+ * and the portal's self-heal (`portal/setup/wizard.ts:203`). A third writer —
+ * the base.html theme toggle that lived in `shell/utils.ts:107` — went with that
+ * template on 2026-11-15. Neither survivor owns a store, so this module does not
+ * ask them to change: it OBSERVES the attribute. That keeps the direction of the
+ * dependency one-way (theme source lives where the attribute lives) and makes the
+ * module usable from a build that has no header at all.
  *
  * ── DEFAULTS ────────────────────────────────────────────────────────────────
  * Absent attribute → `'dark'`, because that is what the stylesheets do (dark is

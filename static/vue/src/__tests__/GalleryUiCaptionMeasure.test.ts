@@ -62,6 +62,7 @@ import {
   dropStripHeight,
   mergeStripHeights,
   normalizeStripHeight,
+  paintScaleY,
   useGalleryCaptionMeasure,
   type CaptionStripHeights,
 } from '../mediavault/views/gallery/ui/use-gallery-caption-measure'
@@ -581,37 +582,59 @@ describe('caption measure · the feedback loop terminates in ONE pass', () => {
     expect(harness.measure.measureNow()).not.toBe(settled)
   })
 
-  it('the swap frame is SCALED, so the rect is divided by the card\'s transform', () => {
-    // The settle runs inside `peak`, where every card carries
-    // `scale(var(--gv-scale))`. `getBoundingClientRect()` measures the TRANSFORMED
-    // box, so a raw read publishes `0.9 × truth`; the observer then delivers
-    // `truth` at rest, the map changes and the wall repacks after landing —
-    // measured live (Firefox 158, 1440x900, `below`, `l`, 90 tiles): `--gv-y`
-    // moved three times per page change, 46px in `arrive` plus 46px overlap for
-    // four frames after landing. The ONE-PASS INVARIANT is about the LAYOUT box,
-    // so the card's uniform scale is divided out and the published number is the
-    // one the observer will confirm.
+  it('the swap frame can be painted at ANY vertical scale, so the rect is divided by scaleY', () => {
+    // A strip lives inside `.gv-tile`, and the box morph inverts each surviving card
+    // back to the box it is leaving, so a rect read on the swap frame is
+    // `scaleY ×` the layout height — NON-UNIFORMLY, because the inversion is
+    // `fromHeight / toHeight` on the Y axis alone, and one live page change ran from
+    // **0.265 to 2.415** across thirty cards.
+    //
+    // The flight now measures BEFORE the phase flips (`use-grid-transition`'s swap
+    // prelude), so on the shipped path the factor is exactly 1 and this division is a
+    // no-op. It stays because `measureNow` is a public seam that can be called from
+    // any frame, and because the failure it prevents is the owner's second complaint:
+    // a wrongly published height is a repack after landing — measured at 25 of 30
+    // tiles moving, worst 66.58 px.
     harness = mountMeasure()
     const tile = document.createElement('div')
     tile.className = 'gv-tile'
     const strip = document.createElement('span')
-    strip.getBoundingClientRect = () => ({ height: 18 } as DOMRect)
+    strip.getBoundingClientRect = () => ({ height: 56.717 } as DOMRect)
     tile.append(strip)
     harness.measure.register(strip, 'gallery/scaled.jpg')
 
-    // happy-dom computes no transform from a stylesheet, so the ONE thing faked
-    // here is the card's computed matrix. The rect read, the division, the merge
-    // and the publish are the real code under test.
+    // happy-dom computes no transform from a stylesheet, so the ONE thing faked here
+    // is the card's computed scale. The rect read, the division, the merge and the
+    // publish are the real code under test.
     const computed = globalThis.getComputedStyle.bind(globalThis)
     vi.stubGlobal('getComputedStyle', (element: Element) =>
       element === tile
-        ? ({ transform: 'matrix(0.9, 0, 0, 0.9, 0, 0)' } as CSSStyleDeclaration)
+        ? ({ scale: '1 1.28916', transform: 'none' } as CSSStyleDeclaration)
         : computed(element),
     )
 
-    // 18 / 0.9 = 20: the layout height the observer reports once the cards are
-    // back at scale 1.
-    expect(harness.measure.measureNow().get('gallery/scaled.jpg')).toBe(20)
+    // 56.717 / 1.28916 = 44.0: the layout height the observer reports at rest.
+    expect(harness.measure.measureNow().get('gallery/scaled.jpg')).toBe(44.0)
+  })
+
+  it('the divisor reads BOTH places a painted scale can live, and is total', () => {
+    // The morph rule moves the placement out of `transform` and into the independent
+    // `scale` property, so a reader that only looked at `transform` saw "unscaled" on
+    // the one frame that mattered. Both are read, and their product is the factor.
+    expect(paintScaleY('1 1.28916', 'none')).toBeCloseTo(1.28916, 5)
+    expect(paintScaleY('none', 'matrix(0.9, 0, 0, 0.9, 0, 0)')).toBeCloseTo(0.9, 5)
+    expect(paintScaleY('1 2', 'matrix(0.5, 0, 0, 0.5, 0, 0)')).toBeCloseTo(1, 5)
+    // Uniform longhand form.
+    expect(paintScaleY('0.75', 'none')).toBeCloseTo(0.75, 5)
+    // Everything unrecognised is 1: absent (happy-dom has no `scale`), empty, `none`,
+    // a 3D matrix, a zero or a non-number. Dividing by a bad factor is worse than not
+    // dividing — it publishes a height no layout ever had.
+    expect(paintScaleY(undefined, undefined)).toBe(1)
+    expect(paintScaleY('', '')).toBe(1)
+    expect(paintScaleY('none', 'none')).toBe(1)
+    expect(paintScaleY('none', 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)')).toBe(1)
+    expect(paintScaleY('1 0', 'none')).toBe(1)
+    expect(paintScaleY('wat', 'wat')).toBe(1)
   })
 
   it('explicit entries are measured INSTEAD of the registry, not alongside it', () => {

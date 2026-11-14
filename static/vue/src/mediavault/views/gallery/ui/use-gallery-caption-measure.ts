@@ -115,6 +115,45 @@ export function dropStripHeight(
 }
 
 /**
+ * The VERTICAL painted scale of a card, from its computed `scale` and `transform`.
+ *
+ * Exported and pure because happy-dom computes neither property, so this is the one
+ * half of the settle that a unit suite can prove on its own (the rect read, the
+ * merge and the publish are proven against a real element in a happy-dom mount).
+ *
+ * `scale` carries the box morph's NON-UNIFORM inversion (`1 × fromHeight/toHeight`,
+ * see {@link useGalleryCaptionMeasure}'s `scaleOf`); `transform` carries the same
+ * factor when a card is scaled the older way. Both are read, and their product is
+ * the Y basis a height was painted at.
+ */
+export function paintScaleY(scale: string | undefined, transform: string | undefined): number {
+  const painted = scalePropertyY(scale) * transformMatrixY(transform)
+  return Number.isFinite(painted) && painted > 0 ? painted : 1
+}
+
+/** `scale: none` | `scale: 2` | `scale: 2 0.5` | `scale: 2 0.5 1` — Y is the second. */
+function scalePropertyY(scale: string | undefined): number {
+  // `undefined` is a real case: `CSSStyleDeclaration.scale` does not exist in every
+  // engine that runs this code (happy-dom's does not), and the longhand was added to
+  // the platform after some of them shipped. Absent means "not scaled this way".
+  if (typeof scale !== 'string') return 1
+  const value = scale.trim()
+  if (value === '' || value === 'none') return 1
+  const parts = value.split(/\s+/)
+  const y = Number(parts.length === 1 ? parts[0] : parts[1])
+  return Number.isFinite(y) && y > 0 ? y : 1
+}
+
+/** `matrix(a, b, c, d, e, f)` — `d` is the Y basis; a 3D matrix is not read. */
+function transformMatrixY(transform: string | undefined): number {
+  if (typeof transform !== 'string') return 1
+  const body = /^matrix\(([^)]+)\)$/.exec(transform.trim())?.[1]
+  if (body === undefined) return 1
+  const d = Math.abs(Number(body.split(',')[3]?.trim()))
+  return Number.isFinite(d) && d > 0 ? d : 1
+}
+
+/**
  * One tile's reservation: its measured strip if it has one, the estimate if not.
  *
  * The single lookup both halves of the wall go through — `GalleryGrid` for
@@ -251,32 +290,40 @@ export function useGalleryCaptionMeasure(): GalleryCaptionMeasure {
   }
 
   /**
-   * The scale the card owning `element` is currently painted at, as a divisor.
+   * The VERTICAL factor the card owning `element` is currently painted at — the
+   * divisor that turns a transformed rect back into a layout height.
    *
-   * A strip lives inside `.gv-tile`, and during a flight `.gv-tile` carries ONE
-   * uniform `scale()` (`--gv-scale`). `getComputedStyle(tile).transform` therefore
-   * reports either `none` or a `matrix(a, b, c, d, e, f)` whose first column is
-   * the scaled basis vector, and the uniform factor is `hypot(a, b)` (with `b`
-   * always 0 in this flight, it is `|a|`).
+   * ── IT IS `scaleY`, NOT A UNIFORM SCALE, AND THAT IS THE WHOLE FIX ──────────
+   * The box morph (`ui/GalleryGrid.vue`'s `gv-box-shape`) does NOT scale the card
+   * uniformly: it inverts each surviving tile's own rectangle back to the box it is
+   * leaving, so at t = 0 the card is painted at
+   * `scaleY = fromPlacement.height / placement.height` — 0.26, 2.41 and everything
+   * between were all observed in one live flight. Reading that rect raw and dividing
+   * by a UNIFORM factor (which is what this function used to do, because an earlier
+   * design scaled the card uniformly) published heights off by up to 2.4×, and the
+   * wall then paid for it twice: once when the pack reserved garbage in the swap
+   * frame, and once more when the observer delivered the truth after landing.
    *
-   * Everything unrecognised resolves to 1 — a strip with no `.gv-tile` ancestor
-   * (a unit harness), a `none`, a 2D matrix we cannot read, a zero/NaN factor.
-   * Dividing by a bad number is worse than not dividing: it would publish a
-   * height no layout ever had and repack the wall for it.
+   * ── THE TWO PLACES A CARD'S PAINTED SCALE CAN LIVE ─────────────────────────
+   * The morph rule moves the placement OUT of `transform` and into the independent
+   * `translate` / `scale` properties, so `transform` is `none` for the whole of
+   * `morph` — a reader that only looked at `transform` saw "unscaled" on the one
+   * frame that matters. The two are therefore multiplied:
+   *
+   *   `scale`      — the box morph's non-uniform `1 × scaleY`, or `none`.
+   *   `transform`  — a `matrix(a, b, c, d, e, f)`, whose `d` IS the Y basis, or
+   *                  `none`. `scaleX`/`translate`/`rotate` never change a height.
+   *
+   * Everything unrecognised resolves to 1 — a strip with no `.gv-tile` ancestor (a
+   * unit harness), a `none`/`3d` matrix we cannot read, a zero/`NaN` factor.
+   * Dividing by a bad number is worse than not dividing: it publishes a height no
+   * layout ever had and repacks the wall for it.
    */
   function scaleOf(element: Element): number {
     const tile = element.closest('.gv-tile')
     if (tile === null) return 1
-    const transform = getComputedStyle(tile).transform
-    if (transform === '' || transform === 'none') return 1
-    const body = /^matrix\(([^)]+)\)$/.exec(transform)?.[1]
-    if (body === undefined) return 1
-    const parts = body.split(',').map((part) => Number(part.trim()))
-    const a = parts[0]
-    const b = parts[1]
-    if (a === undefined || b === undefined) return 1
-    const scale = Math.hypot(a, b)
-    return Number.isFinite(scale) && scale > 0 ? scale : 1
+    const cs = getComputedStyle(tile)
+    return paintScaleY(cs.scale, cs.transform)
   }
 
   /**
@@ -286,22 +333,34 @@ export function useGalleryCaptionMeasure(): GalleryCaptionMeasure {
    * `mergeStripHeights` hands back the same object and nothing repacks.
    *
    * ── THE SWAP FRAME IS A SCALED FRAME, SO THE RECT IS DIVIDED ────────────────
-   * This runs inside `peak`, where every card is at `scale(var(--gv-scale))`
-   * (~0.9). `getBoundingClientRect()` returns the TRANSFORMED box, so the strip
-   * on screen is 0.9× its layout height; the observer, which delivers at rest,
-   * reports the layout height. Reading the rect raw therefore publishes
-   * `0.9 × truth`, and the moment the cards expand back to scale 1 the observer
-   * reports the true height, `mergeStripHeights` produces a NEW map and the
-   * packer runs again.
+   * This runs inside `morph`, on the swap frame, and on that frame every card that
+   * survives the page change is painted at its OLD size: the box morph inverts each
+   * tile back to the box it is leaving, `scaleY = fromHeight / toHeight`, with
+   * `transform-origin: 0 0`. `getBoundingClientRect()` returns the TRANSFORMED box,
+   * so the strip on screen is `scaleY ×` its layout height; the observer, which
+   * delivers at rest, reports the layout height.
    *
-   * That is measured, not feared (Firefox 158, 1440x900, `below`, `l`, 90 tiles,
-   * live :5050): with the raw rect the settle did not remove the jump — each
-   * card's `--gv-y` changed THREE times per page change, the wall still moved by
-   * 46px during `arrive`, and tiles overlapped by 46px for four frames after
-   * landing. The ONE-PASS INVARIANT (top of this file) is a statement about the
-   * LAYOUT box; the transformed box is a different quantity, so the scale is
-   * divided out and the number published here is the number the observer will
-   * deliver at rest. Do not delete the division as noise.
+   * THE FACTOR IS NON-UNIFORM AND IT IS NOT SMALL. Counted off one live page change
+   * (Firefox, 1440x900, `below`, density `m`, 30 tiles, this very read): the thirty
+   * cards were painted at `scaleY` between **0.265** and **2.415**. Reading the rect
+   * raw — or dividing by a UNIFORM scale, which is what this module did while an
+   * earlier design scaled the card uniformly — published heights up to 2.4× wrong,
+   * the pack reserved them, and the observer's truthful delivery later repacked the
+   * wall a second time: measured on the same page change, **25 of 30 tiles moved
+   * after landing, worst 66.58 px**, and the owner's verdict was «карточки меняют
+   * форму ПРИ переходе И ПОСЛЕ перехода».
+   *
+   * So the Y factor is divided out ({@link paintScaleY}), and the number published
+   * here is the number the observer will deliver at rest. THE ONE-PASS INVARIANT
+   * (top of this file) is a statement about the LAYOUT box; the transformed box is a
+   * different quantity. Do not delete the division as noise.
+   *
+   * A LATE WEBFONT IS THE OTHER WRITER OF THAT MAP, and it is handled upstream
+   * rather than here: `use-grid-transition`'s `fly()` waits for `document.fonts.ready`
+   * before it swaps, so a font that arrives late cannot change a strip's metrics
+   * after the settle has read it. No gate on this side could tell "a font landed"
+   * from "the reader changed the density", and refusing a repack is refusing a real
+   * change.
    *
    * ── WHY IT TAKES ENTRIES: THE REGISTRY IS STALE ON A PAGE CHANGE ────────────
    * `GalleryGrid` keys its tiles by SLOT (`:key="slot.key"`, the index in the

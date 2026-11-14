@@ -14,15 +14,21 @@
  *                 that cross-dissolves into the arriving one.
  *   3. `reveal` — the picture expands back to its box.
  *
- * THERE IS NO DEFOCUS ANY MORE — since 2026-11-14, by measurement. `filter: blur()` on
- * a media box is a filter layer, and Firefox re-rasterizes a filter layer inside any
- * box that animates, every frame; thirty of them cost this flight 2-4x its frame
- * budget at 1440x900 (p50 50 ms against 17 ms). Every cheap substitute was then built
- * and measured — the photo layer's own `opacity`, a flat per-tile scrim, a wall-sized
- * scrim, a scrim on only the tiles on screen — and each one doubles the frame time
- * while it ramps. Only `transform` stays inside a frame. The whole table, and the way
- * back (a BAKED small blurred variant out of `/api/thumbnail`), is under `shrinkScale`
- * and in `ui/GalleryGrid.vue`'s VEIL block.
+ * THERE IS NO DEFOCUS, AND IT HAS NOW BEEN CHASED TWICE. `filter: blur()` on a media
+ * box is a filter layer, and Firefox re-rasterizes a filter layer inside any box that
+ * animates, every frame; thirty of them cost this flight 2-4x its frame budget at
+ * 1440x900. Every cheap substitute on that construction was built and measured — the
+ * photo layer's own `opacity`, a flat per-tile scrim, a wall-sized scrim, a scrim on
+ * only the tiles on screen — and each one doubles the frame time while it ramps. Then
+ * the one construction the first pass had NOT covered was built and measured too: a
+ * STATIC blurred copy ramped by `opacity` alone, so that no `filter` value is ever
+ * interpolated. It costs a vsync per frame in every arrangement tried, and its table
+ * is on `shrinkScale` below. Only `transform` stays inside a frame; the way back is a
+ * BAKED blurred variant out of `/api/thumbnail`, a server pass nobody has approved.
+ *
+ * What DID come out of that pass is the reason this gesture is now at the idle floor:
+ * the flight's missing frames were being spent on the ANIMATED BACKGROUND, which is
+ * held for the length of the flight (`ui/GalleryBackground.vue`). See `shrinkScale`.
  *
  * `deform` (the owner's «та самая анимация слайда», restored from `978ad5e` /
  * `7bcde72`, one field away):
@@ -320,14 +326,79 @@ export interface TransitionConfig {
    */
   readonly shrinkScale: number
   /*
-   * THERE IS NO `blurMax`, NO `revealBlur` AND NO `veilOpacity` ANY MORE, AND THAT IS
-   * THE RESULT, NOT AN OMISSION. The flight's defocus used to be
-   * `filter: blur(16px)` on `.gv-media`; a full-area alpha ramp was the first
-   * substitute tried and it measured as badly as the Gaussian. Both are recorded in
-   * `ui/GalleryGrid.vue`'s VEIL block with the numbers, because the next person to
-   * reach for either of them deserves to know what it costs at thirty tiles. What is
-   * left of the retreat is `shrinkScale` above — a transform, the one property this
-   * engine will animate per frame for free.
+   * ── THE FLIGHT'S FRAME BUDGET WAS NEVER BEING SPENT ON THE FLIGHT ──────────
+   * Re-measured on 2026-11-14, because the numbers above did not reproduce. "The
+   * contraction alone costs 17.1 ms" is what this file recorded; the same flight on
+   * today's tree measures **33.2 ms** (49.3 with the browser busy). The difference is
+   * ONE thing, and it is not the wall: the animated gallery background. Two 96px-
+   * blurred, `will-change: transform` blobs drift under the wall at all times, and
+   * while the flight is rebuilding thirty tiles the compositor re-blends both. Hiding
+   * that layer for the flight measured 17.1 ms — the idle floor — which is how the
+   * cost was found at all.
+   *
+   * WHAT SHIPS IS THE CHEAPER FORM OF THAT FIX: `ui/GalleryBackground.vue` PAUSES the
+   * drift (`animation-play-state: paused`, driven by `galleryTransitionBusy`) for the
+   * length of the flight instead of hiding the layer. Measured identically — p50 17.1
+   * — and it changes nothing the reader can see: the blobs keep their colour, their
+   * position and their softness, and a 24 s / 30 s drift held for half a second is not
+   * perceptible. It resumes from exactly where it stopped, so there is nothing to
+   * flicker when the flight lands.
+   *
+   * ── WITH THAT FIX IN, THE DEFOCUS QUESTION WAS ASKED AGAIN ─────────────────
+   * The static plate — a still, blurred copy of the photograph whose `opacity` alone
+   * the flight ramps, so that no `filter` VALUE is ever interpolated — is the
+   * construction the original table never covered. Four rows, ONE browser session,
+   * variants interleaved round by round so no row inherits another's ambient load
+   * (Firefox, 1440x900, built bundle, thumbnails blanked to a 1×1 PNG, one page change,
+   * `rAF` deltas over the 1.2 s from the click, 30 tiles, 4 rounds each):
+   *
+   *   A  before this pass — drift running, no plate .... p50 49.3 / p90 133.7 / 21.0 f
+   *   B  drift paused, no plate — WHAT SHIPS .......... p50 17.1 / p90  83.5 / 32.8 f
+   *   C  paused + the static plate, mounted at `leave` . p50 33.3 / p90 116.7 / 21.5 f
+   *   D  paused + the plate pre-rastered one frame early p50 34.2 / p90 100.6 / 23.0 f
+   *
+   * C and D do not fit the budget, so the plate is NOT shipped: it costs exactly the
+   * vsync the background fix buys back. (D answers the obvious follow-up — "is it the
+   * first raster?" — no: pre-mounting the plate one frame before the click is 34.2,
+   * i.e. no better. The cost is per-frame compositing, not the one-off raster.)
+   *
+   * WHY, from the sweep that was run with the drift still animating (so its absolute
+   * numbers sit 33 ms high; the comparisons within the window are what matter):
+   *
+   *   + the plate inside `.gv-media`, opacity ramp ................. p50 83.6
+   *   + `will-change: opacity` on the plate ....................... p50 50.3
+   *   + `translateZ(0)` instead .................................. p50 49.3
+   *   + the plate escaping the animated ancestor entirely ......... p50 50.3
+   *   + the plate at CONSTANT opacity, ramp removed ............... p50 50.3
+   *   + the plate pre-mounted at rest (warm raster) ............... p50 83.5
+   *   + a FLAT plate (no filter) with the same ramp ............... p50 33.2
+   *   + the plate hidden (control) ............................... p50 33.2
+   *   + `filter: blur(4px)` / `blur(8px)` instead of 16 ........... p50 83.6 / 67.5
+   *   + the filter on only 8 of the 30 tiles ..................... p50 66.4
+   *   + a 1/16-size plate scaled back up 16×, no filter ........... p50 66.5
+   *
+   * THE RAMP IS FREE AND THE SURFACE IS THE PRICE. A flat layer with the identical
+   * opacity ramp measures the flight exactly (33.2 = the control); the same layer with
+   * a `filter` on it costs a vsync per frame more, in every arrangement — promoted,
+   * unpromoted, inside or outside the animated box, ramped or held, thirty surfaces or
+   * eight, radius 16 or 4. That is the same "the price is the surface count, not the
+   * radius" verdict the Gaussian got, arrived at from the other side, and it is why
+   * this flight still animates nothing but `transform`, `translate`, `scale` and
+   * `opacity`, and why the way back to a real defocus is a BAKED small blurred variant
+   * out of `/api/thumbnail` — a server pass that needs the owner's go-ahead (the
+   * endpoint takes no `blur` parameter today). Its client-side cost is bounded by the
+   * FLAT-plate row, because a decoded bitmap is free to paint.
+   */
+  /*
+   * THERE IS STILL NO `blurMax`, NO `revealBlur` AND NO `veilOpacity`, AND THAT IS
+   * THE RESULT, NOT AN OMISSION. Those three drove the RETIRED construction — a
+   * Gaussian whose radius, or an alpha ramp whose area, was interpolated per frame on
+   * thirty tiles. Both are recorded in `ui/GalleryGrid.vue`'s VEIL block with the
+   * numbers, because the next person to reach for either of them deserves to know
+   * what it costs at thirty tiles. What is left of the retreat is `shrinkScale`
+   * above — a transform, the one property this engine will animate per frame for
+   * free. A static blurred plate was tried after that and is recorded at
+   * {@link TransitionConfig.shrinkScale} too; it is not here either.
    */
   readonly easing: {
     /** The contraction — accelerates out, lands softly. */

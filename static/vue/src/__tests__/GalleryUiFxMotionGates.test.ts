@@ -250,6 +250,56 @@ describe('gallery ui/: the restored fx-* treatment is gated (Guard D)', () => {
   })
 })
 
+describe('gallery ui/: the background drift is HELD for the length of a page change', () => {
+  /**
+   * MEASURED 2026-11-14, and it is the largest single item in the wall's frame
+   * budget: with the two 96px-blurred `will-change: transform` blobs drifting under
+   * the wall, a page change measures p50 49.3 ms (33.2 on a quiet machine); with the
+   * drift held it measures p50 17.1 — the idle floor — which is exactly what HIDING
+   * the whole background measures. So the flight's missing frames were the
+   * background's, not the wall's.
+   *
+   * What this pins is the shape of the fix, not the number:
+   *
+   *   1. it is driven by the WALL'S OWN flag (`galleryTransitionBusy`), so there is no
+   *      second notion of "in flight" that can drift out of sync with the phases;
+   *   2. it PAUSES (`animation-play-state`) rather than hiding, so the layer keeps its
+   *      colour and position and there is nothing to flicker when the flight lands —
+   *      `display: none` / `visibility: hidden` on this element would be the
+   *      temptation, and it is visibly worse for the same measurement;
+   *   3. it adds NO gate: the reduced-motion block that already kills the drift
+   *      (`animation: none`) outranks a pause, and the count in the test above is
+   *      asserted exactly.
+   */
+  const BACKGROUND = sources.get('GalleryBackground.vue')!
+
+  it('reads the wall\'s in-flight flag and binds it as data-drift', () => {
+    expect(BACKGROUND).toContain("from '../core/transition/use-grid-transition'")
+    expect(BACKGROUND).toContain('galleryTransitionBusy')
+    expect(BACKGROUND).toContain(`galleryTransitionBusy.value ? 'paused' : 'running'`)
+    expect(BACKGROUND).toContain(':data-drift="drift"')
+  })
+
+  it('pauses the drift on that attribute, and never hides the layer', () => {
+    expect(BACKGROUND).toContain(`.v2c-bg[data-drift='paused'] .blob {`)
+    const rule = BACKGROUND.slice(BACKGROUND.indexOf(`.v2c-bg[data-drift='paused'] .blob {`))
+    const body = rule.slice(0, rule.indexOf('}'))
+    expect(body).toContain('animation-play-state: paused')
+    // The layer is never taken out of the paint: it is one colour field, and a hidden
+    // field is a half-second of flat background — visible, where a held drift is not.
+    expect(body).not.toMatch(/(display|visibility|opacity)\s*:/)
+    expect(BACKGROUND).not.toMatch(/\.v2c-bg\[data-drift\]\s*\{\s*(display|visibility)/)
+  })
+
+  it('the reduced-motion gate still owns the drift, so a pause is never the only answer', () => {
+    const gateAt = BACKGROUND.indexOf('@media (prefers-reduced-motion: reduce)')
+    expect(gateAt, 'GalleryBackground.vue lost its reduced-motion gate').toBeGreaterThan(-1)
+    const gate = BACKGROUND.slice(gateAt)
+    expect(gate).toContain('.v2c-bg .blob')
+    expect(gate).toContain('animation: none')
+  })
+})
+
 describe('gallery ui/: ungated motion that is OWED (recorded, not silently fixed)', () => {
   /**
    * Pre-existing, measured while restoring the fx treatment. Both are colour or

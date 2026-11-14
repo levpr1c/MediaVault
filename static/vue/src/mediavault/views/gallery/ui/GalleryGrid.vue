@@ -979,6 +979,12 @@ onBeforeUnmount(() => {
      + one full-wall scrim layer ............................ p50 33 ms, ~19 f/flight
      the same flight with no motion at all (ceiling) ........ p50 17 ms, ~22 f/flight
 
+   ⚠ THE `p50 17 ms` ROW FOR "CONTRACTION ONLY" DOES NOT REPRODUCE, and the note two
+   blocks down says why: on this tree that same flight measures 33.2 ms, because the
+   animated background is compositing underneath it. 17.1 is what it measures with the
+   blob drift held for the flight — which is what ships now (`ui/GalleryBackground.vue`).
+   Read every 17 ms in this table as "the idle floor", never as "what the flight costs".
+
    So the blur is not the only thing this engine will not pay for: ANY full-area
    alpha ramp — on the photo, on a flat layer, on one wall-sized layer, on twelve
    tiles instead of thirty — drops every frame in the ramp to two vsyncs. Only
@@ -989,8 +995,31 @@ onBeforeUnmount(() => {
    the card's plate ringing the picture, the box morph, and the ghost's cross-dissolve
    under it — the swap is still never a cut. The way back to a real Gaussian is a BAKED
    small blurred variant out of `/api/thumbnail`: painting a decoded bitmap costs
-   nothing, animating a `filter` costs this budget. `veilOpacity`'s body in the config
-   carries the same table. */
+   nothing, animating a `filter` costs this budget.
+
+   ── AND THE OBVIOUS NEXT IDEA WAS BUILT AND MEASURED TOO ────────────────────
+   A STATIC blurred plate — a second, still copy of the photograph with a constant
+   `filter`, whose `opacity` alone the flight ramps, so that no filter VALUE is ever
+   interpolated — is the construction the table above did not cover, and it was tried
+   on 2026-11-14. On top of the background fix below it measures p50 33.3 ms / p90
+   116.7 against p50 17.1 / p90 83.5 for the same flight without it: the plate costs
+   exactly the vsync the background fix buys back, and pre-rasterising it a frame early
+   does not help (34.2), so it is per-frame compositing and not the one-off raster. The
+   sweep around it says why — a FLAT plate with the identical ramp measures the flight
+   exactly, so the ramp is free and the SURFACE is the price, in every arrangement
+   (promoted, unpromoted, inside or outside the animated box, ramped or held, thirty
+   surfaces or eight, radius 16 or 4). It is not shipped. The full table is at
+   `grid-transition-config.ts`'s `shrinkScale`.
+
+   ── WHAT THIS BLOCK GOT WRONG, AND HOW IT WAS FOUND ─────────────────────────
+   It used to say this gesture costs 17.1 ms without a defocus. Re-measured on
+   2026-11-14 it costs **33.2 ms** (49.3 with the browser busy), and the missing frames
+   were never the wall's: the animated background was compositing underneath the whole
+   flight. Hiding it measured 17.1; PAUSING the blob drift for the flight
+   (`ui/GalleryBackground.vue`, `data-drift`) measures the same 17.1 and changes nothing
+   visible — it is the fix that ships. Four rows, one session, interleaved: drift
+   running 49.3 / drift paused **17.1** / paused + plate 33.3 / paused + plate
+   pre-rastered 34.2. */
 .gv-wall[data-motion='veil'][data-phase='leave'] :deep(.gv-media) {
   transform: scale(var(--gv-scale, 0.75));
   transition: transform var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out);

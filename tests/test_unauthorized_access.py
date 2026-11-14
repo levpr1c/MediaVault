@@ -104,6 +104,21 @@ def test_login_page_public(client: TestClient) -> None:
     assert resp.status_code == 200
 
 
+def test_popular_tags_page_is_gone_for_anonymous(client: TestClient) -> None:
+    """`/popular-tags` used to render library tags to ANONYMOUS callers.
+
+    It was the only page route in the tree with no auth dependency, and nothing
+    linked to it — no `href` in any template, SPA or shell. Deleted 2026-11-15
+    with its template. An anonymous caller now gets what `auth_redirect` gives any
+    unknown page: a 303 to /login (the route no longer exists, so there is nothing
+    to render and nothing to leak — asserted by the empty body). (`GET
+    /api/popular_tags` STAYS: the SPA uses it, and it is in `_ANON_API_DENIED`.)
+    """
+    resp = client.get('/popular-tags', follow_redirects=False)
+    assert resp.status_code in (303, 404), f'expected 303/404, got {resp.status_code}'
+    assert 'data-tag' not in resp.text and b'Popular' not in resp.content
+
+
 # ══════════════════════════════════════════════════════════════════
 # Section 3: Data leak prevention
 # ══════════════════════════════════════════════════════════════════
@@ -147,23 +162,28 @@ def test_gallery_denied_anon(client: TestClient) -> None:
 # ══════════════════════════════════════════════════════════════════
 
 @pytest.mark.parametrize('path', [
-    '/static/css/base.css',
+    '/static/favicon/favicon-dark.svg',
 ])
 def test_public_static_serves(client: TestClient, path: str) -> None:
     """Truly public static assets must be served (200) to an anonymous client.
 
-    Narrowed on 2026-11-09: every mount except `css`, `fonts`, `favicon`,
-    `dist/portal` and the one pre-login boot script is now behind the session
-    gate, so `legacy/*` is NOT public any more — it used to be asserted 200 here
-    and that assertion was the bug, not the contract. The gated half lives in
-    `tests/test_static_gate.py`.
+    Narrowed on 2026-11-09: every mount except `favicon`, `dist/portal` and the
+    one pre-login boot script is behind the session gate, so `legacy/*` is NOT
+    public any more — it used to be asserted 200 here and that assertion was the
+    bug, not the contract. Narrowed again on 2026-11-15: the `css` and `fonts`
+    mounts went with `templates/base.html`, so the surviving anonymous prefix is
+    `favicon/` alone. The gated half lives in `tests/test_static_gate.py`.
     """
     resp = client.get(path)
     assert resp.status_code == 200, f'{path}: expected 200, got {resp.status_code}'
 
 
 @pytest.mark.parametrize('path', [
-    '/static/vue/src/main.ts',
+    # A file that EXISTS on disk: the 404 has to come from the mount table, not
+    # from absence. `/static/vue/src/main.ts` used to sit here, until that entry was
+    # deleted with the lightbox build step (2026-11-15) — after which a 404 proved
+    # nothing at all.
+    '/static/vue/src/mediavault/mediavault.ts',
     '/static/lib/three.module.js',
 ])
 def test_dead_mounts_404(client: TestClient, path: str) -> None:

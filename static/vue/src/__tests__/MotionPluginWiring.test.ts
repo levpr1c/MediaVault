@@ -26,7 +26,7 @@ import {
  * The plan says "nothing to connect": `motion-v` is already in `package.json` and
  * already installed by `mediavault/mediavault.ts`. This suite exists because
  * "already correct" is the one state nobody re-checks. It reads the real files off
- * disk — package.json, the lock, the INSTALLED manifest, six bundle entries — and
+ * disk — package.json, the lock, the INSTALLED manifest, five bundle entries — and
  * pins four invariants:
  *
  *   1. `motion-v` is declared EXACTLY ONCE, in `dependencies`, at the plan range.
@@ -38,7 +38,7 @@ import {
  *   3. The mediavault entry imports it once and installs it ONCE, BEFORE
  *      `app.mount()` — a registration after the mount lands on nothing.
  *   4. EVERY build installs it exactly once. See the helper: the brief's "not in any
- *      other bundle entry" is FALSE for this tree — all six do — so the invariant
+ *      other bundle entry" is FALSE for this tree — all five do — so the invariant
  *      is per-build uniqueness, which is what a duplicate actually breaks.
  *
  * NO MOTION IS INTRODUCED HERE. Task 28 owns animation, and every animation in this
@@ -71,7 +71,7 @@ describe('motion-v (task 27) — declared EXACTLY once', () => {
 
   it('is a RUNTIME dependency at the plan range, and never a devDependency', () => {
     expect(FACTS.declaredRange).toBe(DECLARED_RANGE)
-    // It ships to the browser: MotionPlugin is installed onto the root app of six
+    // It ships to the browser: MotionPlugin is installed onto the root app of five
     // bundles, so a devDependency would break every production build.
     expect(FACTS.devDeps).not.toHaveProperty('motion-v')
   })
@@ -140,7 +140,7 @@ describe('motion-v (task 27) — the mediavault entry installs it EXACTLY once',
 })
 
 describe('motion-v (task 27) — no build installs it TWICE, and no build LOSES it', () => {
-  it('every one of the six builds installs MotionPlugin exactly once', () => {
+  it('every one of the five builds installs MotionPlugin exactly once', () => {
     for (const entry of BUNDLE_ENTRIES) {
       const src = readText(entry.site)
       expect(src, `${entry.site} must be readable off disk`).not.toBe('')
@@ -149,13 +149,13 @@ describe('motion-v (task 27) — no build installs it TWICE, and no build LOSES 
     }
   })
 
-  it('the site table is honest about the six builds and about the modules they build', () => {
+  it('the site table is honest about the five builds and about the modules they build', () => {
     // A build that is neither in the table nor declared by the config is a build
-    // nobody wired. One config now declares all of them, so the "no seventh build"
+    // nobody wired. One config now declares all of them, so the "no sixth build"
     // guard moved from counting config files to comparing the config's OWN entry
     // table against the site table: an entry added to the config without a row
     // here — or a row naming a module the config does not build — still goes red.
-    expect(BUNDLE_ENTRIES).toHaveLength(6)
+    expect(BUNDLE_ENTRIES).toHaveLength(5)
     expect(viteConfigs()).toEqual(['vite.config.ts'])
     expect(entryModulesOf(readText('vite.config.ts'))).toEqual(
       [...BUNDLE_ENTRIES.map((entry) => entry.input), ...NON_VUE_ENTRIES].sort(),
@@ -165,14 +165,18 @@ describe('motion-v (task 27) — no build installs it TWICE, and no build LOSES 
     }
   })
 
-  it('the six install sites are six DIFFERENT files, not one file six times', () => {
+  it('the five install sites are five DIFFERENT files, not one file five times', () => {
     // The vacuity trap in a table-driven guard: a mapping bug pointing every row at
     // the mediavault entry would pass the per-build test above while checking one
-    // module six times and leaving five builds unverified.
+    // module five times and leaving four builds unverified.
     const sites = BUNDLE_ENTRIES.map((entry) => entry.site)
     expect(new Set(sites).size).toBe(sites.length)
-    expect(sites).toContain('src/lightbox/mount.ts')
-    expect(sites).not.toContain('src/main.ts') // `main.ts` delegates to `mountLightbox()`.
+    // The `BUILD_STEP=lightbox` IIFE and its `src/main.ts` entry are DELETED
+    // (2026-11-15), so `lightbox/mount.ts` is no longer a site of its own. The
+    // detached app `mountLightbox()` builds is still audited — through the two SPA
+    // entries that call it — but no build may name the removed entry again.
+    expect(sites).not.toContain('src/lightbox/mount.ts')
+    expect(entryModulesOf(readText('vite.config.ts'))).not.toContain('src/main.ts')
   })
 })
 

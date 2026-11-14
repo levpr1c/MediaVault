@@ -147,7 +147,11 @@ function stubMatchMedia(matches: boolean): void {
 }
 
 beforeEach(() => {
-  ;(window as any).CONFIG = { isAdmin: false, cacheBuster: '' }
+  // The admin gate is no longer read from `window.CONFIG` (nothing writes it any
+  // more — see `shared/perms.ts::shellIsAdmin`): these suites mount no shell
+  // element, so the role is `unknown` and the admin-only tag controls stay
+  // hidden, exactly as `isAdmin: false` used to force. The gate itself is pinned
+  // in `LightboxAdminGate.test.ts`.
   viewportSize = { width: 1280, height: 800 }
   roCallbacks.length = 0
   ;(globalThis as any).ResizeObserver = ResizeObserverMock

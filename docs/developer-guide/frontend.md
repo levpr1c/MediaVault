@@ -13,14 +13,14 @@
 | **Content-mgmt SPA** | `static/vue/src/content-mgmt/` | Тегирование и комиксы на `/content-mgmt/` (см. ниже) |
 | **Portal** | `static/vue/src/portal/` | Login / Home / Setup (`LoginApp`, `HomeApp`, `SetupApp`) — три шаблона, один билд |
 | **Settings** | `static/vue/src/settings/` | Страница `/settings` — standalone-сборка `vite.settings.config.ts` (свой `settings.js` + `settings.css`, без lightbox/legacy) |
-| **Entry** | `static/vue/src/main.ts` | Lightbox singleton + условные монтирования |
+| **Entry** | `src/{admin,mediavault,content-mgmt,settings,portal}.ts` | по входу на SPA; лайтбокс монтируют сами входы через `mountLightbox()` (`src/main.ts` удалён 2026-11-15) |
 
 Стек: Vue 3, Vue Router, @phosphor-icons/vue, @primeicons/vue, @yeger/vue-masonry-wall, Tailwind CSS v4. Dev: Vite, Vitest, Playwright, vue-tsc, TS 5.7.
 
-Сборка (6 независимых Vite-сборок):
+Сборка (один `vite.config.ts`, два шага `BUILD_STEP` — `apps` и `shell`):
 
 ```bash
-cd static/vue && bun run build     # → static/dist/: lightbox.js + admin/ + mediavault/ + content-mgmt/ + settings/ + portal/
+cd static/vue && bun run build     # → static/dist/: admin/ + mediavault/ + content-mgmt/ + settings/ + portal/ + shell/boot.js
 ```
 
 ## Content Management: архитектура
@@ -64,18 +64,29 @@ content-mgmt/
 
 Причина: `HomeApp` рендерится на той же странице, что и дропдаун аккаунта; неймспейс не даёт стилям login/setup протечь на домашнюю половину портала. Новые стили для login/setup добавлять только под `.m3p-*`; глобальные селекторы запрещены.
 
-## Legacy JS — `static/legacy/`
+## Shell-скрипты — `static/vue/src/shell/`
 
-Vanilla JS без сборщика. Директории:
+Ванильного JS без сборщика в дереве больше НЕТ: `static/legacy/` удалён в `9a213de`, а его
+выжившие модули были перенесены в TypeScript под `static/vue/src/shell/`, и собирается из них
+теперь только `dist/shell/boot.js` (шаг `BUILD_STEP=shell`): `dist/lightbox.js` и его вход
+`src/main.ts` удалены 2026-11-15 вместе с шагом `BUILD_STEP=lightbox`.
 
-- `shared/` — общий код (иконки `SiteIcons.getIcon()`, `_i18nData`)
-- `content/` — галерея, комиксы, tagfetch-интерфейс
-- `mediavault/` — основной интерфейс MV
-- `tagfetch/` — интерфейс tagfetch
+С 2026-11-15 из 16 файлов осталось 6, и это всё, что грузит хоть один шаблон:
+
+- `prepaint.ts` → `dist/shell/boot.js` — единственный файл, который шаблоны подключают в `<head>`.
+  Внутри `boot.ts` (тема / `effects_level` / уровень логов из cookie, трекинг скрытого таба) и
+  `csrfFetch.ts` (подписанный double-submit: кука `csrf` → заголовок `X-CSRF-Token`).
+- `index.ts` — импортирует ровно `logger.ts` и `bootConfig.ts` (последний превращает
+  `#mv-boot-config` в `window.CONFIG`). Остальные десять модулей были страничными и ушли вместе с
+  `templates/base.html`. С 2026-11-15 у `index.ts` нет ни одного сборочного импортёра (им был
+  `src/main.ts`), и `window.CONFIG` больше никто не читает: `isAdmin` лайтбокс берёт из `data-role`
+  на маунт-элементе, а `cacheBuster`-суффикс удалён.
+
+Новый мутирующий вызов мимо `shared/api.ts` обязан отправить `X-CSRF-Token`, иначе 403 `csrf_failed`.
 
 ## Шаблоны (Jinja2) — `templates/`
 
-14 шаблонов:
+9 шаблонов:
 
 | Группа | Шаблоны |
 |---|---|
@@ -83,13 +94,22 @@ Vanilla JS без сборщика. Директории:
 | Content-mgmt | `content-mgmt.html` (Vue SPA shell) |
 | MediaVault | `mediavault.html` (Vue SPA shell) |
 | Portal | `login.html`, `home.html`, `setup.html` |
-| Shared | `shared/gallery.html`, `shared/macros.html`, `shared/popular_tags.html` |
-| Tagfetch | `tagfetch/auto.html`, `tagfetch/manual.html` |
-| Прочее | `base.html`, `similar.html`, `settings.html` |
+| Settings | `settings.html` (Vue SPA) |
+| Shared | `shared/macros.html` (только `extra_stylesheets`), `shared/csrf.html` |
+
+`base.html` УДАЛЁН 2026-11-15 вместе с тремя страницами, которые его наследовали и
+рендерились из шаблона без Vue-маунта: `shared/popular_tags.html`, `tagfetch/auto.html`,
+`tagfetch/manual.html`. Причина — владелец: «популярные теги УДАЛЯЕМ, шаблона УДАЛЯЕМ ->
+портируем на ts vue»; обе tagfetch-страницы уже были покрыты порталом content-mgmt
+(`/content-mgmt/tagfetch`), а `/popular-tags` был единственным роутом без auth-зависимости
+и ниоткуда не слинкован.
 
 ## CSS
 
-7 файлов, порядок подключения: **base → content/admin/tagfetch → mediavault**. `!important` — только в `mediavault.css`.
+Отдельных файлов CSS нет: `static/css/` удалён 2026-11-15 вместе с `base.html` (единственным
+его потребителем), а каждая Vue-сборка несёт свой `style.css` (`src/<app>/style.css`), который
+Vite собирает в `dist/<app>/assets/<app>.css`. Шрифты так же: `@fontsource/unbounded` +
+npm-пакеты, инлайнятся в бандл.
 
 ## i18n
 

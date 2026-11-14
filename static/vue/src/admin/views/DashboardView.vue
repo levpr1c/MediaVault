@@ -50,10 +50,15 @@ function fileIcon(filetype: string): Component {
   return PhFile
 }
 
-/* Глобальный API-клиент (тип в globals.d.ts): URL превью.
-   В тестовой среде (happy-dom) глобал отсутствует — фолбэк на прямой URL. */
+/* URL превью. Раньше здесь читался `window.MediaVaultAPI` (легаси-глобал из
+   `src/shell/mvApi.ts`); тот файл удалён 2026-11-15 вместе с `templates/base.html`,
+   а `MediaVaultAPI.thumbnailUrl` давал РОВНО этот URL плюс `&cb=<cacheBuster>` из
+   `window.CONFIG` — а `CONFIG` на `/admin` не существовал никогда (`base.html`
+   был единственным эмиттером `#mv-boot-config`, и admin.html его не наследовал),
+   так что `_cb()` всегда возвращал пустую строку. Ветка была тождественна
+   фолбэку, поэтому она убрана, а не оставлена «на всякий случай». */
 function thumbnailUrl(path: string): string {
-  return window.MediaVaultAPI ? window.MediaVaultAPI.thumbnailUrl(path) : `/api/thumbnail?path=${encodeURIComponent(path)}`
+  return `/api/thumbnail?path=${encodeURIComponent(path)}`
 }
 
 /* Видео: /api/thumbnail для видеофайлов отвечает 404 (`routes/media.py`

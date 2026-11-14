@@ -61,8 +61,10 @@ The relaxations below are deliberate and each has a reason, not a habit:
   ``/api/admin-vue/source-test``, the DB regen stream) and every download POST is
   same-origin. There is no worker and no ``blob:`` URL in any of the six builds
   (checked: no ``new Worker``, no ``createObjectURL``), so nothing else is needed.
-* ``font-src 'self' data:`` — the faces themselves are served from ``static/fonts``
-  (``@font-face`` lives in ``static/css/base.css``), so no webfont CDN is involved. The
+* ``font-src 'self' data:`` — the faces themselves come from the Vite bundles
+  (``@fontsource/unbounded`` + the npm font packages, emitted into ``dist/assets``),
+  so no webfont CDN is involved. ``static/fonts/`` and ``static/css/base.css`` were
+  deleted 2026-11-15 together with ``templates/base.html``, their only reader. The
   ``data:`` is not decoration: Vite inlines the small woff2 subsets as base64
   ``data:font/woff2`` URLs, and it does so in THREE of the six builds — measured in
   ``static/dist/portal/assets/portal.css``, ``.../mediavault/assets/mediavault.css`` and

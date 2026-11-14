@@ -53,13 +53,15 @@
  * `templates/**` links it; a missing manifest yields no links, never a glob.
  *
  * ── 3. cleanAppsOutputPlugin ─────────────────────────────────────────────
- * The three steps share `../dist`. `emptyOutDir: true` in the `apps` step (the
- * first one) would delete `dist/lightbox.js`, `dist/mediavault-vue.css` and
- * `dist/shell/boot.js` — produced by the OTHER two steps, which a bare
- * `vite build` never runs — leaving every authenticated page without the
- * pre-paint boot and the lightbox, with nothing in the console pointing at the
- * cause. So the apps step empties only what it owns, and the three-step order
- * in `package.json` stops being load-bearing for correctness.
+ * The two steps share `../dist`. `emptyOutDir: true` in the `apps` step (the
+ * first one) would delete `dist/shell/boot.js` — produced by the OTHER step,
+ * which a bare `vite build` never runs — leaving every authenticated page
+ * without its pre-paint boot, with nothing in the console pointing at the
+ * cause. So the apps step empties only what it owns, and the two-step order in
+ * `package.json` stops being load-bearing for correctness.
+ *
+ * (`dist/lightbox.js` and `dist/mediavault-vue.css` were the third step's output
+ * until 2026-11-15; that step is deleted and has no template left to serve.)
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
@@ -266,10 +268,9 @@ export function cleanAppsOutputPlugin(): Plugin {
       outDir = config.build.outDir
     },
     buildStart() {
-      // Only this step's own output. `lightbox.js`, `mediavault-vue.css` and
-      // `shell/boot.js` belong to the lightbox/shell steps and must survive a
-      // bare `vite build`. See the file header for why `emptyOutDir: true` on
-      // the shared directory is the bug, not the fix.
+      // Only this step's own output. `shell/boot.js` belongs to the shell step
+      // and must survive a bare `vite build`. See the file header for why
+      // `emptyOutDir: true` on the shared directory is the bug, not the fix.
       for (const dir of [...APP_OUTPUT_DIRS, 'assets']) {
         rmSync(join(outDir, dir), { recursive: true, force: true })
       }

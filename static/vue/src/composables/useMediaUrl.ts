@@ -13,13 +13,16 @@ export const SET_CONTAINER_SIZE_KEY: InjectionKey<(w: number, h: number) => void
 export const IS_FULLSCREEN_KEY: InjectionKey<Ref<boolean>> = Symbol('isFullscreen')
 
 /* ── Default URL resolver ── */
-/* Reads window.CONFIG?.cacheBuster on every call — do not capture in closure */
+/* NO CACHE-BUSTER. `window.CONFIG?.cacheBuster` had exactly one writer —
+ * `templates/base.html`'s `#mv-boot-config` block, deleted 2026-11-15 — so the
+ * value is `undefined` on every SPA page and the `&cb=` suffix never appeared on
+ * a URL this resolver produced. Removed rather than kept as a dead conditional:
+ * the URL shape is now what it always was in practice. */
 
 function defaultMediaUrlFn(path: string): string {
   if (!path?.trim()) return ''
   if (path.startsWith('/api/') || path.startsWith('http://') || path.startsWith('https://')) return path
-  const b = window.CONFIG?.cacheBuster
-  return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
+  return '/api/media?path=' + encodeURIComponent(path)
 }
 
 /* ── provideMediaUrl ── */

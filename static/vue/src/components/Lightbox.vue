@@ -6,6 +6,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { useViewportSize } from '../composables/useViewportSize'
 import { hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
+import { shellIsAdmin } from '../shared/perms'
 import { isSfwMasked, revealFile } from '../shared/sfw'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
@@ -91,12 +92,18 @@ const emit = defineEmits<{
 }>()
 
 /* ───────── Defaults ───────── */
+/* NO CACHE-BUSTER SUFFIX. `?cb=<window.CONFIG.cacheBuster>` died with
+ * `templates/base.html` (2026-11-15): that block was the only writer of
+ * `window.CONFIG`, so on every SPA page the value was `undefined` and the
+ * branch never fired — the suffix was already absent from every URL the live
+ * gallery and content-mgmt produced. Media bytes do not depend on tags, so
+ * there is nothing a buster would bust; keeping a dead read here made the URL
+ * shape look conditional when it never was. */
 const _mediaUrlFn = props.mediaUrlFn || ((path: string) => {
   if (!path || !path.trim()) return ''
   if (path.startsWith('/api/')) return path
   if (path.startsWith('http://') || path.startsWith('https://')) return path
-  const b = window.CONFIG?.cacheBuster
-  return '/api/media?path=' + encodeURIComponent(path) + (b ? '&cb=' + b : '')
+  return '/api/media?path=' + encodeURIComponent(path)
 })
 const _nameFn = props.nameFn || ((f: LightboxFile) => f.name || f.path.split('/').pop() || '')
 const _hexToRgba = props.hexToRgba || hexToRgba
@@ -314,7 +321,19 @@ let hideTimer: ReturnType<typeof setTimeout> | null = null
 let resizeRAF: number | null = null
 
 /* ───────── Computed ───────── */
-const isAdmin = computed(() => window.CONFIG?.isAdmin === true)
+/* FROM THE DOM, NOT FROM `window.CONFIG`. Both SPA mounts that mount this
+ * viewer carry `data-role` on the mount element (`templates/mediavault.html:23`
+ * `#app`, `templates/content-mgmt.html:16` `#app`), rendered server-side before
+ * the bundle runs — that is the surface that actually knows who is asking.
+ * `window.CONFIG.isAdmin` was never true here: its only writer was the
+ * `#mv-boot-config` block in the deleted `templates/base.html` (2026-11-15), and
+ * SPA pages never
+ * loaded `dist/lightbox.js` anyway — so the admin-only tag controls ("delete
+ * tag", the tag input) were hidden from admins on BOTH pages. Read the role
+ * instead: `god`/`admin` is the same pair `settings.html` publishes as
+ * `data-is-admin`. Non-reactive on purpose, like the old read: the attribute is
+ * in the markup before the first render and a shell re-render rebuilds the app. */
+const isAdmin = computed(() => shellIsAdmin())
 const showOpenSource = computed(() => props.tagPanel || !!props.onOpenSource)
 const hasVideoExt = (path: string) => {
   const ext = (path || '').split('.').pop()?.toLowerCase() || ''

@@ -219,46 +219,6 @@ declare global {
   }
 
   // ──────────────────────────────────────────────────────────────
-  // MV_LOGGER — shared/logger.js
-  // Structured console logging with levels (debug/info/warn/error)
-  // ──────────────────────────────────────────────────────────────
-  interface MVLogger {
-    /** Set minimum log level */
-    setLevel(level: 'debug' | 'info' | 'warn' | 'error'): void
-    /** Get current log level */
-    getLevel(): string
-    /** Log debug message */
-    debug(msg: string): void
-    /** Log info message */
-    info(msg: string): void
-    /** Log warning message */
-    warn(msg: string): void
-    /** Log error message */
-    error(msg: string): void
-  }
-
-  // ──────────────────────────────────────────────────────────────
-  // AppConfig — CONFIG from Jinja templates (window.CONFIG)
-  // Injected via <script> in base.html / page templates
-  // ──────────────────────────────────────────────────────────────
-  interface AppConfig {
-    /** Current page name (e.g. 'home', 'gallery') */
-    page?: string
-    /** Media directory path */
-    mediaDir?: string
-    /** Whether mediaDir exists on disk */
-    mediaDirExists?: boolean
-    /** Whether mediaDir contains files */
-    mediaDirEmpty?: boolean
-    /** Cache buster string for thumbnails */
-    cacheBuster?: string
-    /** Whether current user is admin (set in base.html) */
-    isAdmin?: boolean
-    /** Current subview for tagfetch (e.g. 'manual', 'auto') */
-    subview?: string
-  }
-
-  // ──────────────────────────────────────────────────────────────
   // _i18nData — shared/utils.js
   // Global i18n localization data (en + ru)
   // ──────────────────────────────────────────────────────────────
@@ -329,8 +289,6 @@ declare global {
     MediaVaultDB: MediaVaultDB
     SiteIcons: SiteIcons
     SharedAPI: SharedAPI
-    MV_LOGGER: MVLogger
-    CONFIG: AppConfig
     _i18nData: I18nData
     _cbSuffix(): string
     /** Category colors for content search (set dynamically) */

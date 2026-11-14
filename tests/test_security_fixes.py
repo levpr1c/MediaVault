@@ -1107,6 +1107,6 @@ def test_security_headers_on_api(auth_client):
 
 def test_security_headers_on_static(client):
     """F-11: static file response carries all security headers."""
-    resp = client.get('/static/css/base.css')
+    resp = client.get('/static/favicon/favicon-dark.svg')
     assert resp.status_code == 200
     _assert_security_headers(resp)

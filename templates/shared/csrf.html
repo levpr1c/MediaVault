@@ -7,14 +7,19 @@
   `/static/dist/shell/boot.js`, and every shell that includes this partial loads
   that file as a classic <script> in <head>:
 
-    base.html, admin.html, settings.html, content-mgmt.html, mediavault.html,
-    login.html, setup.html, home.html
+    admin.html, settings.html, content-mgmt.html, mediavault.html, login.html,
+    setup.html, home.html
+
+  (`base.html` was the eighth and is DELETED — 2026-11-15, together with its three
+  extender pages. Its include went with it.)
 
   Why a file works now when it could not before: `/login`, `/setup` and `/` are
   the pages nobody is logged in on, and the static gate serves an anonymous
-  session only `dist/portal/*`, `dist/shell/boot.js`, `css/*`, `fonts/*` and
-  `favicon/*` (`app/static_cache.py:UNAUTHENTICATED_STATIC_FILES`). boot.js is
-  on that list, so the hook arrives before the first POST on `/setup`.
+  session only `dist/portal/*`, `dist/shell/boot.js` and `favicon/*`
+  (`app/static_cache.py:UNAUTHENTICATED_STATIC_PREFIXES` +
+  `UNAUTHENTICATED_STATIC_FILES`; the `css/*` and `fonts/*` prefixes went with
+  `base.html`). boot.js is on that list, so the hook arrives before the first
+  POST on `/setup`.
 
   The two things it does are unchanged:
     1. mirrors the non-HttpOnly `csrf` cookie into `X-CSRF-Token` on same-origin
@@ -23,7 +28,7 @@
        installed the cookie (that is how a tab opened before CSRF shipped, or a
        session whose cookie expired, recovers without a reload).
 
-  This partial is kept as the one place that explains the contract, so the eight
+  This partial is kept as the one place that explains the contract, so the seven
   shells keep a single include instead of a repeated comment. It intentionally
   emits NO <script> block: `script-src` in `src/app/csp.py` now carries no
   inline hash at all.

@@ -70,13 +70,13 @@ async def test_mount_stamps_headers(tmp_path) -> None:
 
 def test_live_mount_no_cache_for_allowlisted_dir(client: TestClient) -> None:
     """A real allow-listed asset is served with no-cache."""
-    resp = client.get('/static/css/base.css')
+    resp = client.get('/static/favicon/favicon-dark.svg')
     assert resp.status_code == 200
     assert resp.headers['cache-control'] == REVALIDATE_CACHE_CONTROL
 
 
 def test_live_mount_no_immutable_outside_dist(client: TestClient) -> None:
-    """Word-tailed font names must not become immutable by accident."""
-    resp = client.get('/static/fonts/Unbounded-cyrillic.woff2')
+    """Word-tailed names must not become immutable by accident."""
+    resp = client.get('/static/favicon/favicon-mv.svg')
     assert resp.status_code == 200
     assert resp.headers['cache-control'] == REVALIDATE_CACHE_CONTROL

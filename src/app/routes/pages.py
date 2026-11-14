@@ -2,10 +2,17 @@
 
 Экспорт: pages_router
 Роуты: favicon, index, mediavault_gallery, mediavault_comics,
-       mediavault_comics_view, mediavault_comics_catchall, popular_tags, comics,
-       comics_list, comics_view, content_mgmt_tags_auto, content_mgmt_tags_manual,
-       content_mgmt_tags_manage, content_mgmt_tags_group, content_mgmt_comics_edit,
-       content_mgmt_index, content_mgmt_catchall.
+       mediavault_comics_view, mediavault_comics_catchall, comics,
+       comics_list, comics_view, content_mgmt_tags_manage, content_mgmt_tags_group,
+       content_mgmt_comics_edit, content_mgmt_index, content_mgmt_catchall.
+
+The three template-only pages are GONE (owner, 2026-11-15: «популярные теги
+УДАЛЯЕМ, шаблона УДАЛЯЕМ -> портируем на ts vue»): `/popular-tags` (rendered
+library tags to ANONYMOUS callers — no auth dependency at all, and nothing
+linked to it), `/content-mgmt/tags-auto` and `/content-mgmt/tags-manual` (the
+two legacy tagfetch screens, fully covered by the content-mgmt SPA portal at
+`/content-mgmt/tagfetch`). `templates/base.html` went with them, because those
+were its only three extenders.
 """
 
 import json
@@ -300,12 +307,6 @@ async def mediavault_comics_catchall(request: Request, path: str, user: dict = D
     )
 
 
-@pages_router.get('/popular-tags')
-async def popular_tags_route(request: Request):
-    s = _get_settings()
-    return render_template(request, 'shared/popular_tags.html', page='popular_tags', s=s)
-
-
 # ───────────────────────────────────────────────────────
 # Comics (legacy, read-only) + MV comics aliases
 # ───────────────────────────────────────────────────────
@@ -334,24 +335,6 @@ async def comics_view_route(request: Request):
 # ───────────────────────────────────────────────────────
 # Content Management — admin-only
 # ───────────────────────────────────────────────────────
-
-
-@pages_router.get('/content-mgmt/tags-auto')
-async def content_mgmt_tags_auto(request: Request, user: dict = Depends(require_permission('tag'))):
-    """TagFetch Auto: SSE-поток поиска тегов."""
-    s = _get_settings()
-    return render_template(
-        request, 'tagfetch/auto.html', page='tagfetch', subview='auto', s=s, cm_tab='auto',
-    )
-
-
-@pages_router.get('/content-mgmt/tags-manual')
-async def content_mgmt_tags_manual(request: Request, user: dict = Depends(require_permission('tag'))):
-    """TagFetch Manual: браузер файлов + ручной fetch тегов."""
-    s = _get_settings()
-    return render_template(
-        request, 'tagfetch/manual.html', page='tagfetch', subview='manual', s=s, cm_tab='manual',
-    )
 
 
 @pages_router.get('/content-mgmt/tags-manage')

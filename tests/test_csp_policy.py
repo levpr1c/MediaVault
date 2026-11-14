@@ -131,8 +131,9 @@ def test_deliberate_relaxations_are_exactly_the_documented_ones():
     assert directives['img-src'] == "'self' https: data:"
     # Remote video previews play in the hover overlay / lightbox.
     assert directives['media-src'] == "'self' https:"
-    # Font FILES are local (static/fonts via static/css/base.css), but Vite inlines the
-    # small woff2 subsets as base64 in three builds (measured: portal, mediavault,
+    # Font FILES come from the Vite bundles (`@fontsource/unbounded` + the per-build
+    # style.css; `static/fonts/` was deleted 2026-11-15), and Vite inlines the small
+    # woff2 subsets as base64 in three builds (measured: portal, mediavault,
     # settings) — without `data:` the portal silently falls back to a system face.
     assert directives['font-src'] == "'self' data:"
     # Every fetch and every SSE stream is same-origin; if that changes it must be argued
@@ -190,10 +191,11 @@ def test_no_template_carries_an_inline_script_block():
 def test_moved_blocks_are_referenced_by_the_shells_that_used_them():
     """The other half of the move: hashing is pointless if the file is not loaded."""
     expected = {
-        # boot is the pre-paint entry; lightbox.js is the shell bundle
-        # (src/main.ts -> src/shell/index.ts), which is where every legacy
-        # module base.html used to load now lives.
-        'base.html': ['/static/dist/shell/boot.js', '/static/dist/lightbox.js'],
+        # boot is the pre-paint entry; every surviving shell loads it in <head>.
+        # `base.html` used to be in this table with `/static/dist/lightbox.js` as
+        # well; both the template and the three pages that extended it were
+        # deleted on 2026-11-15, and nothing loads the lightbox IIFE any more (the
+        # SPA entries mount the lightbox themselves via `mountLightbox()`).
         'home.html': ['/static/dist/shell/boot.js'],
         'login.html': ['/static/dist/shell/boot.js'],
         'setup.html': ['/static/dist/shell/boot.js'],
@@ -220,9 +222,27 @@ def test_home_hands_the_console_config_over_as_a_data_attribute():
     source = (TEMPLATES / 'home.html').read_text(encoding='utf-8')
     assert 'data-home-config=' in source
     assert 'MV_HOME_CONFIG' not in source
-    assert '<script type="application/json" id="mv-boot-config">' in (
-        TEMPLATES / 'base.html'
-    ).read_text(encoding='utf-8')
+
+
+def test_no_template_emits_the_deleted_boot_config_block():
+    """`#mv-boot-config` was `base.html`'s block and went with that template.
+
+    `src/shell/bootConfig.ts` would still turn such a block into `window.CONFIG`
+    if one existed, but as of 2026-11-15 it has NO reader left to serve: the last
+    two (`Lightbox.vue` `cacheBuster` / `isAdmin`, `useMediaUrl.ts`
+    `cacheBuster`) were removed with the lightbox build step, because both read
+    `undefined` on every SPA page and had done since the SPA pages stopped loading
+    `dist/lightbox.js`. The lightbox now takes `isAdmin` from `data-role` on the
+    mount element. So a block is still ALLOWED to exist — re-adding it is a
+    decision rather than an accident — but nothing consumes one today, and this
+    pin is what keeps that from happening quietly.
+    """
+    offenders = [
+        str(path.relative_to(ROOT))
+        for path in _template_files()
+        if 'mv-boot-config' in _source(path)
+    ]
+    assert offenders == [], f'unexpected #mv-boot-config emitters: {offenders}'
 
 
 def test_every_shell_renders_the_role_once_on_the_mount_element():

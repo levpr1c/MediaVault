@@ -49,7 +49,7 @@ Verified 2026-10-03: those 10 pass in isolation (`10 passed in 5.88s`) and the 5
 
 | File | Tests | Covers |
 |---|---|---|
-| `test_unauthorized_access.py` | 85 | Pins the static allow-list: `/static/css/base.css` returns 200 anonymously; `/static/dist/legacy`-эпохи больше нет (`static/legacy` удалён в `9a213de`), `/static/vue/src/main.ts` и `/static/lib/three.module.js` дают 404. Вторая половина гейта (что закрыто сессией) — `test_static_gate.py` |
+| `test_unauthorized_access.py` | 86 | Pins the static allow-list: `/static/favicon/favicon-dark.svg` returns 200 anonymously (`/static/css/*` и `/static/fonts/*` УДАЛЕНЫ 2026-11-15 вместе с `templates/base.html`; `/popular-tags` даёт анониму 404); `/static/dist/legacy`-эпохи больше нет (`static/legacy` удалён в `9a213de`), `/static/vue/src/main.ts` и `/static/lib/three.module.js` дают 404. Вторая половина гейта (что закрыто сессией) — `test_static_gate.py` |
 | `test_security_fixes.py` | 65 | `_safe_media_path` (`src/app/config.py:291`) traversal, SSRF, thumbs auth, TOCTOU, error leaks, session-cookie flags, security headers. Imports the helper and `app.routes.media`: change one, change the other |
 | `test_misc_remediation.py` | 18 | holds `test_settings_post_keeps_fromimport_references_live` (`:119`), the regression test for the in-place settings sync fix (`b7b37ff`) |
 | ~~`test_plugins_security.py`~~ | — | удалён в pass 2c вместе с плагинной системой (AST guard + SHA-256 manifest + opt-in). `test_single_instance_lock.py` (2 tests) uses `tmp_path` only, never boots a server |

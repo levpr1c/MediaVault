@@ -27,7 +27,7 @@ cd src && uv run alembic upgrade head
 ## Сборка фронтенда
 
 ```bash
-cd static/vue && bun run build   # → static/dist/lightbox.js
+cd static/vue && bun run build   # → static/dist/{admin,mediavault,content-mgmt,settings,portal}/ + static/dist/shell/boot.js
 ```
 
 Перед релизом не забывай пересобирать фронтенд (`static/dist/`), если менял `static/vue/`.

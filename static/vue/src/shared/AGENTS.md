@@ -25,7 +25,7 @@ shared/
 | content-mgmt | 8 модулей: `api`, `AppHeader`, `BrandWordmark`, `color`, `fx/themeWave`, `modal/ModalShell`, `tags`, `viewer/ComicViewer` + `viewer/types` |
 | admin | `api`, `BrandWordmark`, `fx/themeWave`, `modal/ModalShell`, `notify`, `perms`, `viewer/*` |
 | mediavault | весь набор, включая `AppHeader`, `cdnProxy` |
-| **lightbox** | **МИМОО всякой папки приложения.** `src/main.ts:1` -> `lightbox/mount.ts:4` -> `components/Lightbox.vue:7-8` -> `shared/color` + `shared/tags` |
+| **lightbox** | **МИМО всякой папки приложения.** Шага `BUILD_STEP=lightbox` больше нет (2026-11-15), но цепочка живая: `mediavault.ts` / `content-mgmt.ts` -> `lightbox/mount.ts:4` -> `components/Lightbox.vue:7-8` -> `shared/color` + `shared/tags` (+ `shared/perms` для admin-гейта) |
 
 Строка lightbox — та, что кусается: `shared/color.ts` или `shared/tags.ts` компилируются в IIFE-бандл независимо от того, трогал ли ты lightbox. `AppHeader.vue` НЕ универсален: admin и portal его не используют.
 

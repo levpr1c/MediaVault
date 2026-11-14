@@ -81,8 +81,6 @@ def test_anon_non_boot_static_is_hidden(client: TestClient, path: str) -> None:
     PORTAL_JS,
     PORTAL_CSS,
     '/static/favicon/favicon-dark.svg',
-    '/static/css/base.css',
-    '/static/fonts/ibmplexsans-latin.woff2',
     # The one built file the pre-login shells load in <head>: pre-paint boot +
     # CSRF fetch hook, from `static/vue/src/shell/prepaint.ts`.
     SHELL_BOOT,
@@ -93,6 +91,10 @@ def test_anon_boot_assets_still_served(client: TestClient, path: str) -> None:
     `dist/` is gitignored build output, so a checkout that has never run
     `bun run build` has nothing to assert about built paths — skip rather than
     fail, exactly like the hashed-chunk cases below.
+
+    `static/css/base.css` and `static/fonts/*` used to be in this list; both
+    directories were deleted on 2026-11-15 together with the only templates that
+    linked them, so the surviving anonymous prefix is `favicon/` alone.
     """
     on_disk = Path(__file__).resolve().parents[1] / 'static' / path.removeprefix('/static/')
     if path.startswith('/static/dist/') and not on_disk.is_file():
@@ -132,23 +134,26 @@ def test_zero_users_static_open(client: TestClient, monkeypatch: pytest.MonkeyPa
 
 
 def test_traversal_cannot_borrow_allowlisted_prefix() -> None:
-    """`/static/css/../../legacy/x` must not be accepted through the css prefix.
+    """`/static/favicon/../../dist/shell/boot.js` must not be accepted by prefix.
 
     Checked on the predicate directly: httpx collapses dot segments before the
     request leaves the client, so an HTTP-level assertion would never reach the
-    gate (the collapsed path is `/legacy/...`, already outside /static/).
+    gate (the collapsed path is `/dist/...`, already outside /static/).
     """
     from app.static_cache import static_allowed_unauthenticated
 
-    assert not static_allowed_unauthenticated('/static/css/../../dist/shell/boot.js')
-    assert not static_allowed_unauthenticated('//static/css/../../legacy/x')
-    assert static_allowed_unauthenticated('/static/css/base.css')
+    assert not static_allowed_unauthenticated('/static/favicon/../../dist/shell/boot.js')
+    assert not static_allowed_unauthenticated('//static/favicon/../../legacy/x')
+    assert static_allowed_unauthenticated('/static/favicon/favicon-dark.svg')
     assert static_allowed_unauthenticated('/static/dist/portal/assets/portal.js')
     # The pre-login boot file is lifted out of dist/ by EXACT path, not prefix.
     assert static_allowed_unauthenticated('/static/dist/shell/boot.js')
     assert not static_allowed_unauthenticated('/static/dist/shell/assets/shell.js')
     assert not static_allowed_unauthenticated('/static/dist/shell/boot.js.bak')
     assert not static_allowed_unauthenticated('/static/legacy/shared/boot.js')
+    # The two legacy prefixes are GONE with their directories (2026-11-15).
+    assert not static_allowed_unauthenticated('/static/css/base.css')
+    assert not static_allowed_unauthenticated('/static/fonts/ibmplexsans-latin.woff2')
 
 
 def test_anon_can_load_every_prelogin_manifest_entry(client: TestClient) -> None:
@@ -319,7 +324,11 @@ def test_every_template_dist_path_exists() -> None:
 
     references = _template_dist_references()
     distinct = sorted({url for _template, url in references})
-    assert len(distinct) >= 13, f'extracted suspiciously few build paths from templates: {distinct}'
+    # 11 distinct build paths since `base.html` was deleted (2026-11-15); it contributed
+    # `/static/dist/lightbox.js` and `/static/dist/mediavault-vue.css`, and the three
+    # template-only pages contributed nothing. The floor exists to catch a template that
+    # loses its asset links, so it must track the tree, not sit above it.
+    assert len(distinct) >= 11, f'extracted suspiciously few build paths from templates: {distinct}'
 
     missing = sorted(
         f'{template}: {url}'

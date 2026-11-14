@@ -13,11 +13,12 @@
  * (a JSON script block is never "prepared" as a script by the HTML parser, so CSP does
  * not apply to it) and this file turns it into the global every legacy module expects.
  *
- * The global NAME and SHAPE are the contract: `static/legacy/**` reads
+ * The global NAME and SHAPE are the contract: `static/legacy/**` used to read
  * `window.CONFIG.mediaDir` (init.js, manual-v2.js), `CONFIG.subview` (gallery.js),
  * `CONFIG.cacheBuster` (utils.js, mediavault/api.js) and `CONFIG.page` (init.js).
- * Those reads all guard with `window.CONFIG && …`, and the defaults below keep the
- * pre-move values for the keys that had a literal fallback in the old template.
+ * EVERY one of those files is deleted, and so were the last two SPA readers
+ * (2026-11-15: `Lightbox.vue` now reads `isAdmin` off `data-role`, `useMediaUrl.ts`
+ * dropped `&cb=`). NOBODY reads this global today — see the ⚠ in `shell/index.ts`.
  */
 (function () {
   'use strict';

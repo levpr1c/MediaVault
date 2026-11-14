@@ -188,3 +188,28 @@ export function readShellPerms(el: Element | null = shellElement()): PermSnapsho
   if (!el) return { state: 'unknown', role: null, permissions: null }
   return resolvePerms(dataAttr(el, 'role'), dataAttr(el, 'permissions'))
 }
+
+/**
+ * The two roles the UI calls "admin". This is the SAME pair `templates/settings.html`
+ * renders into `data-is-admin` (`session.role in ('admin', 'god')`) and the pair
+ * `ROLE_PRESETS` gives the `admin` permission, so for a shell with no explicit
+ * `data-permissions` overrides this answers exactly what `can(..., 'admin')` answers —
+ * without needing the override map, which is what a control that is not itself a
+ * permission ("delete tag" in the lightbox) actually wants to ask.
+ *
+ * READS THE ROLE, NOT `window.CONFIG.isAdmin`: that global's only writer was
+ * `templates/base.html`'s `#mv-boot-config` block, and it was deleted with the
+ * template (2026-11-15). `window.CONFIG` is `undefined` on every SPA page, so an
+ * `isAdmin` read that depended on it hid admin-only controls from admins.
+ */
+export const ADMIN_ROLES: readonly string[] = ['admin', 'god']
+
+export function isAdminRole(role: string | null | undefined): boolean {
+  const trimmed = typeof role === 'string' ? role.trim().toLowerCase() : ''
+  return ADMIN_ROLES.includes(trimmed)
+}
+
+/** `isAdminRole` for whichever shell this document has. `unknown` → false. */
+export function shellIsAdmin(el: Element | null = shellElement()): boolean {
+  return isAdminRole(readShellPerms(el).role)
+}

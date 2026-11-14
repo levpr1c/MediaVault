@@ -126,21 +126,31 @@ def test_api_tags(auth_client):
     assert response.status_code == 200
 
 
-def test_base_shell_pages_load_the_built_shell_not_legacy_files(auth_client):
-    """The three remaining `base.html` pages must reference the bundle, not `static/legacy/`.
+def test_legacy_template_pages_are_gone(auth_client):
+    """The three template-only pages are DELETED, not redirected.
 
-    Pass 2 moved `base.html`'s eleven legacy `<script>` tags into
-    `static/vue/src/shell/` (built to `/static/dist/lightbox.js`) plus the
-    pre-paint entry `/static/dist/shell/boot.js`. `static/legacy/` is deleted, so
-    any surviving reference here would be a 404 at runtime — silent, because the
-    page itself still returns 200.
+    Owner, 2026-11-15: «популярные теги УДАЛЯЕМ, шаблона УДАЛЯЕМ -> портируем на
+    ts vue». `/popular-tags` rendered library tags to anonymous callers with no
+    inbound link anywhere, and the two tagfetch screens are the content-mgmt SPA
+    portal's job (`/content-mgmt/tagfetch`, modes 01-05 + job dock). `base.html`
+    was the only template those three extended, so it went too.
+
+    A stale bookmark is a 404 by design — the same rule the deleted
+    `/gallery-vue` / `/gallery-v2` aliases follow. A redirect would keep an
+    address nobody re-checks alive.
     """
     for url in ('/popular-tags', '/content-mgmt/tags-auto', '/content-mgmt/tags-manual'):
-        response = auth_client.get(url)
-        assert response.status_code == 200, url
-        html = response.text
-        assert '/static/legacy/' not in html, f'{url} still references deleted legacy files'
-        assert '/static/dist/shell/boot.js' in html, f'{url} lost the pre-paint boot entry'
-        assert '/static/dist/lightbox.js' in html, f'{url} lost the shell bundle'
-        # The per-render config block is still a non-executable JSON block.
-        assert 'id="mv-boot-config"' in html, f'{url} lost the boot config block'
+        response = auth_client.get(url, follow_redirects=False)
+        assert response.status_code == 404, f'{url} should be gone, got {response.status_code}'
+
+
+def test_every_surviving_shell_still_renders(auth_client):
+    """No shell lost its template when `base.html` and its extenders went.
+
+    The render is the assertion: a surviving `{% extends %}`/`{% include %}` of a
+    deleted template raises at render time, so a 200 here is the only proof that
+    `templates/shared/{csrf,macros}.html` are still the complete include set.
+    """
+    for url in ('/', '/mediavault/gallery', '/content-mgmt/', '/admin', '/settings'):
+        response = auth_client.get(url, follow_redirects=False)
+        assert response.status_code in (200, 303), f'{url} -> {response.status_code}'

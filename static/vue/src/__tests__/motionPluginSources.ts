@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
  *
  * WHY `node:fs` AND NOT AN IMPORT: every subject here is a file this guard must
  * observe WITHOUT executing or resolving through Vite — `package.json`,
- * `package-lock.json`, the installed `motion-v` manifest, and six bundle
+ * `package-lock.json`, the installed `motion-v` manifest, and five bundle
  * entries. A wiring guard that `import`ed the entry it audits would be auditing
  * the import graph, not the file on disk, and the mutation proof in the task
  * brief (append a second `app.use`, watch a red) needs the raw bytes.
@@ -101,27 +101,25 @@ export const REGISTER = 'app.use(MotionPlugin)'
  *  registration and make the import check meaningless. */
 export const IMPORT_MOTION_PLUGIN = /import\s*\{[^}]*\bMotionPlugin\b[^}]*\}\s*from\s*['"]motion-v['"]/
 
-/** The six builds, each with the module that installs the plugin on ITS app.
+/** The five builds, each with the module that installs the plugin on ITS app.
  *
  * MEASURED, AND IT CONTRADICTS THE TASK BRIEF: `MotionPlugin` is NOT the
- * mediavault entry's private concern. All six builds install it, once each —
- * the lightbox build indirectly, `main.ts` → `mountLightbox()`, which installs
- * onto its own DETACHED app (`lightbox/mount.ts:194`). So the real invariant is
- * "exactly once per build", NEVER "only in mediavault": the brief's phrasing
- * would have been a guard that fires red on the tree's working shape, which is
- * how a standing guard gets deleted instead of fixed.
+ * mediavault entry's private concern — all five builds install it, once each. The
+ * invariant is "exactly once per build", NEVER "only in mediavault".
  *
- * UPDATED for the single-config pass: six builds now come out of ONE config, so
- * `config` repeats and the html column's identity lives in the config's OWN
- * entry table (`entryModulesOf`). */
+ * A SIXTH row (`src/main.ts` → the detached `mountLightbox()` app, `:194`) went
+ * with the `BUILD_STEP=lightbox` step on 2026-11-15; the chain is still audited
+ * through `mediavault.ts` and `content-mgmt.ts`, which both call `mountLightbox()`.
+ *
+ * Every build comes out of ONE config, so a build's identity lives in the
+ * config's OWN entry table (`entryModulesOf`). */
 export interface BundleEntry {
-  readonly config: string // the vite config that declares the build; one file for all six
+  readonly config: string // the vite config that declares the build; one file for all five
   readonly input: string // the module the config names as this build's entry
   readonly site: string // the module that installs MotionPlugin onto this build's root app
 }
 
 export const BUNDLE_ENTRIES: readonly BundleEntry[] = [
-  { config: 'vite.config.ts', input: 'src/main.ts', site: join('src', 'lightbox', 'mount.ts') },
   { config: 'vite.config.ts', input: 'src/admin/admin.ts', site: join('src', 'admin', 'admin.ts') },
   { config: 'vite.config.ts', input: 'src/content-mgmt/content-mgmt.ts', site: join('src', 'content-mgmt', 'content-mgmt.ts') },
   { config: 'vite.config.ts', input: 'src/mediavault/mediavault.ts', site: join('src', 'mediavault', 'mediavault.ts') },
@@ -147,9 +145,11 @@ export function viteConfigs(): string[] {
 
 /** Every `src/**.ts` module a vite config names as an ENTRY, sorted.
  *
- *  The config addresses entries through its one `r()` helper — `r('./src/main.ts')`
- *  for the lightbox step and `r('./src/admin/admin.ts')` &c. inside the app
- *  entry table — so the extracted set is the set of builds the config declares.
+ *  The config addresses entries through its one `r()` helper —
+ *  `r('./src/admin/admin.ts')` &c. inside the app entry table and
+ *  `r('./src/shell/prepaint.ts')` for the head boot — so the extracted set is the
+ *  set of builds the config declares. The deleted `BUILD_STEP=lightbox` entry
+ *  (`r('./src/main.ts')`) is therefore absent by construction, not filtered.
  *  `r('./src')` (the `@` alias) and `r('../dist')` (outDir) cannot match: the
  *  pattern demands a `src/` path ending in `.ts`. */
 export function entryModulesOf(configSource: string): string[] {

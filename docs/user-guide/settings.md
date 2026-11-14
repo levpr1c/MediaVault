@@ -20,7 +20,7 @@
 
 Выбор **применяется только к текущему устройству** (cookie `mv-effects-level=<0-3>`) и **не отправляется на сервер** — `effects_level` в `settings.json` остаётся прежним, другие устройства не затрагиваются.
 
-Инлайн-скрипт в `<head>` шаблонов (`base.html`, `login.html`, `setup.html`) читает cookie **до отрисовки страницы** и выставляет на `<html>` атрибуты `data-effects-level`, `data-three-bg` и `data-no-effects` — фон не «мигает» при перезагрузке на уровне 0. Cookie важнее серверной настройки; если cookie нет, действует `effects_level` из `settings.json` (по умолчанию `3`).
+Классический скрипт `dist/shell/boot.js` в `<head>` каждого шелла (`home.html`, `login.html`, `setup.html` и SPA-оболочки; `base.html` удалён 2026-11-15) читает cookie **до отрисовки страницы** и выставляет на `<html>` атрибуты `data-effects-level`, `data-three-bg` и `data-no-effects` — фон не «мигает» при перезагрузке на уровне 0. Cookie важнее серверной настройки; если cookie нет, действует `effects_level` из `settings.json` (по умолчанию `3`).
 
 ## Кэш браузера
 

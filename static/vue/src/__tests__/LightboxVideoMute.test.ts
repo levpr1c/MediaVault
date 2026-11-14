@@ -109,7 +109,9 @@ async function click(el: Element | null): Promise<void> {
 }
 
 beforeEach(() => {
-  ;(window as any).CONFIG = { isAdmin: false, cacheBuster: '' }
+  // `window.CONFIG` is gone (no writer survives `base.html`) — the admin gate now
+  // reads `data-role` off the mount element, and no shell element is mounted here
+  // (`shared/perms.ts::shellIsAdmin`).
   vi.spyOn(window.history, 'pushState').mockImplementation(() => {})
   resetSfwForTests()
   stubMatchMedia(false)

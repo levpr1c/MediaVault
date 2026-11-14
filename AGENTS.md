@@ -57,11 +57,11 @@ MediaVault/
 │   ├── vue/                  # 325 tracked code files (.ts 243 / .vue 82) / 83734 LOC + 14 .css
 │   │                         #   all present on disk: the 70 tracked-but-deleted and the 105 untracked
 │   │                         #   were both swept up in d24c926/4cf8eb4/45f372c/4cc7bc5
-│   ├── legacy/               # 17 code files / 4950 LOC, vanilla JS, load order = base.html contract
-│   ├── css/ fonts/ favicon/  # served via allow-list; static/vue + static/lib deliberately NOT served
+│   ├── favicon/              # 4 .svg; the ONLY anonymous static prefix since 2026-11-15
 │   ├── lib/                  # DEAD: three.module.js 53044 lines / 1.27 MiB — zero importers
 │   └── dist/                 # BUILD OUTPUT, gitignored → fresh clone 404s every SPA
-├── templates/                # 14 .html / 1020 LOC, no code files; production HTML, hardcodes built asset URLs
+├── templates/                # 9 .html / 219 LOC; 7 shells + shared/{csrf,macros}.html.
+│                             #   `base.html` DELETED 2026-11-15 with its 3 extender pages
 ├── tests/                    # 106 tracked .py / 21380 LOC (108 files incl. this KB + one .css fixture)
 ├── docs/                     # MkDocs Material, RU-first; docs_dir "." site_dir ../site → build from repo ROOT
 ├── packaging/aur/mediavault-bin/  # PKGBUILD pkgver=1.4.5 / pkgrel=3. Path is NOT `packaging/aur/PKGBUILD`
@@ -259,11 +259,14 @@ Measured from the live DB on 2026-10-16 (`~/.local/share/MediaVault/MediaVaultDa
   `?folder=comics` is dimension-aware; the comics catalog itself has no dimensions at all.
 
 ## FRONTEND FACTS
-- **ONE build (2026-11-09)**: a single `vite.config.ts` with three `BUILD_STEP` steps —
-  `apps` (the five SPA entries, one shared module graph), `lightbox` (IIFE),
+- **ONE build (2026-11-09), TWO steps since 2026-11-15**: a single `vite.config.ts` with
+  `BUILD_STEP` in {`apps`, `shell`} — `apps` (the five SPA entries, one shared module graph),
   `shell` (`dist/shell/boot.js`, the pre-paint boot). `bun run build` =
-  `vue-tsc --noEmit && vite build && BUILD_STEP=lightbox vite build && BUILD_STEP=shell vite build`.
-  The five `vite.*.config.ts` files and `concurrently` are gone; `cssCodeSplit` is `true`
+  `vue-tsc --noEmit && vite build && BUILD_STEP=shell vite build`.
+  **The third step, `BUILD_STEP=lightbox` (`index.html`/`src/main.ts` → `dist/lightbox.js` +
+  `dist/mediavault-vue.css`), is DELETED** with `templates/base.html` — the only page that ever
+  loaded it (every SPA mounts `mountLightbox()` from its own entry). The five `vite.*.config.ts`
+  files and `concurrently` are gone; `cssCodeSplit` is `true`
   (with `false` all five apps collapsed into one 376 KB stylesheet). dist: 10 MB → **4.3 MB**,
   JS 4426 → 2210 KB; 16 chunks shared by ≥2 apps.
 - **The frontend package manager is BUN (1.4.4), not npm.** `static/vue/bun.lock` (text format,
@@ -301,10 +304,12 @@ to vue 3.5.45 / vue-router 5.4 / pinia 4.1 / vue-i18n 11.4.18 / motion-v 2.11.1 
   `static/vue/*.html` are build inputs only; production serves `templates/`.
 
 ## ONE ERROR IN THE PREVIOUS KB — corrected here
-1. **`static/vue/src/style.css` is NOT the live design-token source.** It is **one line**:
-   `@import "tailwindcss";` — the lightbox build's stylesheet, containing zero `:root` tokens. The live
-   hand-rolled layer for galleries is `static/vue/src/mediavault/style.css`; each other build has its
-   own (`admin`, `content-mgmt`, `settings`, `portal`). Per-build `style.css` files hold the blocks.
+1. **`static/vue/style.css` is NOT a live design-token source and no longer exists.** The
+   `src/style.css` that used to be cited here was **one line**, `@import "tailwindcss";`, the deleted
+   lightbox build's stylesheet, containing zero `:root` tokens; it went with `src/main.ts` on
+   2026-11-15. The live hand-rolled layer for galleries is `static/vue/src/mediavault/style.css`; each
+   other build has its own (`admin`, `content-mgmt`, `settings`, `portal`). Per-build `style.css` files
+   hold the blocks.
 
 _(A second item here used to correct the plugin block-set line numbers in `src/plugins/security.py`.
 That file was deleted in pass 2c, so there is nothing left to correct.)_
@@ -448,8 +453,9 @@ uv run mkdocs serve -f docs/mkdocs.yml      # docs_dir: ".", site_dir: ../site �
 - Dead weight to ignore: `static/lib/three.module.js` (25% of repo LOC; its only two references are
   a "dead, no runtime consumers" comment at `__init__.py:418` and the security test that asserts it is
   NOT served), `static/vue/src/App.vue` (zero importers — all `App*.vue` grep hits are other files),
-  `static/css/mediavault-vue.css` (committed duplicate of a Vite OUTPUT name),
-  `scripts/i18n-check.py` (standalone, not in CI). The "Three.js BG" README claim was
+  `scripts/i18n-check.py` (standalone, not in CI). `static/css/` (incl. `mediavault-vue.css`, the
+  committed duplicate of a Vite OUTPUT name) and `static/fonts/` were DELETED 2026-11-15 — their only
+  reader was `templates/base.html`, also deleted; every SPA bundles its own CSS and woff2. The "Three.js BG" README claim was
   **RESOLVED 2026-10-03** — re-verified dead first (zero imports across `src/`, `templates/`,
   `static/vue/src`; only the "no runtime consumers" comment and the security test
   that asserts it is NOT served), then the false row was removed from BOTH `README.md` and

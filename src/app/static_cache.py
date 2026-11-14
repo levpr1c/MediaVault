@@ -44,7 +44,7 @@ def is_hashed_asset(name: str) -> bool:
 
     The hash is the last `-`-separated segment of the stem: 8+ base64url chars.
     It must also contain one non-lowercase char (uppercase, digit, `-` or `_`),
-    which is what keeps word-like tails out: `Unbounded-cyrillic.woff2` and
+    which is what keeps word-like tails out: `favicon-admin.svg` and
     `find-originals.ts` are NOT hashes and must stay revalidated. A hash that
     itself contains a `-` (`foo-B-s5c2Kn.js`) therefore falls to `no-cache`;
     that is the safe direction, since a false positive would serve a mutable
@@ -84,8 +84,14 @@ def cache_control_for(name: str) -> str:
 #     prefix would leave the entry chunks gated while their dependencies were
 #     public — a gate that hides the door and opens the walls.
 #   * favicon/*     — the <link rel="icon"> of every shell
-#   * fonts/*       — self-hosted faces referenced from css/
-#   * css/*         — the hand-rolled stylesheets the templates link
+# `static/css/*` and `static/fonts/*` USED to be here: they were the hand-rolled
+# stylesheets and self-hosted faces `templates/base.html` linked. That template
+# and its three extender pages are deleted (2026-11-15), the two directories are
+# deleted with them, and every surviving shell gets its CSS and woff2 from the
+# Vite bundles (`@fontsource/unbounded` + the per-build `style.css`). Dropping
+# the two prefixes is what keeps this list describing files that exist —
+# an allow-list entry for a deleted directory is a policy nobody can test.
+#
 # Everything else — the other `dist/<build>/**` — answers 404 until the session
 # is authenticated. 404, not 403: a 403 confirms the file exists, which is the
 # enumeration the gate is meant to stop.
@@ -94,9 +100,7 @@ def cache_control_for(name: str) -> str:
 # gate entirely while the `users` table is empty (bootstrap needs /setup), so
 # the open-access window stays a whole-app property, not a per-path one.
 UNAUTHENTICATED_STATIC_PREFIXES = (
-    '/static/css/',
     '/static/favicon/',
-    '/static/fonts/',
 )
 
 # Exact files outside those prefixes that an open page needs. `login.html`,
@@ -416,16 +420,19 @@ def reload_app_css() -> dict[str, tuple[str, ...]]:
 # ── S1: per-mount extension allow-list ───────────────────────────────────
 # The auth gate above decides WHO may read these mounts; this decides WHAT is
 # readable at all — measured on disk, not guessed:
-#   * css/** is 4 .css; fonts/** is 6 .woff2; favicon/** is 4 .svg.
-#   * dist/** is the six Vite builds plus the shell bundle: .js/.css plus
-#     .woff/.woff2 chunks. `dist/shell/boot.js` is the one pre-login file the
+#   * favicon/** is 4 .svg.
+#   * dist/** is the three Vite build steps plus the shell boot bundle: .js/.css
+#     plus .woff/.woff2 chunks. `dist/shell/boot.js` is the one pre-login file the
 #     auth gate above lifts out of it.
 # The `legacy` mount is GONE: `static/legacy/` was deleted in pass 2 and its live
 # modules are TypeScript under `static/vue/src/shell/`, built into `dist/`.
+# `css` and `fonts` went the same way on 2026-11-15: their only readers were
+# `templates/base.html` and the two tagfetch templates, all three deleted, and the
+# SPA builds bundle their own stylesheets and woff2. An entry here for a directory
+# that no longer exists is an allow-list nobody can exercise.
 # A path outside the set answers 404 through StaticFiles' own error path, so
 # it is indistinguishable from a missing file.
 STATIC_MOUNT_EXTENSIONS: dict[str, frozenset[str]] = {
-    'css': frozenset({'.css'}),
     'dist': frozenset({
         '.js', '.css', '.map',
         '.woff', '.woff2', '.ttf', '.otf',
@@ -433,7 +440,6 @@ STATIC_MOUNT_EXTENSIONS: dict[str, frozenset[str]] = {
         '.json', '.wasm',
     }),
     'favicon': frozenset({'.svg', '.ico', '.png'}),
-    'fonts': frozenset({'.woff2', '.woff'}),
 }
 
 

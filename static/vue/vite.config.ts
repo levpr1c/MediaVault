@@ -6,23 +6,30 @@ import { fileURLToPath, URL } from 'node:url'
 import { cleanAppsOutputPlugin, appCssManifestPlugin, preloginManifestPlugin } from './buildPlugins.ts'
 
 /**
- * ONE Vite config for the whole frontend. Three build steps, one command
+ * ONE Vite config for the whole frontend. Two build steps, one command
  * (`bun run build`):
  *
  *   vite build                      → the five app SPAs (dist/<app>/assets/<app>.js)
- *   BUILD_STEP=lightbox vite build  → the lightbox IIFE (dist/lightbox.js) — also
- *                                     the shell bundle, which `src/main.ts` imports
  *   BUILD_STEP=shell vite build     → the pre-paint head boot (dist/shell/boot.js)
  *
- * Why three *steps* and not one Rollup build: `templates/base.html:319` loads
- * `/static/dist/lightbox.js` and `:10` loads `/static/dist/shell/boot.js`, both
- * with a classic `<script>` (no `type="module"`), so both must be IIFE with
- * `inlineDynamicImports` — a format that cannot coexist with the five ES-module
- * SPAs in one output (IIFE allows exactly one entry and no shared chunks).
- * The five SPAs DO share one module graph, so Vue / Pinia / vue-router /
- * vue-i18n / motion-v are bundled once instead of five times.
+ * THERE USED TO BE A THIRD — `BUILD_STEP=lightbox`, `index.html`/`src/main.ts` →
+ * `dist/lightbox.js` + `dist/mediavault-vue.css`. It was deleted on 2026-11-15
+ * with the template that loaded it: `templates/base.html` carried the ONLY
+ * `<script src="/static/dist/lightbox.js">` in the tree, and every surface that
+ * needs the viewer mounts it from ITS OWN SPA entry instead
+ * (`content-mgmt.ts:11` and `mediavault.ts:11` both call `mountLightbox()` from
+ * `src/lightbox/mount.ts`). Nothing else quoted those two output paths, so the
+ * step produced 318 KB of unrequested JavaScript plus the whole Lightbox chain a
+ * second and third time (the SPA entries already carry it).
  *
- * A custom env flag is used instead of `--mode lightbox` on purpose: `--mode` also
+ * Why two *steps* and not one Rollup build: every shell loads
+ * `/static/dist/shell/boot.js` with a classic `<script>` (no `type="module"`) in
+ * `<head>`, so it must be IIFE with `inlineDynamicImports` — a format that cannot
+ * coexist with the five ES-module SPAs in one output (IIFE allows exactly one
+ * entry and no shared chunks). The five SPAs DO share one module graph, so Vue /
+ * Pinia / vue-router / vue-i18n / motion-v are bundled once instead of five times.
+ *
+ * A custom env flag is used instead of `--mode shell` on purpose: `--mode` also
  * drives NODE_ENV/env-file resolution, and a non-`production` mode would make Vue
  * ship its DEV runtime into the IIFE.
  *
@@ -31,9 +38,7 @@ import { cleanAppsOutputPlugin, appCssManifestPlugin, preloginManifestPlugin } f
  *
  *   /static/dist/<app>/assets/<app>.js    ×5   (admin, mediavault, content-mgmt,
  *   /static/dist/<app>/assets/<app>.css   ×5    settings, portal)
- *   /static/dist/lightbox.js                   (IIFE, base.html:319)
- *   /static/dist/mediavault-vue.css            (base.html:29)
- *   /static/dist/shell/boot.js                 (IIFE, base.html:10)
+ *   /static/dist/shell/boot.js                 (IIFE, every shell's <head>)
  *
  * The per-app paths are produced by `entryFileNames` / `assetFileNames` mapping the
  * entry name onto a subdirectory; hashed async chunks and shared chunks all land in
@@ -58,8 +63,6 @@ const APP_ENTRIES = {
 
 const APP_NAMES = Object.keys(APP_ENTRIES)
 
-
-
 const shared = {
   define: {
     'process.env': {},
@@ -71,44 +74,13 @@ const shared = {
   },
 }
 
-const lightboxConfig = {
-  ...shared,
-  base: '/static/dist/',
-  plugins: [vue(), tailwindcss()],
-  build: {
-    outDir: r('../dist'),
-    emptyOutDir: false,
-    cssCodeSplit: false,
-    rollupOptions: {
-      input: r('./src/main.ts'),
-      output: {
-        format: 'iife',
-        inlineDynamicImports: true,
-        entryFileNames: 'lightbox.js',
-        chunkFileNames: 'assets/[name]-[hash].js',
-        assetFileNames: (info) => {
-          if (info.name === 'style.css') return 'mediavault-vue.css'
-          return 'assets/[name]-[hash].[ext]'
-        },
-      },
-    },
-  },
-  css: {
-    modules: {
-      localsConvention: 'camelCaseOnly',
-      generateScopedName: '[name]__[local]___[hash:base64:5]',
-    },
-  },
-}
-
 /**
  * The pre-paint head boot — `/static/dist/shell/boot.js`, loaded as a CLASSIC
- * `<script>` in the `<head>` of every shell, so it must block parsing. Same IIFE
- * shape as the lightbox and for the same reason: `format: 'iife'` allows exactly
- * one entry and no shared chunks, which is incompatible with the five ES-module
- * SPAs above. Entry is `src/shell/prepaint.ts` (boot + the CSRF fetch hook);
- * `src/shell/index.ts` — the rest of the shell stack — rides in the lightbox
- * bundle instead, because `src/main.ts` imports it.
+ * `<script>` in the `<head>` of every shell, so it must block parsing. IIFE with
+ * `inlineDynamicImports` because `format: 'iife'` allows exactly one entry and no
+ * shared chunks, which is incompatible with the five ES-module SPAs below. Entry
+ * is `src/shell/prepaint.ts` (theme/effects boot + the CSRF fetch hook) — the
+ * chores that cannot wait for a module, and the only reason this step exists.
  */
 const shellBootConfig = {
   ...shared,
@@ -137,13 +109,12 @@ const appConfig = {
   plugins: [vue(), tailwindcss(), cleanAppsOutputPlugin(), preloginManifestPlugin(), appCssManifestPlugin()],
   build: {
     outDir: r('../dist'),
-    // NOT `true`. The three steps share ../dist and this one runs first, so
-    // emptying the whole directory would delete `lightbox.js`,
-    // `mediavault-vue.css` and `shell/boot.js` — emitted by the other two
-    // steps, which a bare `vite build` never runs. `cleanAppsOutputPlugin`
+    // NOT `true`. The two steps share ../dist and this one runs first, so
+    // emptying the whole directory would delete `shell/boot.js` — emitted by the
+    // other step, which a bare `vite build` never runs. `cleanAppsOutputPlugin`
     // removes only this step's own output (assets/ + the five app dirs), so a
-    // stray build can no longer strip every authenticated page of the shell
-    // stack. `emptyOutDir: false` here is also what keeps Vite quiet about an
+    // stray build can no longer strip every authenticated page of its pre-paint
+    // boot. `emptyOutDir: false` here is also what keeps Vite quiet about an
     // outDir outside the project root.
     emptyOutDir: false,
     // `dist/.vite/manifest.json` is the input to `preloginManifestPlugin`, which
@@ -162,7 +133,7 @@ const appConfig = {
     // chunk executes — so no flash of unstyled view.
     cssCodeSplit: true,
     rollupOptions: {
-      // TS entries, not the six .html files: templates are the real HTML, and html
+      // TS entries, not the five .html files: templates are the real HTML, and html
       // inputs would additionally emit five useless `dist/*.html` files.
       input: APP_ENTRIES,
       output: {
@@ -184,7 +155,6 @@ const BUILD_STEP = process.env.BUILD_STEP ?? 'apps'
 
 const configs: Record<string, object> = {
   apps: appConfig,
-  lightbox: lightboxConfig,
   shell: shellBootConfig,
 }
 

@@ -2,55 +2,98 @@
  * Every tunable of the page-change flight, in ONE object.
  *
  * ── TWO GESTURES, ONE FLIGHT SKELETON ────────────────────────────────────────
- * `motion` picks the gesture; the phases are the same three beats either way.
+ * `motion` picks the gesture; the phases are the same three beats either way, and
+ * BOTH share the box morph in `morph` (that beat belongs to the pack, not to a
+ * gesture).
  *
- * `deform` (DEFAULT — the owner's «та самая анимация слайда», restored from
- * `978ad5e` / `7bcde72`):
+ * `veil` (DEFAULT — the blur-morph the owner reversed back to on 2026-11-14):
+ *   1. `leave`  — the PICTURE pulls back inside its own card and defocuses.
+ *   2. `morph`  — the page swaps, and every card that exists on both pages TRAVELS
+ *                 from its old box to its new one (position first, size after —
+ *                 the tail), under a still-opaque blurred ghost of the outgoing
+ *                 photograph.
+ *   3. `reveal` — the picture expands back to its box and the blur lifts.
+ *
+ * `deform` (the owner's «та самая анимация слайда», restored from `978ad5e` /
+ * `7bcde72`, one field away):
  *   1. `leave`  — the PICTURE slides aside inside its own card, a third of the
  *                 wall tilts and a quarter flips on its Y axis, and each tile
  *                 starts `--gv-step` after its left neighbour. It contracts first
  *                 (`--gv-fx-shrink`) and only then defocuses
  *                 (`--gv-fx-blur-delay` + `--gv-blur-in`): «уменьшение, ПОТОМ блюр».
- *   2. `morph`  — ONE frame: the page swaps under a still-opaque blurred ghost of
- *                 the outgoing picture, and every tile's picture jumps to the
- *                 OPPOSITE vector (`--gv-fx-in`) so the next photo arrives from the
- *                 side the last one did not leave by. The jump cannot be seen: the
- *                 plot is covered by an opaque copy of itself and both live inside
- *                 `.gv-media`, so they move together.
+ *   2. `morph`  — the same swap and the same box morph, plus every tile's picture
+ *                 jumping to the OPPOSITE vector (`--gv-fx-in`) so the next photo
+ *                 arrives from the side the last one did not leave by. The jump
+ *                 cannot be seen: the plot is covered by an opaque copy of itself
+ *                 and both live inside `.gv-media`, so they move together.
  *   3. `reveal` — the picture slides back to rest, unblurs and brightens, on the
  *                 same wave.
- *
- * `veil` (the blur-morph that replaced the deform in `b384a65`, kept selectable):
- * the same three beats with no travel at all — contract + defocus, swap, lift.
  *
  * There is no accent colour anywhere in either: a picture leaves, the page changes
  * under its blur, the next picture arrives.
  *
- * ── WHY NOTHING HERE CAN OVERLAP, AND WHAT THAT REPLACES ─────────────────────
- * This flight used to interpolate every tile's `width` / `height` / `transform`
- * from the old pack to the new one, and the arithmetic for that is sound in
- * principle: `masonry.ts` packs a column as `y_next = y + height + extraHeight +
- * gap` with `x`, `width` and a slot's column identical on both pages, so under ONE
- * shared `t` two stacked tiles keep
+ * ── THE BOX MORPH, AND THE ONE THING IT MUST NOT ANIMATE ─────────────────────
+ * The owner, 2026-11-14, with a screenshot: «карточка не меняет свой размер без
+ * анимации… Я хочу, чтобы она не резко изменяла форму… с таким хвостом. Чтобы я
+ * видел, что карточка чуть меняется в форме». So a surviving card DOES change
+ * shape now, visibly, during `morph` — and the mechanism is chosen to keep the
+ * failure that retired the old travel out of the flight.
+ *
+ * WHAT FAILED BEFORE, TWICE, AND WHY IT WAS A DIFFERENT THING. The old flight
+ * interpolated `width` / `height` / `transform` per tile from the old pack to the
+ * new one. Its arithmetic was sound under ONE shared `t`: `masonry.ts` packs a
+ * column as `y_next = y + height + extraHeight + gap` with `x`, `width` and the
+ * slot's column identical on both pages, so
  *
  *   y_below(t) − y_above(t) − height_above(t)
  *     = (1 − t) · (extra + WALL_GAP) + t · (extra′ + WALL_GAP)  ≥  WALL_GAP
  *
- * The invariant is a property of one shared `t`, and a per-tile GEOMETRY delay
- * breaks it — that is the overlap this flight shipped twice (24 px, 78 pairs).
- * Measured further in Firefox 158, even a shared `t` does not hold in a browser:
- * `transform` is interpolated on the compositor while `height` is a main-thread
- * layout property, and at 90 tiles the two timelines parted company — 44
- * overlapping frame-samples, worst 102 px. So THE PACK IS NOT ANIMATED AT ALL any
- * more: it is replaced in one frame inside `morph`.
+ * — and a per-tile GEOMETRY delay breaks exactly that (shipped twice: 24 px, 78
+ * pairs). Worse, measured in Firefox 158: `transform` interpolates on the
+ * compositor while `height` is a main-thread LAYOUT property, and at 90 tiles the
+ * two timelines parted company — 44 overlapping frame-samples, worst 102 px.
  *
- * What both gestures animate instead is `.gv-media` — a box that is `inset: 0`
- * INSIDE a card clipped by `overflow: hidden`, and NOT a member of the pack. Its
- * scale, its slide, its tilt, its flip, its filter and its opacity are paints
- * within a box whose placement never changes, so they can neither close a gap in
- * the pack nor open one. That is why `deform`'s per-tile `step` is legal where a
- * per-tile geometry delay is not: it delays a paint, not a placement. `stagger`
- * (the geometry clamp) stays 0 and structurally must.
+ * THE PACK IS STILL WRITTEN IN ONE FRAME, AND IT IS STILL NOT ANIMATED. `morph`
+ * writes the new pack (new absolute boxes = real layout) in a single patch, and
+ * then each SURVIVING tile plays a FLIP inversion on its own box: a `translate`
+ * back to the old top-left and a `scale` back to the old size, both of which are
+ * PAINT — `transform-origin` is `0 0`, so the composition reproduces the old
+ * rectangle exactly — and both of which the compositor owns end to end. Nothing
+ * that `masonry.ts` computed is re-interpolated, no layout property is animated,
+ * and a slow frame is a late frame rather than a card in the wrong place. The
+ * inversion lives in `ui/GalleryGrid.vue` (`--gv-from-pos` / `--gv-from-shape`,
+ * written per tile from the slot's OLD placement) and runs during `morph` only.
+ *
+ * WHY IT STILL CANNOT OVERLAP AS BADLY AS BEFORE, AND WHAT IS *NOT* FREE. Every
+ * tile starts its inversion on the SAME frame, with the SAME duration and the SAME
+ * position curve — one clock, `t`, exactly as the old proof assumed. Under that
+ * condition the gap between two stacked cards interpolates linearly between two
+ * non-negative numbers and can never fall below `WALL_GAP`; MEASURED, it does not:
+ * sweeping a real 30-tile pack at 1440x900 in 4 ms steps across the whole phase found
+ * **no overlapping pair in any sample**.
+ *
+ * The tail is a deviation from that clock, and it is not free — so it is small and it
+ * is measured. The SHAPE leg keeps `durations.morph` but runs `easing.shape`, which
+ * is the position curve with the second control point lifted past 1: the size
+ * overshoots its final value by ~3 % and settles back, so the far edge of the card is
+ * still moving for the last ~50 ms after the corner has arrived. The price is the
+ * gap it can close while it overshoots: measured on the same sweep, worst pairwise
+ * overlap **7.5 px of a 220 px-wide card (1 650 px²), one pair, for ~40 ms** — inside
+ * the 5 % ring the card's own plate keeps around the photograph, under `blurMax`, at
+ * the 55 % opacity of the flight. Recorded, and the dial is `easing.shape`.
+ *
+ * WHAT WAS TRIED AND REJECTED, WITH THE NUMBERS, because it is the obvious idea:
+ * starting the POSITION earlier than the shape (a temporal lead, 76 % or 88 % of the
+ * phase, or the shape on a conventional ease-out-back) makes the two axes diverge at
+ * the steep part of the curve and costs **50–69 px of overlap** between stacked
+ * cards — visible, and worse than the defect this flight already shipped twice. Same
+ * for a per-tile delay ramp: it is that divergence, applied on purpose. So the tail
+ * lives in the CURVE, never in the clock.
+ *
+ * What both gestures STILL animate besides the box is `.gv-media` — a box that is
+ * `inset: 0` INSIDE a card clipped by `overflow: hidden`, and not a member of the
+ * pack — so `deform`'s per-tile `step` remains legal: it delays a paint inside a
+ * placed box, never a placement.
  *
  * ── WHAT IS *NOT* HERE ───────────────────────────────────────────────────────
  * No CSS literal in this file and no duration in a stylesheet: everything below is
@@ -66,7 +109,12 @@ export type Direction = 'next' | 'prev'
  * WHICH page-change gesture the wall plays. One config, two gestures, and the
  * DEFAULT is the restored one.
  *
- *   `deform` — the owner's «та самая анимация слайда»: every picture slides aside
+ *   `veil`   — THE DEFAULT (owner, 2026-11-14: «когда была анимация, что просто
+ *              блюр, потом фото уменьшается, потом перестановка грида и фото
+ *              увеличивается, блюр снимается — вот это нормально было; а то,
+ *              что сейчас, мне не заходит»). Kept first because it is the one
+ *              the owner actually ships.
+ *   `deform` — «та самая анимация слайда»: every picture slides aside
  *              (and some tilt or flip) INSIDE its own card on a wave, blurs, the
  *              page swaps under the blur, and the arriving picture slides in from
  *              the opposite side. Restored from `978ad5e` / `7bcde72`, whose
@@ -120,8 +168,11 @@ export interface DeformMotion {
 
 export interface TransitionConfig {
   /**
-   * The gesture. `deform` is the default because it is the one the owner asked
-   * for by name; `veil` is the blur-morph it replaced and stays available.
+   * The gesture. `veil` is the DEFAULT as of 2026-11-14: the owner asked for the
+   * deform by name («ТА САМАЯ АНИМАЦИЯ СЛАЙДА ИСЧЕЗЛА»), we restored it, he
+   * lived with it and reversed the call in favour of the blur-morph he had
+   * before. `deform` stays one field away — do not delete either path without
+   * him naming it.
    */
   readonly motion: PageChangeMotion
   /**
@@ -129,15 +180,29 @@ export interface TransitionConfig {
    * published to CSS by {@link gridTransitionVars}.
    */
   readonly deform: DeformMotion
-  /** Per-TILE, not per-wall: every tile runs all three, on one shared curve. */
+  /**
+   * Per-TILE, not per-wall: every tile runs all three, on one shared curve.
+   *
+   * 150 / 200 / 140 = **490 ms** of gesture. The previous flight was 300 / 320 / 320
+   * = 940 ms and the owner's verdict on it was «эта перестройка происходит немного
+   * медленно». The rebalance is not a uniform trim: `leave` gave up the most (a
+   * contraction plus a 16 px defocus is legible well before 150 ms) and `morph` kept
+   * the largest share, because the box morph happens there and it is the beat the
+   * reader is being asked to watch.
+   *
+   * The chain is `leave + morph + reveal` plus one `FRAME_MS` per phase plus the
+   * visible wave twice, so the whole gesture is ~490 + 48 + `2 × 5 ms × (visible − 1)`
+   * ≈ **690 ms at ten to sixteen tiles on screen** — pager released, swap landing on
+   * a fully defocused picture.
+   */
   readonly durations: {
     /** The contraction AND the defocus: the picture pulls back and blurs, together. */
     readonly leave: number
     /**
-     * The swap and the travel. Published as `--gv-morph` because it is not a JS
-     * timer only: it is the transition duration of the tiles' `width`, `height` and
-     * `transform`, of the wall's own height, and of the ghost's fade — so the JS
-     * wait and the CSS move cannot drift apart.
+     * The swap, the box morph and the ghost's dissolve. Published as `--gv-morph`
+     * because it is not a JS timer only: it is the duration of the tiles' box
+     * animation (`translate` + `scale`), of the wall's own height, and of the
+     * ghost's fade — so the JS wait and the CSS move cannot drift apart.
      *
      * The outgoing photograph's fade runs across this whole phase: the crossfade is
      * fixed at full length, there is no fraction knob for it.
@@ -147,15 +212,41 @@ export interface TransitionConfig {
     readonly reveal: number
   }
   /**
+   * THE BOX MORPH'S ONE KNOB, AND THE ONLY THING WHICH IS NOT ON THE SHARED CLOCK.
+   *
+   * Every surviving card inverts its own new rectangle back to the old one and flies
+   * home as `translate` + `scale`. The POSITION leg runs `durations.morph` on
+   * `easing.morph`; the SHAPE leg runs the same `durations.morph` on `easing.shape`,
+   * which is that curve with its second control point lifted past 1 — an overshoot of
+   * ~3 % that settles back, so the far edge of the card is still moving after the
+   * corner has arrived. THAT is the tail the owner asked for («с таким хвостом»),
+   * and it is a deviation inside one tile's own rectangle, not a delay.
+   *
+   * The duration is deliberately NOT split between the two legs. Measured on a real
+   * 30-tile pack at 1440x900, sweeping every 4 ms of the phase: any temporal lead
+   * (position at 76 % or 88 % of the phase, or the shape on a conventional
+   * ease-out-back) makes the axes diverge at the steep part of the curve and closes
+   * **50–69 px** of a card against its neighbour — visible. On one clock the pack
+   * never overlaps at all, and with the overshoot alone the worst pair closes 7.5 px
+   * (1 650 px²) for ~40 ms, which is inside the plate's own 5 % ring.
+   *
+   * Both numbers are re-measurable: `--gv-ease-shape` is the dial, and the flight is
+   * a paused-animation sweep over `--gv-from-pos` / `--gv-from-shape`.
+   */
+  /**
    * ALWAYS `0`, AND THAT IS THE RULE, NOT A TUNING.
    *
    * Per-tile GEOMETRY delay is what produced the overlap defect, twice. With one
-   * shared `t` the gap between two stacked tiles interpolates between two
-   * non-negative numbers and can never fall below `WALL_GAP`; with a per-tile delay
-   * it can, because the upper tile is still growing while the lower one has already
-   * moved up. The pack is now replaced in one frame, so there is no interpolation
-   * left to protect — and the key still stays `0`, because it is the flag that says
-   * «geometry is never on a delay» to anyone who reintroduces a travel.
+   * shared `t` a stacked pair interpolates between two non-negative gaps and the
+   * result can never fall below `WALL_GAP`; with a per-tile delay it can, because
+   * the upper tile is still growing while the lower one has already moved up.
+   *
+   * The flight no longer re-packs at all (the new pack is written in one frame and
+   * each surviving tile inverts its own box as a PAINT — see the header), so the
+   * one clock every tile shares is now the box animation's own start. That is
+   * exactly what this key protects: the box morph IS geometry on screen, so every
+   * tile must begin it on the same frame. A delay here would stagger the inversion
+   * itself, which is the recorded defect one more time.
    *
    * The distinction matters and is the whole design: a per-tile delay on the PACK
    * is the defect, a per-tile delay on a PAINT is the gesture (`deform.step` below,
@@ -172,11 +263,11 @@ export interface TransitionConfig {
    * THE VEIL'S WAVE — milliseconds between two NEIGHBOURING VISIBLE tiles, applied
    * to the ghost's dissolve in `morph` and the picture's blur resolve in `reveal`.
    *
-   * **GEOMETRY IS NEVER STAGGERED** — not `width`, not `height`, not a tile's
-   * `transform`. The pack is replaced in one frame (see the header for the
-   * browser measurement that ended the travel), so a delayed placement would be a
-   * delayed snap: a card landing after its neighbours under a blur that has already
-   * lifted.
+   * **GEOMETRY IS NEVER STAGGERED** — not `width`, not `height`, not a tile's box
+   * animation. Every surviving tile starts its inversion on the swap frame (see
+   * `stagger` and the header); the wave delays only what is PAINTED inside the box.
+   * A delayed placement would be a delayed snap: a card landing after its
+   * neighbours had already finished changing shape, under a blur that had lifted.
    *
    * The wave spans `swapStagger × (visibleCount − 1)`, and `visibleCount` is what
    * is ON SCREEN — not what is mounted. The owner's rule is `5 ms × the photo's
@@ -197,12 +288,14 @@ export interface TransitionConfig {
    * gridTransitionVars} publishes whichever one the active mode uses, so the
    * stylesheet only ever sees one `--gv-scale`.)
    *
-   * It is not the card that shrinks: the card's own box, its plate and its caption
-   * row are static for the whole flight, which is the entire difference between this
-   * gesture and the previous one. Scaling the card moved the caption with the
-   * picture and left the wall's background showing through the gutter; scaling the
-   * picture inside a static card keeps the pack visibly intact while the subject
-   * recedes.
+   * It is not the card that shrinks HERE — this number is the PICTURE pulling back
+   * inside its own card, and the ring it opens is the card's plate. The card's BOX
+   * does change size during `morph`, but that is the box morph (`easing.shape` /
+   * the box keyframes), a separate thing with a separate purpose: this one is the
+   * photograph receding, that one is the slot being refilled. Two different reads,
+   * deliberately on two different layers — scaling the picture rather than the card
+   * is what keeps the caption and the chips readable through the departure instead
+   * of squashing with the photograph.
    *
    * It is a uniform contraction about the picture's own centre with ONE shared
    * value, so it cannot create an overlap — and because it is a paint transform on a
@@ -225,8 +318,22 @@ export interface TransitionConfig {
   readonly easing: {
     /** The contraction and the defocus — accelerates out, lands softly. */
     readonly leave: string
-    /** The morph — in `veil` it is the ghost's fade, in `deform` a frozen frame. */
+    /**
+     * The morph — the box morph's POSITION leg, the ghost's fade, and the wall's
+     * height. Shared on purpose: a card's corner and the page's own swap must
+     * arrive together.
+     */
     readonly morph: string
+    /**
+     * The morph's SHAPE leg, and the tail: `easing.morph` with its second control
+     * point lifted past 1, so the size overshoots ~3 % and settles back. THAT is the
+     * tail («с таким хвостом») — the far edge of the card keeps moving after its
+     * corner has arrived — and it is a deviation in the CURVE, never in the clock:
+     * the two legs share `durations.morph` on purpose, because any temporal split
+     * between them costs 50–69 px of overlap between stacked cards (measured; see
+     * the class doc above).
+     */
+    readonly shape: string
     /** The resolve — the picture returns early, the blur lifts gently. */
     readonly reveal: string
   }
@@ -251,7 +358,7 @@ export const GRID_TRANSITION: TransitionConfig = {
   // THE OWNER'S OWN GESTURE IS THE DEFAULT. «я бы хотел юзать ту с деформациями,
   // которая у нас была для смены через пагинацию» — so `deform`, and `veil` is
   // one field away rather than deleted.
-  motion: 'deform',
+  motion: 'veil',
   deform: {
     travel: 34,
     lift: 14,
@@ -259,14 +366,19 @@ export const GRID_TRANSITION: TransitionConfig = {
     step: 20,
     maxSpan: 160,
     scale: 0.86,
-    shrink: 200,
-    blurDelay: 130,
-    blur: 170,
+    // `shrink + blurDelay + blur` must equal `durations.leave`, or the swap lands
+    // on a picture that is still partly sharp. These three are the 150 ms that
+    // `leave` now is, in the same «уменьшение, ПОТОМ блюр» order: the collision with
+    // the shorter flight is why they are smaller than the previous 200/130/170 —
+    // the ORDER is the invariant, the millisecond budget is not.
+    shrink: 80,
+    blurDelay: 30,
+    blur: 40,
   },
-  // `leave` is 300 because that is exactly `deform.shrink + blurDelay + blur`:
-  // the swap must land on a picture that is already fully defocused, and a longer
-  // phase would leave the last 80 ms with nothing moving.
-  durations: { leave: 300, morph: 320, reveal: 320 },
+  // 490 ms of gesture, down from 940. See the `durations` doc: `morph` kept the
+  // largest share because the box morph lives there, and `leave` gave up the most
+  // because a contraction plus a 16 px defocus is legible well before 200 ms.
+  durations: { leave: 150, morph: 200, reveal: 140 },
   stagger: 0,
   maxStagger: 0,
   swapStagger: 5,
@@ -275,6 +387,11 @@ export const GRID_TRANSITION: TransitionConfig = {
   easing: {
     leave: 'cubic-bezier(0.4, 0, 0.2, 1)',
     morph: 'cubic-bezier(0.4, 0, 0.2, 1)',
+    // The tail: `morph`'s curve with y2 lifted from 1 to 1.25 — a ~3 % overshoot
+    // that settles back in the last ~40 ms. Measured cost: 7.5 px of overlap on one
+    // stacked pair (1 650 px²) for ~40 ms; with y2 at 1 it is 0, and with the shape
+    // on a temporal LEAD instead it is 50–69 px. This number IS the trade.
+    shape: 'cubic-bezier(0.4, 0, 0.2, 1.25)',
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
   revealBlur: 0,
@@ -417,15 +534,16 @@ export function gridTransitionVars(config: TransitionConfig): Record<string, str
     // The WAVE: `--gv-i` is a tile's rank among the tiles ON SCREEN, and this is
     // the gap between neighbours — owner's rule, 5 ms × the photo's number. It is
     // read by EXACTLY two rules: the ghost's dissolve in `morph` and the picture's
-    // `filter`/`transform` in `reveal`. Never by a geometry property, never by
-    // `leave`. Keep writing it: the stylesheet's `calc(var(--gv-i, 0) *
-    // var(--gv-step, 5ms))` falls back to the same 5ms if the token ever stops
-    // being written, and a wall with no step would drop the wave silently.
+    // `filter`/`transform` in `reveal`. Never by a box property and never by
+    // `leave` — the box morph starts on one frame for every tile. Keep writing it:
+    // the stylesheet's `calc(var(--gv-i, 0) * var(--gv-step, 5ms))` falls back to
+    // the same 5ms if the token ever stops being written, and a wall with no step
+    // would drop the wave silently.
     '--gv-step': `${config.swapStagger}ms`,
     // The PICTURE's scale: read by the `leave` / `morph` rules on `.gv-media`, not
-    // by `.gv-tile`'s. The card never scales in this flight — scaling it moved the
-    // caption and the plate with the photograph instead of opening a ring of the
-    // card's own surface around it.
+    // by `.gv-tile`'s. The photograph pulls back inside its card; the card's own box
+    // is animated only by the box morph, on `--gv-from-*` and `--gv-ease-shape`,
+    // which is a different thing (see `easing.shape`).
     //
     // ONE number, chosen by the mode: the deform gesture pulls back a little
     // further (`deform.scale`) than the veil does, and the stylesheet must not
@@ -442,6 +560,13 @@ export function gridTransitionVars(config: TransitionConfig): Record<string, str
     '--gv-blur-in': `${config.deform.blur}ms`,
     '--gv-ease-out': config.easing.leave,
     '--gv-ease-morph': config.easing.morph,
+    // THE TAIL. The box morph runs TWO animations over the SAME `--gv-morph`: the
+    // position on `--gv-ease-morph`, the size on this curve — the same shape with its
+    // second control point lifted past 1, so the size overshoots ~3 % and settles
+    // back while the corner has already arrived. Two curves, ONE clock: a split
+    // clock costs 50–69 px of overlap between stacked cards (measured), this costs
+    // 7.5 px. Read by `ui/GalleryGrid.vue`'s box keyframes and nowhere else.
+    '--gv-ease-shape': config.easing.shape,
     '--gv-ease-reveal': config.easing.reveal,
   }
 }

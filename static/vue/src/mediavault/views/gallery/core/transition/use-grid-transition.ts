@@ -1,54 +1,58 @@
 /**
  * Page-change flight for the gallery wall.
  *
- * ── WHAT HAPPENS (the `deform` gesture, which is the default) ────────────────
- * Every picture slides aside INSIDE its card on a wave — a third of the wall tilts,
- * a quarter flips on its Y axis — contracts, then defocuses; the page swaps under
- * that blur while the outgoing picture is held as an opaque copy; then the arriving
- * picture slides home from the opposite side and sharpens.
+ * ── WHAT HAPPENS (the `veil` gesture, which is the default) ──────────────────
+ * The pictures contract and defocus; the page swaps under that blur while the
+ * outgoing picture is held as an opaque copy; every card that exists on BOTH pages
+ * is then seen travelling from its old box into its new one — position first, size
+ * after, so the card is watched changing shape rather than seen at two sizes — and
+ * finally the arriving picture expands back and sharpens.
  *
- *   leave  — `.gv-media` travels to its tile's `--gv-fx`, dims, and blurs
- *            `blurDelay` later. `.gv-tile` is not animated at all: the plate and
- *            the caption row stay exactly where they are, so the ring the departing
- *            picture opens is the card's own plate. No `src` and no box changes.
+ *   leave  — `.gv-media` contracts to `--gv-scale` and defocuses. `.gv-tile`'s BOX
+ *            does not move here: the plate and the caption row stay exactly where
+ *            they are, so the ring the departing picture opens is the card's own
+ *            plate. No `src` and no box changes.
  *   morph  — ONE frame: the page is swapped (new rows, NEW placements, the wall's
  *            own height), the outgoing picture is stamped on every slot as its
- *            `ghostSrc` so it can dissolve, and each picture jumps to
- *            `--gv-fx-in` — the opposite side — under a ghost that is still
- *            opaque, so the change of side is never seen.
- *   reveal — the picture slides to rest, sharpens to `--gv-reveal-blur` and
+ *            `ghostSrc` so it can dissolve, and every SURVIVING tile begins the box
+ *            morph: `translate` back to the old top-left, `scale` back to the old
+ *            size, both flown home under the ghost. See SLOTS AND BOXES below.
+ *   reveal — the picture expands to rest, sharpens to `--gv-reveal-blur` and
  *            brightens, on the same wave the departure used.
  *
- * `veil` is the same skeleton with no travel: contract + defocus, swap, lift. It is
- * one config field away (`GRID_TRANSITION.motion`), never forced.
+ * `deform` is the same skeleton plus travel: the pictures slide aside (and some
+ * tilt or flip) on a wave, and the arriving one slides in from the opposite side.
+ * One config field away (`GRID_TRANSITION.motion`), never forced.
  *
  * ── WHY SLOTS ────────────────────────────────────────────────────────────────
  * A tile's identity across a page change is its SLOT (index in the page), not the
  * file path. Keyed by slot, the same `<div class="gv-tile">` survives the change
  * and keeps its DOM node — which is what lets the picture that is leaving be held
- * over the picture that has arrived, in the same box.
+ * over the picture that has arrived, in the same box, AND what lets that box
+ * travel: a slot that survives knows the placement it is leaving.
  *
- * ── WHY CSS TRANSITIONS AND NOT A HAND-WRITTEN FLIP ──────────────────────────
- * Everything animated is a property the browser already knows the start value of,
- * so there is no window between "new layout" and "start animating". A WAAPI FLIP
- * would have to read rects, apply the layout and invert, and any frame painted in
- * between shows the new pack at rest.
+ * ── SLOTS AND BOXES: WHERE THE MORPH COMES FROM ─────────────────────────────
+ * `masonry.ts` answers the geometry question twice — the outgoing page's `Placement`
+ * and the incoming page's — so the morph needs no measurement at all. `mergeSlots`
+ * hands the surviving slot the OLD placement as `fromPlacement`, the wall projects
+ * it to `--gv-from-pos` / `--gv-from-shape`, and the tile's `morph` animation
+ * inverts its own (already re-laid-out) rectangle back to that box and flies it
+ * home as a `transform`. Nothing layout-shaped is animated, nothing is re-packed,
+ * and a slow frame is a late frame rather than a card in the wrong place.
  *
- * THE PACK IS NOT INTERPOLATED. It is replaced in one frame inside `morph`: a box
- * travel was tried and is arithmetically sound under one shared `t` (the config
- * header keeps the proof), but it does not hold in a browser — `transform` on the
- * compositor and `height` on the main thread part company under load (measured: 44
- * overlapping frame-samples, worst 102 px). What moves is `.gv-media`, `inset: 0`
- * inside a clipped card, which is not a member of the pack: a slide, a tilt, a
- * flip, a scale, a filter and an opacity that can neither open a gap in the pack nor
- * close one. That is also why a per-tile `step` is legal on the picture and
- * forbidden on the placements.
+ * THIS REPLACES THE OLD TRAVEL, AND IT IS NOT THE SAME MISTAKE. That one interpolated
+ * `width` / `height` per tile and let the browser run `transform` on the compositor
+ * and `height` on the main thread: measured in Firefox 158, at 90 tiles the two
+ * timelines parted company — 44 overlapping frame-samples, worst 102 px. Here the
+ * only animated properties are `translate` and `scale`, both compositor-owned, both
+ * inside one tile's own paint.
  *
  * The preconditions the settle rests on, all of them true here:
  *   · both packs come from the SAME caption-height map — the settle measures the
  *     page that just mounted synchronously, so the pack that first paints is the
  *     measured one;
- *   · a `leaving` slot keeps its old box and only fades — `syncPlacements` skips it;
+ *   · a `leaving` slot keeps its old box and only fades — `syncPlacements` skips it,
+ *     and it is given no `fromPlacement` so it cannot be inverted into movement;
  *   · a slot the page has GROWN into has no old box to travel from — it appears at
  *     its own box, and its ghost is its own new photograph.
  */
@@ -79,6 +83,25 @@ export interface TransitionSlot {
   readonly key: number
   readonly item: GalleryFile
   readonly placement: Placement
+  /**
+   * THE BOX THIS CARD IS FLYING FROM — the outgoing page's placement for this slot,
+   * or `null` when there is none.
+   *
+   * It is the whole input of the box morph: `ui/GalleryGrid.vue` publishes it as
+   * `--gv-from-pos` / `--gv-from-shape`, and the tile's `morph` animation inverts its
+   * own rectangle back to it and then flies home. Both numbers are wall-local
+   * placements, so no `getBoundingClientRect()` is read and no layout is measured —
+   * `masonry.ts` already answered the question twice.
+   *
+   * Three writers, and the distinction is the flight's:
+   *   created (`snap`)  — `null`: the wall is at rest, there is nothing to fly from.
+   *   survived a swap   — the OUTGOING slot's placement: the card travels.
+   *   leaving (page shrank) — `null`: it keeps its own box and only fades, so it must
+   *                     never be handed an inversion of itself.
+   *   grown (page grew into the slot) — `null`: a box it never had cannot be flown
+   *                     from, so the card simply appears — see `mergeSlots`.
+   */
+  readonly fromPlacement: Placement | null
   /**
    * The OUTGOING photograph — the layer that dissolves out from under the blur.
    *
@@ -212,6 +235,7 @@ function buildSlots(
       key: placement.index,
       item,
       placement,
+      fromPlacement: null,
       ghostSrc: ghost ? previewUrl(item) : null,
       leaving: false,
     })
@@ -288,9 +312,10 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   /**
    * Splice the new page into the existing slot array at the morph frame. Slots the
    * new page still has are REPLACED IN PLACE — same key, same DOM node, so the
-   * arriving photograph has a tile already in the pack to appear inside and that
-   * tile's box can travel to its new placement. Slots the new page no longer has
-   * keep their old item and placement and are flagged `leaving`.
+   * arriving photograph has a tile already in the pack to appear inside, AND that
+   * tile is handed the old slot's box as `fromPlacement` so it can be seen travelling
+   * into its new one. Slots the new page no longer has keep their old item and
+   * placement and are flagged `leaving`.
    *
    * `ghostSrc` on a SURVIVING slot is the OUTGOING photograph — the picture that is
    * on screen at the instant of the swap. It is the layer that dissolves under the
@@ -301,11 +326,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
    * browser has it decoded.
    *
    * A DROPPED slot keeps its own outgoing preview (`{ ...outgoing }`) for the same
-   * reason, and needs no source change at all.
+   * reason, and needs no source change at all. It also gets NO `fromPlacement`: it is
+   * not travelling anywhere.
    *
-   * A slot the page has GROWN INTO has no outgoing picture: it gets its own arriving
-   * preview, so its ghost fades out over an identical image and the tile simply
-   * appears at its own box instead of travelling from a box it never had.
+   * A slot the page has GROWN INTO has no outgoing box and no outgoing picture: it
+   * gets its own arriving preview, so its ghost fades out over an identical image and
+   * the tile simply appears at its own box instead of travelling from a box it never
+   * had.
    */
   function mergeSlots(
     from: readonly TransitionSlot[],
@@ -325,11 +352,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
         merged.push({
           ...incoming,
           ghostSrc: ghost,
+          // The box to travel FROM. `null` for a grown slot — see the interface.
+          fromPlacement: outgoing !== undefined ? outgoing.placement : null,
           leaving: false,
         })
         continue
       }
-      if (outgoing !== undefined) merged.push({ ...outgoing, leaving: true })
+      if (outgoing !== undefined) merged.push({ ...outgoing, leaving: true, fromPlacement: null })
     }
     return merged
   }
@@ -418,10 +447,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     // 2 · MORPH — ONE frame: the swap. New rows arrive with the NEW placements and
     //     every slot's ghost is re-stamped to the photograph it was showing a frame
     //     ago, so the page changes underneath a still-opaque blurred copy of the
-    //     outgoing picture. The PACK IS NOT INTERPOLATED: it is written and painted
-    //     as one new set of boxes (see the config header for the browser measurement
-    //     that ended the travel). The wall's own height rides `--gv-morph`, so the
-    //     pager below does not jump.
+    //     outgoing picture. THE LAYOUT IS WRITTEN ONCE and never interpolated: each
+    //     surviving slot also receives the placement it is LEAVING (`fromPlacement`,
+    //     set by `mergeSlots`), and the tile's own `morph` animation inverts its new
+    //     box back to that one with `translate` + `scale` and flies it home — a paint
+    //     the compositor owns, not a layout property on the main thread. That is the
+    //     box morph, and `morph` is the phase it needs; the wall's own height rides
+    //     `--gv-morph`, so the pager below does not jump.
     let nextSlots = buildSlots(nextItems, options.placements.value, false)
     slots.value = mergeSlots(fromSlots, nextSlots)
     wallHeight.value = options.height.value
@@ -471,7 +503,17 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     void nextTick()
       .then(() => {
         phase.value = 'idle'
-        slots.value = nextSlots.map((slot) => ({ ...slot, ghostSrc: null, leaving: false }))
+        // `fromPlacement` is dropped HERE and not earlier: it is what the tile's
+        // `morph` animation is reading, and `morph` is over by now. Carrying it into
+        // the next flight would be harmless (`mergeSlots` overwrites it) but it would
+        // also survive into `idle` as an inline `--gv-from-*` on every tile, i.e. a
+        // stale inversion waiting for the next morph rule to match.
+        slots.value = nextSlots.map((slot) => ({
+          ...slot,
+          ghostSrc: null,
+          leaving: false,
+          fromPlacement: null,
+        }))
         wallHeight.value = options.height.value
         busy.value = false
         galleryTransitionBusy.value = false

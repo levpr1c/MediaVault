@@ -423,14 +423,14 @@ const wallStyle = computed<Record<string, string>>(() => ({
 
 /**
  * Per-tile position in the visible wave, plus — in `deform` — the two vectors that
- * tile's picture travels on.
+ * tile's picture travels on, plus the BOX the tile is flying from.
  *
- * The RANK is the only thing the tile is told; the delay maths, the duration and
- * the easing all live in the stylesheet and read the wall's own custom properties.
- * An off-screen tile, and every tile before the first flight (when the map is still
- * empty), resolves to `visibleCount` — the whole visible wave has gone by then, and
- * the value is only read during `leave`/`morph`/`reveal`, so before a flight it is
- * harmless.
+ * The RANK is the only thing the tile is told about the wave; the delay maths, the
+ * duration and the easing all live in the stylesheet and read the wall's own custom
+ * properties. An off-screen tile, and every tile before the first flight (when the
+ * map is still empty), resolves to `visibleCount` — the whole visible wave has gone
+ * by then, and the value is only read during `leave`/`morph`/`reveal`, so before a
+ * flight it is harmless.
  *
  * `--gv-fx` / `--gv-fx-in` are the CONFIG's four variants projected for this rank
  * (`deformVectorFor`): `out` for `leave`, `back` for the frozen swap frame, so the
@@ -438,6 +438,24 @@ const wallStyle = computed<Record<string, string>>(() => ({
  * on the TILE and inherited by `.gv-media`, which is where the stylesheet applies
  * them — the tile's own `transform` is its placement and must never be composed with
  * anything else.
+ *
+ * ── `--gv-from-pos` / `--gv-from-shape`: THE BOX MORPH'S ONLY INPUT ─────────
+ * A slot that exists on both pages carries the placement it is LEAVING
+ * (`slot.fromPlacement`, set at the swap by `mergeSlots`), and these two strings are
+ * that placement, ready for CSS: the old top-left as a `translate` pair, and the old
+ * size as a `scale` pair relative to the new box. The tile's `morph` animation inverts
+ * itself to them and flies home (see THE BOX MORPH in this file's stylesheet).
+ *
+ * Written ONLY while a `fromPlacement` exists, and only when the box actually
+ * changed: no property means no inversion, and the keyframes' fallbacks then make
+ * both animations a no-op — which is exactly what a slot the page GREW into, and a
+ * LEAVING slot, both need. That absence IS the branch; there is no second flag to
+ * keep in sync with it.
+ *
+ * Both halves come from the PACKER, not from `getBoundingClientRect()`: `masonry.ts`
+ * already answered the geometry question twice, and a measured rect would be
+ * answering it a third time (and would force a layout read inside the swap frame,
+ * which is the one place this design refuses to do work).
  */
 function tileStyle(index: number): Record<string, string> {
   const ranks = visibleRanks.value
@@ -447,6 +465,17 @@ function tileStyle(index: number): Record<string, string> {
     const vectors = deformVectorFor(rank, config)
     style['--gv-fx'] = vectors.out
     style['--gv-fx-in'] = vectors.back
+  }
+  const slot = slots.value[index]
+  const from = slot?.fromPlacement ?? null
+  if (slot !== undefined && from !== null) {
+    const to = slot.placement
+    const scaleX = to.width > 0 ? from.width / to.width : 1
+    const scaleY = to.height > 0 ? from.height / to.height : 1
+    if (from.x !== to.x || from.y !== to.y || scaleX !== 1 || scaleY !== 1) {
+      style['--gv-from-pos'] = `${from.x}px ${from.y}px`
+      style['--gv-from-shape'] = `${scaleX} ${scaleY}`
+    }
   }
   return style
 }
@@ -829,35 +858,42 @@ onBeforeUnmount(() => {
 
 /*
   ── THE FLIGHT: leave → morph → reveal, TWO GESTURES ────────────────────────
-  THE PHOTOGRAPH IS THE SUBJECT. `.gv-tile` is the card — its box, its plate, its
-  caption row — and it never scales, never blurs, never rotates and never changes
-  size for the gesture's own sake. `.gv-media` (`inset: 0`, one picture inside one
-  card) is what moves.
+  TWO SUBJECTS, AND THE CARD IS NOW ONE OF THEM. `.gv-media` (`inset: 0`, the
+  photograph inside one card) is what the gesture itself moves: it contracts,
+  defocuses, slides, and comes back. `.gv-tile` is the card — its box, its plate, its
+  caption row — and it is moved by the PAGE, not by the gesture: during `morph` it
+  travels from the box it had to the box the packer gave it, so the reader watches the
+  cards rearrange instead of watching a new pack appear (see THE BOX MORPH below).
+  Outside `morph` the card's box is completely still, which is still the owner's first
+  requirement — the ring around the departing photograph is the card's own plate, and
+  both earlier passes had it the other way (pass 2 scaled the CARD, so the caption and
+  the plate moved with the picture and the gutter opened onto the wall; pass 1 scaled
+  `.gv-media` while leaving `.gv-backdrop` visible behind it, so the freed ring showed
+  a second, dimmer copy of the same photograph). The ring is the plate, because the two
+  layers that could paint a picture there are both `opacity: 0` for the whole flight —
+  see the backdrop legs and the wash legs below.
 
   `motion` (from `grid-transition-config.ts`) decides WHICH move, and the wall stamps
   it as `data-motion`:
 
-    deform (default) — the picture slides aside, some tiles tilt, some flip, each one
-                       `--gv-i × --gv-step` after its left neighbour; it contracts
-                       first and defocuses second; the page swaps under the blur; the
-                       next picture arrives from the opposite side and slides home.
-    veil             — the same three beats with no travel: contract + defocus
-                       together, swap, lift.
+    veil (default)  — contract + defocus together, swap, lift. No travel of the
+                      photograph at all.
+    deform          — the picture slides aside, some tiles tilt, some flip, each one
+                      `--gv-i × --gv-step` after its left neighbour; it contracts
+                      first and defocuses second; the page swaps under the blur; the
+                      next picture arrives from the opposite side and slides home.
 
-  Both are the SAME skeleton and the same two subjects, so only the `.gv-media` rules
-  carry `[data-motion=…]`; the pack, the wall's height, the ghost, the backdrop and
-  the wash are shared. The owner's first requirement — the CARD does not move — is
-  what both obey, and both earlier passes had it the other way: pass 2 scaled the
-  CARD (so the caption and the plate moved with the picture and the gutter opened
-  onto the wall), and pass 1 scaled `.gv-media` while leaving `.gv-backdrop` visible
-  behind it (so the freed ring showed a second, dimmer copy of the same photograph).
-  The ring is the card's own plate, because the two layers that could paint a picture
-  there are both `opacity: 0` for the whole flight — see the backdrop legs and the
-  wash legs below.
+  Both are the SAME skeleton and the same subjects, so only the `.gv-media` rules
+  carry `[data-motion=…]`; the pack, the wall's height, the box morph, the ghost, the
+  backdrop and the wash are shared.
 
-  NO TILE GEOMETRY IS ANIMATED, in either gesture. `morph` writes the new pack in one
-  frame; the only geometry that glides is the wall's own height. The MORPH rule keeps
-  the proof and the browser measurement that retired the box travel.
+  THE PACK IS WRITTEN IN ONE FRAME; THE CARDS ARE NOT. `morph` writes the new
+  placements once — no layout property is ever interpolated — and then each card that
+  exists on both pages inverts itself to its old box with `translate` + `scale` and
+  flies home. Those are paint properties the compositor owns, which is the difference
+  between this and the travel that was retired by measurement (`transform` on the
+  compositor vs `height` on the main thread: 44 overlapping frame-samples, worst
+  102 px).
 
   Every duration and easing comes from a custom property the wall's inline style
   carries (`grid-transition-config.ts`), so this stylesheet holds no number the
@@ -869,9 +905,11 @@ onBeforeUnmount(() => {
    The one geometry that is not a tile: a tile is `position: absolute` at
    `--gv-x`/`--gv-y` from this element's top-left, so this box's height moving
    moves the wall's bottom edge and the pagination below it and NOTHING else. It
-   glides on `--gv-morph` — the same duration and the same curve the tiles travel
-   on — because the new pack is written at the first frame of `morph` and the two
-   must finish together or the pager jumps under a wall that is still moving. Kept
+   glides on `--gv-morph` — the same duration and the same curve the cards' POSITION
+   travels on — because the new pack is written at the first frame of `morph` and the
+   two must finish together or the pager jumps under a wall that is still moving.
+   (The cards' SHAPE runs a little longer than this; the wall's own edge is the
+   packer's answer and it lands with the positions.) Kept
    through `reveal` so the transition is not cancelled mid-curve when the phase
    flips back to `idle`; by then the height has not changed, it has only finished.
    Transitioning it alone would leave `land()` free to jump if the arriving page is
@@ -981,14 +1019,14 @@ onBeforeUnmount(() => {
 /* ── MORPH: the swap ────────────────────────────────────────────────────────
    The page is replaced on this phase's FIRST frame — new rows, new placements, and
    every surviving slot's `--gv-x` / `--gv-y` / inline `width` / `height` written in
-   the same patch. THE PACK IS NOT INTERPOLATED: `transition: none` means the new
-   boxes are simply the boxes, painted under a picture that is at full blur and
-   contracted. A box travel was tried and is arithmetically sound under one shared
-   `t`, but it does not hold in a browser: `transform` is interpolated on the
-   compositor while `height` is a main-thread layout property, and at 90 tiles the
-   two timelines part company when frames get expensive (measured in Firefox 158:
-   44 overlapping frame-samples, worst 102 px). Nothing moves here, so the gap stays
-   exactly `WALL_GAP` in every sampled frame.
+   the same patch. THE PACK IS NOT INTERPOLATED: the new boxes are simply the boxes,
+   painted under a picture that is at full blur and contracted. What travels is each
+   card's own rectangle, as a `translate` + `scale` paint — see THE BOX MORPH right
+   below. The travel this replaced interpolated `width` / `height` per tile and did
+   not hold in a browser: `transform` is interpolated on the compositor while
+   `height` is a main-thread layout property, and at 90 tiles the two timelines part
+   company when frames get expensive (measured in Firefox 158: 44 overlapping
+   frame-samples, worst 102 px). No layout property is animated any more.
 
    The wall's own HEIGHT does glide (`--gv-morph`), because that one is not a member
    of the pack either: it moves the pager below the wall, and it must not jump under
@@ -1002,11 +1040,88 @@ onBeforeUnmount(() => {
      · a slot the page GREW into has no old box to travel from and simply appears
        at its own box.
 
-   `animation: none` because a page that grew mounts new tiles in this frame. */
+   `animation` is REPLACED here, not just cleared: a page that grew mounts new tiles
+   in this frame, and the box keyframes are what every tile plays instead of the
+   entrance fade. */
+/* ── THE BOX MORPH: the card is SEEN changing shape ─────────────────────────
+   The owner, 2026-11-14, with a screenshot: «карточка не меняет свой размер без
+   анимации… Я хочу, чтобы она не резко изменяла форму… с таким хвостом. Чтобы я
+   видел, что карточка чуть меняется в форме.» Until now `morph` was a cut: the new
+   pack was written in one frame and every card simply appeared at its new size.
+
+   NOW A SURVIVING CARD TRAVELS, and the mechanism is a FLIP inversion:
+   `core/transition/use-grid-transition.ts` gives each slot that exists on both pages
+   the placement it is LEAVING (`fromPlacement`), the wall publishes it per tile as
+   `--gv-from-pos` / `--gv-from-shape`, and the two animations below invert this
+   tile's brand-new rectangle back to that old box — a `translate` to the old
+   top-left and a `scale` to the old size — then fly both home. `transform-origin: 0 0`
+   is what makes the composition exact: the scale grows to the right and DOWN from
+   the corner the translate put it at, which is the old rectangle, whatever the new
+   one is.
+
+   ── ONE CLOCK, TWO CURVES, AND THAT IS THE TAIL ─────────────────────────────
+   The position and the size run the SAME duration (`--gv-morph`) — that is not a
+   shortcut, it is the invariant: with one shared `t` the gap between two stacked
+   cards interpolates between two non-negative numbers and can never fall below
+   `WALL_GAP`. Measured on a 30-tile pack at 1440x900, swept every 4 ms: on one clock
+   the flight has NO overlapping pair at all, while ANY temporal split between the
+   legs (a lead for the position, or the size on a conventional ease-out-back) closes
+   50–69 px of a card against its neighbour — visible.
+
+   What differs is the CURVE. The size runs `--gv-ease-shape`, the position curve with
+   its second control point lifted past 1: the rectangle overshoots its final size by
+   ~3 % and settles back, so the far edge of the card keeps moving for ~40 ms after
+   its corner has arrived — «с таким хвостом», measured at 7.5 px of overlap, i.e.
+   inside the 5 % ring the card's own plate keeps around the photograph.
+
+   WHAT IS *NOT* ANIMATED, still: `width`, `height`, `left`, `top` — any layout
+   property. The new pack is written in ONE patch by the packer, and a slow frame is
+   a late frame, never a card in the wrong place. That is the difference between
+   this and the travel that was retired by measurement (Firefox 158: `transform` on
+   the compositor, `height` on the main thread, 44 overlapping frame-samples, worst
+   102 px).
+
+   A TILE WITH NOTHING TO FLY FROM gets no `--gv-from-*`, so both `from` keyframes
+   fall back to the values in `to`: a slot the page GREW into appears where it is, and
+   a LEAVING slot keeps its own box and only fades. Neither grows a branch here —
+   the absence of the custom property IS the branch.
+
+   THE WAVE DELAYS NOTHING HERE: `--gv-i` / `--gv-step` are read by the ghost's
+   dissolve and the picture's resolve only. A box landing `n × 5 ms` after its
+   neighbour would be the per-tile geometry delay the config forbids.
+ */
+@keyframes gv-box-travel {
+  from {
+    translate: var(--gv-from-pos, var(--gv-x) var(--gv-y));
+  }
+  to {
+    translate: var(--gv-x) var(--gv-y);
+  }
+}
+
+@keyframes gv-box-shape {
+  from {
+    scale: var(--gv-from-shape, 1 1);
+  }
+  to {
+    scale: 1 1;
+  }
+}
+
 .gv-wall[data-phase='morph'] :deep(.gv-tile) {
-  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  /* The placement moves from `transform` to `translate` for this phase, so the two
+     independent variants can run on their own curves. The composition is identical
+     (`translate` then `scale`, origin top-left), and the phase rule outranks both
+     the tile's resting transform and its `:hover` scale — the wall is `inert` in
+     flight, but geometry is not a thing to leave to `inert`. */
+  transform: none;
+  transform-origin: 0 0;
+  translate: var(--gv-x) var(--gv-y);
+  scale: 1 1;
   transition: none;
-  animation: none;
+  animation:
+    gv-box-travel var(--gv-morph, 200ms) var(--gv-ease-morph, ease-in-out) both,
+    gv-box-shape var(--gv-morph, 200ms) var(--gv-ease-shape, ease-out) both;
 }
 
 /* Frozen, not reset: these are `leave`'s end values, so entering `morph` with
@@ -1049,8 +1164,9 @@ onBeforeUnmount(() => {
    place the per-tile delay belongs on the swap: a tile ranked n among the tiles on
    screen starts its dissolve `n × 5ms` late, and the replacement travels across the
    screen from the first visible photo to the last — ~45ms over ten photos. Only
-   `opacity` is delayed. Geometry is not, and never may be: the box glide is one
-   shared `t` (see the MORPH rule above). The JS extends the `morph` wait by the
+   `opacity` is delayed. Geometry is not, and never may be: every card starts its box
+   morph on the swap frame (see THE BOX MORPH above), so a wave here would be the
+   per-tile geometry delay the config forbids. The JS extends the `morph` wait by the
    same span (`GridTransitionOptions.waveMs`), so the phase cannot flip under the
    last tile. */
 .gv-wall[data-phase='morph'] :deep(.gv-ghost) {
@@ -1388,11 +1504,22 @@ onBeforeUnmount(() => {
 
     THE `transform` LINE IS ALSO NOT TIDYING: it is what holds every card at the
     placement it was given, so the wall is never seen out of pack.
+
+    `translate` / `scale` / `transform-origin` ARE THE BOX MORPH'S THREE PROPERTIES
+    and they have to be reset HERE, not left to `animation: none`. The morph moves
+    the placement out of `transform` and into the two independent properties, so a
+    gate that only wrote `transform` would leave every card sitting at the inversion
+    the keyframes start from — the old box, held forever, with no motion to explain
+    it. `animation: none` kills the flight; these three lines are what put the card
+    back in its new box in the same frame.
   */
   .gv-wall[data-motion][data-phase='leave'] :deep(.gv-tile),
   .gv-wall[data-motion][data-phase='morph'] :deep(.gv-tile),
   .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-tile) {
     transform: translate3d(var(--gv-x), var(--gv-y), 0);
+    transform-origin: 50% 50%;
+    translate: none;
+    scale: none;
     animation: none;
     transition: none;
   }

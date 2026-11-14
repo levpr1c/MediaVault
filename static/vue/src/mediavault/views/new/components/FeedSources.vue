@@ -36,8 +36,8 @@ function isOn(id: string): boolean {
 
 <template>
   <div class="nwf-sources" data-testid="nwf-sources">
-    <span class="nwf-sources-label">{{ t('mv.new.sourcesLabel') }}</span>
-    <div class="nwf-sources-row" role="group" :aria-label="t('mv.new.sourcesLabel')">
+    <span class="nwf-sources-label">{{ t('mv.wall.sourcesLabel') }}</span>
+    <div class="nwf-sources-row" role="group" :aria-label="t('mv.wall.sourcesLabel')">
       <button
         v-for="source in FEED_SOURCES"
         :key="source.id"
@@ -46,7 +46,7 @@ function isOn(id: string): boolean {
         data-testid="nwf-source-pill"
         :data-source="source.id"
         :aria-pressed="isOn(source.id)"
-        :title="t('mv.new.feeds.sourceScope', { source: source.label })"
+        :title="t('mv.wall.sourceScope', { source: source.label })"
         @click="emit('toggle', source.id)"
       >
         <component :is="source.icon" class="nwf-pill-icon" :size="13" weight="bold" aria-hidden="true" />

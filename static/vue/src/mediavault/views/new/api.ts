@@ -1,120 +1,231 @@
 /**
- * Artist feeds — the only place that knows the endpoint paths.
+ * The wall's endpoints — the only file in this directory that knows a path.
  *
- * ── THE SEAM, AND WHY THERE IS NO MOCK MODULE IN `src/` ─────────────────────
- * Everything above this file talks to the `NewFeedsApi` INTERFACE. The real
- * implementation is `createNewFeedsApi()`, and it is the only thing that calls
+ * ── THE SEAM ────────────────────────────────────────────────────────────────
+ * Everything above this file talks to the `NewWallApi` INTERFACE. The real
+ * implementation is `createNewWallApi()`, and it is the only thing that calls
  * `fetch`. Tests never import a mock: they stub `globalThis.fetch` and assert on
- * the URL — the same boundary the screenshots mock at (Playwright route
- * interception). So production code carries no mock flag and no
- * `import.meta.env` branch.
+ * the URL — the same boundary the screenshots intercept at.
  *
- * ── THE ENDPOINT MAY NOT EXIST YET, AND THAT IS A NORMAL ANSWER ─────────────
- * `/api/new/feeds` and `/api/new/feed/{tag}` are being built on another lane.
- * A 404 therefore means "the server does not have this yet", which is a STATE the
- * page must render as one plain sentence — not an error, not a spinner that never
- * stops, and not something a `catch` can paper over. It is thrown as its own class
- * (`FeedEndpointMissing`) so the caller can tell it apart from a 500 or a dead
- * network, and nothing else in the stack has to sniff a status code.
+ * ── AN ENDPOINT THAT IS NOT THERE IS A STATE, NOT AN ERROR ─────────────────
+ * `POST /api/new/download` is being finished on another lane, so a 404 is a normal
+ * answer today. It is thrown as its own class (`EndpointMissing`) so the caller can
+ * tell it apart from a 500 or a dead network, and the tile can say «скачивание пока
+ * не подключено» instead of doing nothing or blaming the file.
  *
- * ── WHY THE BODIES ARE NORMALISED HERE ─────────────────────────────────────
- * A proxy that eats a body, a hand-rolled response, or an older server will not
- * send every key the contract lists, and an unguarded `data.posts.length` in a
- * template is a blank page rather than a notice. Every field is read through a
- * type guard, `per_source` is filtered to well-formed entries, and `next_cursor`
- * is only ever a string or `null` — the one value the paginator trusts.
+ * ── WHY EVERY BODY IS NORMALISED HERE ──────────────────────────────────────
+ * A proxy that eats a body, a hand-written response, or a server one revision older
+ * than this build will not send every key the contract lists, and an unguarded
+ * `data.posts.length` in a template is a blank page rather than a notice. Every
+ * field is read through a guard; `per_source` is filtered to well-formed entries;
+ * `next_cursor` is only ever a string or `null` — the one value the paginator
+ * trusts. A post's `tags` accept BOTH wire forms (array or space/comma string):
+ * the wall joins with a space while the rest of the project speaks CSV, and the
+ * previous revision's array-only reader silently emptied every chip.
  */
 
 import { postJson, requestJson, ApiError } from '../../../shared/api'
 import type {
-  Feed,
-  FeedBoundary,
-  FeedPage,
+  Categories,
+  CategoryGroup,
   FeedsResponse,
-  FeedPost,
+  SavedFeed,
   SourceStatus,
-  TagStat,
+  TaskStatus,
+  WallBoundary,
+  WallPage,
+  WallPost,
+  WallTag,
 } from './types'
-import { TAG_SEARCH_LIMIT } from './types'
-import { FEED_PAGE_LIMIT } from './feed-logic'
+import { normaliseTags, WALL_PAGE_LIMIT } from './wall-logic'
+import { FALLBACK_CAT_COLORS } from '../../../shared/color'
 
-/** The three (plus one) calls this page makes. One method per endpoint, nothing speculative. */
-export interface NewFeedsApi {
-  feeds(): Promise<FeedsResponse>
-  feed(query: FeedQuery, signal?: AbortSignal): Promise<FeedPage>
-  searchTags(query: string, limit?: number): Promise<TagStat[]>
-  mutate(tag: string, action: FeedAction): Promise<void>
-}
-
-/** `add` / `remove` are the only mutations the page has; reordering is not asked for. */
-export type FeedAction = 'add' | 'remove'
-
-export interface FeedQuery {
-  tag: string
+/** One row of a feed's tag list, as `GET /api/categories` groups its members. */
+export interface WallQuery {
+  tags: readonly string[]
   sources: readonly string[]
   limit?: number
   cursor?: string | null
 }
 
+export interface DownloadRequest {
+  source: string
+  file_url: string
+  page_url?: string
+  post_id?: string
+  post_date?: number | null
+  tags: readonly string[]
+}
+
+/** `add` / `remove` are the only favourite mutations the strip has. */
+export type FeedAction = 'add' | 'remove'
+
+export interface NewWallApi {
+  wall(query: WallQuery, signal?: AbortSignal): Promise<WallPage>
+  feeds(): Promise<FeedsResponse>
+  categories(signal?: AbortSignal): Promise<Categories>
+  download(request: DownloadRequest): Promise<{ task_id: string }>
+  taskStatus(taskId: string): Promise<TaskStatus>
+  mutateFeed(tag: string, kind: string, action: FeedAction): Promise<void>
+}
+
 /**
  * The endpoint is not there. Distinct from every other failure on purpose: it is
- * the one the page renders as "not available yet" instead of "something broke".
+ * the one a surface renders as "not connected yet" rather than "something broke".
  */
-export class FeedEndpointMissing extends Error {
-  constructor(message = 'feed_endpoint_missing') {
+export class EndpointMissing extends Error {
+  constructor(message = 'endpoint_missing') {
     super(message)
-    this.name = 'FeedEndpointMissing'
+    this.name = 'EndpointMissing'
   }
 }
 
-/** A 404 becomes `FeedEndpointMissing`; every other non-2xx stays an `ApiError`. */
+/** A 404 becomes `EndpointMissing`; every other non-2xx stays an `ApiError`. */
 function rethrowMissing(error: unknown): never {
-  if (error instanceof ApiError && error.status === 404) throw new FeedEndpointMissing()
+  if (error instanceof ApiError && error.status === 404) throw new EndpointMissing()
   throw error
 }
 
-/** `/api/new/feeds` — the list of artist feeds. */
+/* ─────────────────────────── URLs ─────────────────────────── */
+
+/**
+ * `/api/new/wall?tags=…&sources=…&limit=…`
+ *
+ * `limit` is always explicit: the number the wall draws and the number the server
+ * slices by must be the same number, or «ещё» appears over a page that had nothing
+ * more in it. `cursor` is omitted while it is `null` — an empty parameter is not
+ * the same request as an absent one. Tag order is the reader's and is preserved:
+ * the server reports `tags` back in the same order, and the selection row prints it.
+ */
+export function wallUrl(query: WallQuery): string {
+  const params = new URLSearchParams({
+    tags: query.tags.join(','),
+    limit: String(query.limit ?? WALL_PAGE_LIMIT),
+  })
+  if (query.sources.length > 0) params.set('sources', query.sources.join(','))
+  if (typeof query.cursor === 'string' && query.cursor !== '') params.set('cursor', query.cursor)
+  return `/api/new/wall?${params.toString()}`
+}
+
 export function feedsUrl(): string {
   return '/api/new/feeds'
 }
 
+export function categoriesUrl(): string {
+  return '/api/categories'
+}
+
+export function downloadUrl(): string {
+  return '/api/new/download'
+}
+
 /**
- * `/api/new/feed/{tag}` — one artist's posts.
- *
- * `limit` is always explicit: the number the strip draws and the number the server
- * slices by must be the same number, or a "more" button appears over a page that
- * had nothing more in it. `cursor` is omitted while it is `null` — an empty
- * parameter is not the same request as an absent one.
+ * `/api/content-mgmt/search/task/{id}` — the download lane's own note says a wall
+ * download is polled through the EXISTING channel: no second progress endpoint is
+ * added. This is that channel, unchanged.
  */
-export function feedUrl(query: FeedQuery): string {
-  const params = new URLSearchParams({ limit: String(query.limit ?? FEED_PAGE_LIMIT) })
-  if (query.sources.length > 0) params.set('sources', query.sources.join(','))
-  if (typeof query.cursor === 'string' && query.cursor !== '') params.set('cursor', query.cursor)
-  return `/api/new/feed/${encodeURIComponent(query.tag)}?${params.toString()}`
+export function taskStatusUrl(taskId: string): string {
+  return `/api/content-mgmt/search/task/${encodeURIComponent(taskId)}`
 }
 
-/** `/api/new/tags?q=` — the artist picker's typeahead. */
-export function tagsSearchUrl(query: string, limit: number = TAG_SEARCH_LIMIT): string {
-  const params = new URLSearchParams({ q: query, limit: String(limit) })
-  return `/api/new/tags?${params.toString()}`
-}
+/* ─────────────────────────── normalisers ─────────────────────────── */
 
-/** A boundary is `{post_date, source}` or nothing; an absent one reads as "by source", never as a date. */
-function asBoundary(raw: unknown): FeedBoundary {
-  const value = (raw ?? {}) as Partial<FeedBoundary>
+/**
+ * A boundary is `{post_date, source}` or nothing.
+ *
+ * An absent one reads as `'none'` — "by source", never a date. A number without
+ * the `'library'` claim is NOT a boundary: the page would print a date the server
+ * never used, and the whole cut-off would be a lie with a decimal point.
+ */
+function asBoundary(raw: unknown): WallBoundary {
+  const value = (raw ?? {}) as Partial<WallBoundary>
   const date = typeof value.post_date === 'number' && value.post_date > 0 ? value.post_date : null
   return { post_date: date, source: value.source === 'library' && date !== null ? 'library' : 'none' }
 }
 
-function asFeed(raw: unknown): Feed | null {
+function asWallTag(raw: unknown): WallTag | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const value = raw as Partial<Feed>
+  const value = raw as Partial<WallTag>
+  const tag = typeof value.tag === 'string' ? value.tag.trim() : ''
+  if (tag === '') return null
+  return {
+    tag,
+    kind: typeof value.kind === 'string' && value.kind.trim() !== '' ? value.kind.trim() : 'general',
+    boundary: asBoundary(value.boundary),
+  }
+}
+
+function asStrings(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === 'string') : []
+}
+
+function asPost(raw: unknown): WallPost | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const value = raw as Record<string, unknown>
+  const id = typeof value.id === 'string' || typeof value.id === 'number' ? String(value.id) : ''
+  const source = typeof value.source === 'string' ? value.source.trim() : ''
+  if (id === '' || source === '') return null
+  const date = typeof value.post_date === 'number' && value.post_date > 0 ? value.post_date : null
+  return {
+    id,
+    source,
+    post_date: date,
+    thumb: typeof value.thumb === 'string' ? value.thumb : '',
+    file_url: typeof value.file_url === 'string' ? value.file_url : '',
+    page_url: typeof value.page_url === 'string' ? value.page_url : '',
+    tags: normaliseTags(value.tags),
+    already_local: value.already_local === true,
+    // A date the server did not confirm is not shown, even if a number slipped in.
+    date_known: value.date_known === true && date !== null,
+    matched_tags: asStrings(value.matched_tags),
+  }
+}
+
+function asPerSource(raw: unknown): Record<string, SourceStatus> {
+  if (typeof raw !== 'object' || raw === null) return {}
+  const out: Record<string, SourceStatus> = {}
+  for (const [site, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'object' || value === null) continue
+    const status = value as Record<string, unknown>
+    const entry: SourceStatus = { ok: status.ok === true }
+    if (typeof status.reason === 'string' && status.reason.trim() !== '') entry.reason = status.reason
+    if (typeof status.got === 'number' && Number.isFinite(status.got)) entry.got = status.got
+    if (typeof status.failed_tags === 'number' && Number.isFinite(status.failed_tags)) {
+      entry.failed_tags = status.failed_tags
+    }
+    if (typeof status.undated === 'number' && Number.isFinite(status.undated)) entry.undated = status.undated
+    out[site] = entry
+  }
+  return out
+}
+
+/** The wall body, normalised once, so no view asks whether `posts` might be `undefined`. */
+function asWallPage(body: unknown): WallPage {
+  const raw = (body ?? {}) as Record<string, unknown>
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.map(asWallTag).filter((tag): tag is WallTag => tag !== null)
+    : []
+  const posts = Array.isArray(raw.posts)
+    ? raw.posts.map(asPost).filter((post): post is WallPost => post !== null)
+    : []
+  return {
+    tags,
+    posts,
+    next_cursor: typeof raw.next_cursor === 'string' && raw.next_cursor !== '' ? raw.next_cursor : null,
+    per_source: asPerSource(raw.per_source),
+  }
+}
+
+function asSavedFeed(raw: unknown): SavedFeed | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const value = raw as Partial<SavedFeed>
   const tag = typeof value.tag === 'string' ? value.tag.trim() : ''
   if (tag === '') return null
   return {
     tag,
     // A server that sends no label is not a reason to print the raw tag twice.
     label: typeof value.label === 'string' && value.label.trim() !== '' ? value.label : tag,
+    kind: typeof value.kind === 'string' && value.kind.trim() !== '' ? value.kind.trim() : 'artist',
     pinned: value.pinned === true,
     position: typeof value.position === 'number' && Number.isFinite(value.position) ? value.position : 0,
     local_count: typeof value.local_count === 'number' ? value.local_count : 0,
@@ -124,9 +235,9 @@ function asFeed(raw: unknown): Feed | null {
 }
 
 function asFeeds(body: unknown): FeedsResponse {
-  const raw = (body ?? {}) as Partial<FeedsResponse>
+  const raw = (body ?? {}) as Record<string, unknown>
   const feeds = Array.isArray(raw.feeds)
-    ? raw.feeds.map(asFeed).filter((feed): feed is Feed => feed !== null)
+    ? raw.feeds.map(asSavedFeed).filter((feed): feed is SavedFeed => feed !== null)
     : []
   return {
     feeds,
@@ -134,71 +245,86 @@ function asFeeds(body: unknown): FeedsResponse {
   }
 }
 
-function asTags(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
-}
-
-function asPost(raw: unknown): FeedPost | null {
-  if (typeof raw !== 'object' || raw === null) return null
-  const value = raw as Partial<FeedPost>
-  const id = typeof value.id === 'string' || typeof value.id === 'number' ? value.id : null
-  const source = typeof value.source === 'string' ? value.source.trim() : ''
-  if (id === null || source === '') return null
-  const date = typeof value.post_date === 'number' && value.post_date > 0 ? value.post_date : null
-  return {
-    id,
-    source,
-    post_date: date,
-    thumb: typeof value.thumb === 'string' ? value.thumb : '',
-    file_url: typeof value.file_url === 'string' ? value.file_url : '',
-    page_url: typeof value.page_url === 'string' ? value.page_url : '',
-    tags: asTags(value.tags),
-    already_local: value.already_local === true,
-    // A date the server did not confirm is not shown, even if a number slipped in.
-    date_known: value.date_known === true && date !== null,
-  }
-}
-
-function asPerSource(raw: unknown): Record<string, SourceStatus> {
-  if (typeof raw !== 'object' || raw === null) return {}
-  const out: Record<string, SourceStatus> = {}
-  for (const [source, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof value !== 'object' || value === null) continue
-    const status = value as Partial<SourceStatus>
-    out[source] = {
-      ok: status.ok === true,
-      reason: typeof status.reason === 'string' ? status.reason : undefined,
-    }
-  }
-  return out
+/** Hex for a family, from the server's own colour when it sent one. */
+function colourOf(family: string, colours: Record<string, string>): string {
+  const fromServer = colours[family]
+  if (typeof fromServer === 'string' && fromServer.trim() !== '') return fromServer
+  return FALLBACK_CAT_COLORS[family] ?? '#888888'
 }
 
 /**
- * The page body, normalised once, so no view has to ask whether `posts` might be
- * `undefined`. `next_cursor` is the only pagination fact: a missing one means the
- * feed is exhausted, and the "more" button is absent rather than disabled forever.
+ * `GET /api/categories` → the picker's three groups plus one tag→family index.
+ *
+ * The response carries the same information twice (`categories[].color`,
+ * `cat_colors`, and `members` per category). `members` is the part the picker
+ * needs — it is the only list of LOCAL tags this install has — and `cat_map` would
+ * be the index if a server sent it, so it is used when present and rebuilt from
+ * `members` when it is not.
+ *
+ * Only categories with at least one member survive: an empty group in the picker
+ * is a heading with nothing under it.
  */
-function asFeedPage(body: unknown, tag: string): FeedPage {
-  const raw = (body ?? {}) as Partial<FeedPage>
-  const posts = Array.isArray(raw.posts)
-    ? raw.posts.map(asPost).filter((post): post is FeedPost => post !== null)
-    : []
+function asCategories(body: unknown): Categories {
+  const raw = (body ?? {}) as Record<string, unknown>
+  const colours: Record<string, string> = {}
+  if (Array.isArray(raw.categories)) {
+    for (const entry of raw.categories) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const value = entry as { name?: unknown; color?: unknown }
+      if (typeof value.name !== 'string') continue
+      if (typeof value.color === 'string' && value.color.trim() !== '') colours[value.name] = value.color.trim()
+    }
+  }
+  if (typeof raw.cat_colors === 'object' && raw.cat_colors !== null) {
+    for (const [name, colour] of Object.entries(raw.cat_colors as Record<string, unknown>)) {
+      if (typeof colour === 'string' && colour.trim() !== '') colours[name] = colour.trim()
+    }
+  }
+
+  const byTag: Record<string, string> = {}
+  if (typeof raw.cat_map === 'object' && raw.cat_map !== null) {
+    for (const [tag, family] of Object.entries(raw.cat_map as Record<string, unknown>)) {
+      if (typeof family === 'string' && family.trim() !== '') byTag[tag.toLowerCase()] = family.trim()
+    }
+  }
+
+  const groups: CategoryGroup[] = []
+  const members = typeof raw.members === 'object' && raw.members !== null
+    ? (raw.members as Record<string, unknown>)
+    : {}
+  for (const [name, list] of Object.entries(members)) {
+    const tags = asStrings(list).map((tag) => tag.trim()).filter((tag) => tag !== '')
+    if (tags.length === 0) continue
+    for (const tag of tags) if (byTag[tag.toLowerCase()] === undefined) byTag[tag.toLowerCase()] = name
+    groups.push({ name, colour: colourOf(name, colours), members: tags })
+  }
+
+  return { groups, byTag }
+}
+
+function asTaskStatus(body: unknown): TaskStatus {
+  const raw = (body ?? {}) as Record<string, unknown>
   return {
-    tag: typeof raw.tag === 'string' && raw.tag !== '' ? raw.tag : tag,
-    boundary: asBoundary(raw.boundary),
-    posts,
-    next_cursor: typeof raw.next_cursor === 'string' && raw.next_cursor !== '' ? raw.next_cursor : null,
-    per_source: asPerSource(raw.per_source),
+    status: typeof raw.status === 'string' ? raw.status : '',
+    message: typeof raw.message === 'string' ? raw.message : '',
+    progress: typeof raw.progress === 'number' ? raw.progress : 0,
+    total: typeof raw.total === 'number' ? raw.total : 0,
+    result: typeof raw.result === 'object' && raw.result !== null ? (raw.result as Record<string, unknown>) : null,
   }
 }
 
-interface TagsEnvelope {
-  tags?: TagStat[]
-}
+/* ─────────────────────────── the live implementation ─────────────────────────── */
 
-/** The live implementation. Nothing else in this directory may call `fetch` directly. */
-export function createNewFeedsApi(): NewFeedsApi {
+export function createNewWallApi(): NewWallApi {
   return {
+    async wall(query, signal) {
+      try {
+        const init = signal ? { signal } : undefined
+        return asWallPage(await requestJson<unknown>(wallUrl(query), init))
+      } catch (error) {
+        rethrowMissing(error)
+      }
+    },
     async feeds() {
       try {
         return asFeeds(await requestJson<unknown>(feedsUrl()))
@@ -206,26 +332,42 @@ export function createNewFeedsApi(): NewFeedsApi {
         rethrowMissing(error)
       }
     },
-    async feed(query, signal) {
+    async categories(signal) {
       try {
-        // The signal is the page's, not the API's: leaving the view aborts every
-        // feed request instead of letting a 12-second queue drain into a page
-        // nobody is looking at (measured: ~60 requests kept arriving after the
-        // reader had already navigated to the gallery).
         const init = signal ? { signal } : undefined
-        return asFeedPage(await requestJson<unknown>(feedUrl(query), init), query.tag)
+        return asCategories(await requestJson<unknown>(categoriesUrl(), init))
       } catch (error) {
         rethrowMissing(error)
       }
     },
-    async searchTags(query, limit = TAG_SEARCH_LIMIT) {
-      const body = await requestJson<TagsEnvelope>(tagsSearchUrl(query, limit))
-      return Array.isArray(body?.tags) ? body.tags : []
+    async download(request) {
+      try {
+        // The CSRF header comes from `shared/api`'s `withCsrf`: a hand-rolled
+        // `fetch` here would 403 with `csrf_failed`.
+        const body = await postJson<{ task_id?: unknown }>(downloadUrl(), {
+          source: request.source,
+          file_url: request.file_url,
+          page_url: request.page_url ?? '',
+          post_id: request.post_id ?? '',
+          post_date: request.post_date ?? null,
+          tags: [...request.tags],
+        })
+        const taskId = typeof body?.task_id === 'string' ? body.task_id : ''
+        if (taskId === '') throw new Error('task_id_missing')
+        return { task_id: taskId }
+      } catch (error) {
+        rethrowMissing(error)
+      }
     },
-    async mutate(tag, action) {
-      // The CSRF header comes from `shared/api`'s `withCsrf` — a hand-rolled
-      // `fetch` here would 403 with `csrf_failed`.
-      await postJson<unknown>(feedsUrl(), { tag, action })
+    async taskStatus(taskId) {
+      try {
+        return asTaskStatus(await requestJson<unknown>(taskStatusUrl(taskId)))
+      } catch (error) {
+        rethrowMissing(error)
+      }
+    },
+    async mutateFeed(tag, kind, action) {
+      await postJson<unknown>(feedsUrl(), { tag, kind, action })
     },
   }
 }

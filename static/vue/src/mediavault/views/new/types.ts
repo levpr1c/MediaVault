@@ -1,145 +1,166 @@
 /**
- * «Что нового» — the shapes the artist-feed endpoints serve, and nothing else.
+ * «Что нового» — ONE mixed wall, and the four endpoints it speaks.
  *
- * ── THE PAGE IS A LIST OF FEEDS, NOT A SEARCH ───────────────────────────────
- * Each row of `GET /api/new/feeds` is ONE ARTIST. "Artist" is not a new entity:
- * it is a tag whose local category is `artist`, so a feed exists the moment a
- * downloaded work carries that artist's tag. A feed answers a narrower question
- * than the old search page did — *what did this artist post AFTER the newest work
- * of his I already own* — and that cut-off is `boundary`, computed on the server
- * from `files.post_date`.
+ * ── WHY THE PAGE IS A WALL AND NOT A LIST OF FEEDS ─────────────────────────
+ * The previous revision drew one card per ARTIST and asked the server once per
+ * card. That answers «what did this one artist post», but the question the owner
+ * actually asks is «what is new across the things I follow», and with several
+ * artists it costs one request per card per source. So the unit is now a TAG
+ * SELECTION, the server mixes the posts (OR), and the page draws them as a single
+ * wall ordered by post date. There is no per-artist request left anywhere.
  *
- *   GET  /api/new/feeds
- *        -> { feeds: [{ tag, label, pinned, position, local_count,
- *                       dated_count, boundary: { post_date, source } }] }
- *   GET  /api/new/feed/{tag}?sources=&limit=&cursor=
- *        -> { tag, boundary,
+ *   GET  /api/new/wall?tags=a,b&sources=rule34,danbooru&limit=24&cursor=…
+ *        -> { tags:   [{ tag, kind, boundary: { post_date, source } }],
  *             posts: [{ id, source, post_date, thumb, file_url, page_url,
- *                       tags, already_local, date_known }],
- *             next_cursor, per_source: { <site>: { ok, reason? } } }
- *   POST /api/new/feeds { tag, action: 'add' | 'remove' }
+ *                       tags, already_local, date_known, matched_tags }],
+ *             next_cursor: string | null,
+ *             per_source: { <site>: { ok, got?, reason?, failed_tags?, undated? } } }
+ *   GET  /api/new/feeds
+ *        -> { feeds: [{ tag, kind, pinned, position, local_count, dated_count,
+ *                       boundary }], default_count? }
+ *   POST /api/new/feeds { tag, kind, action }
+ *   GET  /api/categories
+ *        -> { categories: [{ name, color }], members: { <cat>: string[] },
+ *             cat_colors: { <cat>: hex }, cat_map: { <tag>: <cat> } }
+ *   POST /api/new/download { source, file_url, page_url?, post_id?, post_date?,
+ *                            tags } -> { task_id }
  *
- * There is no period and no page number anywhere in this contract: the window is
- * the boundary, and the cursor is the paginator. That is the owner's «период я бы
- * убрал — по дням из наших скачанных».
+ * ── THE TWO FACTS EVERY SCREEN HERE DEPENDS ON ─────────────────────────────
+ * 1. A tag's boundary is its OWN. `boundary.source === 'library'` means
+ *    «post_date is the newest post of this tag you already own», and that is the
+ *    only thing a wall request is cut at. `'none'` means no downloaded file of
+ *    that tag carries a post date, so the tag is NOT ASKED and contributes
+ *    nothing — it is still returned, so the page can explain the silence instead
+ *    of pretending the tag was never chosen.
+ * 2. The order is post date across everything. The server merged already; this
+ *    page never regroups by site (the owner's own example: «на данбору вышло 10,
+ *    на р34 9 и 8, на яндере 6 — значит будет данбору, р34, р34, яндере»).
  */
 
-/** One row of `/api/new/tags` — the typeahead's payload, kept for the artist picker. */
-export interface TagStat {
-  tag: string
-  /** `artist` | `copyright` | `character` | `general` | `meta` — the local category table's names. */
-  category: string
-  /** Local file count, shown where the choice is made. */
-  count: number
-}
-
-/** A source that answered with a reason instead of posts. Never rendered as "nothing new". */
-export interface SourceError {
-  source: string
-  error: string
-}
-
-/**
- * Where the cut-off came from.
- *
- * `'library'` — `post_date` is the newest POST of this artist the owner already
- *   owns (`MAX(files.post_date)`); the page prints that date.
- * `'none'`    — no downloaded file of this artist carries a post date, so there
- *   is nothing to cut at. The page says «граница по источнику» and the network
- *   layer uses the newest post it finds as the reference point. Printing a date
- *   here would be a date the server never used.
- */
-export interface FeedBoundary {
+/** Where a tag's cut-off came from. `'none'` = the tag contributes nothing. */
+export interface WallBoundary {
   post_date: number | null
   source: 'library' | 'none'
 }
 
-/** One row of `/api/new/feeds`. */
-export interface Feed {
-  /** The tag, verbatim: the feed's identity and its API key. */
+/**
+ * One selected tag, as the wall request reports it back.
+ *
+ * `kind` is the local category the tag belongs to (`artist` / `copyright` /
+ * `character`, or anything else the server stores). It is used for colour and for
+ * «why is this tag silent», never for filtering: the wall does not care which of
+ * the three families a tag came from, and a tag the picker cannot classify is
+ * still a legal selection.
+ */
+export interface WallTag {
   tag: string
-  /** Display form — underscores become spaces (`fern_(frieren)` → `fern (frieren)`). */
-  label: string
-  /** A hand-added row. Only these can be removed or reordered. */
-  pinned: boolean
-  position: number
-  /** How many of this artist's works are on disk. */
-  local_count: number
-  /** How many of those carry a post date — the evidence behind `boundary`. */
-  dated_count: number
-  boundary: FeedBoundary
+  kind: string
+  boundary: WallBoundary
 }
 
-/** The whole `/api/new/feeds` body. */
-export interface FeedsResponse {
-  feeds: Feed[]
-  /** Size of the starting set the server suggests ("5 самых частых"). Absent is fine. */
-  default_count?: number
-}
-
-/** One post inside a feed. Not a `NewPost`: no score, no dimensions, and it already knows if it is yours. */
-export interface FeedPost {
-  id: string | number
+/**
+ * One post on the wall.
+ *
+ * `tags` is an ARRAY here even though the wire may send a string: the backend
+ * joins a post's tags with a space (`artist_feed_posts._post`) while every other
+ * endpoint in this project speaks CSV. `normaliseTags` in `wall-logic.ts` accepts
+ * both, because reading only one of them silently empties every chip — which is
+ * exactly what the previous revision did.
+ */
+export interface WallPost {
+  id: string
   source: string
-  /** Epoch SECONDS, or `null` when the source serves no date for this post. */
+  /** Epoch SECONDS, or `null` when the source serves no date. Never `0`. */
   post_date: number | null
-  /** The preview the strip draws. May need the CDN proxy (see `proxiedCdnUrl`). */
   thumb: string
   file_url: string
   /** The post on the source site. */
   page_url: string
   tags: string[]
-  /** Already in the library — shown, never hidden (owner: «скачанное не исчезает»). */
+  /** Already in the library — shown and marked, never hidden. */
   already_local: boolean
   /** `false` when the source published no date, whatever `post_date` holds. */
   date_known: boolean
+  /**
+   * Which of the SELECTED tags this post answered. A post that answers several
+   * appears once, so this is the only record of why it is here.
+   */
+  matched_tags: string[]
 }
 
-/** Per-source outcome. `ok: false` carries the server's own reason, rendered verbatim. */
+/** Per-source outcome. `ok: false` carries the server's own reason, verbatim. */
 export interface SourceStatus {
   ok: boolean
+  /** Posts this site contributed to the page. */
+  got?: number
+  /** Server text. Rendered as text, never summarised. */
   reason?: string
+  /** How many tag/source pairs failed while the site still answered. */
+  failed_tags?: number
+  /** Posts the site served with no date — they sort last, they are not dropped. */
+  undated?: number
 }
 
-/** The whole `/api/new/feed/{tag}` body. */
-export interface FeedPage {
-  tag: string
-  boundary: FeedBoundary
-  posts: FeedPost[]
-  /** Opaque. `null` means the feed is exhausted — the only "no more" the page trusts. */
+/** One page of the wall. `next_cursor === null` is the only "no more". */
+export interface WallPage {
+  tags: WallTag[]
+  posts: WallPost[]
   next_cursor: string | null
   per_source: Record<string, SourceStatus>
 }
 
-/** What one card's slot is saying. `unavailable` is "the endpoint is not there yet", not "no posts". */
-export type FeedStatus = 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'
-
-/**
- * The shape the SHARED LIGHTBOX and the full-feed card speak.
- *
- * It outlives `/api/new/posts` on purpose. `openPostLightbox()` maps a post to one
- * `LightboxFile`, and `components/PostCard.vue` is the card that walks that
- * contract; a `FeedPost` is adapted into this at the boundary
- * (`lightbox.ts:feedPostToNewPost`) instead of teaching the viewer a second
- * payload. Fields the feed does not carry arrive as `0` / `''`, which is exactly
- * how those components already express "the source did not say".
- */
-export interface NewPost {
-  source: string
-  id: string | number
-  /** The post on the source site. */
-  url: string
-  preview_url: string
-  file_url: string
-  tags: string[]
-  score: number
-  /** Epoch SECONDS, `0` when the source serves none. */
-  created_at: number
-  /** Intrinsic size, `0` when unknown — the wall then uses its neutral ratio. */
-  height: number
-  width: number
-  is_ai: boolean
+/** One saved favourite row of `GET /api/new/feeds`. */
+export interface SavedFeed {
+  tag: string
+  label: string
+  kind: string
+  pinned: boolean
+  position: number
+  local_count: number
+  dated_count: number
+  boundary: WallBoundary
 }
 
-/** Typeahead page size, from the contract (`/api/new/tags?limit=`). */
-export const TAG_SEARCH_LIMIT = 20
+export interface FeedsResponse {
+  feeds: SavedFeed[]
+  /** Server's suggested starting size. The strip is bounded by its own rule too. */
+  default_count?: number
+}
+
+/**
+ * One category of LOCAL tags — the picker's source.
+ *
+ * `members` are tag names in the exact form the category table stores them, which
+ * is the same form the sources serve (`shaihu`, `fern_(sousou_no_frieren)`), so a
+ * post's own tags can be matched against them without a normalisation pass.
+ */
+export interface CategoryGroup {
+  name: string
+  /** `tag_categories.color` (hex), or the shared fallback for that family. */
+  colour: string
+  members: string[]
+}
+
+export interface Categories {
+  groups: CategoryGroup[]
+  /** Lower-cased tag → category name. Built once; the tile chips read it per post. */
+  byTag: Record<string, string>
+}
+
+/** One background download task, as `GET /api/content-mgmt/search/task/{id}` spells it. */
+export interface TaskStatus {
+  status: string
+  message: string
+  progress: number
+  total: number
+  result: Record<string, unknown> | null
+}
+
+/** A source that answered with a reason instead of posts. */
+export interface SourceError {
+  source: string
+  error: string
+}
+
+/** Page-level state. `unavailable` is "the endpoint is not there", not "no posts". */
+export type WallStatus = 'idle' | 'loading' | 'ready' | 'unavailable' | 'error'

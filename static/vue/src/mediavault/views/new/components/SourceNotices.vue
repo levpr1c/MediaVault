@@ -28,7 +28,7 @@ const { t } = useI18n()
   <aside v-if="errors.length > 0" class="nw-notice" role="status" data-testid="nw-source-errors">
     <div class="nw-notice-head">
       <PhWarningCircle :size="13" weight="fill" class="nw-notice-icon" aria-hidden="true" />
-      <span class="nw-caps">{{ t('mv.new.errorsTitle') }}</span>
+      <span class="nw-caps">{{ t('mv.wall.errorsTitle') }}</span>
     </div>
     <ul class="nw-notice-list">
       <li v-for="entry in errors" :key="entry.source" class="nw-notice-row" data-testid="nw-source-error">

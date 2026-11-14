@@ -52,8 +52,3 @@ export const FEED_SOURCES: readonly FeedSourceOption[] = STATIC_SOURCES.map((sou
 
 /** Every id this page may ask for. Used to validate a persisted selection. */
 export const FEED_SOURCE_IDS: readonly string[] = FEED_SOURCES.map((source) => source.id)
-
-/** A site's full name, or the raw id when the registry grew one this build does not know. */
-export function feedSourceLabel(id: string): string {
-  return FEED_SOURCES.find((source) => source.id === id)?.label ?? id
-}

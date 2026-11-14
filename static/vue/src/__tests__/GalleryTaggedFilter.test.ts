@@ -497,10 +497,10 @@ describe('tagged · the control in the toolbar', () => {
     wrapper = null
   })
 
-  it('is the LAST content filter: it sits between `site` and the page-size group', () => {
-    // `GallerySortMenu.test.ts:296` pins `per-page` as the strip's last group; the
-    // page size is a VIEW setting, so a content filter must not be appended after
-    // it. This is the assertion that keeps that decision honest from the other side.
+  it('is the LAST content filter: the four content groups lead, the view controls follow', () => {
+    // `GallerySortMenu` pins `per-page` as the strip's last group; the page size is
+    // a VIEW setting, so a content filter must not be appended after it. This is
+    // the assertion that keeps that decision honest from the other side.
     mountToolbar()
 
     const order = [
@@ -511,12 +511,16 @@ describe('tagged · the control in the toolbar', () => {
       ),
     ]
 
-    // `kind` (art/real pills) joined the content filters on 2026-11-10 and sits
-    // BEFORE `site`: measured at 1440x900 the strip is one scrolling row, and ten
-    // site pills filled it first, leaving `Real` at x=1479 — off screen. A filter
-    // the reader cannot reach is not a filter, so the kind group comes right after
-    // `folder`. `tagged` is still the last content filter, `per-page` still last.
-    expect(order).toEqual(['density', 'sort', 'grid', 'folder', 'kind', 'site', 'tagged', 'per-page'])
+    // REORDERED 2026-11-14 (owner: «Densité, Per page, Sort, Grid я бы в самый
+    // конец убрал… поставил Folder по центру, Kind как сейчас»): the four content
+    // filters now LEAD — folder, kind, site, tagged — and the view controls follow.
+    // `kind` still sits before `site` for the 2026-11-10 reason (a reader must be
+    // able to reach `Real` without scrolling), and `tagged` is still the LAST
+    // content filter, which is the whole claim of this test. Both halves are
+    // asserted, because "tagged is last of the filters" is only meaningful if the
+    // filters are a contiguous run.
+    expect(order).toEqual(['folder', 'kind', 'site', 'tagged', 'sort', 'grid', 'density', 'per-page'])
+    expect(order.indexOf('tagged')).toBe(3)
     expect(order[order.length - 1]).toBe('per-page')
   })
 })

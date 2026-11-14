@@ -318,12 +318,17 @@ describe('surface geometry · the card changed, the controls did not', () => {
     // De-duplicated: every control in a group repeats the group's own key.
     const order = [...new Set(groups)]
 
-    expect(order[0]).toBe('density')
+    // `density` USED TO BE FIRST and is now last of the three geometry controls:
+    // the owner reordered the strip on 2026-11-14 («Densité, Per page, Sort, Grid
+    // я бы в самый конец убрал»). What this test is for — every control still
+    // rides the strip, none moved to the settings page — is what it still asserts;
+    // the first element is asserted as the new head of the content run instead of
+    // as the old `density`, which would have frozen a decision that has changed.
+    expect(order[0]).toBe('folder')
+    expect(order).toContain('density')
     expect(order).toContain('sort')
     expect(order).toContain('grid')
-    expect(order).toContain('folder')
     expect(order).toContain('site')
-    expect(order).toContain('per-page')
     expect(order[order.length - 1]).toBe('per-page')
   })
 

@@ -422,7 +422,12 @@ describe('accessibility floor · the ARIA contract is still declared', () => {
   it('page size: exactly one control, and it is the toolbar group', () => {
     const t = SHEETS['SettingsToolbar.vue'] ?? ''
     expect(t).toMatch(/key: 'per-page'/)
-    expect(t).toMatch(/label: 'Items per page'/)
+    // The label is a CATALOGUE KEY since 2026-11-14: it was the literal
+    // `Items per page`, which rendered in English in the Russian build, so the
+    // owner's «PER PAGE stays «На странице»» could not be honoured from source.
+    // The pin moves with it — what it asserts is still that this ONE group owns
+    // the setting, not that its string is hardcoded.
+    expect(t).toMatch(/label: t\('mv\.gallery\.groupPerPageLong'\)/)
     expect(t).toMatch(/options: PER_PAGE_OPTIONS\.map/)
     expect(t).toMatch(/pressed: store\.perPage === perPage/)
     // No source file other than the toolbar may offer the setting.

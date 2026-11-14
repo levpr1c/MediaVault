@@ -88,12 +88,6 @@ function root(): Element {
   return wrapper.element as Element
 }
 
-function buttonLabelled(text: string): HTMLButtonElement[] {
-  return [...root().querySelectorAll('button')].filter(
-    (button) => (button.textContent ?? '').trim() === text,
-  ) as HTMLButtonElement[]
-}
-
 // `sidebarOpen` is persisted, and a test that toggles it would otherwise decide the
 // opening state of every test after it. Guarded rather than assumed.
 //
@@ -129,44 +123,62 @@ afterEach(() => {
 })
 
 describe('chrome · the page size has exactly one control', () => {
-  it('renders one 30/60/90/All group on the whole screen, and it is the toolbar\'s', () => {
+  it('renders one page-size group on the whole screen, and it is the toolbar\'s', () => {
     const view = mountView()
 
-    const sizes = buttonLabelled('30')
-    expect(sizes).toHaveLength(1)
+    const group = view.element.querySelector('.gv-group[data-group="per-page"]') as HTMLElement | null
+    expect(group).not.toBeNull()
+    expect(group!.getAttribute('role')).toBe('group')
+    // The announced name is the LONG one (`Items per page`); the trigger prints the
+    // short one. Both are asserted, because the divergence is deliberate.
+    expect(group!.getAttribute('aria-label')).toBe('Items per page')
+    expect(group!.closest('[data-slot="toolbar"]')).not.toBeNull()
+    expect(group!.closest('.gv-pagination')).toBeNull()
+    expect(group!.closest('[data-slot="header"]')).toBeNull()
 
-    const group = sizes[0]!.parentElement!
-    expect(group.getAttribute('role')).toBe('group')
-    expect(group.getAttribute('aria-label')).toBe('Items per page')
-    expect(group.closest('[data-slot="toolbar"]')).not.toBeNull()
-    expect(group.closest('.gv-pagination')).toBeNull()
-    expect(group.closest('[data-slot="header"]')).toBeNull()
+    // COLLAPSED SINCE 2026-11-14: four sizes on the resting row showed one of them
+    // (30) for 224px of a strip that had none to spare. The row now carries ONE
+    // control that prints axis + value, and the ladder is the set it unfolds.
+    const trigger = group!.querySelector('.gv-trigger') as HTMLButtonElement
+    // The WRITTEN axis is `Page` since 2026-11-14 (owner: «PER PAGE» was the longest
+    // label in the row and loses nothing shortened); the ANNOUNCED name is still the
+    // long form, asserted above.
+    expect(trigger.textContent?.trim()).toBe('Page30')
+    expect(trigger.getAttribute('aria-label')).toBe('Items per page: 30')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
 
-    // The group is four buttons wide, all wired to the same store value. ITEM 6
-    // (owner, 2026-10-14) added the fourth: "All" is the incremental feed, not
-    // a fetch-all, and it lives here — in the toolbar's group — rather than as
-    // a second control anywhere else, which is what this suite still guards.
-    expect([...group.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
-      '30',
-      '60',
-      '90',
-      'All',
-    ])
-    expect(group.querySelector('[aria-pressed="true"]')?.textContent?.trim()).toBe('30')
+    // The other three are the complementary set — `30` is what the trigger already
+    // says, and offering it again would be a button whose only effect is "already
+    // true" (see `visibleOptions` in the component).
+    expect([...group!.querySelectorAll('.gv-expand .gv-btn')].map((b) => b.textContent?.trim()))
+      .toEqual(['60', '90', 'All'])
+    expect(group!.querySelector('[aria-pressed="true"]')?.textContent?.trim()).toBeUndefined()
+
     expect(view.find('[data-slot="toolbar"]').exists()).toBe(true)
   })
 
   it('still writes one `perPage` from that one control, whichever button is pressed', async () => {
     const view = mountView()
     const store = useGalleryStore()
-    const group = buttonLabelled('30')[0]!.parentElement!
+    const group = root().querySelector('.gv-group[data-group="per-page"]') as HTMLElement
 
-    const ninety = [...group.querySelectorAll('button')].find((b) => b.textContent?.trim() === '90')!
+    const trigger = group.querySelector('.gv-trigger') as HTMLButtonElement
+    trigger.click()
+    await view.vm.$nextTick()
+
+    const ninety = [...group.querySelectorAll('.gv-expand .gv-btn')].find(
+      (b) => b.textContent?.trim() === '90',
+    ) as HTMLButtonElement
     ninety.click()
     await view.vm.$nextTick()
 
     expect(store.perPage).toBe(90)
-    expect(group.querySelector('[aria-pressed="true"]')?.textContent?.trim()).toBe('90')
+    // The pick folds the group and the trigger becomes the readout…
+    expect(group.querySelector('.gv-trigger')?.getAttribute('aria-expanded')).toBe('false')
+    expect((group.querySelector('.gv-trigger__value') as HTMLElement).textContent?.trim()).toBe('90')
+    // …and the complementary set followed it: `30` is now offered.
+    expect([...group.querySelectorAll('.gv-expand .gv-btn')].map((b) => b.textContent?.trim()))
+      .toEqual(['30', '60', 'All'])
   })
 
   it('leaves both pagination bars with their navigation and no sizes, and no readout', () => {

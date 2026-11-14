@@ -6,7 +6,7 @@
  * admin. Three mediavault screens were left visible, and the owner reported all
  * three in use:
  *
- *   1. «Новое» (`views/new/components/PostCard.vue`) — «в режиме новое нету блюра»
+ *   1. «Новое» (`views/new/components/WallTile.vue`) — «в режиме новое нету блюра»
  *   2. the search grid (`components/ContentSearchCard.vue`) — «фото в поиске не
  *      скрыто, в лайтбоксе там да» (the shared lightbox already answers)
  *   3. the comics catalog (`views/ComicsCatalogView.vue`) — «превью комиксов не
@@ -31,12 +31,13 @@ import { createPinia } from 'pinia'
 import { createMemoryHistory } from 'vue-router'
 
 import i18n from '../i18n'
-import PostCard from '../mediavault/views/new/components/PostCard.vue'
+import WallTile from '../mediavault/views/new/components/WallTile.vue'
 import ContentSearchCard from '../mediavault/components/ContentSearchCard.vue'
 import ComicsCatalogView from '../mediavault/views/ComicsCatalogView.vue'
 import { createMediaVaultRouter } from '../mediavault/router'
 import { isSfwMasked, resetSfwForTests, setSfwEnabled } from '../shared/sfw'
-import type { NewPost } from '../mediavault/views/new/types'
+import type { WallPost } from '../mediavault/views/new/types'
+import { orderTileChips } from '../mediavault/views/new/wall-logic'
 import type { CsResultWithSource } from '../mediavault/hooks/useSearch'
 import type { Comic } from '../mediavault/stores/useMediaVaultStore'
 import { atRuleBody, cssBlock, declaration, stripComments } from './galleryCss'
@@ -48,30 +49,27 @@ const MV_CSS = stripComments(
 )
 
 const MEDIA_RULE = [
-  "html[data-sfw='true'] .nw-results .nw-card[data-sfw-mask='true'] .nw-card-img,",
   "html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-card-thumb img,",
   "html[data-sfw='true'] .cc-root .cc-card[data-sfw-mask='true'] .cc-cover-img",
 ].join('\n')
 
 const CHIP_RULE = [
-  "html[data-sfw='true'] .nw-results .nw-card[data-sfw-mask='true'] .nw-card-tag,",
   "html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip",
 ].join('\n')
 
 /* ── fixtures ─────────────────────────────────────────────────────────────── */
 
-const POST: NewPost = {
+const POST: WallPost = {
   source: 'rule34',
-  id: 4711,
-  url: 'https://rule34.xxx/index.php?page=post&s=view&id=4711',
-  preview_url: 'https://cdn.example.test/4711.jpg',
+  id: '4711',
+  post_date: 1_767_323_645,
+  thumb: 'https://cdn.example.test/4711.jpg',
   file_url: 'https://cdn.example.test/4711.full.jpg',
+  page_url: 'https://rule34.xxx/index.php?page=post&s=view&id=4711',
   tags: ['alpha', 'beta', 'gamma', 'delta'],
-  score: 12,
-  created_at: 1_767_323_645,
-  width: 1000,
-  height: 1500,
-  is_ai: false,
+  already_local: false,
+  date_known: true,
+  matched_tags: [],
 }
 
 const RESULT: CsResultWithSource = {
@@ -108,8 +106,23 @@ function clickEvent(el: Element): MouseEvent {
 
 /* ── harnesses ────────────────────────────────────────────────────────────── */
 
-function mountPost(post: NewPost = POST): VueWrapper {
-  return track(mount(PostCard, { props: { post }, global: { plugins: [i18n] } }))
+function mountPost(post: WallPost = POST): VueWrapper {
+  return track(
+    mount(WallTile, {
+      props: {
+        post,
+        placement: { index: 0, column: 0, x: 0, y: 0, width: 220, height: 300 },
+        captionHeight: 22,
+        chips: orderTileChips(post.tags, () => 'general', () => '#888888'),
+        selectedTags: [],
+        owned: false,
+        phase: 'idle',
+        detail: '',
+        eager: false,
+      },
+      global: { plugins: [i18n] },
+    }),
+  )
 }
 
 function mountResult(item: CsResultWithSource = RESULT): VueWrapper {
@@ -159,42 +172,38 @@ afterEach(() => {
 
 /* ── 1 · «НОВОЕ» ──────────────────────────────────────────────────────────── */
 
-describe('sfw · the «Новое» results grid', () => {
+describe('sfw · the «Новое» wall tile', () => {
   it('masks the preview and keeps the tag chips in the DOM', () => {
     setSfwEnabled(true)
     const w = mountPost()
 
-    expect(w.get('.nw-card').attributes('data-sfw-mask')).toBe('true')
-    expect(w.find('[data-testid="sfw-veil"]').exists()).toBe(true)
-    // Chips stay rendered — the sheet blurs them, it never swaps them for symbols.
-    expect(w.findAll('.nw-card-tag').length).toBeGreaterThan(0)
-    expect(w.get('.nw-card-tag').text()).toBe('alpha')
+    expect(w.get('.nww-img').attributes('data-sfw-mask')).toBe('true')
+    // Chips stay rendered — the sheet blurs the picture, it never swaps a tag for
+    // a symbol, and the caption is not a photograph.
+    expect(w.findAll('.nww-chip').length).toBeGreaterThan(0)
+    expect(w.get('.nww-chip').text()).toBe('alpha')
   })
 
-  it('the first click lifts the plate and cancels the link; the second does not', async () => {
+  it('the first click lifts the plate and opens nothing; the second opens the post', async () => {
     setSfwEnabled(true)
     const w = mountPost()
     const key = `${POST.source}:${POST.id}`
 
-    const first = clickEvent(w.get('[data-testid="nw-card-open"]').element)
-    await flushPromises()
-    expect(first.defaultPrevented, 'a masked card must not open the media it is covering').toBe(true)
-    expect(isSfwMasked(key)).toBe(false)
-    expect(w.get('.nw-card').attributes('data-sfw-mask')).toBe('false')
-    expect(w.find('[data-testid="sfw-veil"]').exists()).toBe(false)
+    await w.get('[data-testid="nww-open"]').trigger('click')
+    expect(w.emitted('open'), 'a masked tile must not open the media it is covering').toBeUndefined()
+    expect(isSfwMasked(key, 'tile')).toBe(false)
+    expect(w.get('.nww-img').attributes('data-sfw-mask')).toBe('false')
 
-    const second = clickEvent(w.get('[data-testid="nw-card-open"]').element)
-    await flushPromises()
-    expect(second.defaultPrevented).toBe(false)
+    await w.get('[data-testid="nww-open"]').trigger('click')
+    expect(w.emitted('open')).toHaveLength(1)
   })
 
-  it('with the switch off nothing is masked and the link is never cancelled', async () => {
+  it('with the switch off nothing is masked and the first click opens', async () => {
     const w = mountPost()
 
-    expect(w.get('.nw-card').attributes('data-sfw-mask')).toBe('false')
-    expect(w.find('[data-testid="sfw-veil"]').exists()).toBe(false)
-    const ev = clickEvent(w.get('[data-testid="nw-card-open"]').element)
-    expect(ev.defaultPrevented).toBe(false)
+    expect(w.get('.nww-img').attributes('data-sfw-mask')).toBe('false')
+    await w.get('[data-testid="nww-open"]').trigger('click')
+    expect(w.emitted('open')).toHaveLength(1)
   })
 })
 
@@ -272,11 +281,23 @@ describe('sfw · the comics catalog', () => {
 
 /* ── 4 · THE SHEET: A FILTER, NEVER A REMOVAL ─────────────────────────────── */
 
-describe('sfw · mediavault/style.css carries the mask', () => {
-  it('blurs the preview of all three surfaces', () => {
+describe('sfw · the mask is a filter, never a removal', () => {
+  it('mediavault/style.css blurs the two surfaces it still names', () => {
     const rule = cssBlock(MV_CSS, MEDIA_RULE)
     expect(rule, 'no masked-media rule in mediavault/style.css').not.toBe('')
     expect(declaration(rule, 'filter') ?? '').toMatch(/blur\(/)
+  })
+
+  it('the wall tile carries its own rule, scoped to its own class', () => {
+    // The wall is a different build surface than the `.nw-card` sheet, so its mask
+    // lives in its own scoped block — with the same `filter` (a box that
+    // disappears re-flows the wall under the pointer).
+    const sfc = readFileSync(
+      join(process.cwd(), 'src', 'mediavault', 'views', 'new', 'components', 'WallTile.vue'),
+      'utf8',
+    )
+    expect(sfc).toContain("html[data-sfw='true'] .nww-img[data-sfw-mask='true']")
+    expect(sfc).toMatch(/filter:\s*blur\(22px\)/)
   })
 
   it('blurs the chips with `filter` + `user-select`, keeping them rendered', () => {
@@ -290,7 +311,6 @@ describe('sfw · mediavault/style.css carries the mask', () => {
 
   it('every transition it adds is gated for reduced motion', () => {
     const gate = atRuleBody(MV_CSS, '@media (prefers-reduced-motion: reduce)')
-    expect(gate).toContain('.nw-card-tag')
     expect(gate).toContain('.cs-tag-chip')
   })
 })

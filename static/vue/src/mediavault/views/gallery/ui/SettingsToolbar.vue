@@ -53,49 +53,56 @@
 // CLIP, and every control that has to escape it has to leave the subtree: see the
 // teleported menu below, and `data-overflow` + `.gv-scroll-cue` for the row's own.
 //
+// SINCE VARIANT B (2026-11-14) THE INTRINSIC WIDTH IS 1890, NOT ~1.3k: the seven
+// inline axis captions and seven dividers cost 288px of chrome and ~150px of extra
+// gap, measured live at 1440x900 against the same 1088 clip box. Everything above
+// still holds — the row still scrolls, still never wraps, and now says how much is
+// out of sight — but the deficit went 352 → 802px and the clipped controls 7 → 11 of
+// 23. `.slim/deepwork/foundation/tb-measure.mjs` is the probe; the numbers and the
+// trade-off are in the toolbar's report, not in this file.
+//
 // ── WHY `role="group"` PER GROUP AND `aria-pressed` PER TOGGLE ────────────────
 // Each group is a single-select set rendered as buttons. `aria-pressed` is the
 // reference's own vocabulary for exactly this (`GalleryToolbar.vue:74, 88, 112`),
 // and it is what a screen reader reads the selection from.
 //
-// EXCEPTION, ITEM 5: the `sort` group is one button + a `role="menu"` of three
-// `menuitemradio` entries (`aria-checked`), because the owner asked for a button
-// instead of a list. `aria-pressed` on a menu entry would be the wrong claim —
-// a toggle that is always "pressed" rather than a value that is picked.
+// EXCEPTION, ITEM 5 — REVERSED 2026-11-14: the `sort` group WAS one button plus a
+// `role="menu"` of `menuitemradio` entries. The owner deleted that shape by name
+// («я предлагаю убрать выпадающее меню, потому что у нас будет новая фича для всех
+// кнопок, где больше одной штуки»), so `sort` is a disclosure with the same
+// `aria-pressed` pills as everything else, and the strip speaks ONE vocabulary
+// again. `site` and `per-page` folded into the same mechanism. See
+// `THE COLLAPSING GROUPS` for the interaction and the measurement behind it.
 //
-// ── WHY THE MENU IS TELEPORTED (ITEM 5b, measured in Chromium at 1440x900) ─────
-// Opening the menu BLANKED the whole strip, and the menu was not painted either.
-// Measured: `.gv-toolbar` computed `overflow: auto / auto` in a 39px box, the
-// menu sat at y = 38..145, and `.gv-toolbar.scrollTop` was 73.
+// ── WHY NOTHING IN THIS ROW FLOATS ANY MORE (measurement kept, 2026-11-14) ─────
+// Until this pass the sort menu and the site fly-out were `<Teleport>`ed to
+// `<body>` and placed `fixed` from the trigger's rect, because an in-flow panel
+// inside `.gv-toolbar`'s `overflow-x: auto` clip box is not paintable. Measured in
+// Chromium at 1440x900, an open menu had blanked the whole strip: the strip
+// computed `overflow: auto / auto` in a 39px box, `scrollTop` was 73, and the row
+// had been scrolled out of its own frame by the browser's reveal-the-focused-item
+// behaviour.
 //
-// It is a SCROLL, not an opacity/visibility/transform/filter/contain artefact:
-// `openSortMenu` focuses a menu item on the next tick, that item lies 73px
-// outside the strip's box, so the browser scrolled the nearest scrollport to
-// reveal it — and the nearest scrollport WAS the strip, whose own content then
-// left its 39px clip box. Nothing was hidden; the row was simply moved out of
-// its own frame.
+// Two of the three causes are still defended against at their own layer, and the
+// third no longer has a subject:
+//   1. `overflow-y: hidden` on the strip (`SettingsToolbar.css`) — an undeclared
+//      `overflow-y` next to `overflow-x: auto` COMPUTES to `auto` (CSS Overflow §3),
+//      which is what made the strip a two-axis scrollport. Pinned by a suite.
+//   2. Every `focus()` here still passes `{ preventScroll: true }`, because
+//      focusing something outside the visible part of a scroller is what scrolls it
+//      — and the unfolding pills can sit past the right edge at narrow widths.
+//   3. The floating panel itself is GONE. Its content now lives inside the group as
+//      a clipped cell that animates its own `max-width`, so the strip gains no
+//      overflowing descendant, no stacking context and no `position: fixed` box, and
+//      nothing is ever placed outside the row it belongs to.
 //
-// Three things cause it, and all three are fixed here, each at its own layer:
-//   1. `overflow-y` was never declared, so `overflow-x: auto` made it COMPUTE to
-//      `auto` (CSS Overflow §3) — a two-axis scrollport in a 39px strip.
-//      → `overflow-y: hidden` in `SettingsToolbar.css`.
-//   2. An absolutely-positioned descendant of a scroll container joins its
-//      scrollable overflow area, so the 107px menu gave the strip a vertical
-//      scroll RANGE of its own even before anything focused it.
-//      → the menu is `<Teleport>`ed to `<body>`, so the strip has no
-//      overflowing descendant at all and `scrollTop` has nowhere to go.
-//   3. Focusing an element outside the scrollport is the thing that scrolls it.
-//      → every `focus()` here passes `{ preventScroll: true }`.
-//
-// Teleporting is forced, not chosen: `overflow-x: auto` on the strip is pinned
-// twice (`GalleryUiSurfaceGeometry`, `GalleryUiSidebarToggle`) and is the whole
-// reason the row stays one row, so the scroller cannot go; and an in-flow menu
-// inside a 39px clip box cannot be visible. Out of the scroller is the only
-// remaining answer. The cost is that the menu is no longer a descendant of the
-// group, so every "is this node ours?" test below counts the menu too — see
-// `isSortOwnNode`.
+// THE ONE THING THE OLD SHAPE COULD DO AND THIS ONE CANNOT: show more pills than
+// the row has room for at once. At 1440x900 the whole set still overflows the row
+// (see the cue below); an unfolded `site` group brings five pills back into it,
+// which is why the overflow cue is measured on both ends of the animation rather
+// than only at mount.
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, type ComponentPublicInstance, type CSSProperties } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 
 import type { FolderFilter, KindFilter, PerPage, SiteFilter } from '../core/store/prefs'
 import {
@@ -125,14 +132,35 @@ interface ToolbarOption {
 
 interface ToolbarGroup {
   readonly key: string
+  /** The accessible name of the group. Never shortened by `caption`. */
   readonly label: string
+  /**
+   * The axis as it is WRITTEN IN THE ROW, before the group's first control
+   * (variant B, owner 2026-11-14). Empty for a group whose single control already
+   * says the axis out loud — see `tagged`.
+   */
+  readonly caption: string
   readonly options: readonly ToolbarOption[]
+  /**
+   * TRUE for the four groups that unfold in place (`folder`, `kind`'s neighbour
+   * `site`, `sort`, `per-page`).
+   * A collapsible group renders as ONE trigger carrying the axis and the current
+   * value, plus the clipped cell its other pills travel in — see
+   * `THE COLLAPSING GROUPS`. Everything else is a plain row of pills.
+   */
+  readonly collapsible?: boolean
+  /** TRUE only for `site`: a set, so its trigger is a summary and every pill stays
+   * offered, including the one the trigger is showing. */
+  readonly multi?: boolean
+  /** The current value as the trigger prints it (`All`, `Name`, `30`). */
+  readonly value?: string
+  /** The same value as machine data, for `data-value` — never the display string. */
+  readonly rawValue?: string
+  /** Full text of a multi-value selection, for the trigger's `title`. */
+  readonly valueTitle?: string
 }
 
 const store = useGalleryStore()
-
-/** `aria-controls` target while the sort menu is open. One toolbar per screen, so a fixed id cannot collide. */
-const SORT_MENU_ID = 'gv-sort-menu'
 
 /**
  * `GalleryToolbar.vue:74` labels, resolved through the shared i18n instance since
@@ -196,45 +224,324 @@ function folderLabel(folder: FolderFilter): string {
   return count > 0 ? `${folderLabels.value[folder]} (${count})` : folderLabels.value[folder]
 }
 
+/**
+ * What a collapsed `site` trigger prints after its axis.
+ *
+ * `rule34 +1` rather than `rule34, danbooru`: the trigger is one pill in a row that
+ * has no room for a list, and the `+n` form is language-neutral — no new catalogue
+ * key, no word order to get wrong in either locale. The full set rides the trigger's
+ * `title` for the pointer reader who hovers a `+1`.
+ */
+const siteValueLabel = computed<string>(() => {
+  const picked = store.site === 'all' ? [] : store.site.split(',').map((s) => s.trim()).filter(Boolean)
+  if (picked.length === 0) return t('mv.gallery.siteAll')
+  // EVERY pick, comma-joined. It used to be `danbooru +1`, and the owner rejected
+  // the counter on sight: a `+n` hides exactly the state this control exists to
+  // show. Truncation, when the row runs out of room, is CSS's job on this string
+  // (`.gv-trigger__value`, `text-overflow: ellipsis`) — the LAST name goes short,
+  // never the list.
+  return picked.join(', ')
+})
+
+/** The collapsed `per-page` trigger's value: the ladder's number, or the sentinel's word. */
+const perPageValueLabel = computed<string>(() =>
+  store.perPage === PER_PAGE_ALL ? t('mv.gallery.pageSizeAll') : String(store.perPage),
+)
+
+/**
+ * What the collapsed `folder` trigger prints after its axis.
+ *
+ * EVERY selected value, comma-joined, and never a count (owner, 2026-11-14: he
+ * screenshotted `FOLDER Gallery +1` and said «тут должно быть не +1, а ещё 1 выбор,
+ * который был сделан»). A `+n` answers "how many others", which is not the question a
+ * filter control is asked; the names are.
+ *
+ * THE PLAIN LABELS, without the endpoint's counts — `Gallery (610)` is worth its
+ * width on a pill the reader is choosing between, and the collapsed trigger is
+ * answering a different question. The counts are still on every pill.
+ *
+ * When the names do not fit, `.gv-trigger__value` truncates the string with an
+ * ellipsis, which shortens the LAST name and leaves the earlier ones readable — the
+ * behaviour the owner asked for by name. The trigger's `aria-label` is built from
+ * this same string, BEFORE any CSS truncation, so a screen reader hears the full
+ * list even when the last glyphs are clipped.
+ */
+const folderValueLabel = computed<string>(() => {
+  const picked = store.folder === 'all' ? [] : store.folder.split(',').map((s) => s.trim()).filter(Boolean)
+  if (picked.length === 0) return folderLabels.value.all
+  return picked.map((key) => folderLabels.value[key as FolderFilter] ?? key).join(', ')
+})
+
+// ── THE ORDER (owner, 2026-11-14) ────────────────────────────────────────────
+// «Densité, Per page, Sort, Grid я бы в самый конец убрал… поставил Folder по
+// центру, Kind как сейчас, и вот этот выдвигающий сайт».
+//
+//   FOLDER · KIND · SITE · TAGGED                — WHICH rows the wall holds
+//   SORT · GRID · [FIT] · DENSITY · PER PAGE    — HOW those rows are drawn
+//
+// Two moves and no third one. The four CONTENT filters came to the head and kept
+// their internal order (`kind` before `site` is the 2026-11-10 measurement that a
+// filter nobody can reach does not exist); the four VIEW controls went to the
+// tail, where `density` is deliberately the last of them — it is the one the
+// owner named first out of the way, and the one whose effect is a column width,
+// i.e. the last thing a reader wants to retune while choosing what to look at.
+// A content filter appended AFTER the page size would break that reading, which
+// is the rule `GallerySortMenu.test.ts` pins by name.
+//
+// `fit` did NOT move relative to `grid`: it exists only in Fixed mode and is a
+// property OF the fixed grid, so the two can never be separated by a group that
+// would then sit between a control and the thing it configures.
+//
+// WHAT FOLDING DID TO THE ROW'S WIDTH, in the order it happened. `site` went first
+// (owner, 2026-11-14): its pills were `All` plus one per `siteCounts` key, 566px of
+// a 1088px strip at 1440x900, which is why the tail was unreachable. `sort` and
+// `per-page` followed with the same mechanism. `folder` came LAST and it is the
+// biggest single win in the row — see the group itself, where the reversal of the
+// owner's earlier «folder остаётся простой» is recorded.
 const groups = computed<readonly ToolbarGroup[]>(() => {
-  const listed: ToolbarGroup[] = [
-    {
-      key: 'density',
-      label: t('mv.gallery.groupDensity'),
-      options: DENSITIES.map((density: Density) => ({
-        value: density,
-        label: density.toUpperCase(),
-        pressed: store.density === density,
-        select: () => store.setDensity(density),
-        // J2's target, read from the store's own table — never a second literal map.
-        title: t('mv.gallery.densityTargetTitle', {
-          density: density.toUpperCase(),
-          width: DENSITY_TARGET_WIDTH[density],
-        }),
-      })),
-    },
-    {
-      // ITEM 5 (owner, 2026-10-14): «кнопка name newest lastest должна быть
-      // кнопкой, а не списком как щас». The sort control is ONE button showing
-      // the current value, opening a menu — never three buttons. So this entry
-      // carries NO options: the template renders the menu branch for it (see
-      // below), and the selection lives on `menuitemradio` + `aria-checked`,
-      // NOT on `aria-pressed` (a toggle claim, wrong for a menu entry).
-      key: 'sort',
-      label: t('mv.gallery.groupSort'),
-      options: [],
-    },
-    {
-      key: 'grid',
-      label: t('mv.gallery.groupGrid'),
-      options: GRID_MODES.map((gridMode: GridMode) => ({
-        value: gridMode,
-        label: gridLabels.value[gridMode],
-        pressed: store.gridMode === gridMode,
-        select: () => store.setGridMode(gridMode),
-      })),
-    },
-  ]
+  // ── WHICH ROWS ─────────────────────────────────────────────────────────────
+  const folder: ToolbarGroup = {
+    key: 'folder',
+    label: t('mv.gallery.groupFolder'),
+    caption: t('mv.gallery.groupFolder'),
+    // ── COLLAPSIBLE SINCE 2026-11-14, AND THE REVERSAL IS DELIBERATE ────────
+    // Until this round `folder` was the one group the owner had explicitly told to
+    // stay plain — «Folder остаётся простой, четыре значения помещаются». That is
+    // now REVERSED by him («давай folder тоже спрячем»), and the reason the earlier
+    // call did not hold is a measurement, not a change of mind: with eight groups on
+    // one row, `folder` alone was **438px of the 1088px strip at 1440x900** — 40% of
+    // the row for a filter most readers set once. It is the fourth collapsible group
+    // and the highest-value one.
+    //
+    // `multi`, like `site`: `store.toggleFolder` toggles a CSV, the trigger
+    // summarises it, and every pill stays offered (including `All`).
+    //
+    // THE COUNTS STAY IN THE PILLS AND OUT OF THE TRIGGER: `Gallery (610)` is worth
+    // a pill's width when the reader is CHOOSING, and is exactly the 140px that
+    // would put the collapsed row back over the clip box if the trigger carried it.
+    // The trigger prints the plain axis value (`FOLDER All`), which is what a
+    // collapsed control has to answer; the counts arrive with the set.
+    collapsible: true,
+    multi: true,
+    value: folderValueLabel.value,
+    rawValue: store.folder,
+    valueTitle: store.folder === 'all'
+      ? undefined
+      : store.folder.split(',').filter(Boolean).map((f) => folderLabels.value[f as FolderFilter]).join(', '),
+    // FOUR, and the fourth is the comics axis (owner, 2026-11-04).
+    //
+    // `All` is «everything that is NOT a comics source», not «everything»:
+    // comic frames appearing although no comics source had been chosen is the
+    // complaint this chip set answers. A row is comics when its `source_site`
+    // is one of `COMICS_SOURCE_IDS` (the mirror of the backend's
+    // `sources.registry.comics_source_ids()`); NULL is NOT comics, and the three
+    // non-comics chips exclude comics rows, so the four are mutually exclusive.
+    //
+    // The badge comes from `folderCounts['comics']`, which the endpoint now
+    // counts on the SAME axis (`media_gallery.py`), so it cannot advertise rows
+    // the chip would then not show.
+    options: FOLDER_FILTERS.map((value: FolderFilter) => ({
+      value,
+      label: folderLabel(value),
+      pressed: value === 'all'
+        ? store.folder === 'all'
+        : store.folder !== 'all' && store.folder.split(',').includes(value),
+      select: () => store.toggleFolder(value),
+    })),
+  }
+
+  const kind: ToolbarGroup = {
+    key: 'kind',
+    // «Type» / «Тип» since 2026-11-14 (owner). `Kind` is not a word a reader
+    // reaches for, and it collided with `content_class` — the column that is not
+    // this axis. The value set is unchanged (`KIND_FILTERS`), only its name is.
+    label: t('mv.gallery.groupKind'),
+    caption: t('mv.gallery.groupKind'),
+    // Placed BEFORE the site group, and it kept that position through the
+    // 2026-11-14 reorder. Measured at 1440x900 on the OLD strip: ten site pills
+    // filled the row first, so the three kind buttons sat at x=1439..1526 — one
+    // pixel of `Real` on screen and the rest past the right edge. A filter the
+    // reader cannot reach is a filter that does not exist.
+    //
+    // It filters CLIENT-SIDE over the whole collection the gallery already
+    // holds (`core/data/media.ts` fetches everything once), and `All` is a
+    // value of the setting, not a toggled-off state — three mutually
+    // exclusive values, one button each.
+    options: KIND_FILTERS.map((value: KindFilter) => ({
+      value,
+      label: kindLabels.value[value],
+      pressed: store.kind === value,
+      select: () => store.setKind(value),
+    })),
+  }
+
+  const site: ToolbarGroup = {
+    key: 'site',
+    label: t('mv.gallery.groupSite'),
+    // NO STANDALONE CAPTION, because the axis moved INTO the control: an unfolded
+    // group is one trigger that prints `SITE All` and unfolds the pills to its
+    // right, so a `SITE` span in front of a control already carrying the word would
+    // be the same word twice in 78px (see `THE COLLAPSING GROUPS`).
+    //
+    // MULTI, and that is the one structural difference from `sort` and `per-page`:
+    // `store.toggleSite` writes a CSV, the trigger summarises it (`rule34 +1`) and
+    // so EVERY pill stays offered — including `All`, which is a real choice here
+    // and not a value the trigger is already showing.
+    caption: t('mv.gallery.groupSite'),
+    collapsible: true,
+    multi: true,
+    value: siteValueLabel.value,
+    rawValue: store.site,
+    valueTitle: store.site === 'all' ? undefined : store.site.split(',').filter(Boolean).join(', '),
+    options: siteKeys.value.map((value: SiteFilter) => ({
+      value,
+      label: value === 'all' ? t('mv.gallery.siteAll') : value,
+      pressed: value === 'all'
+        ? store.site === 'all'
+        : store.site !== 'all' && store.site.split(',').includes(value),
+      select: () => store.toggleSite(value),
+    })),
+  }
+
+  const tagged: ToolbarGroup = {
+    key: 'tagged',
+    label: t('mv.gallery.groupTagged'),
+    // NO CAPTION: its single control is labelled `Tagged`, which IS the axis
+    // name. A `TAG FILTER` caption in front of it would be the same words twice.
+    caption: '',
+    // ONE button, not a pair. This is a BOOLEAN — the backend's `?tagged=1`
+    // (`media_gallery.py:141`) — so an "All / Tagged" set would offer a value the
+    // setting does not have, and two buttons for a flag is the one shape a
+    // toggle button cannot honestly wear. `aria-pressed` carries the state, the
+    // same vocabulary every other group on this strip uses.
+    //
+    // LAST of the content filters (owner, 2026-11-14) and still last: it sits
+    // after `site` and closes the run that decides WHICH rows are drawn.
+    options: [
+      {
+        value: 'tagged',
+        label: t('mv.gallery.tagged'),
+        pressed: store.taggedOnly,
+        // The live corpus is tagged-majority (2728 of 2832 rows carry no real
+        // tag, so most DO), which is exactly why the button needs a sentence
+        // rather than a count: a number here would have to come from the
+        // client's own collection, which `core/data/media.ts:204-208` is allowed
+        // to leave TRUNCATED when a request fails mid-walk — so the badge could
+        // advertise rows that are not there. `folderLabel` gets away with `(610)`
+        // because that number is the endpoint's. The `title` states the rule and
+        // points at the row's own flag instead.
+        title: t('mv.gallery.taggedTitle'),
+        select: () => store.setTaggedOnly(!store.taggedOnly),
+      },
+    ],
+  }
+
+  // ── HOW THOSE ROWS ARE DRAWN ───────────────────────────────────────────────
+  const sort: ToolbarGroup = {
+    // ITEM 5 (owner, 2026-10-14) and REVERSED ON ITS MECHANISM (owner,
+    // 2026-11-14: «я предлагаю убрать выпадающее меню, потому что у нас будет
+    // новая фича для всех кнопок, где больше одной штуки»). The claim that
+    // survives is the owner's: the sort control is ONE button showing the current
+    // value, never three buttons at rest. What changed is where the other values
+    // live — they are PILLS unfolding to the right of the trigger, exactly like
+    // `site` and `per-page`, not a `<Teleport>`ed `role="menu"`.
+    //
+    // So this group has real OPTIONS again, and the selection is back on
+    // `aria-pressed`, the vocabulary every other group speaks: there is no menu
+    // left to promise `menuitemradio`.
+    //
+    // A single value, so the unfolded set is the values it is NOT (`visibleOptions`):
+    // `SORT Name` unfolds to `Newest first` / `Oldest first`, and picking one folds
+    // the group with focus back on the trigger.
+    key: 'sort',
+    label: t('mv.gallery.groupSort'),
+    caption: t('mv.gallery.groupSort'),
+    collapsible: true,
+    value: sortLabels.value[store.sort],
+    rawValue: store.sort,
+    options: SORT_KEYS.map((value: SortKey) => ({
+      value,
+      label: sortLabels.value[value],
+      pressed: store.sort === value,
+      select: () => store.setSort(value),
+    })),
+  }
+
+  const grid: ToolbarGroup = {
+    key: 'grid',
+    label: t('mv.gallery.groupGrid'),
+    caption: t('mv.gallery.groupGrid'),
+    options: GRID_MODES.map((value: GridMode) => ({
+      value,
+      label: gridLabels.value[value],
+      pressed: store.gridMode === value,
+      select: () => store.setGridMode(value),
+    })),
+  }
+
+  const density: ToolbarGroup = {
+    key: 'density',
+    // «Tile size» / «Размер плитки» since 2026-11-14 (owner: «Непонятно»). The
+    // group never set a density — it sets the target WIDTH of a tile
+    // (`DENSITY_TARGET_WIDTH` S 160 / M 220 / L 300), and `density` is a name
+    // borrowed from the JPEG of the wall rather than from what the reader does.
+    // The VALUES are untouched: `S` / `M` / `L` still map to those three widths,
+    // `store.setDensity` still writes the numeric string to
+    // `mediavault_thumb_size`, and `title` still prints the pixel target.
+    label: t('mv.gallery.groupDensity'),
+    caption: t('mv.gallery.groupDensity'),
+    options: DENSITIES.map((value: Density) => ({
+      value,
+      label: value.toUpperCase(),
+      pressed: store.density === value,
+      select: () => store.setDensity(value),
+      // J2's target, read from the store's own table — never a second literal map.
+      title: t('mv.gallery.densityTargetTitle', {
+        density: value.toUpperCase(),
+        width: DENSITY_TARGET_WIDTH[value],
+      }),
+    })),
+  }
+
+  const perPage: ToolbarGroup = {
+    key: 'per-page',
+    // The label is a CATALOGUE KEY now (2026-11-14): it used to be the literal
+    // `Items per page`, which rendered in English inside the Russian build — the
+    // one toolbar string this pass had deliberately left alone, and the owner
+    // asked for «На странице» by name. `GalleryUiAccessibilityFloor` pins this
+    // exact source line, so the pin moved with it.
+    label: t('mv.gallery.groupPerPageLong'),
+    // The WRITTEN axis is `Per page` (`groupPerPage`), and it is deliberately
+    // shorter than the announced one: at 11px/.09em uppercase `ITEMS PER PAGE`
+    // alone costs more than the whole `tagged` group. It rides the trigger, whose
+    // accessible name is the LONG form, so nothing a screen reader hears is
+    // shortened. What the eye needs is only «what are these numbers».
+    caption: t('mv.gallery.groupPerPage'),
+    // COLLAPSIBLE since 2026-11-14, and it is the group the owner named second
+    // («то же самое надо сделать с PerPage»). Four values on a resting row that
+    // show one — 30 — 224px of the strip for one number.
+    collapsible: true,
+    value: perPageValueLabel.value,
+    rawValue: String(store.perPage),
+    // ITEM 6 (owner, 2026-10-14): the ladder PLUS the "All" sentinel. The
+    // `options: PER_PAGE_OPTIONS.map` below is kept verbatim —
+    // `GalleryUiAccessibilityFloor` pins that literal — and the sentinel rides
+    // after it via `.concat`. "All" is an incremental feed (store `feed` /
+    // `appendFeed`), never a fetch-all: the server's `per_page=0` path stays dead.
+    options: PER_PAGE_OPTIONS.map((perPage: PerPage) => ({
+      value: String(perPage),
+      label: String(perPage),
+      pressed: store.perPage === perPage,
+      select: () => store.setPerPage(perPage),
+    })).concat({
+      value: PER_PAGE_ALL,
+      label: t('mv.gallery.pageSizeAll'),
+      pressed: store.perPage === PER_PAGE_ALL,
+      select: () => store.setPerPage(PER_PAGE_ALL),
+    }),
+  }
+
+  const listed: ToolbarGroup[] = [folder, kind, site, tagged, sort, grid]
 
   // Fit exists ONLY in Fixed mode: `use-grid-layout.ts:139-150` — Fixed cells are
   // square by construction, and `object-fit` is the only thing `fit` can reach. In
@@ -244,454 +551,335 @@ const groups = computed<readonly ToolbarGroup[]>(() => {
     listed.push({
       key: 'fit',
       label: t('mv.gallery.groupFit'),
-      options: FITS.map((fit: Fit) => ({
-        value: fit,
-        label: fitLabels.value[fit],
-        pressed: store.fit === fit,
-        select: () => store.setFit(fit),
+      caption: t('mv.gallery.groupFit'),
+      options: FITS.map((value: Fit) => ({
+        value,
+        label: fitLabels.value[value],
+        pressed: store.fit === value,
+        select: () => store.setFit(value),
       })),
     })
   }
 
-  listed.push(
-    {
-      key: 'folder',
-      label: t('mv.gallery.groupFolder'),
-      // FOUR, and the fourth is the comics axis (owner, 2026-11-04).
-      //
-      // `All` is «everything that is NOT a comics source», not «everything»:
-      // comic frames appearing although no comics source had been chosen is the
-      // complaint this chip set answers. A row is comics when its `source_site`
-      // is one of `COMICS_SOURCE_IDS` (the mirror of the backend's
-      // `sources.registry.comics_source_ids()`); NULL is NOT comics, and the three
-      // non-comics chips exclude comics rows, so the four are mutually exclusive.
-      //
-      // The badge comes from `folderCounts['comics']`, which the endpoint now
-      // counts on the SAME axis (`media_gallery.py`), so it cannot advertise rows
-      // the chip would then not show.
-      options: FOLDER_FILTERS.map((folder: FolderFilter) => ({
-        value: folder,
-        label: folderLabel(folder),
-        pressed: folder === 'all'
-          ? store.folder === 'all'
-          : store.folder !== 'all' && store.folder.split(',').includes(folder),
-        select: () => store.toggleFolder(folder),
-      })),
-    },
-    {
-      key: 'kind',
-      label: t('mv.gallery.groupKind'),
-      // Placed BEFORE the site group, not after it. Measured at 1440x900: the
-      // strip is a single scrolling row and ten site pills fill it first, so the
-      // three kind buttons sat at x=1439..1526 — one pixel of `Real` on screen
-      // and the rest past the right edge. A filter the reader cannot reach is a
-      // filter that does not exist, so the content KIND comes right after the
-      // folder group and the site list (which the reader picks less often) keeps
-      // its place further right.
-      //
-      // It filters CLIENT-SIDE over the whole collection the gallery already
-      // holds (`core/data/media.ts` fetches everything once), and `All` is a
-      // value of the setting, not a toggled-off state — three mutually
-      // exclusive values, one button each.
-      options: KIND_FILTERS.map((kind: KindFilter) => ({
-        value: kind,
-        label: kindLabels.value[kind],
-        pressed: store.kind === kind,
-        select: () => store.setKind(kind),
-      })),
-    },
-    {
-      key: 'site',
-      label: t('mv.gallery.groupSite'),
-      options: siteKeys.value.map((site: SiteFilter) => ({
-        value: site,
-        label: site === 'all' ? t('mv.gallery.siteAll') : site,
-        pressed: site === 'all'
-          ? store.site === 'all'
-          : store.site !== 'all' && store.site.split(',').includes(site),
-        select: () => store.toggleSite(site),
-      })),
-    },
-    {
-      key: 'tagged',
-      label: t('mv.gallery.groupTagged'),
-      // ONE button, not a pair. This is a BOOLEAN — the backend's `?tagged=1`
-      // (`media_gallery.py:141`) — so an "All / Tagged" set would offer a value the
-      // setting does not have, and two buttons for a flag is the one shape a
-      // toggle button cannot honestly wear. `aria-pressed` carries the state, the
-      // same vocabulary every other group on this strip uses.
-      //
-      // Placed AFTER `site` and BEFORE `per-page` on purpose: the first three
-      // groups choose how the wall is BUILT (density, grid, fit), the next three
-      // choose WHICH rows it holds (folder, site, tagged), and `per-page` is a view
-      // setting about how many of them are shown. A content filter appended after
-      // the page size would break that reading, and `GallerySortMenu.test.ts:296`
-      // pins `per-page` as the strip's last group.
-      options: [
-        {
-          value: 'tagged',
-          label: t('mv.gallery.tagged'),
-          pressed: store.taggedOnly,
-          // The live corpus is tagged-majority (2728 of 2832 rows carry no real
-          // tag, so most DO), which is exactly why the button needs a sentence
-          // rather than a count: a number here would have to come from the
-          // client's own collection, which `core/data/media.ts:204-208` is allowed
-          // to leave TRUNCATED when a request fails mid-walk — so the badge could
-          // advertise rows that are not there. `folderLabel` gets away with `(610)`
-          // because that number is the endpoint's. The `title` states the rule and
-          // points at the row's own flag instead.
-          title: t('mv.gallery.taggedTitle'),
-          select: () => store.setTaggedOnly(!store.taggedOnly),
-        },
-      ],
-    },
-    {
-      key: 'per-page',
-      // The label stays a LITERAL: `GalleryUiAccessibilityFloor` asserts this exact
-      // source line, and the rendered name ('Items per page') is what
-      // `GalleryUiChromeControls` reads off the group — the one toolbar string this
-      // pass deliberately did not move into the catalogue.
-      label: 'Items per page',
-      // ITEM 6 (owner, 2026-10-14): the ladder PLUS the "All" sentinel. The
-      // `options: PER_PAGE_OPTIONS.map` below is kept verbatim —
-      // `GalleryUiAccessibilityFloor` pins that literal — and the sentinel rides
-      // after it via `.concat`. "All" is an incremental feed (store `feed` /
-      // `appendFeed`), never a fetch-all: the server's `per_page=0` path stays dead.
-      options: PER_PAGE_OPTIONS.map((perPage: PerPage) => ({
-        value: String(perPage),
-        label: String(perPage),
-        pressed: store.perPage === perPage,
-        select: () => store.setPerPage(perPage),
-      })).concat({
-        value: PER_PAGE_ALL,
-        label: t('mv.gallery.pageSizeAll'),
-        pressed: store.perPage === PER_PAGE_ALL,
-        select: () => store.setPerPage(PER_PAGE_ALL),
-      }),
-    },
-  )
+  listed.push(density, perPage)
 
   return listed
 })
 
-// ── ITEM 5 · THE SORT MENU STATE MACHINE ─────────────────────────────────────
-// Six states, stated once (the suite `GallerySortMenu.test.ts` pins each):
+// ── THE COLLAPSING GROUPS (owner, 2026-11-14, replacing both fly-outs) ────────
+// «нажимаю на кнопку "сайт", и у меня не снизу вылетает такой блок, а у меня
+// справа вот эти кнопочки появляются в тулбаре… можно не нажимать, а наводить…
+// но у меня ноутбук с сенсорным экраном, так что это не будет нормально
+// работать с сенсором. Поэтому две вещи: нажатие на кнопку — вылетают сайты, и
+// наведение — вылетают вправо эти пилсы, закрепляется, красивая анимация.»
 //
-//   closed + trigger focused
-//     Enter | Space → OPEN on the item matching the current sort
-//     ArrowDown     → OPEN on the first item
-//     ArrowUp       → OPEN on the last item
-//     Escape | Tab  → stays closed
+// So an expandable group is ONE control that prints its axis and its current value
+// (`SITE All`, `PER PAGE 30`, `SORT Name`) and, on hover or on press, unfolds its
+// other pills TO THE RIGHT, in the same row: the row reflows, nothing is overlaid,
+// nothing drops below. What it replaced — a `<Teleport>`ed panel hanging under the
+// strip — was wrong on first contact for a reason the mockups never showed: a block
+// appearing BELOW the row is not «вылетают вправо», and on a touchscreen it is a
+// popup that a finger cannot dismiss by moving away.
 //
-//   open + an item focused
-//     ArrowDown | ArrowUp → move one item, WRAPPING at both ends
-//     Home | End          → jump to first / last
-//     Enter | Space       → SELECT, close, focus returns to the trigger
-//     Escape              → close WITHOUT selecting, focus returns to trigger
-//     Tab                 → close WITHOUT selecting, focus is NOT stolen
-//     focus leaves group  → close, focus is NOT stolen
+// ── WHY THIS IS ALSO THE WIDTH FIX ──────────────────────────────────────────
+// Measured at 1440x900 on the round before this mechanism: 1890px of content in a
+// 1088px box, 11 of 23 controls clipped. FOUR of those groups are SETS nobody reads
+// at rest — four folder pills with server counts, five site pills, four page sizes,
+// three sorts — and they cost the row over 1100px while saying one value each.
+// Collapsed they cost one trigger each; the reader opens the one they want, and the
+// numbers are in the report.
 //
-//   open, pointer
-//     click trigger     → toggle closed
-//     pointerdown outside the group → close, focus is NOT stolen
-//     click an item     → SELECT, close, focus returns to the trigger
+// ── ONE OPEN AT A TIME ──────────────────────────────────────────────────────
+// `expandedKey` is a single key, not a set. Two unfolded groups would put the row
+// back past the clip box, and the reader would be reaching through a scroll for
+// the second one — the defect this whole pass exists to close.
 //
-// Selection goes through `store.setSort` — the same action the buttons used —
-// so persistence and the page-1 reset are unchanged. The menu opens instantly:
-// no fade, no caret rotation, no motion of any kind, hence no reduced-motion
-// gate (`GalleryUiFxMotionGates` pins this file to zero).
-const sortOpen = ref(false)
-/** Roving tabindex: exactly one item carries `0`, the rest `-1`. */
-const sortFocusIndex = ref(0)
-const sortGroupEl = ref<HTMLElement | null>(null)
-const sortTriggerEl = ref<HTMLButtonElement | null>(null)
-const sortItemEls = ref<(HTMLButtonElement | null)[]>([])
-/** The TELEPORTED menu. It is a sibling of nothing and a descendant of `<body>`. */
-const sortMenuEl = ref<HTMLElement | null>(null)
-/** Placement, written inline from the trigger's rect. `position: fixed` is CSS. */
-const sortMenuStyle = ref<CSSProperties>({})
+// ── HOVER AND TAP ARE TWO DIFFERENT GESTURES ────────────────────────────────
+// Hover expands only when BOTH hold: the media query
+// `(hover: hover) and (pointer: fine)` matches, AND the event's own
+// `pointerType === 'mouse'`. The second test is not redundant. A hybrid laptop —
+// the owner's — reports that media query as TRUE, because the MOUSE is its primary
+// pointer, and a finger still fires `pointerenter`; without `pointerType` a tap
+// would hover-expand and then never hover-leave, which is exactly the "stuck open"
+// the owner is worried about. With it, a finger only ever takes the click path.
+//
+// A press PINS (`pinnedKey`); hover-open is provisional. Leaving the group
+// collapses a hover-open group and leaves a pressed one alone — that is the
+// «закрепляется» in the owner's sentence — and a second press, Escape, a press
+// outside, or focus leaving the group collapses it. A press on a group that is
+// ALREADY hover-open pins it rather than closing it, because the pointer is still
+// on the control the reader just pressed.
+//
+// ── THE ANIMATION, AND WHY `max-width` IS MEASURED ──────────────────────────
+// The cell is `overflow: clip; max-width: 0` while closed and animates to its
+// MEASURED content width over 280ms (`--gv-expand-w`, written per group from
+// `measureExpandWidths`). The usual `max-width: 9999px` interpolation would spend
+// its first 4% doing all of the visible movement — for a 372px cell that is a
+// ~26ms jump, worse than no animation — so the target is the real width, read from
+// the cell's own `scrollWidth` and re-read whenever `groups` changes (the site
+// list arriving, a sort chosen, a locale switch).
+//
+// The BOX's ramp is monotone and the SPRING lives on the pills' transform
+// (`SettingsToolbar.css`, "THE JELLY LIVES HERE"): an overshooting `max-width`
+// either pushes every group to its right or, closing, is clamped at 0 — which is a
+// snap. Measured frame by frame, a press moves the row no further than its target
+// (`layoutJitterPx 0`) and raises the strip's `scrollWidth` no higher than its
+// settled value, so the overflow cue cannot be tripped by the bounce.
+//
+// THE TRIGGER'S WIDTH NEVER MOVES. It is a SIBLING of the cell, not its parent, so
+// nothing inside the trigger shifts and the axis caption above the pills stays put;
+// only the groups AFTER the open one travel, which is the reflow the owner asked
+// for and the reason the pills may not be `position: absolute`.
+//
+// `visibility: hidden` (delayed by the transition's own duration on the way out)
+// keeps a collapsed set out of the accessibility tree and out of the tab order;
+// `aria-expanded` + `aria-controls` are the announced half of the same fact, and
+// `aria-controls` is written only while the cell is open, so it can never dangle.
 
-/** The 4px the menu sits clear of the trigger — the gap the sheet used to declare. */
-const SORT_MENU_GAP = 4
-/** Never nearer than this to a viewport edge, so the menu is always wholly visible. */
-const SORT_MENU_EDGE = 8
+/** The four groups that unfold. Everything else is a plain pill row. */
+type CollapsibleKey = 'folder' | 'site' | 'sort' | 'per-page'
 
-const sortLabel = computed<string>(() => sortLabels.value[store.sort])
+const expandedKey = ref<CollapsibleKey | null>(null)
+/** Set by a CLICK/TAP. A hover-opened group collapses when the pointer leaves. */
+const pinnedKey = ref<CollapsibleKey | null>(null)
+/** Natural width of each unfolding cell, in px — the `max-width` target. */
+const expandWidths = ref<Readonly<Record<string, number>>>({})
+/** `(hover: hover) and (pointer: fine)` — half of the hover gate; the other half
+ * is the event's `pointerType`, argued above. */
+const hoverCapable = ref(false)
 
-function sortIndexOf(value: SortKey): number {
-  const found = SORT_KEYS.indexOf(value)
-  return found < 0 ? 0 : found
+let hoverQuery: MediaQueryList | null = null
+const HOVER_QUERY = '(hover: hover) and (pointer: fine)'
+
+function isExpanded(key: string): boolean {
+  return expandedKey.value === key
 }
 
-function setSortGroupEl(el: Element | ComponentPublicInstance | null): void {
-  sortGroupEl.value = el instanceof HTMLElement ? el : null
+/** The cell's id, for `aria-controls`. One toolbar per screen, so a key is unique. */
+function expandId(key: string): string {
+  return `gv-expand-${key}`
 }
 
-function setSortTriggerEl(el: Element | ComponentPublicInstance | null): void {
-  sortTriggerEl.value = el instanceof HTMLButtonElement ? el : null
+function groupNode(key: string): HTMLElement | null {
+  return stripEl.value?.querySelector<HTMLElement>(`.gv-group[data-group="${key}"]`) ?? null
 }
 
-function setSortMenuEl(el: Element | ComponentPublicInstance | null): void {
-  sortMenuEl.value = el instanceof HTMLElement ? el : null
+function triggerNode(key: string): HTMLButtonElement | null {
+  return groupNode(key)?.querySelector<HTMLButtonElement>('.gv-trigger') ?? null
 }
 
-function setSortItemEl(el: Element | ComponentPublicInstance | null, index: number): void {
-  sortItemEls.value[index] = el instanceof HTMLButtonElement ? el : null
+function firstPill(key: string): HTMLButtonElement | null {
+  return groupNode(key)?.querySelector<HTMLButtonElement>('.gv-expand .gv-btn') ?? null
 }
 
-/**
- * A menu item lies OUTSIDE the strip's 39px box, so a bare `focus()` makes the
- * browser scroll the nearest scrollport to bring it into view — which was the
- * strip, and that scroll is what blanked the row. `preventScroll` is the fix at
- * the source rather than a mitigation of its consequence, and it is applied at
- * every focus this component performs, including the one that returns focus to
- * the trigger, which can scroll the same way horizontally.
- */
-function focusSortItem(index: number): void {
-  const count = SORT_KEYS.length
-  sortFocusIndex.value = ((index % count) + count) % count
-  sortItemEls.value[sortFocusIndex.value]?.focus({ preventScroll: true })
-}
-
-/**
- * Placement, in one pass, from `getBoundingClientRect()` — which is why the menu
- * is `position: fixed`: a fixed box is placed in the same coordinate space the
- * rect is measured in, so no scroll offset has to be added back and none can go
- * stale.
- *
- * The width is DECIDED here rather than left to `min-width: 100%`: at `fixed`
- * with no explicit width that percentage resolves against the INITIAL CONTAINING
- * BLOCK, so the menu would stretch to the whole viewport. Reading the natural
- * `offsetWidth` once and writing a concrete `width` means the placement below and
- * the box that is measured are the same box.
- *
- * The height is read the same way and assumed independent of the width: three
- * `white-space: nowrap` rows, so no item can re-wrap between measuring and
- * placing. That assumption is why this is one pass and not two.
- */
-function placeSortMenu(): void {
-  const trigger = sortTriggerEl.value
-  const menu = sortMenuEl.value
-  if (trigger === null || menu === null) return
-
-  const rect = trigger.getBoundingClientRect()
-  const viewportWidth = document.documentElement.clientWidth
-  const viewportHeight = document.documentElement.clientHeight
-  const maxWidth = Math.max(SORT_MENU_EDGE, viewportWidth - SORT_MENU_EDGE * 2)
-  const width = Math.min(Math.max(menu.offsetWidth, rect.width), maxWidth)
-
-  const maxLeft = Math.max(SORT_MENU_EDGE, viewportWidth - width - SORT_MENU_EDGE)
-  const maxTop = Math.max(SORT_MENU_EDGE, viewportHeight - menu.offsetHeight - SORT_MENU_EDGE)
-
-  let top = rect.bottom + SORT_MENU_GAP
-  if (top > maxTop) {
-    const above = rect.top - SORT_MENU_GAP - menu.offsetHeight
-    top = above >= SORT_MENU_EDGE ? above : maxTop
-  }
-
-  sortMenuStyle.value = {
-    width: `${width}px`,
-    left: `${Math.min(Math.max(rect.left, SORT_MENU_EDGE), maxLeft)}px`,
-    top: `${Math.min(Math.max(top, SORT_MENU_EDGE), maxTop)}px`,
-  }
-}
-
-/**
- * The trigger is still the control this menu belongs to?
- *
- * NOT a rect intersection between the trigger and the menu: the menu is placed
- * `SORT_MENU_GAP` clear of the trigger, so at rest the two rects do not touch
- * and such a test would fire on the tick after opening. What must actually hold
- * is that the trigger is still ON SCREEN — once the page scrolls past it the
- * menu is a list of sort values attached to nothing, and leaving it open is
- * worse than closing it. Focus is not stolen on the way out, for the same
- * reason `Tab` does not steal it.
- */
-function sortTriggerOnScreen(): boolean {
-  const trigger = sortTriggerEl.value
-  if (trigger === null) return false
-  const rect = trigger.getBoundingClientRect()
-  return (
-    rect.right > 0 &&
-    rect.bottom > 0 &&
-    rect.left < document.documentElement.clientWidth &&
-    rect.top < document.documentElement.clientHeight
-  )
-}
-
-/** Re-anchor on scroll and resize, and close when the trigger has gone. */
-function reanchorSortMenu(): void {
-  if (!sortOpen.value) return
-  if (!sortTriggerOnScreen()) {
-    closeSortMenu(false)
+function openGroup(key: string, pin: boolean): void {
+  const target = key as CollapsibleKey
+  if (expandedKey.value !== target) {
+    expandedKey.value = target
+    // Hovering a NEW group drops the previous group's pin with it: only one
+    // group is open, so a pin that outlived its own expansion would be a trap
+    // for the next pointerleave.
+    pinnedKey.value = pin ? target : null
+    if (pin) void nextTick(() => revealCell(target))
     return
   }
-  placeSortMenu()
+  if (pin && pinnedKey.value !== target) {
+    pinnedKey.value = target
+    void nextTick(() => revealCell(target))
+  }
 }
 
-function attachSortMenuListeners(): void {
-  window.addEventListener('scroll', reanchorSortMenu, { passive: true, capture: true })
-  window.addEventListener('resize', reanchorSortMenu)
+/**
+ * Scroll the strip so the unfolded pills are ON SCREEN, and only on a PRESS.
+ *
+ * Measured at 1440x900: the resting row already overflows by 411px, so `SORT Name`
+ * sits at the right edge and its two alternatives unfold entirely past the cue —
+ * a disclosure whose content appears somewhere the reader cannot see is a control
+ * that does nothing. The delta is computed from the trigger's own right edge plus
+ * the MEASURED cell width (`expandWidths`), not from the DOM's current state, so
+ * the row starts sliding in the same frame as the animation rather than after it.
+ *
+ * NOT ON HOVER, and that is a safety rule rather than a preference: hover-opening a
+ * control at the right edge would slide the row under a pointer that is standing
+ * still, and the control the reader is pointing at would move out from under it. A
+ * press is a commitment; a hover is not.
+ *
+ * The sticky cue's width is subtracted because the cue is pinned to the visible
+ * right edge and would otherwise cover the last pill it just revealed.
+ */
+function revealCell(key: string): void {
+  const strip = stripEl.value
+  const trigger = triggerNode(key)
+  if (strip === null || trigger === null) return
+  const cue = strip.querySelector('.gv-scroll-cue')
+  const cueWidth = cue === null ? 0 : cue.getBoundingClientRect().width
+  const box = strip.getBoundingClientRect()
+  const visibleRight = box.left + strip.clientLeft + strip.clientWidth - cueWidth
+  const wantedRight = trigger.getBoundingClientRect().right + (expandWidths.value[key] ?? 0)
+  const missing = wantedRight - visibleRight
+  if (missing > 0) strip.scrollLeft += missing + 8
 }
 
-function detachSortMenuListeners(): void {
-  window.removeEventListener('scroll', reanchorSortMenu, { capture: true })
-  window.removeEventListener('resize', reanchorSortMenu)
+/**
+ * Collapse, and hand focus back to the trigger when the reader was inside the set.
+ *
+ * `returnFocus` matters because the pills STAY MOUNTED (they are measured and
+ * clipped, not unmounted): without it, collapsing while a pill has focus would
+ * leave the focus ring on a hidden control and the next Tab would start from
+ * somewhere invisible.
+ */
+function collapseGroup(key: string, returnFocus: boolean): void {
+  if (expandedKey.value !== key) return
+  expandedKey.value = null
+  pinnedKey.value = null
+  if (returnFocus) triggerNode(key)?.focus({ preventScroll: true })
 }
 
-function openSortMenu(at: number): void {
-  sortOpen.value = true
-  sortFocusIndex.value = at
-  attachSortMenuListeners()
-  // The menu is `v-if`'d, so its buttons do not exist until the next flush.
-  // Focusing there (rather than synchronously) is what makes "Enter opens on
-  // the current value" true for keyboard readers AND for click readers alike:
-  // focus always lands in the menu, never stays behind on the trigger.
-  // Placing it happens in the same tick, so the menu is never painted at the
-  // default `top: 0 / left: 0` and then moved under the reader.
-  void nextTick(() => {
-    placeSortMenu()
-    focusSortItem(sortFocusIndex.value)
-  })
-}
-
-function closeSortMenu(returnFocus: boolean): void {
-  sortOpen.value = false
-  detachSortMenuListeners()
-  if (returnFocus) sortTriggerEl.value?.focus({ preventScroll: true })
-}
-
-function toggleSortMenu(): void {
-  if (sortOpen.value) {
-    closeSortMenu(false)
+function toggleGroup(key: string): void {
+  if (expandedKey.value === key && pinnedKey.value === key) {
+    collapseGroup(key, false)
     return
   }
-  openSortMenu(sortIndexOf(store.sort))
+  openGroup(key, true)
 }
 
-function selectSort(value: SortKey): void {
-  store.setSort(value)
-  closeSortMenu(true)
+function onGroupPointerEnter(event: PointerEvent, key: string): void {
+  if (!hoverCapable.value) return
+  if (event.pointerType !== 'mouse') return
+  openGroup(key, false)
+}
+
+function onGroupPointerLeave(key: string): void {
+  if (pinnedKey.value === key) return
+  collapseGroup(key, false)
 }
 
 function isSpaceKey(key: string): boolean {
   return key === ' ' || key === 'Spacebar'
 }
 
-/** Key handling on the closed/open trigger. */
-function onSortTriggerKeydown(event: KeyboardEvent): void {
-  const { key } = event
-  if (key === 'Enter' || isSpaceKey(key)) {
-    // Space would page the strip's scroll container — it must not.
+/** `Enter`/`Space` toggle, `ArrowDown`/`ArrowRight` open and step into the pills,
+ * `Escape` is handled once for the whole strip (see `onStripKeydown`). */
+function onTriggerKeydown(event: KeyboardEvent, key: string): void {
+  const { key: pressed } = event
+  if (pressed === 'Enter' || isSpaceKey(pressed)) {
+    // Space would page the strip's scroll container; the click is prevented too.
     event.preventDefault()
-    if (!sortOpen.value) openSortMenu(sortIndexOf(store.sort))
-    else closeSortMenu(false)
+    toggleGroup(key)
     return
   }
-  if (key === 'ArrowDown') {
+  if (pressed === 'ArrowDown' || pressed === 'ArrowRight') {
     event.preventDefault()
-    if (!sortOpen.value) openSortMenu(0)
-    return
-  }
-  if (key === 'ArrowUp') {
-    event.preventDefault()
-    if (!sortOpen.value) openSortMenu(SORT_KEYS.length - 1)
-    return
-  }
-  if (key === 'Escape') {
-    if (sortOpen.value) closeSortMenu(false)
-    return
-  }
-  if (key === 'Tab') {
-    // Close WITHOUT stealing the focus the reader just handed on: no
-    // `preventDefault`, no refocus. A closed trigger ignores Tab entirely.
-    if (sortOpen.value) closeSortMenu(false)
-  }
-}
-
-/** Key handling on a menu item. Focus is already inside the menu here. */
-function onSortItemKeydown(event: KeyboardEvent, index: number): void {
-  const { key } = event
-  if (key === 'ArrowDown') {
-    event.preventDefault()
-    focusSortItem(index + 1)
-    return
-  }
-  if (key === 'ArrowUp') {
-    event.preventDefault()
-    focusSortItem(index - 1)
-    return
-  }
-  if (key === 'Home') {
-    event.preventDefault()
-    focusSortItem(0)
-    return
-  }
-  if (key === 'End') {
-    event.preventDefault()
-    focusSortItem(SORT_KEYS.length - 1)
-    return
-  }
-  if (key === 'Enter' || isSpaceKey(key)) {
-    event.preventDefault()
-    selectSort(SORT_KEYS[index] as SortKey)
-    return
-  }
-  if (key === 'Escape') {
-    closeSortMenu(true)
-    return
-  }
-  if (key === 'Tab') {
-    // Same contract as the trigger: close, hand nothing back.
-    closeSortMenu(false)
+    openGroup(key, true)
+    void nextTick(() => firstPill(key)?.focus({ preventScroll: true }))
   }
 }
 
 /**
- * Every node that belongs to this control: the group inside the strip, AND the
- * teleported menu beside it.
- *
- * Both, because the teleport moved the menu out of the group's subtree. Reading
- * only the group — as this did before — made two handlers wrong in the same way:
- * `focusout` treated the trigger → item move as focus LEAVING and closed the menu
- * on the tick it opened, and `pointerdown` treated a press on an item as a press
- * OUTSIDE and closed it before the click could select. The press that arrives
- * first is `pointerdown`, so the selection was lost outright.
+ * A pick. `folder` and `site` are SETS (`store.toggleFolder` / `store.toggleSite`
+ * over a CSV) so they stay open: closing on the first pick would make a second
+ * value a re-open. `sort` and `per-page` are one value each, so the pick answers the
+ * question, the trigger starts printing it, and the group folds — with focus handed
+ * to the trigger, because the pill the reader pressed is about to become invisible.
  */
-function isSortOwnNode(node: Node | null): boolean {
-  if (node === null) return false
-  return (
-    sortGroupEl.value?.contains(node) === true || sortMenuEl.value?.contains(node) === true
-  )
+function selectOption(group: ToolbarGroup, option: ToolbarOption): void {
+  option.select()
+  if (group.collapsible === true && group.multi !== true) collapseGroup(group.key, true)
 }
 
-/** Tabbing out of the menu moves focus to `relatedTarget` — which is outside
- * the control — so the menu must close behind it rather than linger detached.
- *
- * Heard on the GROUP root, not on the trigger or the menu: `focusout` bubbles,
- * so the root sees a move between the trigger and an item as well as a move out,
- * and the `relatedTarget` check tells the two apart. Heard any lower, a probe
- * that dispatches the event on `[data-group="sort"]` itself would never reach it. */
-function onSortFocusOut(event: FocusEvent): void {
-  if (!sortOpen.value) return
-  if (isSortOwnNode(event.relatedTarget as Node | null)) return
-  closeSortMenu(false)
+/** One Escape for the whole strip: focus returns to the trigger of the open group. */
+function onStripKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  const key = expandedKey.value
+  if (key === null) return
+  event.preventDefault()
+  collapseGroup(key, true)
 }
 
+/** Focus leaving the group collapses it, pressed or not — the menu contract this
+ * replaces had the same rule, and it is what makes Tab a way OUT of a disclosure. */
 function onGroupFocusOut(event: FocusEvent, key: string): void {
-  if (key !== 'sort') return
-  onSortFocusOut(event)
+  if (!isExpanded(key)) return
+  const next = event.relatedTarget as Node | null
+  if (next !== null && groupNode(key)?.contains(next) === true) return
+  collapseGroup(key, false)
 }
 
-/** Pointer dismissal. Inside the control (the trigger, or the menu itself) this
- * is a no-op: the click that follows is what selects, and closing here would make
- * that click land on nothing. */
+/** Pointer dismissal. A press inside the open group is the group's own business. */
 function onDocumentPointerDown(event: PointerEvent): void {
-  if (!sortOpen.value) return
-  if (isSortOwnNode(event.target as Node | null)) return
-  closeSortMenu(false)
+  const key = expandedKey.value
+  if (key === null) return
+  if (groupNode(key)?.contains(event.target as Node) === true) return
+  collapseGroup(key, false)
 }
 
+/**
+ * The pills a group shows when it unfolds.
+ *
+ * A SINGLE-VALUE group shows the values it is NOT: its trigger already prints the
+ * current one (`SORT Name` → `Newest first` `Oldest first`), so rendering `Name`
+ * again would offer the reader a button whose only effect is to be already true.
+ * A MULTI-VALUE group (`folder`, `site`) shows the whole set, because its trigger
+ * is a SUMMARY (`Folder: Gallery +1`, `Site: rule34 +1`) rather than one of the
+ * values, and `All` is a real choice that has to stay reachable.
+ */
+function visibleOptions(group: ToolbarGroup): readonly ToolbarOption[] {
+  return group.multi === true ? group.options : group.options.filter((option) => !option.pressed)
+}
+
+/**
+ * Read each unfolding cell's natural width, off the DOM, in one pass.
+ *
+ * Never off a hard-coded table: a site list is the server's `GROUP BY source_site`,
+ * the sort labels come from the catalogue, and `per-page` gains/loses the `All`
+ * sentinel with the store — three lists that change for three unrelated reasons, so
+ * the only honest measurement is the rendered one.
+ *
+ * A closed cell still has a layout: `max-width: 0` does not collapse its CONTENT,
+ * so the inner row keeps its scroll width — which is exactly the number the
+ * `max-width` transition needs, and the reason the lock is `overflow: hidden`
+ * rather than `display: none`.
+ */
+function measureExpandWidths(): void {
+  const strip = stripEl.value
+  if (strip === null) return
+  const next: Record<string, number> = {}
+  let changed = false
+  for (const group of strip.querySelectorAll<HTMLElement>('.gv-group[data-collapsible="true"]')) {
+    const key = group.dataset['group']
+    const inner = group.querySelector<HTMLElement>('.gv-expand__inner')
+    if (key === undefined || inner === null) continue
+    const width = Math.ceil(inner.scrollWidth)
+    next[key] = width
+    if (expandWidths.value[key] !== width) changed = true
+  }
+  for (const key of Object.keys(expandWidths.value)) {
+    if (next[key] === undefined) changed = true
+  }
+  if (changed) expandWidths.value = next
+}
+
+/** The `max-width` target a closed cell animates towards. */
+function expandWidth(key: string): string {
+  return `${expandWidths.value[key] ?? 0}px`
+}
+
+/**
+ * The transition finishing is the only event that tells the overflow cue the row
+ * has stopped moving, so the count it prints is taken after the animation, not
+ * during it. Filtered to `.gv-expand` because every `.gv-btn` colour transition in
+ * the strip bubbles through here too.
+ */
+function onStripTransitionEnd(event: TransitionEvent): void {
+  const target = event.target as Element | null
+  if (target === null || !target.classList.contains('gv-expand')) return
+  measureStripOverflow()
+}
+
+/** Re-read the hover capability when a tablet is docked or a mouse is unplugged. */
+function syncHoverCapability(): void {
+  hoverCapable.value = hoverQuery?.matches === true
+}
 // ── ITEM 5 · THE OVERFLOW CUE ─────────────────────────────────────────────────
 // Measured at 1440x900: `.gv-toolbar` had `scrollWidth 1164` against `clientWidth
 // 1088`, so the `All` per-page button (x = 1453, 36 wide) sat past the clip.
@@ -706,23 +894,118 @@ function onDocumentPointerDown(event: PointerEvent): void {
 // made INTENTIONAL: an attribute that states which edge is cut, and a control
 // that takes the reader there. `ResizeObserver`, never `window.innerWidth` —
 // which is banned project-wide and asserted by 11 suites.
+//
+// ── WHY THIS USED TO LIE, AND WHAT MEASURES IT NOW (2026-11-14) ──────────────
+// Audited on the live app at 1440x900: `scrollWidth 1440` against `clientWidth
+// 1088` — 352px cut, SEVEN buttons clipped — and `data-overflow="none"` with no
+// cue anywhere. The state was not a constant; it was measured ONCE, at mount,
+// when the strip was still empty, and then never again:
+//
+//   · `ResizeObserver` fires on the ELEMENT's box. The strip's box does not change
+//     when its content grows — it is `width: 100%` of the chrome panel — so the
+//     observer was deaf to the one event that matters.
+//   · `scroll` only fires once the reader is already scrolling, which is after the
+//     point the cue exists to prevent, and `resize` does not fire at all when the
+//     strip widens itself.
+//
+// What grows the strip is CONTENT arriving after mount, and it arrives through
+// `groups`: the folder badges gain `(610)`, the site pills appear once
+// `siteCounts` lands, `Fit` joins in Fixed mode. So `groups` is watched — it is a
+// `computed`, so it re-runs exactly when one of those inputs changes and not once
+// per frame — and the measure runs on the tick after the DOM is patched. The
+// final measurement is the WEBFONT one: `Medeo Sans` swapping in from the fallback
+// moves every label 9-26px (the mockup's own note), which can both create and
+// remove overflow, so `document.fonts.ready` gets a measure too.
+//
+// `data-clipped` publishes the COUNT of controls that are not wholly inside the
+// strip's client box, and the cue prints it (`+9 ›`). A count is the honest form
+// of "there is more": a fade alone says an edge is soft, a number says how much of
+// the row the reader has not seen.
 type StripOverflow = 'none' | 'start' | 'end' | 'both'
 
 const stripEl = ref<HTMLElement | null>(null)
 const stripOverflow = ref<StripOverflow>('none')
+const stripClipped = ref(0)
 
 function setStripEl(el: Element | ComponentPublicInstance | null): void {
   stripEl.value = el instanceof HTMLElement ? el : null
 }
 
+/**
+ * Controls that sit wholly outside the visible box, on EITHER side.
+ *
+ * Measured with `getBoundingClientRect()` against the strip's client rect: an
+ * element's own `offsetLeft` is relative to its offset parent, and a rect
+ * intersection is what the reader's eye is doing anyway.
+ *
+ * PILLS INSIDE A CLOSED CELL DO NOT COUNT, and that is the difference between a
+ * number and a lie: a folded set stays mounted at its natural width so it can be
+ * measured (`measureExpandWidths`), clipped by the cell's own `overflow: hidden`,
+ * which means its buttons have real rects far outside the strip while being
+ * invisible. `+9` has to mean nine controls the reader cannot see, not nine
+ * controls plus the ones that are deliberately folded away.
+ *
+ * One `read` per button, no writes between them, so this cannot thrash layout: the
+ * page is already laid out when it is called (mount, scroll, resize, content
+ * change), and reading geometry does not invalidate it.
+ */
+function countClipped(strip: HTMLElement): number {
+  const box = strip.getBoundingClientRect()
+  const left = box.left + strip.clientLeft
+  const right = left + strip.clientWidth
+  let clipped = 0
+  for (const button of strip.querySelectorAll<HTMLElement>('.gv-btn')) {
+    const cell = button.closest('.gv-expand')
+    if (cell !== null && cell.getAttribute('data-open') !== 'true') continue
+    const rect = button.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) continue
+    if (rect.left < left - 0.5 || rect.right > right + 0.5) clipped += 1
+  }
+  return clipped
+}
+
 function measureStripOverflow(): void {
   const strip = stripEl.value
   if (strip === null) return
-  const max = Math.max(0, strip.scrollWidth - strip.clientWidth)
+  // THE CUE'S OWN WIDTH IS NOT OVERFLOW, and leaving it in was a hysteresis: the cue
+  // is the strip's LAST flex child, so rendering it grew `scrollWidth` by its own
+  // ~32px — which kept the row overflowing, which kept the cue up. Measured at
+  // 1440x900 with three folder values picked: `scrollWidth 1119` against `clientWidth
+  // 1088`, of which 32px WAS the cue; without it the row is 1087 and fits.
+  //
+  // Subtracting it makes the decision about the CONTENT, which is what the reader
+  // would see if the affordance were not there, so `none` and the cue's absence are
+  // a stable state instead of a self-fulfilling one.
+  const cue = strip.querySelector<HTMLElement>('.gv-scroll-cue')
+  const ownWidth = cue === null ? 0 : cue.getBoundingClientRect().width
+  const content = Math.max(0, strip.scrollWidth - ownWidth)
+  const max = Math.max(0, content - strip.clientWidth)
   const atStart = strip.scrollLeft <= 0
   const atEnd = strip.scrollLeft >= max
   stripOverflow.value =
     atStart && atEnd ? 'none' : atStart ? 'end' : atEnd ? 'start' : 'both'
+  stripClipped.value = max === 0 ? 0 : countClipped(strip)
+}
+
+/**
+ * The FIRST control of a set says its axis again, in its own accessible name.
+ *
+ * The visible caption is `aria-hidden` (the group carries the same string), so
+ * without this the four `All` buttons would still be four identical names to a
+ * screen reader: `role="group"` names the SET, and a reader who lands on the
+ * button directly — by Tab, by the rotor, by a form-control list — never hears it.
+ * `Density: S`, `Folder: All`, `Site: All` contain the visible label, so WCAG
+ * 2.5.3 (label in name) holds while the axis becomes part of the name.
+ *
+ * Only the first: the rest of a set is a value on an axis that has just been
+ * announced, and repeating `Folder:` on all four would be a sentence read four
+ * times — the same reason the mockup keeps the axis to one control per group.
+ * A single-option group is exempt: its one label IS the axis (`tagged`).
+ */
+function optionAxis(group: ToolbarGroup, index: number): string | undefined {
+  const first = group.options[0]
+  if (index !== 0 || first === undefined || group.options.length < 2) return undefined
+  return `${group.label}: ${first.label}`
 }
 
 function revealStripEnd(): void {
@@ -744,27 +1027,63 @@ function onWindowResize(): void {
 
 let stripObserver: ResizeObserver | null = null
 
+/**
+ * Content, not the box — see the header. `flush: 'post'` so the callback runs
+ * AFTER Vue has patched the DOM the measurement is about; measuring on the
+ * pre-patch tick would read the previous width and publish a stale answer, which
+ * is the defect this whole section exists to close. No extra `nextTick` inside:
+ * `post` already means "the DOM is patched", and stacking a second hop on top
+ * made the republished value arrive one microtask after the test's last await.
+ *
+ * `expandedKey` is watched for the second half of the same claim: unfolding a
+ * group changes the row's width without changing a single entry of `groups`, and a
+ * cue that kept printing the collapsed count while a group was open would be
+ * the same lie in a new place.
+ */
+watch([groups, expandedKey], () => void nextTick(measureExpandWidths), { flush: 'post' })
+watch([groups, expandedKey], measureStripOverflow, { flush: 'post' })
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown)
+  // The hover half of the gate. Guarded because `matchMedia` is not guaranteed in
+  // every environment this component is mounted in, and because the older
+  // `addListener` shape is still what some engines ship.
+  if (typeof window.matchMedia === 'function') {
+    hoverQuery = window.matchMedia(HOVER_QUERY)
+    syncHoverCapability()
+    hoverQuery.addEventListener?.('change', syncHoverCapability)
+  }
   const strip = stripEl.value
   if (strip !== null) {
     strip.addEventListener('scroll', onStripScroll, { passive: true })
     measureStripOverflow()
-    // Content the owner cannot see can change the overflow without any event
-    // that fires here: a folder label gaining its `(610)`, a site appearing, the
-    // `Fit` group arriving in Fixed mode. The observer is the only thing that
-    // hears about all three at once.
+    // Kept even though it cannot see content growth: it is the one thing that
+    // hears the strip's own BOX move (the drawer opening at the mobile
+    // breakpoint, the sidebar toggle at any width), which changes clientWidth
+    // while `groups` stays identical.
     if (typeof ResizeObserver === 'function') {
       stripObserver = new ResizeObserver(measureStripOverflow)
       stripObserver.observe(strip)
     }
   }
   window.addEventListener('resize', onWindowResize)
+  // The pills are measured, not guessed: the first paint is the only moment their
+  // natural widths exist without the collapsed `max-width` in the way.
+  void nextTick(measureExpandWidths)
+  // The webfont is the last thing that can move a label. Guarded because
+  // `document.fonts` is absent in the happy-dom suites, and a rejected
+  // `fonts.ready` on a broken font is not an error worth propagating.
+  if (typeof document.fonts?.ready?.then === 'function') {
+    document.fonts.ready.then(measureStripOverflow, () => undefined)
+    document.fonts.ready.then(measureExpandWidths, () => undefined)
+  }
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   window.removeEventListener('resize', onWindowResize)
+  hoverQuery?.removeEventListener?.('change', syncHoverCapability)
+  hoverQuery = null
   stripEl.value?.removeEventListener('scroll', onStripScroll)
   stripObserver?.disconnect()
   stripObserver = null
@@ -789,16 +1108,73 @@ onBeforeUnmount(() => {
     :aria-label="t('mv.gallery.toolbarLabel')"
     :data-density-width="DENSITY_TARGET_WIDTH[store.density]"
     :data-overflow="stripOverflow"
+    :data-clipped="stripClipped"
+    :data-expanded-group="expandedKey ?? undefined"
+    @keydown="onStripKeydown"
+    @transitionend="onStripTransitionEnd"
   >
-    <div
-      v-for="group in groups"
-      :key="group.key"
-      class="gv-group"
-      role="group"
-      :aria-label="group.label"
-      :data-group="group.key"
-      @focusout="onGroupFocusOut($event, group.key)"
-    >
+    <!--
+      ── VARIANT B: SEGMENTS WITH A REAL DIVIDER AND THE AXIS IN THE ROW ────────
+      Owner, 2026-11-14: «вариант Б с этой… с артиклем мне нравится, я бы его
+      попробовал» — chosen against a mockup of four shapes
+      (`.slim/deepwork/foundation/mockups/toolbar-groups.{html,md}`), where B is the
+      one row with a 1×18px rule between groups and the axis written inline.
+
+      What it fixes, and it is a measured complaint, not a taste one: the strip
+      carried FOUR buttons whose whole label was `All` (folder, kind, site and the
+      page-size sentinel) and nothing in the row said which was which. Reading
+      `FOLDER All │ KIND All │ SITE All │ PER PAGE 30 60 90 All` is the fix: the
+      divider says where a group begins and ends, and the caption in front of its
+      first control says what the group is.
+
+      The caption is a SIBLING of the buttons, never their text. Three suites assert
+      a button's `textContent` is exactly `All` / `30` / `Comics (488)`
+      (`GalleryComicsFolder`, `GalleryUiChromeControls`, `GallerySortMenu`), and a
+      caption folded into the pill would have made every one of those labels a lie.
+      Splitting them also keeps the axis OUT of the hit target, which is what an
+      11px letterspaced caption should be.
+
+      IT IS `aria-hidden`, and that is the whole accessibility design here: the same
+      words are already the group's `aria-label` (`:aria-label="group.label"`), so
+      exposing the span too would make a screen reader say `Folder, group, Folder,
+      All` on every entry. The axis is still AUDIBLE twice over — once as the group's
+      name, and once on the control itself: the first button of each set carries
+      `aria-label="Folder: All"` (`optionAxis`), which is the name a hearing user
+      gets by eye from caption + label together. WCAG 2.5.3 holds, because the
+      visible text is a substring of the accessible name.
+
+      The caption is `aria-hidden` TYPOGRAPHY, so it may be shorter than the group's
+      announced name where the row cannot afford the long form — `Per page` against
+      `Items per page` is the one case, argued at the group itself.
+
+      ONE `tagged` GROUP HAS NO CAPTION: its single control is labelled `Tagged`,
+      which is the axis. See the group.
+
+      Why `v-for` over a `<template>` with the divider as a SIBLING of the group
+      rather than the group's first child: the strip's own `gap: 8px` then spaces
+      the rule evenly on both sides (8 + 1 + 8), where nesting it inside the group
+      would have put 8px on the left and the group's 4px gap on the right — an
+      off-centre line in every one of the seven boundaries.
+    -->
+    <template v-for="(group, index) in groups" :key="group.key">
+      <!-- THE DIVIDER. Decorative by definition: `aria-hidden`, no text, no role. -->
+      <i v-if="index > 0" class="gv-divider" aria-hidden="true"></i>
+      <div
+        class="gv-group"
+        role="group"
+        :aria-label="group.label"
+        :data-group="group.key"
+        :data-collapsible="group.collapsible === true ? 'true' : 'false'"
+        :data-expanded="isExpanded(group.key) ? 'true' : 'false'"
+        @focusout="onGroupFocusOut($event, group.key)"
+        @pointerenter="group.collapsible === true && onGroupPointerEnter($event, group.key)"
+        @pointerleave="group.collapsible === true && onGroupPointerLeave(group.key)"
+      >
+      <span
+        v-if="group.collapsible !== true && group.caption !== ''"
+        class="gv-axis"
+        aria-hidden="true"
+      >{{ group.caption }}</span>
       <!--
         ── THE RESTORED `fx-*` TREATMENT (2026-10-11) ─────────────────────────────
         Two MediaVault classes that live in this build's own token layer
@@ -845,58 +1221,104 @@ onBeforeUnmount(() => {
         colour/plate transition; the second one went with the prism.
       -->
       <!--
-        ITEM 5: the `sort` group is ONE button + a menu, not a button set.
-        Every other group keeps the reference's single-select button set with
-        `aria-pressed` (the minimal change: only `sort` became a menu).
+        FOUR GROUPS UNFOLD IN PLACE: `folder`, `site`, `sort`, `per-page`. Each is one
+        trigger that prints its axis and its value, plus the pills it folded —
+        see `THE COLLAPSING GROUPS` for why this replaced a menu and a fly-out.
+        Everything else keeps the reference's plain single-select button set with
+        `aria-pressed`, and that includes `folder` (four values fit, owner's own
+        conclusion) and `tagged` (one).
       -->
-      <template v-if="group.key === 'sort'">
-        <div :ref="setSortGroupEl" class="gv-sort-wrap">
-          <button
-            :ref="setSortTriggerEl"
-            class="gv-btn"
-            type="button"
-            data-group="sort"
-            :data-value="store.sort"
-            aria-haspopup="menu"
-            :aria-expanded="sortOpen ? 'true' : 'false'"
-            :aria-controls="sortOpen ? SORT_MENU_ID : undefined"
-            @click="toggleSortMenu()"
-            @keydown="onSortTriggerKeydown"
-          >{{ sortLabel }}<svg
-            class="gv-sort-caret"
-            width="10"
-            height="10"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg></button>
+      <template v-if="group.collapsible === true">
+        <!--
+          ONE TRIGGER, AND THE PILLS FOLD OUT OF IT TO ITS RIGHT.
+
+          The trigger carries the axis as the same 11px caption every flat group
+          wears (`SITE`, `SORT`, `PER PAGE`), then the current value, then a caret —
+          so a collapsed row still answers "what is this set to", which is the
+          question the old `All` × 4 strip could not.
+
+          `aria-expanded` + `aria-controls` are the disclosure contract, and
+          `aria-controls` is written ONLY while the cell is open, so it can never
+          point at nothing. `aria-haspopup` is deliberately ABSENT: the pills are
+          `aria-pressed` toggles in the same row, not a menu — the vocabulary the
+          rest of the strip speaks.
+        -->
+        <button
+          class="gv-btn gv-trigger"
+          type="button"
+          :data-group="group.key"
+          :data-value="group.rawValue"
+          :aria-label="`${group.label}: ${group.value}`"
+          :aria-expanded="isExpanded(group.key) ? 'true' : 'false'"
+          :aria-controls="isExpanded(group.key) ? expandId(group.key) : undefined"
+          :title="group.valueTitle"
+          @click="toggleGroup(group.key)"
+          @keydown="onTriggerKeydown($event, group.key)"
+        ><span class="gv-axis" aria-hidden="true">{{ group.caption }}</span><span class="gv-trigger__value">{{ group.value }}</span><svg
+          class="gv-caret"
+          width="10"
+          height="10"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M6 9l6 6 6-6" />
+        </svg></button>
+        <!--
+          THE FOLDING CELL. `max-width` animates from 0 to the measured content
+          width, `overflow: hidden` makes that a real clip rather than a paint
+          effect, and the pills keep their own `flex: none` so they cannot be
+          compressed on the way in. `visibility` is delayed by the transition so a
+          closed set leaves the accessibility tree and the tab order at the END of
+          the collapse, not at the start of it.
+        -->
+        <div
+          :id="expandId(group.key)"
+          class="gv-expand"
+          :data-open="isExpanded(group.key) ? 'true' : 'false'"
+          :style="{ '--gv-expand-w': expandWidth(group.key) }"
+        >
+          <div class="gv-expand__inner">
+            <button
+              v-for="(option, index) in visibleOptions(group)"
+              :key="option.value"
+              class="gv-btn"
+              :style="{ '--i': String(Math.min(index, 6)) }"
+              type="button"
+              :data-group="group.key"
+              :data-value="option.value"
+              :aria-pressed="option.pressed"
+              :title="option.title"
+              @click="selectOption(group, option)"
+            >{{ option.label }}</button>
+          </div>
         </div>
       </template>
       <template v-else>
-      <button
-        v-for="option in group.options"
-        :key="option.value"
-        class="gv-btn"
-        :class="{
-          'fx-spring': group.key === 'density' || group.key === 'grid',
-          'fx-shine': group.key === 'density' && option.pressed,
-        }"
-        type="button"
-        :data-group="group.key"
-        :data-value="option.value"
-        :aria-pressed="option.pressed"
-        :title="option.title"
-        @click="option.select()"
-      >{{ option.label }}</button>
+        <button
+          v-for="(option, index) in group.options"
+          :key="option.value"
+          class="gv-btn"
+          :class="{
+            'fx-spring': group.key === 'density' || group.key === 'grid',
+            'fx-shine': group.key === 'density' && option.pressed,
+          }"
+          type="button"
+          :data-group="group.key"
+          :data-value="option.value"
+          :aria-pressed="option.pressed"
+          :aria-label="optionAxis(group, index)"
+          :title="option.title"
+          @click="option.select()"
+        >{{ option.label }}</button>
       </template>
-    </div>
+      </div>
+    </template>
 
     <!--
       ITEM 5's overflow cue. Last child, `position: sticky`, `right: 0` — so it
@@ -910,17 +1332,26 @@ onBeforeUnmount(() => {
       off those attributes.
 
       Rendered only while an edge is actually cut, so a strip that fits shows no
-      button and no plate.
+      button and no plate — and since 2026-11-14 that condition is the MEASURED
+      one rather than a mount-time opinion (`measureStripOverflow`'s header): at
+      1440x900 the live app published `none` with 352px cut and showed no cue at
+      all.
+
+      IT PRINTS THE COUNT (`+9 ›`), because a fade alone is ambiguous — a soft edge
+      can be a gradient or a cut — while `data-clipped`'s number is the reader's
+      answer to "how much of this row have I not seen". Measured on the same pass,
+      so the number and the fade can never disagree.
     -->
     <button
       v-if="stripOverflow === 'end' || stripOverflow === 'both'"
       class="gv-scroll-cue"
       type="button"
       data-scroll-cue="end"
-      :aria-label="t('mv.gallery.toolbarMore')"
+      :aria-label="stripClipped > 0 ? `${t('mv.gallery.toolbarMore')} · +${stripClipped}` : t('mv.gallery.toolbarMore')"
       :title="t('mv.gallery.toolbarMore')"
       @click="revealStripEnd"
     >
+      <span v-if="stripClipped > 0" class="gv-scroll-cue__count" aria-hidden="true">+{{ stripClipped }}</span>
       <svg
         width="10"
         height="10"
@@ -938,58 +1369,6 @@ onBeforeUnmount(() => {
     </button>
   </div>
 
-  <!--
-    ITEM 5b: the menu is TELEPORTED to `<body>`.
-
-    Inside the strip it was a descendant of `overflow-x: auto`, so it was clipped
-    to a 39px box it could not fit in, AND it enlarged that scroller's vertical
-    overflow range until focusing an item scrolled the whole row out of frame.
-    Neither is reachable from here. The cost of leaving is that this is no longer
-    inside `role="group"` — which is why `isSortOwnNode` counts the menu, and why
-    `aria-controls` matters more than usual: it is now the ONLY thing connecting
-    the trigger to a menu in a different part of the document, and it is set only
-    while the menu exists.
-
-    Motion, not an instant swap (owner, 2026-11-08: «анимацию выдвижения, выбора
-    и сворачивания … оч резкие, сделай их плавнее»). This used to open instantly,
-    and the reason recorded here was screen-reader announcement timing. That risk
-    is handled by the ARIA contract, not by refusing to animate: `role="menu"` /
-    `aria-controls` are set the moment the element mounts (before the 180ms
-    entrance finishes), and the focused item is the caller's own next-tick focus —
-    a short opacity/transform transition neither delays the node nor hides it from
-    the accessibility tree (it is never `display: none` / `visibility: hidden`).
-
-    The motion is opacity + a 4px lift, so nothing reflows and the menu's `fixed`
-    geometry (set inline by `placeSortMenu`) is untouched. Enter is 180ms, leave
-    130ms, both gated in `SettingsToolbar.css`'s single reduced-motion block.
-  -->
-  <Teleport to="body">
-    <Transition name="gv-sort-menu">
-      <div
-        v-if="sortOpen"
-        :id="SORT_MENU_ID"
-        :ref="setSortMenuEl"
-        :style="sortMenuStyle"
-        class="gv-menu"
-        role="menu"
-        :aria-label="t('mv.gallery.groupSort')"
-      >
-      <button
-        v-for="(key, index) in SORT_KEYS"
-        :key="key"
-        :ref="(el) => setSortItemEl(el, index)"
-        class="gv-btn gv-menu-item"
-        type="button"
-        role="menuitemradio"
-        :data-value="key"
-        :aria-checked="store.sort === key ? 'true' : 'false'"
-        :tabindex="index === sortFocusIndex ? 0 : -1"
-        @click="selectSort(key)"
-        @keydown="onSortItemKeydown($event, index)"
-      >{{ sortLabels[key] }}</button>
-      </div>
-    </Transition>
-  </Teleport>
 </template>
 
 <style scoped src="./SettingsToolbar.css"></style>

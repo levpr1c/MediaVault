@@ -1,57 +1,31 @@
 /**
- * ITEM 5 — the sort control is ONE button that opens a menu.
+ * THE COLLAPSING GROUPS — `sort`, `site`, `per-page` — and the strip they live in.
  *
- * The owner's words: «кнопка name newest lastest должна быть кнопкой, а не списком
- * как щас» — the name/newest/oldest control must be a button, not a list. So this
- * suite is about the ARIA STATE MACHINE, not about markup: a menu button that
- * cannot be opened from the keyboard, cannot be escaped, or cannot return focus
- * is worse than the three buttons it replaced, because a sighted user can always
- * reach it with the mouse and a keyboard user cannot reach it at all.
+ * ── WHAT THIS SUITE USED TO BE, AND WHY IT WAS REWRITTEN ─────────────────────
+ * It was `GallerySortMenu`: 46 tests over a `role="menu"` of `menuitemradio`
+ * entries, a focus loop, arrow-key roving, a `fixed` anchor that flipped above the
+ * trigger, a `preventScroll` audit and a set of CSS pins for the panel's material.
+ * The owner deleted that shape by name on 2026-11-14 — «я предлагаю убрать
+ * выпадающее меню, потому что у нас будет новая фича для всех кнопок, где больше
+ * одной штуки» — and `site`'s teleported fly-out with it, because a block that
+ * appears BELOW the row is not what he asked for on a touchscreen laptop.
  *
- * ── WHAT IS MOUNTED, AND WHY THE REAL COMPONENT ───────────────────────────────
- * `SettingsToolbar.vue` itself, over the real store. The alternative — asserting
- * on the template text — cannot tell a working menu from a `<div>` that merely
- * mentions `aria-haspopup`: the wiring being tested here is between a keydown, a
- * focus move, a store write and a persistence write, and only a mounted tree
- * exercises all four.
+ * Every assertion below is therefore about the ONE mechanism that replaced both: a
+ * trigger that prints its axis and its value, and a cell of pills that animates its
+ * own width in the SAME row. The tests that survive unchanged are the ones that
+ * were never about the menu: the group order, the strip's declared overflow, the
+ * reduced-motion gate, and the measured overflow cue.
  *
- * The store fires `load()` from its setup body, so `fetch` is stubbed the same
- * way `GalleryUiChromeControls` stubs it; an unstubbed mount would outlive the
- * test with a real request in flight.
- *
- * ── THE STATE MACHINE, STATED ONCE ────────────────────────────────────────────
- * Six states, two of them per-key:
- *
- *   closed + trigger focused
- *     Enter | Space          → OPEN, focus = the item matching the current sort
- *     ArrowDown              → OPEN, focus = first item
- *     ArrowUp                → OPEN, focus = last item
- *     Escape | Tab           → stays closed
- *
- *   open + an item focused
- *     ArrowDown | ArrowUp    → focus moves one item, WRAPPING at both ends
- *     Home | End             → focus jumps to the first / last item
- *     Enter | Space          → SELECT, close, focus returns to the trigger
- *     Escape                 → close WITHOUT selecting, focus returns
- *     Tab                    → close WITHOUT selecting, focus is NOT stolen
- *     focus leaves the group → close, focus is NOT stolen
- *
- *   open, pointer
- *     click the trigger      → toggle closed
- *     pointerdown outside    → close, focus is NOT stolen
- *     click an item          → SELECT, close, focus returns to the trigger
- *
- * The asymmetry between `Escape` (focus RETURNS) and `Tab` / outside-click
- * (focus is NOT stolen) is the whole of the keyboard contract: a reader who
- * dismissed the menu with Escape must be able to keep typing from the button,
- * and a reader who tabbed away must not be yanked back.
- *
- * ── WHY `menuitemradio` AND NOT `aria-pressed` ─────────────────────────────────
- * The three buttons it replaced each carried `aria-pressed`, which was correct
- * for a toggle button and is NOT correct for an entry in a menu: inside a
- * `role="menu"`, a selectable item is `menuitemradio` + `aria-checked`. Keeping
- * `aria-pressed` on the trigger would announce a button that is permanently
- * "pressed", which is a different claim from "this is the value you picked".
+ * ── WHAT CANNOT BE ASSERTED HERE ────────────────────────────────────────────
+ * Geometry. happy-dom has no layout engine: `scrollWidth` is 0, `getBoundingClientRect`
+ * returns zeros, and no transition runs. So the WIDTH claims (does the row fit, how
+ * many pills are clipped, does the row reflow smoothly) live in
+ * `.slim/deepwork/foundation/tb-expand.mjs`, measured in Firefox against the live
+ * server, with the viewport quoted — and the TIMING and the spring are measured
+ * frame by frame in `.slim/deepwork/foundation/tb-jelly.mjs`, which is where the
+ * "does the overshoot move the row" and "does the gate make it instant" claims come
+ * from. This file holds the CONTRACT: what is announced, what is mounted, what moves
+ * focus, and which stylesheet declarations exist.
  */
 
 import { readFileSync } from 'node:fs'
@@ -63,14 +37,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsToolbar from '../mediavault/views/gallery/ui/SettingsToolbar.vue'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
-import { PREFS_STORAGE_KEY, PREFS_VERSION } from '../mediavault/views/gallery/core/store/prefs'
-import { cssBlock, declaration, atRuleBody } from './galleryCss'
+import { cssBlock, declaration } from './galleryCss'
 
 /**
- * The sheet off disk, not `?raw` — `vitest.config.ts` here does NOT enable
- * `css: true` and Vite's CSS plugin intercepts `?raw`, so an import of it yields
- * an empty string and every assertion below would pass vacuously. Same receipt as
- * `galleryCss.ts`.
+ * The sheet off disk, not `?raw` — `vitest.config.ts` does not enable `css: true`
+ * and Vite's CSS plugin intercepts `?raw`, so an import would yield an empty string
+ * and every CSS assertion below would pass vacuously.
  */
 function readToolbarCss(): string {
   return readFileSync(
@@ -82,11 +54,9 @@ function readToolbarCss(): string {
 let wrapper: VueWrapper | null = null
 
 /**
- * Mount FIRST, then `useGalleryStore()`: the mount creates this test's Pinia
- * and makes it active, so the store call after it returns the SAME instance the
- * component reads. Reversing the two (`useGalleryStore()` before the mount)
- * returns the PREVIOUS test's instance, and every assertion about a selection
- * reads a store the component never wrote to.
+ * Mount FIRST, then `useGalleryStore()`: the mount creates this test's Pinia and
+ * makes it active, so the store call after it returns the SAME instance the
+ * component reads.
  */
 function mountToolbar(): VueWrapper {
   const pinia = createPinia()
@@ -95,56 +65,9 @@ function mountToolbar(): VueWrapper {
   return wrapper
 }
 
-/** Pinia first, so a test can drive the store before the component exists. */
-function withStore(): ReturnType<typeof useGalleryStore> {
-  const pinia = createPinia()
-  setActivePinia(pinia)
-  return useGalleryStore(pinia)
-}
-
 function root(): Element {
   if (wrapper === null) throw new Error('nothing mounted')
   return wrapper.element as Element
-}
-
-/** The `sort` group — `[data-group="sort"]` is the seam two other suites read. */
-function sortGroup(): Element {
-  const group = root().querySelector('[data-group="sort"]')
-  if (group === null) throw new Error('no [data-group="sort"]')
-  return group
-}
-
-function trigger(): HTMLButtonElement {
-  return sortGroup().querySelector('button') as HTMLButtonElement
-}
-
-/**
- * `document`, NOT the wrapper.
- *
- * The menu is TELEPORTED to `<body>`, because `.gv-toolbar` is a scroll
- * container and clipped the menu (the blanking defect — see
- * `ITEM 5b · the menu escapes the strip`). A containment query would have found
- * nothing and every assertion below would have failed vacuously; `document`
- * finds the menu wherever it is, so each of these helpers keeps its meaning
- * before and after the teleport.
- */
-function menu(): HTMLElement | null {
-  return document.querySelector('[role="menu"]')
-}
-
-function items(): HTMLButtonElement[] {
-  return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
-}
-
-/** The strip's own groups, in document order — the "nothing vanished" receipt. */
-function stripGroups(): (string | null)[] {
-  return [
-    ...new Set(
-      [...root().querySelectorAll('[data-slot="toolbar"] [data-group]')].map((g) =>
-        g.getAttribute('data-group'),
-      ),
-    ),
-  ]
 }
 
 function strip(): HTMLElement {
@@ -153,67 +76,93 @@ function strip(): HTMLElement {
   return el as HTMLElement
 }
 
-interface Rect {
-  readonly left: number
-  readonly top: number
-  readonly width: number
-  readonly height: number
+/** One group by key — the seam `data-group` publishes on both the group and its pills. */
+function group(key: string): HTMLElement {
+  const el = root().querySelector(`.gv-group[data-group="${key}"]`)
+  if (el === null) throw new Error(`no group ${key}`)
+  return el as HTMLElement
 }
 
-/**
- * A rect, with `right`/`bottom` derived — the four values the anchor reads.
- * `getBoundingClientRect` returns all zeros in happy-dom, which is exactly why
- * a positional assertion needs a stub to say anything at all.
- */
-function stubRect(el: Element, rect: Rect): void {
-  el.getBoundingClientRect = () =>
-    ({
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-      right: rect.left + rect.width,
-      bottom: rect.top + rect.height,
-      x: rect.left,
-      y: rect.top,
-      toJSON: () => ({}),
-    }) as DOMRect
+function trigger(key: string): HTMLButtonElement {
+  const el = group(key).querySelector('.gv-trigger')
+  if (el === null) throw new Error(`no trigger in ${key}`)
+  return el as HTMLButtonElement
 }
 
-/** The viewport the anchor clamps into. happy-dom reports 0×0 for both. */
-function stubViewport(width: number, height: number): void {
-  Object.defineProperty(document.documentElement, 'clientWidth', { value: width, configurable: true })
-  Object.defineProperty(document.documentElement, 'clientHeight', { value: height, configurable: true })
+/** The value the trigger prints, WITHOUT the axis caption — the collapsed label. */
+function triggerValue(key: string): string {
+  return (trigger(key).querySelector('.gv-trigger__value')?.textContent ?? '').trim()
 }
 
-/** The scroll metrics the overflow cue reads. */
-function stubScrollMetrics(el: Element, metrics: { scrollWidth: number; clientWidth: number }): void {
-  for (const [key, value] of Object.entries(metrics)) {
-    Object.defineProperty(el, key, { value, configurable: true })
-  }
+/** The folding cell: the element whose `max-width` carries the animation. */
+function cell(key: string): HTMLElement {
+  const el = group(key).querySelector('.gv-expand')
+  if (el === null) throw new Error(`no cell in ${key}`)
+  return el as HTMLElement
 }
 
-/** Two renders: `v-if` inserts the menu on one, the anchor writes its style on the next. */
+/** The pills inside a cell — always mounted, clipped while closed (see the CSS). */
+function pills(key: string): HTMLButtonElement[] {
+  return [...cell(key).querySelectorAll<HTMLButtonElement>('.gv-btn')]
+}
+
+function isOpen(key: string): boolean {
+  return trigger(key).getAttribute('aria-expanded') === 'true'
+}
+
 async function settle(view: VueWrapper): Promise<void> {
   await view.vm.$nextTick()
   await view.vm.$nextTick()
 }
 
-/** What a screen reader reads as the selection, in the order it reads the menu. */
-function menuState(): { value: string; checked: boolean }[] {
-  return items().map((item) => ({
-    value: item.getAttribute('data-value') ?? '',
-    checked: item.getAttribute('aria-checked') === 'true',
-  }))
+async function click(el: Element, view: VueWrapper): Promise<void> {
+  ;(el as HTMLElement).click()
+  await settle(view)
 }
 
-async function press(target: Element, key: string): Promise<void> {
-  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-  await wrapper!.vm.$nextTick()
+function key(el: Element, name: string): void {
+  el.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+}
+
+function pointer(el: Element, type: 'pointerenter' | 'pointerleave', pointerType: string): void {
+  el.dispatchEvent(
+    new PointerEvent(type, { bubbles: true, cancelable: true, pointerType }),
+  )
+}
+
+/**
+ * `matchMedia` is the FIRST half of the hover gate (`(hover: hover) and
+ * (pointer: fine)`); the event's own `pointerType` is the second. happy-dom reports
+ * every query as non-matching, so the mouse tests have to say what they mean.
+ */
+function stubHoverCapable(capable: boolean): void {
+  const matches = capable
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      media: query,
+      matches,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  )
+}
+
+/** The viewport the anchor-free strip still measures itself against in one place. */
+function stubScrollMetrics(el: Element, metrics: { scrollWidth: number; clientWidth: number }): void {
+  for (const [name, value] of Object.entries(metrics)) {
+    Object.defineProperty(el, name, { value, configurable: true })
+  }
 }
 
 beforeEach(() => {
   window.localStorage?.clear()
+  // The store fires `load()` from its setup body, so an unstubbed mount outlives the
+  // test with a real request in flight.
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({
@@ -241,588 +190,433 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('ITEM 5 · the sort control is ONE button, not a list of three', () => {
-  it('renders exactly one control in the sort group, labelled with the current value', () => {
+describe('the sort group at rest is ONE trigger that prints axis and value', () => {
+  it('renders no resting pill set — one button, and it says `SORT Name`', () => {
     mountToolbar()
-    const store = useGalleryStore()
 
-    expect(items()).toHaveLength(0) // closed: the options are not in the DOM
-    const buttons = sortGroup().querySelectorAll('button')
-    expect(buttons).toHaveLength(1)
+    expect(triggerValue('sort')).toBe('Name')
+    expect(trigger('sort').querySelector('.gv-axis')?.textContent?.trim()).toBe('Sort')
 
-    const label = (buttons[0] as HTMLElement).textContent ?? ''
-    expect(label).toContain('Name')
-    expect(label).not.toContain('Newest first')
-    expect(label).not.toContain('Oldest first')
-    expect(store.sort).toBe('name')
+    // The alternatives are MOUNTED (they are measured and clipped, never unmounted)
+    // but they are not part of the resting row: the cell is closed.
+    expect(cell('sort').getAttribute('data-open')).toBe('false')
+    expect(pills('sort').map((p) => p.textContent?.trim())).toEqual(['Newest first', 'Oldest first'])
   })
 
-  it('follows the store: changing the value anywhere re-labels the one button', async () => {
+  it('follows the store: changing the value anywhere re-labels the trigger', async () => {
     const view = mountToolbar()
     const store = useGalleryStore()
 
     store.setSort('newest')
-    await view.vm.$nextTick()
+    await settle(view)
 
-    expect(trigger().textContent).toContain('Newest first')
-    expect(sortGroup().querySelectorAll('button')).toHaveLength(1)
+    expect(triggerValue('sort')).toBe('Newest first')
+    // The complementary set followed the value: `Name` is now the alternative.
+    expect(pills('sort').map((p) => p.textContent?.trim())).toEqual(['Name', 'Oldest first'])
   })
 
-  it('carries NO aria-pressed — the selection moved to aria-checked on the items', async () => {
-    const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
-
-    expect(sortGroup().querySelector('[aria-pressed]')).toBeNull()
-    expect(menuState()).toEqual([
-      { value: 'name', checked: true },
-      { value: 'newest', checked: false },
-      { value: 'oldest', checked: false },
-    ])
-  })
-
-  it('keeps the group seam and the strip order the other suites read', () => {
+  it('keeps the group seam every other suite reads', () => {
     mountToolbar()
-    const group = sortGroup()
+    const el = group('sort')
 
-    expect(group.getAttribute('role')).toBe('group')
-    expect(group.getAttribute('aria-label')).toBe('Sort')
-    expect(group.closest('[data-slot="toolbar"]')).not.toBeNull()
+    expect(el.getAttribute('role')).toBe('group')
+    expect(el.getAttribute('aria-label')).toBe('Sort')
+    expect(el.getAttribute('data-collapsible')).toBe('true')
+    expect(el.closest('[data-slot="toolbar"]')).not.toBeNull()
+  })
 
-    const order = [
-      ...new Set([...root().querySelectorAll('[data-slot="toolbar"] [data-group]')].map((g) => g.getAttribute('data-group'))),
-    ]
-    expect(order[0]).toBe('density')
-    expect(order[1]).toBe('sort')
-    expect(order[order.length - 1]).toBe('per-page')
+  it('names the axis in the accessible name, so the trigger is not just `Name`', () => {
+    mountToolbar()
+
+    // `Name` alone is a value on an axis nobody announced. The visible caption is
+    // `aria-hidden` (the group carries the same word), so the trigger's own name has
+    // to contain it — and the visible text is a substring of it (WCAG 2.5.3).
+    expect(trigger('sort').getAttribute('aria-label')).toBe('Sort: Name')
+    expect(trigger('sort').getAttribute('aria-label')).toContain(triggerValue('sort'))
   })
 })
 
-describe('ITEM 5 · the ARIA wiring is honest in both states', () => {
-  it('closed: haspopup + expanded=false, and NO dangling aria-controls', () => {
+describe('the disclosure contract', () => {
+  it('closed: aria-expanded=false and NO dangling aria-controls', async () => {
     mountToolbar()
-    const button = trigger()
 
-    expect(button.getAttribute('aria-haspopup')).toBe('menu')
-    expect(button.getAttribute('aria-expanded')).toBe('false')
-    // A control id pointing at a menu that is not rendered is the same defect
-    // `GalleryUiAccessibilityFloor` records for the sidebar panel: a reference to
-    // an absent element.
-    expect(button.hasAttribute('aria-controls')).toBe(false)
-    expect(menu()).toBeNull()
+    expect(isOpen('sort')).toBe(false)
+    expect(trigger('sort').hasAttribute('aria-controls')).toBe(false)
+    // No menu vocabulary survives anywhere: the pills are `aria-pressed` toggles.
+    expect(trigger('sort').hasAttribute('aria-haspopup')).toBe(false)
+    expect(root().querySelector('[role="menu"]')).toBeNull()
+    expect(root().querySelector('[role="menuitemradio"]')).toBeNull()
   })
 
-  it('open: expanded=true and aria-controls names the menu that EXISTS', async () => {
+  it('open: expanded=true and aria-controls names the cell that EXISTS', async () => {
     const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
+    await click(trigger('sort'), view)
 
-    const id = trigger().getAttribute('aria-controls')
-    expect(trigger().getAttribute('aria-expanded')).toBe('true')
+    const id = trigger('sort').getAttribute('aria-controls')
+    expect(isOpen('sort')).toBe(true)
     expect(id).toBeTruthy()
-    expect(menu()!.id).toBe(id)
-    expect(document.getElementById(id!)!.getAttribute('role')).toBe('menu')
+    expect(cell('sort').id).toBe(id)
+    expect(cell('sort').getAttribute('data-open')).toBe('true')
+    expect(document.getElementById(id!)).toBe(cell('sort'))
   })
 
-  it('the menu is the SORT menu and it is labelled, so a reader knows what opened', async () => {
+  it('the pills unfold INSIDE the row — same group, same strip, nothing teleported', async () => {
     const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
+    await click(trigger('sort'), view)
 
-    expect(menu()!.getAttribute('aria-label')).toBe('Sort')
-    expect(items().map((i) => i.getAttribute('data-value'))).toEqual(['name', 'newest', 'oldest'])
+    expect(cell('sort').closest('.gv-group')).toBe(group('sort'))
+    expect(cell('sort').closest('.gv-toolbar')).toBe(strip())
+    // The defect the old design worked around: a panel outside the strip. Nothing
+    // may be appended to `<body>` by this component any more.
+    expect(strip().parentElement?.querySelector(':scope > .gv-menu')).toBeNull()
+    expect(document.body.querySelector(':scope > .gv-menu')).toBeNull()
+  })
+
+  it('a closed cell is hidden from the accessibility tree and the tab order', () => {
+    // The pills stay MOUNTED so their width can be measured, so the hiding is a
+    // stylesheet fact and is asserted as one (`visibility: hidden`, delayed until
+    // the collapse has finished). A disclosure whose hidden content is still
+    // reachable is a broken disclosure.
+    const open = cssBlock(readToolbarCss(), '.gv-expand')
+    expect(declaration(open, 'visibility')).toBe('hidden')
+    // The delay is the FULL animation now, so a collapsing set stays visible for
+    // every frame it is still painted and leaves the tree on the last one.
+    expect(declaration(open, 'transition')).toContain('visibility 0s linear 280ms')
+
+    const opened = cssBlock(readToolbarCss(), ".gv-expand[data-open='true']")
+    expect(declaration(opened, 'visibility')).toBe('visible')
+  })
+
+  it('the cell animates its own WIDTH, to a measured target, inside 260-320ms', () => {
+    const sheet = readToolbarCss()
+    const open = cssBlock(sheet, '.gv-expand')
+    const closed = cssBlock(sheet, ".gv-expand[data-open='false']")
+
+    // Measured, not guessed: the template writes the px target per group.
+    expect(declaration(open, 'max-width')).toBe('var(--gv-expand-w, 0px)')
+    expect(declaration(closed, 'max-width')).toBe('0px')
+    // 280ms — the long end of the owner's 260-320ms band, so the spring under it has
+    // room to be watched.
+    expect(declaration(open, 'transition')).toContain('max-width 280ms')
+    // `overflow: clip` and not `hidden`: both clip, but `hidden` makes the cell a
+    // scroll container with a `scrollLeft` a stray `scrollIntoView` could move.
+    expect(declaration(open, 'overflow')).toBe('clip')
+    // The inner row is `max-content`, so its scrollWidth is the true content width
+    // rather than the cell's current clamp.
+    expect(declaration(cssBlock(sheet, '.gv-expand__inner'), 'width')).toBe('max-content')
+  })
+
+  /**
+   * THE JELLY, AND WHERE IT IS ALLOWED TO LIVE (owner, 2026-11-14: «сделай
+   * анимацию более желейной и чучок длиннее, как с конца так и сначала»).
+   *
+   * On the BOX a spring is impossible in either direction: opening, an overshooting
+   * `max-width` pushes every group to the right; closing, the target is 0 and a
+   * spring that goes below zero is CLAMPED, which snaps instead of bouncing. So the
+   * box's curve must never exceed its target, and the spring has to be a TRANSFORM.
+   * Both halves are asserted here, because "jelly" without that split is either a
+   * jittering row or no jelly at all.
+   */
+  it('the box curve cannot overshoot, and the pills carry the spring instead', () => {
+    const sheet = readToolbarCss()
+    const box = declaration(cssBlock(sheet, '.gv-expand'), 'transition') ?? ''
+    const inner = declaration(cssBlock(sheet, '.gv-expand__inner'), 'transition') ?? ''
+
+    /** The two y control points of the first `cubic-bezier(a, b, c, d)` in a value. */
+    function yControls(value: string): number[] {
+      const found = /cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)/.exec(value)
+      if (found === null) throw new Error(`no cubic-bezier in: ${value}`)
+      return [Number(found[2]), Number(found[4])]
+    }
+
+    // LAYOUT goes one way and stops: both y control points ≤ 1 means the ramp can
+    // never pass its target, so no neighbouring group is pushed and the overflow
+    // cue's count cannot move twice per open.
+    for (const y of yControls(box)) expect(y).toBeLessThanOrEqual(1)
+
+    // MOTION overshoots and settles — on the transform, which no longer touches
+    // layout, so the overshoot is free and is what makes the row feel elastic.
+    const [y1, y2] = yControls(inner)
+    expect(Math.max(y1!, y2!)).toBeGreaterThan(1)
+    expect(inner).toContain('transform 280ms')
+    expect(declaration(cssBlock(sheet, '.gv-expand__inner'), 'transform'))
+      .toBe('translateX(-28px) scaleX(0.88)')
+    // …and the OPEN state is the un-sprung one, so the contrast is the animation.
+    expect(
+      declaration(cssBlock(sheet, ".gv-expand[data-open='true'] .gv-expand__inner"), 'transform'),
+    ).toBe('none')
+  })
+
+  it('the collapse uses the SAME spring, so it settles instead of snapping', () => {
+    const sheet = readToolbarCss()
+    const inner = cssBlock(sheet, '.gv-expand__inner')
+
+    // The base rule IS the collapsed state: closing animates towards it with its own
+    // transition list, and that list is the springy one — `transform: scaleX` at a
+    // 0.86 target has no floor to clamp, so the end-of-close wobble is real.
+    expect(declaration(inner, 'transition')).toContain('transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)')
+    // The box still lands exactly on 0 and its `visibility` delay is the full
+    // duration, so the set leaves the a11y tree on the last painted frame.
+    expect(declaration(cssBlock(sheet, '.gv-expand'), 'transition')).toContain('visibility 0s linear 280ms')
+  })
+
+  it('the per-pill stagger finishes BEFORE the cell settles', () => {
+    const sheet = readToolbarCss()
+    const pill = cssBlock(sheet, '.gv-expand .gv-btn')
+
+    expect(declaration(pill, 'transition')).toContain('180ms')
+    expect(declaration(pill, 'transition-delay')).toBe('calc(var(--i, 0) * 16ms)')
+
+    // The arithmetic the owner asked for, run here rather than trusted: the live
+    // `site` set is five pills, so the last one starts at 4 × 16 and travels 180ms.
+    // It must land within ~40ms of the cell's 280ms — 244 vs 280 is 36ms.
+    const cellMs = 280
+    const lastPillEnd = 4 * 16 + 180
+    expect(lastPillEnd).toBeLessThanOrEqual(cellMs)
+    expect(cellMs - lastPillEnd).toBeLessThanOrEqual(40)
   })
 })
 
-describe('ITEM 5 · the keyboard state machine', () => {
-  it('Enter opens it on the CURRENT value, not on the first item', async () => {
+describe('hover and tap are two different gestures', () => {
+  it('a MOUSE hovering the group unfolds it, and leaving folds it back', async () => {
+    stubHoverCapable(true)
+    const view = mountToolbar()
+    await settle(view)
+
+    pointer(group('sort'), 'pointerenter', 'mouse')
+    await settle(view)
+    expect(isOpen('sort')).toBe(true)
+
+    pointer(group('sort'), 'pointerleave', 'mouse')
+    await settle(view)
+    // Hover-open is PROVISIONAL: only a press pins.
+    expect(isOpen('sort')).toBe(false)
+  })
+
+  it('a FINGER never hover-opens — it taps, and the click path is the one it takes', async () => {
+    // The owner's own machine: a touchscreen laptop, where the media query reports
+    // the MOUSE as the primary pointer while a finger still fires `pointerenter`.
+    // Without the `pointerType` half of the gate a tap would hover-open and then
+    // never hover-leave, which is the stuck-open popup he objected to.
+    stubHoverCapable(true)
+    const view = mountToolbar()
+    await settle(view)
+
+    pointer(group('sort'), 'pointerenter', 'touch')
+    await settle(view)
+    expect(isOpen('sort')).toBe(false)
+
+    await click(trigger('sort'), view)
+    expect(isOpen('sort')).toBe(true)
+  })
+
+  it('a COARSE pointer does not hover either, even for a synthetic mouse event', async () => {
+    stubHoverCapable(false)
+    const view = mountToolbar()
+    await settle(view)
+
+    pointer(group('sort'), 'pointerenter', 'mouse')
+    await settle(view)
+    expect(isOpen('sort')).toBe(false)
+  })
+
+  it('a press on a hover-opened group PINS it, so leaving does not close it', async () => {
+    stubHoverCapable(true)
+    const view = mountToolbar()
+    await settle(view)
+
+    pointer(group('sort'), 'pointerenter', 'mouse')
+    await settle(view)
+    await click(trigger('sort'), view)
+
+    expect(isOpen('sort')).toBe(true)
+    pointer(group('sort'), 'pointerleave', 'mouse')
+    await settle(view)
+    // «закрепляется» — the press outranks the pointer leaving.
+    expect(isOpen('sort')).toBe(true)
+
+    // …and a second press is the way back out.
+    await click(trigger('sort'), view)
+    expect(isOpen('sort')).toBe(false)
+  })
+})
+
+describe('only one group unfolds at a time', () => {
+  it('opening `per-page` folds `sort`, and vice versa', async () => {
+    const view = mountToolbar()
+
+    await click(trigger('sort'), view)
+    expect(isOpen('sort')).toBe(true)
+
+    await click(trigger('per-page'), view)
+    expect(isOpen('sort')).toBe(false)
+    expect(isOpen('per-page')).toBe(true)
+    expect(strip().getAttribute('data-expanded-group')).toBe('per-page')
+
+    await click(trigger('sort'), view)
+    expect(isOpen('per-page')).toBe(false)
+    expect(isOpen('sort')).toBe(true)
+  })
+
+  it('a hover over a second group also folds the first', async () => {
+    stubHoverCapable(true)
+    const view = mountToolbar()
+    await settle(view)
+
+    await click(trigger('sort'), view)
+    pointer(group('site'), 'pointerenter', 'mouse')
+    await settle(view)
+
+    expect(isOpen('sort')).toBe(false)
+    expect(isOpen('site')).toBe(true)
+  })
+})
+
+describe('picking, dismissing, and where the focus goes', () => {
+  it('a pick folds a single-value group and hands focus BACK to the trigger', async () => {
+    const view = mountToolbar()
     const store = useGalleryStore()
-    store.setSort('oldest')
-    const view = mountToolbar()
 
-    await press(trigger(), 'Enter')
-
-    expect(menu()).not.toBeNull()
-    expect(document.activeElement?.getAttribute('data-value')).toBe('oldest')
-  })
-
-  it('Space opens it too, and the space keypress does not scroll the strip', async () => {
-    const view = mountToolbar()
-    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
-    trigger().dispatchEvent(event)
-    await view.vm.$nextTick()
-
-    expect(menu()).not.toBeNull()
-    // `preventDefault` is the only thing stopping Space from paging the document.
-    expect(event.defaultPrevented).toBe(true)
-  })
-
-  it('ArrowDown opens on the first item and ArrowUp on the last', async () => {
-    const first = mountToolbar()
-    await press(trigger(), 'ArrowDown')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('name')
-    first.unmount()
-    wrapper = null
-
-    mountToolbar()
-    await press(trigger(), 'ArrowUp')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('oldest')
-  })
-
-  it('arrows walk the items and WRAP at both ends', async () => {
-    mountToolbar()
-    await press(trigger(), 'ArrowDown')
-    await press(document.activeElement as Element, 'ArrowDown')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('newest')
-    await press(document.activeElement as Element, 'ArrowDown')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('oldest')
-    await press(document.activeElement as Element, 'ArrowDown')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('name')
-    await press(document.activeElement as Element, 'ArrowUp')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('oldest')
-  })
-
-  it('Home and End jump to the ends', async () => {
-    mountToolbar()
-    await press(trigger(), 'ArrowDown')
-    await press(document.activeElement as Element, 'End')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('oldest')
-    await press(document.activeElement as Element, 'Home')
-    expect(document.activeElement?.getAttribute('data-value')).toBe('name')
-  })
-
-  it('exactly one item is tabbable at a time — the rest leave the tab order', async () => {
-    const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
-
-    const stops = items().map((i) => i.getAttribute('tabindex'))
-    expect(stops.filter((s) => s === '0')).toHaveLength(1)
-    expect(stops.filter((s) => s === '-1')).toHaveLength(2)
-  })
-
-  it('Enter selects the focused item, closes, and hands focus BACK to the trigger', async () => {
-    const view = mountToolbar()
-    const store = useGalleryStore()
-    await press(trigger(), 'ArrowDown')
-    await press(document.activeElement as Element, 'ArrowDown')
-    await press(document.activeElement as Element, 'Enter')
+    await click(trigger('sort'), view)
+    await click(pills('sort')[0]!, view)
 
     expect(store.sort).toBe('newest')
-    expect(menu()).toBeNull()
-    expect(trigger().getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(trigger())
-    expect(trigger().textContent).toContain('Newest first')
+    expect(isOpen('sort')).toBe(false)
+    expect(document.activeElement).toBe(trigger('sort'))
+    expect(triggerValue('sort')).toBe('Newest first')
   })
 
-  it('Space selects exactly like Enter', async () => {
+  it('a pick on `site` does NOT fold it — the set is multi-select', async () => {
     const view = mountToolbar()
     const store = useGalleryStore()
-    await press(trigger(), 'ArrowUp')
-    await press(document.activeElement as Element, ' ')
+    store.$patch({ siteCounts: { rule34: 411, danbooru: 71 } })
+    await settle(view)
 
-    expect(store.sort).toBe('oldest')
-    expect(document.activeElement).toBe(trigger())
+    await click(trigger('site'), view)
+    await click(pills('site').find((p) => p.textContent?.trim() === 'rule34')!, view)
+
+    expect(store.site).toBe('rule34')
+    expect(isOpen('site')).toBe(true)
+    // The trigger is the receipt: it prints the current pick live.
+    expect(triggerValue('site')).toBe('rule34')
   })
 
-  it('a selection is PERSISTED, through the same store action the buttons used', async () => {
+  it('Escape folds the open group and returns focus to its trigger', async () => {
     const view = mountToolbar()
-    await press(trigger(), 'ArrowDown')
-    await press(document.activeElement as Element, 'End')
-    await press(document.activeElement as Element, 'Enter')
+    await click(trigger('sort'), view)
 
-    const stored = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) as string)
-    expect(stored.v).toBe(PREFS_VERSION)
-    expect(stored.sort).toBe('oldest')
-    // And it RESET the page, because the setter is the store's, not a local copy.
-    expect(useGalleryStore().page).toBe(1)
+    key(trigger('sort'), 'Escape')
+    await settle(view)
+
+    expect(isOpen('sort')).toBe(false)
+    expect(document.activeElement).toBe(trigger('sort'))
   })
 
-  it('Escape closes WITHOUT selecting and returns focus to the trigger', async () => {
+  it('a press OUTSIDE folds it, without stealing focus back', async () => {
     const view = mountToolbar()
-    const store = useGalleryStore()
-    await press(trigger(), 'ArrowDown')
-    await press(document.activeElement as Element, 'ArrowDown')
-    await press(document.activeElement as Element, 'Escape')
-
-    expect(store.sort).toBe('name')
-    expect(menu()).toBeNull()
-    expect(document.activeElement).toBe(trigger())
-  })
-
-  it('Escape on the TRIGGER while open closes it, and does not throw', async () => {
-    const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
-    await press(trigger(), 'Escape')
-    expect(menu()).toBeNull()
-  })
-
-  it('Tab closes and does NOT steal the focus it just handed on', async () => {
-    const view = mountToolbar()
-    await press(trigger(), 'ArrowDown')
-    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    ;(document.activeElement as Element).dispatchEvent(event)
-    await view.vm.$nextTick()
-
-    expect(menu()).toBeNull()
-    // No `preventDefault` on Tab is the point: the reader's next stop is theirs.
-    expect(event.defaultPrevented).toBe(false)
-    expect(document.activeElement).not.toBe(trigger())
-  })
-
-  it('focus leaving the group closes it, so Tab cannot walk into a removed menu', async () => {
-    const view = mountToolbar()
-    await press(trigger(), 'ArrowDown')
-    sortGroup().dispatchEvent(
-      new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }),
-    )
-    await view.vm.$nextTick()
-
-    expect(menu()).toBeNull()
-  })
-})
-
-describe('ITEM 5 · pointer dismissal', () => {
-  it('a click on the trigger toggles', async () => {
-    const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
-    expect(menu()).not.toBeNull()
-    await (trigger().click(), view.vm.$nextTick())
-    expect(menu()).toBeNull()
-  })
-
-  it('a pointerdown OUTSIDE the group closes it', async () => {
-    const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
+    await click(trigger('sort'), view)
 
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-    await view.vm.$nextTick()
-    expect(menu()).toBeNull()
+    await settle(view)
+
+    expect(isOpen('sort')).toBe(false)
+    expect(document.activeElement).not.toBe(trigger('sort'))
   })
 
-  it('a pointerdown INSIDE the group — the trigger — does not close it twice', async () => {
+  it('focus leaving the group folds it, so Tab is a way out of a disclosure', async () => {
     const view = mountToolbar()
-    trigger().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-    await view.vm.$nextTick()
-    expect(menu()).toBeNull() // still closed: pointerdown alone never opens
+    await click(trigger('sort'), view)
 
-    await (trigger().click(), view.vm.$nextTick())
-    trigger().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-    await view.vm.$nextTick()
-    expect(menu()).not.toBeNull() // and it does not close behind the click either
-  })
+    group('sort').dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: group('folder') }),
+    )
+    await settle(view)
 
-  it('clicking an item selects it, closes, and returns focus to the trigger', async () => {
-    const view = mountToolbar()
-    const store = useGalleryStore()
-    await (trigger().click(), view.vm.$nextTick())
-
-    ;(items()[2] as HTMLElement).click()
-    await view.vm.$nextTick()
-
-    expect(store.sort).toBe('oldest')
-    expect(menu()).toBeNull()
-    expect(document.activeElement).toBe(trigger())
+    expect(isOpen('sort')).toBe(false)
   })
 })
 
-describe('ITEM 5 · the change was MINIMAL', () => {
-  it('the other single-select groups keep the button set and their aria-pressed', async () => {
+describe('the keyboard reaches the pills', () => {
+  it('Enter and Space toggle, and Space does not page the strip', async () => {
     const view = mountToolbar()
-    await view.vm.$nextTick()
 
-    for (const key of ['density', 'grid', 'folder', 'site', 'per-page']) {
-      const group = root().querySelector(`[data-group="${key}"]`)!
-      const pressed = [...group.querySelectorAll('[aria-pressed]')]
-      expect(pressed.length, `${key} lost its aria-pressed buttons`).toBeGreaterThan(0)
-      expect(pressed.filter((b) => b.getAttribute('aria-pressed') === 'true')).toHaveLength(1)
-    }
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    trigger('sort').dispatchEvent(space)
+    await settle(view)
+    expect(space.defaultPrevented).toBe(true)
+    expect(isOpen('sort')).toBe(true)
+
+    key(trigger('sort'), 'Enter')
+    await settle(view)
+    expect(isOpen('sort')).toBe(false)
   })
 
-  it('density is still the SECOND prism carrier and still a set of toggles', async () => {
+  it('ArrowDown opens the group and steps INTO the first pill', async () => {
+    const view = mountToolbar()
+
+    key(trigger('sort'), 'ArrowDown')
+    await settle(view)
+
+    expect(isOpen('sort')).toBe(true)
+    expect(document.activeElement).toBe(pills('sort')[0])
+  })
+
+  it('every focus() this control performs passes preventScroll', async () => {
+    const view = mountToolbar()
+    const spy = vi.spyOn(HTMLButtonElement.prototype, 'focus')
+
+    key(trigger('sort'), 'ArrowDown')
+    await settle(view)
+
+    // Focusing a pill that sits past the strip's right edge is what scrolls the
+    // row; `preventScroll` is the difference between reaching the pills and losing
+    // the trigger off-screen.
+    expect(spy).toHaveBeenCalled()
+    for (const call of spy.mock.calls) expect(call[0]?.preventScroll).toBe(true)
+  })
+})
+
+describe('the strip', () => {
+  it('keeps the group order three suites agree on', () => {
     mountToolbar()
-    const density = root().querySelector('[data-group="density"]')!
-    expect(density.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1)
+
+    // REORDERED 2026-11-14 by the owner («Densité, Per page, Sort, Grid я бы в самый
+    // конец убрал… поставил Folder по центру»): the four content filters lead, the
+    // four view controls follow, and `per-page` is still last. Collapsing three of
+    // them changed their WIDTH, not their place — except that `site` came forward
+    // with the other content filters.
     expect(
-      density.querySelector('[aria-pressed="true"]')!.classList.contains('fx-shine'),
-    ).toBe(true)
+      [...root().querySelectorAll('[data-slot="toolbar"] [role="group"]')].map((g) =>
+        g.getAttribute('data-group'),
+      ),
+    ).toEqual(['folder', 'kind', 'site', 'tagged', 'sort', 'grid', 'density', 'per-page'])
   })
 
-  it('the sort control stayed in the TOOLBAR — it did not move to the settings page', () => {
-    mountToolbar()
-    expect(sortGroup().closest('[data-slot="toolbar"]')).not.toBeNull()
-    expect(sortGroup().closest('[data-slot="sidebar"]')).toBeNull()
-  })
-
-  it('ships motion, and the sheet still has exactly ONE reduced-motion gate', () => {
-    // The menu used to open instantly and this suite pinned that absence. On
-    // 2026-11-08 the owner asked for the opposite («анимацию выдвижения, выбора и
-    // сворачивания … оч резкие, сделай их плавнее»), so the assertion is now about
-    // the guarantees that make motion safe rather than about no motion:
-    //
-    //   · enter 180ms / leave 130ms — the owner's ranges, on one sheet;
-    //   · the chosen row's plate fades instead of snapping;
-    //   · all of it sits in the block that already existed, so the per-file gate
-    //     count is still 1 (`GalleryUiFxMotionGates` pins exactly that), and
-    //     reduced-motion turns every new transition off.
-    const view = mountToolbar()
-    view.unmount()
-    wrapper = null
-
-    const css = readToolbarCss()
-    expect(css.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).toHaveLength(1)
-
-    expect(declaration(cssBlock(css, '.gv-sort-menu-enter-active'), 'transition')).toContain('180ms')
-    expect(declaration(cssBlock(css, '.gv-sort-menu-leave-active'), 'transition')).toContain('130ms')
-    expect(declaration(cssBlock(css, '.gv-menu-item'), 'transition')).not.toBeNull()
-
-    const gate = atRuleBody(css, '@media (prefers-reduced-motion: reduce)')
-    for (const selector of ['.gv-sort-menu-enter-active', '.gv-sort-menu-leave-active', '.gv-menu-item']) {
-      expect(gate, `${selector} animates under reduced motion`).toContain(selector)
-    }
-  })
-})
-
-/**
- * ITEM 5b — THE BLANKING DEFECT, AND THE CLIPPING BESIDE IT.
- *
- * ── THE MEASUREMENT (Chromium 1440x900, live server on :5050) ─────────────────
- * Closed: the strip renders fully. Opened: the strip's contents VANISH and the
- * menu is not painted either, twice in a row across two captures. Measured
- * values with the menu open:
- *
- *   `.gv-toolbar`  computed `overflow: auto / auto`   rect y = 72..111 (39px)
- *   the menu       `position: absolute`, z-index 30, opacity 1, transform none,
- *                  rect y = 38..145 (112 × 107)
- *   `.gv-toolbar.scrollTop` === 73
- *   `checkVisibility()` true for both; every ancestor opacity 1 / visible /
- *                  no transform / no filter / `contain: none`
- *
- * ── THE TWO CAUSES, BOTH OF THEM STRUCTURAL ───────────────────────────────────
- * 1. `overflow-y` was NEVER DECLARED. `overflow-x: auto` alone does not leave
- *    `overflow-y` at `visible`: per CSS Overflow, when one axis is not
- *    `visible` and the other is, the `visible` one COMPUTES TO `auto`. So the
- *    strip was a two-axis scroll container at 39px tall.
- * 2. The menu sat inside that container. `openSortMenu` focuses a menu item on
- *    the next tick; that item is 73px outside the strip's box, so the browser
- *    scrolled the nearest scrollport to reveal it — and the nearest scrollport
- *    was the strip, whose own content then left its clip box. THAT is the
- *    blanking, and it is a SCROLL, not an opacity/visibility/transform/filter
- *    artefact. The same overflow is what also clipped the 107px menu.
- *
- * ── WHAT happy-dom CAN AND CANNOT PROVE ABOUT IT ─────────────────────────────
- * It CANNOT prove "focusing does not scroll" — there is no layout engine, so no
- * scrollport exists to scroll — and it CANNOT prove "the menu is visible". What
- * it CAN pin is the structure that removes the cause, which is what the
- * assertions below do: the menu is outside the scrolling ancestor, every focus
- * carries `preventScroll`, the strip declares a vertical overflow that is not a
- * scrollport, and the anchor is recomputed on scroll and resize.
- * **The visual confirmation of the blanking itself needs a browser.**
- */
-describe('ITEM 5b · opening the menu cannot blank the strip', () => {
-  it('the menu is teleported OUT of the scrolling ancestor that clipped it', async () => {
-    const view = mountToolbar()
-    await (trigger().click(), view.vm.$nextTick())
-
-    expect(menu()).not.toBeNull()
-    // The defect's own root: the menu was a descendant of `overflow-x: auto`.
-    expect(menu()!.closest('.gv-toolbar')).toBeNull()
-    expect(document.body.contains(menu()!)).toBe(true)
-    // The teleport hands the node to `<body>` directly. VTU stubs the wrapping
-    // `<Transition>` by default, so in this harness the node's parent is the
-    // `<transition-stub>` that sits at body level — either way it is the top of
-    // the document, never the strip.
-    const host = menu()!.parentElement!
-    expect(host === document.body || host.parentElement === document.body).toBe(true)
-  })
-
-  it('EVERY group is still in the strip, with all of its buttons, while the menu is open', async () => {
-    const view = mountToolbar()
-    const before = stripGroups()
-    const paintedBefore = [...root().querySelectorAll('.gv-btn')].length
-
-    await (trigger().click(), settle(view))
-
-    // Not "the menu is present" — the STRIP is unchanged. This is the receipt for
-    // "with the menu open, every toolbar group is still painted and laid out".
-    expect(stripGroups()).toEqual(before)
-    // ITEM 7 added the `tagged` toggle between `site` and `per-page`, and the
-    // art/real pills (`kind`) joined the content filters on 2026-11-10, so this
-    // receipt is 8 groups rather than 6. It is a receipt and not a "nothing
-    // changed" assertion: what it protects is that opening the menu leaves the
-    // STRIP alone, and that every group is still painted while it is open.
-    expect(stripGroups()).toEqual([
-      'density', 'sort', 'grid', 'folder', 'kind', 'site', 'tagged', 'per-page',
-    ])
-    expect([...root().querySelectorAll('.gv-btn')]).toHaveLength(paintedBefore)
-    expect(root().querySelectorAll('[data-slot="toolbar"] [role="group"]')).toHaveLength(8)
-  })
-
-  it('the strip declares a vertical overflow that is NOT a scrollport', () => {
+  it('declares a vertical overflow that is NOT a scrollport', () => {
     const stripRule = cssBlock(readToolbarCss(), '.gv-toolbar')
 
     expect(declaration(stripRule, 'overflow-x')).toBe('auto')
     // Asserted as `hidden`, not as "not auto/scroll": a bare `overflow-x: auto`
     // with `overflow-y` UNSET already computes `overflow-y` to `auto` (CSS
-    // Overflow §3), which is the state the defect was measured in. Only an
-    // explicit declaration changes the computed value, so the pin must be the
-    // value, not the absence of the forbidden ones.
+    // Overflow §3), which is the state the old menu-blanking defect was measured in.
     expect(declaration(stripRule, 'overflow-y')).toBe('hidden')
   })
 
-  it('every focus() the menu performs passes preventScroll', async () => {
-    const view = mountToolbar()
-    const spy = vi.spyOn(HTMLButtonElement.prototype, 'focus')
+  it('still ships exactly ONE reduced-motion gate, and it covers the new motion', () => {
+    const sheet = readToolbarCss()
+    const gates = sheet.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []
 
-    function optionsFor(el: Element): FocusOptions[] {
-      return spy.mock.calls.flatMap((call, i) =>
-        spy.mock.instances[i] === el ? [((call[0] ?? {}) as FocusOptions)] : [],
-      )
-    }
-
-    spy.mockClear()
-    await press(trigger(), 'ArrowDown')
-    const first = document.activeElement as HTMLButtonElement
-    expect(optionsFor(first)).not.toHaveLength(0)
-    expect(optionsFor(first).every((o) => o.preventScroll === true)).toBe(true)
-
-    // Arrow moves, and the Escape that hands focus BACK to the trigger: the
-    // return path scrolls the strip too if it is left bare.
-    spy.mockClear()
-    await press(first, 'ArrowDown')
-    expect(optionsFor(document.activeElement as Element).every((o) => o.preventScroll === true)).toBe(true)
-
-    spy.mockClear()
-    await press(document.activeElement as Element, 'Escape')
-    expect(optionsFor(trigger())).not.toHaveLength(0)
-    expect(optionsFor(trigger()).every((o) => o.preventScroll === true)).toBe(true)
-
-    // …and the selection path, which also returns focus.
-    spy.mockClear()
-    await press(trigger(), 'Enter')
-    await press(document.activeElement as Element, 'Enter')
-    expect(optionsFor(trigger()).every((o) => o.preventScroll === true)).toBe(true)
-
-    spy.mockRestore()
-    view.unmount()
-    wrapper = null
+    expect(gates).toHaveLength(1)
+    const gate = sheet.slice(sheet.indexOf('@media (prefers-reduced-motion: reduce)'))
+    // COLLAPSED = INSTANT EXPAND, and the cell's `visibility` delay is part of the
+    // transition shorthand — removing the transition removes the delay with it.
+    expect(gate).toContain('.gv-expand')
+    expect(gate).toContain('.gv-caret')
+    expect(gate).toMatch(/transition:\s*none\s*!important/)
   })
 })
 
-describe('ITEM 5b · the menu is placed from the trigger, and follows it', () => {
-  const TRIGGER_RECT = { left: 700, top: 72, width: 112, height: 39 }
-  /** The menu's natural box, as Chromium measured it: 112 × 107. */
-  const MENU = { width: 112, height: 107 }
-  /** 39 tall + the 4px gap the anchor puts between trigger and menu. */
-  const FIRST_TOP = `${TRIGGER_RECT.top + TRIGGER_RECT.height + 4}px`
-
-  beforeEach(() => {
-    stubViewport(1440, 900)
-    // happy-dom reports 0 for every layout box, which would make every placement
-    // below collapse onto the 8px edge margin and assert nothing. Stubbed as a
-    // prototype getter because the menu does not exist until it is opened.
-    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(MENU.width)
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(MENU.height)
-  })
-
-  it('is `position: fixed` in the sheet and carries its geometry inline', () => {
-    // happy-dom injects no stylesheet, so `position` is asserted from the sheet
-    // and the geometry from the inline style — the two halves of one decision.
-    expect(declaration(cssBlock(readToolbarCss(), '.gv-menu'), 'position')).toBe('fixed')
-    // `min-width: 100%` HAD to go: at `fixed` with no width, a percentage
-    // resolves against the viewport, so it would have stretched to 1440px.
-    expect(declaration(cssBlock(readToolbarCss(), '.gv-menu'), 'min-width')).toBeNull()
-    expect(declaration(cssBlock(readToolbarCss(), '.gv-menu'), 'top')).toBeNull()
-  })
-
-  it('anchors to the trigger rect on open, below it', async () => {
-    const view = mountToolbar()
-    stubRect(trigger(), TRIGGER_RECT)
-    await (trigger().click(), settle(view))
-
-    expect(menu()!.style.left).toBe('700px')
-    expect(menu()!.style.top).toBe(FIRST_TOP)
-    expect(menu()!.style.width).toBe('112px')
-  })
-
-  it('clamps a menu wider than the viewport instead of hanging off it', async () => {
-    const view = mountToolbar()
-    stubRect(trigger(), TRIGGER_RECT)
-    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 2000, configurable: true })
-    await (trigger().click(), settle(view))
-
-    expect(menu()!.style.width).toBe(`${1440 - 16}px`)
-    expect(menu()!.style.left).toBe('8px')
-  })
-
-  it('re-anchors when the page scrolls', async () => {
-    const view = mountToolbar()
-    stubRect(trigger(), TRIGGER_RECT)
-    await (trigger().click(), settle(view))
-
-    stubRect(trigger(), { left: 200, top: 400, width: 112, height: 39 })
-    window.dispatchEvent(new Event('scroll'))
-    await view.vm.$nextTick()
-
-    expect(menu()!.style.left).toBe('200px')
-    expect(menu()!.style.top).toBe(`${400 + 39 + 4}px`)
-  })
-
-  it('re-anchors when the window resizes', async () => {
-    const view = mountToolbar()
-    stubRect(trigger(), TRIGGER_RECT)
-    await (trigger().click(), settle(view))
-
-    stubRect(trigger(), { left: 40, top: 72, width: 112, height: 39 })
-    window.dispatchEvent(new Event('resize'))
-    await view.vm.$nextTick()
-
-    expect(menu()!.style.left).toBe('40px')
-    expect(menu()!.style.top).toBe(FIRST_TOP)
-  })
-
-  it('flips ABOVE the trigger when there is no room below', async () => {
-    const view = mountToolbar()
-    stubRect(trigger(), { left: 700, top: 800, width: 112, height: 39 })
-    await (trigger().click(), settle(view))
-
-    // 800 + 39 + 4 + 107 = 950 > 900 - 8, so it opens upward instead.
-    expect(menu()!.style.top).toBe(`${800 - 4 - 107}px`)
-  })
-
-  it('closes when the trigger scrolls out from under it, WITHOUT stealing focus', async () => {
-    const view = mountToolbar()
-    stubRect(trigger(), TRIGGER_RECT)
-    await (trigger().click(), settle(view))
-
-    stubRect(trigger(), { left: 700, top: -900, width: 112, height: 39 })
-    window.dispatchEvent(new Event('scroll'))
-    await view.vm.$nextTick()
-
-    expect(menu()).toBeNull()
-    expect(trigger().getAttribute('aria-expanded')).toBe('false')
-    // NOT "focus stays on the item": removing a menu removes the focused element,
-    // so focus falls to `<body>` — as it does in a real browser. What must not
-    // happen is the one steal the control could commit, which is onto the
-    // trigger: that is what `closeSortMenu(true)` does and this is `false`.
-    expect(document.activeElement).not.toBe(trigger())
-  })
-
-  it('a click INSIDE the teleported menu still selects — it is no longer a group descendant', async () => {
-    const view = mountToolbar()
-    const store = useGalleryStore()
-    stubRect(trigger(), TRIGGER_RECT)
-    await (trigger().click(), settle(view))
-
-    const third = items()[2] as HTMLElement
-    third.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-    await view.vm.$nextTick()
-    expect(menu()).not.toBeNull() // the menu owns this press
-
-    third.click()
-    await view.vm.$nextTick()
-    expect(store.sort).toBe('oldest')
-    expect(menu()).toBeNull()
-  })
-})
-
-describe('ITEM 5 · the strip says so when its content overflows', () => {
+describe("the strip says so when its content overflows", () => {
   /** The measurement from the report: 1164 of content in 1088 of strip. */
   const OVERFLOW = { scrollWidth: 1164, clientWidth: 1088 }
 
@@ -843,14 +637,14 @@ describe('ITEM 5 · the strip says so when its content overflows', () => {
     const view = mountToolbar()
     measure(strip(), 0)
     window.dispatchEvent(new Event('resize'))
-    await view.vm.$nextTick()
+    await settle(view)
 
     expect(strip().getAttribute('data-overflow')).toBe('end')
     const cue = strip().querySelector('.gv-scroll-cue') as HTMLButtonElement | null
     expect(cue).not.toBeNull()
     expect(cue!.getAttribute('aria-label')).toBeTruthy()
-    // It carries no `data-group`: `GallerySortMenu` reads the strip's group order
-    // from those, and a scrolling hint is not one of the owner's filter groups.
+    // It carries no `data-group`: it is a navigation affordance for the strip, not
+    // one of the owner's filter groups.
     expect(cue!.hasAttribute('data-group')).toBe(false)
   })
 
@@ -861,7 +655,7 @@ describe('ITEM 5 · the strip says so when its content overflows', () => {
     const scrollTo = vi.fn()
     Object.defineProperty(el, 'scrollTo', { value: scrollTo, configurable: true })
     window.dispatchEvent(new Event('resize'))
-    await view.vm.$nextTick()
+    await settle(view)
 
     ;(el.querySelector('.gv-scroll-cue') as HTMLElement).click()
     await view.vm.$nextTick()
@@ -874,13 +668,60 @@ describe('ITEM 5 · the strip says so when its content overflows', () => {
     const el = strip()
     measure(el, 0)
     window.dispatchEvent(new Event('resize'))
-    await view.vm.$nextTick()
+    await settle(view)
 
     measure(el, OVERFLOW.scrollWidth - OVERFLOW.clientWidth)
     el.dispatchEvent(new Event('scroll'))
-    await view.vm.$nextTick()
+    await settle(view)
 
     expect(el.getAttribute('data-overflow')).toBe('start')
     expect(el.querySelector('.gv-scroll-cue')).toBeNull()
+  })
+
+  /**
+   * THE AUDIT'S DEFECT, 2026-11-14: the live app at 1440x900 published
+   * `data-overflow="none"` with `scrollWidth 1440` against `clientWidth 1088`. The
+   * state was measured once, at mount, while the strip was still empty, and a
+   * `ResizeObserver` on the strip can never hear CONTENT growing inside a
+   * `width: 100%` box.
+   */
+  it('re-measures when the CONTENT grows, not only when the box moves', async () => {
+    const view = mountToolbar()
+    const el = strip()
+    stubScrollMetrics(el, { scrollWidth: 1088, clientWidth: 1088 })
+    Object.defineProperty(el, 'scrollLeft', { value: 0, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await settle(view)
+    expect(el.getAttribute('data-overflow')).toBe('none')
+
+    const store = useGalleryStore()
+    stubScrollMetrics(el, OVERFLOW)
+    store.setGridMode('fixed')
+    await settle(view)
+    await settle(view)
+
+    expect(el.querySelector('[data-group="fit"]')).not.toBeNull()
+    expect(el.getAttribute('data-overflow')).toBe('end')
+    expect(el.querySelector('.gv-scroll-cue')).not.toBeNull()
+  })
+
+  /**
+   * …and unfolding a group changes the row's width without changing a single entry
+   * of `groups`, so the same watch has to cover `expandedKey`.
+   */
+  it('re-measures when a group unfolds', async () => {
+    const view = mountToolbar()
+    const el = strip()
+    stubScrollMetrics(el, { scrollWidth: 1088, clientWidth: 1088 })
+    Object.defineProperty(el, 'scrollLeft', { value: 0, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+    await settle(view)
+    expect(el.getAttribute('data-overflow')).toBe('none')
+
+    stubScrollMetrics(el, OVERFLOW)
+    await click(trigger('site'), view)
+    await settle(view)
+
+    expect(el.getAttribute('data-overflow')).toBe('end')
   })
 })

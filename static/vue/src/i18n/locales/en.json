@@ -972,7 +972,7 @@
       "groupSite": "Site",
       "groupKind": "Type",
       "groupTagged": "Tag filter",
-      "groupPerPage": "Per page",
+      "groupPerPage": "Page",
       "groupPerPageLong": "Items per page",
       "tagged": "Tagged",
       "taggedTitle": "Show only files that carry real tags",

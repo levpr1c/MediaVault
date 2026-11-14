@@ -19,6 +19,9 @@
    so the ROW stays one row at every width and the PAGE never scrolls sideways. It
    is the mechanism todo 14 extends at the mobile breakpoint; adopting it here is
    what makes "no flex-wrap at desktop" achievable at all with seven groups.
+   (Variant B, 2026-11-14, moved the content width from 1440 to 1890 at the same
+   1088 clip; the declarations below did not change, only the arithmetic they carry.
+   The measurement lives in `.slim/deepwork/foundation/tb-measure.mjs`.)
    (`overflow-y` is declared too — not as a behaviour, but to STOP that axis
    being a scrollport at all. See it at the declaration.)
 
@@ -134,6 +137,94 @@
   gap: 4px;
   min-width: 0;
   flex: none;
+}
+
+/* ---------- VARIANT B · THE DIVIDER BETWEEN GROUPS (owner, 2026-11-14) ----------
+   One 1×18px rule per boundary, seven of them, drawn ON the strip's own 8px gap
+   rather than beside it: the rule is a flex child of the STRIP (`SettingsToolbar.vue`,
+   `v-for` over a `<template>`, so it sits between two `.gv-group`s), and both of
+   its neighbours' gaps contribute, so the line lands 8px from the last control of
+   the group before and 8px from the caption of the group after.
+
+   18px tall against the row's 33px buttons: a divider that spans the full button
+   height reads as a table border, and one that spans only the caption's 11px reads
+   as an underline. 18 is the height of neither — it is a separator that belongs to
+   the ROW.
+
+   Neither `--v2c-outline` nor `--v2c-outline-variant` exists in THIS build — the
+   mediavault token layer ships ten `--v2c-*` roles and neither of those is among
+   them (`mediavault/style.css:77-86`), so naming one would have resolved the
+   background to nothing and left seven invisible dividers. What is used instead is
+   a 34% mix of the one token that does exist on both themes: a line, not a stripe.
+
+   Read with NO fallback, like `.gv-btn` (`:172`) reads the same token, and that is
+   not laziness: `MediaVaultTokens` records `v2c-on-surface-variant` as a **bare**
+   read (`MEASURED`) and enumerates every token that ever takes a fallback
+   (`FALLBACK_OF`, nine names). `var(--v2c-on-surface-variant, #9395a6)` would have
+   turned a recorded `bare` into a `fallback` and failed two assertions — for a
+   fallback that can never be used, since the token is declared in `:root` AND
+   overridden in `[data-theme="light"]`.
+
+   It is DECORATION, so it is `aria-hidden` in the markup: no role, no text,
+   nothing for a reader to hear.
+
+   ── THE GUTTER IS 5px, NOT 17px (2026-11-14, twice) ────────────────────────
+   The rule used to sit in the full 8 + 1 + 8 of two strip gaps. Once `folder`
+   became the fourth collapsible group the row was 32px over the clip box at
+   1440x900 (1120 of content in 1088) and that is the ONE number the owner's goal
+   turns on: «the whole point is that the row finally fits with all four closed».
+
+   `margin: 0 -6px` takes 8px back per boundary — 7 × 8 = 56px — because the
+   divider's own margins eat into the two gaps it sits between: 8 − 6 + 1 + 8 − 6 =
+   5px. It is the same 1×18px rule at the same 34% mix; only the air around it is
+   spent, and the caption that follows still starts 5px clear of the line, which is
+   what keeps it reading as a boundary rather than as a leading character. Nothing
+   else in the row moved: not the type, not the padding, not the strip's 8px gap, all
+   of which are pinned by suites.
+
+   This is the second tightening in one day, and both were paid for the same reason:
+   the row has to hold four collapsed triggers AND name a second selected value
+   inside it. Measured after the change, collapsed: **1088/1088** at 1440x900 in the
+   `All` state, and the multi-value states are in the report. */
+.gv-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 -6px;
+  background: color-mix(in srgb, var(--v2c-on-surface-variant) 34%, transparent);
+}
+
+/* ---------- VARIANT B · THE AXIS, WRITTEN IN THE ROW ---------------------------
+   11px / 600 / .09em, uppercase, `--v2c-on-surface-variant` — the same
+   on-surface-variant ink the resting button labels use (5.7:1 dark, 5.9:1 light,
+   `GalleryPagination.css` records the pair), so the caption never competes with the
+   value beside it and never falls under AA.
+
+   NO `font-family`, and that is a constraint rather than an omission:
+   `GalleryUiFontPurity` pins exactly ONE `font-family: inherit` in this file (the
+   form controls'), so the caption simply inherits the row and declares nothing. It
+   must never be given `--font-display` — the owner's ratified split is «Unbounded
+   for headings, not for the writing» (`GalleryUiControlPanelTypography`).
+
+   `line-height: 1` (not 1.2) keeps the caption at 11px tall inside a 38px row so it
+   cannot become the tallest thing in the strip: the row's height is load-bearing
+   for `--gsb-top` and `sidebar-geometry.spec.ts` re-derives the drawer from it.
+   `margin-right: 2px` is on top of the group's 4px gap — 6px between the axis and
+   the first control, which is the mockup's own value and reads as "this label
+   belongs to the control after it, not to the divider before it".
+
+   `white-space: nowrap` so a caption can never be the thing that wraps the row,
+   which `flex-wrap` being undeclared would not prevent on its own. */
+.gv-axis {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--v2c-on-surface-variant);
+  margin-right: 2px;
 }
 
 /* ---------- the button ----------
@@ -271,246 +362,384 @@
    `@media` block instead of two; the two suites that assert the count were updated
    with the removal. */
 @media (prefers-reduced-motion: reduce) {
+  /* `!important` on every declaration here, and it is load-bearing rather than
+     defensive. A media query adds NO specificity: a rule declared further down this
+     sheet is (0,1,0) and LATER, so it would win against a bare `transition: none`
+     in this block and the gate would be a comment. That is not hypothetical — it
+     was measured in Firefox with `reducedMotion: 'reduce'` in an earlier round,
+     when the site fly-out's pills still ran their entrance keyframes and were
+     still at `opacity: 0` on the first frame. The flag is what closes the hole;
+     `mediavault/style.css`'s own gate writes `transition: none !important` for the
+     same reason. */
   .gv-btn {
-    transition: none;
+    transition: none !important;
   }
 
-  /* 2026-11-08: the sort menu's entrance/exit and its row-plate fade. */
-  .gv-sort-menu-enter-active,
-  .gv-sort-menu-leave-active,
-  .gv-menu-item {
-    transition: none;
+  /* 2026-11-14: the folding cell and the trigger's caret. COLLAPSED = INSTANT
+     EXPAND, as the owner asked, and the jelly must NOT resurrect under the gate:
+     `transition: none !important` removes every duration AND every per-pill
+     `transition-delay` with them, so the row is at its final transform, its final
+     opacity and its final width on the first frame — no overshoot, no stagger, no
+     `visibility` delay. The transform's CLOSED value never paints, because the cell
+     is 0 wide and clipped. */
+  .gv-expand,
+  .gv-expand__inner,
+  .gv-expand .gv-btn,
+  .gv-caret {
+    transition: none !important;
   }
 }
 
-/* ---------- ITEM 5 · the sort menu ----------
-   The `sort` group is ONE button + a menu, not a button set (owner 2026-10-14).
+/* ---------- THE COLLAPSING GROUPS (owner, 2026-11-14) ----------
+   Three groups unfold in place: `site`, `sort`, `per-page`. Each is one trigger
+   (`SITE All`, `SORT Name`, `PER PAGE 30`) plus a cell of pills that animates its
+   own width from 0, so the row REFLOWS and nothing is overlaid — the owner's
+   correction of the fly-out this replaces: «нажимаю на кнопку "сайт", и у меня не
+   снизу вылетает такой блок, а у меня справа вот эти кнопочки появляются в
+   тулбаре».
 
-   OPEN / CLOSE / SELECTION MOVE (owner, 2026-11-08: «анимацию выдвижения, выбора
-   и сворачивания … оч резкие, сделай их плавнее»). It used to open instantly and
-   the checked row snapped its plate on. Both now transition, with the same
-   reduced-motion block this file already had — the gate below is extended, not
-   duplicated, so the per-file gate count stays 1 (`GalleryUiFxMotionGates`).
+   The whole interaction and its gates are argued in `SettingsToolbar.vue`
+   (`THE COLLAPSING GROUPS`); this block is the geometry and the paint. */
+.gv-trigger {
+  /* The trigger is the one control that must NOT move while the cell unfolds: it
+     is the axis and the value the reader clicked, and a trigger that grew or slid
+     would make the animation look like the caption detaching from its pills. */
+  flex: none;
+}
 
-   Enter 180ms ease-out (no overshoot: both y control points of
-   `cubic-bezier(0.22, 1, 0.36, 1)` are ≤ 1), leave 130ms ease-in — a closing
-   menu should get out of the way faster than it arrived. The only properties are
-   `opacity` and a 4px `transform`, so the rows stay their 96px line and the
-   `fixed` panel never reflows; geometry is the JS inline style
-   (`placeSortMenu`), which a transform does not touch.
+/* The axis caption INSIDE the trigger, to the same 11px spec as the standalone
+   `.gv-axis` — one typographic voice for every axis in the row, whether it is a
+   caption beside a pill set or a label inside a folded one. `margin-right` is 5px
+   rather than the 6px a caption-plus-gap gets, because the button's own `padding:
+   5px 8px` already carries 8px on that side and the value must not read as a
+   separate control. */
+.gv-trigger .gv-axis {
+  margin-right: 5px;
+}
 
-   The checked entry still reuses the strip's own selected plate
-   (`.gv-btn[aria-pressed='true']`), restated for `aria-checked` — the trigger
-   keeps a menu's vocabulary (`aria-haspopup` / `aria-expanded`) and is never
-   itself painted as a selection, because the value it would claim is not the one
-   it shows.
+/* ---------- THE VALUE: EVERY PICK, AND AN ELLIPSIS ONLY WHEN IT MUST ----------
+   Owner, 2026-11-14: a multi-select trigger that printed `Gallery +1` was rejected
+   on sight — «тут должно быть не +1, а ещё 1 выбор, который был сделан». So the
+   string is the full comma-joined list (built in `folderValueLabel` /
+   `siteValueLabel`) and this rule is only about what happens when it does not fit.
 
-   `position: relative` IS GONE from `.gv-sort-wrap`, because the wrap is no
-   longer the menu's positioning context: the menu is TELEPORTED to `<body>`
-   (ITEM 5b, below). Keeping it would have been a second, dead, positioning
-   context on a wrapper that now holds one button. */
-.gv-sort-wrap {
-  display: inline-flex;
-  align-items: center;
+   `max-width` + `overflow: hidden` + `text-overflow: ellipsis` truncates the END of
+   the list, which is the one shape the owner allowed: earlier names stay whole, the
+   LAST one goes short. A `+n` counter would have needed no CSS at all — and that is
+   the point: this is the space a counter was saving, spent on the answer instead.
+
+   16ch is the budget, and it is measured rather than picked: at 1440x900 the row has
+   ~24px of slack, so a trigger that could grow to `Gallery, Downloads, Comics`
+   (~175px) would push the strip back over its clip box. 16ch shows two ordinary names
+   whole (`Gallery, Downloads` is 18 characters, so it ellipsises at the very end of
+   the second word) and three as `Gallery, Downloads, C…`.
+
+   `min-width: 0` because the span is a flex item inside an `inline-flex` button: without
+   it the automatic minimum size would refuse to shrink and the cap would never bind.
+   The full list is still on `title` (hover) and on the trigger's `aria-label`, which is
+   built from the untruncated string, so nothing is lost — only shortened. */
+.gv-trigger__value {
   min-width: 0;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.gv-sort-caret {
+/* THE CARET, rotated by the disclosure state rather than swapped for a second
+   glyph. 300ms on the cell's own decelerating curve, 20ms longer than the box, so
+   the arrow lands just after the pills have settled instead of racing them. The
+   reduced-motion block below snaps it.
+
+   IT EXISTS ONLY WHILE THE GROUP IS OPEN (owner, 2026-11-14). Four collapsed
+   triggers were spending 14px each on an arrow that pointed at nothing — 56px of a
+   row that cannot afford 56px — while the axis label, the value and the button's own
+   `aria-expanded` already say "this is a control that unfolds". So the arrow is
+   `display: none` at rest and appears with the set it points at.
+
+   NOT ON HOVER, although the brief allowed it: a caret that arrives on hover grows
+   its trigger by 14px, which reflows every group to its right under a stationary
+   pointer and moves `data-clipped` twice per hover. The owner's own rule elsewhere
+   is that nothing may push the neighbouring groups mid-interaction, so the arrow is
+   bound to the EXPANDED state, which is the one state where the row is already
+   scrolling and the extra 14px costs nothing. */
+.gv-caret {
+  display: none;
   margin-left: 4px;
+  flex: none;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* ITEM 5b · WHY THE MENU IS `fixed`, HAS NO `top`/`left`, AND HAS NO `min-width`.
-
-   The menu used to be `position: absolute` at `top: calc(100% + 4px); left: 0`
-   inside `.gv-sort-wrap`, and that was the whole defect. `.gv-toolbar` is a
-   scroll container (`overflow-x: auto` above), so an absolutely-positioned
-   descendant of it is CLIPPED to a box 39px tall that a 107px menu cannot fit
-   in — the menu was never fully painted — and, being an overflowing descendant of
-   a scrollport, it also ENLARGED that scroller's vertical overflow range, which
-   is what let `focus()` scroll the strip and blank the row. Both go away when
-   the menu is a child of `<body>` instead.
-
-   `fixed` rather than `absolute` because `getBoundingClientRect()` reports
-   VIEWPORT coordinates: a fixed box is placed in the same space, so the anchor
-   writes the rect straight out with no scroll offset to add back and none to go
-   stale. `top`/`left` are absent for the same reason — the geometry is decided in
-   JS from the trigger's rect (`placeSortMenu`), and a declarative `top` here
-   would only be a value the inline style immediately overrides.
-
-   `min-width: 100%` HAD TO BE DELETED, not adjusted: at `position: fixed` with no
-   declared width, a percentage resolves against the INITIAL CONTAINING BLOCK —
-   the viewport — so the menu would have stretched to 1440px. The width is now a
-   concrete px value chosen from the natural width and the trigger's own width
-   and clamped to the viewport, which is also what makes it never overflow.
-
-   `z-index: 30` is unchanged in value but now counts from the ROOT stacking
-   context rather than from inside the strip, which is the only place it can
-   count at all: the strip establishes none, so inside the old subtree this value
-   competed only with siblings. */
-/* ---------- the menu's MATERIAL (owner, 2026-11-05) ----------
-   The panel used to be `background: var(--bg)` behind a 1px FULL-STRENGTH
-   `--v2c-primary` outline — the raw accent used as a border, which the project's own
-   token rules never do (the accent is an accent, not a line colour: the silhouette's
-   own edge is an 8% mix, `GalleryChrome.css:92-95`). Floating over the wall, it read
-   as a second design rather than as a plate belonging to this figure.
-
-   So the panel now takes the gallery's ONE floating-plate recipe — the pager card's,
-   token for token (`GalleryPagination.css:114-121`): the surface fill, an 8%-mix
-   hairline, `--radius-md`, and the two-layer `--v2c-shadow` stack. Interior 4px
-   padding plus `12 - 4 = 8` is why the panel's outer arc and each item's 8px arc are
-   CONCENTRIC rather than two arcs at odds — the item radius is `.gv-btn`'s, unchanged.
-
-   OPAQUE, where the pager card is `color-mix(surface 88%)` — and the difference is
-   placement, not taste: that card sits BELOW the wall, in a gutter, so its 12%
-   translucency almost never has a photograph behind it. This menu opens OVER the
-   wall, and 12% of a bright photo through a menu's own text is a legibility bug that
-   a pager can afford and a menu cannot. On the page background the two are within six
-   of 255 per channel (opaque `--v2c-surface` `#1a1c26` vs the composited `#191b24`
-   in dark; `#ffffff` vs `#fefefe` in light), so nothing about the material changes
-   where it does not matter.
-
-   `border-radius` and `background` are the only paint that moved; `position: fixed`,
-   `z-index: 30`, `gap: 2px`, `padding: 4px` and the absent `min-width` are pinned by
-   `GallerySortMenu.test.ts:712-716` and are untouched. */
-.gv-menu {
-  position: fixed;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  border-radius: var(--radius-md, 12px);
-  background: var(--v2c-surface);
-  box-shadow:
-    0 1px 2px var(--v2c-shadow),
-    0 4px 8px var(--v2c-shadow);
+.gv-trigger[aria-expanded='true'] .gv-caret {
+  display: block;
+  transform: rotate(180deg);
 }
 
-/* ENTER / LEAVE — Vue's `<Transition name="gv-sort-menu">` (SettingsToolbar.vue).
-   Timing only; no colour, no box, no z-index, so the material above is unchanged.
-   The enter is a decelerating ease-out that cannot overshoot; the leave is a
-   shorter ease-in so dismissal feels immediate rather than sulky. `will-change`
-   is deliberately absent — two 130-180ms opacity/transform runs on a 107px panel
-   do not need a compositor hint, and a permanent layer would be a paint cost the
-   menu does not earn. */
-.gv-sort-menu-enter-active {
-  transition:
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
+/* ---------- THE FOLDING CELL ----------
+   `max-width` IS MEASURED, NOT GUESSED. The template writes
+   `--gv-expand-w: <content width>px` per group from `measureExpandWidths`, because
+   the conventional `max-width: 9999px` interpolation spends its first 4% doing all
+   the visible movement — for a 372px cell that is a ~26ms jump, which reads as a
+   pop rather than as an unfolding.
 
-.gv-sort-menu-leave-active {
-  transition:
-    opacity 130ms cubic-bezier(0.4, 0, 1, 1),
-    transform 130ms cubic-bezier(0.4, 0, 1, 1);
-}
+   ── WHY THE BOX DOES NOT CARRY THE JELLY, AND THE PILLS DO (2026-11-14) ──────
+   Owner: «сделай анимацию более желейной и чуток длиннее, как с конца так и
+    сначала». A spring on the BOX is not available in either direction, and that is
+   geometry rather than taste:
 
-.gv-sort-menu-enter-from,
-.gv-sort-menu-leave-to {
+     · OPENING, an overshooting `max-width` grows the flex item past its target, so
+       every group to the right of it is pushed ~9% further and pulled back. That is
+       exactly the row jitter the brief forbids, and it also moves the overflow cue's
+       `data-clipped` count twice per open.
+     · CLOSING, the target is 0. A springy curve overshoots BELOW zero on its way in,
+       and `max-width` is a non-negative property: the engine CLAMPS it to 0, so the
+       box lands early and waits. The visible result of putting the spring there is a
+       snap, which is the opposite of what was asked.
+
+   So the box keeps a MONOTONE decelerating ramp (`cubic-bezier(0.22, 1, 0.36, 1)` —
+   both y control points ≤ 1, so it can never exceed its target) over **280ms**, and
+   the spring lives on `transform: scaleX` in `.gv-expand__inner` below, which is
+   layout-free: it can overshoot without moving a neighbour, and `overflow: clip`
+   here decides what is painted. That division is the whole design of this pair of
+   rules: LAYOUT goes one way and stops; MOTION overshoots and settles.
+
+   280ms is the long end of the owner's 260-320ms band, on purpose: the spring's
+   settle is only readable if the ramp under it is long enough to watch, and the
+   caret below runs 300ms so the arrow lands just after the pills do.
+
+   `overflow: clip` rather than `hidden` — both clip, but `hidden` on a flex item
+   that is being measured makes it a scroll container with a `scrollLeft` that a
+   stray `scrollIntoView` could move; `clip` has no scroll origin at all.
+
+   `visibility` is DELAYED on the way out by the FULL duration and immediate on the
+   way in: a collapsing cell stays visible until its last painted frame and only
+   then leaves the accessibility tree and the tab order. Without the delay, a closed
+   set would still be announced and tabbable — an `aria-expanded="false"` disclosure
+   whose content is reachable is a broken disclosure. */
+.gv-expand {
+  flex: none;
+  overflow: clip;
+  max-width: var(--gv-expand-w, 0px);
   opacity: 0;
-  transform: translateY(-4px);
-}
-
-.gv-menu-item {
-  justify-content: flex-start;
-  width: 100%;
-  /* THE SELECTION FADE — this is what the owner saw snap when picking a sort.
-     `.gv-btn` already carries a 0.2s colour list (`:189`); restating it here at
-     180ms on the decelerating curve ties the row's plate to the menu's own
-     entrance, so "the chosen row lights up" and "the menu arrived" read as one
-     motion. Paint only — `background-color`, `border-color`, `color` — so the
-     row's 96px line cannot move. `font-weight: 600` on the checked row is NOT
-     transitioned because weight is not an interpolable property; it flips with
-     the state while the plate it sits on fades in around it. */
+  visibility: hidden;
   transition:
-    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    max-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 280ms;
 }
 
-/* ITEM HOVER — the same 8% primary wash a strip button's hover would need if it had
-   one, and the 22% hairline plus `--v2c-on-surface` ink `.gv-btn:hover` already
-   spends on every control in the strip (`:188`). Only `background` is declared here,
-   because those two properties already arrive from that rule; what a menu row needs
-   and a strip button does not is a FILL, so that the row reads as a hit target
-   across its whole 100% width rather than only at its label. Declared BEFORE the
-   checked rule: both are (0,2,0), so the checked plate must come second or hovering
-   the current sort would strip its own selection.
-
-   The fade is `.gv-btn`'s colour list, narrowed to `background-color` on the row
-   itself (`.gv-menu-item` above) — the row's own transition, not a new effect. */
-.gv-menu-item:hover {
-  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+.gv-expand[data-open='true'] {
+  max-width: var(--gv-expand-w, 0px);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    max-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0s;
 }
 
-/* THE SAME PLATE AS A PRESSED STRIP BUTTON — `aria-checked` is the ONLY thing that
-   paints it, so the visual state and the announced state are one fact (the item is
-   a `menuitemradio`, `SettingsToolbar.vue:935-937`, not a toggle: `aria-checked`,
-   never `aria-selected`).
-
-   Ink on plate, over the menu's own opaque surface: 10.7:1 dark (`#d6d7ff` on
-   `#23253e`) and 8.5:1 light (`#2f31a8` on `#ecedfd`) — the same pair the pager's
-   current page measures, because it is the same pair of tokens. The resting row's
-   label is `--v2c-on-surface-variant` at 5.7:1 dark / 5.9:1 light, and 5.3:1 on the
-   hover wash, so no state of any row is under AA. */
-.gv-menu-item[aria-checked='true'] {
-  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
-  background: var(--v2c-primary-container);
-  color: var(--v2c-on-primary-container);
-  font-weight: 600;
+/* CLOSED MEANS 0px, and the declaration has to be its own rule: the base rule
+   above needs its `var()` to be the OPEN width (it is what the transition lands
+   on), so "closed" cannot be the fallback of the same declaration. */
+.gv-expand[data-open='false'] {
+  max-width: 0px;
 }
 
-/* CHECKED + HOVER — it must stay distinguishable, which means it cannot swap to the
-   hover wash. It stays the plate and the plate deepens: 12% → 18% of the same
-   primary, the same construction the container token is made of, so the row is
-   still "selected" and still answers the pointer. Ink 10.0:1 / 7.9:1. */
-.gv-menu-item[aria-checked='true']:hover {
-  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 18%, transparent);
+/* THE INNER ROW — the pills themselves, at the group's own 4px rhythm. It carries
+   no `overflow`, so its `scrollWidth` is the true content width the trigger's cell
+   animates to. `width: max-content` makes that width independent of the cell's
+   current clamp: without it the row would be squeezed to the cell's 0px and the
+   measured number would be the clamp, not the content.
+
+   ── THE JELLY LIVES HERE (owner, 2026-11-14) ─────────────────────────────────
+   `transform: translateX(-28px) scaleX(0.88)` → `none`, on
+   `cubic-bezier(0.34, 1.56, 0.64, 1)` in BOTH directions, 280ms. Two properties
+   carry the feel and neither touches layout:
+
+     · `translateX(-28px)` makes the set SLIDE out from under the trigger rather than
+       merely widening, and the curve's own ~9.8% overshoot carries it ~2.7px PAST
+       its resting place before it settles — a bounce you can see at 33px tall.
+     · `scaleX(0.88)` squashes the row 12% while it is folded and springs it back;
+       the same overshoot takes it ~1.2% wider than the cell at the peak (≈4px on the
+       343px `site` cell).
+
+   THE PEAK IS DELIBERATELY UNDER ONE PILL'S PADDING. `.gv-btn` carries `padding: 5px
+   8px`, so the last pill has 8px of air on its right; 4px of squeeze plus 2.7px of
+   slide is ≈6.7px — inside it, so the cell's `clip` cuts padding and never a glyph,
+   and the spring reads as a settle rather than as a truncated label. The bleed is
+   ~6px on the live five-site set and it is bounded by the TRANSFORM, not by the
+   cell's width, so a library with twenty sites cannot multiply it.
+
+   THE COLLAPSE USES THE SAME CURVE, which is the other half of the request
+   («как с конца так и сначала»): the row springs back towards 0.88 with the same
+   overshoot, so the end of a close decelerates into a small wobble instead of
+   snapping to a stop. Because the target is a TRANSFORM, the overshoot is not
+   clamped and the bounce is really there — which is exactly what the box above
+   cannot do with `max-width: 0`.
+
+   `transform-origin: left center` because the trigger is on the left: the row must
+   appear to grow OUT OF the control that opened it, not out of its own middle. */
+.gv-expand__inner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  padding-left: 4px;
+  transform-origin: left center;
+  transform: translateX(-28px) scaleX(0.88);
+  opacity: 0;
+  transition:
+    transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-/* FOCUS ON THE CHECKED ROW — the strip's 2px primary ring (`.gv-btn:focus-visible`)
-   would be primary ink on a primary wash. The M3 pair exists for exactly this, so
-   the ring switches to the plate's own ink: 10.7:1 / 8.5:1 instead of two indigos
-   sitting on top of each other. Every other row keeps the shared ring untouched. */
-.gv-menu-item[aria-checked='true']:focus-visible {
-  outline-color: var(--v2c-on-primary-container);
+.gv-expand[data-open='true'] .gv-expand__inner {
+  transform: none;
+  opacity: 1;
 }
 
+/* ---------- THE PER-PILL STAGGER, SHORTENED (owner, 2026-11-14) ----------
+   Each pill arrives on its own 16ms step with a springy curve, so the set unfolds
+   as a wave rather than as one block. `--i` is written per pill by the template and
+   capped at 6 there, so a library with twenty sites cannot turn the tail into a
+   queue.
+
+   THE LADDER IS SIZED TO THE CELL, not to the pill: 180ms of travel starting at
+   `16ms × (n − 1)` means the last of the five live sites finishes at
+   4 × 16 + 180 = **244ms**, i.e. 36ms BEFORE the 280ms cell settles — inside the
+   ~40ms the owner allowed. A longer step or a shorter pill would leave the last
+   pill still moving after the row has stopped, which is the defect the note is
+   here to prevent: a stagger that outlives its container reads as a bug, not as a
+   wave.
+
+   `translateX(-8px)` and not `scale`: the row already squashes as a whole, and a
+   second scale per pill would compound the two into a shimmer. */
+.gv-expand .gv-btn {
+  opacity: 0;
+  transform: translateX(-8px);
+  transition:
+    opacity 180ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition-delay: calc(var(--i, 0) * 16ms);
+}
+
+.gv-expand[data-open='true'] .gv-btn {
+  opacity: 1;
+  transform: none;
+}
 /* ---------- ITEM 5 · THE STRIP'S OVERFLOW CUE ----------
    Measured at 1440x900: `scrollWidth 1164` against `clientWidth 1088`, so the
    `All` per-page button (x = 1453, 36 wide) sat past the clip. Reachable by
-   scrolling and silently not, which is the defect.
+   scrolling and silently not, which is the defect. Re-measured 2026-11-14, after
+   variant B: `scrollWidth 1890` against the same 1088 — 11 of 23 controls clipped
+   at 1440, 17 at 900, 20 at 360.
 
-   The 76px cannot be reclaimed, so the overflow is made INTENTIONAL instead: an
-   opaque plate with a fade on its leading edge, so the cut is visibly a cut and
-   not a rendering mistake, and a button that takes the reader to the end.
+   None of that can be reclaimed here, so the overflow is made INTENTIONAL instead:
+   an opaque plate with a fade on its leading edge, so the cut is visibly a cut and
+   not a rendering mistake, a COUNT of what is out of sight, and a button that takes
+   the reader to the end.
 
-   `position: sticky` + `right: 0` is what makes this an affordance rather than
-   another hidden control — it rides the VISIBLE right edge of the scrolling
-   strip. Sticky resolves against the nearest scrollport, so it needs no
-   `position` on `.gv-toolbar` (which `GalleryUiSurfaceGeometry` pins to none).
+   `position: sticky` is what makes this an affordance rather than another hidden
+   control — it rides the VISIBLE right edge of the scrolling strip. Sticky resolves
+   against the nearest scrollport, so it needs no `position` on `.gv-toolbar` (which
+   `GalleryUiSurfaceGeometry` pins to none).
 
    `align-self: stretch` + zero vertical padding + `border: none` so the cue takes
    the row's existing 33px line height and cannot disturb the 41px the panel
    measures — the strip's height is load-bearing for `--gsb-top`
    (`sidebar-geometry.spec.ts`).
 
-   The fade is `background`, NOT `backdrop-filter`: blurring the strip would have
-   meant a stacking context and a filter over the very surface that clips. */
+   The fade is a pseudo-element's `background`, NOT `backdrop-filter`: blurring the
+   strip would have meant a stacking context and a filter over the very surface that
+   clips. */
 .gv-scroll-cue {
   position: sticky;
-  right: 0;
+  /* `-10px`, so the plate reaches the strip's own 10px vertical inset. The sticky
+     inset resolves against the scrollport's CONTENT box, so `right: 0` left an 11px
+     sliver (1px ring + 10px padding) between the plate and the edge — and content
+     scrolled past the plate showed through it: measured at 1440x900, the tail of the
+     next group printed `se…` to the right of `+11 ›`. The negative inset is tied to
+     `padding: 3px 10px` on `.gv-toolbar` above; if that inset is ever retuned, this
+     number and the `18px` padding below move with it (a stale pair shows as a
+     sliver, not as a broken row). */
+  right: -10px;
   align-self: stretch;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 8px 0 4px;
+  gap: 3px;
+  padding: 0 18px 0 4px;
   border: none;
-  background: linear-gradient(to right, transparent, var(--bg, #121212) 40%);
+  /* THE SILHOUETTE'S OWN FILL, not `--bg` (`GalleryChrome.css:88-90`:
+     `color-mix(surface 88%, transparent)` composited over the page). `--bg` was 7-18
+     per channel darker than the composited fill in the dark theme, so the plate read
+     as a rectangle rented from another surface — visible at 900 as a dark block at
+     the row's right end. Compositing the same 88% over `--bg` here makes the plate
+     and the chrome ONE fill, which is the rule this whole component's header is
+     written against. */
+  background: color-mix(in srgb, var(--v2c-surface) 88%, var(--bg, #121212));
   color: var(--v2c-on-surface-variant);
   cursor: pointer;
+}
+
+/* ---------- THE FADE, OUTSIDE THE BUTTON'S BOX (2026-11-14) ----------
+   It used to be a gradient INSIDE `.gv-scroll-cue`'s own background, which meant the
+   ramp competed with the count for the same ~30px: measured at 1440x900, the clipped
+   `Art` and `danbooru` pills showed THROUGH the cue's leading 40% and the new `+11`
+   read as `All|Ar̶t̶11`.
+
+   A pseudo-element is the fix, and it is the better shape on its own terms: the fade
+   is not part of the control, it is what the control STANDS ON. `left: -26px` puts a
+   26px ramp over the content immediately to the left of the plate, out of the
+   button's flow (there is no `position` on `.gv-toolbar` to stop it — sticky is
+   itself a positioning context, which is why `absolute` resolves against the cue),
+   and it takes no width from the strip. `pointer-events: none` because it is paint,
+   not a hit target: a press on the fade belongs to the pill underneath it.
+
+   26px with the plate OPAQUE from 62%: the outer ~10px keep dissolving a cut noun
+   (a word leaving the row still reads as a word leaving), and the inner ~16px are
+   solid, so no glyph survives beside the count. A ramp that stayed transparent to
+   the very edge left a whole `F` of `FOLDER` floating next to `+17` at 900px, which
+   reads as a typo rather than as an edge.
+
+   The plate's colour, not `--bg`: this sits over the silhouette's fill, and a
+   hard-edged second surface under a sticky control would be the same "two boxes, two
+   borders" defect the strip's header is written against. */
+.gv-scroll-cue::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -26px;
+  width: 26px;
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    color-mix(in srgb, var(--v2c-surface) 88%, var(--bg, #121212)) 62%
+  );
+  pointer-events: none;
+}
+
+/* ---------- THE COUNT THE CUE PRINTS (2026-11-14) ----------
+   `+9`, in the caption's own 11px/600 so the two numbers in the row (this one and
+   the pressed page size) are not mistaken for each other. `font-variant-numeric:
+   tabular-nums` because the value changes as the reader scrolls, and a
+   proportional `9` would shift the whole cue sideways on its way to `8`.
+
+   The plate under it is the cue's own fill (the silhouette's 88% surface), so the
+   number sits on an opaque ground at the right edge — 5.7:1 dark / 5.9:1 light
+   against `--v2c-on-surface-variant`, the same pair every resting label in the
+   strip uses.
+
+   No transition and no animation: this file's single reduced-motion block stays a
+   block about the strip's colour list, and a count that appears with the overflow
+   is information, not decoration. */
+.gv-scroll-cue__count {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .gv-scroll-cue:hover {

@@ -972,7 +972,7 @@
       "groupSite": "Источник",
       "groupKind": "Тип",
       "groupTagged": "Фильтр тегов",
-      "groupPerPage": "На странице",
+      "groupPerPage": "Страница",
       "groupPerPageLong": "Элементов на странице",
       "tagged": "С тегами",
       "taggedTitle": "Показывать только файлы с настоящими тегами",

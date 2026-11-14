@@ -40,6 +40,9 @@ import { computed, type ComponentPublicInstance, type CSSProperties } from 'vue'
 
 import type { GalleryStyleMode } from '@/shared/galleryCardStyle'
 import { isSfwMasked } from '@/shared/sfw'
+import { FALLBACK_CAT_COLORS } from '@/shared/color'
+import { tagChipWash, type ChipTheme } from '@/shared/tagChipStyle'
+import { uiTheme } from '@/shared/themeSource'
 import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/shared/tagSelect'
 
 import { originalUrl, previewUrl } from '../core/data/media'
@@ -231,6 +234,45 @@ const captionLines = computed<number>(() => galleryCaptionLines(stripLines.value
  */
 function slotPaint(slot: PriorityTag): string {
   return `var(--cat-${slot.family}, ${slot.colour ?? 'white'})`
+}
+
+/**
+ * THE TILE CHIP IS THE SIDEBAR CHIP (owner, 2026-11-14: «чипс из сайдбара был
+ * точно такой же, как чипс тега в гриде… точь-в-точь по коду просто идентичны»).
+ *
+ * The paint used to be a CSS formula of the tile's own — `color-mix(… 50%, white)`
+ * over a hardcoded `rgba(6,8,12,0.88)` scrim — while the sidebar went through the
+ * shared `tagChipWash`. Two formulas meant two colours, two contrast floors and
+ * the light-theme bug the owner photographed. There is now ONE call:
+ * `tagChipWash(hex, selected, CHIP_ALPHA, uiTheme)`, the same helper and the same
+ * alpha the sidebar uses, so the pair cannot drift again.
+ *
+ * The BOX stays in CSS (`.gv-chip`): `padding`, `font-size`, `line-height` and
+ * `border-radius` are what `GALLERY_CHIP_ROW_HEIGHT` and the packer reserve, and
+ * this change is about the paint, not the geometry.
+ *
+ * The hex is resolved here because `tagChipWash` parses a colour, and the strip's
+ * `--cat-*` fallback is a CSS variable it cannot read: the seed's hex is used when
+ * the payload has one, else the shared fallback map for the family.
+ */
+function chipPaint(slot: PriorityTag): CSSProperties {
+  const hex = slot.colour ?? FALLBACK_CAT_COLORS[slot.family] ?? '#888888'
+  // ── WHERE THE SIDEBAR'S PAINT IS CORRECT, AND WHERE IT IS NOT ───────────────
+  // The owner asked for the tile chip to be «точь-в-точь» the sidebar chip, and in
+  // `below` it now is: the caption plate is `--v2c-surface`, the ground is a known
+  // token, and the shared helper measures the ink against exactly that.
+  //
+  // `card` and `simple` are a DIFFERENT ground: the chip composites over a 72%
+  // scrim on top of a PHOTOGRAPH, and the photograph can be anything. Measured
+  // with the helper's ink there: 2.59:1 at one chip row and 1.01:1 at four —
+  // because the helper lifts a colour to clear a dark GROUND, while the old
+  // formula mixed 50% toward WHITE, which is what survives an arbitrary photo.
+  // So those two modes keep that formula in CSS, and only the family token is
+  // handed down here. This is not drift: it is the one difference the ground
+  // forces, and `GalleryTileCaptionLegibility.test.ts` measures both paths.
+  if (props.cardStyle !== 'below') return {}
+  const wash = tagChipWash(hex, isTagSelected(slot.tag), 0.12, uiTheme.value)
+  return { color: wash.color, background: wash.background }
 }
 
 /**
@@ -821,7 +863,7 @@ const hitStyle = computed<Record<string, string>>(() => ({
           :title="chip.tag"
           :aria-label="t('mv.gallery.tagToggle', { tag: chip.tag })"
           :aria-pressed="isTagSelected(chip.tag)"
-          :style="{ '--gv-meta-colour': slotPaint(chip) }"
+          :style="{ ...chipPaint(chip), '--gv-meta-colour': slotPaint(chip) }"
           @click.stop="onChipClick(chip.tag)"
         >{{ chip.label }}</button>
       </span>
@@ -1726,6 +1768,10 @@ const hitStyle = computed<Record<string, string>>(() => ({
     explicit `0` rather than deleted so no UA or later legacy port can reintroduce
     one silently, and the contrast floor above is carried by the ink alone.
   */
+  /* The `card` / `simple` ground: a 72% scrim over a photograph, where the ink
+     must survive an ARBITRARY picture, so it is mixed 50% toward white rather
+     than lifted to clear one known token. `below` overrides this inline with the
+     sidebar's own `tagChipWash` paint — see `chipPaint`. */
   color: color-mix(in srgb, var(--gv-meta-colour, white) 50%, white);
   background: color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88));
 
@@ -1874,73 +1920,21 @@ const hitStyle = computed<Record<string, string>>(() => ({
   overflow-wrap: anywhere;
 }
 
-/* ── THE TWO CHIP STATES (2026-11-09) ────────────────────────────────────────
-   The base rule above is the SELECTED state and is byte-identical to what shipped
-   before — legibility transform included, so `GalleryUiAccessibilityFloor`'s 50%
-   assertion still reads the truth. The owner's rule is that an unmarked chip is
-   «цвет МЕНЕЕ насыщенный», so REST overrides exactly one declaration: the ratio the
-   ink is mixed toward white. 34% instead of 50% keeps the hue recognisable while
-   reading as "not chosen", and `background` follows automatically because it is a
-   `currentColor` mix — so the wash pales with the label instead of dimming it.
+/* ── THE CHIP'S NON-COLOUR CUES (2026-09) ────────────────────────────────────
+   Both STATES — rest and selected — are painted by `chipPaint()` through the same
+   `tagChipWash` the sidebar uses, so the two chips are the same colour by
+   construction rather than by matching two CSS formulas (owner, 2026-11-14).
 
-   Contrast is IMPROVED by the move (more white in the ink = more luminance on the
-   dark plate), which is why the rest state needs no floor of its own here; the
-   numbers on the shared side live in `shared/tagChipStyle.ts`.
-
-   `[aria-pressed]` is the state carrier, and the ring plus 700 below are TWO
-   non-colour signals — the hard rule that colour is never the only cue. Same pair
-   the sidebar's chip already uses, so the wall and the panel agree. */
-.gv-chip:not([aria-pressed='true']) {
-  color: color-mix(in srgb, var(--gv-meta-colour, white) 26%, white);
-}
-
+   What stays here is everything that is NOT colour, because it is what makes the
+   state readable without it: the ring, the weight. `[aria-pressed]` is the state
+   carrier, and the ring plus 700 are two independent cues — colour is never the
+   only one. */
 .gv-chip[aria-pressed='true'] {
   box-shadow: 0 0 0 1px currentColor;
   font-weight: 700;
 }
 
-/* ── THE LIGHT THEME'S COUNTERPART (2026-11-14) ──────────────────────────────
-   The owner, on the light theme: «такой обводка у тегов, она чёрная… по-моему, она
-   должна быть другой: чёрная для чёрной темы, белая для белой». The chip's ink was
-   a fixed mix TOWARD WHITE in both themes, so on a light plate it painted a pale
-   label inside a darker halo — the "black outline". Nothing about the chip knew the
-   theme existed.
 
-   ⚠ SCOPED TO `below`, NOT TO EVERY `.gv-chip`, and that is the whole reasoning:
-   `below` is the ONE mode whose plate follows the theme — the rule above at `:1641`
-   repaints `.gv-meta` as `var(--v2c-surface)`, which is `#ffffff` in the light block
-   of `mediavault/style.css`. In `card` and `simple` the plate is the FIXED black
-   scrim of `.gv-meta` (`:1505`, `rgba(0,0,0,0.72)` over the photograph), identical
-   in both themes because it is darkening an image rather than painting a surface.
-   Darkening the ink there would put ~2:1 black-on-black on 90 tiles per page — a
-   regression dressed as a theme fix. A `[data-theme='light'] .gv-chip` rule with no
-   `below` in it would do exactly that, so the selector states the plate it is
-   correcting.
-
-   THE MOVE IS MIRRORED, NOT RETUNED: the same two fractions (50% selected, 26% at
-   rest) mix toward BLACK instead of toward white, and the wash follows
-   `currentColor` automatically, compositing over the light plate at the same 12%.
-   Geometry is untouched on purpose — neither rule declares `padding`, `font-size`,
-   `line-height`, `border-radius` or `margin`, so the chip stays the measured 18px
-   box the packer reserved (`GALLERY_CHIP_ROW_HEIGHT`, and
-   `__tests__/GalleryTileChipSidebarGeometry.test.ts` still pins it).
-
-   THE RING SURVIVES BECAUSE IT IS `currentColor`: `box-shadow: 0 0 0 1px
-   currentColor` above needs no counterpart — it is light on the dark plate and dark
-   on the light one, which is the same statement the owner made about the outline.
-   The `font-weight: 700` half of the selected state is likewise inherited.
-
-   No transition is added here, so there is nothing to gate on reduced motion: the
-   theme swap is the page-wide cross-fade every build already runs
-   (`--theme-transition`, gated in `style.css`). */
-[data-theme='light'] .gv-tile[data-card-style='below'] .gv-chip {
-  color: color-mix(in srgb, var(--gv-meta-colour, black) 50%, black);
-  background: color-mix(in srgb, currentColor 12%, var(--v2c-surface, #ffffff));
-}
-
-[data-theme='light'] .gv-tile[data-card-style='below'] .gv-chip:not([aria-pressed='true']) {
-  color: color-mix(in srgb, var(--gv-meta-colour, black) 26%, black);
-}
 
 /* A chip is focusable, so it needs its own ring — the tile's is on the tile. */
 .gv-chip:focus-visible {

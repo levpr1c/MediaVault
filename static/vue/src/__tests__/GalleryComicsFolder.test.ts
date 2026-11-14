@@ -282,23 +282,41 @@ describe('the chip persists, through the same `oneOf(...) ?? fallback` guard', (
 })
 
 describe('the toolbar renders the fourth chip', () => {
-  it('is a Comics button in the folder group, after Downloads', () => {
+  /**
+   * The PILLS, not every button in the group. Since 2026-11-14 `folder` is a
+   * DISCLOSURE like `site`/`sort`/`per-page`: the group holds a trigger that prints
+   * `Folder: All` plus the four pills it unfolds, and the trigger is a `button` with
+   * `data-group="folder"` of its own. A bare `group.querySelectorAll('button')` now
+   * reads the trigger first, which is why both lists below are scoped to the cell.
+   */
+  function folderPills(group: Element): HTMLButtonElement[] {
+    return [...group.querySelectorAll<HTMLButtonElement>('.gv-expand .gv-btn')]
+  }
+
+  it('is a Comics pill in the folder group, after Downloads', () => {
     mountToolbar()
 
-    const group = (wrapper?.element as Element).querySelector('[data-group="folder"]')
+    const group = (wrapper?.element as Element).querySelector('.gv-group[data-group="folder"]')
     expect(group).not.toBeNull()
-    expect([...(group as Element).querySelectorAll('button')].map((b) => b.dataset['value'])).toEqual([
+    expect(folderPills(group!).map((b) => b.dataset['value'])).toEqual([
       'all',
       'gallery',
       'downloads',
       'comics',
     ])
+    // The trigger is the collapsed readout and shows the value, never the count —
+    // the counts are ~140px the row cannot spend on a control nobody is choosing
+    // between (see `folderValueLabel`). It still names its axis.
+    const trigger = group!.querySelector('.gv-trigger')!
+    expect(trigger.querySelector('.gv-axis')?.textContent?.trim()).toBe('Folder')
+    expect(trigger.querySelector('.gv-trigger__value')?.textContent?.trim()).toBe('All')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('labels it from `mv.gallery.folderComics`, which exists in BOTH locales', () => {
-    const labels = [...mountToolbar().element.querySelectorAll('[data-group="folder"] button')].map(
-      (b) => b.textContent?.trim(),
-    )
+    const labels = folderPills(
+      mountToolbar().element.querySelector('.gv-group[data-group="folder"]')!,
+    ).map((b) => b.textContent?.trim())
 
     // Both catalogues carry the key (the parity suite holds the two key sets
     // identical; this is the gallery's own read of it), and the rendered chip is

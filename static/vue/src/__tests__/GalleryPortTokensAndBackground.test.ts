@@ -163,6 +163,20 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-fx-in',
   '--gv-fx-shrink',
   '--gv-fx-blur-delay',
+  // ── THE BOX MORPH (2026-11-14) ─────────────────────────────────────────────
+  // `--gv-from-pos` / `--gv-from-shape` are written PER TILE by `ui/GalleryGrid.vue`'s
+  // `tileStyle()` from `TransitionSlot.fromPlacement` — the box the card is leaving,
+  // as a `translate` pair and a `scale` pair. `ui/GalleryGrid.vue`'s two box keyframes
+  // read them on `.gv-tile` during `morph`.
+  //
+  // `--gv-ease-shape` (the size leg's curve) is written once on the wall by
+  // `gridTransitionVars()`. Both box legs share `--gv-morph` — one clock is the
+  // invariant that keeps the pack from overlapping — and only the CURVE differs: the
+  // size overshoots ~3 % and settles back, which is the tail the owner asked for
+  // («с таким хвостом»).
+  '--gv-from-pos',
+  '--gv-from-shape',
+  '--gv-ease-shape',
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',
@@ -170,6 +184,27 @@ const RUNTIME_WRITTEN = new Set([
   '--gsb-top',
   '--gsb-left',
   '--gsb-bottom',
+  // ── THE PER-PILL STAGGER INDEX (2026-11-14) ────────────────────────────────
+  // `--i` is written PER PILL by `ui/SettingsToolbar.vue`'s template
+  // (`:style="{ '--i': String(Math.min(index, 6)) }"`) and read once by
+  // `SettingsToolbar.css`: `.gv-expand .gv-btn { transition-delay: calc(var(--i, 0) * 16ms) }`.
+  // It is an ORDINAL, not a measurement — it only decides when that pill's 180ms
+  // travel starts, and the `0` fallback means a missing value makes a pill arrive
+  // WITH the row instead of late. Capped at 6 in the writer, so the ladder cannot
+  // grow a tail on a library with more sites than one cell can hold.
+  '--i',
+  // ── THE FOLDING CELL'S MEASURED WIDTH (2026-11-14) ─────────────────────────
+  // `--gv-expand-w` is written PER GROUP by `ui/SettingsToolbar.vue`'s template
+  // (`:style="{ '--gv-expand-w': expandWidth(group.key) }"`) and read twice by
+  // `SettingsToolbar.css` — the closed `max-width: 0px` and the open
+  // `max-width: var(--gv-expand-w, 0px)`. It is a MEASUREMENT, not a design token:
+  // `measureExpandWidths` reads each cell's own `scrollWidth` after mount, after a
+  // `groups` change and after the webfont lands, because the three lists that
+  // fill those cells (sites from the server, sort labels from the catalogue,
+  // the page-size ladder) change for three unrelated reasons. A hard-coded value
+  // would be wrong on the first library it met; the `0px` fallback means a cell
+  // that was never measured stays closed rather than jumping open at full width.
+  '--gv-expand-w',
 ])
 
 /** Tokens that are still genuinely unresolved — a documented, reported debt. */

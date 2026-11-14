@@ -1,6 +1,6 @@
 """Генерация и кэширование превью изображений и видео.
 
-Экспорт: get_thumbnail, get_thumbnail_async
+Экспорт: get_thumbnail, get_thumbnail_async, get_thumbnail_blurred
 """
 
 import hashlib
@@ -11,13 +11,16 @@ import sqlite3
 import subprocess
 import time
 
-from PIL import Image
+from PIL import Image, ImageFilter
 from sqlalchemy import text
 
 import app.state
 
 from ..config import (
     _DB_PATH,
+    _THUMB_BLUR_LONG,
+    _THUMB_BLUR_Q,
+    _THUMB_BLUR_RADII,
     _THUMB_LARGE,
     _THUMB_LONG,
     _THUMB_Q_CROPPED,
@@ -129,6 +132,124 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
         return None
 
 
+# ── Размытый вариант: тот же кроп, свой файл в кэше ──
+
+
+def blur_cache_key(filepath: str, radius: int) -> str:
+    """Идентичность блюр-варианта в `thumbnail_cache` — НИКОГДА не острый.
+
+    `thumbnail_cache.path` — первичный ключ, поэтому в него кладётся md5 от строки,
+    которая НАЗЫВАЕТ радиус: `blur=16` не может ни прочитать, ни перезаписать острую
+    миниатюру. Это и есть требование «blur — часть идентичности кэша, а не
+    пост-обработка готового файла»: острые байты производятся ровно тем же кодом,
+    что и раньше, и не зависят от того, спрашивал ли кто-нибудь когда-нибудь дефокус.
+    """
+    return f'{filepath}#blur{radius}'
+
+
+def _blur_and_shrink(img: Image.Image, radius: int) -> Image.Image:
+    """Уменьшить, ПОТОМ размыть: размытие уничтожает детали, файл должен быть мал.
+
+    Порядок не косметический. Размытие после уменьшения стоит O(пикселей маленькой
+    картинки); уменьшение после размытия пришлось бы делать по полному превью и
+    сохранило бы от него только средние значения. Геометрия кропа к этому моменту
+    уже произведена вызывающим — здесь меняется только масштаб.
+    """
+    img = img.convert('RGB')
+    long_edge = max(img.size)
+    if long_edge > _THUMB_BLUR_LONG:
+        ratio = _THUMB_BLUR_LONG / long_edge
+        img = img.resize(
+            (max(1, round(img.size[0] * ratio)), max(1, round(img.size[1] * ratio))),
+            Image.Resampling.LANCZOS,
+        )
+    return img.filter(ImageFilter.GaussianBlur(radius))
+
+
+def _make_blurred_thumbnail_bytes(filepath: str, radius: int) -> bytes | None:
+    """AVIF-байты размытого превью: кроп как у острого, затем Гаусс + уменьшение.
+
+    Кроп берётся у `_prepare_image_thumb` — единственной реализации — поэтому
+    отданная пропорция совпадает с пропорцией острого превью, и `object-fit: cover`
+    на плитке ведёт себя одинаково для обоих файлов. Видео получает кадр тем же
+    путём, что и острое превью (ffmpeg, без кропа), и размывается уже он.
+    """
+    ext = os.path.splitext(filepath)[1].lower()
+    try:
+        t0 = time.time()
+        if ext in _VIDEO_EXTS:
+            frame = _make_thumbnail_bytes(filepath)
+            if not frame:
+                return None
+            img = Image.open(io.BytesIO(frame))
+        else:
+            img = Image.open(filepath)
+            img, _ = _prepare_image_thumb(img)
+        img = _blur_and_shrink(img, radius)
+        buf = io.BytesIO()
+        img.save(buf, 'AVIF', quality=_THUMB_BLUR_Q)
+        data = buf.getvalue()
+        log.debug(
+            '_make_blurred_thumbnail',
+            path=filepath,
+            radius=radius,
+            width=img.size[0],
+            height=img.size[1],
+            bytes=len(data),
+            time=time.time() - t0,
+        )
+        return data
+    except Exception as e:
+        log.debug('_make_blurred_thumbnail ERROR', path=filepath, radius=radius, error=e)
+        return None
+
+
+# ── Кэш: чтение/запись одной пары функций, ключ — параметр ──
+
+
+def _cache_read(cache_key: str, file_mtime: int, *, path: str) -> bytes | None:
+    """Строка `thumbnail_cache` по ключу, если её mtime совпадает с файлом."""
+    if not os.path.exists(_DB_PATH):
+        return None
+    h = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
+    try:
+        conn = sqlite3.connect(_DB_PATH, timeout=30)
+        try:
+            row = conn.execute(
+                'SELECT data, mtime FROM thumbnail_cache WHERE path = ?',
+                [h]
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception as e:
+        log.debug('_thumbnail cache read error', path=path, error=e)
+        return None
+    if row is None:
+        log.debug('_thumbnail CACHE MISS', path=path, key=cache_key)
+        return None
+    if row[1] != file_mtime:
+        log.debug('_thumbnail CACHE STALE', path=path, row=row[1], file_mtime=file_mtime)
+        return None
+    log.debug('_thumbnail CACHE HIT', path=path, key=cache_key, thumb_bytes=len(row[0]))
+    return row[0]
+
+
+def _cache_write(cache_key: str, file_mtime: int, data: bytes, *, path: str) -> None:
+    """`INSERT OR REPLACE` строки кэша; ошибка БД не фатальна — байты уже есть."""
+    h = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
+    try:
+        conn = sqlite3.connect(_DB_PATH, timeout=30)
+        conn.execute(
+            'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
+            [h, sqlite3.Binary(data), file_mtime]
+        )
+        conn.commit()
+        conn.close()
+        log.debug('_thumbnail SAVED TO DB', path=path, key=cache_key, thumb_bytes=len(data))
+    except Exception as e:
+        log.debug('_thumbnail db write error', path=path, error=e)
+
+
 def get_thumbnail(filepath: str) -> bytes | None:
     """Get thumbnail bytes for a file — from DB cache or freshly generated.
 
@@ -139,37 +260,11 @@ def get_thumbnail(filepath: str) -> bytes | None:
     if not filepath or not os.path.exists(filepath):
         log.debug('_get_thumbnail: path missing or not exists', filepath=filepath)
         return None
-    h = hashlib.md5(filepath.encode('utf-8')).hexdigest()
     file_mtime = int(os.path.getmtime(filepath))
     fsize = os.path.getsize(filepath)
-    if os.path.exists(_DB_PATH):
-        try:
-            conn = sqlite3.connect(_DB_PATH, timeout=30)
-            row = conn.execute(
-                'SELECT data, mtime FROM thumbnail_cache WHERE path = ?',
-                [h]
-            ).fetchone()
-            if row and row[1] == file_mtime:
-                conn.close()
-                log.debug(
-                    '_get_thumbnail CACHE HIT',
-                    path=filepath,
-                    size=fsize,
-                    thumb_bytes=len(row[0]),
-                )
-                return row[0]
-            conn.close()
-            if row:
-                log.debug(
-                    '_get_thumbnail CACHE STALE',
-                    path=filepath,
-                    row=row[1],
-                    file_mtime=file_mtime,
-                )
-            else:
-                log.debug('_get_thumbnail CACHE MISS', path=filepath, size=fsize)
-        except Exception as e:
-            log.debug('_get_thumbnail cache read error', path=filepath, error=e)
+    cached = _cache_read(filepath, file_mtime, path=filepath)
+    if cached is not None:
+        return cached
     t0 = time.time()
     data = _make_thumbnail_bytes(filepath)
     elapsed = time.time() - t0
@@ -181,19 +276,35 @@ def get_thumbnail(filepath: str) -> bytes | None:
             thumb_bytes=len(data),
             time=elapsed,
         )
-        try:
-            conn = sqlite3.connect(_DB_PATH, timeout=30)
-            conn.execute(
-                'INSERT OR REPLACE INTO thumbnail_cache (path, data, mtime) VALUES (?, ?, ?)',
-                [h, sqlite3.Binary(data), file_mtime]
-            )
-            conn.commit()
-            conn.close()
-            log.debug('_get_thumbnail SAVED TO DB', path=filepath, thumb_bytes=len(data))
-        except Exception as e:
-            log.debug('_get_thumbnail db write error', path=filepath, error=e)
+        _cache_write(filepath, file_mtime, data, path=filepath)
     else:
         log.debug('_get_thumbnail FAILED', path=filepath, size=fsize)
+    return data
+
+
+def get_thumbnail_blurred(filepath: str, radius: int) -> bytes | None:
+    """Размытый вариант {@link get_thumbnail} — СВОЯ строка кэша, свой ключ.
+
+    Ключ — `blur_cache_key(filepath, radius)`: радиус входит в идентичность, поэтому
+    острая миниатюра не может быть подменена размытой и наоборот. Генерация идёт от
+    ИСХОДНОГО файла (для видео — от кадра, снятого тем же ffmpeg-вызовом), а не от
+    готовой острой строки кэша: иначе «попросили блюр» меняло бы байты, которые
+    потом получит тот, кто блюра не просил.
+
+    Неизвестный радиус — `None` (роут отвечает 400 до вызова, это второй барьер).
+    """
+    if not filepath or not os.path.exists(filepath):
+        return None
+    if radius not in _THUMB_BLUR_RADII:
+        return None
+    file_mtime = int(os.path.getmtime(filepath))
+    cache_key = blur_cache_key(filepath, radius)
+    cached = _cache_read(cache_key, file_mtime, path=filepath)
+    if cached is not None:
+        return cached
+    data = _make_blurred_thumbnail_bytes(filepath, radius)
+    if data:
+        _cache_write(cache_key, file_mtime, data, path=filepath)
     return data
 
 

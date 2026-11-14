@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from ..auth import require_admin, require_auth
+from ..config import _THUMB_BLUR_RADII
 from ..config import _VIDEO_EXTS, HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, proxy_client_kwargs
 from ..config import load_settings as _get_settings
 from ..logging_setup import get_logger
@@ -35,7 +36,7 @@ from ..services.media_helpers import (
     pick_folder,
 )
 from ..services.media_serve import SafeFileResponse, SafeStreamingResponse, serve_media_file
-from ..services.thumbnail import get_thumbnail
+from ..services.thumbnail import get_thumbnail, get_thumbnail_blurred
 
 log = get_logger(__name__)
 
@@ -512,7 +513,21 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
 
 @media_router.get('/api/thumbnail')
 async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
-    """Serve thumbnail. If no thumbnail exists, serve original for images."""
+    """Serve thumbnail. If no thumbnail exists, serve original for images.
+
+    `?blur=<px>` — a PRE-BAKED defocused variant of the same crop, served small
+    (`services/thumbnail.py:get_thumbnail_blurred`). It exists because a live
+    `filter: blur()` costs this engine a rasterisation per frame inside any box
+    that animates; a decoded bitmap costs nothing. The set of accepted radii is
+    closed (`config._THUMB_BLUR_RADII`), anything else is `400 invalid_blur`.
+
+    Same auth (`require_auth`), same containment (`_safe_media_path`,
+    `allow_restricted=True`), same vault gate and the SAME fallbacks: if the
+    blurred variant cannot be produced the handler falls through to the ordinary
+    thumbnail, and then to the original for images / 404 for video. Nothing new
+    is reachable: the blurred file is a small AVIF derived from the same bytes
+    this endpoint already serves.
+    """
     from .. import state as _state
     _vm = _state.vault_manager
     if _vm is not None:
@@ -523,6 +538,15 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
     if not filepath:
         log.debug('api_thumbnail: missing path')
         raise HTTPException(404)
+    blur = 0
+    blur_raw = request.query_params.get('blur')
+    if blur_raw is not None:
+        try:
+            blur = int(blur_raw)
+        except (TypeError, ValueError):
+            return JSONResponse(status_code=400, content={'error': 'invalid_blur'})
+        if blur not in _THUMB_BLUR_RADII:
+            return JSONResponse(status_code=400, content={'error': 'invalid_blur'})
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
@@ -530,10 +554,20 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
         if not safe:
             log.debug('api_thumbnail: not found', path=filepath)
             raise HTTPException(404)
-    data = await asyncio.to_thread(get_thumbnail, safe)
+    if blur:
+        data = await asyncio.to_thread(get_thumbnail_blurred, safe, blur)
+        if not data:
+            # The SAME fallback the plain call has, not a new failure mode.
+            data = await asyncio.to_thread(get_thumbnail, safe)
+    else:
+        data = await asyncio.to_thread(get_thumbnail, safe)
     if data:
         cache_control = _cache_control_header(settings)
-        etag = f'"{int(os.path.getmtime(safe))}-{len(data)}"'
+        # The radius is part of the ETag because it is part of the entity: the same
+        # path answers two different byte streams, and a shared validator would let
+        # a proxy hand the sharp file to a request that asked for the blurred one.
+        suffix = f'-b{blur}' if blur else ''
+        etag = f'"{int(os.path.getmtime(safe))}-{len(data)}{suffix}"'
         return Response(
             content=data,
             media_type='image/avif',

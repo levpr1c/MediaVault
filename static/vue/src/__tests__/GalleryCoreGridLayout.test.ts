@@ -551,8 +551,10 @@ describe('useGridLayout — the trailing debounce (the resize-stream contract)',
 
   it('ignores animations that are not width transitions', async () => {
     const harness = await mountGridLayout()
-    // The blob drift runs forever and the prism shifts forever. If either could
-    // defer a repack, the wall would never repack at all.
+    // The portal's mesh field drifts forever (`meshA` 34s `alternate`) and so did
+    // this gallery's own ground until 2026-11-14, when it became a static vignette.
+    // If any of those could defer a repack, the wall would never repack at all —
+    // which is why only a `width` transition counts.
     document.getAnimations = (() => [
       { playState: 'running' },
       { playState: 'running', transitionProperty: 'opacity' },

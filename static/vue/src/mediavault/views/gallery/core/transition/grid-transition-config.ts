@@ -336,13 +336,16 @@ export interface TransitionConfig {
    * that layer for the flight measured 17.1 ms — the idle floor — which is how the
    * cost was found at all.
    *
-   * WHAT SHIPS IS THE CHEAPER FORM OF THAT FIX: `ui/GalleryBackground.vue` PAUSES the
-   * drift (`animation-play-state: paused`, driven by `galleryTransitionBusy`) for the
-   * length of the flight instead of hiding the layer. Measured identically — p50 17.1
-   * — and it changes nothing the reader can see: the blobs keep their colour, their
-   * position and their softness, and a 24 s / 30 s drift held for half a second is not
-   * perceptible. It resumes from exactly where it stopped, so there is nothing to
-   * flicker when the flight lands.
+   * THAT FIX WAS A HOLD, AND THE HOLD IS NOW MOOT. Later on 2026-11-14 the whole
+   * animated ground was REPLACED: `ui/GalleryBackground.vue` is a static vignette —
+   * variant C of the seven static grounds in
+   * `.slim/deepwork/foundation/mockups/gallery-backgrounds.html`, the owner's pick —
+   * so there is no drift to pause, no `data-drift` attribute and no rule reading it.
+   * The background composes nothing per frame now (one `background-image`, no
+   * `will-change`, no blurred layer), which is the same 17.1 ms the pause bought and
+   * a cheaper way to buy it. `galleryTransitionBusy` STAYS: the two pagers read it to
+   * refuse a click the wall is not ready for — it just no longer has a second
+   * consumer in the stylesheet.
    *
    * ── WITH THAT FIX IN, THE DEFOCUS QUESTION WAS ASKED AGAIN ─────────────────
    * The static plate — a still, blurred copy of the photograph whose `opacity` alone
@@ -353,17 +356,39 @@ export interface TransitionConfig {
    * `rAF` deltas over the 1.2 s from the click, 30 tiles, 4 rounds each):
    *
    *   A  before this pass — drift running, no plate .... p50 49.3 / p90 133.7 / 21.0 f
-   *   B  drift paused, no plate — WHAT SHIPS .......... p50 17.1 / p90  83.5 / 32.8 f
+   *   B  drift paused, no plate ....................... p50 17.1 / p90  83.5 / 32.8 f
    *   C  paused + the static plate, mounted at `leave` . p50 33.3 / p90 116.7 / 21.5 f
    *   D  paused + the plate pre-rastered one frame early p50 34.2 / p90 100.6 / 23.0 f
    *
-   * C and D do not fit the budget, so the plate is NOT shipped: it costs exactly the
-   * vsync the background fix buys back. (D answers the obvious follow-up — "is it the
-   * first raster?" — no: pre-mounting the plate one frame before the click is 34.2,
-   * i.e. no better. The cost is per-frame compositing, not the one-off raster.)
+   * C and D did not fit, so the plate was NOT shipped in that pass: it cost exactly
+   * the vsync the background fix bought back. (D answered the obvious follow-up — "is
+   * it the first raster?" — no: pre-mounting the plate one frame before the click was
+   * 34.2, i.e. no better. The cost is per-frame compositing, not the one-off raster.)
    *
-   * WHY, from the sweep that was run with the drift still animating (so its absolute
-   * numbers sit 33 ms high; the comparisons within the window are what matter):
+   * ── THE SAME QUESTION, ASKED AGAIN ONCE THE GROUND WAS STATIC (2026-11-14) ──
+   * Every row above was taken with two 96px-blurred layers compositing UNDER the wall.
+   * The ground is now ONE static vignette (`ui/GalleryBackground.vue`, variant C of
+   * `.slim/deepwork/foundation/mockups/gallery-backgrounds.html`), so the scene has
+   * fewer layers and the plate was re-measured on it — same harness, same viewport,
+   * same blanked thumbnails, three rows INTERLEAVED round by round, six rounds, median
+   * of the six per-gesture p50s and frame counts:
+   *
+   *   static ground, no plate ......................... p50 17.1 / 29.0 f per gesture
+   *   static ground + client-side `blur(16px)` plate ... p50 17.1 / 22.0 f
+   *   static ground + the BAKED `<img>` defocus ........ p50 17.1 / 26.5 f
+   *
+   * All three sit on the idle floor, so the plate FITS the budget again — the animated
+   * background was the whole cost, exactly as this file said it was. It is still NOT
+   * shipped, and the reason changed: the flight already mounts a defocused twin out of
+   * `/api/thumbnail?…&blur=16` (`media.ts`'s `blurUrl`, the tile's `img.gv-defocus`),
+   * and a DECODED BITMAP costs under half the frames the filtered plate loses (26.5 vs
+   * 22 per gesture, against 29 with no defocus at all). Two mechanisms for one beat
+   * would only disagree later.
+   *
+   * WHAT THAT DOES TO THE SWEEP BELOW: it was run with the drift animating, so its
+   * absolute numbers sit ~33 ms high; the comparisons within the window are what matter,
+   * and its verdict — the RAMP is free, the FILTERED SURFACE is the price — is what the
+   * three new rows re-confirm.
    *
    *   + the plate inside `.gv-media`, opacity ramp ................. p50 83.6
    *   + `will-change: opacity` on the plate ....................... p50 50.3
@@ -385,8 +410,8 @@ export interface TransitionConfig {
    * radius" verdict the Gaussian got, arrived at from the other side, and it is why
    * this flight still animates nothing but `transform`, `translate`, `scale` and
    * `opacity`, and why the way back to a real defocus is a BAKED small blurred variant
-   * out of `/api/thumbnail` — a server pass that needs the owner's go-ahead (the
-   * endpoint takes no `blur` parameter today). Its client-side cost is bounded by the
+   * out of `/api/thumbnail?…&blur=16` — which the endpoint serves now, on its own cache
+   * key, and which the flight mounts from a decoded bitmap. Its client-side cost is bounded by the
    * FLAT-plate row, because a decoded bitmap is free to paint.
    */
   /*

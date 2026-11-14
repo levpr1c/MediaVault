@@ -29,14 +29,14 @@ import { cssBlock, declaration, readUi, readUiDir, stripComments } from './galle
  * THE FALSE BELIEF THAT PRODUCED IT is recorded in `ui/GalleryView.vue` and is
  * worth repeating here, because the fix is a direct consequence of it: an
  * earlier paragraph of that file claimed `position: relative` on `.gv-stack`
- * made it "the CONTAINING BLOCK" for the fixed blob layer. It does not. A
+ * made it "the CONTAINING BLOCK" for the fixed background layer. It does not. A
  * containing block for a `position: fixed` descendant comes from `transform`,
  * `perspective`, `filter`, `backdrop-filter`, `will-change` or `contain` — and
  * `position: relative` is none of them. Every one of the real properties was
  * rejected: `filter`/`backdrop-filter` are banned outright in this build, and
  * `contain: paint` would additionally re-anchor the sidebar's own fixed drawer
  * and scrim and resize a viewport-sized field to the height of the whole
- * gallery, which makes the blobs scroll away.
+ * gallery, which makes the field scroll away.
  *
  * So the field stays viewport-anchored and viewport-SIZED, and its `inset`
  * clears the header by the header's measured height. That is a duplicated
@@ -93,13 +93,13 @@ describe('gallery ui/: the gallery clears the app header it is nested inside', (
   })
 
   it("the gallery's background layer starts BELOW the header, at the header's own height", () => {
-    // THE REGRESSION. `inset: 0` put the blob field's box at the viewport top and
+    // THE REGRESSION. `inset: 0` put the background layer's box at the viewport top and
     // it painted over the header. The top inset is now the header's measured
     // height, read from `shared/AppHeader.vue` rather than copied into this file —
     // so a header resize is a RED test here, not a silently re-occluded page.
     expect(bgBlock, '.v2c-bg rule not found in ui/GalleryBackground.vue').not.toBe('')
     const [top] = insetParts(declaration(bgBlock, 'inset'))
-    expect(top, "the blob layer must not start at y=0 — that is the occluded header").toBe(
+    expect(top, "the background layer must not start at y=0 — that is the occluded header").toBe(
       px(declaration(headerBlock, 'height')),
     )
     expect(top).toBeGreaterThan(0)

@@ -142,10 +142,28 @@ const props = withDefaults(defineProps<{
    * seam — has no flight and therefore no ghost to keep.
    */
   ghostSrc?: string | null
+  /**
+   * The PRE-BAKED DEFOCUS of the same outgoing picture — a URL, non-null only
+   * while a page flight is in the air.
+   *
+   * It is an ordinary `<img>` over a small AVIF (`/api/thumbnail?…&blur=16`), and
+   * the flight ramps nothing but its `opacity`. That is the whole point: a live
+   * `filter: blur()` inside a box that animates is re-rastered every frame and cost
+   * this gesture two thirds of its frames, while a decoded bitmap is free to
+   * composite. The endpoint (`routes/media.py`, `services/thumbnail.py`) bakes it
+   * under its own cache key, so it never aliases the sharp thumbnail.
+   *
+   * Stamped by `use-grid-transition` in `leave` and left alone through `morph` (see
+   * `TransitionSlot.blurSrc`), cleared on landing — so the node's life is exactly
+   * the flight's. `null` under `prefers-reduced-motion`, where the composable never
+   * enters a phase at all.
+   */
+  blurSrc?: string | null
 }>(), {
   cardStyle: DEFAULT_CARD_STYLE,
   density: 'm',
   ghostSrc: null,
+  blurSrc: null,
 })
 
 const emit = defineEmits<{
@@ -695,6 +713,42 @@ const hitStyle = computed<Record<string, string>>(() => ({
       />
 
       <!--
+        THE BAKED DEFOCUS. A second `<img>` over the SAME box, showing the same
+        photograph out of `/api/thumbnail?…&blur=16` — a small AVIF the server bakes
+        under its own cache key. It is NOT a `filter`: the wall ramps only its
+        `opacity`, so the compositor owns the whole beat.
+
+        WHY THIS AND NOT `filter: blur()`, in one line and with the number: a filter
+        layer inside a box that animates is re-rasterised every frame, and at thirty
+        tiles that cost the flight two thirds of its frames (p50 50 ms against a
+        17 ms budget). A decoded bitmap with an `opacity` ramp, carrying the same
+        ramp and the same area, measured the flight EXACTLY (`ui/GalleryGrid.vue`'s
+        VEIL block, the FLAT-plate row). The price was never the ramp — it was the
+        surface, and a bitmap is not a surface this engine re-rasterises.
+
+        PAINT ORDER: after the ghost (both absolutely positioned, this one at
+        `z-index: 1`) so the defocus covers the outgoing sharp copy and the arriving
+        picture underneath it, and below `.gv-badge`'s `2`, which must stay legible.
+        During `morph` the ghost's dissolve happens THROUGH this layer — the defocus
+        is what the page is changing under, and the resolve is what reveals the new
+        picture.
+
+        `decoding="async"` and no `loading` hint: the visible page is warmed on idle
+        (`warmIdle`), so this is normally a decode-cache hit; when it is not, the
+        layer simply arrives a frame late rather than blocking the swap. `alt=""` +
+        `aria-hidden` because it is the same picture twice, once.
+      -->
+      <img
+        v-if="blurSrc"
+        class="gv-defocus"
+        :src="blurSrc"
+        :style="{ objectFit: fit }"
+        alt=""
+        aria-hidden="true"
+        decoding="async"
+      />
+
+      <!--
         THE PREVIEW. `alt=""` + `aria-hidden` (2026-11-09): the picture button
         wrapping this box carries the file name as its `aria-label`, and this image
         is the visible content of that control. Naming it here as well would
@@ -1163,6 +1217,44 @@ const hitStyle = computed<Record<string, string>>(() => ({
   object-position: top;
   z-index: 0;
   opacity: 1;
+  pointer-events: none;
+}
+
+/*
+  THE BAKED DEFOCUS (`.gv-defocus`) — the layer that gives the page change its lens
+  back without a `filter`.
+
+  A `filter: blur()` on this box is a filter LAYER inside a box that animates, and
+  this engine re-rasterises such a layer every frame: measured on the built bundle,
+  30 of them cost the flight p50 50 ms against a 17 ms budget, and every cheaper
+  arrangement of the same idea (`blur(2px)`, a 25%-sized plate scaled back up, one
+  wall-sized Gaussian) measured the same, because the price is the SURFACE COUNT and
+  not the radius. A decoded bitmap is not a filtered surface, so the whole reason
+  the defocus was retired does not apply to this node: it is an ordinary `<img>`
+  whose `opacity` the wall ramps (the ramp itself was measured free — a FLAT plate
+  with the identical ramp measured the flight exactly).
+
+  It sits at `z-index: 1`, i.e. ABOVE the ghost (`0`, the outgoing sharp copy) and
+  above the in-flow preview, BELOW `.gv-badge` (`2`): the extension label stays
+  legible over a defocused picture, and the defocus is what the page changes under.
+
+  NO `transition` and NO `filter` are declared here, deliberately. The opacity ramp
+  belongs to the wall's phases (`ui/GalleryGrid.vue`), which is where every other
+  flight rule lives and the only file that owns `data-phase`; and a `filter` here
+  would reintroduce exactly the layer this node exists to replace. The three tile
+  suites count `transition:` declarations in this sheet (`motions(TILE_CSS) === 4`),
+  which is one more reason the ramp is not here.
+*/
+.gv-defocus {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  z-index: 1;
+  opacity: 0;
   pointer-events: none;
 }
 

@@ -49,21 +49,23 @@ const { open: sidebarOpen, toggle: toggleSidebar } = useGallerySidebarToggle()
     mounted in the mockup's `App.vue`, the app root, as a SIBLING of `GalleryView`
     — and that sibling slot is the seam this port lost, because MediaVault's app
     root is `MediaVaultApp.vue`, which stage 1 owns and this task must not edit. A
-    gallery that shipped without the blob field would not BE the mockup, so the
+    gallery that shipped without the ground would not BE the mockup, so the
     sibling relationship is reproduced HERE instead: the two are siblings again,
-    with the blob behind the view and `.gv-view`'s own `z-index: 1` still the
-    stacking answer that `GalleryView.vue`'s comment below describes.
+    with the ground behind the view and `.gv-view`'s own `z-index: 1` still the
+    stacking answer that `GalleryView.vue`'s comment below describes. What sits in
+    that slot is a static vignette since 2026-11-14; the sibling relationship is
+    what this paragraph is about and it did not change.
 
 RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
-     tokens — `.v2c-bg` reads only `--v2c-bg` (`GalleryBackground.vue:22`) and
-     `--v2c-primary` (`:37`), and BOTH are declared by `mediavault/style.css:79`
-     and `:77`, so the layer had colour and still painted nothing. It was
+     tokens — `.v2c-bg` reads `--v2c-bg` and nothing else (`GalleryBackground.vue`),
+     which `mediavault/style.css` declares, so the layer
+     had colour and still painted nothing. It was
      STACKING: `.mv-shell` (`MediaVaultApp.vue:57`) is `background: var(--bg)`,
      which is opaque, and `.mv-main` (`MediaVaultApp.vue:63-68`) is
      `position: relative` with `z-index: auto`, so NEITHER is a stacking context.
      With no stacking context between `.v2c-bg` and the root, its `z-index: -1`
      placed it behind `.mv-shell`'s own background instead of behind the gallery,
-     and an opaque `#121212` covering the blobs is indistinguishable from a
+     and an opaque `#121212` covering the layer is indistinguishable from a
      gallery with no background at all.
 
      The mockup never hit this because its `.app` (`App.vue:29`) declares no
@@ -320,8 +322,10 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
     dead band the tiles never use.
   */
   position: relative;
-  /* Above the `z-index: -1` blob background; below the `.grain` overlay at 900,
-     which is a texture and is meant to sit over everything. */
+  /* Above the `z-index: -1` background layer — the static vignette, since
+     2026-11-14. There is no grain overlay in this build: `.grain` has no rule
+     anywhere under `mediavault/`, which is why the stub `<div>` went with the
+     blobs. */
   z-index: 1;
   display: flex;
   flex-direction: column;
@@ -389,7 +393,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
      1. STACKING. `isolation: isolate` makes `.gv-stack` a stacking context, so
         `.v2c-bg`'s `z-index: -1` resolves against THIS box instead of against the
         root. Without it, `position: fixed` has no ancestor stacking context
-        between it and the canvas, so `-1` puts the blobs behind `.mv-shell`'s
+        between it and the canvas, so `-1` puts the layer behind `.mv-shell`'s
         opaque `background: var(--bg)` (`MediaVaultApp.vue:57`) and the gallery
         shows nothing. The mockup never hit this — its `.app` root (`App.vue:29`)
         has no background and no z-index, so there was nothing opaque to hide
@@ -411,9 +415,10 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
          containing-block property is either banned here (`filter` /
          `backdrop-filter`) or re-anchors the sidebar's own fixed drawer and scrim
          (`contain: paint`), and because anchoring a viewport-SIZED field to a box
-         as tall as the whole gallery would make the blobs scroll away — losing the
-         bottom-right blob the owner asked to be carried over
-         («также они должны ПЕРЕНЕСТИ ФОН»). So the field stays viewport-anchored
+         as tall as the whole gallery would make it scroll away instead of staying
+         fixed to the viewport — the requirement the owner stated when the field was
+         still two blobs («также они должны ПЕРЕНЕСТИ ФОН»), and one the switch to a
+         static vignette did not change. So the field stays viewport-anchored
          and viewport-sized, and its `inset` clears the header by its measured
          height (`GalleryBackground.vue`, `inset: 56px 0 0`). It is a duplicated
          number, deliberately: the shell is not editable from this view, and
@@ -422,14 +427,14 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
 
    Why a wrapper at all: `isolation` on `.gv-view` alone CANNOT work. `.v2c-bg`
    is a SIBLING of `.gv-view` (see the template), not a descendant, so isolating
-   `.gv-view` would build the stacking context on a box the blob is not inside.
+   `.gv-view` would build the stacking context on a box the layer is not inside.
    The stacking context has to be their COMMON ancestor, and this view's own root
    is the only element in the gallery that can be one — `MediaVaultApp.vue`'s
    `.mv-shell` belongs to the shell and to all five routes, so isolating there
    would change the containing block for every other view too.
 
    `width: 100%` + `min-height: 100vh` mirror `.gv-view` exactly, so the wrapper
-   is invisible as a box: the blob fills the same area the gallery already
+   is invisible as a box: the layer fills the same area the gallery already
    occupied and no layout shifts. `display: block` is the default and is left
    unstated rather than added for show. */
 .gv-stack {

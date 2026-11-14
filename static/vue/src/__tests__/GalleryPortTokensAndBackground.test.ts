@@ -316,12 +316,12 @@ describe('gallery ui/: the background must paint (Defect A)', () => {
     expect(VIEW_LOCAL).toMatch(/<GalleryBackground\s*\/>/)
   })
 
-  it('the blob layer sits inside a stacking context that is above the opaque shell', () => {
+  it('the background layer sits inside a stacking context that is above the opaque shell', () => {
     // THE ACTUAL DEFECT. `.v2c-bg` is `position: fixed; z-index: -1`
     // (`GalleryBackground.vue:17-25`). MediaVault's `.mv-shell` is
     // `background: var(--bg)` (opaque) and `.mv-main` is `position: relative`
     // with `z-index: auto` — neither is a stacking context. So with no context
-    // in between, `-1` resolved against the ROOT, painting the blobs behind
+    // in between, `-1` resolved against the ROOT, painting the layer behind
     // `.mv-shell`'s own opaque background: the gallery rendered no background at
     // all, with every token present and valid.
     //
@@ -333,15 +333,15 @@ describe('gallery ui/: the background must paint (Defect A)', () => {
     expect(decls, 'wrapper must create a stacking context').toMatch(/isolation:\s*isolate/)
     // And it must be the containing block, or the `fixed` layer would escape
     // the gallery and paint over the app header, which lives outside it.
-    expect(decls, 'wrapper must be positioned to contain the fixed blob layer').toMatch(
+    expect(decls, 'wrapper must be positioned to contain the fixed background layer').toMatch(
       /position:\s*relative/,
     )
   })
 
-  it('the blob layer and the gallery view are siblings inside that wrapper', () => {
+  it('the background layer and the gallery view are siblings inside that wrapper', () => {
     // `isolation` on `.gv-view` alone CANNOT work: `.v2c-bg` is a sibling of
     // `.gv-view`, not a descendant, so isolating `.gv-view` would build the
-    // context on a box the blob is not inside. The context must be their
+    // context on a box the layer is not inside. The context must be their
     // COMMON ancestor.
     const stackOpen = VIEW_LOCAL.indexOf('<div class="gv-stack">')
     const bg = VIEW_LOCAL.indexOf('<GalleryBackground')
@@ -357,7 +357,7 @@ describe('gallery ui/: the background must paint (Defect A)', () => {
     // (`mediavault/style.css:79` and `:77`) — which is why this component was
     // NOT a token defect, and why the colour was never the problem.
     const reads = [...BACKGROUND_SOURCE.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)].map((m) => m[1]!)
-    expect(reads.length, 'expected the two blob tokens').toBeGreaterThan(0)
+    expect(reads.length, 'expected the ground token').toBeGreaterThan(0)
     for (const token of reads) {
       expect(
         declared.has(token) || viewLocalTokens.has(token),

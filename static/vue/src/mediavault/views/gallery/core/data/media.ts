@@ -299,6 +299,38 @@ export function previewUrl(item: GalleryFile): string {
 }
 
 /**
+ * The radius of the PRE-BAKED defocus, in pixels of the served file.
+ *
+ * One number for the whole wall, and it must be one of the three the endpoint
+ * accepts (`config._THUMB_BLUR_RADII` = 8 / 16 / 24; anything else is
+ * `400 invalid_blur`). 16 is the radius the retired Gaussian used — the depth the
+ * owner's own description of the beat («блюр») was written against — so the flight
+ * is meant to LOOK like the version that was too expensive, at the price of a
+ * decoded bitmap.
+ */
+export const BLUR_RADIUS = 16
+
+/**
+ * The defocused twin of {@link previewUrl} — a real, small AVIF out of the same
+ * endpoint, not a CSS filter.
+ *
+ * WHY IT IS A URL AT ALL. `filter: blur()` on the media box is a filter layer
+ * inside a box that animates, and this engine re-rasterises such a layer every
+ * frame: at thirty tiles it cost the flight 2-4x its budget, and every cheaper
+ * substitution that was measured failed for the same reason (the price is the
+ * number of filtered SURFACES, not the radius). An `<img>` whose bitmap is already
+ * decoded costs nothing to composite, so the page-change flight can ramp `opacity`
+ * between the sharp picture and this one and stay inside a frame.
+ *
+ * The radius is part of the URL and therefore part of the cache identity: the
+ * endpoint keys its cache row on `path#blur<radius>`, so this never aliases the
+ * sharp thumbnail.
+ */
+export function blurUrl(item: GalleryFile): string {
+  return `${previewUrl(item)}&blur=${BLUR_RADIUS}`
+}
+
+/**
  * Full-size ORIGINAL for the hover crossfade — `/api/media?path=`.
  *
  * This is the function `use-hover-preview.ts` decodes through its concurrency

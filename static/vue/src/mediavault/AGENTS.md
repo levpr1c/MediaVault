@@ -76,7 +76,7 @@ sequence-гард от гонки запросов), `advance.ts` (водяно�
 
 `ui/GalleryView.vue` монтирует, в этом порядке (импорты `:24-31`, шаблон `:82-218`):
 
-1. `GalleryBackground` — анимированный фон (`:82`)
+1. `GalleryBackground` — СТАТИЧНЫЙ фон: виньетка варианта C из `.slim/deepwork/foundation/mockups/gallery-backgrounds.html` (центр не тронут, края темнеют), своя ослабленная декларация для светлой темы. Был анимированный дрейф двух блобов + пауза дрейфа на время полёта (`data-drift`) — сняты 2026-11-14; см. `GalleryUiFxMotionGates.test.ts`
 2. `GallerySidebar` — теги по категориям (`:123`)
 3. `GalleryChrome` — липкая обёртка chrome (`:136`), внутри которой сидит `SettingsToolbar` (`:182`)
 4. `GalleryPagination placement="above-wall"` (`:191`) **и** `placement="below-wall"` (`:218`) — тот же компонент дважды, `placement` — весь его контракт

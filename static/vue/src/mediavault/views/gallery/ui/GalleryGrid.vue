@@ -44,8 +44,11 @@ import SfwPlate from '@/shared/sfw/SfwPlate.vue'
 
 import { deformStepFor, deformVectorFor } from '../core/transition/grid-transition-config'
 import { useGridLayout } from '../core/layout/use-grid-layout'
+import { runWhenIdle, warmIdle } from '../core/transition/preload-media'
 import { useGridTransition } from '../core/transition/use-grid-transition'
+import type { TransitionSlot } from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
+import { blurUrl } from '../core/data/media'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
 import { DENSITY_TARGET_WIDTH, useGalleryStore } from '../../../stores/useGallery'
 import type { GalleryFile } from '../core/types'
@@ -399,6 +402,111 @@ watch(busy, (inFlight) => {
 })
 
 /**
+ * ── THE DEFOCUS IS WARMED WHILE THE WALL IS IDLE ────────────────────────────
+ * The flight mounts a defocused `<img>` per visible tile on its `leave` frame
+ * (`use-grid-transition`'s `TransitionSlot.blurSrc`). That node is only free while
+ * the bitmap is already decoded: a cold URL would put a decode in the swap frame,
+ * which is the one frame this design refuses to spend work in.
+ *
+ * So the visible page's blurred variants are fetched on IDLE, a few per callback
+ * (`warmIdle`), and never during a gesture — the watcher cancels the queue the
+ * moment a flight starts, because a warm queue running under a flight is spending
+ * exactly the frames the baked defocus exists to protect.
+ *
+ * THE SCAN IS IN THE SAME DEFERRAL AS THE REQUESTS (`runWhenIdle`): a
+ * `getBoundingClientRect()` sweep over the mounted tiles is a layout read, and a
+ * layout read is not something to do on the swap frame either. `flush: 'post'` so
+ * the tiles are in the DOM; the idle callback runs after paint, so the rects are
+ * the ones the reader sees.
+ *
+ * Rects, not `visibleRanks`: that map is the snapshot taken for the wave of the
+ * LAST flight. Warming is about what is on screen NOW.
+ */
+let cancelWarm: (() => void) | null = null
+let warmTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * How long after landing the warm burst is allowed to start, in ms.
+ *
+ * Measured, not guessed: starting the queue on the landing frame put it inside the
+ * same window as the gesture, and the burst's own decodes then showed up as a vsync
+ * per frame — the row that had warmed (p50 49.5) measured EXACTLY like the control
+ * with the layer hidden (50.3) and 16 ms worse than the same build with no warm
+ * queue at all (34.2). The queue is work for the reader's REST, so it waits until
+ * the landing's own re-raster (the backdrops coming back, the pager settling) is
+ * over. Below ~300 ms it re-enters the flight's tail; the number is deliberately
+ * one fraction of the gesture rather than zero.
+ */
+const DEFOCUS_WARM_DELAY = 400
+
+function cancelDefocusWarm(): void {
+  if (warmTimer !== null) {
+    clearTimeout(warmTimer)
+    warmTimer = null
+  }
+  cancelWarm?.()
+  cancelWarm = null
+}
+
+function scheduleDefocusWarm(): void {
+  cancelDefocusWarm()
+  if (phase.value !== 'idle') return
+  warmTimer = setTimeout(() => {
+    warmTimer = null
+    cancelWarm = runWhenIdle(() => {
+      const wall = containerRef.value
+      if (wall === null || phase.value !== 'idle') return
+      const byPath = new Map(store.paged.map((item) => [item.path, item] as const))
+      const viewport = document.documentElement.clientHeight
+      const urls: string[] = []
+      wall.querySelectorAll<HTMLElement>('.gv-tile').forEach((tile) => {
+        const rect = tile.getBoundingClientRect()
+        if (rect.bottom <= 0 || rect.top >= viewport) return
+        const path = tile.dataset.path ?? ''
+        const item = byPath.get(path)
+        // `data-path` is the identity, never the sibling index — the same rule the
+        // lightbox bridge and the SFW plate follow.
+        if (item !== undefined) urls.push(blurUrl(item))
+      })
+      cancelWarm = warmIdle(urls)
+    })
+  }, DEFOCUS_WARM_DELAY)
+}
+
+watch(
+  [phase, slots],
+  () => {
+    if (phase.value === 'idle') scheduleDefocusWarm()
+    else cancelDefocusWarm()
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(cancelDefocusWarm)
+
+/**
+ * Which tiles get the defocus layer during a flight: THE ONES ON SCREEN.
+ *
+ * The layer is one `<img>` per tile, so mounting it for every mounted tile would be
+ * ninety nodes whose whole purpose is to cover a picture the reader cannot see. The
+ * brief's rule is the same rule the wave already uses (`--gv-i` ranks the tiles on
+ * screen): the visible photos change, the rest come after the wave. `visibleRanks`
+ * is that snapshot — keyed by SLOT index, which is the same ordering the `.gv-tile`
+ * nodes have, because the wall renders the packer's index-ordered array.
+ *
+ * An EMPTY map means "not measured" — a wall with no layout yet, or a harness
+ * without a layout engine — and mounts the layer for every slot. That direction is
+ * deliberate: falling back to nothing would silently drop the beat, and the beat
+ * costs a decoded bitmap.
+ */
+function defocusSrcFor(slot: TransitionSlot, index: number): string | null {
+  if (slot.blurSrc === null) return null
+  const ranks = visibleRanks.value
+  if (ranks.size === 0) return slot.blurSrc
+  return ranks.has(index) ? slot.blurSrc : null
+}
+
+/**
  * The wall's inline style: the packer's height plus every tunable of the flight,
  * written once as custom properties so the stylesheet below never restates a
  * number `grid-transition-config.ts` owns.
@@ -699,6 +807,7 @@ onBeforeUnmount(() => {
         :style="tileStyle(index)"
         :item="slot.item"
         :ghost-src="slot.ghostSrc"
+        :blur-src="defocusSrcFor(slot, index)"
         :placement="slot.placement"
         :fit="objectFit"
         :priority="isPriority(slot.placement.index)"
@@ -807,7 +916,8 @@ onBeforeUnmount(() => {
 
   No `backdrop-filter`, no `grid-auto-flow`: this is a positioned stack, not a
   grid, and blurring the wall would blur 30–90 tiles' worth of area at once on
-  top of the animated blob background.
+  top of the ground (a static vignette since 2026-11-14, two drifting blobs
+  before that).
 
   `overflow-x: clip` is CONTAINMENT, and it is load-bearing. The tiles are
   absolutely positioned at the widths the packer last measured, and the packer
@@ -979,23 +1089,26 @@ onBeforeUnmount(() => {
      + one full-wall scrim layer ............................ p50 33 ms, ~19 f/flight
      the same flight with no motion at all (ceiling) ........ p50 17 ms, ~22 f/flight
 
-   ⚠ THE `p50 17 ms` ROW FOR "CONTRACTION ONLY" DOES NOT REPRODUCE, and the note two
-   blocks down says why: on this tree that same flight measures 33.2 ms, because the
-   animated background is compositing underneath it. 17.1 is what it measures with the
-   blob drift held for the flight — which is what ships now (`ui/GalleryBackground.vue`).
-   Read every 17 ms in this table as "the idle floor", never as "what the flight costs".
+   ⚠ THE `p50 17 ms` ROW FOR "CONTRACTION ONLY" DID NOT REPRODUCE under the ANIMATED
+   ground, and the note two blocks down says why: under two 96px-blurred drifting blobs
+   that same flight measured 33.2 ms. It reproduced the moment the ground stopped
+   animating — 17.1 with the drift held, and 17.1 with the static vignette that replaced
+   the drift entirely (`ui/GalleryBackground.vue`). Read every 17 ms in this table as
+   "the idle floor", never as "what the flight costs".
 
    So the blur is not the only thing this engine will not pay for: ANY full-area
    alpha ramp — on the photo, on a flat layer, on one wall-sized layer, on twelve
    tiles instead of thirty — drops every frame in the ramp to two vsyncs. Only
-   `transform` stays inside one. What ships is therefore the contraction ALONE, and the
-   depth that made the retreat read (`--gv-veil`) is not in the flight at all.
+   `transform` stays inside one. What ships is therefore the contraction, the baked
+   `<img>` defocus below (an opacity ramp over a decoded bitmap, which those rows say
+   is free) and the ghost — and the depth that made the retreat read as a LENS
+   (`--gv-veil`) is not in the flight at all.
 
-   What the reader loses is the lens and the dimming. What they keep is the pull-back,
-   the card's plate ringing the picture, the box morph, and the ghost's cross-dissolve
-   under it — the swap is still never a cut. The way back to a real Gaussian is a BAKED
-   small blurred variant out of `/api/thumbnail`: painting a decoded bitmap costs
-   nothing, animating a `filter` costs this budget.
+   What the reader gets back from the lens is the defocus itself. The way back to a
+   real Gaussian is the BAKED small blurred variant out of `/api/thumbnail?…&blur=16`
+   — painting a decoded bitmap costs nothing, animating a `filter` costs this budget —
+   and that is what ships: `img.gv-defocus`, mounted for the tiles on screen at
+   `leave`, held through the swap, and faded out over `reveal`.
 
    ── AND THE OBVIOUS NEXT IDEA WAS BUILT AND MEASURED TOO ────────────────────
    A STATIC blurred plate — a second, still copy of the photograph with a constant
@@ -1015,11 +1128,19 @@ onBeforeUnmount(() => {
    It used to say this gesture costs 17.1 ms without a defocus. Re-measured on
    2026-11-14 it costs **33.2 ms** (49.3 with the browser busy), and the missing frames
    were never the wall's: the animated background was compositing underneath the whole
-   flight. Hiding it measured 17.1; PAUSING the blob drift for the flight
-   (`ui/GalleryBackground.vue`, `data-drift`) measures the same 17.1 and changes nothing
-   visible — it is the fix that ships. Four rows, one session, interleaved: drift
-   running 49.3 / drift paused **17.1** / paused + plate 33.3 / paused + plate
-   pre-rastered 34.2. */
+   flight. Hiding it measured 17.1, and holding the drift for the flight measured the
+   same — and that hold is history now, because the animated ground was REPLACED by a
+   static vignette the same day (`ui/GalleryBackground.vue`, variant C of
+   `.slim/deepwork/foundation/mockups/gallery-backgrounds.html`). Rows, one session,
+   interleaved: drift running 49.3 / drift paused 17.1 / paused + plate 33.3 / paused +
+   plate pre-rastered 34.2. THE RE-RUN ON THE STATIC GROUND (same harness, same
+   viewport, 6 interleaved rounds, median of the six per-gesture p50s) is in
+   `grid-transition-config.ts`'s `shrinkScale`: static ground, no plate **17.1 / 29
+   frames**; static ground + a client-side `filter: blur(16px)` plate 17.1 / 22 frames;
+   the BAKED `<img>` defocus that ships 17.1 / 26.5 frames. The plate fits again — the
+   animated background was the whole cost — but it is a second mechanism for a defocus
+   the decoded bitmap already delivers at less than half the frames it loses, so it is
+   not merged. */
 .gv-wall[data-motion='veil'][data-phase='leave'] :deep(.gv-media) {
   transform: scale(var(--gv-scale, 0.75));
   transition: transform var(--gv-shrink, 300ms) var(--gv-ease-out, ease-out);
@@ -1077,6 +1198,59 @@ onBeforeUnmount(() => {
 .gv-wall[data-phase='leave'] :deep(.gv-ghost) {
   opacity: 1;
   transition: none;
+}
+
+/* ── THE DEFOCUS: A BAKED PICTURE, NOT A FILTER ─────────────────────────────
+   `use-grid-transition` stamps `TransitionSlot.blurSrc` on every slot at the start
+   of `leave` — `/api/thumbnail?path=…&blur=16`, a small AVIF the server bakes under
+   its own cache key — and the tile renders it as `img.gv-defocus` over the outgoing
+   fast copy. Only `opacity` is animated here, which the compositor owns.
+
+   WHY THIS IS THE ONE ARRANGEMENT THAT CAN COME BACK. The Gaussian that used to
+   live on `.gv-media` was a filter LAYER inside a box that animates, and this
+   engine re-rasterises such a layer every frame — 30 of them cost the flight two
+   thirds of its frames, and every cheaper variant of the same idea measured the
+   same, because the price is the number of filtered SURFACES. A decoded bitmap is
+   not a filtered surface, and the ramp itself was measured free: a FLAT plate with
+   the identical ramp measured the flight exactly. Both tables are in this file's
+   VEIL block and in `grid-transition-config.ts`'s `shrinkScale`.
+
+   THE RAMP IS AN ANIMATION, NOT A TRANSITION, and that is not a style choice. The
+   node is MOUNTED at the first frame of `leave`; a transition needs a before-change
+   style, and a newly inserted element has none, so a `transition: opacity` here
+   would snap to 1 instead of ramping. Keyframes run on a fresh node, so the
+   defocus arrives over `--gv-shrink` exactly as `leave` runs.
+
+   THE HOLDS AND THE RESOLVE: `morph` pins it at 1 with `animation: none` — the page
+   changes UNDER an opaque defocus, which is the point of the beat — and `reveal`
+   fades it to 0 over `--gv-reveal`, so the new sharp picture is what resolves out
+   of the blur. `land()` clears `blurSrc`, so the node is gone before the wall is
+   ever at rest with one.
+*/
+@keyframes gv-defocus-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.gv-wall[data-phase='leave'] :deep(.gv-defocus) {
+  opacity: 1;
+  animation: gv-defocus-in var(--gv-shrink, 150ms) var(--gv-ease-out, ease-out) both;
+}
+
+.gv-wall[data-phase='morph'] :deep(.gv-defocus) {
+  opacity: 1;
+  animation: none;
+  transition: none;
+}
+
+.gv-wall[data-phase='reveal'] :deep(.gv-defocus) {
+  opacity: 0;
+  animation: none;
+  transition: opacity var(--gv-reveal, 140ms) var(--gv-ease-reveal, ease-out);
 }
 
 /* ── MORPH: the swap ────────────────────────────────────────────────────────
@@ -1551,6 +1725,19 @@ onBeforeUnmount(() => {
   .gv-wall[data-motion][data-phase='morph'] :deep(.gv-ghost),
   .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-ghost) {
     opacity: 0;
+    transition: none;
+  }
+
+  /* The baked defocus. This path never even mounts the node — `fly()` returns
+     before `TransitionSlot.blurSrc` is stamped, and the layer's `v-if` is that
+     field — so this leg is for the reader who turns the system setting ON while a
+     flight is already in the air. A defocus fading out is motion too; here it is
+     simply not painted, and the swap is the instant swap it already is. */
+  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-defocus),
+  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-defocus),
+  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-defocus) {
+    opacity: 0;
+    animation: none;
     transition: none;
   }
 

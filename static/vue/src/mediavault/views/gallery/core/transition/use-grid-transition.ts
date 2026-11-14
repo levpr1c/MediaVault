@@ -19,10 +19,16 @@
  *            size, both flown home under the ghost. See SLOTS AND BOXES below.
  *   reveal — the picture expands back to rest, on the same wave the departure used.
  *
- * THERE IS NO LONGER A DEFOCUS IN THIS FLIGHT. It was `filter: blur()` on every
- * media box and it cost the gesture two thirds of its frames; see
- * `grid-transition-config.ts`'s `shrinkScale` and `ui/GalleryGrid.vue`'s VEIL block
- * for the measurements that retired it and for the substitutes that were tried.
+ * THE DEFOCUS IS BACK, AND IT IS A PICTURE RATHER THAN A FILTER. `filter: blur()`
+ * on the media box was retired twice by measurement (a filter LAYER inside a box
+ * that animates is re-rasterised every frame; thirty of them cost two thirds of the
+ * flight's frames). What ships now is a PRE-BAKED twin: `/api/thumbnail?…&blur=16`
+ * (`core/data/media.ts`'s `blurUrl`), served small by the server on its own cache
+ * key, mounted as `img.gv-defocus` and ramped by `opacity` alone. The ramp is
+ * compositor work; the cost that remains is the FIRST raster of those layers, which
+ * is why the visible page is warmed on idle (`warmIdle`). Measurements and the
+ * variants that lost are in `grid-transition-config.ts`'s `shrinkScale` and
+ * `ui/GalleryGrid.vue`'s VEIL block.
  *
  * `deform` is the same skeleton plus travel: the pictures slide aside (and some
  * tilt or flip) on a wave, and the arriving one slides in from the opposite side.
@@ -63,7 +69,7 @@
 
 import { computed, nextTick, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 
-import { previewUrl } from '../data/media'
+import { blurUrl, previewUrl } from '../data/media'
 import type { Placement } from '../layout/masonry'
 import type { GalleryFile } from '../types'
 import {
@@ -126,6 +132,26 @@ export interface TransitionSlot {
    * `null` at rest, when there is no flight and nothing to dissolve.
    */
   readonly ghostSrc: string | null
+  /**
+   * THE PRE-BAKED DEFOCUS OF THE OUTGOING PHOTOGRAPH — a URL, or `null` at rest.
+   *
+   * Same lifecycle as {@link TransitionSlot.ghostSrc} and for the same reason: it
+   * is the picture that was ON SCREEN a frame before the swap, so it must be stamped
+   * in `leave` and then LEFT ALONE through `morph`. Recomputing it from the arriving
+   * item would swap the layer's `src` at the swap frame — a fetch and a decode in
+   * the one frame this design refuses to spend work in — and the defocus would
+   * change picture under itself instead of holding while the page changes.
+   *
+   * It is an `<img>` whose source is `/api/thumbnail?path=…&blur=16`, i.e. a real
+   * small bitmap, NOT a `filter`. The flight ramps its `opacity`; the compositor
+   * owns that, which is why the defocus can come back at all (`use-grid-transition`
+   * header, `grid-transition-config.ts`'s `shrinkScale`).
+   *
+   * `null` in the reduced-motion path by construction: `fly()` returns before this
+   * is stamped, so the instant swap mounts no defocus layer and mounts no second
+   * `<img>` per tile.
+   */
+  readonly blurSrc: string | null
   /**
    * The page got SHORTER and this slot has no replacement. The node stays
    * mounted — same key, same box — so it can dissolve, and is dropped when the
@@ -241,6 +267,8 @@ function buildSlots(
       placement,
       fromPlacement: null,
       ghostSrc: ghost ? previewUrl(item) : null,
+      // At rest there is no flight, so there is no defocus layer to keep.
+      blurSrc: null,
       leaving: false,
     })
   }
@@ -356,6 +384,14 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
         merged.push({
           ...incoming,
           ghostSrc: ghost,
+          // The OUTGOING defocus, held across the swap. Derived from the outgoing
+          // ITEM, exactly as `ghostSrc` above is — not read off `fromSlots`, which is
+          // the snapshot taken before `leave` stamped anything. It is the same URL
+          // `leave` already put on the slot, so the node keeps its bitmap and the
+          // swap frame performs no fetch and no `src` change. A slot the page GREW
+          // into had nothing on screen a moment ago, so it gets no defocus at all
+          // rather than a cold URL decoded in the swap frame.
+          blurSrc: outgoing !== undefined ? blurUrl(outgoing.item) : null,
           // The box to travel FROM. `null` for a grown slot — see the interface.
           fromPlacement: outgoing !== undefined ? outgoing.placement : null,
           leaving: false,
@@ -438,7 +474,14 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     //     measures the phase with `leaveWave`; `veil` contracts all of them at once.
     //     Either way the CSS owns the SHAPE of the motion and this file owns only how
     //     long the phase lasts.
-    slots.value = fromSlots.map((slot) => ({ ...slot, ghostSrc: previewUrl(slot.item) }))
+    slots.value = fromSlots.map((slot) => ({
+      ...slot,
+      ghostSrc: previewUrl(slot.item),
+      // Stamped here, from the picture that is on screen RIGHT NOW, and never
+      // recomputed: see `TransitionSlot.blurSrc`. The visible page was warmed on
+      // idle (`warmIdle`), so this is normally a decode-cache hit.
+      blurSrc: blurUrl(slot.item),
+    }))
     phase.value = 'leave'
     await nextTick()
     await wait(config.durations.leave + FRAME_MS + leaveWave)
@@ -515,6 +558,7 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
         slots.value = nextSlots.map((slot) => ({
           ...slot,
           ghostSrc: null,
+          blurSrc: null,
           leaving: false,
           fromPlacement: null,
         }))

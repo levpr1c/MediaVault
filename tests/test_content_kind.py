@@ -119,8 +119,12 @@ def _model_ok(monkeypatch) -> None:
                                  'model_dir': '/x', 'model': 'x', 'hint': '', 'reason': ''})
 
 
-def _rows_of(rows: list[str]):
-    async def _fake(force: bool = False, limit: int = 0) -> list[str]:
+def _rows_of(paths: list[str]):
+    """`_load_rows` отдаёт (path, tags, source_site) с 2026-11-14: тег и источник
+    решают ДО модели, значит задача обязана их видеть."""
+    rows = [(path, '', '') for path in paths]
+
+    async def _fake(force: bool = False, limit: int = 0) -> list[tuple[str, str, str]]:
         return list(rows)
 
     return _fake
@@ -270,9 +274,9 @@ async def test_unclassified_filter_selects_only_null(reset_job):
     """Без force берутся только `content_kind IS NULL` — повтор продолжает прогон."""
     _seed(_JOB_PREFIX, [('0.jpg', 'real'), ('1.jpg', ''), ('2.jpg', 'art')])
     try:
-        picked = set(await job._load_rows(force=False, limit=0))
+        picked = {row[0] for row in await job._load_rows(force=False, limit=0)}
         assert {p for p in picked if p.startswith(_JOB_PREFIX)} == {f'{_JOB_PREFIX}1.jpg'}
-        forced = set(await job._load_rows(force=True, limit=0))
+        forced = {row[0] for row in await job._load_rows(force=True, limit=0)}
         assert {p for p in forced if p.startswith(_JOB_PREFIX)} == {
             f'{_JOB_PREFIX}0.jpg', f'{_JOB_PREFIX}1.jpg', f'{_JOB_PREFIX}2.jpg',
         }

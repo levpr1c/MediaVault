@@ -94,6 +94,11 @@ _TEST_SETTINGS = {
     # с включённым ключом любая image-строка общей temp-БД уехала бы в настоящий
     # инференс. Сам хук проверяется напрямую (tests/test_content_kind.py).
     'content_kind_auto': False,
+    # И то же для пайплайна: на первом запуске (а общая temp-БД в начале сьюта
+    # пуста) он запустил бы ПОЛНЫЙ СКАН temp-media_dir внутри чужого теста —
+    # это меняло бы счётчики `files` под ногами у соседей. Матрица авто/ручная
+    # проверяется напрямую (tests/test_pipeline.py).
+    'pipeline_auto': False,
 }
 
 _app = create_app(settings=_TEST_SETTINGS)

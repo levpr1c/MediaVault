@@ -712,6 +712,51 @@ async def api_content_kind_cancel(request: Request, user: dict = Depends(require
     return {'ok': True, 'cancelled': requested, **job.get_status()}
 
 
+# ── Пайплайн библиотеки (стадии, авто/ручная матрица) ───────────────────────
+#
+# Два эндпоинта, один реестр (`tasks/pipeline.py`). GET отдаёт состояние КАЖДОЙ
+# стадии (сделано/нет + причина), POST запускает одну. Авто-стадии (scan и
+# comics на первом запуске, classify на позднем) стартуют из lifespan; здесь
+# можно повторить руками что угодно. tagfetch и model_tags существуют ТОЛЬКО
+# как кнопки — это решение владельца, а не недоделка.
+
+
+@admin_router.get('/api/admin/pipeline/status', response_model=dict)
+async def api_admin_pipeline_status(request: Request, user: dict = Depends(require_admin)):
+    """Состояние пайплайна: стадии, «первый ли запуск», что идёт сейчас, задачи.
+
+    Читает `pipeline_state` (что стадия отработала) и живые счётчики
+    (файлы/комиксы/теги/классификация) — см. `tasks/pipeline.status` за формой.
+    """
+    from ..tasks import pipeline
+
+    return await pipeline.status()
+
+
+@admin_router.post('/api/admin/pipeline/run', response_model=dict)
+async def api_admin_pipeline_run(request: Request, user: dict = Depends(require_admin)):
+    """Запустить стадию. Тело: ``{stage: scan|comics|classify|tagfetch|model_tags}``.
+
+    Отказы — `{'error': snake}`: `invalid_json` / `invalid_data` (тело),
+    `unknown_stage`, `already_running` (409), `no_media_dir`, `scan_in_progress`
+    (опять 409 — работа уже идёт), `nothing_to_tag`, `tagger_not_installed`.
+    """
+    from ..tasks import pipeline
+
+    data, err = await _sfw_body(request)
+    if err:
+        return err
+    stage = str(data.get('stage') or '').strip().lower()
+    if not stage:
+        return JSONResponse(status_code=400, content={'error': 'unknown_stage',
+                                                      'stages': list(pipeline.STAGES)})
+    result = await pipeline.run_stage(stage)
+    if result.get('ok'):
+        return result
+    code = 409 if result.get('error') in ('already_running', 'scan_in_progress') else 400
+    return JSONResponse(status_code=code, content=result)
+
+
 # ── Backfill post dates (files.post_date / post_id у уже скачанных) ───────
 #
 # Три эндпоинта, один реестр (`tasks/backfill_post_dates.py`): POST запускает

@@ -66,16 +66,56 @@ async def has_tags_found(rel_path):
 
 
 async def mark_tags_not_found(rel_path):
+    """«Оба источника ответили, ни у одного нет этого MD5» — единственный писатель.
+
+    Здесь же ставится `source_site = 'manual'` (владелец, 2026-11-14: «A file
+    whose post cannot be found anywhere gets `source_site = 'manual'` — he
+    uploads some files himself and they cannot be matched by md5»).
+
+    ПОЧЕМУ ИМЕННО ЗДЕСЬ, и почему это не пишется на скане. Все четыре вызова
+    этой функции (`services/tagfetch_save:159`, `services/tagfetch_scan:275`,
+    `tasks/tagfetch_gallery:168`, `tasks/tagfetch_retry:246`) стоят под одним и
+    тем же условием: лукап СОСТОЯЛСЯ и payload'а не было ни с одного сайта.
+    Скан такой уверенности не даёт — он не ходил в сеть и не знает, опознан ли
+    пост; писать `manual` на скане значило бы объявить «нигде не нашёлся»
+    файлы, которые никто не искал.
+
+    Условия записи (`UPDATE … WHERE`) держат её честной:
+    `COALESCE(source_site, '') = ''` — существующий источник НЕ перезаписывается
+    никогда (строка с `rule34` остаётся `rule34`), и только при пустом
+    источнике путь проверяется на выводимость: `Downloads/Rule34/…` уже говорит
+    «rule34», и штамповать ему `manual` было бы прямым противоречием.
+    """
     if not os.path.exists(_DB_PATH):
         return
     try:
         async with get_async_session() as session:
             await session.execute(text('INSERT OR REPLACE INTO scan_results (path, tags_found, found_at) VALUES (:path, 0, :found_at)'),
                                   {'path': rel_path, 'found_at': int(time.time())})
+            await _stamp_manual_source(session, rel_path)
             await session.commit()
         log.debug('tags_not_found marked for', rel_path=rel_path)
     except Exception as _exc:
         log.error('mark_tags_not_found suppressed Exception', exc=_exc)
+
+
+async def _stamp_manual_source(session, rel_path) -> None:
+    """`source_site='manual'` — только пустому источнику и только невыводимому пути.
+
+    Отдельной функцией, а не блоком в `mark_tags_not_found`: у правила есть
+    собственный тест, и он должен уметь позвать его один.
+    """
+    if not rel_path:
+        return
+    from ..services.content_classifier import infer_site_from_path
+
+    if infer_site_from_path(rel_path) is not None:
+        return
+    await session.execute(
+        text("UPDATE files SET source_site = 'manual' "
+             "WHERE path = :path AND COALESCE(source_site, '') = ''"),
+        {'path': rel_path},
+    )
 
 
 async def was_tags_not_found(rel_path):

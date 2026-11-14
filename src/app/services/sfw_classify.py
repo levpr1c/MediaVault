@@ -1,10 +1,16 @@
-"""SFW/NSFW рейтинг файла: `rating`-голова WD-теггера плюс fallback по тегам.
+"""SFW/NSFW рейтинг файла: реестр тегов, затем `rating`-голова WD-теггера.
 
-Решение владельца (2026-11-08): «в первую очередь я бы юзал модельку, <…> также по
-тегам можно, как fallback». Поэтому порядок здесь ровно такой: модель, а теги — только
-когда модель недоступна. `classify_file` НИКОГДА не бросает: отсутствие onnxruntime,
-отсутствие модели, отсутствие сети, битый файл и отказ PIL уводят в `classify_tags`,
-а причина уходит в лог одной строкой (иначе «модель отработала» и «модель умерла»
+Порядок (владелец, 2026-11-14): «SFW/NSFW by TAGS: a registry of nsfw tags
+checked BEFORE the model». Реестр — `services/nsfw_tags` (расширяется одним
+словом, см. его docstring); он срабатывает только на явном теге, а его
+молчание (`None`) НЕ означает `general`, поэтому в этом случае идёт модель.
+Ранее (2026-11-08) было наоборот, модель первой: «в первую очередь я бы юзал
+модельку, <…> также по тегам можно, как fallback». Тег-путь остался ровно там,
+где ему место — когда модели нет или её не просят (`mode='tags'`).
+
+`classify_file` НИКОГДА не бросает: отсутствие onnxruntime, отсутствие модели,
+отсутствие сети, битый файл и отказ PIL уводят в `classify_tags`, а причина
+уходит в лог одной строкой (иначе «модель отработала» и «модель умерла»
 неразличимы — ровно та ошибка, которую в этом репо уже один раз допустили с
 источниками тегов, см. `services/tagfetch_scan.source_reachable`).
 
@@ -34,7 +40,7 @@ import urllib.request
 
 from .. import config as _config
 from ..logging_setup import get_logger
-from .content_classifier import NSFW_TAGS, SUGGESTIVE_TAGS
+from . import nsfw_tags
 
 log = get_logger(__name__)
 
@@ -56,25 +62,17 @@ _DOWNLOAD_CHUNK = 1 << 20
 # Печатаем прогресс загрузки примерно раз в 64 МиБ — модель ~1 ГиБ, чаще незачем.
 _PROGRESS_EVERY = 64 * _DOWNLOAD_CHUNK
 
-# ── Тег-fallback ────────────────────────────────────────────────────────────
+# ── Тег-реестр ──────────────────────────────────────────────────────────────
 #
-# База — канонические наборы `content_classifier` (импорт, не копия): те же
-# слова уже решают `content_class`, и второй словарь с другими границами означал
-# бы, что «sfw» и «nsfw» классификатор режут по-разному.
-# Расширение ниже — только для fallback'а и только пополнением: боорные теги
-# приходят из живой базы (2832 строки), и одних 15 слов из классификатора мало,
-# чтобы `explicit` вообще когда-нибудь сработал.
-_EXPLICIT_HINTS: frozenset[str] = frozenset(NSFW_TAGS) | frozenset({
-    'nsfw', 'explicit', 'sex_toy', 'penetration', 'genitals', 'pubic_hair',
-    'spread_legs', 'presenting', 'uncensored', 'cum_in_pussy', 'cum_on_body',
-    'orgasm', 'peeing', 'ahegao', 'futanari', 'yaoi', 'yuri',
-})
+# Слова живут в `services/nsfw_tags` с 2026-11-14: реестр проверяется ПЕРЕД
+# моделью (решение владельца), значит он больше не «fallback» и не имеет права
+# ютиться в приватном имени этого модуля. Здесь остаются псевдонимы — их читают
+# старые тесты и `classify_tags`; писать новые слова надо в реестр.
+_EXPLICIT_HINTS: frozenset[str] = nsfw_tags.EXPLICIT_TAGS
+_SUGGESTIVE_HINTS: frozenset[str] = nsfw_tags.SUGGESTIVE_TAGS
 
-_SUGGESTIVE_HINTS: frozenset[str] = frozenset(SUGGESTIVE_TAGS) | frozenset({
-    'suggestive', 'seductive', 'midriff', 'navel', 'no_bra', 'see_through',
-    'swimwear', 'bathing_suit', 'garter', 'thighhighs', 'pantyshot', 'undressing',
-    'cleavage_cutout', 'sweat', 'wet', 'pose',
-})
+#: `reason` в результате, когда рейтинг пришёл из реестра, а не из модели.
+REASON_REGISTRY = 'registry'
 
 # ── Состояние рантайма (загружается лениво, один раз на процесс) ─────────────
 
@@ -159,15 +157,14 @@ def classify_tags(tags: str | list[str] | None) -> dict:
     `score` здесь — НЕ вероятность: 1.0 когда термин сработал и 0.0 для
     «ничего не нашлось». Ноль означает отсутствие свидетельств, а не уверенность
     в `general`, поэтому UI обязан показывать `source` рядом со значением.
+
+    Словарь — `services/nsfw_tags` (единый реестр, см. его docstring о том, как
+    расширять). «Ничего не сработало» здесь по-прежнему `general`: это тег-режим
+    без модели, и `None` в нём возвращать некому.
     """
-    if isinstance(tags, str):
-        tag_set = {t.strip().lower() for t in tags.split(',') if t.strip()}
-    else:
-        tag_set = {t.strip().lower() for t in (tags or []) if isinstance(t, str) and t.strip()}
-    if tag_set & _EXPLICIT_HINTS:
-        return {'rating': 'explicit', 'score': 1.0, 'source': SOURCE_TAGS}
-    if tag_set & _SUGGESTIVE_HINTS:
-        return {'rating': 'questionable', 'score': 1.0, 'source': SOURCE_TAGS}
+    rating = nsfw_tags.rating_for_tags(tags)
+    if rating:
+        return {'rating': rating, 'score': 1.0, 'source': SOURCE_TAGS}
     return {'rating': 'general', 'score': 0.0, 'source': SOURCE_TAGS}
 
 
@@ -409,10 +406,22 @@ def _looks_photo(tags: str, path: str) -> bool:
 
 
 def classify_file(path: str, tags: str = '') -> dict:
-    """Рейтинг одного файла. Модель → fallback по тегам. Никогда не бросает.
+    """Рейтинг одного файла. **Реестр тегов → модель.** Никогда не бросает.
+
+    Порядок переставлен 2026-11-14 по решению владельца: «SFW/NSFW by TAGS: a
+    registry of nsfw tags checked BEFORE the model». До этого модель была
+    первой, а теги — fallback'ом; старое описание сохраняется ниже там, где
+    оно всё ещё верно (модель не смотрела файл / модель недоступна).
+
+    Реестр (`services/nsfw_tags`) срабатывает ТОЛЬКО на явном теге: `explicit`
+    или `questionable`, `source='tags'`, `reason='registry'`. Молчание реестра
+    (**`None`**) — не «general», поэтому в этом случае идёт модель. Файл с
+    тегом `sex` модель больше не переспрашивает: тег поставил тот, кто выложил
+    файл, и это свидетельство сильнее обученной на арте модели.
 
     Возвращает `{'rating', 'score', 'source'}` плюс диагностику:
-    `scores` (все четыре вероятности модели) и `photo_weakness` (см. ниже).
+    `scores` (все четыре вероятности модели), `reason` (для тег-пути) и
+    `photo_weakness` (см. ниже).
 
     ⚠ Известная слабость, зафиксированная честно: `wd-vit-tagger-v3` обучен на
     боорном АРТЕ и на РЕАЛЬНЫХ ФОТО систематически занижает: фотография с
@@ -420,7 +429,16 @@ def classify_file(path: str, tags: str = '') -> dict:
     первом проходе нет намеренно — фейковый детектор хуже отсутствующего.
     Поэтому при `general` на фото строка помечается `photo_weakness: True`, и
     отчёт/UI может сказать «модель сказала general, но это фото — не верьте».
+    Реестр тегов эту дыру и закрывает — но только там, где теги есть.
     """
+    registry = nsfw_tags.rating_for_tags(tags)
+    if registry:
+        return {
+            'rating': registry,
+            'score': 1.0,
+            'source': SOURCE_TAGS,
+            'reason': REASON_REGISTRY,
+        }
     try:
         label, score, scores = _predict(path)
     except _TooLarge as e:

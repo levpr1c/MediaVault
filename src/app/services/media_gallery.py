@@ -236,7 +236,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 if r[0] in seen:
                     continue
                 seen.add(r[0])
-                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'content_kind': effective_kind(r[2], r[9] or None, drawing_tags), 'fetched': _has_non_meta_tags(r[2] or '')})
+                files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'content_kind': effective_kind(r[2], r[9] or None, drawing_tags, r[7]), 'fetched': _has_non_meta_tags(r[2] or '')})
             total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             downloads_dir = settings.get('downloads_dir', 'Downloads')

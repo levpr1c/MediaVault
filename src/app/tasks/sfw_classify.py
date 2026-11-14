@@ -348,6 +348,20 @@ async def start(*, limit: int = 0, mode: str = 'auto', force: bool = False,
                 'source': _progress['source'], 'status': STATUS_RUNNING}
 
 
+async def wait_completion() -> str:
+    """Дождаться конца прогона (пайплайну нужно записать стадию). Возвращает статус."""
+    task = _task
+    if task is not None:
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Тело задачи само логирует и ставит статус; ждущему достаточно его.
+            pass
+    return _progress['status']
+
+
 async def maybe_autostart() -> str:
     """Стартовый триггер. Возвращает решение строкой: `scheduled` / `skipped_*`.
 

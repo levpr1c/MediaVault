@@ -220,28 +220,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     _app_state.spawn_task('trash-purge', purge_expired())
 
-    # SFW/NSFW автопрогон: ОДИН дешёвый COUNT и ничего больше, когда классифицировать
-    # нечего. `maybe_autostart` сам решает, планировать ли задачу (настройка
-    # sfw_auto_classify -> уже идёт -> отменяли в этом процессе -> COUNT -> extra
-    # стоит?). Модель НЕ грузится здесь: `spawn_task` отдаёт корутину в цикл, то
-    # есть сервер начинает отвечать, а загрузка/скачивание модели идёт фоном.
-    # Отказ (битая БД, нет extra) не должен мешать старту — поэтому try/except.
+    # ── Пайплайн библиотеки (владелец, 2026-11-14) ──────────────────────────
+    # Одна точка вместо двух `maybe_autostart`: матрица «что можно автоматом»
+    # живёт в `tasks/pipeline.startup`, и она же отвечает на вопрос «первый ли
+    # это запуск». Первый запуск — скан + импорт комиксов; поздний — ДОзапуск
+    # незаконченной SFW/art-real классификации; tagfetch и модельные теги НЕ
+    # запускаются тут никогда (только кнопкой). Модель не грузится в lifespan:
+    # `spawn_task` отдаёт корутину в цикл, сервер начинает отвечать сразу.
+    # Отказ (битая БД, нет extra, нет media_dir) не должен мешать старту.
     try:
-        from .tasks.sfw_classify import maybe_autostart
+        from .tasks import pipeline as _pipeline
 
-        await maybe_autostart()
+        _pipeline_decision = await _pipeline.startup()
+        log.info(
+            'pipeline: startup',
+            first_launch=_pipeline_decision.get('first_launch'),
+            auto=_pipeline_decision.get('auto'),
+            scheduled=','.join(_pipeline_decision.get('scheduled') or []) or '-',
+            skipped=','.join(_pipeline_decision.get('skipped') or []) or '-',
+        )
     except Exception as e:
-        log.warning('sfw_classify: startup check failed', error=e)
-
-    # Art/real (фотография vs рисунок): те же правила — ОДИН дешёвый COUNT, пока
-    # классифицировать нечего, и модель не грузится в lifespan (задача уходит в
-    # цикл, сервер начинает отвечать сразу). Отказ не должен мешать старту.
-    try:
-        from .tasks.content_kind_job import maybe_autostart as kind_maybe_autostart
-
-        await kind_maybe_autostart()
-    except Exception as e:
-        log.warning('content_kind: startup check failed', error=e)
+        log.warning('pipeline: startup check failed', error=e)
 
     yield  # ── shutdown below ──
 
@@ -555,15 +554,15 @@ def create_app(settings: dict | None = None) -> FastAPI:
     # 404s, no server error).
     prelogin_assets()
     # Allow-list mount (audit fix): serve ONLY subdirs with runtime references
-    # (templates → /static/{css,dist,favicon,fonts}). NOT served: /static/vue
+    # (templates → /static/{dist,favicon}). NOT served: /static/vue
     # (TS/Vue source — build once into dist/) and /static/lib (vendored
     # three.module.js — dead, no runtime consumers).
-    # `static/legacy` was deleted in pass 2 and its live modules are TypeScript
-    # under `static/vue/src/shell/`, so there is no sixth mount to keep.
+    # `static/legacy` went in pass 2; `static/css` + `static/fonts` on 2026-11-15
+    # with `templates/base.html`, their only reader.
     # CacheControlledStatic: content-hashed chunk -> immutable, everything
     # else -> no-cache, so a deploy is visible on the next load.
     static_dir = os.path.join(_basedir, 'static')
-    for sub in ('css', 'dist', 'favicon', 'fonts'):
+    for sub in ('dist', 'favicon'):
         sub_dir = os.path.join(static_dir, sub)
         if os.path.isdir(sub_dir):
             app.mount(

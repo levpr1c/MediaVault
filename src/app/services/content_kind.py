@@ -41,6 +41,7 @@
 импорте приложения (и не должен падать, если extra нет).
 
 Экспорт: classify_file, status, model_dir, model_path, reset_runtime,
+         decide_kind, effective_kind, tag_kind, source_kind, SOURCE_KIND,
          KIND_ART, KIND_REAL, DB_KINDS, MODEL_REPO, INSTALL_HINT
 """
 
@@ -131,15 +132,60 @@ TAG_DENIES_REAL: frozenset[str] = frozenset({
     'realistic',
 })
 
+# ── Источник → вид (владелец, 2026-11-14) ───────────────────────────────────
+#
+# Таблица владельца, дословно: art — rule34, danbooru, nhentai, hentaichan,
+# gelbooru, e621, yandere; real photo — realbooru; both — ehentai, joyreactor
+# (решаются по тегам), неизвестный источник — тоже по тегам/модели.
+#
+# Источник берётся из `files.source_site` (его и до-заполняет скан из ПУТИ —
+# `content_classifier.infer_site_from_path`, `Downloads/Rule34/…` → `rule34`),
+# так что `manual`, `ehentai` и `joyreactor` сюда НЕ попадают вовсе: их вид
+# решает тег, а если тег молчит — модель.
+#
+# Порядок применения — `effective_kind`: ТЕГИ → ИСТОЧНИК → МОДЕЛЬ. Источник
+# сильнее модели, потому что он про происхождение файла, а модель — про
+# текстуру: у неё записанный failure mode, когда 3D-рендер уходит в `real`
+# (см. TAG_DENIES_REAL). Тег сильнее источника — владелец сказал прямо:
+# «3d на realbooru всё равно art», «cosplay — НЕ арт».
+SOURCE_KIND: dict[str, str] = {
+    'rule34': KIND_ART,
+    'danbooru': KIND_ART,
+    'nhentai': KIND_ART,
+    'hentaichan': KIND_ART,
+    'gelbooru': KIND_ART,
+    'e621': KIND_ART,
+    'yandere': KIND_ART,
+    'realbooru': KIND_REAL,
+}
 
-def effective_kind(
+#: Источники, у которых вид НЕ выводится из сайта: `ehentai`/`joyreactor` —
+#: «both» по таблице владельца, `manual` — файл, который он загрузил сам и
+#: который ни один источник не опознал. Перечислены явно, а не «всё остальное»,
+#: чтобы опечатка в новом сайте не выглядела как осознанное решение.
+SOURCE_KIND_UNDECIDED: frozenset[str] = frozenset({'ehentai', 'e-hentai', 'joyreactor', 'manual'})
+
+
+def source_kind(source_site: str | None) -> str | None:
+    """Вид по источнику: `art` / `real` / `None` (решают теги или модель).
+
+    `None` — сигнал «источник молчит», а не «unknown-вид». Нормализация та же,
+    что у `content_classifier` (нижний регистр, обрезка), потому что значения в
+    живой базе приходят в обоих регистрах (`nHentai`/`nhentai`).
+    """
+    site = (source_site or '').strip().lower()
+    if not site or site in SOURCE_KIND_UNDECIDED:
+        return None
+    return SOURCE_KIND.get(site)
+
+
+def tag_kind(
     tags: str | None,
-    kind: str | None,
     drawing_tags: frozenset[str] | set[str] = frozenset(),
 ) -> str | None:
-    """Итоговый вид строки: СНАЧАЛА теги, ПОТОМ вердикт модели.
+    """Тег-сигнал «это рисунок»: всегда `art` либо `None`.
 
-    Два независимых тег-сигнала, оба переопределяют только `real` → `art`:
+    Два независимых сигнала, оба переворачивают только `real` → `art`:
 
     1. `TAG_DENIES_REAL` — теги вида `3d` / `render`, то есть прямое указание,
        как картинка сделана.
@@ -151,19 +197,45 @@ def effective_kind(
        всегда.
 
     Обратное направление (`art` → `real`) не делается никогда: тег `photo` стоит
-    на 96% корпуса и не значит ничего.
-
-    `None` остаётся `None`: строка, которую модель не смотрела, не получает
-    вердикта из тегов, иначе фильтр `Real` начал бы показывать то, что никто не
-    классифицировал.
+    на 96% корпуса и не значит ничего. `None` — «теги молчат».
     """
-    if kind != KIND_REAL:
-        return kind
     tokens = {token.strip().lower() for token in (tags or '').split(',') if token.strip()}
     if tokens & TAG_DENIES_REAL:
         return KIND_ART
     if drawing_tags and tokens & drawing_tags:
         return KIND_ART
+    return None
+
+
+def effective_kind(
+    tags: str | None,
+    kind: str | None,
+    drawing_tags: frozenset[str] | set[str] = frozenset(),
+    source_site: str | None = None,
+) -> str | None:
+    """Итоговый вид строки: СНАЧАЛА теги, ПОТОМ источник, ПОТОМ модель.
+
+    Порядок — решение владельца (2026-11-14): «The tag signal WINS over the
+    source; the model is the last resort». Это порядок ПРИМЕНЕНИЯ, а не порядок
+    записи: `files.content_kind` остаётся честной записью вердикта (`модель` или
+    `источник`, см. `tasks/content_kind_job`), потому что теги приходят позже
+    (tagfetch, ручная правка) и зашитый в колонку тег-вердикт разошёлся бы с
+    ними.
+
+    `None` (строку не смотрели) и `comic` (страницы комиксов) не трогаются
+    ничем: `None` остаётся `None`, иначе фильтр `Real`/`Art` начал бы показывать
+    то, что никто не классифицировал. `unknown` («смотрели и не поняли») —
+    трогается: тег, а за ним источник, имеют право дать вердикт, которого модель
+    дать не смогла.
+    """
+    if kind is None or kind == 'comic':
+        return kind
+    from_tags = tag_kind(tags, drawing_tags)
+    if from_tags:
+        return from_tags
+    from_source = source_kind(source_site)
+    if from_source:
+        return from_source
     return kind
 
 INSTALL_HINT = 'uv sync --extra tagger'

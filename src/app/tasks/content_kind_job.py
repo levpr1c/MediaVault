@@ -164,8 +164,10 @@ async def distribution() -> dict[str, int]:
     return buckets
 
 
-async def _load_rows(force: bool, limit: int) -> list[str]:
-    sql = "SELECT path FROM files WHERE type = 'image' AND COALESCE(path, '') <> ''"
+async def _load_rows(force: bool, limit: int) -> list[tuple[str, str, str]]:
+    """(path, tags, source_site) — тег и источник решают ДО модели (см. `_run`)."""
+    sql = ("SELECT path, COALESCE(tags, ''), COALESCE(source_site, '') FROM files "
+           "WHERE type = 'image' AND COALESCE(path, '') <> ''")
     params: dict = {}
     if not force:
         sql += ' AND content_kind IS NULL'
@@ -177,7 +179,7 @@ async def _load_rows(force: bool, limit: int) -> list[str]:
         params['limit'] = limit
     async with get_async_session() as session:
         rows = (await session.execute(text(sql), params)).fetchall()
-    return [row[0] for row in rows]
+    return [(row[0], row[1], row[2]) for row in rows]
 
 
 def _finish(status: str, error: str = '') -> None:
@@ -201,14 +203,14 @@ def _resolve_media(rel_path: str, media_settings: dict) -> str | None:
     return _safe_media_path(rel_path, media_settings, allow_restricted=True)
 
 
-async def _run(rows: list[str], emit=None) -> None:
+async def _run(rows: list[tuple[str, str, str]], emit=None) -> None:
     """Тело прогона. Пишет прогресс в `_progress`, вид — в БД по одному файлу."""
     global _cancel
     started = time.monotonic()
     media_settings = _state.settings
     try:
         async with get_async_session() as session:
-            for index, rel_path in enumerate(rows, 1):
+            for index, (rel_path, tags, source_site) in enumerate(rows, 1):
                 if _cancel:
                     log.info('content_kind: cancelled — work kept',
                              classified=_progress['classified'], total=_progress['total'])
@@ -224,11 +226,28 @@ async def _run(rows: list[str], emit=None) -> None:
                         emit({'type': 'progress', 'index': index, 'total': len(rows),
                               'status': 'skip', 'reason': 'not_found', 'path': rel_path})
                     continue
-                file_started = time.perf_counter()
-                result = await asyncio.to_thread(content_kind.classify_file, abs_path)
-                elapsed_file = time.perf_counter() - file_started
-                kind = result.get('kind')
-                reason = result.get('reason') or ''
+                # ── ТЕГИ → ИСТОЧНИК → МОДЕЛЬ (владелец, 2026-11-14) ─────────
+                # Источник и тег решают БЕЗ модели: это и есть «add the source→
+                # kind rule ahead of the model». Практическая сторона не менее
+                # важна, чем логическая: модель — это 1 ГиБ весов, которые иначе
+                # пришлось бы скачать и прогнать на 2832 файла ради вердикта,
+                # уже известного из происхождения файла (`Downloads/Rule34/…`).
+                # Тег сильнее источника («3d на realbooru всё равно art»),
+                # поэтому первым спрашивается он.
+                tag_verdict = content_kind.tag_kind(tags)
+                verdict = tag_verdict or content_kind.source_kind(source_site)
+                if verdict:
+                    reason = ''
+                    result: dict = {'kind': verdict, 'score': 1.0,
+                                    'source': 'tag' if tag_verdict else 'source'}
+                    elapsed_file = 0.0
+                else:
+                    file_started = time.perf_counter()
+                    result = await asyncio.to_thread(content_kind.classify_file, abs_path)
+                    elapsed_file = time.perf_counter() - file_started
+                    verdict = result.get('kind')
+                    reason = result.get('reason') or ''
+                kind = verdict
                 if not kind:
                     # Модель не поднимается вообще — это НЕ «строка не удалась», и
                     # идти по следующим 2800 строкам значит повторять загрузку
@@ -357,6 +376,20 @@ async def start(*, limit: int = 0, force: bool = False, trigger: str = 'manual',
                  total=len(rows), model=MODEL_NAME)
         _task = _state.spawn_task('content-kind', _run(rows, emit))
         return {'ok': True, 'task_id': task_id, 'total': len(rows), 'status': STATUS_RUNNING}
+
+
+async def wait_completion() -> str:
+    """Дождаться конца прогона (пайплайну нужно записать стадию). Возвращает статус."""
+    task = _task
+    if task is not None:
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Тело задачи само логирует и ставит статус; ждущему достаточно его.
+            pass
+    return _progress['status']
 
 
 async def maybe_autostart() -> str:

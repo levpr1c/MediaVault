@@ -1,11 +1,15 @@
 """Реестр NSFW-тегов: проверяется ПЕРЕД моделью (владелец, 2026-11-14).
 
-Реестр — `services/nsfw_tags`; расширяется одним словом в `EXPLICIT_TAGS` /
-`SUGGESTIVE_TAGS` (инструкция в его docstring). Здесь приколоты два свойства,
-ради которых он вообще переставлен вперёд модели:
+Реестр — `services/nsfw_tags`; расширяется одним словом в `EXPLICIT_TAGS`
+(инструкция в его docstring). Здесь приколоты два свойства, ради которых он
+вообще переставлен вперёд модели:
 
 1. явный тег бьёт модель — и модель при этом даже не спрашивается;
 2. неизвестный тег реестр не трогает: решение остаётся за моделью.
+
+Третье свойство добавлено 2026-11-16 и тоже приколото: **«мягких» вердиктов у
+реестра больше нет.** `ass`, `thighs`, `sweat`, `bikini` и прочая одежда с
+телосложением обязаны проваливаться к модели, а не ставить плашку.
 """
 
 import pytest
@@ -19,8 +23,17 @@ from app.services import nsfw_tags, sfw_classify
     ('sex', nsfw_tags.RATING_EXPLICIT),
     ('1girl, nude, solo', nsfw_tags.RATING_EXPLICIT),
     ('  NSFW ', nsfw_tags.RATING_EXPLICIT),
-    ('bikini', nsfw_tags.RATING_QUESTIONABLE),
-    ('  Bikini ,  smile ', nsfw_tags.RATING_QUESTIONABLE),
+    # Обнажённость в боорном словаре пишется вариантами: база знала `nude`,
+    # а корпус — `nude_female`, `breasts_out`, `nipples`. Все три обязаны
+    # срабатывать, иначе плашка стоит только у двух слов из десяти.
+    ('nude_female', nsfw_tags.RATING_EXPLICIT),
+    ('breasts_out, smile', nsfw_tags.RATING_EXPLICIT),
+    ('nipples', nsfw_tags.RATING_EXPLICIT),
+    ('pussy', nsfw_tags.RATING_EXPLICIT),
+    # Одежда, телосложение и поза — НЕ повод закрывать (замер в шапке реестра).
+    ('bikini', None),
+    ('ass, thighs, sweat', None),
+    ('cleavage, panties, navel, pose', None),
     ('1girl, solo, smile', None),
     ('photo', None),      # мета-тег ничего не говорит о содержании
     ('', None),
@@ -37,9 +50,8 @@ def test_silence_is_not_general():
 
 
 def test_registry_is_the_single_dictionary():
-    """Слова живут в реестре, а `sfw_classify` держит только псевдонимы."""
+    """Слова живут в реестре, а `sfw_classify` держит только псевдоним."""
     assert sfw_classify._EXPLICIT_HINTS is nsfw_tags.EXPLICIT_TAGS
-    assert sfw_classify._SUGGESTIVE_HINTS is nsfw_tags.SUGGESTIVE_TAGS
 
 
 # ── Реестр в решающем пути ─────────────────────────────────────────────────
@@ -58,12 +70,26 @@ def test_explicit_tag_beats_the_model(monkeypatch):
     assert result['reason'] == sfw_classify.REASON_REGISTRY
 
 
-def test_suggestive_tag_beats_the_model(monkeypatch):
-    monkeypatch.setattr(sfw_classify, '_predict',
-                        lambda _path: pytest.fail('модель не должна спрашиваться'))
-    result = sfw_classify.classify_file('/nowhere/ignored.jpg', 'bikini')
-    assert result['rating'] == nsfw_tags.RATING_QUESTIONABLE
-    assert result['source'] == sfw_classify.SOURCE_TAGS
+def test_clothing_tag_does_not_beat_the_model(monkeypatch):
+    """Одежда и телосложение больше не ставят плашку: решение уходит модели.
+
+    Это и есть правка 2026-11-16. Раньше `bikini`/`thighs` давали `questionable`
+    без единого пикселя инференса — 462 живые строки закрывались так, и одна из
+    них закрылась одним токеном `thighhighs`.
+    """
+    calls = {'n': 0}
+
+    def fake_predict(_path: str):
+        calls['n'] += 1
+        return 'sensitive', 0.71, {'general': 0.12, 'sensitive': 0.71,
+                                   'questionable': 0.13, 'explicit': 0.04}
+
+    monkeypatch.setattr(sfw_classify, '_predict', fake_predict)
+
+    result = sfw_classify.classify_file('/nowhere/ignored.jpg', 'bikini, thighs')
+    assert calls['n'] == 1
+    assert result['rating'] == 'sensitive'
+    assert result['source'] == sfw_classify.SOURCE_MODEL
 
 
 def test_unknown_tag_falls_through_to_the_model(monkeypatch):

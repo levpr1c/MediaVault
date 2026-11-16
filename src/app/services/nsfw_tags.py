@@ -13,51 +13,90 @@ later». Это переставляет порядок в `services/sfw_classif
 (записанный failure mode в `sfw_classify.classify_file`). Там, где есть тег,
 спрашивать модель — это разрешать ей переспорить более сильное свидетельство.
 
-── БАЗА И РАСШИРЕНИЕ ────────────────────────────────────────────────────────
-База — канонические наборы `content_classifier` (`NSFW_TAGS` /
-`SUGGESTIVE_TAGS`, ИМПОРТ, не копия) плюс пополнение под живой корпус: одних
-15 слов классификатора мало, чтобы `explicit` вообще когда-нибудь сработал.
-Один словарь на два потребителя (`classify_tags` и `classify_file`), иначе
-«sfw» и «nsfw» решались бы по разным границам.
+── СПИСОК ТОЛЬКО ОДИН, И ЭТО ПОРОГ ПО ЕГО ЗАМЕРУ (2026-11-16) ───────────────
 
-**КАК РАСШИРИТЬ.** Добавить токен строкой в `EXPLICIT_TAGS` или
-`SUGGESTIVE_TAGS` ниже. Написание — как в `files.tags` (нижний регистр,
-пробелы через `_`: `spread_legs`, не `spread legs`). Больше ничего не нужно:
-`rating_for_tags` — единственный читатель, тег-fallback и решающий путь модели
-зовут именно его. Если тег уже лежит в базе, правило сработает со следующего
-прогона; переиндексация не требуется, потому что реестр читается на лету.
+Раньше рядом с `EXPLICIT_TAGS` жил второй набор, `SUGGESTIVE_TAGS` («намёк»),
+который давал вердикт `questionable` и тем самым ставил ПЛАШКУ. Владелец велел
+его удалить целиком, и вот на чём это основано.
+
+Замер на его живой библиотеке (3001 строка, `mode=ro`): набор закрывал 462
+строки, и по attribution на каждый токен вышло
+
+* `ass` 187 · `thighs` 159 · `sweat` 124 · `cleavage` 101 · `bikini` 64 ·
+  `swimsuit` 58 · `navel` 50 · `thighhighs` 50 · `panties` 46 · `underwear` 41 ·
+  остальные ≤ 24;
+
+то есть плашку ставили части тела, пот и одежда, а не содержание. Его случай из
+первых рук — `Downloads/Rule34/f4571057968e70…png`, закрытый ОДНИМ токеном
+`thighhighs`, при том что `cameltoe` и `white_panties` в реестре не значились
+вовсе.
+
+Правило, которое осталось: **плашку ставит порно, а не одежда и телосложение.**
+Поэтому вердиктов теперь ровно два — `explicit` и «молчу»; `questionable` из
+реестра не выдаётся никогда (его по-прежнему может дать голова рейтинга WD на
+строках `content_kind='real'`, там свой словарь и это не этот модуль).
+
+── БАЗА И РАСШИРЕНИЕ ────────────────────────────────────────────────────────
+
+База — канонический набор `content_classifier.NSFW_TAGS` (ИМПОРТ, не копия).
+Плюс пополнение под живой корпус: одних 18 слов классификатора мало, чтобы
+`explicit` вообще когда-нибудь сработал.
+
+**КАК РАСШИРИТЬ.** Добавить токен строкой в `EXPLICIT_TAGS` ниже. Написание —
+как в `files.tags` (нижний регистр, пробелы через `_`: `spread_legs`, не
+`spread legs`). Больше ничего не нужно: `rating_for_tags` — единственный
+читатель, тег-fallback и решающий путь модели зовут именно его. Если тег уже
+лежит в базе, правило сработает со следующего прогона; переиндексация не
+требуется, потому что реестр читается на лету.
+
+**ЧЕГО НЕЛЬЗЯ ДОБАВЛЯТЬ.** Размерные и оценочные теги: `large_breasts` (313
+живых строк), `huge_breasts` (483), `big_breasts`, `curvy`, `thick_thighs`.
+Их ставят ОДЕТЫМ персонажам просто за телосложение — они дали бы плашку
+половине библиотеки. Обнажённость в боорном словаре пишется отдельно
+(`nude_female`, `breasts_out`, `nipples`), и вот их добавлять надо.
 
 Когда расширение станет настолько большим, что его захочет править владелец без
 правки кода, сюда добавляется таблица `nsfw_tags(tag PRIMARY KEY, rating)` и
 `rating_for_tags` читает её поверх констант — граница модуля уже подходящая,
 менять вызывающих не придётся.
 
-Экспорт: rating_for_tags, tag_tokens, EXPLICIT_TAGS, SUGGESTIVE_TAGS,
-         RATING_EXPLICIT, RATING_QUESTIONABLE, REGISTRY_VERSION
+Экспорт: rating_for_tags, tag_tokens, EXPLICIT_TAGS, RATING_EXPLICIT,
+         REGISTRY_VERSION
 """
 
 from __future__ import annotations
 
-from .content_classifier import NSFW_TAGS, SUGGESTIVE_TAGS
+from .content_classifier import NSFW_TAGS
 
-#: Явное порно. Порядок проверок в `rating_for_tags`: explicit → suggestive.
+#: Единственный вердикт, который умеет выдать реестр. `None` — «молчу».
 RATING_EXPLICIT = 'explicit'
-RATING_QUESTIONABLE = 'questionable'
 
 #: Версия реестра — растёт при каждом содержательном расширении, чтобы в логе
-#: прогона было видно, ПО КАКОМУ словарю он считался.
-REGISTRY_VERSION = 1
+#: прогона было видно, ПО КАКОМУ словарю он считался. 2 — 2026-11-16, когда
+#: `SUGGESTIVE_TAGS` удалён, а обнажённость дописана вариантами боорного словаря.
+REGISTRY_VERSION = 2
 
-EXPLICIT_TAGS: frozenset[str] = frozenset(NSFW_TAGS) | frozenset({
-    'explicit', 'sex_toy', 'penetration', 'genitals', 'pubic_hair',
-    'spread_legs', 'presenting', 'uncensored', 'cum_in_pussy', 'cum_on_body',
-    'orgasm', 'peeing', 'ahegao', 'futanari', 'yaoi', 'yuri',
-})
-
-SUGGESTIVE_TAGS: frozenset[str] = frozenset(SUGGESTIVE_TAGS) | frozenset({
-    'suggestive', 'seductive', 'midriff', 'navel', 'no_bra', 'see_through',
-    'swimwear', 'bathing_suit', 'garter', 'thighhighs', 'pantyshot', 'undressing',
-    'cleavage_cutout', 'sweat', 'wet', 'pose',
+#: Явное порно: база классификатора плюс то, что реально встречается в корпусе.
+#: Из базы вычтены два слова по решению владельца (2026-11-16): `dildo` и
+#: `ahegao` — предмет и мимика, а не доказательство обнажённости; сам акт рядом
+#: с ними описа́н точными тегами (`penetration`, `sex_toy`).
+EXPLICIT_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo'}) | frozenset({
+    # ── акты и жидкости ─────────────────────────────────────────────────────
+    'sex_toy', 'penetration', 'genitals', 'pubic_hair', 'spread_legs',
+    'presenting', 'uncensored', 'cum_in_pussy', 'cum_on_body', 'cum_inside',
+    'cum_in_mouth', 'cum_on_breasts', 'orgasm', 'peeing', 'futanari',
+    'yaoi', 'yuri', 'after_sex', 'clothed_sex', 'vaginal_sex',
+    'vaginal_penetration', 'sex_from_behind', 'penis_in_pussy',
+    'female_penetrated', 'male_penetrating_female', 'paizuri', 'blowjob',
+    'fellatio', 'pussy_juice',
+    # ── обнажённость: боор пишет её десятком вариантов, база знает два ──────
+    'nude_female', 'naked_female', 'completely_nude', 'completely_nude_female',
+    'nude_male', 'naked_male', 'topless', 'topless_female', 'bottomless',
+    'no_panties', 'nipples', 'breasts_out', 'exposed_breasts', 'bare_breasts',
+    'pussy', 'spread_pussy',
+    # ── гениталии крупным планом ────────────────────────────────────────────
+    'erection', 'erect_penis', 'big_penis', 'huge_penis', 'large_penis',
+    'veiny_penis',
 })
 
 
@@ -75,17 +114,19 @@ def tag_tokens(tags: str | list[str] | tuple[str, ...] | None) -> set[str]:
 
 
 def rating_for_tags(tags: str | list[str] | tuple[str, ...] | None) -> str | None:
-    """Рейтинг по реестру: `explicit` / `questionable` / `None`.
+    """Рейтинг по реестру: `explicit` или `None`.
 
     `None` — «реестр молчит», и это НЕ `general`: решение остаётся за моделью
     (или за вызывающим, если модели нет). Возвращать здесь `general` значило бы
     утверждать, что файл безопасен, на основании отсутствия свидетельств.
+
+    Второго вердикта нет намеренно: `questionable` от реестра означал «мягко, но
+    закрой», а замер 2026-11-16 показал, что так закрывались `ass`, `thighs` и
+    `sweat` — см. шапку модуля.
     """
     tokens = tag_tokens(tags)
     if not tokens:
         return None
     if tokens & EXPLICIT_TAGS:
         return RATING_EXPLICIT
-    if tokens & SUGGESTIVE_TAGS:
-        return RATING_QUESTIONABLE
     return None

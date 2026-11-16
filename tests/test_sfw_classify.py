@@ -130,8 +130,13 @@ def media_files(reset_job, tmp_path, monkeypatch):
     ('sex', 'explicit'),
     ('1girl, nude, solo', 'explicit'),
     ('NSFW', 'explicit'),
-    ('  Bikini ,  smile ', 'questionable'),
-    ('lingerie', 'questionable'),
+    ('nude_female', 'explicit'),   # боорный вариант той же обнажённости
+    ('breasts_out, smile', 'explicit'),
+    # Одежда больше не даёт промежуточного вердикта (2026-11-16): в тег-режиме
+    # без модели «ничего явного» — это `general`, и это единственный ответ.
+    ('  Bikini ,  smile ', 'general'),
+    ('lingerie', 'general'),
+    ('ass, thighs, sweat', 'general'),
     ('1girl, solo, smile', 'general'),
     ('photo', 'general'),          # мета-тег ничего не говорит о содержании
     ('', 'general'),

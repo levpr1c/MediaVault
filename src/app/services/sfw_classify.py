@@ -69,7 +69,6 @@ _PROGRESS_EVERY = 64 * _DOWNLOAD_CHUNK
 # ютиться в приватном имени этого модуля. Здесь остаются псевдонимы — их читают
 # старые тесты и `classify_tags`; писать новые слова надо в реестр.
 _EXPLICIT_HINTS: frozenset[str] = nsfw_tags.EXPLICIT_TAGS
-_SUGGESTIVE_HINTS: frozenset[str] = nsfw_tags.SUGGESTIVE_TAGS
 
 #: `reason` в результате, когда рейтинг пришёл из реестра, а не из модели.
 REASON_REGISTRY = 'registry'
@@ -152,7 +151,7 @@ def tagger_status() -> dict:
 
 
 def classify_tags(tags: str | list[str] | None) -> dict:
-    """Рейтинг по списку тегов: явные термины → explicit, намёки → questionable.
+    """Рейтинг по списку тегов: явные термины → explicit, иначе ничего.
 
     `score` здесь — НЕ вероятность: 1.0 когда термин сработал и 0.0 для
     «ничего не нашлось». Ноль означает отсутствие свидетельств, а не уверенность
@@ -161,6 +160,10 @@ def classify_tags(tags: str | list[str] | None) -> dict:
     Словарь — `services/nsfw_tags` (единый реестр, см. его docstring о том, как
     расширять). «Ничего не сработало» здесь по-прежнему `general`: это тег-режим
     без модели, и `None` в нём возвращать некому.
+
+    Промежуточного вердикта (`questionable`) больше нет: реестр перестал
+    закрывать плашкой за одежду и телосложение (решение владельца 2026-11-16,
+    замер — в шапке `nsfw_tags`). Остался порог «есть явный тег / нет его».
     """
     rating = nsfw_tags.rating_for_tags(tags)
     if rating:
@@ -225,10 +228,8 @@ def _ensure_model() -> tuple[str, str]:
         except Exception as e:
             # .part остаётся: следующий прогон начнёт заново, но каталог не мусорим
             # полуфайлом под именем, которое проверяется как «модель на месте».
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(tmp)
-            except OSError:
-                pass
             raise TaggerUnavailable('model_download_failed', f'{name}: {type(e).__name__}') from e
         log.info(
             'sfw_classify: model file ready',

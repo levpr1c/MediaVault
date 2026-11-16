@@ -145,20 +145,48 @@ def test_soft_verdict_does_ask_the_detector(tmp_path, monkeypatch):
 
 
 def test_detections_below_the_force_threshold_never_fire(monkeypatch):
-    """Порог 0.80 — единственный рычаг: 0.79 не принуждает, 0.80 принуждает."""
+    """Порог груди 0.50 (замер на размеченных 980 файлах): 0.49 не принуждает."""
     monkeypatch.setattr(rating_model, '_get_region_runtime',
                         lambda: {'session': _FakeSession(), 'input': 'i', 'output': 'o', 'side': 320})
     monkeypatch.setattr(rating_model, '_prepare_region', lambda path, side: None)
 
     monkeypatch.setattr(rating_model, '_detections',
-                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.79}])
+                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.49}])
     assert rating_model._region('/x.jpg')['hit'] is False
 
     monkeypatch.setattr(rating_model, '_detections',
-                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.80}])
+                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.50}])
     region = rating_model._region('/x.jpg')
     assert region['hit'] is True
     assert region['label'] == 'FEMALE_BREAST_EXPOSED'
+
+
+def test_buttocks_never_force_r18(monkeypatch):
+    """Ягодицы исключены из форсирования: точность 47–53% на любом пороге.
+
+    На разметке владельца включение ягодиц дало +44 ложных закрытия ради +2
+    верных; `Rule34/13a65964…` (ягодицы 0.804, правда r15) закрывался именно так.
+    """
+    monkeypatch.setattr(rating_model, '_get_region_runtime',
+                        lambda: {'session': _FakeSession(), 'input': 'i', 'output': 'o', 'side': 320})
+    monkeypatch.setattr(rating_model, '_prepare_region', lambda path, side: None)
+    monkeypatch.setattr(rating_model, '_detections',
+                        lambda raw: [{'class': 'BUTTOCKS_EXPOSED', 'score': 0.99}])
+    assert rating_model._region('/x.jpg')['hit'] is False
+    assert 'BUTTOCKS_EXPOSED' not in rating_model.REGION_FORCE_BY_CLASS
+
+
+def test_thresholds_are_per_class(monkeypatch):
+    """У класса свой порог: 0.35 мало для груди, но достаточно для мужских гениталий."""
+    monkeypatch.setattr(rating_model, '_get_region_runtime',
+                        lambda: {'session': _FakeSession(), 'input': 'i', 'output': 'o', 'side': 320})
+    monkeypatch.setattr(rating_model, '_prepare_region', lambda path, side: None)
+    monkeypatch.setattr(rating_model, '_detections',
+                        lambda raw: [{'class': 'MALE_GENITALIA_EXPOSED', 'score': 0.35}])
+    assert rating_model._region('/x.jpg')['hit'] is True
+    monkeypatch.setattr(rating_model, '_detections',
+                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.35}])
+    assert rating_model._region('/x.jpg')['hit'] is False
 
 
 def test_region_ignores_non_explicit_classes(monkeypatch):

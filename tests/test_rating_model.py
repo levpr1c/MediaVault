@@ -4,7 +4,7 @@
 
 1. **Зазор 0.15** — `top1 − top2 < MARGIN_UNKNOWN` значит «метки нет» (`unknown`),
    и порог берётся из константы, а не из литерала в теле функции.
-2. **NudeNet 0.20 сильнее зазора и сильнее классификатора** — детектор увидел
+2. **NudeNet 0.80 сильнее зазора и сильнее классификатора** — детектор увидел
    явный класс → `r18`, даже если модель сказала `safe`. Не увидел → решает
    модель.
 3. **`R15_AS` — единственная строка отображения** 3 классов в 4-классовый
@@ -104,18 +104,58 @@ def test_nudenet_silent_leaves_the_classifier_verdict():
     assert quiet['region']['hit'] is False
 
 
+def test_confident_r18_never_asks_the_detector(tmp_path, monkeypatch):
+    """Классификатор уверен в `r18` (≥ 0.60) — 46 мс детектора не тратятся.
+
+    Детектор умеет только добавлять `r18`, поэтому на таком файле он не может
+    изменить вердикт, и владелец велел звать его лишь там, где модель мягкая.
+    `region['available'] is False` здесь значит «не смотрели», а не «не нашли».
+    """
+    image = tmp_path / 'confident.jpg'
+    image.write_bytes(b'\xff\xd8\xff\xd9')
+    monkeypatch.setattr(rating_model, '_predict',
+                        lambda _p: {'safe': 0.05, 'r15': 0.15, 'r18': 0.80})
+    monkeypatch.setattr(rating_model, '_region',
+                        lambda _p: pytest.fail('детектор не должен спрашиваться'))
+
+    result = rating_model.classify_file(str(image))
+    assert result['label'] == 'r18'
+    assert result['region']['available'] is False
+    assert result['reason'] == ''
+
+
+def test_soft_verdict_does_ask_the_detector(tmp_path, monkeypatch):
+    """Мягкий вердикт — ровно тот случай, ради которого страховка существует."""
+    image = tmp_path / 'soft.jpg'
+    image.write_bytes(b'\xff\xd8\xff\xd9')
+    monkeypatch.setattr(rating_model, '_predict',
+                        lambda _p: {'safe': 0.10, 'r15': 0.62, 'r18': 0.28})
+    calls = {'n': 0}
+
+    def fake_region(_p: str):
+        calls['n'] += 1
+        return _region(True, 0.85)
+
+    monkeypatch.setattr(rating_model, '_region', fake_region)
+
+    result = rating_model.classify_file(str(image))
+    assert calls['n'] == 1
+    assert result['label'] == 'r18'
+    assert result['reason'] == rating_model.REASON_NUDENET
+
+
 def test_detections_below_the_force_threshold_never_fire(monkeypatch):
-    """Порог 0.20 — единственный рычаг: 0.19 не принуждает, 0.20 принуждает."""
+    """Порог 0.80 — единственный рычаг: 0.79 не принуждает, 0.80 принуждает."""
     monkeypatch.setattr(rating_model, '_get_region_runtime',
                         lambda: {'session': _FakeSession(), 'input': 'i', 'output': 'o', 'side': 320})
     monkeypatch.setattr(rating_model, '_prepare_region', lambda path, side: None)
 
     monkeypatch.setattr(rating_model, '_detections',
-                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.19}])
+                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.79}])
     assert rating_model._region('/x.jpg')['hit'] is False
 
     monkeypatch.setattr(rating_model, '_detections',
-                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.20}])
+                        lambda raw: [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.80}])
     region = rating_model._region('/x.jpg')
     assert region['hit'] is True
     assert region['label'] == 'FEMALE_BREAST_EXPOSED'

@@ -74,18 +74,21 @@ RATING_EXPLICIT = 'explicit'
 #: Версия реестра — растёт при каждом содержательном расширении, чтобы в логе
 #: прогона было видно, ПО КАКОМУ словарю он считался. 2 — 2026-11-16, когда
 #: `SUGGESTIVE_TAGS` удалён, а обнажённость дописана вариантами боорного словаря.
-REGISTRY_VERSION = 2
+#: 3 — в тот же день: владелец вычел `yuri` и `bondage` (ориентация и верёвки
+#: сами по себе не обнажённость, а `nude`/`bandage` рядом с ними обычно есть).
+REGISTRY_VERSION = 3
 
 #: Явное порно: база классификатора плюс то, что реально встречается в корпусе.
-#: Из базы вычтены два слова по решению владельца (2026-11-16): `dildo` и
-#: `ahegao` — предмет и мимика, а не доказательство обнажённости; сам акт рядом
-#: с ними описа́н точными тегами (`penetration`, `sex_toy`).
-EXPLICIT_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo'}) | frozenset({
+#: Вычтены по решению владельца (2026-11-16): `dildo`, `ahegao` и `bondage` —
+#: предмет, мимика и верёвки, а не доказательство обнажённости; сам акт рядом с
+#: ними описа́н точными тегами (`penetration`, `sex_toy`). `yuri` не добавляем:
+#: это ориентация, а не содержание.
+EXPLICIT_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo', 'bondage'}) | frozenset({
     # ── акты и жидкости ─────────────────────────────────────────────────────
     'sex_toy', 'penetration', 'genitals', 'pubic_hair', 'spread_legs',
     'presenting', 'uncensored', 'cum_in_pussy', 'cum_on_body', 'cum_inside',
     'cum_in_mouth', 'cum_on_breasts', 'orgasm', 'peeing', 'futanari',
-    'yaoi', 'yuri', 'after_sex', 'clothed_sex', 'vaginal_sex',
+    'yaoi', 'after_sex', 'clothed_sex', 'vaginal_sex',
     'vaginal_penetration', 'sex_from_behind', 'penis_in_pussy',
     'female_penetrated', 'male_penetrating_female', 'paizuri', 'blowjob',
     'fellatio', 'pussy_juice',

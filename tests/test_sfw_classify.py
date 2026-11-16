@@ -31,7 +31,12 @@ _GALLERY_PREFIX = 'sfwgallery_dir/'
 
 
 def _seed(prefix: str, rows: list[tuple[str, str, str]]) -> None:
-    """rows: (name, tags, content_rating). Путь = prefix + name."""
+    """rows: (name, tags, content_rating). Путь = prefix + name.
+
+    `content_kind` здесь не пишется и остаётся NULL — то есть строка уходит в
+    НОВЫЙ модельный путь (`anime_rating`), а не в WD. Тесты, которым нужна
+    WD-половина, ставят вид явно через `_set_kind`.
+    """
     conn = sqlite3.connect(_DB_PATH)
     try:
         for name, tags, rating in rows:
@@ -40,6 +45,16 @@ def _seed(prefix: str, rows: list[tuple[str, str, str]]) -> None:
                 'VALUES (?, ?, ?, ?, ?, ?, ?)',
                 (f'{prefix}{name}', f'{prefix.strip("/")}-{name}', 'image', 10, 1_700_000_000, tags, rating),
             )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _set_kind(prefix: str, kind: str) -> None:
+    """Проставить `content_kind` всем строкам префикса: от него зависит модель."""
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute('UPDATE files SET content_kind = ? WHERE path LIKE ?', (kind, f'{prefix}%'))
         conn.commit()
     finally:
         conn.close()
@@ -145,8 +160,9 @@ async def test_job_keeps_work_when_cancelled(media_files, monkeypatch):
     `_load_rows` подменён: в общей temp-БД лежат `image`-строки других тестов, и
     без подмены задача забрала бы их тоже. Проверяем именно цикл записи.
     """
-    rows = [(f'{_JOB_PREFIX}{i}.jpg', '') for i in range(6)]
+    rows = [(f'{_JOB_PREFIX}{i}.jpg', '', 'real') for i in range(6)]
     _seed(_JOB_PREFIX, [(f'{i}.jpg', '', '') for i in range(6)])
+    _set_kind(_JOB_PREFIX, 'real')
     monkeypatch.setattr(job, '_load_rows', _rows_of(rows))
     calls = {'n': 0}
 
@@ -182,7 +198,7 @@ async def test_job_keeps_work_when_cancelled(media_files, monkeypatch):
 
 async def test_job_without_model_uses_tags_and_marks_source(media_files, monkeypatch):
     """extra не стоит, mode=auto → рейтинг по тегам, source='tags', БД заполнена."""
-    rows = [(f'{_JOB_PREFIX}{i}.jpg', 'nude') for i in range(3)]
+    rows = [(f'{_JOB_PREFIX}{i}.jpg', 'nude', '') for i in range(3)]
     _seed(_JOB_PREFIX, [(f'{i}.jpg', 'nude', '') for i in range(3)])
     monkeypatch.setattr(job, '_load_rows', _rows_of(rows))
     monkeypatch.setattr(sfw_classify, 'tagger_status',
@@ -228,11 +244,11 @@ async def test_unrated_filter_selects_only_empty_ratings(reset_job):
     """Без force берутся только строки с пустым content_rating — повтор продолжает."""
     _seed(_JOB_PREFIX, [('0.jpg', '', 'general'), ('1.jpg', '', ''), ('2.jpg', '', '')])
     try:
-        picked = {path for path, _tags in await job._load_rows(force=False, limit=0)}
+        picked = {row[0] for row in await job._load_rows(force=False, limit=0)}
         mine = {p for p in picked if p.startswith(_JOB_PREFIX)}
         assert mine == {f'{_JOB_PREFIX}1.jpg', f'{_JOB_PREFIX}2.jpg'}
 
-        forced = {path for path, _tags in await job._load_rows(force=True, limit=0)}
+        forced = {row[0] for row in await job._load_rows(force=True, limit=0)}
         assert {p for p in forced if p.startswith(_JOB_PREFIX)} == {
             f'{_JOB_PREFIX}0.jpg', f'{_JOB_PREFIX}1.jpg', f'{_JOB_PREFIX}2.jpg',
         }
@@ -377,15 +393,15 @@ def _explode(*args, **kwargs):
     raise AssertionError('tagger_status must not run when there is nothing to classify')
 
 
-def _rows_of(rows: list[tuple[str, str]]):
-    async def _fake(force: bool = False, limit: int = 0) -> list[tuple[str, str]]:
+def _rows_of(rows: list[tuple[str, str, str]]):
+    async def _fake(force: bool = False, limit: int = 0) -> list[tuple[str, str, str]]:
         return list(rows)
 
     return _fake
 
 
-async def _three_missing_rows(force: bool = False, limit: int = 0) -> list[tuple[str, str]]:
-    return [(f'{_JOB_PREFIX}{index}.jpg', '') for index in range(3)]
+async def _three_missing_rows(force: bool = False, limit: int = 0) -> list[tuple[str, str, str]]:
+    return [(f'{_JOB_PREFIX}{index}.jpg', '', '') for index in range(3)]
 
 
 # ── Память: слишком большой кадр не должен ронять процесс ────────────────────

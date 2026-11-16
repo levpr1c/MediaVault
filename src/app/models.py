@@ -1,7 +1,8 @@
 """SQLAlchemy 2.x ORM модели для MediaVault.
 
 Синхронизированы с текущей raw-SQL схемой в database.py.
-Новые колонки: content_rating, content_class, source_site на таблице files.
+Новые колонки: content_rating, content_class, source_site,
+content_rating3/content_rating_score/content_rating_gap на таблице files.
 
 Экспорт: Base, File, FileTag, TagCategory, TagCategoryMember,
          AutoScan, ScanResult, ThumbnailCache, Comic, ComicPage, User
@@ -12,6 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    REAL,
     TIMESTAMP,
     Boolean,
     DateTime,
@@ -57,6 +59,12 @@ class File(Base):
     folder_type: Mapped[str] = mapped_column(Text, default='gallery')
     phash: Mapped[str] = mapped_column(Text, default='')
     content_rating: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    # Рейтинг сменил модель (миграция e7c41b9d5a23): сырой 3-классовый ответ
+    # (safe|r15|r18) и уверенность живут ОТДЕЛЬНО от выведенного 4-классового
+    # `content_rating`, иначе два словаря смешались бы в одной колонке.
+    content_rating3: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    content_rating_score: Mapped[float | None] = mapped_column(REAL, nullable=True, default=None)
+    content_rating_gap: Mapped[float | None] = mapped_column(REAL, nullable=True, default=None)
     content_class: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     source_site: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
 

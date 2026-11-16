@@ -1,14 +1,48 @@
-"""Фоновая задача: проставить `files.content_rating` (SFW/NSFW) каждому изображению.
+"""Фоновая задача: проставить рейтинг (SFW/NSFW) каждому изображению.
 
 Один файл за раз, в рабочем потоке (`asyncio.to_thread`): целевая машина —
 4-ядерный AMD A8-8650B БЕЗ AVX2, где инференс занимает секунды на кадр, поэтому
 параллельные воркеры добавили бы только RSS и конкуренцию за кэш, не пропускную
 способность. Пока поток считает, loop свободен — сервер продолжает отвечать.
 
-Политика частичной записи: `UPDATE files SET content_rating = …` + `commit`
-делается ПОСЛЕ КАЖДОГО файла. Отменённый на 1500-м из 2952 прогона оставляет
-1500 готовых рейтингов, а не ноль — и следующий запуск продолжает с того места,
-потому что по умолчанию берёт только строки с пустым `content_rating`.
+Политика частичной записи: `UPDATE files SET …` + `commit` делается ПОСЛЕ
+КАЖДОГО файла. Отменённый на 1500-м из 2952 прогона оставляет 1500 готовых
+рейтингов, а не ноль — и следующий запуск продолжает с того места, потому что по
+умолчанию берёт только строки с пустым `content_rating`.
+
+── ДВЕ МОДЕЛИ, РАЗВИЛКА ПО СТРОКЕ (владелец, 2026-11-16) ────────────────────
+
+Рейтинг рисуют ДВЕ модели, и выбор между ними — не настройка, а свойство строки:
+
+* ``content_kind = 'real'`` (фотография) → старый путь целиком
+  (`services/sfw_classify.classify_file`): реестр тегов → WD-теггер
+  (`wd-vit-tagger-v3`). На фотографиях он был сильнее, и владелец сказал эту
+  половину не трогать;
+* всё остальное (арт, комиксы, ``unknown``, пустой `content_kind`) →
+  `services/rating_model.classify_file`: `deepghs/anime_rating` (3 класса) плюс
+  принуждение NudeNet 320n. Замер на корпусе владельца: 0.838 против 0.751 у
+  WD, 24 мс/файл против секунд.
+
+Реестр тегов (`services/nsfw_tags`) остаётся СИЛЬНЕЕ модели и на новом пути: это
+решение владельца от 2026-11-14 («registry of nsfw tags checked BEFORE the
+model»), и смена модели его не отменяла. Тег ставил тот, кто выложил файл.
+
+── ЧЕТЫРЕ КОЛОНКИ ПИШУТСЯ ВМЕСТЕ ────────────────────────────────────────────
+
+``content_rating`` — выведенное 4-классовое значение (словарь источников),
+``content_rating3`` — СЫРОЙ ответ 3-классовой модели, ``content_rating_score`` /
+``content_rating_gap`` — уверенность (см. миграцию `e7c41b9d5a23`). Один `UPDATE`
+на файл, всегда все четыре: частичная запись оставила бы в строке рейтинг одной
+модели с уверенностью другой.
+
+`content_rating3` бывает NULL и у размеченной строки: WD-путь не отвечает
+3-классовым словарём, поэтому он пишет NULL — и это честнее, чем перевести
+``explicit`` обратно в ``r18`` и сделать вид, что так и было.
+
+Пере-прогон перезаписывает всё: модель сменилась, и старый вердикт не священ.
+Пустой `content_rating` при этом остаётся сигналом «нет вердикта»: низкий зазор
+(`unknown`) пишется как '' + NULL, поэтому строка остаётся в очереди — следующий
+прогон имеет право решить иначе, а не считать её размеченной навсегда.
 
 Реестр — модульные синглтоны, как у `tasks/scan.py` (`_scan_progress` /
 `_scan_in_progress`): читатели (`routes/admin.py`) импортируют функции, третий
@@ -31,7 +65,7 @@ from .. import state as _state
 from ..config import _safe_media_path
 from ..database import get_async_session
 from ..logging_setup import get_logger
-from ..services import sfw_classify
+from ..services import nsfw_tags, rating_model, sfw_classify
 
 log = get_logger(__name__)
 
@@ -41,7 +75,10 @@ STATUS_DONE = 'done'
 STATUS_CANCELLED = 'cancelled'
 STATUS_ERROR = 'error'
 
+#: WD-теггер — путь строк `content_kind='real'` (и тег-режим без extra).
 MODEL_NAME = sfw_classify.MODEL_REPO
+#: Классификатор арта — путь всех остальных строк.
+MODEL_NAME_ART = f'{rating_model.MODEL_REPO}/{rating_model.MODEL_VARIANT}'
 
 # Один прогон на процесс: и стартовый авто-запуск, и кнопка идут через `start`.
 _lock = asyncio.Lock()
@@ -68,6 +105,13 @@ def _fresh_progress() -> dict:
         'errors': 0,
         'counts': {name: 0 for name in sfw_classify.RATING_CLASSES},
         'sources': {sfw_classify.SOURCE_MODEL: 0, sfw_classify.SOURCE_TAGS: 0},
+        # Сырой ответ 3-классовой модели: по нему видно, что она вообще сказала,
+        # независимо от того, как это отобразилось в 4 класса.
+        'raw3': {name: 0 for name in rating_model.RATING3_LABELS},
+        # Две модели — две строки: сколько файлов ушло WD-путём и сколько новым.
+        'paths': {MODEL_NAME: 0, MODEL_NAME_ART: 0},
+        'unknown': 0,           # зазор top-1/top-2 < 0.15 → метки нет
+        'forced': 0,            # NudeNet принудил r18
         'photo_weakness': 0,
         'ms_per_file': 0.0,
         'eta_seconds': 0,
@@ -85,8 +129,8 @@ _progress: dict = _fresh_progress()
 def get_status() -> dict:
     """Снапшот прогресса. Копия, а не сама dict — читатель не должен мутировать."""
     snapshot = dict(_progress)
-    snapshot['counts'] = dict(_progress['counts'])
-    snapshot['sources'] = dict(_progress['sources'])
+    for key in ('counts', 'sources', 'raw3', 'paths'):
+        snapshot[key] = dict(_progress[key])
     return snapshot
 
 
@@ -151,8 +195,16 @@ async def distribution() -> dict[str, int]:
     return buckets
 
 
-async def _load_rows(force: bool, limit: int) -> list[tuple[str, str]]:
-    sql = "SELECT path, COALESCE(tags, '') FROM files WHERE type = 'image' AND COALESCE(path, '') <> ''"
+async def _load_rows(force: bool, limit: int) -> list[tuple[str, str, str]]:
+    """Строки прогона: путь, теги, вид (art/real/comic/unknown/'').
+
+    `content_kind` читается ВМЕСТЕ с очередью, а не отдельным запросом на файл:
+    от него зависит, какая модель считает строку (см. шапку модуля).
+    """
+    sql = (
+        "SELECT path, COALESCE(tags, ''), COALESCE(content_kind, '') FROM files "
+        "WHERE type = 'image' AND COALESCE(path, '') <> ''"
+    )
     params: dict = {}
     if not force:
         sql += " AND COALESCE(content_rating, '') = ''"
@@ -164,7 +216,7 @@ async def _load_rows(force: bool, limit: int) -> list[tuple[str, str]]:
         params['limit'] = limit
     async with get_async_session() as session:
         rows = (await session.execute(text(sql), params)).fetchall()
-    return [(row[0], row[1]) for row in rows]
+    return [(row[0], row[1], row[2]) for row in rows]
 
 
 def _finish(status: str, error: str = '') -> None:
@@ -196,14 +248,58 @@ def _resolve_media(rel_path: str, media_settings: dict) -> str | None:
     return _safe_media_path(rel_path, media_settings, allow_restricted=True)
 
 
-async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
+async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool) -> tuple[dict, str]:
+    """Одна строка → (сырой результат, какая модель её считала). Никогда не бросает.
+
+    Развилка ровно одна: `content_kind='real'` уходит в WD-путь, всё остальное —
+    в новую модель. Реестр тегов проверяется ДО модели на обоих путях (у WD он
+    внутри `sfw_classify.classify_file`), потому что это отдельное решение
+    владельца, а не свойство модели.
+    """
+    if not use_model:
+        # Тег-режим без extra: модели не было вовсе, поэтому и в `paths` пусто.
+        return sfw_classify.classify_tags(tags), ''
+    if kind == 'real':
+        result = await asyncio.to_thread(sfw_classify.classify_file, abs_path, tags)
+        return result, MODEL_NAME
+    registry = nsfw_tags.rating_for_tags(tags)
+    if registry:
+        # Тег сильнее модели: вердикт, но без 3-классового сырого значения и без
+        # уверенности (score 1.0 у реестра означает «термин найден», а не
+        # вероятность — см. `sfw_classify.classify_tags`).
+        return {
+            'rating': registry,
+            'score': 1.0,
+            'source': sfw_classify.SOURCE_TAGS,
+            'reason': sfw_classify.REASON_REGISTRY,
+        }, MODEL_NAME_ART
+    result = await asyncio.to_thread(rating_model.classify_file, abs_path)
+    result['rating'] = rating_model.to_rating(result.get('label'))
+    result['rating3'] = result.get('label')
+    result['source'] = sfw_classify.SOURCE_MODEL
+    return result, MODEL_NAME_ART
+
+
+def _gap_of(result: dict) -> float | None:
+    """Зазор top-1/top-2: у новой модели он уже посчитан, у WD — из `scores`."""
+    gap = result.get('gap')
+    if gap is not None:
+        return float(gap)
+    scores = result.get('scores') or {}
+    if len(scores) > 1:
+        ordered = sorted((float(v) for v in scores.values()), reverse=True)
+        return round(ordered[0] - ordered[1], 4)
+    return None
+
+
+async def _run(rows: list[tuple[str, str, str]], use_model: bool, emit=None) -> None:
     """Тело прогона. Пишет прогресс в `_progress`, рейтинг — в БД по одному файлу."""
     global _cancel
     started = time.monotonic()
     media_settings = _state.settings
     try:
         async with get_async_session() as session:
-            for index, (rel_path, tags) in enumerate(rows, 1):
+            for index, (rel_path, tags, kind) in enumerate(rows, 1):
                 if _cancel:
                     log.info('sfw_classify: cancelled — work kept', classified=_progress['classified'],
                              total=_progress['total'])
@@ -220,18 +316,19 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
                               'status': 'skip', 'reason': 'not_found', 'path': rel_path})
                     continue
                 file_started = time.perf_counter()
-                if use_model:
-                    result = await asyncio.to_thread(sfw_classify.classify_file, abs_path, tags)
-                else:
-                    result = sfw_classify.classify_tags(tags)
+                result, model_used = await _classify_row(abs_path, tags, kind, use_model)
                 elapsed_file = time.perf_counter() - file_started
                 rating = result.get('rating') if result.get('rating') in sfw_classify.RATING_CLASSES else ''
-                if not rating:
-                    # `too_large` — не сбой и не «пустой вердикт»: файл просто не
-                    # влез в бюджет памяти. Строку НЕ трогаем (никакого UPDATE с
-                    # ''), чтобы прогон не переписывал её каждый раз; считаем
-                    # пропуском, а не ошибкой. Остальные причины остаются ошибками.
-                    if result.get('reason') == 'too_large':
+                raw3 = result.get('rating3')
+                if raw3 not in rating_model.RATING3_LABELS:
+                    raw3 = None
+                reason = str(result.get('reason') or '')
+                # «Смотрели и не поняли» — это вердикт, его пишем (пустой рейтинг +
+                # NULL в сыром). «Не смотрели» (too_large, модель не поднялась) —
+                # наоборот, строку не трогаем: иначе сбой модели выглядел бы как
+                # «здесь нечего показывать», а следующий прогон не вернулся бы.
+                if not rating and reason != rating_model.REASON_UNKNOWN:
+                    if reason == 'too_large':
                         _progress['skipped'] += 1
                         log.info('sfw_classify: skipped too_large', index=index,
                                  total=len(rows), file=os.path.basename(rel_path))
@@ -241,12 +338,24 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
                         continue
                     _progress['errors'] += 1
                     log.warning('sfw_classify: unusable rating', file=os.path.basename(rel_path),
-                                rating=result.get('rating'))
+                                rating=result.get('rating'), reason=reason)
                     continue
                 try:
+                    # Четыре колонки ОДНИМ UPDATE: рейтинг одной модели рядом с
+                    # уверенностью другой — это тихая ложь в строке.
                     await session.execute(
-                        text('UPDATE files SET content_rating = :rating WHERE path = :path'),
-                        {'rating': rating, 'path': rel_path},
+                        text(
+                            'UPDATE files SET content_rating = :rating,'
+                            ' content_rating3 = :raw3, content_rating_score = :score,'
+                            ' content_rating_gap = :gap WHERE path = :path'
+                        ),
+                        {
+                            'rating': rating,
+                            'raw3': raw3,
+                            'score': result.get('score') if result.get('score') is not None else None,
+                            'gap': _gap_of(result),
+                            'path': rel_path,
+                        },
                     )
                     await session.commit()
                 except Exception as e:
@@ -258,7 +367,16 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
                 _progress['classified'] += 1
                 _progress['index'] = index
                 _progress['last_path'] = rel_path
-                _progress['counts'][rating] = _progress['counts'].get(rating, 0) + 1
+                if model_used:
+                    _progress['paths'][model_used] = _progress['paths'].get(model_used, 0) + 1
+                if rating:
+                    _progress['counts'][rating] = _progress['counts'].get(rating, 0) + 1
+                else:
+                    _progress['unknown'] += 1
+                if raw3:
+                    _progress['raw3'][raw3] = _progress['raw3'].get(raw3, 0) + 1
+                if reason == rating_model.REASON_NUDENET:
+                    _progress['forced'] += 1
                 source = result.get('source') or ''
                 if source in _progress['sources']:
                     _progress['sources'][source] += 1
@@ -272,8 +390,9 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
                 _progress['eta_seconds'] = round((len(rows) - index) * per_file_ms / 1000)
                 if emit is not None:
                     emit({'type': 'progress', 'index': index, 'total': len(rows), 'status': 'ok',
-                          'path': rel_path, 'rating': rating, 'score': result.get('score'),
-                          'source': source, 'ms': round(elapsed_file * 1000, 1)})
+                          'path': rel_path, 'rating': rating, 'raw3': raw3,
+                          'score': result.get('score'), 'source': source,
+                          'ms': round(elapsed_file * 1000, 1)})
                 if done % 25 == 0:
                     log.info('sfw_classify: progress', done=done, total=len(rows),
                              ms_per_file=_progress['ms_per_file'], eta_s=_progress['eta_seconds'])
@@ -285,6 +404,9 @@ async def _run(rows: list[tuple[str, str]], use_model: bool, emit=None) -> None:
             sensitive=_progress['counts'].get('sensitive', 0),
             questionable=_progress['counts'].get('questionable', 0),
             explicit=_progress['counts'].get('explicit', 0),
+            unknown=_progress['unknown'], forced_nudenet=_progress['forced'],
+            wd_rows=_progress['paths'].get(MODEL_NAME, 0),
+            art_rows=_progress['paths'].get(MODEL_NAME_ART, 0),
             model=_progress['sources'].get(sfw_classify.SOURCE_MODEL, 0),
             tags=_progress['sources'].get(sfw_classify.SOURCE_TAGS, 0),
             errors=_progress['errors'], skipped=_progress['skipped'],
@@ -342,7 +464,8 @@ async def start(*, limit: int = 0, mode: str = 'auto', force: bool = False,
             'started_at': time.time(),
         })
         log.info('sfw_classify: started', task_id=task_id, trigger=trigger, mode=mode,
-                 source=_progress['source'], total=len(rows), model=MODEL_NAME)
+                 source=_progress['source'], total=len(rows), model=MODEL_NAME,
+                 model_art=MODEL_NAME_ART, models='per-row by content_kind')
         _task = _state.spawn_task('sfw-classify', _run(rows, use_model, emit))
         return {'ok': True, 'task_id': task_id, 'total': len(rows), 'mode': mode,
                 'source': _progress['source'], 'status': STATUS_RUNNING}

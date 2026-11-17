@@ -209,14 +209,30 @@
    `line-height: 1` (not 1.2) keeps the caption at 11px tall inside a 38px row so it
    cannot become the tallest thing in the strip: the row's height is load-bearing
    for `--gsb-top` and `sidebar-geometry.spec.ts` re-derives the drawer from it.
-   `margin-right: 2px` is on top of the group's 4px gap — 6px between the axis and
-   the first control, which is the mockup's own value and reads as "this label
-   belongs to the control after it, not to the divider before it".
+
+   ── SYMMETRIC INLINE PADDING, 8px (owner, 2026-11-18) ──────────────────────
+   «там у всех: справа отступ есть, слева нет. Добавь отступ от палочки до слова
+   SITE, и так по всей панели — у сорта, у grid, у title тоже.» Measured off the
+   live strip before the fix: the divider's `margin: 0 -6px` leaves 2px of box
+   clearance on each side of the 1px rule, so a BUTTON's label sat 10px of ink
+   from the line (2px gutter + the button's own 8px side padding) while a
+   CAPTION's ink sat 2px — flush against the stick it follows. `padding: 0 8px`
+   puts the caption's ink 8px inside its box, exactly where a button label sits
+   inside its own — which is also why the rule around the divider comes out even
+   with no change to the 5px boundary: 2px gutter + 8px inset = 10px of ink on
+   BOTH sides of the line, the same air the previous control's label already had.
+   8 and not 12 because 8 is the strip's own unit (the 8px gap the row is laid
+   out with, the 8px a `.gv-btn` carries per side); 12 would need the divider
+   cell re-tuned to look even. The padding is ONE declaration on this shared
+   rule, so a group born later cannot be born lopsided. `margin-right: 2px`
+   stays on top of it — the caption's right side was the side the owner called
+   correct, and it keeps its mockup value.
 
    `white-space: nowrap` so a caption can never be the thing that wraps the row,
    which `flex-wrap` being undeclared would not prevent on its own. */
 .gv-axis {
   flex: none;
+  padding: 0 8px;
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -226,7 +242,6 @@
   color: var(--v2c-on-surface-variant);
   margin-right: 2px;
 }
-
 /* ---------- the button ----------
    `GalleryToolbar.vue:172-185`: `padding: 5px 8px`, `font-size: 12px`,
    `white-space: nowrap`, `border: 1px solid transparent`, `background: transparent`.
@@ -412,9 +427,20 @@
    caption beside a pill set or a label inside a folded one. `margin-right` is 5px
    rather than the 6px a caption-plus-gap gets, because the button's own `padding:
    5px 8px` already carries 8px on that side and the value must not read as a
-   separate control. */
-.gv-trigger .gv-axis {
+   separate control.
+
+   `padding: 0` scopes the standalone caption's symmetric 8px inset OUT of the
+   folded shape (and out of the rail's copy of it — `.gv-measure__trigger` prices
+   the trigger, so it must wear the same rule): the button's own padding is that
+   side's air, and doubling it would float the axis 16px from the button's edge
+   inside its own control. Bringing the rail's trigger under the same 5px rule
+   also closes a measured skew: until 2026-11-18 the rail's copy fell through to
+   the flat caption's 2px margin and priced every trigger 3px narrower than the
+   row actually renders it. */
+.gv-trigger .gv-axis,
+.gv-measure__trigger .gv-axis {
   margin-right: 5px;
+  padding: 0;
 }
 
 /* ---------- THE VALUE: EVERY PICK, AND AN ELLIPSIS ONLY WHEN IT MUST ----------

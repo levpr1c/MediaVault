@@ -1348,6 +1348,7 @@ onBeforeUnmount(() => {
     :data-overflow="stripOverflow"
     :data-clipped="stripClipped"
     :data-expanded-group="expandedGroupKey ?? undefined"
+    :data-inline-tier="inlineTier"
     @keydown="onStripKeydown"
     @transitionend="onStripTransitionEnd"
   >

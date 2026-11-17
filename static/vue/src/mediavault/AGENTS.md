@@ -10,10 +10,10 @@
 
 | Замер | Значение |
 |---|---|
-| `.ts` + `.vue` на диске = в git | **51 файл / 15539 LOC** (нечего «не в git» здесь больше нет) |
-| `style.css` | 498 строк |
-| `views/gallery/` | 28 `.ts`/`.vue` + 5 `.css` / **9749 LOC** `.ts`/`.vue` — в git с `d24c926` |
-| сьюты галереи под `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` и остальная семья `Gallery*` — **46 файлов**, в git с того же коммита |
+| `.ts` + `.vue` на диске = в git | **76 файлов / 27157 LOC** (перезамерено 2026-11-18 `find` + `wc -l`; дрейф против цифр 2026-10-16 шире прохода тулбара — галерея росла и между KB-проходами) |
+| `style.css` | 574 строк (перезамерено 2026-11-18) |
+| `views/gallery/` | 34 `.ts`/`.vue` + 5 `.css` / **15299 LOC** `.ts`/`.vue` (перезамерено 2026-11-18; +1 файл против 2026-10-16 — `core/toolbar-tiers.ts`) |
+| сьюты галереи под `src/__tests__/` | `GalleryUi*`, `GalleryCore*`, `GalleryTile*`, `GalleryPort*` и остальная семья `Gallery*` — **51 файл** (перезамерено 2026-11-18; +2 от прохода тулбара: `GalleryCoreToolbarTiers.test.ts`, `GalleryUiToolbarInline.test.ts`) |
 
 С 2026-10-04 по 2026-10-16 эта директория была причиной, по которой `git ls-files` нельзя было считать правдой: он
 перечислял **69** путей `.ts`/`.vue`, из которых **46 на диске больше не существовали** (мёртвая генерация `views/gallery-v2/`,
@@ -40,10 +40,12 @@ mediavault/
     └── gallery/         THE ONLY Vue gallery - 33 files - tracked since d24c926
         ├── GalleryView.vue     21   re-export only
         ├── ui/                 22   the real chrome (GalleryView.vue 599, GalleryTile.vue 1550)
-        └── core/               10   no Vue, no DOM, no timers:
+        └── core/               11   no Vue, no DOM, no timers:
                                      data/media.ts, layout/{masonry,use-grid-layout,density}.ts,
                                      lightbox/bridge.ts, pagination/window.ts,
-                                     preview/{thumb-ratio,use-hover-preview}.ts, store/prefs.ts, types.ts
+                                     preview/{thumb-ratio,use-hover-preview}.ts, store/prefs.ts,
+                                     toolbar-tiers.ts, types.ts
+                                     (+ transition/ — 3 файла более позднего прохода, не в этом перечне)
 ```
 
 ## РОУТЫ — 6 маршрутов, ОДНА галерея
@@ -83,7 +85,11 @@ sequence-гард от гонки запросов), `advance.ts` (водяно�
 5. `GalleryGrid` (`:203`) — стена
 6. `GalleryEmptyState` (`:215`) — сама себя гейтит
 
-**`GalleryToolbar.vue` и `GalleryWall.vue` не существуют.** Работа тулбара переехала в `ui/SettingsToolbar.vue` (909 строк), чьи контролы — **Density / Sort / Grid / Fit** (`:173`, `:191`, `:196`, `:210`), где `GRID_LABELS` = `masonry | fixed` (`:139-140`), а Fit показан только в режиме `fixed`. В нём живёт комментарий, ссылающийся на `GalleryToolbar.vue:74` как на источник текстов меток — ссылка на УДАЛЁННЫЙ файл.
+**`GalleryToolbar.vue` и `GalleryWall.vue` не существуют.** Работа тулбара переехала в `ui/SettingsToolbar.vue` (1671 строка, перезамерено 2026-11-18) + `ui/SettingsToolbar.css` (807 строк), чьи контролы — **Density / Sort / Grid / Fit**, где `GRID_LABELS` = `masonry | fixed`, а Fit показан только в режиме `fixed`. В нём живёт комментарий, ссылающийся на `GalleryToolbar.vue:74` как на источник текстов меток — ссылка на УДАЛЁННЫЙ файл.
+
+**ЯРУСЫ ТУЛБАРА (2026-11-18) — на 21:9 полоса показывает состояние inline, а не группами.** Владелец попросил: на широких мониторах `sort` и `per-page` должны лежать плоскими рядами пилюль, а не прятаться за триггером. Модель: ярус = число групп, раскрытых в плоский вид, **0..4**, порядок `INLINE_PRIORITY = ['sort','per-page','folder','site']` — ярус 1 = плоский `sort`, ярус 2 = + `per-page`, ярус 3 = + `folder`, ярус 4 = + `site`; всегда-плоские группы (`kind`, `tagged`, `grid`, `density`) вне модели. Арифметика ярусов — `core/toolbar-tiers.ts` (**178 строк**) — **чистый модуль в духе правила `core/`: никакого DOM, никакого Vue, никаких таймеров**, только функции и константы (`canRenderInline(availablePx, partsPx, slackPx)`, `resolveInlineTier(measurements)`, `tierSpanPx`, `inlineKeysFor`, `clampTier`, `TIER_SLACK_PX = 24`), поэтому юнит-тестится без happy-dom. Порог в таблицах сьютов: **ярус 1 ≥ 1169px, ярус 2 ≥ 1309, ярус 3 ≥ 1579, ярус 4 ≥ 1929** доступной ширины (24px запаса над спаном каждого яруса). Гистерезис АСИММЕТРИЧЕН намеренно: апгрейд требует ≥24px запаса, даунгрейд срабатывает на ПЕРВОМ пикселе переполнения — ряд не имеет права заскроллиться, поэтому ~25px мёртвой зоны, и ресайз на 1px не может дёргать ярус. Ширина НИКОГДА не снифается: `window.innerWidth` запрещён (см. анти-паттерны); вместо этого скрытая измерительная рейка `.gv-measure` (0×0, невидимая) держит обе формы всех четырёх групп, а `ResizeObserver` на полосе + решение «база» по спану первой-последней живой группы (`scrollWidth` не годится — он `max(content, client)`) кормят чистый предикат. Инварианты сохранены: один ряд, `overflow-x: auto`, `data-overflow`-курс, одна раскрытая группа за раз, `aria-expanded`/`aria-controls`, focus-visible, гейт reduced-motion (широкие ярусы анимации не требуют). Пиннят `__tests__/GalleryCoreToolbarTiers.test.ts` (16 тестов — предикат и край гистерезиса) и `__tests__/GalleryUiToolbarInline.test.ts` (6 тестов — контракт компонента на фейковой раскладке).
+
+**Статус верификации ярусов — по вьюпортам, честно.** Смотрено в Firefox против живого сервера на `:5050` **2026-11-18**: **3440×1440 — СМОТРЕНО** (все 8 групп плоско, включая `sort`+`per-page`; один ряд — верх кнопок 76px по всему тулбару; `data-overflow: none`; горизонтального скролла страницы нет), **2560×1080 — СМОТРЕНО** (то же — все 8 плоско, один ряд, без переполнения), **1440×900 — СМОТРЕНО** (ярус 0: `folder`/`site`/`sort`/`per-page` коллапсированы в триггеры, всегда-плоские лежат плоско; один ряд, без переполнения). **≤599px и 360px — только ВЫВЕДЕНО, не смотрено** (модель ярусов там даёт 0, но ни один скриншот не снят). Каветка happy-dom в силе: зелёный vitest ничего не доказывает про геометрию; каждое визуальное заявление выше привязано к своему вьюпорту.
 
 Корень — `<div>`, а не `<main>`: `MediaVaultApp.vue` уже оборачивает маршрутизируемую вьюху в `<main class="mv-main">`, а два ориентиров на одну страницу — дефект доступности. Состояние «сайдбар открыт» держит `ui/use-gallery-sidebar-toggle.ts` (48).
 

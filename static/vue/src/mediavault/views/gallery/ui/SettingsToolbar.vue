@@ -105,6 +105,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 
 import type { FolderFilter, KindFilter, PerPage, SiteFilter } from '../core/store/prefs'
+import { INLINE_PRIORITY, resolveInlineTier } from '../core/toolbar-tiers'
 import {
   DENSITIES,
   DENSITY_TARGET_WIDTH,
@@ -864,6 +865,217 @@ function expandWidth(key: string): string {
   return `${expandWidths.value[key] ?? 0}px`
 }
 
+// ── THE INLINE TIERS (owner, 2026-11-18: «у меня монитор 21:9… можно открыть
+// и сорт, и page») ────────────────────────────────────────────────────────────
+// The collapsing groups above are the answer to ONE width — 1440x900 with the
+// sidebar open, where four collapsed triggers were the only way to keep the row
+// on screen. On a 21:9 monitor the same strip has ~2.5× the room, and collapsing
+// there HIDES sets the row can afford to show. So the strip now decides, from
+// the width it ACTUALLY HAS, how many of the four sets render as plain pill rows
+// (`kind`'s shape: caption, every value, `aria-pressed`) instead of disclosures.
+//
+// The decision is MEASURED, NEVER SNIFFED: no `window.innerWidth` — banned
+// project-wide and asserted absent by 12 suites — and no media query, because
+// the strip's width is not the window's width (the sidebar takes its share).
+// The tier comes from `resolveInlineTier` (`core/toolbar-tiers.ts`, pure, unit
+// tested without layout) fed with the strip's client box and the MEASURED
+// intrinsic width of each group in BOTH shapes. The measurement is the RAIL
+// rendered at the end of the strip: the four sets, flat AND collapsed, inside a
+// 0×0 `overflow: hidden` box that takes no part in the row, re-read on the same
+// triggers every other measurement here already trusts (`groups`, the
+// `ResizeObserver`, the webfont).
+//
+// Everything about a flat set is the flat path this file already ships — all
+// options as pills, the axis caption in front of them, the plate on the pressed
+// one, the first pill naming the axis. No third shape was invented, and no
+// `<select>` came back: the owner deleted the sort dropdown by name
+// (2026-11-14) and the flat pill row is exactly the shape he kept.
+//
+// UNFOLDING NEVER MAKES A SECOND ROW OR A SCROLL: the upgrade step needs
+// `TIER_SLACK_PX` of measured headroom and the downgrade fires on the first
+// pixel of overflow, so the row is either in the tier it fits in or the one
+// below — never between them.
+
+/** How many of `INLINE_PRIORITY` are flat right now — the tier. */
+const inlineTier = ref(0)
+/** Measured natural width of each set rendered FLAT (the rail's pill rows). */
+const flatWidths = ref<Readonly<Record<string, number>>>({})
+/** Measured natural width of each set rendered COLLAPSED (the rail's triggers). */
+const triggerWidths = ref<Readonly<Record<string, number>>>({})
+/**
+ * The measured width of the part that never changes shape — the flat groups,
+ * the dividers, the gaps. Solved from the LIVE row (its measured content span
+ * minus the measured current shapes of the four sets) rather than rendered a
+ * second time, so one row render answers for every tier. Re-solved only while
+ * nothing is expanded: an open cell replaces its trigger's footprint and would
+ * poison the equation.
+ */
+const baseWidth = ref(0)
+
+/** The keys that are flat at the current tier. */
+const inlineKeys = computed<ReadonlySet<string>>(
+  () => new Set(INLINE_PRIORITY.slice(0, inlineTier.value)),
+)
+
+function isInline(key: string): boolean {
+  return inlineKeys.value.has(key)
+}
+
+/** A collapsible group that still renders its disclosure at this tier. */
+function isDisclosure(group: ToolbarGroup): boolean {
+  return group.collapsible === true && !isInline(group.key)
+}
+
+/** The sets the rail prices — every collapsible group, in the row's own order. */
+const railGroups = computed<readonly ToolbarGroup[]>(() =>
+  groups.value.filter((group) => group.collapsible === true),
+)
+
+/**
+ * The ONE group that is expanded — but only while it is still a disclosure.
+ * A set that flattens while its cell is open loses its trigger in that same
+ * render; publishing `data-expanded-group` for a group without a trigger would
+ * announce an expansion that no longer exists. The stale state itself is
+ * dropped in `measureInlineTier`, on the tick after.
+ */
+const expandedGroupKey = computed<CollapsibleKey | null>(() => {
+  const key = expandedKey.value
+  if (key === null || isInline(key)) return null
+  return key
+})
+
+/** Natural width of an element, rounded UP — the rail, never a table. */
+function measuredWidth(el: HTMLElement | null): number {
+  if (el === null) return 0
+  return Math.ceil(el.getBoundingClientRect().width)
+}
+
+function railGroupNode(key: string): HTMLElement | null {
+  return stripEl.value?.querySelector<HTMLElement>(
+    `.gv-measure__group[data-measure-flat="${key}"]`,
+  ) ?? null
+}
+
+function railTriggerNode(key: string): HTMLElement | null {
+  return stripEl.value?.querySelector<HTMLElement>(
+    `.gv-measure__trigger[data-measure-trigger="${key}"]`,
+  ) ?? null
+}
+
+/**
+ * The rail's measurements, and whether they can be believed at all.
+ *
+ * happy-dom has no layout engine: every rect there is 0, and a 0-width "flat
+ * sort" would look infinitely cheap to the tier arithmetic — the strip would go
+ * flat while carrying nothing. So a pass with any zero-width part is DISCARDED
+ * and the tier holds where it is. That is also the first paint's behaviour: the
+ * rail renders with the strip and is measured on the tick after mount, never
+ * before there is something to read.
+ */
+function measureRail(): {
+  flats: Record<string, number>
+  triggers: Record<string, number>
+  usable: boolean
+} {
+  const flats: Record<string, number> = {}
+  const triggers: Record<string, number> = {}
+  let usable = true
+  for (const key of INLINE_PRIORITY) {
+    const flat = measuredWidth(railGroupNode(key))
+    const trigger = measuredWidth(railTriggerNode(key))
+    flats[key] = flat
+    triggers[key] = trigger
+    if (flat <= 0 || trigger <= 0) usable = false
+  }
+  return { flats, triggers, usable }
+}
+
+/**
+ * The strip's own content span, measured off the row's first and last children.
+ *
+ * `scrollWidth` cannot do this: it is `max(content, client)`, so a row that
+ * FITS reports the client width and the solved base would drift. First-to-last
+ * is exact whether the row is centred (`justify-content: safe center` moves
+ * both edges equally) or scrolled (both edges move by `scrollLeft`).
+ *
+ * The rail and the cue are excluded: the rail is out of flow, and the cue is
+ * the row's own affordance rather than its content — the same subtraction
+ * `measureStripOverflow` already makes for the same reason.
+ */
+function contentSpanPx(strip: HTMLElement): number {
+  let first: Element | null = null
+  let last: Element | null = null
+  // `Array.from`, not `for…of`: the live DOM's `HTMLCollection` is iterable, but
+  // the suite DOM is not guaranteed to implement the iterator, and this runs in
+  // every environment the component mounts in.
+  for (const child of Array.from(strip.children)) {
+    const el = child as HTMLElement
+    if (el.hasAttribute('data-measure-rail')) continue
+    if (el.classList.contains('gv-scroll-cue')) continue
+    if (first === null) first = el
+    last = el
+  }
+  if (first === null || last === null) return 0
+  return last.getBoundingClientRect().right - first.getBoundingClientRect().left
+}
+
+/** The strip's client box minus its own horizontal inset — the room the row lays out in. */
+function availableWidthPx(strip: HTMLElement): number {
+  const style = getComputedStyle(strip)
+  const left = Number.parseFloat(style.paddingLeft)
+  const right = Number.parseFloat(style.paddingRight)
+  const padLeft = Number.isFinite(left) ? left : 0
+  const padRight = Number.isFinite(right) ? right : 0
+  return strip.clientWidth - padLeft - padRight
+}
+
+/**
+ * One measurement pass: rail widths, the solved base, and the tier decision.
+ *
+ * The base is solved from the LIVE row against its CURRENT composition — the
+ * four sets' shapes as rendered right now — so one render answers for every
+ * tier: `base = span − Σ (current shape widths)`. It is skipped while a cell is
+ * open, where the live span includes the unfolded set and the equation would be
+ * wrong; the previous base holds until the collapse re-measures.
+ *
+ * The decision runs on every pass but acts only when the verdict differs, and
+ * the verdict is stable by construction (`resolveInlineTier`'s header), so the
+ * watch this feeds cannot loop.
+ */
+function measureInlineTier(): void {
+  const strip = stripEl.value
+  if (strip === null) return
+  const rail = measureRail()
+  if (!rail.usable) return
+  if (expandedKey.value === null) {
+    const span = contentSpanPx(strip)
+    if (span > 0) {
+      let known = 0
+      for (const key of INLINE_PRIORITY) {
+        known += isInline(key) ? rail.flats[key] ?? 0 : rail.triggers[key] ?? 0
+      }
+      baseWidth.value = span - known
+    }
+  }
+  flatWidths.value = rail.flats
+  triggerWidths.value = rail.triggers
+  const next = resolveInlineTier({
+    availablePx: availableWidthPx(strip),
+    flatPx: rail.flats,
+    triggerPx: rail.triggers,
+    basePx: baseWidth.value,
+    currentTier: inlineTier.value,
+  })
+  if (next === inlineTier.value) return
+  inlineTier.value = next
+  // A set that flattens while open loses its trigger in this render; the stale
+  // disclosure state is dropped with it (see `expandedGroupKey`).
+  if (expandedKey.value !== null && isInline(expandedKey.value)) {
+    expandedKey.value = null
+    pinnedKey.value = null
+  }
+}
+
 /**
  * The transition finishing is the only event that tells the overflow cue the row
  * has stopped moving, so the count it prints is taken after the animation, not
@@ -955,6 +1167,10 @@ function countClipped(strip: HTMLElement): number {
   const right = left + strip.clientWidth
   let clipped = 0
   for (const button of strip.querySelectorAll<HTMLElement>('.gv-btn')) {
+    // The measuring rail's pills have real rects (they lay out at natural width
+    // inside their clipped box) but are not the row's controls — counting them
+    // would print a phantom `+n` on every overflow.
+    if (button.closest('[data-measure-rail]') !== null) continue
     const cell = button.closest('.gv-expand')
     if (cell !== null && cell.getAttribute('data-open') !== 'true') continue
     const rect = button.getBoundingClientRect()
@@ -1023,9 +1239,22 @@ function onStripScroll(): void {
 
 function onWindowResize(): void {
   measureStripOverflow()
+  measureInlineTier()
 }
 
 let stripObserver: ResizeObserver | null = null
+
+/**
+ * The strip's BOX moved — the drawer, the sidebar toggle, the window. Both
+ * measurements live on that event: the cue re-counts what is clipped, and the
+ * tier re-decides from the new width (the box is the one input
+ * `measureInlineTier` cannot hear from `groups`, which is why the observer that
+ * sees the box drives both).
+ */
+function onStripResize(): void {
+  measureStripOverflow()
+  measureInlineTier()
+}
 
 /**
  * Content, not the box — see the header. `flush: 'post'` so the callback runs
@@ -1041,7 +1270,12 @@ let stripObserver: ResizeObserver | null = null
  * the same lie in a new place.
  */
 watch([groups, expandedKey], () => void nextTick(measureExpandWidths), { flush: 'post' })
-watch([groups, expandedKey], measureStripOverflow, { flush: 'post' })
+// The tier rides the same three triggers the cue does — content (`groups`), an
+// open cell (`expandedKey`) — plus ITSELF: a tier change reflows the row, and the
+// next pass must re-solve the base against the new composition. Stable by
+// construction, so this cannot loop (see `resolveInlineTier`).
+watch([groups, expandedKey, inlineTier], () => void nextTick(measureInlineTier), { flush: 'post' })
+watch([groups, expandedKey, inlineTier], measureStripOverflow, { flush: 'post' })
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown)
@@ -1062,7 +1296,7 @@ onMounted(() => {
     // breakpoint, the sidebar toggle at any width), which changes clientWidth
     // while `groups` stays identical.
     if (typeof ResizeObserver === 'function') {
-      stripObserver = new ResizeObserver(measureStripOverflow)
+      stripObserver = new ResizeObserver(onStripResize)
       stripObserver.observe(strip)
     }
   }
@@ -1070,12 +1304,16 @@ onMounted(() => {
   // The pills are measured, not guessed: the first paint is the only moment their
   // natural widths exist without the collapsed `max-width` in the way.
   void nextTick(measureExpandWidths)
+  // The tier decides from the first real measurement too — the rail renders with
+  // the strip, so the first tick after mount is the first width it can trust.
+  void nextTick(measureInlineTier)
   // The webfont is the last thing that can move a label. Guarded because
   // `document.fonts` is absent in the happy-dom suites, and a rejected
   // `fonts.ready` on a broken font is not an error worth propagating.
   if (typeof document.fonts?.ready?.then === 'function') {
     document.fonts.ready.then(measureStripOverflow, () => undefined)
     document.fonts.ready.then(measureExpandWidths, () => undefined)
+    document.fonts.ready.then(measureInlineTier, () => undefined)
   }
 })
 
@@ -1109,7 +1347,7 @@ onBeforeUnmount(() => {
     :data-density-width="DENSITY_TARGET_WIDTH[store.density]"
     :data-overflow="stripOverflow"
     :data-clipped="stripClipped"
-    :data-expanded-group="expandedKey ?? undefined"
+    :data-expanded-group="expandedGroupKey ?? undefined"
     @keydown="onStripKeydown"
     @transitionend="onStripTransitionEnd"
   >
@@ -1165,13 +1403,20 @@ onBeforeUnmount(() => {
         :aria-label="group.label"
         :data-group="group.key"
         :data-collapsible="group.collapsible === true ? 'true' : 'false'"
-        :data-expanded="isExpanded(group.key) ? 'true' : 'false'"
+        :data-expanded="expandedGroupKey === group.key ? 'true' : 'false'"
         @focusout="onGroupFocusOut($event, group.key)"
-        @pointerenter="group.collapsible === true && onGroupPointerEnter($event, group.key)"
-        @pointerleave="group.collapsible === true && onGroupPointerLeave(group.key)"
+        @pointerenter="isDisclosure(group) && onGroupPointerEnter($event, group.key)"
+        @pointerleave="isDisclosure(group) && onGroupPointerLeave(group.key)"
       >
+      <!--
+        THE AXIS, WRITTEN IN THE ROW — for the flat groups as variant B drew them,
+        and SINCE 2026-11-18 for the sets the tier has unfolded: a set rendering
+        flat wears the same caption a flat group always did, because at that width
+        it IS a flat group (`SORT Name | Newest first | Oldest first` reads exactly
+        like `TYPE All | Art | Real`).
+      -->
       <span
-        v-if="group.collapsible !== true && group.caption !== ''"
+        v-if="group.caption !== '' && !isDisclosure(group)"
         class="gv-axis"
         aria-hidden="true"
       >{{ group.caption }}</span>
@@ -1228,7 +1473,16 @@ onBeforeUnmount(() => {
         `aria-pressed`, and that includes `folder` (four values fit, owner's own
         conclusion) and `tagged` (one).
       -->
-      <template v-if="group.collapsible === true">
+      <!--
+        FOUR GROUPS UNFOLD IN PLACE — but only while the tier keeps them folded.
+        `isDisclosure` is the seam: at narrow tiers `folder`, `site`, `sort` and
+        `per-page` render the trigger + folding cell below; from their tier up
+        they fall through to the FLAT branch, where they render exactly like
+        `kind` — the whole set as pills with the axis written in front of them.
+        The owner's 21:9 request is that second shape, at the widths that can
+        afford it; the first shape is unchanged at the widths that cannot.
+      -->
+      <template v-if="isDisclosure(group)">
         <!--
           ONE TRIGGER, AND THE PILLS FOLD OUT OF IT TO ITS RIGHT.
 
@@ -1367,6 +1621,49 @@ onBeforeUnmount(() => {
         <path d="M9 6l6 6-6 6" />
       </svg>
     </button>
+
+    <!--
+      ── THE MEASURING RAIL (owner, 2026-11-18) ────────────────────────────────
+      The four sets, rendered in BOTH of their shapes, inside a 0×0
+      `overflow: hidden` box that takes no part in the row. This is where the
+      tier's numbers come from — `measureInlineTier` reads each child's rect and
+      feeds `resolveInlineTier` (`core/toolbar-tiers.ts`, pure) — and nothing
+      else: `visibility: hidden` keeps it out of the accessibility tree and the
+      tab order, `aria-hidden` states the same fact again, and the strip's
+      `overflow-x: auto` clip never sees it (a clipped child propagates no
+      scrollable overflow to its ancestor).
+
+      BOTH shapes are rendered because both are priced: the tier arithmetic is
+      `span(tier) = base + Σ (flat for the first `tier` groups, trigger for the
+      rest)`, so each set needs its width in either state, measured — never
+      guessed from a table. The site list is the server's `GROUP BY`, the labels
+      are the catalogue's, and the webfont moves every one of them; the same
+      watchers that re-measure the folding cells (`groups`, the `ResizeObserver`,
+      `document.fonts.ready`) re-read this rail.
+
+      The rail's pills carry `aria-pressed` even in a hidden subtree because the
+      pressed one draws `font-weight: 600` — a pixel or two of width that the
+      flat measurement must include to stay honest.
+    -->
+    <div class="gv-measure" data-measure-rail aria-hidden="true">
+      <template v-for="group in railGroups" :key="`measure-${group.key}`">
+        <div class="gv-measure__group" :data-measure-flat="group.key">
+          <span v-if="group.caption !== ''" class="gv-axis">{{ group.caption }}</span>
+          <button
+            v-for="option in group.options"
+            :key="option.value"
+            class="gv-btn"
+            type="button"
+            tabindex="-1"
+            :aria-pressed="option.pressed"
+          >{{ option.label }}</button>
+        </div>
+        <div class="gv-btn gv-measure__trigger" :data-measure-trigger="group.key">
+          <span v-if="group.caption !== ''" class="gv-axis">{{ group.caption }}</span>
+          <span v-if="group.value !== undefined" class="gv-trigger__value">{{ group.value }}</span>
+        </div>
+      </template>
+    </div>
   </div>
 
 </template>

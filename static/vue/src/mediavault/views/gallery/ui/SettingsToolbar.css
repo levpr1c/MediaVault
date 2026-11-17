@@ -750,3 +750,58 @@
   outline: 2px solid var(--v2c-primary, #6366f1);
   outline-offset: -2px;
 }
+
+/* ---------- THE MEASURING RAIL (owner, 2026-11-18) ----------
+   The tier mechanism's measuring tape: the four collapsible sets, rendered in
+   BOTH of their shapes, inside a box that never becomes part of the row. The
+   component's header argues the why (`THE INLINE TIERS`); this block is the
+   geometry that makes the measurements honest.
+
+   `position: absolute` takes it out of the flex row; `width: 0; height: 0` keeps
+   its own box invisible to the strip's scroll area; `overflow: hidden` CLIPS the
+   children inside it, and a clipped child propagates no scrollable overflow to
+   any ancestor — so the strip's `overflow-x: auto` never learns the rail exists.
+   `visibility: hidden` removes the whole subtree from the accessibility tree and
+   the tab order (a `tabindex="-1"` on the rail's pills says the same thing to
+   the browser), while leaving layout intact: hidden elements still lay out, and
+   it is exactly their natural width that `measureInlineTier` reads. */
+.gv-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The flat shape's price: caption + EVERY pill, at the group's own 4px rhythm —
+   the same internal geometry the live flat branch renders, so the measured
+   number is the width the row would actually take.
+   `width: max-content` is load-bearing: the rail's box is 0 wide, and a block
+   child would shrink to it, reporting 0 for every set and discarding the whole
+   measurement pass. max-content prices the CONTENT, which is the number the
+   tier arithmetic needs. */
+.gv-measure__group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+}
+
+/* The collapsed shape's price: the trigger. It reuses `.gv-btn` for the pill's
+   own padding, type and radius, so its measured width is the trigger's real
+   one; the two rules below reproduce what `.gv-trigger` gives its own children
+   in the live row (the 5px axis gap, the value's ellipsis budget) without
+   reusing the class itself — the rail must stay invisible to every selector
+   that reads the row's controls by class or by `data-group`. */
+.gv-measure__trigger {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+}
+
+.gv-measure__trigger .gv-axis {
+  margin-right: 5px;
+}

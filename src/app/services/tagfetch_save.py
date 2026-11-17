@@ -24,6 +24,7 @@ from ..database import (
 )
 from ..logging_setup import get_logger
 from ..services.cache import invalidate_tag_read_caches
+from ..services.content_classifier import infer_site_from_path
 from ..services.media_helpers import (
     compute_md5,
     get_file_type as _get_file_type,
@@ -122,8 +123,8 @@ async def save_file(rel_path: str, tags_str: str, source: str) -> dict | JSONRes
             merged = ','.join(sorted(auto_set))
             async with get_async_session() as session:
                 await session.execute(
-                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
-                    {'path': rel_path, 'name': name, 'type': ftype, 'size': stat.st_size, 'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height, 'created_at': int(time.time())}
+                    text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :source_site)'),
+                    {'path': rel_path, 'name': name, 'type': ftype, 'size': stat.st_size, 'mtime': int(stat.st_mtime), 'tags': merged, 'width': width, 'height': height, 'created_at': int(time.time()), 'source_site': infer_site_from_path(rel_path)}
                 )
                 await session.commit()
             new_tags = merged
@@ -210,8 +211,8 @@ async def persist_found_tags(rel_path: str, filepath: str, tags: list[str]) -> s
             if ftype in ('image', 'video') and exists:
                 width, height = await asyncio.to_thread(_get_image_dimensions, filepath)
             await session.execute(
-                text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at)'),
-                {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': width, 'height': height, 'created_at': int(time.time())}
+                text('INSERT INTO files (path, name, type, size, mtime, tags, width, height, created_at, source_site) VALUES (:path, :name, :type, :size, :mtime, :tags, :width, :height, :created_at, :source_site)'),
+                {'path': rel_path, 'name': fname, 'type': ftype, 'size': size, 'mtime': mtime, 'tags': merged, 'width': width, 'height': height, 'created_at': int(time.time()), 'source_site': infer_site_from_path(rel_path)}
             )
         await session.commit()
     invalidate_tag_read_caches(reason='persist_found_tags')

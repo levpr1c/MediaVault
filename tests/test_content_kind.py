@@ -133,6 +133,35 @@ def _rows_of(paths: list[str]):
 # ── 1. Словарь и отказоустойчивость классификатора ──────────────────────────
 
 
+def test_kind_unavailable_carries_the_reason_and_the_detail():
+    """`KindUnavailable` — машинный код отказа, а не просто текст исключения.
+
+    Мутация заменяла `__init__` на `return None` и выживала: ни один тест не
+    смотрел ни на `.reason` (его читает лог и `classify_file`), ни на форму
+    строки (`reason: detail` против голого `reason`).
+    """
+    bare = content_kind.KindUnavailable('dependency_missing')
+    assert bare.reason == 'dependency_missing'
+    assert str(bare) == 'dependency_missing'
+
+    detailed = content_kind.KindUnavailable('session_failed', 'InvalidGraph')
+    assert detailed.reason == 'session_failed'
+    assert str(detailed) == 'session_failed: InvalidGraph'
+
+
+def test_reset_runtime_clears_the_session_cache():
+    """`reset_runtime` существует ради тестов и смены `model_dir`.
+
+    Мутация выживала, потому что кеш наполняется только живой сессией: без
+    подкладки сравнивать было нечего.
+    """
+    with content_kind._runtime_lock:
+        content_kind._runtime.update({'session': object(), 'input': 'i'})
+    assert content_kind._runtime
+    content_kind.reset_runtime()
+    assert content_kind._runtime == {}
+
+
 def test_vocabulary_is_separate_from_content_class():
     """Четыре значения колонки, и `art/real` — ровно метки модели (`anime`→`art`)."""
     assert content_kind.DB_KINDS == ('art', 'real', 'comic', 'unknown')

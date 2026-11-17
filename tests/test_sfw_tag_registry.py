@@ -111,14 +111,20 @@ def test_unknown_tag_falls_through_to_the_model(monkeypatch):
 
 
 def test_missing_model_still_answers_from_the_registry(monkeypatch):
-    """Без extra реестр отвечает сам: это и есть причина ставить его первым."""
+    """Без extra реестр молчит и модель недоступна → честный tags-fallback.
+
+    Теги НЕ из реестра (`1girl, solo`), поэтому путь обязан пройти через
+    `TaggerUnavailable` — и его `reason` доходит до результата: панель видит,
+    ЧТО модель не поднялась, а не только то, что ответ пришёл с тегов.
+    """
     def _unavailable(_path: str):
         raise sfw_classify.TaggerUnavailable('dependency_missing')
 
     monkeypatch.setattr(sfw_classify, '_predict', _unavailable)
-    result = sfw_classify.classify_file('/nowhere/ignored.jpg', 'nude')
-    assert result['rating'] == nsfw_tags.RATING_EXPLICIT
+    result = sfw_classify.classify_file('/nowhere/ignored.jpg', '1girl, solo')
+    assert result['rating'] == 'general'
     assert result['source'] == sfw_classify.SOURCE_TAGS
+    assert result['reason'] == 'dependency_missing'
 
 
 def test_tag_mode_still_reports_general_for_silence():

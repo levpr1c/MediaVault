@@ -19,11 +19,15 @@
 """
 
 import importlib.util
+import os
 import sqlite3
+import sys
+import types
 from pathlib import Path
 
 import pytest
 
+from app import config as app_config
 from app.config import _DB_PATH
 from app.services import rating_model, sfw_classify
 from app.state import settings as live_settings
@@ -534,3 +538,391 @@ def test_dry_run_leaves_the_row_untouched(monkeypatch):
         conn.close()
     assert before == after
     _cleanup()
+
+
+# ── 6. Инфраструктура модели: пути, проба, загрузка, рантайм ────────────────
+#
+# Дописано 2026-11-18 по замеру `scripts/mutation_gate.py`: 21 функция этого
+# модуля переживали `return None` в теле, потому что ни один тест их не читал.
+# Контракты ниже взяты из docstring'ов модуля, а не придуманы.
+
+
+@pytest.fixture
+def fresh_runtime():
+    """Песочница для ленивых сессий: каждый тест начинается и кончается пусто."""
+    rating_model.reset_runtime()
+    yield
+    rating_model.reset_runtime()
+
+
+def test_model_paths_are_read_from_config_at_call_time(tmp_path, monkeypatch):
+    """Все четыре пути читаются из `_config._DB_DIR` В МОМЕНТ ВЫЗОВА.
+
+    Иначе константа, снятая на импорте, уводит первый прогон в живой каталог
+    пользователя из теста (та же причина, что в `sfw_classify.model_dir`).
+    """
+    monkeypatch.setattr(app_config, '_DB_DIR', str(tmp_path))
+    model_root = tmp_path / 'models' / rating_model.MODEL_REPO.replace('/', '_')
+    assert rating_model.model_dir() == str(model_root / rating_model.MODEL_VARIANT)
+    assert rating_model.model_path() == str(model_root / rating_model.MODEL_VARIANT / 'model.onnx')
+    assert rating_model.region_dir() == str(tmp_path / 'models' / 'nudenet')
+    assert rating_model.region_model_path() == str(tmp_path / 'models' / 'nudenet' / '320n.onnx')
+
+
+def test_status_available_means_extra_not_model_on_disk(tmp_path, monkeypatch):
+    """`available` — «путь можно запустить», а НЕ «модель уже скачана».
+
+    Иначе первая кнопка на чистой установке отказывает вместо того, чтобы
+    скачать 16.8 МБ. Проба при этом дешёвая: файлы, не rантайм.
+    """
+    pytest.importorskip('onnxruntime')
+    monkeypatch.setattr(app_config, '_DB_DIR', str(tmp_path))
+    result = rating_model.status()
+    assert result['available'] is True
+    assert result['extra'] is True
+    assert result['model_present'] is False
+    assert result['region_present'] is False
+    assert result['model'] == f'{rating_model.MODEL_REPO}/{rating_model.MODEL_VARIANT}'
+    assert result['region'] == rating_model.REGION_MODEL
+    assert result['hint'] == rating_model.INSTALL_HINT
+
+
+def test_present_rejects_a_partial_model(tmp_path):
+    """Полуфайл (и его отсутствие) — не «модель на месте»: порог строгий, >1024."""
+    assert rating_model._present(str(tmp_path / 'nope.onnx')) is False
+    partial = tmp_path / 'model.onnx'
+    partial.write_bytes(b'x' * 1024)
+    assert rating_model._present(str(partial)) is False
+    partial.write_bytes(b'x' * 1025)
+    assert rating_model._present(str(partial)) is True
+
+
+def test_check_labels_rejects_a_foreign_label_order(tmp_path):
+    """Порядок классов — часть контракта: чужой meta.json громко отказывает."""
+    good = tmp_path / 'good'
+    good.mkdir()
+    (good / 'meta.json').write_text('{"labels": ["safe", "r15", "r18"]}', encoding='utf-8')
+    rating_model._check_labels(str(good))  # правильный порядок — молчание
+
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    rating_model._check_labels(str(empty))  # meta.json не обязателен
+
+    foreign = tmp_path / 'foreign'
+    foreign.mkdir()
+    (foreign / 'meta.json').write_text('{"labels": ["r18", "safe", "r15"]}', encoding='utf-8')
+    with pytest.raises(rating_model.RatingUnavailable) as exc:
+        rating_model._check_labels(str(foreign))
+    assert exc.value.reason == 'labels_mismatch'
+
+
+class _FakeResponse:
+    """urlopen-двойка: один `read()` отдаёт весь payload и закрывается."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read(self, _size: int) -> bytes:
+        chunk, self._payload = self._payload, b''
+        return chunk
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+def test_download_failure_leaves_no_half_file(tmp_path, monkeypatch):
+    """Сеть упала → `model_download_failed`, а `.part` не притворяется моделью."""
+    def _boom(*_args, **_kwargs):
+        raise OSError('network down')
+
+    monkeypatch.setattr(rating_model.urllib.request, 'urlopen', _boom)
+    dest = tmp_path / 'model.onnx'
+    with pytest.raises(rating_model.RatingUnavailable) as exc:
+        rating_model._download('http://example.invalid/x', str(dest))
+    assert exc.value.reason == 'model_download_failed'
+    assert not (tmp_path / 'model.onnx.part').exists()
+    assert not dest.exists()
+
+
+def test_download_writes_the_file_and_cleans_the_part(tmp_path, monkeypatch):
+    monkeypatch.setattr(rating_model.urllib.request, 'urlopen',
+                        lambda _req, timeout=None: _FakeResponse(b'ONNXBYTES'))
+    dest = tmp_path / 'model.onnx'
+    result = rating_model._download('http://example.invalid/x', str(dest))
+    assert result == str(dest)
+    assert dest.read_bytes() == b'ONNXBYTES'
+    assert not (tmp_path / 'model.onnx.part').exists()
+
+
+def test_ensure_model_downloads_once(tmp_path, monkeypatch):
+    """Модель качается ОДИН раз; второй прогон на скачивание не ходит вовсе."""
+    monkeypatch.setattr(app_config, '_DB_DIR', str(tmp_path))
+    calls: list[str] = []
+
+    def fake_download(_url: str, dest: str, *, timeout: int = 120) -> str:
+        calls.append(os.path.basename(dest))
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(b'x' * 4096)
+        return dest
+
+    monkeypatch.setattr(rating_model, '_download', fake_download)
+    dest = rating_model._ensure_model()
+    assert dest == rating_model.model_path()
+    assert Path(dest).exists()
+    assert calls == ['model.onnx', 'meta.json']
+    # Модель на месте: второй вызов не качает ничего.
+    assert rating_model._ensure_model() == dest
+    assert calls == ['model.onnx', 'meta.json']
+
+
+def test_reset_runtime_clears_both_session_caches():
+    """Смена `model_dir` между прогонами обязана уметь чистить ОБА кеша."""
+    rating_model._runtime['stale'] = object()
+    rating_model._region_runtime['stale'] = object()
+    try:
+        rating_model.reset_runtime()
+        assert rating_model._runtime == {}
+        assert rating_model._region_runtime == {}
+    finally:
+        rating_model._runtime.clear()
+        rating_model._region_runtime.clear()
+
+
+def test_nms_suppresses_overlaps_and_keeps_disjoint_boxes():
+    """NMS как `cv2.dnn.NMSBoxes`: IoU 81/119 ≈ 0.68 > 0.45 → гасится сосед."""
+    boxes = [[0, 0, 10, 10], [1, 1, 10, 10], [100, 100, 10, 10]]
+    scores = [0.9, 0.8, 0.7]
+    assert rating_model._nms(boxes, scores, 0.45) == [0, 2]
+
+
+def _region_raw(rows: list[list[float]]):
+    """Сырой выход 320n: (1, 1, 22, N), строка = x,y,w,h + 18 скор классов.
+
+    N всегда ≥ 2: у настоящей модели это число якорей (2100), а `_detections`
+    снимает размерность через `np.squeeze` — при N=1 squeeze схлопывает тензор
+    до вектора, и «строки» становятся скалярами. Это свойство фикстуры, не кода:
+    одного якоря у 320n не бывает. Поэтому пустая строка-заполнитель дописывается
+    всегда, а порог 0.20 её всё равно отбрасывает.
+    """
+    import numpy as np
+
+    width = max(2, len(rows))
+    raw = np.zeros((1, 1, 22, width), dtype=np.float32)
+    for index, row in enumerate(rows):
+        raw[0, 0, :, index] = row
+    return raw
+
+
+def test_detections_decode_the_region_tensor():
+    """Повтор `nudenet._postprocess`: центр→угол, порог 0.20, метка по argmax."""
+    row_hit = [0.0] * 22
+    row_hit[0:4] = [50, 60, 20, 20]
+    row_hit[4 + 3] = 0.55  # FEMALE_BREAST_EXPOSED — третий в REGION_LABELS
+    row_quiet = [0.0] * 22
+    row_quiet[0:4] = [10, 10, 30, 30]
+    row_quiet[4 + 3] = 0.19  # ниже REGION_DETECT — библиотека такого не отдаёт
+
+    detections = rating_model._detections(_region_raw([row_hit, row_quiet]))
+    assert detections == [{'class': 'FEMALE_BREAST_EXPOSED', 'score': 0.55}]
+
+
+def test_decode_bounded_composites_alpha_and_caps_memory(tmp_path, monkeypatch):
+    """Альфа на БЕЛОМ у классификатора, `convert('RGB')` у NudeNet; бюджет памяти."""
+    import numpy as np
+    from PIL import Image
+
+    path = tmp_path / 'a.png'
+    Image.new('RGBA', (4, 4), (255, 0, 0, 0)).save(path)  # прозрачный красный
+
+    white = np.asarray(rating_model._decode_bounded(str(path), 8, white_alpha=True))
+    assert white[0, 0].tolist() == [255, 255, 255]
+
+    plain = np.asarray(rating_model._decode_bounded(str(path), 8, white_alpha=False))
+    assert plain[0, 0].tolist() == [255, 0, 0]
+
+    monkeypatch.setattr(rating_model, '_MAX_PIXELS', 4)  # 16 пикселей > 4
+    with pytest.raises(rating_model._TooLarge):
+        rating_model._decode_bounded(str(path), 8, white_alpha=True)
+
+
+def test_prepare_classifier_stretches_to_square_and_normalizes(tmp_path):
+    """Прямое растяжение (без letterbox) + `(x−0.5)/0.5`, CHW float32 384²."""
+    import numpy as np
+    from PIL import Image
+
+    path = tmp_path / 'a.png'
+    image = Image.new('RGB', (20, 10), (255, 0, 0))
+    for x in range(10, 20):
+        for y in range(10):
+            image.putpixel((x, y), (0, 0, 255))
+    image.save(path)
+
+    arr = rating_model._prepare_classifier(str(path), 8)
+    assert arr.shape == (1, 3, 8, 8)
+    assert arr.dtype == np.float32
+    # Растяжение, а не letterbox: и красный, и синий дошли до строки 0.
+    assert float(arr[0, 0, 0, 0]) == pytest.approx(1.0)   # красный пиксель
+    assert float(arr[0, 0, 0, 7]) == pytest.approx(-1.0)  # синий: красный канал 0
+    assert float(arr[0, 2, 0, 7]) == pytest.approx(1.0)   # синий: синий канал 255
+
+
+def test_prepare_region_pads_to_square_with_zeros(tmp_path):
+    """Паддинг СПРАВА и СНИЗУ нулями (не по центру): `/255`, CHW, сторона 320."""
+    import numpy as np
+    from PIL import Image
+
+    path = tmp_path / 'a.png'
+    Image.new('RGB', (16, 8), (255, 0, 0)).save(path)
+
+    arr = rating_model._prepare_region(str(path), 8)
+    assert arr.shape == (1, 3, 8, 8)
+    assert float(arr[0, 0, 0, 0]) == pytest.approx(1.0)  # внутри изображения
+    assert float(arr[0, 0, 7, 0]) == pytest.approx(0.0)  # нижний паддинг — нули
+    assert float(arr[0, 0, 7, 7]) == pytest.approx(0.0)
+
+
+def _fake_ort(monkeypatch, session_cls) -> None:
+    """onnxruntime-двойка в `sys.modules`: опции и сессия запоминают, что им дали."""
+    fake = types.SimpleNamespace(
+        SessionOptions=lambda: types.SimpleNamespace(),
+        GraphOptimizationLevel=types.SimpleNamespace(ORT_ENABLE_ALL='all'),
+        ExecutionMode=types.SimpleNamespace(ORT_SEQUENTIAL='seq'),
+        InferenceSession=session_cls,
+    )
+    monkeypatch.setitem(sys.modules, 'onnxruntime', fake)
+
+
+class _RecordingSession:
+    """Сессия-пустышка: запоминает вход, отдаёт один тензор на каждый run."""
+
+    fed: dict = {}
+    outputs: list = []
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        # Имена входов/выходов отдаются методами, как у настоящей сессии, а
+        # `outputs` (атрибут класса) — это ПЕЙЛОАД `run`, который тест задаёт
+        # под себя. Раньше они жили в одном имени, и `run` возвращал неймспейсы
+        # вместо тензоров — тест падал на атрибуте, которого у фейка не было.
+        self._inputs = [types.SimpleNamespace(name='pixels')]
+        self._outputs = [types.SimpleNamespace(name='probs')]
+
+    def get_inputs(self):
+        return list(self._inputs)
+
+    def get_outputs(self):
+        return list(self._outputs)
+
+    def run(self, _outputs, feed):
+        self.fed.update(feed)
+        return list(self.outputs)
+
+
+def test_predict_maps_the_output_tensor_in_rating3_order(tmp_path, monkeypatch, fresh_runtime):
+    """Индексы выхода модели — это `safe|r15|r18` по порядку; вход 384² float32.
+
+    Подменён только onnxruntime и проба файла: препроцессинг настоящий, поэтому
+    тест держит и форму входа (динамическая схема → 384), и нормировку.
+    """
+    import numpy as np
+    from PIL import Image
+
+    image = tmp_path / 'a.jpg'
+    Image.new('RGB', (8, 8), (255, 0, 0)).save(image)
+
+    _RecordingSession.fed = {}
+    _RecordingSession.outputs = [np.array([[0.1, 0.2, 0.7]])]
+    _fake_ort(monkeypatch, _RecordingSession)
+    monkeypatch.setattr(rating_model, '_present', lambda _path: True)
+
+    result = rating_model._predict(str(image))
+    assert result == {'safe': pytest.approx(0.1), 'r15': pytest.approx(0.2),
+                      'r18': pytest.approx(0.7)}
+    (arr,) = _RecordingSession.fed.values()
+    assert arr.shape == (1, 3, 384, 384)
+    assert arr.dtype == np.float32
+    assert float(arr.min()) >= -1.0 and float(arr.max()) <= 1.0
+
+
+def test_region_runtime_decodes_an_explicit_detection(monkeypatch, fresh_runtime):
+    """NudeNet поднимается из `_get_region_runtime`, и `_region` читает его выход.
+
+    `available: True` здесь — «детектор посмотрел», что отличает это от отказа
+    рантайма (`available: False`) — разницу, которую терять запрещено.
+    """
+    import numpy as np
+
+    row_hit = [0.0] * 22
+    row_hit[0:4] = [50, 60, 20, 20]
+    row_hit[4 + 3] = 0.55  # выше порога груди 0.50
+    _RecordingSession.fed = {}
+    _RecordingSession.outputs = [_region_raw([row_hit])]
+    _fake_ort(monkeypatch, _RecordingSession)
+    monkeypatch.setattr(rating_model, '_present', lambda _path: True)
+    monkeypatch.setattr(rating_model, '_prepare_region',
+                        lambda _path, side: np.zeros((1, 3, side, side), dtype=np.float32))
+
+    region = rating_model._region('/x.jpg')
+    assert region == {'hit': True, 'label': 'FEMALE_BREAST_EXPOSED',
+                      'score': 0.55, 'available': True}
+
+
+def test_runtime_threads_is_capped_at_four(monkeypatch):
+    """Потолок intra-op — 4 ядра, и никогда не ноль.
+
+    Замер по мутации: это единственное, что стоит между `_runtime_threads` и её
+    удалением. Смысл значения — не «производительность», а `run.py` форсит
+    workers=1, поэтому intra-op и есть весь доступный параллелизм; ноль там
+    означал бы, что ORT выбирает сам, и на 4-ядерной машине это лишние потоки.
+    """
+    monkeypatch.setattr(rating_model.os, 'cpu_count', lambda: 16)
+    assert rating_model._runtime_threads() == 4
+    monkeypatch.setattr(rating_model.os, 'cpu_count', lambda: 2)
+    assert rating_model._runtime_threads() == 2
+    monkeypatch.setattr(rating_model.os, 'cpu_count', lambda: None)
+    assert rating_model._runtime_threads() == 1
+
+
+def test_session_options_pin_the_thread_budget(monkeypatch):
+    """Опции сессии: intra=потолок, inter=1, все оптимизации, последовательный режим.
+
+    Без этого теста удаление тела `_session_options` не замечалось: обе сессии
+    строятся через неё, но ни один ассерт не смотрел на значения.
+    """
+    class _Options:
+        pass
+
+    class _FakeOrt:
+        class GraphOptimizationLevel:
+            ORT_ENABLE_ALL = 'all'
+
+        class ExecutionMode:
+            ORT_SEQUENTIAL = 'seq'
+
+        @staticmethod
+        def SessionOptions():
+            return _Options()
+
+    monkeypatch.setattr(rating_model.os, 'cpu_count', lambda: 12)
+    options = rating_model._session_options(_FakeOrt)
+    assert options.intra_op_num_threads == 4
+    assert options.inter_op_num_threads == 1
+    assert options.graph_optimization_level == 'all'
+    assert options.execution_mode == 'seq'
+
+
+def test_classify_file_failure_envelope():
+    """Отказ — конверт «не смотрели»: label None, пустые scores, region available=False.
+
+    NULL в `content_rating3` обязан означать ровно это, иначе «модель не
+    поднялась» и «модель ответила unknown» сливаются в одну строку.
+    """
+    result = rating_model.classify_file('/nowhere/nothing.jpg')
+    assert result['label'] is None
+    assert result['reason'] == 'not_found'
+    assert result['scores'] == {}
+    assert result['score'] == 0.0
+    assert result['gap'] == 0.0
+    assert result['region'] == {'hit': False, 'label': '', 'score': 0.0, 'available': False}

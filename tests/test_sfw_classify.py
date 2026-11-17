@@ -20,6 +20,7 @@ import sqlite3
 
 import pytest
 
+from app import config as app_config
 from app.config import _DB_PATH
 from app.services import sfw_classify
 from app.state import settings as live_settings
@@ -28,6 +29,8 @@ from app.tasks import sfw_classify as job
 _JOB_PREFIX = 'sfwjob_dir/'
 _API_PREFIX = 'sfwapi_dir/'
 _GALLERY_PREFIX = 'sfwgallery_dir/'
+_PENDING_PREFIX = 'sfwpending_dir/'
+_DISTRIB_PREFIX = 'sfwdistrib_dir/'
 
 
 def _seed(prefix: str, rows: list[tuple[str, str, str]]) -> None:
@@ -198,6 +201,8 @@ async def test_job_keeps_work_when_cancelled(media_files, monkeypatch):
     assert status['classified'] == 2
     assert status['counts']['sensitive'] == 2
     assert status['sources']['model'] == 2
+    # Отмена — не флаг, а событие с памятью: авто-старт обязан её увидеть.
+    assert job.cancel_commands() is True
     _cleanup(_JOB_PREFIX)
 
 
@@ -214,6 +219,9 @@ async def test_job_without_model_uses_tags_and_marks_source(media_files, monkeyp
     result = await job.start(limit=0, mode='auto', force=True, trigger='manual')
     assert result['source'] == 'tags'
     await job._task
+    # Прогон без отмены НЕ должен оставлять память об отмене: иначе следующий
+    # авто-старт навсегда получит skipped_after_cancel.
+    assert job.cancel_commands() is False
 
     assert set(_ratings(_JOB_PREFIX).values()) == {'explicit'}
     status = job.get_status()
@@ -340,6 +348,8 @@ async def test_autostart_respects_the_setting(reset_job, monkeypatch):
     monkeypatch.setitem(live_settings, 'sfw_auto_classify', False)
     monkeypatch.setattr(job, 'count_pending', _explode_async)
     assert await job.maybe_autostart() == 'disabled'
+    # Решение записано для лога и для отладки панели.
+    assert job.last_decision() == 'disabled'
 
 
 async def test_autostart_does_not_relaunch_after_cancel(reset_job, auto_on, monkeypatch):
@@ -445,3 +455,134 @@ def test_classify_file_reports_too_large_instead_of_raising(tmp_path, monkeypatc
 
     assert result['rating'] is None, 'too_large не должен выдавать себя за вердикт'
     assert result['reason'] == 'too_large'
+
+
+# ── 5. Контракты, которые держит остальная панель ───────────────────────────
+#
+# Дописано 2026-11-18 по замеру `scripts/mutation_gate.py`: эти функции
+# переживали `return None` в теле, потому что ни один тест их не читал.
+
+
+def test_tagger_status_extra_vs_model_on_disk(monkeypatch, tmp_path):
+    """`available` = «extra стоит», `model_present` = «файлы на диске» — не одно и то же.
+
+    На чистой установке кнопка обязана РАЗРЕШИТЬ прогон (модель скачается при
+    первом запуске), а панель обязана видеть, что модели ещё нет. Каталог модели
+    читается из `_config` В МОМЕНТ ВЫЗОВА — подмена `_DB_DIR` делает тест
+    детерминированным независимо от `/tmp/models`.
+    """
+    monkeypatch.setattr(app_config, '_DB_DIR', str(tmp_path))
+
+    status = sfw_classify.tagger_status()
+    assert status['available'] is True
+    assert status['extra'] is True
+    assert status['model_present'] is False
+    assert status['model_dir'] == str(tmp_path / 'models' / sfw_classify.MODEL_REPO.replace('/', '_'))
+    assert status['hint'] == sfw_classify.INSTALL_HINT
+
+    directory = tmp_path / 'models' / sfw_classify.MODEL_REPO.replace('/', '_')
+    directory.mkdir(parents=True)
+    half = directory / 'model.onnx'
+    half.write_bytes(b'x' * 512)  # полуфайл «моделью на месте» не считается
+    assert sfw_classify.tagger_status()['model_present'] is False
+
+    for name in ('model.onnx', 'selected_tags.csv'):
+        (directory / name).write_bytes(b'x' * 2048)
+    assert sfw_classify.tagger_status()['model_present'] is True
+
+
+def test_reset_runtime_clears_the_session_cache():
+    """Смена `model_dir` между тестами требует чистого кеша сессий."""
+    sfw_classify._runtime['stale'] = object()
+    try:
+        sfw_classify.reset_runtime()
+        assert sfw_classify._runtime == {}
+    finally:
+        sfw_classify._runtime.clear()
+
+
+def test_looks_photo_is_a_coarse_photo_detector(monkeypatch):
+    """`photo_weakness` честно называет известную слабость WD на реальных фото."""
+    assert sfw_classify._looks_photo('photo', '/x/y.jpg') is True
+    assert sfw_classify._looks_photo('1girl, solo', '/x/y.jpg') is False
+    assert sfw_classify._looks_photo('', '/x/RealBooru/1.jpg') is True
+    assert sfw_classify._looks_photo(None, '/x/y.jpg') is False
+
+    path = '/nowhere/ignored.jpg'
+    scores = {'general': 0.9, 'sensitive': 0.05, 'questionable': 0.03, 'explicit': 0.02}
+    monkeypatch.setattr(sfw_classify, '_predict', lambda _p: ('general', 0.9, scores))
+    photo = sfw_classify.classify_file(path, 'photo')
+    assert photo['rating'] == 'general'
+    assert photo['photo_weakness'] is True
+
+    anime = sfw_classify.classify_file(path, '1girl, solo')
+    assert 'photo_weakness' not in anime
+    # На фотографиях не доверяют ТОЛЬКО general-вердикту: explicit не трогают.
+    monkeypatch.setattr(sfw_classify, '_predict', lambda _p: ('explicit', 0.93, scores))
+    assert 'photo_weakness' not in sfw_classify.classify_file(path, 'photo')
+
+
+async def test_count_pending_counts_only_unrated_until_forced(reset_job):
+    """COUNT ведёт по `files.content_rating`, как сама задача: delta, а не константа.
+
+    Без force — только пустой рейтинг (продолжение); force берёт ВСЁ; limit режет
+    ВЫБОРКУ. Дельты вокруг общего temp-DB (другие тесты пишут туда же) делают
+    assertions независимыми от порядка тестов.
+    """
+    before = await job.count_pending(force=False, limit=0)
+    _seed(_PENDING_PREFIX, [('a.jpg', '', ''), ('b.jpg', '', '')])
+    try:
+        assert await job.count_pending(force=False, limit=0) == before + 2
+        # limit режет выборку, а не пост-фильтр.
+        assert await job.count_pending(force=False, limit=1) == 1
+
+        # force игнорирует состояние рейтинга: seed ничего не менял в тотале.
+        forced_before = await job.count_pending(force=True, limit=0)
+        conn = sqlite3.connect(_DB_PATH)
+        try:
+            conn.execute(
+                'UPDATE files SET content_rating = ? WHERE path LIKE ?',
+                ('general', f'{_PENDING_PREFIX}%'),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        # Теперь оба размечены: unrated-выборка вернулась к before,
+        # а force-выборка не сдвинулась ни на строку.
+        assert await job.count_pending(force=False, limit=0) == before
+        assert await job.count_pending(force=True, limit=0) == forced_before
+    finally:
+        _cleanup(_PENDING_PREFIX)
+
+
+async def test_distribution_reads_the_database_not_the_run(reset_job):
+    """`distribution()` — живая БД, а не счётчики прогона (те обнуляются на старте)."""
+    _seed(_DISTRIB_PREFIX, [
+        ('a.jpg', '', 'general'),
+        ('b.jpg', '', ''),
+        ('c.jpg', '', 'weird'),   # незнакомое значение честно уходит в unrated
+    ])
+    try:
+        before = await job.distribution()
+        assert before['unrated'] >= 2  # '' и 'weird' этого префикса в одном ведре
+        _seed(_DISTRIB_PREFIX, [('d.jpg', '', 'explicit')])
+        after = await job.distribution()
+        # Ровно одна строка добавилась — и она видна в правильном ведре.
+        assert after['explicit'] == before['explicit'] + 1
+        assert after['unrated'] == before['unrated']
+        assert after['general'] == before['general']
+        # Прогресс пуст (_fixture только что сбросил его): значит цифры из БД.
+        assert job.get_status()['counts'] == {name: 0 for name in sfw_classify.RATING_CLASSES}
+        assert set(after) == set(job.DISTRIBUTION_KEYS)
+    finally:
+        _cleanup(_DISTRIB_PREFIX)
+
+
+async def test_wait_completion_returns_the_final_status(reset_job, monkeypatch):
+    """Пайплайн ждёт конца прогона и получает ЕГО статус, а не 'idle'."""
+    monkeypatch.setattr(job, '_load_rows', _three_missing_rows)
+    monkeypatch.setattr(sfw_classify, 'tagger_status',
+                        lambda: {'available': False, 'extra': False, 'model_present': False,
+                                 'model_dir': '/x', 'hint': '', 'reason': ''})
+    await job.start(limit=0, mode='tags', force=True, trigger='manual')
+    assert await job.wait_completion() == job.STATUS_DONE

@@ -612,6 +612,21 @@ function onShellZoomIn() {
 function onShellZoomOut() {
   zoomOut()
 }
+/**
+ * Keyboard panning while zoomed — the recovered arrow/WASD map.
+ *
+ * The step is divided by the CURRENT scale so one keypress moves the picture
+ * the same number of SCREEN pixels whatever the zoom. Signs are the recovered
+ * ones, not invented: `overlayX += step` moves the canvas right, i.e. reveals
+ * what is off the LEFT edge, which is what `ArrowLeft` means to a reader.
+ */
+function onShellZoomPan(direction: 'left' | 'right' | 'up' | 'down', step: number): void {
+  const delta = step / (overlayScale.value || 1)
+  if (direction === 'left') overlayX.value += delta
+  else if (direction === 'right') overlayX.value -= delta
+  else if (direction === 'up') overlayY.value += delta
+  else overlayY.value -= delta
+}
 // PgUp/PgDn: file change in ALL modes (manga included). ←/→ still flip
 // spreads in manga via onShellNavigatePrev/Next.
 function onShellPageUp() {
@@ -625,6 +640,65 @@ function goFirst() {
 }
 function goLast() {
   emit('update:currentIndex', props.data.length - 1)
+}
+
+/* ───────── Type-ahead: spelling a tag ON the picture (2026-11-22) ─────────
+ * The owner, verbatim: «Я открыл лайтбокс и могу написать, к примеру, „Наруто“,
+ * и у меня выделится тег Наруто, который тут есть… по центру фотографии, именно
+ * по центру — это важно. Текст с тенью, с обводкой, но под ним нету никакой
+ * сплошной штуки».
+ *
+ * THE BUFFER IS A STRING AND NOTHING ELSE. It is the only state this file adds:
+ * matching, "which chip is the best match" and "scroll it into view" all belong
+ * to `LightboxPanel`, which is the component that actually renders the chips —
+ * deriving them twice would let the overlay promise a tag the panel cannot
+ * highlight (it drops the derived `W:H` aspect token, for one). This file draws
+ * the text and asks the panel to commit, through `applyTypeMatch()`.
+ *
+ * WHY THE TEXT LIVES INSIDE `.lightbox-media` AND NOT IN THE OVERLAY: the ask is
+ * "the centre of the PHOTO", and the photo's column is that element. Centring in
+ * the overlay would shift the word into the tag panel on the right.
+ */
+const typeBuffer = ref('')
+const panelRef = ref<{ applyTypeMatch?: () => boolean } | null>(null)
+
+/** Past any real tag, and short enough that a stuck key cannot grow forever. */
+const TYPE_BUFFER_LIMIT = 32
+
+function onTypeAppend(char: string): void {
+  if (typeBuffer.value.length >= TYPE_BUFFER_LIMIT) return
+  typeBuffer.value += char
+}
+function onTypeBackspace(): void {
+  typeBuffer.value = typeBuffer.value.slice(0, -1)
+}
+function onTypeClear(): void {
+  typeBuffer.value = ''
+}
+/** Enter: apply the panel's best match, then forget the word either way. */
+function onTypeCommit(): void {
+  panelRef.value?.applyTypeMatch?.()
+  typeBuffer.value = ''
+}
+
+/**
+ * Fullscreen, from the toolbar. This is the door the owner's keyboard gate
+ * needed: until 2026-11-22 `document.fullscreenElement` could only be reached
+ * from the video toolbar or from `LightboxGallery`'s single-image mode, so a
+ * plain photo had NO way into the fullscreen viewer and the gated map would have
+ * been unreachable for it. The whole overlay is the fullscreen element (not the
+ * `<img>`), so the tag panel stays on screen with the picture.
+ */
+async function toggleDocFullscreen(): Promise<void> {
+  if (document.fullscreenElement) {
+    try { await document.exitFullscreen() } catch { /* already gone */ }
+  } else {
+    const el = overlayRef.value
+    // happy-dom and older engines have no `requestFullscreen` at all.
+    if (!el || typeof el.requestFullscreen !== 'function') return
+    try { await el.requestFullscreen() } catch { /* refused: no user gesture */ }
+  }
+  onDocumentFullscreenChange()
 }
 
 /* ───────── Slideshow ───────── */
@@ -953,6 +1027,9 @@ function onResize() {
 
 /* ───────── Watch ───────── */
 watch(() => props.isOpen, (open) => {
+  // A word half-spelled is about the file it was typed over; it never survives
+  // a close or a navigation.
+  typeBuffer.value = ''
   if (!open) {
     stopVideoPlayback()
     // A new session gets the one-time explanation again.
@@ -964,6 +1041,7 @@ watch(() => props.isOpen, (open) => {
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
 })
 watch(() => props.currentIndex, () => {
+  typeBuffer.value = ''
   mediaLoaded.value = false
   imgLoadedSet.clear()
   videoKey.value++
@@ -1002,13 +1080,32 @@ watch([viewport.width, viewport.height], () => {
 })
 
 /* ───────── Lifecycle ───────── */
+let lastFullscreenState: boolean | null = null
+
 function onDocumentFullscreenChange(): void {
-  isFullscreen.value = !!document.fullscreenElement
+  const next = !!document.fullscreenElement
+  const changed = lastFullscreenState !== null && lastFullscreenState !== next
+  lastFullscreenState = next
+  isFullscreen.value = next
+  /*
+   * Re-fit the media box on a real TRANSITION. Entering fullscreen hands the
+   * viewer a different viewport, and not every engine reports that as `resize`
+   * (headless Firefox does not report it at all when the window size is fixed),
+   * so the photo kept the box it was sized for in the window. The first
+   * `fullscreenchange` — the one that only initialises the state on mount — is
+   * deliberately excluded, because `doOpen`'s own `initSizeBox` does that work.
+   */
+  if (changed && props.isOpen) onResize()
 }
 
 onMounted(() => {
   window.addEventListener('resize', onResize)
   contentRO = new ResizeObserver(() => { if (!isZoomed.value) updateToolbarPos() })
+  // The page can ALREADY be in fullscreen when the viewer mounts (the gallery's
+  // spread mode fullscreens its image, and a re-open rebuilds this component).
+  // `fullscreenchange` has already fired by then, so the initial state has to be
+  // read, not only waited for.
+  onDocumentFullscreenChange()
 })
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
@@ -1029,6 +1126,8 @@ onUnmounted(() => {
       :mode="mode"
       :isVideo
       :isZoomed
+      :isFullscreen
+      :typeBuffer="typeBuffer"
       @escape="onShellEscape"
       @navigate-prev="onShellNavigatePrev"
       @navigate-next="onShellNavigateNext"
@@ -1037,12 +1136,18 @@ onUnmounted(() => {
       @zoom-in="onShellZoomIn"
       @zoom-out="onShellZoomOut"
       @zoom-reset="resetZoomToOriginal"
+      @zoom-pan="onShellZoomPan"
       @toggle-slideshow="toggleSlideshow"
+      @toggle-fullscreen="toggleDocFullscreen"
       @fullscreen-change="onDocumentFullscreenChange"
       @toggle-help="showShortcutsHelp = !showShortcutsHelp"
       @video-toggle-play="toggleVideoPlay"
       @go-first="goFirst"
       @go-last="goLast"
+      @type-append="onTypeAppend"
+      @type-backspace="onTypeBackspace"
+      @type-clear="onTypeClear"
+      @type-commit="onTypeCommit"
     />
     <div
       v-if="isOpen && currentFile"
@@ -1132,11 +1237,30 @@ onUnmounted(() => {
               </div>
             </div>
           </template>
+          <!--
+            ── TYPE-AHEAD, DRAWN ON THE PICTURE (2026-11-22) ────────────────
+            No plate, no pill, no background: the owner was explicit («под ним
+            нету никакой сплошной штуки — просто текст немного выделялся»), so
+            the whole layer is a pointer-events-free grid cell and the legibility
+            comes from the ink recipe in this file's stylesheet. It is inside
+            `.lightbox-media` — the PHOTO's column — so `place-items: center`
+            puts it at the centre of the photograph rather than at the centre of
+            the overlay (which is shifted right by the tag panel).
+          -->
+          <div
+            v-if="typeBuffer && !isZoomed"
+            class="lb-typeahead"
+            data-testid="lightbox-typeahead"
+            aria-live="polite"
+          >
+            <span class="lb-typeahead__text">{{ typeBuffer }}</span>
+          </div>
           <!-- Toolbar -->
           <LightboxToolbar
             v-if="!isZoomed"
             :prefix="p"
             :isVideo
+            :isFullscreen
             :zoomPercent
             :positionText
             :slideshowActive
@@ -1158,6 +1282,7 @@ onUnmounted(() => {
             @zoom-out="zoomOut"
             @zoom-reset="resetZoomToOriginal"
             @slideshow-toggle="toggleSlideshow"
+            @fullscreen-toggle="toggleDocFullscreen"
             @download="handleToolbarDownload"
             @open-source="openSource"
             @video-toggle-play="toggleVideoPlay"
@@ -1170,6 +1295,7 @@ onUnmounted(() => {
         <!-- Tag panel -->
         <LightboxPanel
           v-if="tagPanel"
+          ref="panelRef"
           :file="currentFile"
           :readonly
           :hexToRgba="_hexToRgba"
@@ -1184,6 +1310,7 @@ onUnmounted(() => {
           :onSearchByTag
           :gallerySetSearchFn
           :galleryApplyFilterFn
+          :typeQuery="typeBuffer"
           :prefix="p"
           :isAdmin
           :tagsByCategory="currentTagsByCategory"
@@ -1256,6 +1383,7 @@ onUnmounted(() => {
         v-if="isZoomed"
         :prefix="p"
         :isVideo
+        :isFullscreen
         :zoomPercent
         :positionText
         :slideshowActive
@@ -1323,16 +1451,20 @@ onUnmounted(() => {
           </div>
           <div class="lb-shortcuts-grid">
             <div class="lb-shortcut"><kbd>PgUp</kbd><kbd>PgDn</kbd><span>Prev/Next file</span></div>
-            <div class="lb-shortcut"><kbd>&larr;</kbd><kbd>&rarr;</kbd><span>Prev/Next spread (manga) / file (gallery/default)</span></div>
+            <div class="lb-shortcut"><kbd>&larr;</kbd><kbd>&rarr;</kbd><span>Prev/Next spread (manga) / file (gallery/default); pans while zoomed</span></div>
             <div class="lb-shortcut"><kbd>Space</kbd><span>Pause video</span></div>
             <div class="lb-shortcut"><kbd>+</kbd> / <kbd>-</kbd><span>Zoom in/out</span></div>
             <div class="lb-shortcut"><kbd>0</kbd><span>Reset zoom</span></div>
-            <div class="lb-shortcut"><kbd>S</kbd><span>Toggle slideshow</span></div>
+            <div class="lb-shortcut"><kbd>A</kbd>&ndash;<kbd>Z</kbd><kbd>0</kbd>&ndash;<kbd>9</kbd><span>Type a tag: the word appears on the photo, matching tags light up, Enter marks the best one</span></div>
             <div class="lb-shortcut"><kbd>?</kbd><span>Show this help</span></div>
-            <div class="lb-shortcut"><kbd>Esc</kbd><span>Close / Exit zoom</span></div>
+            <div class="lb-shortcut"><kbd>Esc</kbd><span>Clear the word / Exit zoom / Close</span></div>
             <div class="lb-shortcut"><kbd>Home</kbd><span>First item</span></div>
             <div class="lb-shortcut"><kbd>End</kbd><span>Last item</span></div>
           </div>
+          <p class="lb-shortcuts-note">
+            Navigation keys work in fullscreen (the toolbar&rsquo;s corners button).
+            Typing works everywhere.
+          </p>
         </div>
       </div>
     </div>
@@ -1356,6 +1488,24 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2);pointer-events:none}
+/* ─── THE TYPE-AHEAD WORD, DRAWN ON THE PHOTOGRAPH (2026-11-22) ───────────────
+   No plate of any kind: the owner's words were «под ним нету никакой сплошной
+   штуки — просто текст немного выделялся», so this layer is a bare grid cell
+   (`inset:0; place-items:center`) that cannot be clicked and cannot block the
+   picture. `inset:0` on `.lightbox-media` is what makes the word sit at the
+   CENTRE OF THE PHOTO rather than at the centre of the overlay — the overlay is
+   shifted right by the 320px tag panel, the photo's column is not.
+   THE INK HAS TO SURVIVE A WHITE PHOTO *AND* A BLACK ONE:
+     · the fill is pure white — maximal contrast on a dark frame;
+     · `-webkit-text-stroke` at 1.5px / 62% black draws a rim that is half
+       INSIDE the glyph, so the letter keeps a white core and gains a dark edge
+       — that rim is what preserves it over snow, a white sky or a light wall;
+     · three shadows, each doing a different job: `0 1px 2px .92` for a crisp
+       edge at small sizes, `0 2px 10px .72` to hold that read when the word is
+       scaled up, and a wide `0 0 22px .55` halo to lift it off busy mid-tone
+       detail. No `background`, no `backdrop-filter`. */
+.lb-typeahead{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:12;padding:24px}
+.lb-typeahead__text{max-width:100%;font-family:var(--font-display,Unbounded,'Medeo Sans',system-ui,sans-serif);font-size:clamp(28px,4.6vw,64px);font-weight:600;line-height:1.12;letter-spacing:.01em;text-align:center;overflow-wrap:anywhere;color:#fff;-webkit-text-stroke:1.5px rgba(0,0,0,.62);text-shadow:0 1px 2px rgba(0,0,0,.92),0 2px 10px rgba(0,0,0,.72),0 0 22px rgba(0,0,0,.55)}
 /* Loading shimmer for lightbox images */
 .lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:4px}
 .lb-img-wrap::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.08) 50%,transparent 100%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;pointer-events:none;z-index:1}
@@ -1457,6 +1607,9 @@ onUnmounted(() => {
 .lb-shortcuts-header button{background:none;border:none;color:rgba(255,255,255,.6);cursor:pointer;padding:4px;border-radius:4px;display:flex}
 .lb-shortcuts-header button:hover{color:#fff}
 .lb-shortcuts-grid{display:flex;flex-direction:column;gap:6px}
+/* The one line that says WHEN the map is live (owner, 2026-11-22: the map is
+   fullscreen-only). Quiet: it is a footnote, not a key row. */
+.lb-shortcuts-note{margin:12px 0 0;font-size:11px;line-height:1.5;color:rgba(255,255,255,.5)}
 .lb-shortcut{display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(255,255,255,.7)}
 .lb-shortcut span{flex:1}
 .lb-shortcut kbd{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);border-radius:4px;padding:2px 7px;font-family:inherit;font-size:12px;color:#e0e0e0;min-width:24px;text-align:center}

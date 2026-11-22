@@ -78,6 +78,16 @@ export interface GalleryLightboxCtx {
   canTag: boolean
   /** Store query sink for Lb "search by tag" (useGallery.setQuery). */
   onSearchByTag: (tag: string) => void
+  /**
+   * «Поиск по галерее», the LOCAL destination (2026-11-22). The lightbox panel
+   * hands the marked tags back through this: the wall that is already behind the
+   * viewer is narrowed in place and the viewer closes.
+   *
+   * It exists because marking a chip no longer filters anything by itself. The
+   * panel has no store, so an injected callback is the only way the local search
+   * can be an ACT (a button) rather than a side effect (a click).
+   */
+  onSearchInGallery?: () => void
 }
 
 // ─── Gallery lightbox category wiring ───────────────────────────────────────
@@ -289,5 +299,6 @@ export function openGalleryLightbox(
     getTagCategoryNameFn: getGalleryTagCategory,
     ...(ctx.canTag ? { onSaveTags: saveTags } : {}),
     onSearchByTag: ctx.onSearchByTag,
+    ...(ctx.onSearchInGallery ? { galleryApplyFilterFn: ctx.onSearchInGallery } : {}),
   })
 }

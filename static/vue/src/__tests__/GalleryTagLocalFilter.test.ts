@@ -28,8 +28,7 @@ import { Storage } from 'happy-dom'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GalleryFile } from '../mediavault/views/gallery/core/types'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
 import { useGalleryTagSelection } from '../mediavault/views/gallery/ui/use-gallery-tag-selection'
@@ -336,5 +335,69 @@ describe('the mirror runs both ways', () => {
     mount(Host)
     await nextTick()
     expect(store.selectedTags).toEqual(['sunset'])
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * INSIDE THE VIEWER A CLICK IS A MARK, NOT A FILTER (2026-11-22)
+ *
+ * Owner: «Я бы не добавил Shift+click. Сделал бы две кнопки: поиск по галерее и
+ * поиск по тегам, и кнопку снятия.» The wall used to narrow behind the open
+ * viewer because the lightbox's tag panel writes the same shared selection this
+ * hook mirrors. While `window.__lbState.isOpen` is true the mirror now declines,
+ * so the narrowing waits for the viewer's own «Поиск по галерее» (which writes
+ * `store.setTags` through `core/lightbox/bridge.ts`). The wall's OWN chips are
+ * unaffected — no viewer is open when you press them.
+ * ═══════════════════════════════════════════════════════════════════ */
+
+describe('the viewer is open: marks wait, the wall does not move', () => {
+  function fakeViewer(open: boolean): void {
+    ;(globalThis as unknown as { __lbState?: { isOpen: boolean } }).__lbState = { isOpen: open }
+  }
+
+  afterEach(() => {
+    delete (globalThis as unknown as { __lbState?: unknown }).__lbState
+  })
+
+  it('marking inside the lightbox does not filter the wall', async () => {
+    const store = await mountFilteredWall()
+    fakeViewer(true)
+
+    toggleSharedTag('sunset')
+    await nextTick()
+
+    // The mark exists — the panel's «Снять · 1» says so — but the wall is whole.
+    expect(sharedSelection.value).toEqual(['sunset'])
+    expect(store.selectedTags).toEqual([])
+    expect(store.filtered).toHaveLength(181)
+  })
+
+  it('the viewer’s own action applies them, and the filter then behaves as before', async () => {
+    const store = await mountFilteredWall()
+    fakeViewer(true)
+
+    toggleSharedTag('sunset')
+    await nextTick()
+    // This is what «Поиск по галерее» runs (the bridge owns the close()).
+    store.setTags(sharedSelection.value)
+    await nextTick()
+
+    expect(store.filtered).toHaveLength(61)
+    // …and closing the viewer does not re-apply anything twice.
+    fakeViewer(false)
+    await nextTick()
+    expect(store.selectedTags).toEqual(['sunset'])
+    expect(store.filtered).toHaveLength(61)
+  })
+
+  it('with the viewer closed the wall still follows its own chips', async () => {
+    const store = await mountFilteredWall()
+    fakeViewer(false)
+
+    toggleSharedTag('sunset')
+    await nextTick()
+
+    expect(store.selectedTags).toEqual(['sunset'])
+    expect(store.filtered).toHaveLength(61)
   })
 })

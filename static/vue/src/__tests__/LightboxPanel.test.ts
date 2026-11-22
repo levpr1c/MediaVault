@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import LightboxPanel from '../components/LightboxPanel.vue'
 import { tagChipWash } from '../shared/tagChipStyle'
 import { readFileSync } from 'node:fs'
@@ -269,5 +270,91 @@ describe('LightboxPanel.vue · no chip is ever left unpainted', () => {
     // (private `NEUTRAL`, not exported), so this module names it once and every
     // chip paint goes through `tagChipWash` from there.
     expect(matches).toHaveLength(1)
+  })
+})
+
+/* ───── The type-ahead's match state, and the bar's plate (2026-11-22) ─────
+ *
+ * Owner: matching tags must LIGHT UP while a word is being spelled over the
+ * photo («у меня выделится тег Наруто, который тут есть»), and the bar under the
+ * tag list must stop letting chips show through it («серч просто плавает над
+ * тегами … на некую подложку положить эту кнопку»).
+ */
+describe('LightboxPanel.vue · type-ahead matching', () => {
+  it('marks every substring match, best-first, and scrolls the best into view', async () => {
+    const scrolled: Element[] = []
+    ;(Element.prototype as unknown as { scrollIntoView: (arg: unknown) => void }).scrollIntoView =
+      function (this: Element) { scrolled.push(this) }
+
+    const wrapper = mountPanel({
+      tagsByCategory: {
+        character: ['naruto', 'narutomaki', 'sakura'],
+        copyright: ['naruto_shippuden'],
+      },
+    })
+    // The buffer GROWS from empty in the real viewer, which is what fires the
+    // scroll-into-view watcher; setting it at mount time would not.
+    await wrapper.setProps({ typeQuery: 'NARU' })
+    await nextTick()
+
+    const matches = wrapper.findAll('.tag-chip.match')
+    // Case-insensitive substring, over EVERY category, in the panel's own order
+    // (character before copyright — `shared/tagOrder.ts`), and `sakura` is not one.
+    expect(matches.map((c) => c.text())).toEqual(['naruto', 'narutomaki', 'naruto_shippuden'])
+    // Exactly one chip is the best match: the first in the panel's own order.
+    const best = wrapper.findAll('.tag-chip.match--best')
+    expect(best).toHaveLength(1)
+    expect(best[0]!.text()).toBe('naruto')
+    // …and it was brought into view without moving the list to the top.
+    expect(scrolled.map((el) => (el as HTMLElement).dataset.tag)).toEqual(['naruto'])
+
+    wrapper.unmount()
+  })
+
+  it('no query, no matches — and the state never touches `selected`', async () => {
+    const wrapper = mountPanel({ tagsByCategory: { character: ['naruto'] }, typeQuery: '' })
+    await nextTick()
+    expect(wrapper.findAll('.tag-chip.match')).toHaveLength(0)
+    // A match is NOT a mark: `aria-pressed` stays false until Enter or a click.
+    expect(wrapper.get('.tag-chip').attributes('aria-pressed')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('the match ring is a THIRD state, distinct from selected', () => {
+    const sfc = readFileSync(join(process.cwd(), 'src', 'components', 'LightboxPanel.vue'), 'utf8')
+    const css = stripSfcComments(sfc)
+    const match = cssBlock(css, '.tag-chip.match')
+    expect(match).not.toBe('')
+    // Dashed for "also matches", solid for "this is what Enter takes".
+    expect(declaration(match, 'outline')).toContain('dashed')
+    expect(declaration(cssBlock(css, '.tag-chip.match--best'), 'outline')).toContain('solid')
+    // The best-match wash is a background IMAGE: the chip's colour is written
+    // inline by `chipPaint`, and an inline `background` would win.
+    expect(declaration(cssBlock(css, '.tag-chip.match--best'), 'background-image')).toContain('linear-gradient')
+  })
+})
+
+describe('LightboxPanel.vue · the action bar sits on an opaque plate', () => {
+  it('is opaque, full-bleed, flush to the bottom, and separated by a rule', () => {
+    const sfc = readFileSync(join(process.cwd(), 'src', 'components', 'LightboxPanel.vue'), 'utf8')
+    const bar = cssBlock(stripSfcComments(sfc), '.lb-tagsel')
+    // The defect: `background: inherit` over translucent panel glass.
+    expect(declaration(bar, 'background')).toBe('var(--surface, #1e1e1e)')
+    expect(declaration(bar, 'background')).not.toBe('inherit')
+    expect(declaration(bar, 'position')).toBe('sticky')
+    expect(declaration(bar, 'bottom')).toBe('-16px')
+    expect(declaration(bar, 'border-top')).toContain('1px solid')
+    // Full width and flush: cancels the panel's 16px padding on both axes that
+    // matter, and keeps `margin-top: auto` so a short list still pins it low.
+    expect(declaration(bar, 'margin')).toBe('auto -16px -16px')
+    expect(declaration(bar, 'padding')).toBe('12px 16px')
+    // The ladder (4/8/12/16/20/24), not an off-ladder 10px or 14px.
+    expect(declaration(bar, 'gap')).toBe('8px')
+  })
+
+  it('never lets a label wrap — the bar has rows for that', () => {
+    const sfc = readFileSync(join(process.cwd(), 'src', 'components', 'LightboxPanel.vue'), 'utf8')
+    const btn = cssBlock(stripSfcComments(sfc), '.lb-tagsel__btn')
+    expect(declaration(btn, 'white-space')).toBe('nowrap')
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onMounted, ref, computed } from 'vue'
+import { inject, nextTick, onMounted, ref, computed, watch } from 'vue'
 import { MANGA_MODE_KEY } from '../composables/useMediaUrl'
 import { FALLBACK_CAT_COLORS, hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
@@ -47,28 +47,53 @@ const props = defineProps<{
   onDownload?: ((file: LightboxFile) => void) | null
   onOpenSource?: ((file: LightboxFile) => string | null) | null
   onTagClick?: ((tag: string) => void) | null
+  /**
+   * ── KEPT FOR API COMPATIBILITY, NO LONGER FIRED BY A CLICK (2026-11-22) ──
+   * `onSearchByTag` used to be called from `onTagChipClick`, together with the
+   * two gallery callbacks below, which is exactly the "a click silently filters
+   * the wall" behaviour the owner removed. `lightbox/mount.ts` still passes all
+   * three (the shape is published and tested in `lb-api.test.ts`), and the two
+   * destinations are now the two buttons — `galleryApplyFilterFn` is called by
+   * «Поиск по галерее» only.
+   */
   onSearchByTag?: ((tag: string) => void) | null
   gallerySetSearchFn?: ((tag: string) => void) | null
+  /**
+   * «Поиск по галерее» — called ONCE, by the button, never by a click. The host
+   * that owns a wall supplies it (`core/lightbox/bridge.ts` → `store.setTags`);
+   * a host without a wall (content-mgmt) leaves it out and the button is not
+   * rendered at all.
+   */
   galleryApplyFilterFn?: (() => void) | null
   prefix?: string
   isAdmin?: boolean
   /**
-   * WHERE «Искать» GOES. Injected so a test can read the URL without a real
-   * navigation, and so a host that owns a router (content-mgmt) can push instead
-   * of assigning. Default: `window.location.assign`, which is the correct
+   * WHERE «Поиск по сайтам» GOES. Injected so a test can read the URL without a
+   * real navigation, and so a host that owns a router (content-mgmt) can push
+   * instead of assigning. Default: `window.location.assign`, which is the correct
    * behaviour for the lightbox IIFE — it has no router and never will.
    */
   onNavigate?: ((url: string) => void) | null
   /**
-   * «Искать» — the button label. OPTIONAL, and its default is the page's own
+   * The bar's three labels, ALL optional, all defaulting to the page's own
    * language (`tagSelectCopy()`, in `shared/tagSelect.ts`): this panel compiles
    * into the lightbox IIFE, which registers no i18n, so the copy is read off
    * `<html lang>` and follows `languageChanged` there. A caller that owns an i18n
-   * instance — content-mgmt's lightbox — may still pass its own `t()` string.
+   * instance — content-mgmt's lightbox — may still pass its own `t()` strings.
    */
-  searchLabel?: string
+  galleryLabel?: string
+  /** «Поиск по сайтам» — the `/mediavault/search?q=` action. Same default, same override. */
+  sitesLabel?: string
   /** «Сбросить» — the selection reset beside it. Same default, same override. */
   resetLabel?: string
+  /**
+   * The type-ahead buffer from the viewer (`Lightbox.vue` `typeBuffer`).
+   * The panel is the ONLY surface that knows which chips are actually
+   * rendered, so it is also the only surface that may decide what "matches":
+   * the viewer draws the word and asks back for the best match through
+   * `applyTypeMatch()`.
+   */
+  typeQuery?: string
   /** Category → tags source of truth (Content Search `_tagsByCategory`); overrides file.tags grouping */
   tagsByCategory?: Record<string, string[]>
 }>()
@@ -290,30 +315,124 @@ function onTagChipClick(tag: string): void {
     return
   }
   /*
-   * THE OWNER'S INTERACTION, 2026-11-09: a click is a CHOICE, not an action. The
-   * tag is marked, the chip saturates, and the search happens once — from the
-   * button at the bottom of this panel, with every marked tag in it. Selections
-   * survive closing and reopening the viewer because the state is the shared
-   * module, not this component.
+   * A CLICK IS A MARK, AND ONLY A MARK (owner, 2026-11-22).
+   *
+   * What used to be here: after `toggleTag(tag)`, an `if (props.onSearchByTag)`
+   * branch that called `gallerySetSearchFn(tag)` and `galleryApplyFilterFn()` on
+   * EVERY chip click. In this gallery both of those arrive as `null`, but the
+   * shared selection does reach the wall through
+   * `views/gallery/ui/use-gallery-tag-selection.ts`, so marking a chip while the
+   * viewer stood open quietly filtered the wall behind it. The owner named that
+   * as the defect: «сейчас серч просто плавает… picking a tag silently filters
+   * the wall» — a click must only MARK. The two destinations are now two buttons
+   * at the bottom of this panel ({@link runGallerySearch} / {@link runTagSearch}),
+   * so nothing is applied until the reader says which search they meant.
    */
   toggleTag(tag)
-  // The gallery's older "filter the wall from the viewer" callback stays wired:
-  // it is a different feature with its own host, and removing it here would break
-  // a caller this change does not own.
-  if (props.onSearchByTag) {
-    if (props.gallerySetSearchFn) props.gallerySetSearchFn(tag)
-    if (props.galleryApplyFilterFn) props.galleryApplyFilterFn()
-  }
 }
 
-/* ───── The selection's one action ───── */
+/* ───── Type-ahead: which rendered chip does the word match? ───── */
+
+/**
+ * The words the reader is spelling, matched CASE-INSENSITIVELY as a SUBSTRING
+ * over every category — general, character, copyright, meta, and the
+ * uncategorised bucket — of THIS file, in the panel's own render order.
+ *
+ * It is computed here and nowhere else on purpose. `Lightbox.vue` owns the
+ * string (it draws it over the photo) but it does not own the chip list: the
+ * panel drops the derived `W:H` aspect token from every bucket, so a match
+ * derived from the payload could name a tag this panel cannot highlight or
+ * scroll to. Order is the panel's order, which is also the order the first match
+ * is scrolled to.
+ */
+const typeMatches = computed<string[]>(() => {
+  const needle = (props.typeQuery || '').trim().toLowerCase()
+  if (needle === '') return []
+  const all = [
+    ...groupedTags.value.groups.flatMap((group) => group.tags),
+    ...groupedTags.value.noCat,
+  ]
+  return all.filter((tag) => tag.toLowerCase().includes(needle))
+})
+
+const typeMatchSet = computed<ReadonlySet<string>>(() => new Set(typeMatches.value))
+
+/** The tag Enter applies: the FIRST match in the panel's own order. */
+const bestMatch = computed<string | null>(() => typeMatches.value[0] ?? null)
+
+/**
+ * Apply the best match — the SAME action as clicking that chip, through the same
+ * function, so Enter and a click can never drift apart (delete mode included:
+ * in that mode a click collects tags to remove, and Enter collects the same).
+ *
+ * Returns whether anything was applied, so the viewer can tell "Enter did
+ * nothing" from "Enter marked a tag" without duplicating the matching rule.
+ */
+function applyTypeMatch(): boolean {
+  const tag = bestMatch.value
+  if (tag === null) return false
+  onTagChipClick(tag)
+  return true
+}
+
+defineExpose({ applyTypeMatch })
+
+/**
+ * Keep the FIRST match visible. `block: 'nearest'` because the chip may already
+ * be in view and yanking a long tag list to the top on every keystroke would be
+ * a fight, not a help. Guarded: happy-dom has no `scrollIntoView` at all, and a
+ * suite must not crash on a layout method it cannot implement.
+ */
+watch(
+  () => props.typeQuery,
+  async (query) => {
+    if (!query) return
+    await nextTick()
+    const el = panelRef.value?.querySelector<HTMLElement>('.tag-chip.match--best')
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+  },
+)
+
+/* ───── The selection's actions: TWO destinations and a reset ───── */
 
 /** Local mirrors so the template reads a plain array/count, never a raw ref. */
 const selectionTotal = computed<number>(() => selectionCount.value)
 const selectionText = computed<string>(() => selectedTags.value.join(' '))
 
+/**
+ * The bar's copy, resolved LIVE in the template (the function reads the module's
+ * language ref, so a `languageChanged` event re-labels a mounted panel).
+ */
+const copy = computed(() => tagSelectCopy())
+
+/** A host that owns a wall supplies this; without one the gallery action is not rendered. */
+const canSearchGallery = computed<boolean>(() => typeof props.galleryApplyFilterFn === 'function')
+
 /** Where the prepared search lands. One address, the same one the wall uses. */
 const SEARCH_PATH = '/mediavault/search'
+
+/**
+ * ── «Поиск по галерее» (2026-11-22) ─────────────────────────────────────────
+ * The LOCAL destination, and the one the owner actually asked for: the marks go
+ * into the wall that is already behind the viewer, and the viewer closes so the
+ * reader can see the result.
+ *
+ * The panel only CALLS the host. It has no store and no router (it compiles into
+ * the lightbox chain, which owns neither), so `galleryApplyFilterFn` is the whole
+ * contract: the gallery bridge reads the shared selection and applies it
+ * (`core/lightbox/bridge.ts`), and closes the viewer, because closing is a
+ * decision about the host's own overlay.
+ *
+ * THE MARKS ARE NOT CLEARED HERE, on purpose. They now DESCRIBE the filter that
+ * is on screen: the wall's chip row shows the same tags, and clearing them would
+ * leave the shared selection disagreeing with the store until the next mirror
+ * ran. «Снять» is the way to drop them, and «Поиск по сайтам» clears them because
+ * it leaves the app entirely.
+ */
+function runGallerySearch(): void {
+  if (selectionTotal.value === 0) return
+  props.galleryApplyFilterFn?.()
+}
 
 /**
  * Run the prepared search: `?q=` with the marked tags, space-separated and
@@ -334,7 +453,7 @@ function runTagSearch(): void {
   else window.location.assign(url)
 }
 
-/** «Сбросить» — forget the marks without leaving the viewer. */
+/** «Снять» — forget the marks without leaving the viewer. */
 function resetSelection(): void {
   clearSelection()
 }
@@ -488,7 +607,7 @@ function handleDownload(): void {
             v-for="tag in g.tags"
             :key="tag"
             type="button"
-            :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
+            :class="['tag-chip', { sel: deleteSelected.includes(tag), match: typeMatchSet.has(tag), 'match--best': bestMatch === tag }]"
             :style="chipPaint(g.cat.color, tag)"
             :data-tag="tag"
             :title="tag"
@@ -502,7 +621,7 @@ function handleDownload(): void {
           v-for="tag in groupedTags.noCat"
           :key="tag"
           type="button"
-          :class="['tag-chip', { sel: deleteSelected.includes(tag) }]"
+          :class="['tag-chip', { sel: deleteSelected.includes(tag), match: typeMatchSet.has(tag), 'match--best': bestMatch === tag }]"
           :style="chipPaint(undefined, tag)"
           :data-tag="tag"
           :title="tag"
@@ -550,31 +669,51 @@ function handleDownload(): void {
     </div>
 
     <!--
-      ── THE SELECTION'S ONE ACTION ──────────────────────────────────────────
-      The owner's ask, verbatim: «нажал на тег — снизу в лайтбоксе кнопка
-      "поиск", плюс тег выделяется … Можно выбрать несколько». So the button is
-      at the BOTTOM, it appears only when something is marked, and it prints the
-      count — «Искать · 3» — because a control that acts on three things and says
-      nothing about them is a control the reader has to remember.
+      ── THE SELECTION'S ACTIONS: TWO DESTINATIONS AND A RESET ────────────────
+      The owner, 2026-11-22: «Я бы не добавил Shift+click. Сделал бы две кнопки:
+      поиск по галерее и поиск по тегам, и кнопку снятия.» One button became
+      three, and marking a chip no longer runs anything by itself.
 
-      `margin-top: auto` + `position: sticky` keep it at the bottom of the panel
-      whatever the tag list does: this column scrolls (a heavy post has 60 tags),
-      and a button that scrolls away is a button nobody finds.
+      THE PLATE. Until 2026-11-22 this bar was `position: sticky; bottom: 0` with
+      `background: inherit`, and `inherit` on `.lb-metadata` resolves to the
+      panel's TRANSLUCENT glass — so the tag list showed straight through the
+      buttons («серч просто плавает над тегами, некоторые теги перекрывает») and
+      the panel's 16px bottom padding left an open strip under it («промежуток
+      снизу надо закрыть»). It is now an opaque surface in the panel's own
+      palette, full-bleed to both edges and flush to the bottom edge, with a
+      separating rule on top. See `.lb-tagsel` in the stylesheet for the margins
+      that do it inside a 16px-padded scroller.
+
+      THE LAYOUT. Two rows, because one does not fit: at the panel's 320px with
+      its 16px gutters the content box is 288px, and the three labels need ~322px
+      at this size — the overflow is real, not a guess (measured in Firefox,
+      2026-11-22). Row 1 is the local search on its own (it is the one the owner
+      asked for, and it is the only conditional one), row 2 is the sites action
+      plus «Снять · N», where the count lives because it is the button that
+      describes how many marks the reader is about to drop.
     -->
     <div v-if="selectionTotal > 0" class="lb-tagsel" data-testid="lightbox-tag-search">
       <button
+        v-if="canSearchGallery"
         type="button"
-        class="lb-tagsel__go"
+        class="lb-tagsel__btn lb-tagsel__gallery"
+        data-testid="lightbox-tag-search-gallery"
+        :title="selectionText"
+        @click="runGallerySearch"
+      >{{ galleryLabel || copy.gallery }}</button>
+      <button
+        type="button"
+        class="lb-tagsel__btn lb-tagsel__sites"
         data-testid="lightbox-tag-search-go"
         :title="selectionText"
         @click="runTagSearch"
-      >{{ (searchLabel || tagSelectCopy().label) + ' \u00B7 ' + selectionTotal }}</button>
+      >{{ sitesLabel || copy.sites }}</button>
       <button
         type="button"
-        class="lb-tagsel__reset"
+        class="lb-tagsel__btn lb-tagsel__reset"
         data-testid="lightbox-tag-search-reset"
         @click="resetSelection"
-      >{{ resetLabel || tagSelectCopy().reset }}</button>
+      >{{ (resetLabel || copy.reset) + ' \u00B7 ' + selectionTotal }}</button>
     </div>
   </div>
 </template>
@@ -752,6 +891,37 @@ function handleDownload(): void {
   font-weight: 700;
 }
 
+/*
+ * MATCHED BY THE TYPE-AHEAD — a THIRD state, never to be confused with either
+ * of the other two (owner, 2026-11-22: matching chips must light up while the
+ * word is being spelled). It is drawn in a colour the panel uses for nothing
+ * else (`--warning`, the build's amber), and its shape says which it is:
+ *
+ *   · `match`      — dashed amber ring: "the word also matches this one";
+ *   · `match--best`— SOLID amber ring plus the amber wash: "Enter applies THIS".
+ *
+ * The rule is declared after `[aria-pressed]` so a chip that is both marked and
+ * matched wears the transient ring — the reader is looking for what Enter will
+ * do, and the selected ring is still there the moment the word is cleared. It is
+ * also why the ring is amber and not `currentColor`: on a marked chip the two
+ * would be indistinguishable. An outline never changes the chip's box, so
+ * matching cannot reflow the list under the reader's cursor.
+ */
+.tag-chip.match {
+  outline: 2px dashed var(--warning, #ffc107);
+  outline-offset: 2px;
+}
+
+.tag-chip.match--best {
+  outline: 2px solid var(--warning, #ffc107);
+  outline-offset: 2px;
+  /* `background-image`, not `background`: the chip's wash is written INLINE by
+     `chipPaint`, and an inline declaration beats any rule in this stylesheet. A
+     gradient is a property the inline style never sets, so it layers over the
+     wash instead of fighting it — the amber tells the truth on a marked chip too. */
+  background-image: linear-gradient(rgba(255, 193, 7, 0.16), rgba(255, 193, 7, 0.16));
+}
+
 /* Delete mode's own selection, unchanged. */
 .tag-chip.sel {
   outline: 2px solid #ff4444;
@@ -761,49 +931,107 @@ function handleDownload(): void {
 
 /* ─── The tag selection's action bar ─── */
 
+/*
+ * AN OPAQUE PLATE, NOT `inherit`.
+ *
+ * `background: inherit` on this element resolved to `.lb-metadata`'s glass
+ * (`rgba(32,32,32,.85)` + blur), so the chips scrolled THROUGH the buttons.
+ * `--surface` is the build's first opaque step in the same family (`#1e1e1e` in
+ * mediavault, the panel's own near-black), and the fallback spells the same
+ * colour for a build that does not declare the token.
+ *
+ * FLUSH TO THE PANEL'S EDGES: the scroller is `.lb-metadata` with `padding: 16px`
+ * and `overflow-y: auto`, so the bar cancels that padding on the two axes that
+ * matter — `-16px` left/right for full width, `-16px` bottom so its own box ends
+ * where the panel ends. `margin-top: auto` still pins it under a short tag list,
+ * and `position: sticky; bottom: -16px` pins it to the visible bottom edge when
+ * the list is long — the offset is the panel's own padding, because a sticky
+ * element is positioned against the scrollport's content box, not its border
+ * box. Measured in Firefox at 1440x900: `bottom: 0` left a 16px strip of glass
+ * under the plate (839 vs the panel's 855), `-16px` is flush.
+ *
+ * TWO ROWS: `1fr` for the primary action, then the sites action and the reset
+ * share the second row. At the panel's 320px the content box is 288px and the
+ * three labels need ~322px on one line — they do not fit, and wrapping inside a
+ * button is worse than a second row (see the template comment).
+ *
+ * NO ANIMATION. There is nothing here to gate for `prefers-reduced-motion`; the
+ * bar appears with the first mark and that is a DOM insert, not a transition.
+ */
 .lb-tagsel {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: stretch;
-  margin-top: auto;
-  padding-top: 10px;
+  margin: auto -16px -16px;
+  padding: 12px 16px;
   position: sticky;
-  bottom: 0;
-  background: inherit;
+  /* NOT `0`. A sticky element's offset is measured from the scrollport, which
+     for `.lb-metadata` is its CONTENT box — i.e. 16px above the visible bottom
+     edge. `-16px` is that padding: it lets the plate reach the panel's real
+     bottom instead of parking on a strip of glass above it. Measured in Firefox
+     at 1440x900: with `0` the plate ended 16px short (839 vs the panel's 855);
+     with `-16px` it is flush. */
+  bottom: -16px;
+  z-index: 2;
+  background: var(--surface, #1e1e1e);
+  border-top: 1px solid var(--border, #333);
 }
 
-.lb-tagsel__go,
-.lb-tagsel__reset {
+/* Row 1 on its own, both columns: the local search is the owner's ask and the
+   only conditional button, so it never shares a row with a shorter label that
+   would leave the rest of the width empty. Auto-placement then puts the sites
+   action and the reset side by side on row 2 — and with no gallery action at
+   all, those two simply share row 1. No `:has()` needed. */
+.lb-tagsel__gallery {
+  grid-column: 1 / -1;
+}
+
+.lb-tagsel__btn {
   border: none;
   border-radius: 6px;
-  padding: 8px 14px;
+  padding: 8px 12px;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
   line-height: 1.4;
+  cursor: pointer;
+  /* A label that wraps inside a 28px-tall button is a broken control: the bar
+     is laid out in rows precisely so that `nowrap` here is honest. */
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  min-width: 0;
 }
 
-.lb-tagsel__go {
-  flex: 1;
-  background: #4a9eff;
+/* The local search — the owner's ask. */
+.lb-tagsel__gallery {
+  background: var(--accent, #64b5f6);
   color: #08111c;
+  font-weight: 700;
 }
 
-.lb-tagsel__reset {
-  background: #333;
-  color: #eee;
+/* Leaving the app for `?q=`: secondary, but still a real surface. */
+.lb-tagsel__sites {
+  background: var(--surface2, #2a2a2a);
+  color: var(--text, #e0e0e0);
   font-weight: 500;
 }
 
-.lb-tagsel__go:hover,
-.lb-tagsel__reset:hover {
+/* Dropping the marks: quietest of the three, bordered rather than filled. */
+.lb-tagsel__reset {
+  background: transparent;
+  color: var(--text2, #999);
+  border: 1px solid var(--border, #333);
+  font-weight: 500;
+}
+
+.lb-tagsel__btn:hover {
   filter: brightness(1.12);
 }
 
-.lb-tagsel__go:focus-visible,
-.lb-tagsel__reset:focus-visible {
-  outline: 2px solid #8ab4f8;
+.lb-tagsel__btn:focus-visible {
+  outline: 2px solid var(--accent, #64b5f6);
   outline-offset: 2px;
 }
 

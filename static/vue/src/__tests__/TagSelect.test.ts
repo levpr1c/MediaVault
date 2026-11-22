@@ -376,24 +376,80 @@ describe('lightbox tag search', () => {
     wrapper.unmount()
   })
 
-  it('prints the count and hands over `?q=` space-separated and encoded', async () => {
+  it('hands over `?q=` space-separated and encoded, and the count sits on the reset', async () => {
     const onNavigate = vi.fn()
     const wrapper = mountPanel({ onNavigate })
     await wrapper.findAll('.tag-chip')[0]!.trigger('click')
     await wrapper.findAll('.tag-chip')[1]!.trigger('click')
     await nextTick()
 
-    const go = wrapper.get('[data-testid="lightbox-tag-search-go"]')
-    // The label comes from `tagSelectCopy()`, which reads `<html lang>` — this
+    const sites = wrapper.get('[data-testid="lightbox-tag-search-go"]')
+    const reset = wrapper.get('[data-testid="lightbox-tag-search-reset"]')
+    // The labels come from `tagSelectCopy()`, which reads `<html lang>` — this
     // environment's is empty, i.e. English. The Russian default is gone.
-    expect(go.text()).toBe('Search \u00B7 2')
+    expect(sites.text()).toBe('Search sites')
+    // 2026-11-22: the COUNT moved to the reset. It describes the marks the
+    // reader is about to drop, and «Search sites» / «Search gallery» are two
+    // destinations with one shared count, so printing it on either would imply
+    // the other acts on a different set.
+    expect(reset.text()).toBe('Clear \u00B7 2')
 
-    await go.trigger('click')
+    await sites.trigger('click')
     expect(onNavigate).toHaveBeenCalledTimes(1)
     expect(onNavigate.mock.calls[0]![0]).toBe(
       '/mediavault/search?q=' + encodeURIComponent('artist_one copyright_two'),
     )
     wrapper.unmount()
+  })
+
+  /* ── THE CLICK IS A MARK AND NOTHING ELSE (2026-11-22) ──────────────────
+   * The owner: «Я бы не добавил Shift+click. Сделал бы две кнопки … и кнопку
+   * снятия». Before this, `onTagChipClick` ran `gallerySetSearchFn` +
+   * `galleryApplyFilterFn` whenever the host supplied them, so a click could
+   * silently filter the wall behind the open viewer. Now a click marks, and the
+   * two destinations are the two buttons. */
+  it('a chip click marks and runs NOTHING — no filter, no navigation', async () => {
+    const gallerySetSearchFn = vi.fn()
+    const galleryApplyFilterFn = vi.fn()
+    const onSearchByTag = vi.fn()
+    const onNavigate = vi.fn()
+    const wrapper = mountPanel({ gallerySetSearchFn, galleryApplyFilterFn, onSearchByTag, onNavigate })
+
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+
+    expect(gallerySetSearchFn).not.toHaveBeenCalled()
+    expect(galleryApplyFilterFn).not.toHaveBeenCalled()
+    expect(onSearchByTag).not.toHaveBeenCalled()
+    expect(onNavigate).not.toHaveBeenCalled()
+    // …it did mark, which is the whole of its job.
+    expect(selectionCount.value).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('«Поиск по галерее» is rendered ONLY when a host owns a wall, and it spends the marks locally', async () => {
+    const withoutHost = mountPanel({ onNavigate: vi.fn() })
+    await withoutHost.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    expect(withoutHost.find('[data-testid="lightbox-tag-search-gallery"]').exists()).toBe(false)
+    withoutHost.unmount()
+
+    // The selection is MODULE state, so the first wrapper's mark is still here.
+    clearSelection()
+    const onApplyFilter = vi.fn()
+    const onNavigate = vi.fn()
+    const withHost = mountPanel({ galleryApplyFilterFn: onApplyFilter, onNavigate })
+    await withHost.findAll('.tag-chip')[0]!.trigger('click')
+    await nextTick()
+    expect(withHost.get('[data-testid="lightbox-tag-search-gallery"]').text()).toBe('Search gallery')
+
+    await withHost.get('[data-testid="lightbox-tag-search-gallery"]').trigger('click')
+    expect(onApplyFilter).toHaveBeenCalledTimes(1)
+    // The LOCAL action never navigates, and it does not spend the marks: they
+    // now describe the filter the wall is showing.
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(selectionCount.value).toBe(1)
+    withHost.unmount()
   })
 
   it('clears the selection once it has been spent', async () => {
@@ -406,7 +462,7 @@ describe('lightbox tag search', () => {
     wrapper.unmount()
   })
 
-  it('«Сбросить» forgets the marks without leaving the viewer', async () => {
+  it('«Снять» forgets the marks without leaving the viewer', async () => {
     const onNavigate = vi.fn()
     const wrapper = mountPanel({ onNavigate })
     await wrapper.findAll('.tag-chip')[0]!.trigger('click')
@@ -466,13 +522,14 @@ describe('tag search copy · reads <html lang>, follows languageChanged', () => 
     const wrapper = mountPanel()
     await wrapper.findAll('.tag-chip')[0]!.trigger('click')
     await nextTick()
-    const go = wrapper.get('[data-testid="lightbox-tag-search-go"]')
+    const sites = wrapper.get('[data-testid="lightbox-tag-search-go"]')
     const reset = wrapper.get('[data-testid="lightbox-tag-search-reset"]')
-    expect(go.text()).toBe('Search \u00B7 1')
-    expect(reset.text()).toBe('Reset')
-    // …and neither string is the Russian literal any more.
+    expect(sites.text()).toBe('Search sites')
+    expect(reset.text()).toBe('Clear \u00B7 1')
+    // …and none of the strings is a Russian literal any more.
     expect(wrapper.text()).not.toContain('Искать')
     expect(wrapper.text()).not.toContain('Сбросить')
+    expect(wrapper.text()).not.toContain('Снять')
     wrapper.unmount()
   })
 
@@ -480,14 +537,14 @@ describe('tag search copy · reads <html lang>, follows languageChanged', () => 
     const wrapper = mountPanel()
     await wrapper.findAll('.tag-chip')[0]!.trigger('click')
     await nextTick()
-    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Search \u00B7 1')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Search sites')
 
     setLang('ru')
     await nextTick()
     // Reactive through the module's `ref`: the same mounted panel re-labels, which
     // is what the lightbox's own build (no i18n instance at all) needs.
-    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Искать \u00B7 1')
-    expect(wrapper.get('[data-testid="lightbox-tag-search-reset"]').text()).toBe('Сбросить')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Поиск по сайтам')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-reset"]').text()).toBe('Снять \u00B7 1')
     wrapper.unmount()
   })
 
@@ -498,16 +555,24 @@ describe('tag search copy · reads <html lang>, follows languageChanged', () => 
     }
     setLang('ru-RU')
     expect(tagSelectCopy()).toEqual(TAG_SELECT_COPY.ru)
-    expect(tagSelectCopy().label).toBe('Искать')
-    expect(tagSelectCopy().reset).toBe('Сбросить')
+    // The owner's own three labels (2026-11-22), verbatim.
+    expect(tagSelectCopy().gallery).toBe('Поиск по галерее')
+    expect(tagSelectCopy().sites).toBe('Поиск по сайтам')
+    expect(tagSelectCopy().reset).toBe('Снять')
   })
 
-  it('a caller that owns i18n still overrides both labels', async () => {
-    const wrapper = mountPanel({ searchLabel: 'Find', resetLabel: 'Clear' })
+  it('a caller that owns i18n still overrides every label', async () => {
+    const wrapper = mountPanel({
+      galleryApplyFilterFn: () => {},
+      galleryLabel: 'Find here',
+      sitesLabel: 'Find out there',
+      resetLabel: 'Drop',
+    })
     await wrapper.findAll('.tag-chip')[0]!.trigger('click')
     await nextTick()
-    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Find \u00B7 1')
-    expect(wrapper.get('[data-testid="lightbox-tag-search-reset"]').text()).toBe('Clear')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-gallery"]').text()).toBe('Find here')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-go"]').text()).toBe('Find out there')
+    expect(wrapper.get('[data-testid="lightbox-tag-search-reset"]').text()).toBe('Drop \u00B7 1')
     wrapper.unmount()
   })
 })

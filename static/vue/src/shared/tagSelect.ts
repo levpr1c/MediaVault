@@ -180,10 +180,10 @@ export function clearSelection(): void {
 
 /**
  * ── THE SELECTION'S COPY, IN THE PAGE'S OWN LANGUAGE (2026-11-09) ───────────
- * «Искать · 3» and «Сбросить» are painted by `components/LightboxPanel.vue`,
+ * The bar under the tag list is painted by `components/LightboxPanel.vue`,
  * which compiles into the LIGHTBOX IIFE — a build that registers no i18n instance
  * at all (`src/i18n/index.ts` is imported by the five SPAs, never by
- * `lightbox/mount.ts`). So `t()` is not available where these two strings are
+ * `lightbox/mount.ts`). So `t()` is not available where these strings are
  * read, and the panel used to fall back to a hard-coded Russian literal: on an
  * English page the button said «Искать».
  *
@@ -194,22 +194,35 @@ export function clearSelection(): void {
  * keep it in a `ref` the header's `languageChanged` event updates, so a template
  * that calls {@link tagSelectCopy} re-labels without a reload.
  *
- * WHY HERE AND NOT A `shared/tagSelectCopy.ts`. The two strings belong to this
+ * WHY HERE AND NOT A `shared/tagSelectCopy.ts`. The strings belong to this
  * control and nothing else reads them; a second file would be a second place to
- * forget when the button grows a third label. The module is already shared by both
+ * forget when the bar grows another label. The module is already shared by both
  * builds, and it already owns the state these labels describe (the count is
  * `selectionCount`).
+ *
+ * ── THREE LABELS SINCE 2026-11-22: TWO ACTIONS AND ONE RESET ────────────────
+ * The owner, verbatim: «Я бы не добавил Shift+click. Сделал бы две кнопки: поиск
+ * по галерее и поиск по тегам, и кнопку снятия.» There used to be ONE «Искать»
+ * button whose only destination was `/mediavault/search`, and the local wall was
+ * filtered as a SIDE EFFECT of marking a chip. Now the two destinations are two
+ * buttons and nothing happens silently:
+ *   · {@link gallery} — filter the wall that is already behind the viewer
+ *     (rendered only by a host that owns such a wall);
+ *   · {@link sites} — the old job: `/mediavault/search?q=…`;
+ *   · {@link reset} — forget the marks, stay in the viewer.
  */
 export interface TagSelectCopy {
-  /** The action: «Искать» in the page's language. The panel prints `label · count`. */
-  readonly label: string
-  /** «Сбросить» — forget every mark without leaving the viewer. */
+  /** «Поиск по галерее» — narrow the wall in place, then close the viewer. */
+  readonly gallery: string
+  /** «Поиск по сайтам» — leave for `/mediavault/search?q=…`. */
+  readonly sites: string
+  /** «Снять» — forget every mark without leaving the viewer. */
   readonly reset: string
 }
 
 export const TAG_SELECT_COPY: Readonly<Record<'ru' | 'en', TagSelectCopy>> = {
-  ru: { label: 'Искать', reset: 'Сбросить' },
-  en: { label: 'Search', reset: 'Reset' },
+  ru: { gallery: 'Поиск по галерее', sites: 'Поиск по сайтам', reset: 'Снять' },
+  en: { gallery: 'Search gallery', sites: 'Search sites', reset: 'Clear' },
 }
 
 /** The page language, as `<html lang>` spells it. Anything not `ru*` is `en`. */

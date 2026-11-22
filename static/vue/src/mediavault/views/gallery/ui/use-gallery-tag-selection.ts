@@ -23,9 +23,11 @@
  *     write `store.selectedTags`. Without this direction a suggestion would
  *     filter the wall and leave the shared selection empty, which the lightbox
  *     would then report as "no tags chosen".
- *   · selection → store — a TILE's caption chip (`GalleryTile.vue`) and the
- *     lightbox's own tag list write only the shared selection. This direction is
- *     what makes them filter the wall.
+ *   · selection → store — a TILE's caption chip (`GalleryTile.vue`) writes only
+ *     the shared selection. This direction is what makes them filter the wall.
+ *     SINCE 2026-11-22 it is SKIPPED while the lightbox is open: inside the
+ *     viewer a chip click is a mark and nothing else, and the narrowing is the
+ *     viewer's own «Поиск по галерее» button (see the watcher).
  * Either direction is a no-op when the two already agree (both sides compare
  * first), so the two watchers cannot chase each other.
  *
@@ -118,8 +120,31 @@ export function useGalleryTagSelection(): void {
   )
 
   // ── selection → store ──────────────────────────────────────────────────────
+  /**
+   * ── EXCEPT WHILE THE VIEWER IS OPEN (2026-11-22) ──────────────────────────
+   * This is the direction that used to make a tag click "silently filter the
+   * wall": the lightbox's tag panel writes the shared selection, this watcher
+   * copied it into the store, and the wall behind the viewer narrowed without
+   * anything on screen saying so. The owner's verdict on that: a click in the
+   * viewer marks and NOTHING else, and the narrowing is a button —
+   * «Поиск по галерее», which reaches the store through
+   * `core/lightbox/bridge.ts`'s `onSearchInGallery`.
+   *
+   * The wall's OWN chips keep filtering exactly as they did (tile captions,
+   * sidebar chips): they write the same module, but no viewer is open when you
+   * press them, so this guard does not see them. `window.__lbState` is the
+   * lightbox's published state (`lightbox/mount.ts`), the one surface both
+   * bundles share — the same bridge that gives this SPA `window.Lb`.
+   */
   watch(tagSelection, (tags) => {
+    if (isLightboxOpen()) return
     if (sameTags(tags, store.selectedTags)) return
     store.setTags(tags)
   })
+}
+
+/** Is the lightbox singleton showing a file right now? */
+function isLightboxOpen(): boolean {
+  const host = globalThis as unknown as { __lbState?: { isOpen?: boolean } }
+  return host.__lbState?.isOpen === true
 }

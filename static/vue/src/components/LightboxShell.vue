@@ -27,6 +27,21 @@ const props = defineProps<{
   mode: 'manga' | 'gallery' | 'default'
   isVideo: boolean
   isZoomed: boolean
+  /**
+   * `document.fullscreenElement` exists — i.e. the reader is in the FULLSCREEN
+   * viewer. The whole navigation map below is gated on this (owner, 2026-11-22:
+   * «Клавиатура — окей, добавим, но только в полноэкранном режиме»), because a
+   * windowed lightbox shares the keyboard with the page behind it and every
+   * letter it eats is a letter the reader wanted to type somewhere else.
+   */
+  isFullscreen: boolean
+  /**
+   * The type-ahead buffer, as text. NON-EMPTY means the reader is in the middle
+   * of spelling a tag, and in that state this component gives the keyboard to
+   * the buffer: only Esc (clear), Enter (apply), Backspace (edit) and Tab (focus
+   * trap) do anything at all. See the precedence block in `onKeydown`.
+   */
+  typeBuffer: string
 }>()
 
 const emit = defineEmits<{
@@ -38,12 +53,24 @@ const emit = defineEmits<{
   'zoom-in': []
   'zoom-out': []
   'zoom-reset': []
+  /**
+   * NO KEY MAPS TO THIS SINCE 2026-11-22: `s` feeds the type-ahead now, and the
+   * slideshow lives on its toolbar button. Declared (and wired to
+   * `toggleSlideshow` in `Lightbox.vue`) so the one assertion that `s` does NOT
+   * start a slideshow can keep naming the event it must not emit.
+   */
   'toggle-slideshow': []
+  'toggle-fullscreen': []
   'go-first': []
   'go-last': []
   'escape': []
   'toggle-help': []
   'video-toggle-play': []
+  'type-append': [char: string]
+  'type-backspace': []
+  'type-clear': []
+  'type-commit': []
+  'zoom-pan': [direction: 'left' | 'right' | 'up' | 'down', step: number]
 }>()
 
 /**
@@ -91,6 +118,73 @@ function focusableElements(): HTMLElement[] {
   return Array.from(overlay.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isRendered)
 }
 
+/**
+ * ── WHAT MAY BE TYPED INTO THE TYPE-AHEAD BUFFER ────────────────────────────
+ * A single character, unmodified by ctrl/meta/alt, that is not one of the three
+ * punctuation keys the navigation map already owns in the unzoomed viewer:
+ * `?` (shortcuts help), `+`/`=` (zoom in). Everything else — letters, digits,
+ * `_`, `:`, `.`, `-` — belongs to a tag name: the corpus is rule34/danbooru
+ * shaped, so `1girl`, `hatsune_miku`, `re:zero`, `sci-fi` all have to be
+ * spellable, and UPPERCASE has to be spellable too (the match itself is
+ * case-insensitive, but a reader typing «Naruto» must not be blocked).
+ *
+ * Shift is therefore NOT a disqualifier (uppercase and `_` are shift+`-`), while
+ * ctrl/meta/alt are, so browser shortcuts keep working. Space is not text: a
+ * type-ahead is one tag, and Space is the video pause key in every mode.
+ */
+const RESERVED_PRINTABLE = new Set(['?', '+', '='])
+
+function isTypeableChar(e: KeyboardEvent): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false
+  // Named keys (`ArrowDown`, `PageUp`, `Enter`, `Backspace`, `Tab`, `Escape`, …)
+  // and dead keys are longer than one character; multi-code-point keys are emoji.
+  if (e.key.length !== 1) return false
+  if (e.key === ' ') return false
+  return !RESERVED_PRINTABLE.has(e.key)
+}
+
+/**
+ * ── THE PRECEDENCE (owner, 2026-11-22) ──────────────────────────────────────
+ * The owner asked for ONE thing to be decided explicitly: «Arrow keys must NOT
+ * steal from the type-ahead». The rule chosen, in order:
+ *
+ *   1. TAB — the focus trap, always. It is how a keyboard user leaves the tag
+ *      input or reaches the close button, and it is the one key that cannot
+ *      lose the reader's place in a word.
+ *   2. A TEXT FIELD owns its own keystrokes (the tag editor, the panel's
+ *      autocomplete). Unchanged.
+ *   3. THE BUFFER, WHEN IT IS NON-EMPTY, OWNS THE KEYBOARD. Esc clears it,
+ *      Enter applies the best match, Backspace edits it, and EVERY OTHER KEY IS
+ *      SWALLOWED — arrows, PageUp/PageDown, `+`, Space, all of it. That is the
+ *      decision: while a tag is half-spelled, no key may navigate away, because
+ *      a navigation would leave the reader on a different photo with a buffer
+ *      that describes the previous one. The buffer is a mode, and Esc is its
+ *      exit — exactly the way a browser's own find-as-you-type behaves.
+ *   4. Esc — zoom out, close the help sheet, or close the viewer.
+ *   5. NOT FULLSCREEN → the rest of the map is OFF (the owner's gate). The
+ *      printable keys still feed the buffer, because typing a tag is a FIND
+ *      aid, not navigation, and `?` still explains the shortcuts.
+ *   6. ZOOMED — the pan/zoom map: all four arrows and the legacy W/A/S/D pan,
+ *      `+`/`-`/`0` zoom, PageUp/PageDown still change the file. Typing is off
+ *      here on purpose: W/A/S/D are pan aliases and a zoomed reader is
+ *      inspecting pixels, not spelling tag names.
+ *   7. UNZOOMED, FULLSCREEN — printable keys then feed the buffer, and the
+ *      remaining map runs: arrows/PageUp/PageDown navigate, `+` zooms in, Home/
+ *      End jump, Space pauses video, `?` opens the help sheet.
+ *
+ * What the 2026-11-22 type-ahead therefore TAKES from the pre-67fe94b map, and
+ * why each is acceptable: `s`/`S` (slideshow — still on its toolbar button),
+ * `-`/`_` (zoom OUT, unreachable by keyboard until you are already zoomed, at
+ * which point rule 6 restores it), `0` (zoom reset, same), and `a`/`d`/`w`
+ * (pan aliases, restored by rule 6 while zoomed). `+` and `?` keep their keys.
+ *
+ * ONE PLATFORM CAVEAT, MEASURED: in fullscreen the browser itself claims Escape
+ * to LEAVE fullscreen and (in Firefox) does not deliver the keydown at all —
+ * observed in a real window, where Esc over a live buffer exited fullscreen and
+ * left the word in place, still swallowing arrows. That is not fixable from a
+ * script and it is not silent: the word stays drawn on the photo, and the next
+ * Escape — now windowed — clears it.
+ */
 function onKeydown(e: KeyboardEvent) {
   if (!props.isOpen) return
   // Tab trap. It MUST sit above the text-entry guard below: that guard only
@@ -112,12 +206,75 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
   if (isTextEntry(e.target as HTMLElement)) return
+  // The buffer is a mode: it outranks every mapping below, arrows included.
+  if (props.typeBuffer !== '') {
+    if (e.key === 'Escape') { e.preventDefault(); emit('type-clear'); return }
+    if (e.key === 'Enter') { e.preventDefault(); emit('type-commit'); return }
+    if (e.key === 'Backspace') { e.preventDefault(); emit('type-backspace'); return }
+    // More of the same word. The first key that OPENED the buffer goes through
+    // the very same test, so a letter can never be spellable once and swallowed
+    // after — that asymmetry is what made the first version of this branch type
+    // exactly one character and then freeze.
+    if (isTypeableChar(e)) { e.preventDefault(); emit('type-append', e.key); return }
+    // Everything else is swallowed, deliberately: a key that fell through here
+    // would either navigate away from a half-typed tag or edit the buffer in a
+    // way the reader cannot see.
+    e.preventDefault()
+    return
+  }
   // Escape: emit to parent; parent handles zoom/fullscreen/close dispatch
   if (e.key === 'Escape') {
     e.preventDefault()
     emit('escape')
     return
   }
+  if (!props.isFullscreen) {
+    if (e.key === '?') { e.preventDefault(); emit('toggle-help'); return }
+    if (isTypeableChar(e)) { e.preventDefault(); emit('type-append', e.key); return }
+    return
+  }
+  if (props.isZoomed) {
+    /* Zoomed: pan + zoom. The legacy letters live HERE — the only place they
+     * cannot collide with a tag being spelled.
+     *
+     * THE ARROWS SPLIT BY MODE, and that split is why this block is longer than
+     * the recovered one. In the manga/gallery reader the arrows are the SPREAD
+     * keys and they were re-bound to `prevSpread`/`nextSpread` after 67fe94b
+     * (`Lightbox.test.ts` pins "manga, ArrowRight → nextSpread" INSIDE the zoom
+     * overlay); taking them away to pan would leave a zoomed reader unable to
+     * advance a spread at all, because PgUp/PgDn change the FILE there. So the
+     * reader keeps its arrows and pans with WASD, while a single photo — where
+     * the arrows have nothing else to do — pans with all eight keys, exactly as
+     * recovered. */
+    const PAN = 120
+    const panKeys: Array<[string, 'left' | 'right' | 'up' | 'down']> = [
+      ['a', 'left'], ['d', 'right'], ['w', 'up'], ['s', 'down'],
+    ]
+    if (props.mode === 'manga' || props.mode === 'gallery') {
+      panKeys.push(['ArrowUp', 'up'], ['ArrowDown', 'down'])
+      if (e.key === 'ArrowLeft') { e.preventDefault(); emit('navigate-prev'); return }
+      if (e.key === 'ArrowRight') { e.preventDefault(); emit('navigate-next'); return }
+    } else {
+      panKeys.push(
+        ['ArrowLeft', 'left'], ['ArrowRight', 'right'],
+        ['ArrowUp', 'up'], ['ArrowDown', 'down'],
+      )
+    }
+    const lowered = e.key.length === 1 ? e.key.toLowerCase() : e.key
+    for (const [key, direction] of panKeys) {
+      if (lowered === key) { e.preventDefault(); emit('zoom-pan', direction, PAN); return }
+    }
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); emit('zoom-in'); return }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); emit('zoom-out'); return }
+    if (e.key === '0') { e.preventDefault(); emit('zoom-reset'); return }
+    if (e.key === 'PageUp') { e.preventDefault(); emit('navigate-prev'); return }
+    if (e.key === 'PageDown') { e.preventDefault(); emit('navigate-next'); return }
+    if (e.key === '?') { e.preventDefault(); emit('toggle-help'); return }
+    if (e.key === ' ') { e.preventDefault(); if (props.isVideo) emit('video-toggle-play'); return }
+    return
+  }
+  // Unzoomed and fullscreen: spelling comes before the single-letter aliases.
+  if (isTypeableChar(e)) { e.preventDefault(); emit('type-append', e.key); return }
   // Dispatch by mode
   if (props.mode === 'manga' || props.mode === 'gallery') {
     if (e.key === 'ArrowLeft') { e.preventDefault(); emit('navigate-prev'); return }
@@ -125,25 +282,24 @@ function onKeydown(e: KeyboardEvent) {
     if (e.key === 'PageUp') { e.preventDefault(); emit('page-up'); return }
     if (e.key === 'PageDown') { e.preventDefault(); emit('page-down'); return }
     if (e.key === '+' || e.key === '=') { e.preventDefault(); emit('zoom-in'); return }
-    if (e.key === '-' || e.key === '_') { e.preventDefault(); emit('zoom-out'); return }
-    if (e.key === '0') { e.preventDefault(); emit('zoom-reset'); return }
+    /* `-`, `_`, `0` are NOT mapped here any more: they are typeable, so the
+     * buffer above has already taken them. Zoom OUT and zoom reset are one
+     * zoom-in away (`+` then `-`/`0`, rule 6), which is the only state in which
+     * either could do anything anyway. */
     if (e.key === ' ') { e.preventDefault(); if (props.isVideo) emit('video-toggle-play'); return }
     if (e.key === 'Home') { e.preventDefault(); emit('go-first'); return }
     if (e.key === 'End') { e.preventDefault(); emit('go-last'); return }
-    if (e.key === '?' || e.key === '/') { e.preventDefault(); emit('toggle-help'); return }
+    if (e.key === '?') { e.preventDefault(); emit('toggle-help'); return }
     return
   }
   // Default mode
   if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); emit('navigate-prev'); return }
   if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); emit('navigate-next'); return }
   if (e.key === '+' || e.key === '=') { e.preventDefault(); emit('zoom-in'); return }
-  if (e.key === '-' || e.key === '_') { e.preventDefault(); emit('zoom-out'); return }
-  if (e.key === '0') { e.preventDefault(); emit('zoom-reset'); return }
-  if (e.key === 's' || e.key === 'S') { e.preventDefault(); emit('toggle-slideshow'); return }
   if (e.key === 'Home') { e.preventDefault(); emit('go-first'); return }
   if (e.key === 'End') { e.preventDefault(); emit('go-last'); return }
   if (e.key === ' ' && props.isVideo) { e.preventDefault(); emit('video-toggle-play'); return }
-  if (e.key === '?' || e.key === '/') { e.preventDefault(); emit('toggle-help'); return }
+  if (e.key === '?') { e.preventDefault(); emit('toggle-help'); return }
 }
 
 function onFullscreenChange() {

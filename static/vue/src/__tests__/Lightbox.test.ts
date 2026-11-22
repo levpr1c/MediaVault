@@ -16,6 +16,15 @@ function cssBlock(selector: string): string {
   return m ? m[1]! : ''
 }
 
+/** One declaration out of a `cssBlock()` body, or `null` when it is absent. */
+function declarationOf(block: string, prop: string): string | null {
+  const hit = block
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.split(':')[0]?.trim() === prop)
+  return hit === undefined ? null : hit.slice(hit.indexOf(':') + 1).trim()
+}
+
 /* ───── Minimal mock data ───── */
 const mockFiles = [
   { id: '1', path: '/test/img1.png', name: 'img1.png', type: 'image', tags: 'tag1,tag2' },
@@ -146,6 +155,28 @@ function stubMatchMedia(matches: boolean): void {
   })
 }
 
+/**
+ * ── FULLSCREEN IS THE PRECONDITION OF THE KEYBOARD MAP (2026-11-22) ─────────
+ * Owner: «Клавиатура — окей, добавим, но только в полноэкранном режиме». Every
+ * navigation assertion in this file therefore runs inside the fullscreen viewer,
+ * which in a real browser is `document.fullscreenElement !== null`. happy-dom
+ * has neither `requestFullscreen` nor a fullscreen stack, so the property is
+ * defined here and `fullscreenchange` is dispatched, which is EXACTLY the path
+ * `Lightbox.vue` reads the state through (`onDocumentFullscreenChange`).
+ * `setFullscreen(false)` is the gate's own switch — see the block at the foot of
+ * this file.
+ */
+let fakeFullscreenEl: Element | null = null
+
+function setFullscreen(on: boolean): void {
+  fakeFullscreenEl = on ? document.body : null
+  Object.defineProperty(document, 'fullscreenElement', {
+    configurable: true,
+    get: () => fakeFullscreenEl,
+  })
+  document.dispatchEvent(new Event('fullscreenchange'))
+}
+
 beforeEach(() => {
   // The admin gate is no longer read from `window.CONFIG` (nothing writes it any
   // more — see `shared/perms.ts::shellIsAdmin`): these suites mount no shell
@@ -157,9 +188,11 @@ beforeEach(() => {
   ;(globalThis as any).ResizeObserver = ResizeObserverMock
 
   vi.spyOn(window.history, 'pushState').mockImplementation(() => {})
+  setFullscreen(true)
 })
 
 afterEach(() => {
+  setFullscreen(false)
   vi.restoreAllMocks()
 })
 
@@ -1144,5 +1177,144 @@ describe('Lightbox.vue', () => {
       expect(video2!.hasAttribute('poster')).toBe(false)
       wrapper.unmount()
     })
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════
+ * THE FULLSCREEN GATE AND THE TYPE-AHEAD (2026-11-22)
+ *
+ * Owner, in four parts: the navigation map is «только в полноэкранном режиме»;
+ * typing spells a tag whose word is drawn ON the photograph («по центру
+ * фотографии, именно по центру … под ним нету никакой сплошной штуки»).
+ * The shell's own dispatch is pinned in `LightboxShell.test.ts`; these
+ * assertions are about the VIEWER: what reaches the screen, what Escape does to
+ * an in-progress word, and that Enter marks the chip.
+ * ═══════════════════════════════════════════════════════════════════ */
+
+function key(k: string, init: KeyboardEventInit = {}): void {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true, ...init }))
+}
+
+describe('Lightbox.vue · the keyboard map is fullscreen-only', () => {
+  it('windowed, ArrowRight does not navigate; fullscreen, it does', async () => {
+    setFullscreen(false)
+    const windowed = mountLb({ currentIndex: 0 })
+    await nextTick()
+    key('ArrowRight')
+    await nextTick()
+    expect(windowed.emitted('update:currentIndex')).toBeFalsy()
+    windowed.unmount()
+
+    setFullscreen(true)
+    const full = mountLb({ currentIndex: 0 })
+    await nextTick()
+    key('ArrowRight')
+    await nextTick()
+    expect(full.emitted('update:currentIndex')?.[0]).toEqual([1])
+    full.unmount()
+  })
+
+  it('the toolbar carries the door: a corners button that asks for fullscreen', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    const btn = wrapper.find('#lbFullscreenBtn')
+    expect(btn.exists()).toBe(true)
+    // happy-dom has no `requestFullscreen`: the handler must bail, not throw.
+    await btn.trigger('click')
+    expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('Lightbox.vue · type-ahead drawn on the photograph', () => {
+  it('typing draws the word in the centred layer, and Backspace edits it', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(false)
+
+    key('n'); key('a'); key('r')
+    await nextTick()
+    const layer = wrapper.find('[data-testid="lightbox-typeahead"]')
+    expect(layer.exists()).toBe(true)
+    expect(layer.text()).toBe('nar')
+    // It lives in the PHOTO's column, not at the overlay's centre.
+    expect(layer.element.closest('.lightbox-media')).not.toBeNull()
+
+    key('Backspace')
+    await nextTick()
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('na')
+
+    key('Escape')
+    await nextTick()
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('Esc on a non-empty buffer clears it and does NOT close the viewer', async () => {
+    const wrapper = mountLb({ isOpen: true })
+    await nextTick()
+    key('x')
+    await nextTick()
+    key('Escape')
+    await nextTick()
+    expect(wrapper.emitted('update:isOpen')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it('Enter marks the best matching chip — the same action as clicking it', async () => {
+    const wrapper = mountLb({
+      tagPanel: true,
+      data: [{ id: '1', path: '/test/n.png', name: 'n.png', type: 'image', tags: 'naruto,sakura,narutomaki' }],
+    })
+    await nextTick()
+    key('n'); key('a'); key('r')
+    await nextTick()
+
+    const chips = wrapper.findAll('.tag-chip')
+    expect(chips.length).toBeGreaterThan(0)
+    // Every match is marked, and the FIRST one is the one Enter will take.
+    expect(wrapper.findAll('.tag-chip.match').length).toBe(2)
+    expect(wrapper.find('.tag-chip.match--best').text()).toBe('naruto')
+
+    key('Enter')
+    await nextTick()
+    const marked = wrapper.findAll('.tag-chip[aria-pressed="true"]')
+    expect(marked.map((c) => c.text())).toEqual(['naruto'])
+    // …and the word is spent: no half-typed query survives Enter.
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('a navigation forgets the word — it described the previous photo', async () => {
+    const wrapper = mountLb({ currentIndex: 0 })
+    await nextTick()
+    key('z')
+    await nextTick()
+    await wrapper.setProps({ currentIndex: 1 })
+    await nextTick()
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('the layer has NO plate: bare grid cell, pointer-events off, shadow + stroke for ink', () => {
+    const layer = cssBlock('.lb-typeahead')
+    expect(declarationOf(layer, 'position')).toBe('absolute')
+    expect(declarationOf(layer, 'inset')).toBe('0')
+    expect(declarationOf(layer, 'display')).toBe('grid')
+    expect(declarationOf(layer, 'place-items')).toBe('center')
+    expect(declarationOf(layer, 'pointer-events')).toBe('none')
+    // The owner's rule, asserted: nothing solid behind the word.
+    expect(declarationOf(layer, 'background')).toBeNull()
+    expect(declarationOf(layer, 'background-color')).toBeNull()
+    expect(declarationOf(layer, 'backdrop-filter')).toBeNull()
+
+    const ink = cssBlock('.lb-typeahead__text')
+    expect(declarationOf(ink, 'color')).toBe('#fff')
+    expect(declarationOf(ink, '-webkit-text-stroke')).toContain('rgba(0,0,0,.62)')
+    const shadow = declarationOf(ink, 'text-shadow') || ''
+    // A tight edge for white photos, a mid hold, and a wide halo for dark ones.
+    expect(shadow).toContain('0 1px 2px rgba(0,0,0,.92)')
+    expect(shadow).toContain('0 2px 10px rgba(0,0,0,.72)')
+    expect(shadow).toContain('0 0 22px rgba(0,0,0,.55)')
   })
 })

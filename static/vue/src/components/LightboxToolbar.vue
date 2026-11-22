@@ -21,6 +21,12 @@ const props = defineProps<{
   mediaLoaded: boolean
   isZoomed: boolean
   showOpenSource: boolean
+  /**
+   * `document.fullscreenElement` exists. Drives the corners icon ONLY — the
+   * host owns the state (`document.fullscreenElement` is the truth, and
+   * `fullscreenchange` is the event that reports it).
+   */
+  isFullscreen: boolean
   videoPlaying: boolean
   isVideoFullscreen: boolean
   videoCurrentTime: number
@@ -41,6 +47,7 @@ const emit = defineEmits<{
   'zoom-out': []
   'zoom-reset': []
   'slideshow-toggle': []
+  'fullscreen-toggle': []
   'download': [file: Record<string, unknown>]
   'open-source': []
   'video-toggle-play': []
@@ -207,6 +214,22 @@ onBeforeUnmount(() => {
       </button>
       <button :id="p() + 'ZoomResetBtn'" title="Reset Zoom" @click="emit('zoom-reset')">
         <PhRectangle :size="18" weight="bold" />
+      </button>
+      <!--
+        FULLSCREEN — the door to the keyboard map (2026-11-22). The owner gated
+        navigation on «только в полноэкранном режиме», and until this button a
+        plain photo had no way in: only the video branch and `LightboxGallery`'s
+        single-image mode ever called `requestFullscreen`, so `isFullscreen` was
+        permanently false for a gallery photo and the map was unreachable for the
+        one case the type-ahead was asked for.
+      -->
+      <button
+        :id="p() + 'FullscreenBtn'"
+        :title="isFullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+        @click="emit('fullscreen-toggle')"
+      >
+        <PhCornersIn v-if="isFullscreen" :size="18" weight="bold" />
+        <PhCornersOut v-else :size="18" weight="bold" />
       </button>
       <button
         v-if="showOpenSource"

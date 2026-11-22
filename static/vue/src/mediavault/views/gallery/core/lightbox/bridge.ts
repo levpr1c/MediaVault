@@ -55,6 +55,7 @@ import { inject, type InjectionKey } from 'vue'
 
 import { useGalleryStore } from '@/mediavault/stores/useGallery'
 import { can, readShellPerms } from '@/shared/perms'
+import { tagSelection } from '@/shared/tagSelect'
 import { openGalleryLightbox } from '@/mediavault/components/gallery/useLightboxBridge'
 
 import type { GalleryFile } from '../types'
@@ -110,6 +111,20 @@ function singletonBridge(): LightboxBridge {
         // same sink the toolbar writes to, so both routes land in one place.
         onSearchByTag: (tag: string) => {
           useGalleryStore().setQuery(tag)
+        },
+        /**
+         * «Поиск по галерее» — the LOCAL destination, and the ONLY thing that
+         * narrows the wall from the viewer (2026-11-22). Marking a chip in the
+         * tag panel is a mark and nothing else; this callback is what spends the
+         * marks, and closing the viewer is part of the act: the reader pressed a
+         * button about the wall, so the wall has to become visible.
+         *
+         * The marks are NOT cleared — they are the filter now, and the wall's
+         * chip row reads the same list.
+         */
+        onSearchInGallery: () => {
+          useGalleryStore().setTags(tagSelection.value)
+          window.Lb?.close()
         },
       })
     },

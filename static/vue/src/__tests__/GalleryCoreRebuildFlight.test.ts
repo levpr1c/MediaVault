@@ -43,9 +43,6 @@ import {
 } from '../mediavault/views/gallery/core/transition/grid-transition-config'
 import { useGridLayout, type GridLayout } from '../mediavault/views/gallery/core/layout/use-grid-layout'
 import {
-  crossedCell,
-  packCell,
-  packColumns,
   useGridTransition,
   rearrangedPlacement,
   type GridTransition,
@@ -174,90 +171,6 @@ describe('rearrangedPlacement — the slot, not the rectangle', () => {
     // deliberate consequence, and the reason the whole wall does not blur.
     const resized: Placement = { index: 0, column: 0, y: 0, x: 0, width: 218, height: 300 }
     expect(rearrangedPlacement(at(0, 0), resized)).toBe(false)
-  })
-})
-
-/* ─────────── 2b-bis · which cards CROSS, and therefore dissolve ───────────── */
-
-describe('crossedCell — the row-changers, in both directions', () => {
-  /** A pack of `count` slots in `columns` tracks, sized like the live wall. */
-  function pack(count: number, columns: number): Placement[] {
-    const width = 100
-    const gap = 8
-    const tops = new Array<number>(columns).fill(0)
-    return Array.from({ length: count }, (_ignored, index) => {
-      const column = index % columns
-      const y = tops[column] ?? 0
-      tops[column] = y + width * 1.5 + gap
-      return { index, column, x: column * (width + gap), y, width, height: width * 1.5 }
-    })
-  }
-
-  it('reads a cell the way the packer writes it: column = index % columns, row = floor(index / columns)', () => {
-    expect(packCell(0, 5)).toEqual({ row: 0, column: 0 })
-    expect(packCell(4, 5)).toEqual({ row: 0, column: 4 })
-    expect(packCell(5, 5)).toEqual({ row: 1, column: 0 })
-    expect(packCell(5, 6)).toEqual({ row: 0, column: 5 })
-    expect(packCell(12, 6)).toEqual({ row: 2, column: 0 })
-    // Total: a column count that cannot hold a track collapses to one.
-    expect(packCell(7, 0)).toEqual({ row: 7, column: 0 })
-    expect(packCell(7, Number.NaN)).toEqual({ row: 7, column: 0 })
-  })
-
-  it('reads the column count back off the pack', () => {
-    expect(packColumns(pack(30, 5))).toBe(5)
-    expect(packColumns(pack(30, 6))).toBe(6)
-    expect(packColumns([])).toBe(1)
-  })
-
-  it('travels the one-step movers and dissolves the row-changers — 5 → 6', () => {
-    const before = pack(30, 5)
-    const after = pack(30, 6)
-    const dissolving = before
-      .map((placement) => placement.index)
-      .filter((index) => crossedCell(before[index]!, after[index]!, 5, 6))
-    // The measured truth of the owner's own arithmetic, spelled out: card 9 slides one
-    // cell left and travels; cards 5, 10 and 12 are on the other side of the wall.
-    expect(dissolving).not.toContain(9)
-    expect(dissolving).toContain(5) // (1,0) → (0,5)
-    expect(dissolving).toContain(10) // (2,0) → (1,4)
-    expect(dissolving).toContain(12) // (2,2) → (2,0), two columns away
-    // 16 of the 30 cross at 5 → 6 (the measured truth, not the approximation "every
-    // sixth"): the sequence drifts out of phase with the new column count, so more than
-    // half the wall changes row. Every one of them did.
-    expect(dissolving).toHaveLength(16)
-    for (const index of dissolving) {
-      const from = packCell(index, 5)
-      const to = packCell(index, 6)
-      expect(Math.abs(to.row - from.row) > 1 || Math.abs(to.column - from.column) > 1).toBe(true)
-    }
-  })
-
-  it('picks the SAME cards on the way back, not the complement — 6 → 5', () => {
-    const wide = pack(30, 6)
-    const narrow = pack(30, 5)
-    const out = Array.from({ length: 30 }, (_ignored, index) => index).filter((index) =>
-      crossedCell(pack(30, 5)[index]!, pack(30, 6)[index]!, 5, 6),
-    )
-    const back = Array.from({ length: 30 }, (_ignored, index) => index).filter((index) =>
-      crossedCell(wide[index]!, narrow[index]!, 6, 5),
-    )
-    // The deltas are exact negations, so |Δ| — and therefore the answer — is symmetric.
-    // A complement here would mean a reader who collapses and expands sees two different
-    // sets of cards dissolve, which is the mirror-case bug this pins.
-    expect(back).toEqual(out)
-    expect(back.length).toBe(16)
-  })
-
-  it('dissolves almost nothing on a 10 → 11 reflow, where the cells barely move', () => {
-    const before = pack(30, 10)
-    const after = pack(30, 11)
-    const dissolving = before.filter((placement) => crossedCell(placement, after[placement.index]!, 10, 11))
-    // 11 of 30 at this column count — the wall is nearly in phase, so only the tail of
-    // each round-robin row changes row. This is why the gesture reads far calmer at
-    // 2560 (10 ↔ 11 tracks) than at 1440 (5 ↔ 6), and the numbers are pinned so that
-    // difference cannot drift unnoticed.
-    expect(dissolving.map((placement) => placement.index)).toEqual([10, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
   })
 })
 
@@ -557,32 +470,33 @@ describe('useGridTransition().rebuild() — the pack first, then the three phase
     await waitFor(() => flight.phase.value === 'idle')
   })
 
-  it('SNAPS the cards that cross cells and travels the rest, all of them VISIBLE', async () => {
-    // 9 items going 2 → 3 tracks. In the packer's cells:
-    //   card 2  (row 1, col 0) → (row 0, col 2)   two cells right → SNAPS
-    //   card 8  (row 4, col 0) → (row 2, col 2)   two rows up     → SNAPS
-    //   everything else is within one step → travels.
+  it('TRAVELS every card whose box changes — no exception, no snap', async () => {
+    // ── THE CONTRACT, EIGHTH ROUND ─────────────────────────────────────────────
+    // Two versions of this test existed before. The first asserted that a card whose
+    // cell moved by more than one step was NOT handed a box to fly from (a dissolve, then
+    // a snap); the owner watched both and said the permutation itself was the problem:
+    // «Просто все карточки как шахматы передвигаются, но при этом есть анимация блюра на
+    // фото». So the assertion is now its own inverse — EVERY slot with an old box travels,
+    // 9 items going 2 → 3 tracks included, where cards 2 and 8 cross the wall.
     mounted = await mountFlight(FAST, packIn(2))
-    const { flight, placements } = mounted
+    const { flight } = mounted
     void flight.rebuild({ width: 300, delta: 100, placements: packIn(3), height: 1000 })
     await waitFor(() => flight.phase.value === 'morph')
 
     const slots = flight.slots.value
-    const crosses = [2, 8]
     for (const slot of slots) {
-      const shouldSnap = crosses.includes(slot.key)
-      expect(slot.snapping, `slot ${slot.key} snapping`).toBe(shouldSnap)
-      // A snapping card has NO box to fly from — that is what makes the box change a
-      // no-op in the swap frame; a travelling one always does.
-      expect(slot.fromPlacement === null).toBe(shouldSnap)
-      // It is a CHANGED card, so it is defocused: the snap is only unreadable because the
-      // wall is at full blur on the frame it happens.
-      if (shouldSnap) expect(slot.blurSrc).not.toBeNull()
-      // AND IT KEEPS ITS MEDIUM. The dissolve this replaced faded it to 0, which measured
-      // fourteen holes in a thirty-tile wall for 260 ms — the owner's screenshot. There is
-      // no opacity state on a slot at all; the guard is that nothing in the stylesheet
-      // fades a tile per slot state, which the CSS block below pins.
-      expect(Object.keys(slot)).not.toContain('opacity')
+      // No card is handed a "stay where you are" answer any more: the box it is leaving
+      // is written for every one of them, and the tile's own animation does the rest.
+      expect(slot.fromPlacement, `slot ${slot.key} has no box to fly from`).not.toBeNull()
+      // And none of them is a ghost, an arrival or a leftover flag from the deleted
+      // mechanisms: the slot model has exactly one way to move a card.
+      expect(slot.ghostSrc).toBeNull()
+      expect(slot.enteredFrom).toBeNull()
+    }
+    // The two cards that change row are travelling like the rest.
+    for (const key of [2, 8]) {
+      const slot = slots.find((candidate) => candidate.key === key)
+      expect(slot?.fromPlacement, `crossing card ${key}`).not.toBeNull()
     }
     await waitFor(() => flight.phase.value === 'idle')
   })

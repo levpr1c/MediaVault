@@ -1774,26 +1774,32 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ── A CARD THAT CROSSES CELLS SNAPS, AND IT STAYS VISIBLE WHILE IT DOES ────
-   Owner, sixth round: «эффект, будто карточки на игральной доске передвигаются». Cause is
-   arithmetic: `masonry.ts` assigns cells row-major, so a column-count change re-derives
-   every cell, and the cards that change ROW would have to cross the wall to get where
-   they now belong. `use-grid-transition`'s `crossedCell` finds exactly those cards and
-   gives them no `fromPlacement`.
+/* ── NO CARD IS EXEMPT FROM THE TRAVEL, AND THAT IS THE FINAL WORD ──────────
+   Three attempts are recorded here because each was built, measured and rejected, and the
+   next reader deserves the sequence rather than the conclusion alone.
 
-   THERE IS NO RULE HERE, AND THAT IS THE MECHANISM. A tile with no `--gv-from-pos` /
-   `--gv-from-shape` falls through both keyframes' own fallbacks — `var(--gv-x)` for the
-   position and `1 1` for the shape — so `gv-box-travel` and `gv-box-shape` are exact
-   no-ops and the new box (written in the swap frame, with every other box) simply is the
-   box. At that frame the defocus is at 1.0, so what the reader sees of the change is a
-   blurred smudge that is suddenly elsewhere: unreadable, and that is the point.
+   1. EVERYTHING TRAVELS (round five). Correct, and the owner still saw chess pieces,
+      because a card whose cell changes ROW crosses the whole wall while it flies.
+   2. THE CROSSERS DISSOLVE (round six). They faded out across `leave` and back in across
+      `morph`. Measured at 1440x900 with a screenshot he then looked at: HALF THE WALL WAS
+      A HOLE — fourteen tiles at opacity 0 on their own dark plates for ~260 ms. A blur
+      hides position; it cannot hide absence.
+   3. THE CROSSERS SNAP (round seven). They kept their medium and their box landed in the
+      swap frame. Measured correct, and he rejected the RESULT in one sentence: «Шахматы
+      остались буквально: я жму — у меня картинки ПЕРЕСТАВЛЯЮТСЯ… Просто все карточки как
+      шахматы передвигаются, но при этом есть анимация блюра на фото». An instant
+      permutation is the thing he cannot stand; a move is fine if it is blurred.
 
-   THE PREVIOUS VERSION DISSOLVED THEM AND IT WAS WRONG. It faded them out across `leave`
-   and back in across `morph`. MEASURED at 1440x900, 250 ms into a collapse, with a
-   screenshot the owner then looked at: half the wall was a HOLE — fourteen tiles at
-   opacity 0 on their own dark plates for ~260 ms. A blur hides POSITION; it cannot hide
-   ABSENCE. So a snapping card keeps its medium, its plate and its caption at full
-   strength, and only its box moves. Do not reintroduce an opacity leg here.
+   So the predicate, the field and the exception are all DELETED, and there is no rule
+   here at all: `use-grid-transition` writes `fromPlacement` for every slot the pack still
+   has, `--gv-from-pos` / `--gv-from-shape` reach every moving tile, and the two keyframes
+   below fly it home. What makes that legal is the ORDER, which is the one thing that
+   never changed: `leave` ramps the defocus to 1.0 with nothing moving, `morph` moves
+   every box at full blur, `reveal` clears it. A crossing card is a soft rectangle
+   travelling, not a photograph being shuffled.
+
+   WHAT MUST NOT COME BACK: an opacity leg on a travelling tile (that was the hole), and
+   any per-card exception to the travel (those were the permutations). */
 
 /* ── THE ARRIVAL: A CARD THE REFLOW BROUGHT INTO THE FRAME ──────────────────
    A rebuild that widens the wall gives the pack more columns, so cards that were

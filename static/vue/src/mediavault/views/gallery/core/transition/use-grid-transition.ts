@@ -210,39 +210,6 @@ export interface TransitionSlot {
    */
   readonly changed: boolean
   /**
-   * THIS CARD CROSSES CELLS, SO IT SNAPS INSTEAD OF TRAVELLING — and it stays VISIBLE
-   * while it does.
-   *
-   * ── THE ARITHMETIC THAT EARNED IT ──────────────────────────────────────────
-   * `masonry.ts` assigns cells row-major (`column = index % columns`, row = that
-   * assignment's row), so a column-count change re-derives every cell. For 30 items
-   * going 5 → 6 columns:
-   *
-   *   card 9   (row 1, col 4) → (row 1, col 3)   ONE cell left        → travels
-   *   card 10  (row 2, col 0) → (row 1, col 4)   four cells right     → snaps
-   *   card 5   (row 1, col 0) → (row 0, col 5)   five cells right     → snaps
-   *
-   * The one-step movers ARE the rigid slide the owner describes. The rest change ROW,
-   * which is what makes them appear to cross each other — the chess-pieces read — so
-   * they are given no box to fly from and their new box lands in the swap frame, the
-   * same frame every other box is written.
-   *
-   * ── AND WHY THEY DO NOT FADE, WHICH IS THE WHOLE CORRECTION ────────────────
-   * The first version of this dissolved them: fade out across `leave`, fade back in
-   * across `morph`. MEASURED on the live wall at 1440x900, 250 ms into a collapse, with
-   * a screenshot: **half the wall was a hole** — fourteen tiles at opacity 0 over their
-   * own dark plates, for ~260 ms. A blur hides POSITION; it cannot hide ABSENCE. So a
-   * crossing card keeps its medium and its plate at full strength and its box changes
-   * in one frame: a blurred smudge that teleports is invisible, a missing tile is not.
-   *
-   * No stylesheet rule keys off this flag — the snap is what happens when a tile has no
-   * `--gv-from-*` at all, which is the absence of a field, not a state to paint. It is
-   * carried on the slot so the decision is legible and testable (`crossedCell`).
-   *
-   * `false` everywhere else — every page change, every arrival, every landing.
-   */
-  readonly snapping: boolean
-  /**
    * The page got SHORTER and this slot has no replacement. The node stays
    * mounted — same key, same box — so it can dissolve, and is dropped when the
    * flight lands.
@@ -531,9 +498,6 @@ function buildSlots(
       enteredFrom: null,
       // At rest nothing is being rebuilt — the flag belongs to a flight.
       changed: false,
-      // …and nothing is snapping: that is a rebuild's travel decision, and at rest
-      // there is no travel to decide.
-      snapping: false,
       leaving: false,
     })
   }
@@ -603,12 +567,6 @@ function mergeRebuildSlots(
     packHeight = Math.max(packHeight, slot.placement.y + slot.placement.height)
   }
 
-  // The two packs' column counts, read back off the packs themselves. They are what
-  // turns a placement into a CELL (see `packCell`), and therefore what decides which
-  // cards glide and which ones snap.
-  const oldColumns = packColumns(from.map((slot) => slot.placement))
-  const newColumns = packColumns(next.map((slot) => slot.placement))
-
   return next.map((slot) => {
     const outgoing = from[slot.key]
     const changed =
@@ -626,41 +584,37 @@ function mergeRebuildSlots(
         fromPlacement: null,
         enteredFrom: entryPointFor(slot.placement, packWidth, packHeight, enter),
         changed: false,
-        snapping: false,
       }
     }
-
-    // ── TRAVEL, OR SNAP ────────────────────────────────────────────────────────
-    // A card one cell away glides there (the rigid slide). A card that changed ROW is
-    // the one the reader would see crossing the wall, so it is given no box to fly from
-    // at all: its box lands in the swap frame with every other box, at full opacity —
-    // see `crossedCell` and `TransitionSlot.snapping`.
-    const snapping =
-      changed && outgoing !== undefined
-        ? crossedCell(outgoing.placement, slot.placement, oldColumns, newColumns)
-        : false
 
     return {
       ...slot,
       ghostSrc: null,
       blurSrc: changed ? blurUrl(slot.item) : null,
-      // ── THE TRAVEL, FOR THE CARDS THAT CAN BE READ WHILE THEY MOVE ──────────
-      // The box this card is LEAVING. `ui/GalleryGrid.vue` publishes it as
-      // `--gv-from-pos` / `--gv-from-shape` and the tile inverts its new rectangle back
-      // to it, then flies home across `morph` — at defocus 1.0, which is what makes the
-      // inversion legible instead of the "chess pieces" read that retired it.
+      // ── EVERY CARD THAT HAS AN OLD BOX TRAVELS TO ITS NEW ONE ────────────────
+      // Chess-piece movement is ACCEPTED (owner, 2026-11-22, last word): «Просто все
+      // карточки как шахматы передвигаются, но при этом есть анимация блюра на фото».
+      // What he rejects is the INSTANT permutation — a box that changes with no move —
+      // so there is no per-card exception left: `fromPlacement` is written for every
+      // slot the pack still has, at every column delta, including the cards that change
+      // row and therefore cross the wall.
       //
-      // `null` for a SNAPPING card: its box is a no-op, so the new box lands in the swap
-      // frame — covered by the defocus, which is at 1.0 there — and it never travels a
-      // pixel. It keeps its medium: a hole in the wall is the one thing the blur cannot
-      // hide, which is what the dissolve got wrong.
+      // The two rounds that carved exceptions out of this (a dissolve, then a snap) are
+      // both deleted, and the reason they were tried is worth keeping: a crossing card
+      // is only readable as noise while its photograph is SHARP. It never is here — the
+      // defocus reaches 1.0 before the first box moves and clears only after the last
+      // one has landed (`leave` = the ramp, `morph` = the travel, `reveal` = the clear).
       //
-      // A LEAVING slot (a shorter page) is the other exception and is handled by
-      // `syncPlacements`, which never moves it.
-      fromPlacement: snapping || outgoing === undefined ? null : outgoing.placement,
+      // `ui/GalleryGrid.vue` publishes this as `--gv-from-pos` / `--gv-from-shape`; the
+      // tile inverts its new rectangle back to it, then flies home on `--gv-morph`, and
+      // the SIZE leg runs on the same clock — so a card whose track narrows is watched
+      // stretching, not seen at two widths.
+      //
+      // A LEAVING slot (a shorter page) is the only card without a box to fly from and
+      // is handled by `syncPlacements`, which never moves it.
+      fromPlacement: outgoing === undefined ? null : outgoing.placement,
       enteredFrom: null,
       changed,
-      snapping,
     }
   })
 }
@@ -685,77 +639,6 @@ export function rearrangedPlacement(a: Placement, b: Placement): boolean {
   return a.column !== b.column || a.y !== b.y
 }
 
-/** A card's cell in the packer's own row-major assignment. */
-export interface PackCell {
-  /** `floor(index / columns)` — the round-robin row, not a painted row. */
-  readonly row: number
-  /** `index % columns` — the packer's `column`. */
-  readonly column: number
-}
-
-/**
- * The cell a slot occupies in a pack of `columns` columns, in the packer's OWN terms:
- * `masonry.ts` writes `column = index % columns` and places a card at that column's
- * running cursor, so the row is `floor(index / columns)` and nothing else.
- *
- * Total: a non-finite or non-positive column count collapses to one column, which is
- * the same degradation `columnCount` performs.
- */
-export function packCell(index: number, columns: number): PackCell {
-  const safe = Number.isFinite(columns) && columns >= 1 ? Math.floor(columns) : 1
-  return { row: Math.floor(index / safe), column: index % safe }
-}
-
-/**
- * How many columns a pack was packed into, read back off the pack itself.
- *
- * `max(column) + 1` is exact for every pack with at least as many items as columns —
- * which is every wall this app draws (30-90 items against 4-11 tracks). With FEWER
- * items than columns the answer undercounts, and the effect is benign by construction:
- * such a pack gives every card its own column, so a column-count change moves almost
- * nothing and the predicate's answer stays "travel".
- */
-export function packColumns(placements: readonly Placement[]): number {
-  let highest = -1
-  for (const placement of placements) {
-    if (Number.isFinite(placement.column)) highest = Math.max(highest, placement.column)
-  }
-  return Math.max(1, Math.round(highest) + 1)
-}
-
-/**
- * DOES THIS CARD CROSS CELLS — more than one step away from the cell it was in?
- *
- * This is the predicate that splits a rebuild's pack into the two things the owner sees:
- *
- *   · `false` — the card moved at most one cell in each axis. In a 5 → 6 reflow that is
- *     the majority of the top-left of the pack: `column = index % columns` shifts by one,
- *     so the card glides ONE column left while the panel moves. That is the rigid slide
- *     he asks for, and it keeps the FLIP travel.
- *   · `true` — the card changed ROW: index 5 goes from (row 1, col 0) to (row 0, col 5),
- *     i.e. from the left edge to the right edge of the wall. Those crossing each other is
- *     exactly «эффект, будто карточки на игральной доске передвигаются». Those cards
- *     SNAP instead (see `TransitionSlot.snapping`).
- *
- * Pure, total, no DOM: both cells come from the packer's own two numbers.
- *
- * SYMMETRIC BY CONSTRUCTION, and that matters: on the way back (6 → 5) the two cell
- * deltas are the exact negation of the way out, so `|Δ|` — and therefore the answer — is
- * the same card in both directions. It is not the complement by accident; it is the same
- * set, and `GalleryCoreRebuildFlight` pins that.
- */
-export function crossedCell(
-  a: Placement,
-  b: Placement,
-  oldColumns: number,
-  newColumns: number,
-): boolean {
-  const from = packCell(a.index, oldColumns)
-  const to = packCell(b.index, newColumns)
-  return Math.abs(to.row - from.row) > 1 || Math.abs(to.column - from.column) > 1
-}
-
-/** Two placements describe the same rectangle. Identity is not enough: the pack is rebuilt. */
 function sameBox(a: Placement, b: Placement): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
@@ -1034,15 +917,12 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
           blurSrc: outgoing !== undefined ? blurUrl(outgoing.item) : null,
           // The box to travel FROM. `null` for a grown slot — see the interface.
           fromPlacement: outgoing !== undefined ? outgoing.placement : null,
-          // A page change never snaps a card: every card travels, because every
-          // photograph is replaced under a ghost. Only a rebuild asks the question.
-          snapping: false,
           leaving: false,
         })
         continue
       }
       if (outgoing !== undefined) {
-        merged.push({ ...outgoing, leaving: true, fromPlacement: null, snapping: false })
+        merged.push({ ...outgoing, leaving: true, fromPlacement: null })
       }
     }
     return merged
@@ -1308,10 +1188,6 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       config.rebuild.enter,
     )
     const rebuilding = new Set(nextSlots.filter((slot) => slot.changed).map((slot) => slot.key))
-    // The snap decision is carried onto the pose `leave` paints as well, so the per-card
-    // answer is readable for the whole gesture and not only from the swap onwards.
-    const snapping = new Set(nextSlots.filter((slot) => slot.snapping).map((slot) => slot.key))
-
     // The visible wave, read ONCE for the whole rebuild — the same number `fly()`
     // reads and for the same reason: the resolve is staggered by the tile's rank
     // (`calc(var(--gv-i) * var(--gv-step))`), so a phase that ends at its own duration
@@ -1331,7 +1207,6 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       blurSrc: rebuilding.has(slot.key) ? blurUrl(slot.item) : null,
       enteredFrom: null,
       changed: rebuilding.has(slot.key),
-      snapping: snapping.has(slot.key),
     }))
     phase.value = 'leave'
     await nextTick()
@@ -1438,24 +1313,18 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       config.rebuild.enter,
     )
     const rebuilding = new Set(nextSlots.filter((slot) => slot.changed).map((slot) => slot.key))
-    const snapping = new Set(nextSlots.filter((slot) => slot.snapping).map((slot) => slot.key))
-
     const wave = Math.max(0, options.waveMs?.() ?? 0)
     const leaveWave = config.motion === 'deform' ? wave : 0
 
     // 2 · LEAVE — the same beat, on the same clock, for the same cards: only the ones
     //     that lost their slot in the pack, and nothing moves yet.
     //
-    //     `snapping` is stamped HERE too, on the pose the reader is looking at, so the
-    //     decision is readable for the whole gesture. It paints nothing — a snapped card
-    //     is a card without a `--gv-from-*`, and that absence is the mechanism.
     slots.value = fromSlots.map((slot) => ({
       ...slot,
       ghostSrc: null,
       blurSrc: rebuilding.has(slot.key) ? blurUrl(slot.item) : null,
       enteredFrom: null,
       changed: rebuilding.has(slot.key),
-      snapping: snapping.has(slot.key),
     }))
     phase.value = 'leave'
     await nextTick()
@@ -1549,7 +1418,6 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
           // is not "being rebuilt" while the wall is at rest, and a stale `true` would
           // keep it out of the next flight's contract.
           changed: false,
-          snapping: false,
         }))
         wallHeight.value = rest?.height ?? options.height.value
         busy.value = false

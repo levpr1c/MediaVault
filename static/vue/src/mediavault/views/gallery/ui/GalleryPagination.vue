@@ -68,6 +68,7 @@ import { computed } from 'vue'
 import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { t } from './gallery-i18n'
+import { scrollParentOf } from './scroll-container'
 
 const props = defineProps<{
   /** Which seam this instance fills. Also the `data-slot` it publishes. */
@@ -102,6 +103,27 @@ const slotName = computed<'pagination-above' | 'pagination-below'>(() =>
  * does not change with the page, so the target position is already correct when
  * `setPage` returns — and there is no timer, `requestAnimationFrame` or `await` on
  * the click path for a lightbox opening to queue behind.
+ *
+ * NO LONGER `scrollIntoView`, AND THE CHANGE HAS RECEIPTS (2026-11-22). The chrome
+ * is `position: sticky` now — it leaves on a downward scroll and returns on the
+ * first upward pixel — and every way of asking the browser "put the chrome at the
+ * top" is poisoned by that. MEASURED in Firefox at 1440x900 against the live
+ * server, with the reader at the wall's foot (scrollTop 1438.5):
+ *
+ *   `chrome.scrollIntoView({block:'start'})`, bar shown  → 1437.5 → 1437.5, NO-OP
+ *        (a pinned bar IS visible, and that is all scrollIntoView promises)
+ *   `chrome.scrollIntoView({block:'start'})`, bar away   → 1438.5 → 1324.5
+ *        (moved by the transform, not by the layout)
+ *   `offsetTop` summed up the offsetParent chain         → 1439, not 16
+ *        (`offsetTop` is the USED position: for a sticky box it includes the
+ *        sticky adjustment, so while pinned it reads as the scrollport top)
+ *
+ * So the destination is the one number nothing can taint: the scroll container's
+ * own top, `scrollTop = 0`. That is also the literal intent — the new page begins
+ * under the chrome as though the gallery had just opened, with the bar at its rest
+ * position and the first row directly beneath it, instead of tucked under a pinned
+ * bar at 16px. The container comes from `scroll-container.ts`, never from a class
+ * name the shell owns.
  */
 const CHROME_SELECTOR = '.gv-chrome'
 
@@ -113,11 +135,15 @@ const CHROME_SELECTOR = '.gv-chrome'
  *
  * The BELOW-wall pager is the one that needs the anchor: the reader is at the foot
  * of a 3000px wall, and the new page has to begin under the chrome rather than
- * under their old scroll position.
+ * under their old scroll position. The scroll it performs is upward, so the
+ * auto-hide hook sees it as the return it is and the bar comes back for the page
+ * the reader just asked for.
  */
 function scrollGridIntoView(): void {
   if (props.placement === 'above-wall') return
-  document.querySelector<HTMLElement>(CHROME_SELECTOR)?.scrollIntoView({ block: 'start' })
+  const scroller = scrollParentOf(document.querySelector<HTMLElement>(CHROME_SELECTOR))
+  if (scroller === null) return
+  scroller.scrollTop = 0
 }
 
 function goTo(page: number): void {

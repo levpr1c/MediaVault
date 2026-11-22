@@ -99,9 +99,51 @@
 // would re-enter once per frame for 260ms, re-rendering the whole toolbar row sixty
 // times for nothing.
 
+// ── THE BAR LEAVES ON THE WAY DOWN, AND IT IS BACK ON THE FIRST PIXEL UP ─────
+// The owner, 2026-11-22: «Если я скроллю вниз, то тулбар убирается, я чуток вверх
+// поднимаю — тулбар показывается. Хочу, чтобы сайдбар можно было убрать всегда: не
+// надо закреплять, просто показывать сразу, когда скроллю вверх.»
+//
+// The complaint underneath it is the SIDEBAR TOGGLE: it is a child of `.gv-chrome__panel`,
+// so it left with the bar and could not be reached while scrolled down. But the
+// instruction is about the BAR, and it deliberately refuses the easy answer («не
+// надо закреплять» — do not pin it always). So the bar becomes DIRECTION-aware,
+// not permanent: away while the reader goes down, back the instant he goes up.
+//
+// THE MECHANISM, IN THREE PARTS, AND EACH ONE LIVES WHERE IT BELONGS:
+//
+//   1. WHERE IT SITS. `GalleryChrome.css` makes this box `position: sticky; top: 0`
+//      and gives it a `z-index` that lifts it over the wall as the wall passes
+//      under it. Sticky, not fixed: a fixed bar would stop being a child of
+//      `.mv-main`'s flow, which is what keeps the FIRST TILE ROW where it is —
+//      the row's y position is the chrome's in-flow height and a `fixed` bar would
+//      give those 98px + 16px back to the wall and move every tile up by a row.
+//
+//   2. WHETHER IT IS AWAY. `useGalleryChromeAutohide` finds the scroll container
+//      above this element (`.mv-main`, never by name), listens to it, and resolves
+//      each event through `core/chrome-autohide.ts` — a pure direction rule with a
+//      downward threshold and NO upward one. It publishes `hidden` here.
+//
+//   3. HOW IT TRAVELS. The stylesheet slides it by its own height plus its shadow's
+//      clearance (`transform`), and the numbers a reader perceives live THERE, in
+//      `GalleryChrome.css`, not in an inline style on this component — the same
+//      place `GallerySidebar.css` declares its own collapse, and the curve is the
+//      gallery's `--ease-out`. The one attribute this template adds for motion is
+//      `data-motion="reduce"`, which the stylesheet answers with `transition: none`:
+//      the same hide and the same return, one frame instead of 200ms. That is also
+//      why no `@media (prefers-reduced-motion)` block was added — this file's
+//      stylesheet carries zero of them by contract (`GalleryUiFxMotionGates` pins
+//      the count), and the component already reads that preference in JS for the
+//      notch flight.
+//
+// NOTHING HERE TOUCHES THE SHAPE. The silhouette is still built from `measured`
+// and drawn by one `<svg>`; the state is an attribute on the same root, so the
+// ONE-outline invariant is untouched and no second box joins the figure.
+
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 import { buildChromeShape, lerpNotch, notchTargetOf, NOTCH_CLOSED, type NotchBox } from './chrome-shape'
+import { useGalleryChromeAutohide } from './use-gallery-chrome-autohide'
 
 /**
  * The notch's anatomy, in the units `chrome-shape.ts` takes. `transition` and `corner`
@@ -241,6 +283,14 @@ function pageCard(): HTMLElement | null {
 const root = useTemplateRef<HTMLElement>('root')
 const panel = useTemplateRef<HTMLElement>('panel')
 const notch = useTemplateRef<HTMLElement>('notch')
+
+/**
+ * The direction-aware bar. Destructured because `hidden` is read by the template:
+ * a ref nested in a plain object is NOT unwrapped by `strictTemplates`, exactly as
+ * `GalleryView.vue` records for the sidebar toggle. The hook owns the listener and
+ * the reduced-motion read; this file only renders what it publishes.
+ */
+const { hidden: chromeHidden, reduceMotion } = useGalleryChromeAutohide(root)
 
 const measured = ref({ width: 0, panelHeight: 0, pagerWidth: 0, pagerHeight: 0 })
 
@@ -482,6 +532,8 @@ onBeforeUnmount(() => {
     ref="root"
     class="gv-chrome"
     data-slot="chrome"
+    :data-hidden="chromeHidden ? 'true' : 'false'"
+    :data-motion="reduceMotion ? 'reduce' : undefined"
     :style="{
       '--gv-chrome-height': `${outline.bottom}px`,
       '--gv-chrome-panel': `${measured.panelHeight}px`,

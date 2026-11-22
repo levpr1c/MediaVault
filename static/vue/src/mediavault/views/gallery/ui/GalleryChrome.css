@@ -37,11 +37,76 @@
    every pager button dead — which `scripts/verify-overlay-geometry.mjs` probes at each
    control's own centre, at five widths. */
 
+/* ─── THE BAR STAYS WITH THE READER, AND IT STARTS HERE ──────────────────────
+   WHY `sticky`. The defect the owner reported was never that the bar hid — it was
+   that the bar ONLY hid: it lived in `.mv-main`'s flow and rode out of view, so
+   getting it back meant scrolling up by the whole distance, not by a pixel. A
+   direction-aware bar has to be able to be on screen at any scroll offset, and
+   only a positioned box can be. `sticky` and not `fixed`: a `fixed` bar leaves
+   `.mv-main`'s flow, which hands its own height — MEASURED 98px at 1440x900 and at
+   2560x1080 — plus its 16px margin back to the wall, and lifts the first tile row by
+   a whole band the moment the page stops being at the top. This
+   box keeps its space, so the wall's first row never moves — measured, not
+   argued: the row's y offset is identical with the bar shown and with it away.
+
+   `top: 0` and not `16px` (the sidebar card's own rest position). The bar spans
+   the WALL, and a bar pinned 16px down leaves a 16px band above itself through
+   which the tiles visibly travel — the card never has that problem because its
+   column carries no wall. Pinned at 0 it covers the wall's full width from the
+   scroller's own top edge. The price is 16px of travel before it pins (its rest
+   position is `.gv-main`'s 16px padding), and that price is paid exactly once,
+   on the way out.
+
+   `z-index: 1` is load-bearing and is NOT a ladder entry. The chrome comes BEFORE
+   the wall in the DOM, and both are positioned, so at `z-index: auto` the wall's
+   absolutely-positioned tiles paint OVER a pinned bar. 1 is the smallest value
+   that lifts it above the wall's whole positioned layer; it stays far below the
+   sidebar's mobile drawer (940/950), so the drawer still covers the gallery when
+   it opens. There is no z-ladder in this build to join (see `mediavault/AGENTS.md`),
+   so this is a scoped number with its reason, not a first rung.
+
+   THE MOTION IS THIS SHEET'S, AND IT IS TWO NUMBERS, NOT TOKENS. 200ms and 16px
+   are declared below, in the rule that uses them. That is the house pattern for a
+   component's own gesture, not a shortcut: `GallerySidebar.css`'s collapse is
+   `transition: width 0.16s var(--ease-out)` — a literal duration with the GALLERY'S
+   curve token — and `GalleryPagination.css` does the same for its hover states. A
+   new token here would have to be declared in the one view-local block
+   (`GalleryView.vue`), which `GalleryUiStyleTokens.test.ts` pins at exactly three
+   (`--v2c-state-hover`, `--ease-out`, `--focus-ring`) precisely so the gallery
+   cannot grow a parallel token layer of its own.
+   What does belong to the layer is the CURVE: `--ease-out` is the gallery's, and
+   the fallback is the literal this build's `var(--token, literal)` contract
+   requires. 200ms is one number for both directions — the hide and the return are
+   the same gesture read forwards and backwards (the notch flight's own argument) —
+   and it is short enough that the return reads as immediate, which is the direction
+   the owner actually cares about.
+   `calc(-100% - 16px)` is the box's height PLUS the shadow's clearance: the
+   silhouette carries `0 4px 8px`, which reaches 12px below its box, so a bar that
+   travelled exactly `-100%` would leave a lit edge at the scroller's top. 16px is
+   the spacing ladder's step.
+   NOTE the duplication of `200ms` in `transition` and in `transition-delay` below.
+   It is deliberate and visible rather than hidden behind a token: the delay list is
+   `transform, visibility`, so the same number names the slide's length and the
+   moment the bar leaves the tab order. A reader changing the duration changes both
+   lines, and they sit two rules apart. */
 .gv-chrome {
-  position: relative;
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   width: 100%;
+
+  /* Two properties, two different jobs. `transform` is the slide; `visibility` is
+     the keyboard and screen-reader half of "the bar is away" — an off-screen bar
+     would otherwise keep its 19 controls in the tab order, and a Tab press into it
+     would make the browser scroll the container to reach a control the reader
+     cannot see. The visibility step is DELAYED to the end of the slide on the way
+     out (below) and applied at once on the way in, which is what keeps the bar
+     visible and clickable for the whole 200ms of its return. */
+  transition:
+    transform 200ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    visibility 0s linear 0s;
   /* The silhouette's own depth, as a FLOOR rather than a height. It used to be worth
      a floor because the readout under the pager was content on the page that the
      silhouette does not cover, so the column had to be taller than the figure and the
@@ -66,6 +131,31 @@
      `.gv-main`'s own padding — the spacing ladder already in the file, not a new number.
   */
   margin-bottom: 16px;
+}
+
+/* ---------- away: out of the scroller's top edge, and out of reach ----------
+   `translateY` by the box's own height plus the shadow clearance, so the whole
+   figure — silhouette, panel, notch and the shadow under them — is above the top
+   edge rather than half-hidden behind it. `visibility` goes with it, at the END of
+   the slide: this rule's `transition-delay` list is `transform, visibility`, so the
+   bar stays visible while it travels out and only leaves the tab order once it has
+   arrived. Reversing the attribute restores the base rule's delays (`0s, 0s`), so
+   the return starts visible on its first frame. */
+.gv-chrome[data-hidden='true'] {
+  visibility: hidden;
+  transform: translateY(calc(-100% - 16px));
+  transition-delay: 0s, 200ms;
+}
+
+/* ---------- reduced motion: the same hide, in one frame --------------------
+   NOT a `@media` block: this stylesheet carries ZERO `@media (prefers-reduced-motion)`
+   by contract — `GalleryUiFxMotionGates.test.ts` pins the per-file count, and a new
+   block there would mean a locally re-implemented animation. The preference is read
+   by `use-gallery-chrome-autohide.ts` (the same query `GalleryChrome.vue` already
+   reads per notch flight) and published as this attribute, so the bar still leaves
+   and still returns at exactly the same offsets; only the 200ms goes. */
+.gv-chrome[data-motion='reduce'] {
+  transition: none;
 }
 
 /* ---------- the silhouette ---------- */

@@ -195,7 +195,7 @@ async def distribution() -> dict[str, int]:
     return buckets
 
 
-async def _load_rows(force: bool, limit: int) -> list[tuple[str, str, str, str]]:
+async def _load_rows(force: bool, limit: int) -> list[tuple[str, str, str]]:
     """Строки прогона: путь, теги, вид (art/real/comic/unknown/'').
 
     `content_kind` читается ВМЕСТЕ с очередью, а не отдельным запросом на файл:
@@ -216,16 +216,7 @@ async def _load_rows(force: bool, limit: int) -> list[tuple[str, str, str, str]]
         params['limit'] = limit
     async with get_async_session() as session:
         rows = (await session.execute(text(sql), params)).fetchall()
-        overrides = dict()
-        try:
-            for path, rating in (await session.execute(
-                    text('SELECT path, rating FROM rating_override'))).fetchall():
-                if rating in sfw_classify.RATING_CLASSES:
-                    overrides[path] = rating
-        except Exception as e:
-            # Таблицы нет (старая база) — работаем без исключений, это не ошибка.
-            log.warning('sfw_classify: rating_override unavailable', error=e)
-    return [(row[0], row[1], row[2], overrides.get(row[0], '')) for row in rows]
+    return [(row[0], row[1], row[2]) for row in rows]
 
 
 def _finish(status: str, error: str = '') -> None:
@@ -257,8 +248,7 @@ def _resolve_media(rel_path: str, media_settings: dict) -> str | None:
     return _safe_media_path(rel_path, media_settings, allow_restricted=True)
 
 
-async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool,
-                        override: str = '') -> tuple[dict, str]:
+async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool) -> tuple[dict, str]:
     """Одна строка → (сырой результат, какая модель её считала). Никогда не бросает.
 
     Развилка ровно одна: `content_kind='real'` уходит в WD-путь, всё остальное —
@@ -266,19 +256,6 @@ async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool,
     внутри `sfw_classify.classify_file`), потому что это отдельное решение
     владельца, а не свойство модели.
     """
-    if override:
-        # ── РЕШЕНИЕ ВЛАДЕЛЬЦА (таблица `rating_override`) ─────────────────────
-        # Первое, что спрашивается: путь есть в таблице → его вердикт и есть
-        # ответ, дальше не идём. Причина существования таблицы — четыре файла
-        # из `services/nsfw_tags` (2026-11-22), на которых правила дают
-        # противоположный владельцу ответ: модель и детектор там молчат, а он
-        # видит порно (или наоборот). Сигнала, различающего их, в корпусе нет.
-        return {
-            'rating': override,
-            'score': 1.0,
-            'source': sfw_classify.SOURCE_OVERRIDE,
-            'reason': sfw_classify.REASON_OVERRIDE,
-        }, 'override'
     if not use_model:
         # Тег-режим без extra: модели не было вовсе, поэтому и в `paths` пусто.
         return sfw_classify.classify_tags(tags), ''
@@ -287,17 +264,19 @@ async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool,
         return result, MODEL_NAME
     registry = nsfw_tags.rating_for_tags(tags)
     if registry:
-        # ── ШАГ ПРОВЕРКИ (владелец, 2026-11-22, уточнён в тот же день) ────────
-        # Дословно: «прооверка по реестру, если тегов нету → проверка нейронкой
-        # safe/15 ок показываем; если же модель говорит 18+, то 18+; если же тег
-        # 18+ ЕСТЬ, то ВСЁ РАВНО ИДЁТ ДОП ПРОВЕРКА НЕЙРОНКОЙ».
-        #
-        # То есть реестр больше НЕ решает в одиночку ни для одного тега: он даёт
-        # вердикт, который нейронка (модель + детектор) подтверждает или снимает.
-        # Исключений нет. Первая версия этого шага пропускала теги «сквозь
-        # одежду» без проверки — механизм прожил один прогон и удалён: на 39
-        # разных файлах один тег глушил проверку там, где она была нужна
-        # (`Rule34/38371a09…`, где модель на 83.5% говорит safe).
+        # ── ДВА СПИСКА (владелец, 2026-11-22) ────────────────────────────────
+        # «Теги СТО ПРОЦЕНТОВ закрываются, те которые надо проверить —
+        # проверяются». `ALWAYS_TAGS` (анатомия, акты, прозрачная ткань) решают
+        # сами. `VERIFY_TAGS` (состояние ОДЕЖДЫ: сквозь-ткань, прикрытые соски)
+        # дают explicit только если модель или детектор это подтверждают; иначе
+        # файл открывается. Цена проверки — 24 мс на строку.
+        if not nsfw_tags.needs_model_check(tags):
+            return {
+                'rating': registry,
+                'score': 1.0,
+                'source': sfw_classify.SOURCE_TAGS,
+                'reason': sfw_classify.REASON_REGISTRY,
+            }, MODEL_NAME_ART
         verified = await asyncio.to_thread(
             rating_model.classify_file, abs_path,
             not nsfw_tags.has_through_clothing(tags))
@@ -358,7 +337,7 @@ async def _run(rows: list[tuple[str, str, str]], use_model: bool, emit=None) -> 
     media_settings = _state.settings
     try:
         async with get_async_session() as session:
-            for index, (rel_path, tags, kind, override) in enumerate(rows, 1):
+            for index, (rel_path, tags, kind) in enumerate(rows, 1):
                 if _cancel:
                     log.info('sfw_classify: cancelled — work kept', classified=_progress['classified'],
                              total=_progress['total'])
@@ -375,7 +354,7 @@ async def _run(rows: list[tuple[str, str, str]], use_model: bool, emit=None) -> 
                               'status': 'skip', 'reason': 'not_found', 'path': rel_path})
                     continue
                 file_started = time.perf_counter()
-                result, model_used = await _classify_row(abs_path, tags, kind, use_model, override)
+                result, model_used = await _classify_row(abs_path, tags, kind, use_model)
                 elapsed_file = time.perf_counter() - file_started
                 rating = result.get('rating') if result.get('rating') in sfw_classify.RATING_CLASSES else ''
                 raw3 = result.get('rating3')

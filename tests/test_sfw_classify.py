@@ -415,13 +415,13 @@ def _rows_of(rows):
     элементом идёт решение владельца из `rating_override`.
     """
     async def _fake(force: bool = False, limit: int = 0):
-        return [(r[0], r[1], r[2], r[3] if len(r) > 3 else '') for r in rows]
+        return [(r[0], r[1], r[2]) for r in rows]
 
     return _fake
 
 
 async def _three_missing_rows(force: bool = False, limit: int = 0):
-    return [(f'{_JOB_PREFIX}{index}.jpg', '', '', '') for index in range(3)]
+    return [(f'{_JOB_PREFIX}{index}.jpg', '', '') for index in range(3)]
 
 
 # ── Память: слишком большой кадр не должен ронять процесс ────────────────────

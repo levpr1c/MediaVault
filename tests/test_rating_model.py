@@ -331,7 +331,7 @@ def _rows_of(rows):
     необязательным, чтобы старые тесты не переписывались ради формы кортежа.
     """
     async def _fake(force: bool = False, limit: int = 0):
-        return [(r[0], r[1], r[2], r[3] if len(r) > 3 else '') for r in rows]
+        return [(r[0], r[1], r[2]) for r in rows]
 
     return _fake
 
@@ -465,40 +465,16 @@ async def test_through_clothing_tag_silences_the_detector_but_not_the_model(medi
     assert _stored('0.jpg')['rating'] == 'sensitive'
 
 
-async def test_owner_override_wins_over_every_rule(media_files, monkeypatch):
-    """`rating_override` проверяется ПЕРВОЙ — до реестра, модели и детектора.
-
-    Ради этого таблица и существует: на четырёх файлах владельца (2026-11-22)
-    правила дают противоположный ответ — модель и детектор молчат, а он видит
-    порно. Ни теги, ни модель, ни детектор их не различают, поэтому решение
-    хранится по пути и переживает переразметку.
-    """
-    _seed([('1.jpg', 'nude', 'art', '', '')])
-    monkeypatch.setattr(job, '_load_rows',
-                        _rows_of([(f'{_PREFIX}1.jpg', 'nude', 'art', 'sensitive')]))
-
-    def _explode(*_a, **_kw):
-        raise AssertionError('override должен решать до модели')
-
-    monkeypatch.setattr(rating_model, 'classify_file', _explode)
-    _model_ok(monkeypatch)
-
-    await job.start(limit=0, mode='model', force=True, trigger='manual')
-    await job._task
-
-    stored = _stored('1.jpg')
-    # `nude` дал бы explicit, но решение владельца — sensitive.
-    assert stored['rating'] == 'sensitive'
-
-
 async def test_registry_is_confirmed_when_the_model_agrees(media_files, monkeypatch):
     """Шаг проверки (2026-11-22): тег сработал, модель ТОЖЕ говорит r18 → explicit.
 
     Порядок «реестр первым» остался, но из непогрешимого он стал подтверждаемым:
     модель теперь спрашивают и на тег-строках, кроме непроверяемых тегов.
     """
-    _seed([('4.jpg', 'nude', 'art', '', '')])
-    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}4.jpg', 'nude', 'art')]))
+    # `nipples` — в VERIFY_TAGS, поэтому проверка моделью вообще запускается.
+    # `nude` теперь в ALWAYS_TAGS и решает без модели (см. два списка).
+    _seed([('4.jpg', 'nipples', 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}4.jpg', 'nipples', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
                         lambda _p, *_a, **_k: _verdict('r18', 0.91, 0.7))

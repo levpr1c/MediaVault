@@ -62,6 +62,8 @@ export function toLightboxItems(items: GalleryItem[]): GalleryLightboxFile[] {
       tags: it.tags,
       width: it.width ?? undefined,
       height: it.height ?? undefined,
+      // Обязательно: без этого лайтбокс не знает рейтинга и прячет всё (см. тип).
+      rating: it.rating ?? null,
     }
     if (warm) {
       const tbc = buildGalleryTagsByCategory(it.tags ?? '')
@@ -191,6 +193,19 @@ export function resetLightboxCategoryCache(): void {
 /** Lightbox item with the ContentSearch-parity category field. */
 export type GalleryLightboxFile = LightboxFile & {
   _tagsByCategory?: Record<string, string[]>
+  /**
+   * `files.content_rating`, carried through so the LIGHTBOX can answer the same
+   * SFW question the tile answered.
+   *
+   * This field was missing and cost a live bug (owner, 2026-11-22): «когда я
+   * открываю файл, у которого sfw пометка, в лайтбоксе он почему-то скрыт».
+   * `toLightboxItems` copied path/name/tags/width/height and dropped `rating`, so
+   * `Lightbox.vue`'s `isSfwMasked(path, 'lightbox', undefined)` failed CLOSED and
+   * plated a `general`/`sensitive` file the wall had just shown unplated. The
+   * mapping and the type are the only places that can drop it, so both are
+   * documented here.
+   */
+  rating?: string | null
 }
 
 /**

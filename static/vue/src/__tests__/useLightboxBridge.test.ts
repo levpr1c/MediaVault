@@ -89,6 +89,27 @@ describe('toLightboxItems', () => {
     expect(out[1]!.width).toBeUndefined()
     expect(out[1]!.height).toBeUndefined()
   })
+
+  it('carries `rating` through, because the lightbox answers the SFW question itself', () => {
+    // Живой баг (владелец, 2026-11-22): «открываю файл с sfw пометкой — в
+    // лайтбоксе он почему-то скрыт». Причина ровно здесь: маппинг не копировал
+    // `rating`, а `Lightbox.vue` спрашивает `isSfwMasked(path, 'lightbox', rating)`,
+    // который на отсутствующем значении падает ЗАКРЫТО — и плашка появлялась на
+    // `general`/`sensitive`, которые стена только что показывала открытыми.
+    const out = toLightboxItems([
+      item({ rating: 'general' }),
+      item({ path: 'g/b.jpg', rating: 'sensitive' }),
+      item({ path: 'g/c.jpg', rating: 'explicit' }),
+      item({ path: 'g/d.jpg', rating: null }),
+    ])
+    expect(out[0]!.rating).toBe('general')
+    expect(out[1]!.rating).toBe('sensitive')
+    expect(out[2]!.rating).toBe('explicit')
+    // `null` остаётся `null`: «не классифицировали» — это не «безопасно»,
+    // и подменять его на `general` здесь нельзя (иначе fail-closed станет
+    // fail-open ровно на неразмеченных строках).
+    expect(out[3]!.rating).toBeNull()
+  })
 })
 
 describe('openGalleryLightbox', () => {

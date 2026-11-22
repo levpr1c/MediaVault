@@ -316,6 +316,62 @@ export interface GridTransitionOptions {
    * a missed entrance is a card that appears where it belongs.
    */
   readonly frame?: () => OnScreenFrame | null
+  /**
+   * RE-PACK A PRECOMPUTED TARGET IN THE SWAP FRAME, with the caption heights the swap
+   * frame just measured. Returns `null` when the target cannot be improved on.
+   *
+   * ── WHY A FLIGHT NEEDS TO ASK ──────────────────────────────────────────────
+   * A precomputed target (`GridTransition.rebuild(target)`) is packed BEFORE the panel
+   * moves, from the caption heights of the wall the reader is looking at. `below`'s
+   * caption band is a MEASURED box and it re-wraps at the toggled width — measured on
+   * the live wall, a chip that gains a line is 18px — so the target can be a caption
+   * line short in one column and long in another. The page change has the same problem
+   * and solves it the same way: `onSettled` measures in the swap frame, and the pack
+   * that FIRST PAINTS is the measured one (`syncPlacements`).
+   *
+   * Called once, between `onSettled()` and the `morph` flip — two microtasks, no paint
+   * in between — so the correction cannot be seen as a move. The flags the flight
+   * already decided (`changed`, `enteredFrom`) are NOT re-derived: they describe what
+   * the reader watched through `leave`, and a card cannot un-blur mid-air.
+   */
+  readonly refreshTarget?: (target: RebuildTarget) => RebuildTarget | null
+}
+
+/**
+ * THE PACK A REBUILD FLIES TO when it does not have to wait for the packer: the
+ * alternative pack `useGridLayout` computed for the toggled width.
+ *
+ * `width` and `delta` are carried so the flight can keep packing for the SAME width
+ * after the click — the sidebar has moved by then, and asking the DOM again would
+ * describe the other end of the gesture (`refreshTarget`).
+ */
+export interface RebuildTarget {
+  /** The width this pack was computed for. */
+  readonly width: number
+  /** Signed px between {@link RebuildTarget.width} and the live wall's width. */
+  readonly delta: number
+  readonly placements: readonly Placement[]
+  readonly height: number
+}
+
+/**
+ * WHAT THE PACKER SAID ABOUT A PRECOMPUTED PACK, in numbers — the record that answers
+ * "did the gesture animate to the pack the wall ended up wearing?".
+ *
+ * `agreed` is `null` until the packer has actually committed a pack different from the
+ * one the flight started on, `true` when every box matches within
+ * {@link TARGET_EPSILON_PX}, `false` when it does not — in which case the wall adopts
+ * the real pack in ONE frame at landing (`snap()`), with no second gesture.
+ */
+export interface RebuildAudit {
+  /** `precomputed` flew to a pack in hand; `pack` waited for the packer (the old path). */
+  readonly source: 'precomputed' | 'pack'
+  readonly agreed: boolean | null
+  /** The largest |Δ| over x, y, width and height across every slot, in px. */
+  readonly maxDeltaPx: number
+  /** The width the pack was computed for. */
+  readonly width: number
+  readonly delta: number
 }
 
 /** See {@link GridTransitionOptions.frame}. Coordinates are viewport-relative. */
@@ -382,8 +438,24 @@ export interface GridTransition {
    * wall takes its "what was on screen" snapshot on the click's own frame; the phases
    * then begin once the packer can commit, which is only after the width has stopped
    * moving.
+   *
+   * ── THE ARGUMENT IS THE WHOLE POINT OF THE 2026-11-22 REVISION ─────────────
+   * `target` (see {@link RebuildTarget}) is the pack in hand: `useGridLayout.altPack`,
+   * computed for the width the wall will have once the sidebar has moved. With it the
+   * flight opens `leave` in the SAME TICK as the click — the wait for the packer, the
+   * 60 ms window and the panel's own 160 ms are all gone from the reader's timeline —
+   * and the swap writes that pack, because by then the packer still has not committed.
+   * When the packer does, `land()` compares the two ({@link RebuildAudit}) and, if they
+   * disagree, adopts the real one in one frame rather than playing a second gesture.
+   *
+   * Omitting it is the old path, unchanged: wait for the packer (bounded by
+   * `config.rebuild.packWait`) and play the phases only when it has moved. That is the
+   * fallback for a wall with no alternative pack — the first 300 ms of a mount, the
+   * drawer below the breakpoint, a viewport resize.
    */
-  readonly rebuild: () => Promise<void>
+  readonly rebuild: (target?: RebuildTarget) => Promise<void>
+  /** The last precomputed flight's agreement with the packer. See {@link RebuildAudit}. */
+  readonly audit: Ref<RebuildAudit | null>
   readonly config: TransitionConfig
 }
 
@@ -532,6 +604,44 @@ function sameBox(a: Placement, b: Placement): boolean {
 }
 
 /**
+ * How far the packer may disagree with a precomputed pack before the wall is treated as
+ * standing in the wrong place, in px.
+ *
+ * Half a pixel, the same slack `use-grid-layout` uses for its stale-width test and for
+ * the same reason: `contentRect`, `clientWidth` and `getBoundingClientRect` disagree by
+ * a fraction at rest, and the precomputed width is the observed width plus a column
+ * that is itself a computed length. A REAL disagreement — a caption that gained a line
+ * at the toggled width — is 10-18px, an order of magnitude above this.
+ */
+export const TARGET_EPSILON_PX = 0.5
+
+/**
+ * The largest box disagreement between two packs, in px. `Infinity` when they do not
+ * describe the same slots at all.
+ *
+ * Compared against the TARGET rather than against the slots on screen: the slots still
+ * wear the OLD pack for the whole of `leave`, so a commit that lands that early would
+ * read as a total disagreement with a pack that is simply not written yet.
+ */
+function maxPackDelta(target: readonly Placement[], live: readonly Placement[]): number {
+  const length = Math.max(target.length, live.length)
+  let worst = 0
+  for (let index = 0; index < length; index++) {
+    const wanted = target[index]
+    const actual = live[index]
+    if (wanted === undefined || actual === undefined) return Number.POSITIVE_INFINITY
+    worst = Math.max(
+      worst,
+      Math.abs(actual.x - wanted.x),
+      Math.abs(actual.y - wanted.y),
+      Math.abs(actual.width - wanted.width),
+      Math.abs(actual.height - wanted.height),
+    )
+  }
+  return worst
+}
+
+/**
  * Is this box inside the viewport band the wall captured before the flight?
  *
  * `frame.wallTop` is where the wall's top edge sat in viewport coordinates, so a
@@ -570,6 +680,16 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   const wallHeight = ref(0)
   const busy = ref(false)
   const phase = ref<TransitionPhase>('idle')
+  const audit = ref<RebuildAudit | null>(null)
+
+  /**
+   * THE FLIGHT THAT IS WAITING TO BE CHECKED: the target a precomputed rebuild is
+   * flying to, and the pack the wall was wearing when it started. `packAtStart` is how
+   * "the packer has committed" is recognised — a pack that is still the SAME ARRAY is a
+   * packer that has not spoken yet, and comparing against it would be comparing the
+   * wall with the wall.
+   */
+  let awaiting: { readonly target: RebuildTarget; readonly packAtStart: readonly Placement[] } | null = null
 
   const direction = ref(1)
   const orderCount = ref(0)
@@ -594,6 +714,12 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   watch(
     options.placements,
     () => {
+      // The audit reads the packer's answer BEFORE the pre-flush `snap()` adopts it —
+      // this watcher is `sync`, so it is the first thing to see a new pack. A commit
+      // that lands after the flight (measured: ~570 ms at 2560x1080 against a ~430 ms
+      // gesture) is audited here rather than at landing, which is the whole reason the
+      // check is armed across the landing instead of run only in it.
+      auditAgainstLive()
       const waiters = [...packWaiters]
       packWaiters.clear()
       for (const release of waiters) release()
@@ -622,6 +748,44 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       packWaiters.add(onArrive)
       timer = setTimeout(() => settle(false), Math.max(0, timeout))
     })
+  }
+
+  /**
+   * DID THE PACKER AGREE WITH THE PACK WE FLEW TO? Answers `true` when it has now been
+   * checked (a pack different from the one the flight started on has committed) and
+   * `false` when the packer still has not spoken, in which case the check stays armed
+   * and the placements watcher runs it the moment there is something to compare.
+   *
+   * Called in two places, and both are needed:
+   *   · at landing — the pack usually commits DURING the gesture (measured: ~220ms after
+   *     the click at 1440x900, i.e. inside `leave`), so this is the normal case;
+   *   · from the sync placements watcher — for a 2560px wall the commit lands at ~570ms,
+   *     i.e. after the flight has already come to rest.
+   *
+   * The comparison is on the TARGET — re-packed once in the swap frame if the caller
+   * asked (`refreshTarget`) — because the slots on screen still wear the old pack for
+   * the whole of `leave`, and a commit that lands that early is an early packer, not a
+   * disagreement.
+   */
+  function auditAgainstLive(): boolean {
+    if (awaiting === null) return false
+    const live = options.placements.value
+    if (live === awaiting.packAtStart) return false
+    const maxDeltaPx = maxPackDelta(awaiting.target.placements, live)
+    audit.value = {
+      source: 'precomputed',
+      agreed: maxDeltaPx <= TARGET_EPSILON_PX,
+      maxDeltaPx,
+      width: awaiting.target.width,
+      delta: awaiting.target.delta,
+    }
+    awaiting = null
+    return true
+  }
+
+  /** The caller's re-pack, or the target unchanged when it has no opinion. */
+  function refreshTargetOf(target: RebuildTarget): RebuildTarget {
+    return options.refreshTarget?.(target) ?? target
   }
 
   /**
@@ -900,7 +1064,7 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
    *     under `prefers-reduced-motion`: the pack is written in one frame, the settle
    *     runs, and the wall is at rest in the next.
    */
-  async function rebuild(): Promise<void> {
+  async function rebuild(target?: RebuildTarget): Promise<void> {
     if (busy.value) {
       // A flight is already in the air. NOTHING IS QUEUED HERE, and that is the fix
       // for a measured double flight: the sidebar's width transition delivers a new
@@ -918,6 +1082,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     const fromSlots = slots.value
     if (wall === null || fromSlots.length === 0) {
       snap()
+      return
+    }
+
+    // THE PACK IN HAND — no wait, no window, no observer. This is the path a sidebar
+    // toggle takes when `useGridLayout` has already packed the toggled width.
+    if (target !== undefined) {
+      await rebuildToTarget(target, wall, fromSlots)
       return
     }
 
@@ -1027,6 +1198,130 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   }
 
   /**
+   * THE REBUILD WITH THE PACK ALREADY IN HAND — the sidebar toggle's path.
+   *
+   * The owner, 2026-11-22: «аккуратно выезжают справа новые фотографии, которые
+   * буквально должны быть просчитаны и расположены до появления, появляются через
+   * полсекунды после того, как я нажал». The half-second was the packer: a commit is
+   * refused while the panel's 160 ms `width` transition is running, plus the 60 ms
+   * window, so the first phase could not open until ~220-570 ms after the click.
+   *
+   * Here the target is `useGridLayout.altPack` — the same packer, already run for the
+   * width the wall is about to have — so `leave` opens in the CLICK'S OWN TICK and the
+   * swap writes that pack while the packer is still silent. Everything else is the
+   * gesture the reader already knows: the cards that lost their slot in the pack
+   * defocus where they stand, nothing travels, and a card the reflow brings into the
+   * frame enters from the wall's nearest edge.
+   *
+   * ── WHAT REPLACES THE WAIT, AND WHY IT CANNOT BE A GUESS ────────────────────
+   * The pack is precomputed from the observed width plus the sidebar's measured column,
+   * which is exact arithmetic, but it is packed from the caption heights of the wall the
+   * reader is LOOKING AT. Those re-wrap at the new width, so the target is re-packed
+   * once in the swap frame (`refreshTarget`, between the settle and the `morph` flip —
+   * two microtasks, no paint), and whatever still differs is measured at landing
+   * (`auditAgainstLive`) and adopted in ONE frame instead of a second gesture.
+   *
+   * ── AND NOTHING IS SYNCED AGAINST THE LIVE PACK MID-FLIGHT ──────────────────
+   * The fallback path re-points its slots at `options.placements.value` in the swap
+   * frame because it waited for that pack. Here the live pack is still the OLD one at
+   * that moment, so syncing would undo the target: the wall would swap to the pack it
+   * is leaving. The wall therefore wears the target until the packer speaks.
+   */
+  async function rebuildToTarget(
+    target: RebuildTarget,
+    wall: HTMLElement,
+    fromSlots: readonly TransitionSlot[],
+  ): Promise<void> {
+    const packAtStart = options.placements.value
+    awaiting = { target, packAtStart }
+    audit.value = { source: 'precomputed', agreed: null, maxDeltaPx: 0, width: target.width, delta: target.delta }
+
+    if (prefersReducedMotion()) {
+      // AN INSTANT SWAP, and the wait for the packer is gone here too: no phase, no
+      // defocus, no entrance, no `busy`. The reader asked for no motion, so the only
+      // thing left is the layout — and it is known.
+      const first = refreshTargetOf(target)
+      slots.value = buildSlots(options.items.value, first.placements, false)
+      wallHeight.value = first.height
+      await nextTick()
+      options.onSettled?.()
+      await nextTick()
+      const second = refreshTargetOf(first)
+      slots.value = syncPlacements(slots.value, second.placements)
+      wallHeight.value = second.height
+      auditAgainstLive()
+      return
+    }
+
+    // `busy` opens on the click's own frame, which is what lets the wall snapshot what
+    // is on screen (`rankVisibleTiles`) while the OLD pack is still the one on screen.
+    busy.value = true
+    galleryTransitionBusy.value = true
+    kind.value = 'rebuild'
+    await nextTick()
+
+    // 1 · THE SET — decided from the pack in hand, before a single frame is painted.
+    const nextSlots = mergeRebuildSlots(
+      fromSlots,
+      buildSlots(options.items.value, target.placements, false),
+      options.frame?.() ?? null,
+      config.rebuild.enter,
+    )
+    const rebuilding = new Set(nextSlots.filter((slot) => slot.changed).map((slot) => slot.key))
+
+    const wave = Math.max(0, options.waveMs?.() ?? 0)
+    const leaveWave = config.motion === 'deform' ? wave : 0
+
+    // 2 · LEAVE — the same beat, on the same clock, for the same cards: only the ones
+    //     that lost their slot in the pack, and nothing moves yet.
+    slots.value = fromSlots.map((slot) => ({
+      ...slot,
+      ghostSrc: null,
+      blurSrc: rebuilding.has(slot.key) ? blurUrl(slot.item) : null,
+      enteredFrom: null,
+      changed: rebuilding.has(slot.key),
+    }))
+    phase.value = 'leave'
+    await nextTick()
+    await wait(config.rebuild.durations.leave + FRAME_MS + leaveWave)
+
+    // 3 · THE SWAP — the precomputed pack, written under the defocus and BEFORE the
+    //     phase flips, so the settle still reads an untransformed card. The wall's
+    //     height is written here rather than at `morph` because the position of every
+    //     card is already final: this is the one frame where both halves change.
+    let worn = nextSlots
+    slots.value = worn
+    wallHeight.value = target.height
+    await nextTick()
+    options.onSettled?.()
+    await nextTick()
+
+    // 3b · THE RE-PACK — the caption heights of the toggled width are now measured, and
+    //      this is the last unpainted frame before the swap becomes visible. Only the
+    //      boxes move; the flags were decided above and describe what `leave` showed.
+    const refreshed = refreshTargetOf(target)
+    if (refreshed !== target) {
+      awaiting = { target: refreshed, packAtStart }
+      worn = syncPlacements(worn, refreshed.placements)
+      slots.value = syncPlacements(slots.value, refreshed.placements)
+      wallHeight.value = refreshed.height
+    }
+
+    // 4 · MORPH — every card sits in its new box; the arrivals slide in from the wall's
+    //     edge; the wall's height glides on the same clock.
+    phase.value = 'morph'
+    await nextTick()
+    await wait(config.rebuild.durations.morph + FRAME_MS + wave)
+
+    // 5 · REVEAL — the picture expands back and the defocus clears.
+    phase.value = 'reveal'
+    await nextTick()
+    await wait(config.rebuild.durations.reveal + FRAME_MS + wave)
+
+    land(worn, shownPage, wall, { height: refreshed.height, precomputed: true })
+  }
+
+  /**
    * Does the live pack disagree with the boxes this wall is wearing? Read at landing,
    * where it is the only question left: a flight that wrote a pack and then saw the
    * packer move on has a wall standing in the wrong place, and the answer is one more
@@ -1045,8 +1340,18 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   /**
    * The landing sequence: rest state, drop the ghosts, release the pager, move
    * focus, then run whatever was queued while the wall was in the air.
+   *
+   * `rest` is for a flight that flew to a PRECOMPUTED pack: `height` keeps the wall at
+   * the pack's own height (the live height still describes the pack it left), and
+   * `precomputed` replaces the stale-pack rebuild with the audit's silent reconcile —
+   * see {@link auditAgainstLive}.
    */
-  function land(nextSlots: readonly TransitionSlot[], nextPage: number, wall: HTMLElement): void {
+  function land(
+    nextSlots: readonly TransitionSlot[],
+    nextPage: number,
+    wall: HTMLElement,
+    rest?: { readonly height?: number; readonly precomputed?: boolean },
+  ): void {
     void nextTick()
       .then(() => {
         phase.value = 'idle'
@@ -1069,7 +1374,7 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
           // keep it out of the next flight's contract.
           changed: false,
         }))
-        wallHeight.value = options.height.value
+        wallHeight.value = rest?.height ?? options.height.value
         busy.value = false
         galleryTransitionBusy.value = false
         shownPage = nextPage
@@ -1081,6 +1386,23 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
           const queued = pendingPage
           pendingPage = null
           void fly(queued, options.items.value)
+          return
+        }
+        if (rest?.precomputed === true) {
+          // ── THE PACKER'S VERDICT, AND THE ONE-FRAME RECONCILE ───────────────────
+          // A flight that flew to a pack in hand has to hand the wall over to the pack
+          // the packer actually produced. `auditAgainstLive()` runs the comparison when
+          // the pack has arrived (it may have, mid-flight — measured ~220ms after the
+          // click at 1440x900); when it has not, the armed check stays open and the
+          // placements watcher runs it the moment it does, and the wall keeps the
+          // target's height and boxes until then, because those are the boxes on screen.
+          //
+          // Either way the ADOPTION is `snap()`: it rewrites the slots from the live
+          // pack with no phases — a no-op when the two agree (identical numbers produce
+          // identical inline styles) and one frame of adjustment when they do not. Never
+          // `rebuild()`, which would replay the whole flight for a caption line.
+          auditAgainstLive()
+          if (audit.value !== null && audit.value.agreed !== null) snap()
           return
         }
         // A pack that moved after this flight wrote one — a resize that landed during
@@ -1168,6 +1490,7 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     kind,
     transitionTo,
     rebuild,
+    audit,
     config,
   }
 }

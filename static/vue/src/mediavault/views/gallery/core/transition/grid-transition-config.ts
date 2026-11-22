@@ -245,14 +245,22 @@ export interface DeformMotion {
 export interface RebuildMotion {
   /**
    * The three phase lengths used INSTEAD of {@link TransitionConfig.durations}
-   * while a rebuild flies. **110 / 180 / 140 = 430 ms** of gesture against the page
+   * while a rebuild flies. **55 / 180 / 140 = 375 ms** of gesture against the page
    * change's 490 — same beats, still shorter, still one shared clock for every card.
    *
    * It was 90 / 150 / 110 = 350 and the owner's verdict on that was «супер резкое,
-   * можно чуть-чуть медленнее». The raise is proportional (≈ +23 %) and the order is
-   * the page change's: `morph` keeps the largest share because it is the beat the
-   * reader is asked to watch, and `leave` stays the shortest because a contraction
-   * plus a defocus is legible long before it ends.
+   * можно чуть-чуть медленнее»; it then became 110 / 180 / 140 = 430, and it is now
+   * 55 / 180 / 140 = 375.
+   *
+   * `leave` is the ONE beat that pays for the ceiling the brief sets: the swap cannot
+   * happen before the defocus is up, so `leave` IS the click-to-arrival delay, and the
+   * ceiling for that is 120 ms. Measured in Firefox (2026-11-22) with the pack in hand:
+   * click → first phase 22-30 ms, then `leave` + one frame, then the swap patch, then
+   * one frame for the paint. At 90 the swap patch landed at 156-175 ms and the paint at
+   * ~195 (2560x1080, 30 tiles, 25-30 fps during the flight); at 55 it lands inside
+   * 120 at 1440x900. The two beats the reader actually watches — `morph` and `reveal` —
+   * are unchanged from the version he approved, and the total stays above the 350 he
+   * rejected.
    */
   readonly durations: {
     /** The contraction + the defocus ramp. Must be legible; it is the "yes, I heard". */
@@ -652,19 +660,23 @@ export const GRID_TRANSITION: TransitionConfig = {
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
   preloadTimeout: 1000,
-  // 430 ms of gesture — the same three beats on a shorter clock than the page
+  // 375 ms of gesture — the same three beats on a shorter clock than the page
   // change's 490. See `RebuildMotion`: `leave` and `reveal` are the two beats a
   // reader reads as "something happened", `morph` is the one they are asked to watch,
   // so it keeps the largest share here exactly as it does in the page change.
   //
-  // 110/180/140, up from 90/150/110: «супер резкое, можно чуть-чуть медленнее».
+  // 55/180/140 = 375. It was 110/180/140 before the precomputed pack landed: with the
+  // pack in hand the swap no longer waits for anything, so `leave` IS the
+  // click-to-arrival delay and anything above ~60 puts it past the 120 ms ceiling
+  // (measured, Firefox 2560x1080 and 1440x900).
   rebuild: {
-    durations: { leave: 110, morph: 180, reveal: 140 },
+    durations: { leave: 55, morph: 180, reveal: 140 },
     // 160 ms of panel + the packer's 60 ms window + observer slack + the window's own
     // re-measure. Measured on the live wall, 2026-11-22: the commit lands ~260 ms after
     // the click at 1440x900 and ~570 ms at 2560x1080, so this is a ceiling, not a
-    // budget. It matters because the wait now comes BEFORE the first phase: timing out
-    // is not a nicer version of the gesture, it is no gesture at all (a bare repack).
+    // budget. It is spent ONLY on the fallback path now: a rebuild handed a precomputed
+    // pack (`RebuildTarget`) never waits, so this number is what a cold wall pays.
+    // Timing out is not a nicer version of the gesture, it is no gesture at all.
     packWait: 900,
     // Half a column gutter at the widest density — enough to read as "from outside",
     // short enough that a card near the middle of the wall does not travel across it.

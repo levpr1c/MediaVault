@@ -47,6 +47,7 @@ import {
   rearrangedPlacement,
   type GridTransition,
   type OnScreenFrame,
+  type RebuildTarget,
 } from '../mediavault/views/gallery/core/transition/use-grid-transition'
 import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
 import type { GalleryFile } from '../mediavault/views/gallery/core/types'
@@ -246,6 +247,7 @@ interface Harness {
 async function mountFlight(
   config: Parameters<typeof useGridTransition>[0]['config'],
   initial: readonly Placement[] = packAt(0),
+  extra?: { readonly refreshTarget?: (target: RebuildTarget) => RebuildTarget | null },
 ): Promise<Harness> {
   const placements = shallowRef<readonly Placement[]>(initial)
   const items = ref<readonly GalleryFile[]>(Array.from({ length: 10 }, (_, i) => file(i)))
@@ -270,6 +272,7 @@ async function mountFlight(
           page,
           config,
           frame: () => frame.value,
+          refreshTarget: extra?.refreshTarget,
         })
         created.push(flight)
         return () => h('div', { ref: (el: unknown) => { containerRef.value = el as HTMLElement } })
@@ -467,6 +470,179 @@ describe('useGridTransition().rebuild() — the pack first, then the three phase
     placements.value = packAt(0, 80)
     await waitFor(() => flight.phase.value === 'morph')
     expect(flight.busy.value).toBe(true)
+  })
+})
+
+describe('the pack in hand — a rebuild that does not wait for the packer', () => {
+  /** The alternative pack `useGridLayout` would hand over: the toggled width's own pack. */
+  function target(placements: readonly Placement[], width: number, delta: number): RebuildTarget {
+    return { width, delta, placements, height: 1000 }
+  }
+
+  it('opens the first phase on the click — NOT after the packer', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    const alt = packAt(0, 80)
+    const atStart = placements.value
+
+    void flight.rebuild(target(alt, 1476, 276))
+    await nextTick()
+    // `busy` on the click's frame, so the wall can snapshot what is on screen while the
+    // OLD pack is still the one on screen.
+    expect(flight.busy.value).toBe(true)
+    expect(flight.kind.value).toBe('rebuild')
+    await nextTick()
+    // ── THE POINT OF THE WHOLE EXERCISE ────────────────────────────────────────
+    // The packer has said nothing (`placements` is the same array) and `leave` is
+    // already running. Before this, the phase could not open until the commit.
+    expect(placements.value).toBe(atStart)
+    expect(flight.phase.value).toBe('leave')
+    await waitFor(() => flight.phase.value === 'idle')
+  })
+
+  it('decides the per-tile flags from the pack in hand, before anything is painted', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await waitFor(() => flight.phase.value === 'leave')
+    const leaving = flight.slots.value
+    // The first row keeps its column and its y = 0, so it is not touched at all.
+    expect(leaving[0]?.changed).toBe(false)
+    expect(leaving[0]?.blurSrc).toBeNull()
+    // Row two lost its place: defocused in place.
+    expect(leaving[2]?.changed).toBe(true)
+    expect(leaving[2]?.blurSrc).not.toBeNull()
+    // …and it is still drawn in the OLD box: `leave` runs on the pack on screen.
+    expect(leaving[2]?.placement.width).toBe(100)
+    await waitFor(() => flight.phase.value === 'idle')
+  })
+
+  it('writes the PRECOMPUTED pack at the swap and lands wearing it', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await waitFor(() => flight.phase.value === 'morph')
+    // The wall is wearing the alternative pack while the packer still has not committed.
+    expect(flight.slots.value[0]?.placement.width).toBe(80)
+    expect(flight.wallHeight.value).toBe(1000)
+    await waitFor(() => flight.phase.value === 'idle')
+    expect(flight.slots.value[0]?.placement.width).toBe(80)
+    expect(flight.busy.value).toBe(false)
+  })
+
+  it('AUDITS the packer’s verdict: same pack, no second gesture and nothing moves', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    const alt = packAt(0, 80)
+    void flight.rebuild(target(alt, 1476, 276))
+    await waitFor(() => flight.phase.value === 'morph')
+    // The commit lands during the gesture — measured: ~220ms after the click at 1440x900.
+    placements.value = alt
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+
+    expect(flight.audit.value).not.toBeNull()
+    expect(flight.audit.value!.source).toBe('precomputed')
+    expect(flight.audit.value!.agreed).toBe(true)
+    expect(flight.audit.value!.maxDeltaPx).toBe(0)
+    expect(flight.slots.value.every((slot) => slot.placement.width === 80)).toBe(true)
+    // No second flight: the landing released the wall instead of replays the gesture.
+    expect(flight.phase.value).toBe('idle')
+  })
+
+  it('AUDITS a disagreement and adopts the real pack in ONE frame, with no phases', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await waitFor(() => flight.phase.value === 'morph')
+    // The packer disagrees — a caption that gained a line at the toggled width.
+    placements.value = packAt(0, 60)
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+
+    expect(flight.audit.value!.agreed).toBe(false)
+    expect(flight.audit.value!.maxDeltaPx).toBeGreaterThan(0.5)
+    // `snap()`: the wall is standing in the packer's boxes, and no phase was played to
+    // get there — the flight already landed.
+    expect(flight.slots.value[0]?.placement.width).toBe(60)
+    expect(flight.phase.value).toBe('idle')
+  })
+
+  it('keeps the audit armed for a commit that arrives AFTER the flight (the 2560px case)', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+    // Measured at 2560x1080: the commit lands ~570ms after the click, i.e. after a
+    // ~410ms gesture. The verdict is `null` until the packer has spoken…
+    expect(flight.audit.value!.agreed).toBeNull()
+    expect(flight.slots.value[0]?.placement.width).toBe(80)
+
+    placements.value = packAt(0, 80)
+    await nextTick()
+    expect(flight.audit.value!.agreed).toBe(true)
+    await nextTick()
+    expect(flight.slots.value[0]?.placement.width).toBe(80)
+  })
+
+  it('re-packs the target in the swap frame when the caller asks (the caption settle)', async () => {
+    const calls: number[] = []
+    mounted = await mountFlight(FAST, packAt(0), {
+      refreshTarget: (t: RebuildTarget) => {
+        calls.push(t.width)
+        return { ...t, placements: packAt(0, 70), height: 900 }
+      },
+    })
+    const { flight } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await waitFor(() => flight.phase.value === 'morph')
+    // Called ONCE, with the width that was carried across the click — not with a fresh
+    // reading of a sidebar that has already moved.
+    expect(calls).toEqual([1476])
+    expect(flight.slots.value[0]?.placement.width).toBe(70)
+    expect(flight.wallHeight.value).toBe(900)
+    await waitFor(() => flight.phase.value === 'idle')
+  })
+
+  it('plays NOTHING under reduced motion, and still writes the pack in one frame', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }))
+    mounted = await mountFlight(FAST)
+    const { flight } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    const seen: string[] = []
+    const started = Date.now()
+    while (Date.now() - started < 200) {
+      seen.push(flight.phase.value)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(new Set(seen), `phases seen: ${[...new Set(seen)].join(', ')}`).toEqual(new Set(['idle']))
+    expect(flight.busy.value).toBe(false)
+    expect(flight.slots.value[0]?.placement.width).toBe(80)
+    expect(flight.slots.value.every((slot) => slot.blurSrc === null)).toBe(true)
+    expect(flight.slots.value.every((slot) => slot.enteredFrom === null)).toBe(true)
+  })
+
+  it('FALLS BACK to waiting for the packer when no target is given (the cold start)', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    // No argument: the old path, unchanged — `busy` from the click, no phase until the
+    // packer commits. This is what the first ~300ms of a mount still does.
+    void flight.rebuild()
+    await nextTick()
+    expect(flight.busy.value).toBe(true)
+    expect(flight.phase.value).toBe('idle')
+    expect(flight.audit.value).toBeNull()
+    placements.value = packAt(0, 80)
+    await waitFor(() => flight.phase.value === 'leave')
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+    expect(flight.slots.value[0]?.placement.width).toBe(80)
   })
 })
 

@@ -58,6 +58,27 @@
  * wall twice for one collapse. So `fire()` re-measures before it commits and
  * restarts the window if the width has moved on. The detail, and the measurement,
  * are on `fire()` itself.
+ *
+ * ── THE SECOND PACK, PACKED BEFORE IT IS NEEDED ──────────────────────────────
+ * A commit cannot happen while the sidebar's 160ms `width` transition is running —
+ * the gate above, and it is right — so the wall is 200-570ms away from having the
+ * pack the reader just asked for. The gesture that answers the click therefore used
+ * to have nothing to animate until the packer landed: measured at 2560x1080, the
+ * first phase began 444ms after the click.
+ *
+ * {@link GridLayout.altPack} is the answer: the SAME packer, run a second time for
+ * the width the wall would have if the sidebar were toggled — the measured width
+ * plus or minus the sidebar's own column. The size of that column is not guessed
+ * here: it arrives through {@link GridLayoutOptions.altWidthPx}, which the caller
+ * measures off the sidebar element (`ui/use-gallery-sidebar-geometry.ts`), and a
+ * delta of `0` — an unmeasured sidebar, the drawer below the breakpoint — means
+ * there is no alternative pack at all.
+ *
+ * It is recomputed inside {@link recompute}, i.e. on the same debounced cadence as
+ * the live pack and never per observed frame, and it costs one pure arithmetic pass
+ * over the ratios. Nothing here publishes it: `altPack` is a ref the wall reads AT
+ * THE CLICK, and the flight then animates to it while the real pack is still on its
+ * way. Whether the two agree is `use-grid-transition`'s question, not this file's.
  */
 
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
@@ -106,6 +127,16 @@ export const DEFAULT_DEBOUNCE_MS = 200
  * moving by far more than this every frame.
  */
 const STALE_EPSILON_PX = 0.5
+
+/**
+ * Do two placements describe the same box? Used only to keep `altPack`'s object
+ * identity across recomputes that produced identical arithmetic, so the wall's
+ * `watch` on it does not fire for a pack nothing changed.
+ */
+function samePlacement(a: Placement | undefined, b: Placement | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.column === b.column
+}
 
 /** Everything {@link computeGridGeometry} needs. `containerWidth` is a CSS-pixel measurement. */
 export interface GridGeometryInput {
@@ -280,6 +311,17 @@ export interface GridLayoutOptions {
    * on the spot instead of waiting for a resize to notice.
    */
   readonly extraHeights?: Ref<readonly number[]>
+  /**
+   * SIGNED pixels between the width the wall has and the width it would have after a
+   * sidebar toggle: `+column` while the panel is open (collapsing hands the wall the
+   * column back), `-column` while it is collapsed, `0` when there is no column to hand
+   * over at all — the drawer below the breakpoint, a sidebar nothing has measured yet.
+   *
+   * A GETTER rather than a `Ref` because the caller measures an element: the value is
+   * read once per commit, exactly like {@link recompute}'s own width, and never on a
+   * frame of the panel's transition.
+   */
+  readonly altWidthPx?: () => number
 }
 
 export interface GridLayout {
@@ -314,6 +356,41 @@ export interface GridLayout {
    * `placements`, measured and coalesced, so no second opinion about geometry exists.
    */
   readonly resizeTick: Ref<number>
+  /**
+   * THE PACK THE WALL WOULD WEAR IF THE SIDEBAR WERE TOGGLED — computed on the live
+   * pack's own cadence, from the measured column in {@link GridLayoutOptions.altWidthPx}.
+   *
+   * `null` until a column has been measured (the cold start: a wall that has just
+   * mounted has no reading yet), below the breakpoint, and on any wall whose caller
+   * passes no delta. A `null` here is not an error — it is the signal the wall reads to
+   * fall back to the old path, which waits for the packer and therefore has nothing to
+   * animate until it lands.
+   *
+   * It is a PACK, not a preview: the same `Placement` objects the packer would publish,
+   * for `width` (which {@link GridAltPack} carries, because the flight has to keep
+   * packing for that width after the sidebar has already moved).
+   */
+  readonly altPack: Ref<GridAltPack | null>
+  /**
+   * The geometry for an ARBITRARY width, from the current inputs, with no publishing.
+   *
+   * The flight uses it in the swap frame: the caption heights of the toggled wall are
+   * measured there, in the same unpainted frame, so the pack that first paints is the
+   * measured one and the wall does not earn a second, unexplained move 60ms later. Same
+   * arithmetic as the live pack — one packer, no second opinion.
+   */
+  readonly packForWidth: (width: number) => GridGeometry
+}
+
+/** See {@link GridLayout.altPack}. */
+export interface GridAltPack {
+  /** The width this pack was computed for — `observed + delta`, never a guess. */
+  readonly width: number
+  /** Signed px between {@link GridAltPack.width} and the observed width. */
+  readonly delta: number
+  readonly columns: number
+  readonly height: number
+  readonly placements: readonly Placement[]
 }
 
 /**
@@ -333,6 +410,7 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
   const placements = shallowRef<readonly Placement[]>([])
   const objectFit = ref<Fit>('cover')
   const resizeTick = ref(0)
+  const altPack = shallowRef<GridAltPack | null>(null)
 
   /**
    * Has this element been measured once? The observer's FIRST delivery repeats the
@@ -367,22 +445,75 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
       schedule()
       return
     }
-    const geometry = computeGridGeometry({
+    const geometry = packForWidth(measuredWidth)
+    columns.value = geometry.columns
+    colWidth.value = geometry.colWidth
+    containerHeight.value = geometry.containerHeight
+    placements.value = geometry.placements
+    objectFit.value = geometry.objectFit
+    publishAlt(measuredWidth)
+    stampContainer(geometry.columns)
+    announceRecompute()
+  }
+
+  /**
+   * The pack for any width, from the CURRENT inputs. `containerWidth` is sanitised by
+   * {@link computeGridGeometry} itself, so a `0` or a `NaN` degrades to one column
+   * instead of reaching a style string.
+   */
+  function packForWidth(width: number): GridGeometry {
+    return computeGridGeometry({
       ratios: options.ratios.value,
-      containerWidth: measuredWidth,
+      containerWidth: width,
       gridMode: options.gridMode.value,
       targetWidth: targetWidth.value,
       fit: options.fit.value,
       gap: options.gap,
       extraHeights: options.extraHeights?.value,
     })
-    columns.value = geometry.columns
-    colWidth.value = geometry.colWidth
-    containerHeight.value = geometry.containerHeight
-    placements.value = geometry.placements
-    objectFit.value = geometry.objectFit
-    stampContainer(geometry.columns)
-    announceRecompute()
+  }
+
+  /**
+   * Pack the alternative width — on the LIVE commit's cadence, never per observed
+   * frame, and never while the width is still moving (which is why it is called from
+   * {@link recompute} and nowhere else).
+   *
+   * A delta of `0` CLEARS the pack rather than packing the live width twice: the wall
+   * reads `null` as "fall back to waiting for the packer", and a pack that is merely a
+   * copy of the live one would make the difference between "precomputed" and "not yet
+   * known" invisible to it.
+   */
+  function publishAlt(measuredWidth: number): void {
+    const delta = options.altWidthPx?.() ?? 0
+    if (!Number.isFinite(delta) || delta === 0) {
+      altPack.value = null
+      return
+    }
+    const width = measuredWidth + delta
+    if (!Number.isFinite(width) || !(width > 0)) {
+      altPack.value = null
+      return
+    }
+    const geometry = packForWidth(width)
+    const previous = altPack.value
+    if (
+      previous !== null &&
+      previous.width === width &&
+      previous.delta === delta &&
+      previous.columns === geometry.columns &&
+      previous.height === geometry.containerHeight &&
+      previous.placements.length === geometry.placements.length &&
+      previous.placements.every((placement, index) => samePlacement(placement, geometry.placements[index]))
+    ) {
+      return
+    }
+    altPack.value = {
+      width,
+      delta,
+      columns: geometry.columns,
+      height: geometry.containerHeight,
+      placements: geometry.placements,
+    }
   }
 
   /**
@@ -565,5 +696,5 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
     () => recompute(pendingWidth),
   )
 
-  return { containerRef, columns, colWidth, containerHeight, placements, objectFit, resizeTick }
+  return { containerRef, columns, colWidth, containerHeight, placements, objectFit, resizeTick, altPack, packForWidth }
 }

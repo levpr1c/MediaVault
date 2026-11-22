@@ -46,7 +46,12 @@ import { deformStepFor, deformVectorFor } from '../core/transition/grid-transiti
 import { useGridLayout } from '../core/layout/use-grid-layout'
 import { runWhenIdle, warmIdle } from '../core/transition/preload-media'
 import { useGridTransition } from '../core/transition/use-grid-transition'
-import type { OnScreenFrame, TransitionPhase, TransitionSlot } from '../core/transition/use-grid-transition'
+import type {
+  OnScreenFrame,
+  RebuildTarget,
+  TransitionPhase,
+  TransitionSlot,
+} from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
 import { blurUrl } from '../core/data/media'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
@@ -57,6 +62,7 @@ import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
 import { galleryCaptionLinesFor, useGalleryCardStyle } from './use-gallery-card-style'
+import { sidebarToggleDelta } from './use-gallery-sidebar-geometry'
 import { t } from './gallery-i18n'
 
 const store = useGalleryStore()
@@ -321,7 +327,16 @@ function stripHeightFor(path: string): number | undefined {
  */
 watch([() => store.density, () => store.paged[0]?.path], () => invalidateCaptions(), { flush: 'pre' })
 
-const { containerRef, columns, containerHeight, placements, objectFit, resizeTick } = useGridLayout({
+const {
+  containerRef,
+  columns,
+  containerHeight,
+  placements,
+  objectFit,
+  resizeTick,
+  altPack,
+  packForWidth,
+} = useGridLayout({
   ratios,
   gridMode: computed(() => store.gridMode),
   density: computed(() => store.density),
@@ -337,11 +352,24 @@ const { containerRef, columns, containerHeight, placements, objectFit, resizeTic
    *
    * И ГЛАВНОЕ: окно больше не решает, КОГДА НАЧИНАЕТСЯ ПЕРЕСТРОЙКА. Пачка приезжает
    * после того, как ширина остановилась (измерено: ~260 мс после клика, и это
-   * правильно — боксы нельзя писать на глазок), и полёт ждёт её: только она говорит,
-   * какие карточки действительно перестроились (см. блок ниже). Задержка читается как
-   * ход панели, а не как пауза, — 160 мс её анимации всё это время на экране.
+   * правильно — боксы нельзя писать на глазок), и полёт ждёт её ТОЛЬКО когда второй
+   * пачки нет (`altPack` ниже). С ней жест начинается на самом клике.
    */
   debounceMs: 60,
+  /**
+   * ── ВТОРАЯ ПАЧКА: ШИРИНА, КОТОРУЮ СТЕНА ПОЛУЧИТ, КОГДА ПАНЕЛЬ УЕДЁТ ─────────
+   * Владелец, 2026-11-22: «Можно держать справа уже готовые части грида — сайдбар
+   * занимает известную ширину, можно заранее знать размер карточек справа; при
+   * нажатии эта шерня выдвигается, а то, что перестраивается, блюрится.» Так и
+   * сделано: упаковщик вызывается второй раз для `observedWidth ± column`, где
+   * колонка ИЗМЕРЕНА у сайдбара (`use-gallery-sidebar-geometry.ts`), а не угадана и
+   * не взята из вьюпорта.
+   *
+   * 0 (панель ещё не измерена, или это дровер ниже 599.98px, который ширины стене не
+   * отдаёт) означает «второй пачки нет» — и тогда полёт идёт старым путём, ожидая
+   * упаковщик. Это и есть холодный старт: первые кадры после монтирования.
+   */
+  altWidthPx: sidebarToggleDelta,
 })
 
 /**
@@ -352,20 +380,41 @@ const { containerRef, columns, containerHeight, placements, objectFit, resizeTic
  * блюриться должны фотографии, которые МЕНЯЮТСЯ. Всё ещё есть эффект, как будто
  * карточки на игральной доске передвигаются — мне он не нужен.»
  *
- * Теперь это ВЗГЛЯД пагинации без её полёта: пока панель едет, полёт ждёт пачку;
- * как только пачка известна, изменившиеся карточки (те, что потеряли своё место в
- * упаковке — `rearrangedPlacement`) получают ту же выпеченную размытость, что и при
- * смене страницы, пачка пишется под ней одним кадром, и карточки просто оказываются
- * в новых боксах. Карточка, которая своего места не потеряла, не получает ничего:
- * ни слоя, ни сокращения, ни transform — она пиксель-в-пиксель та же всё время
- * жеста. Логика пачки и флагов — в `use-grid-transition.rebuild()`.
+ * Теперь это ВЗГЛЯД пагинации без её полёта: изменившиеся карточки (те, что потеряли
+ * своё место в упаковке — `rearrangedPlacement`) получают ту же выпеченную
+ * размытость, что и при смене страницы, пачка пишется под ней одним кадром, и
+ * карточки просто оказываются в новых боксах. Карточка, которая своего места не
+ * потеряла, не получает ничего: ни слоя, ни сокращения, ни transform — она
+ * пиксель-в-пиксель та же всё время жеста. Логика пачки и флагов — в
+ * `use-grid-transition.rebuild()`/`rebuildToTarget()`.
  *
- * `flush: 'sync'` на дискретных — чтобы `busy` (а с ним и снимок «что было на
- * экране») встал ДО пересчёта упаковщика.
+ * ГДЕ ЖДАТЬ БОЛЬШЕ НЕЧЕГО. До этого прохода полёт начинался только после того, как
+ * ширина остановилась и упаковщик отдал пачку: панель 160 мс + окно 60 мс, отсюда
+ * 444 мс до первой фазы. С `altPack` пачка уже есть — она посчитана для ширины, в
+ * которую стена едет, — так что тумблер начинает жест на своём же кадре. Дискретные
+ * изменения (плотность, режим сетки) пачки на руках не имеют и идут старым путём,
+ * как и холодный старт.
  *
- * САМИ ТРИГГЕРЫ — ниже, сразу после `useGridTransition`: `<script setup>` исполняется
- * сверху вниз, и подписка выше бросила бы на TDZ (`rebuild` ещё не существует).
+ * `flush: 'sync'` — чтобы `busy` (а с ним и снимок «что было на экране») встал ДО
+ * пересчёта упаковщика. САМИ ТРИГГЕРЫ — ниже, сразу после `useGridTransition`:
+ * `<script setup>` исполняется сверху вниз, и подписка выше бросила бы на TDZ
+ * (`rebuild` ещё не существует).
  */
+
+/**
+ * Do two packs place every card in the same box? The one question `refreshTarget` asks
+ * before it decides that the swap frame has nothing to correct.
+ */
+function samePlacedBoxes(a: readonly Placement[], b: readonly Placement[]): boolean {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index++) {
+    const left = a[index]
+    const right = b[index]
+    if (left === undefined || right === undefined) return false
+    if (left.x !== right.x || left.y !== right.y || left.width !== right.width || left.height !== right.height) return false
+  }
+  return true
+}
 
 /**
  * Template refs are auto-unwrapped in `<script setup>`, so binding `:ref`
@@ -398,19 +447,68 @@ const flight = useGridTransition({
   // the long wave the pictures depart on (`deform.step`, clamped); in `veil` it is
   // the 5 ms replacement tap (`swapStagger`).
   waveMs: () => waveStep.value * Math.max(0, visibleRanks.value.size - 1),
+  // THE SWAP FRAME'S RE-PACK of a precomputed target. The target was packed before the
+  // panel moved, from the caption heights of the wall the reader was looking at; those
+  // re-wrap at the toggled width, and `below` reserves the MEASURED strip height, so one
+  // chip that gains a line is 18px. The flight calls this between the settle and the
+  // `morph` flip — two microtasks, no paint — and the pack that first paints is then the
+  // measured one, exactly as a page change's is.
+  //
+  // The WIDTH is the target's own, carried across the click: asking the sidebar again
+  // would describe the state it has already left.
+  refreshTarget: (target) => {
+    const pack = packForWidth(target.width)
+    // A pack that is bit-for-bit the one already in hand is NOT a correction: in the two
+    // overlay card styles there is no caption band at all (`extraHeights` is the frozen
+    // empty array), so the re-pack is arithmetic over the same inputs and re-patching
+    // thirty tiles with identical numbers is a second full flush inside the swap frame
+    // for nothing. `below` is the case this exists for, and there the numbers differ.
+    if (pack.containerHeight === target.height && samePlacedBoxes(pack.placements, target.placements)) {
+      return null
+    }
+    return { ...target, placements: pack.placements, height: pack.containerHeight }
+  },
 })
 
 const { slots, wallHeight, busy, phase, vars: transitionVars, motion, kind, config } = flight
 
 /**
- * THE REBUILD'S TWO TRIGGERS. Both land here rather than next to the layout call
- * because `flight` has to exist first — see the note left beside `debounceMs`.
+ * ── ПЕРЕСТРОЙКА: ПАЧКА УЖЕ В РУКАХ ───────────────────────────────────────────
+ * Здесь был `data-rebuild`: стена гасла до 25 % на 90 мс. Потом — тот же полёт, что
+ * у пагинации, и он ЖДАЛ упаковщик: панель едет 160 мс, окно упаковщика ещё 60, и
+ * только потом начиналась первая фаза. Замер владельца (2560x1080, 30 плиток,
+ * 10→11 колонок): первая фаза через **444 мс** после клика — «появляются через
+ * полсекунды после того, как я нажал».
  *
- * A REBUILD IS NOT A PAGE CHANGE, and it is not a veil either: it is the same flight
- * on the shorter clock the config owns. The click's own frame is when the wall takes
- * its snapshot and starts waiting for the packer; the phases begin once the pack says
- * which cards were rearranged. See `use-grid-transition.rebuild()`.
+ * Теперь у полёта есть ПАЧКА: `useGridLayout.altPack` считает её ЗАРАНЕЕ, для ширины
+ * `observedWidth ± column`, и `rebuild(target)` начинает `leave` на самом клике.
+ * Дальше — как раньше: изменившиеся (те, что потеряли своё место в упаковке —
+ * `rearrangedPlacement`) получают ту же выпеченную размытость, что и при смене
+ * страницы, пачка пишется под ней, карточки не едут. Карточка, которая своего места
+ * не потеряла, не получает ничего. Логика пачки и флагов — в
+ * `use-grid-transition.rebuild()`/`rebuildToTarget()`.
+ *
+ * ТРИГГЕРЫ. Тумблер сайдбара — единственный, у кого пачка может быть на руках, и
+ * `flush: 'sync'` тут не оптимизация: `altPack` ещё описывает состояние ДО клика
+ * (стор флипается в обработчике, DOM ещё не переставлен), а `busy` встаёт до первого
+ * пересчёта упаковщика. Если пачки нет (холодный старт, дровер), сработает
+ * `resizeTick` — старый путь, ожидание упаковщика.
  */
+function altTarget(): RebuildTarget | undefined {
+  const alt = altPack.value
+  if (alt === null) return undefined
+  return { width: alt.width, delta: alt.delta, placements: alt.placements, height: alt.height }
+}
+
+watch(
+  () => store.sidebarOpen,
+  () => {
+    const target = altTarget()
+    if (target !== undefined) void flight.rebuild(target)
+  },
+  { flush: 'sync' },
+)
+
 watch(resizeTick, () => void flight.rebuild(), { flush: 'pre' })
 watch([() => store.density, () => store.gridMode], () => void flight.rebuild(), { flush: 'sync' })
 

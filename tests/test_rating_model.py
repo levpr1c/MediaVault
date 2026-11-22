@@ -323,9 +323,15 @@ def _model_ok(monkeypatch) -> None:
                                  'model_dir': '/x', 'hint': '', 'reason': ''})
 
 
-def _rows_of(rows: list[tuple[str, str, str]]):
-    async def _fake(force: bool = False, limit: int = 0) -> list[tuple[str, str, str]]:
-        return list(rows)
+def _rows_of(rows):
+    """Фейк очереди. Строки можно давать 3-tuple — override допишется пустым.
+
+    `_load_rows` отдаёт (path, tags, kind, override) с 2026-11-22: таблица
+    `rating_override` читается вместе с очередью. Третий элемент оставлен
+    необязательным, чтобы старые тесты не переписывались ради формы кортежа.
+    """
+    async def _fake(force: bool = False, limit: int = 0):
+        return [(r[0], r[1], r[2], r[3] if len(r) > 3 else '') for r in rows]
 
     return _fake
 
@@ -432,6 +438,32 @@ async def test_unknown_keeps_the_row_in_the_queue_and_writes_gap(media_files, mo
     assert status['errors'] == 0
 
 
+async def test_owner_override_wins_over_every_rule(media_files, monkeypatch):
+    """`rating_override` проверяется ПЕРВОЙ — до реестра, модели и детектора.
+
+    Ради этого таблица и существует: на четырёх файлах владельца (2026-11-22)
+    правила дают противоположный ответ — модель и детектор молчат, а он видит
+    порно. Ни теги, ни модель, ни детектор их не различают, поэтому решение
+    хранится по пути и переживает переразметку.
+    """
+    _seed([('1.jpg', 'nude', 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows',
+                        _rows_of([(f'{_PREFIX}1.jpg', 'nude', 'art', 'sensitive')]))
+
+    def _explode(*_a, **_kw):
+        raise AssertionError('override должен решать до модели')
+
+    monkeypatch.setattr(rating_model, 'classify_file', _explode)
+    _model_ok(monkeypatch)
+
+    await job.start(limit=0, mode='model', force=True, trigger='manual')
+    await job._task
+
+    stored = _stored('1.jpg')
+    # `nude` дал бы explicit, но решение владельца — sensitive.
+    assert stored['rating'] == 'sensitive'
+
+
 async def test_registry_is_confirmed_when_the_model_agrees(media_files, monkeypatch):
     """Шаг проверки (2026-11-22): тег сработал, модель ТОЖЕ говорит r18 → explicit.
 
@@ -474,6 +506,29 @@ async def test_registry_is_overruled_when_model_and_detector_see_nothing(media_f
     assert stored['raw3'] == 'r15'
 
 
+async def test_through_clothing_tag_is_verified_too(media_files, monkeypatch):
+    """Тег «сквозь одежду» НЕ исключение: нейронка проверяет и его.
+
+    Владелец, 2026-11-22, вторая редакция правила: «если тег 18+ ЕСТЬ, то ВСЁ
+    РАВНО ИДЁТ ДОП ПРОВЕРКА НЕЙРОНКОЙ». Первая версия пропускала эти токены без
+    проверки, и на `Rule34/38371a09…` (модель safe 0.835) файл оставался
+    закрытым, хотя владелец этого не хотел.
+    """
+    tags = 'nipples_visible_through_clothing,nipples'
+    _seed([('3.jpg', tags, 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}3.jpg', tags, 'art')]))
+    _model_ok(monkeypatch)
+    monkeypatch.setattr(rating_model, 'classify_file',
+                        lambda _p: _verdict('safe', 0.84, 0.7))
+
+    await job.start(limit=0, mode='model', force=True, trigger='manual')
+    await job._task
+
+    stored = _stored('3.jpg')
+    assert stored['rating'] == 'general'
+    assert stored['raw3'] == 'safe'
+
+
 async def test_registry_stands_when_the_model_is_undecided(media_files, monkeypatch):
     """Модель не решилась (`unknown`) → реестр сильнее нерешительности, как и был."""
     _seed([('6.jpg', 'nude', 'art', '', '')])
@@ -487,32 +542,6 @@ async def test_registry_stands_when_the_model_is_undecided(media_files, monkeypa
 
     stored = _stored('6.jpg')
     assert stored['rating'] == 'explicit'
-
-
-async def test_through_clothing_tag_skips_the_verification(media_files, monkeypatch):
-    """Тег СКВОЗЬ ОДЕЖДУ проверить нечем: модель не зовут вовсе.
-
-    `nipples_visible_through_clothing` описывает состояние одежды — кожи не
-    видно, детектор промолчит, модель скажет r15. Если пустить такой тег через
-    проверку, правило отменит само себя и файл откроется. Поэтому он в
-    `VERIFICATION_IMMUNE_TAGS` и решает сам (просьба владельца 2026-11-22).
-    """
-    tags = 'nipples_visible_through_clothing,3d'
-    _seed([('7.jpg', tags, 'art', '', '')])
-    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}7.jpg', tags, 'art')]))
-    _model_ok(monkeypatch)
-
-    def _explode(_p):
-        raise AssertionError('непроверяемый тег не должен звать модель')
-
-    monkeypatch.setattr(rating_model, 'classify_file', _explode)
-
-    await job.start(limit=0, mode='model', force=True, trigger='manual')
-    await job._task
-
-    stored = _stored('7.jpg')
-    assert stored['rating'] == 'explicit'
-    assert stored['raw3'] is None
 
 
 async def test_rerun_overwrites_every_column(media_files, monkeypatch):

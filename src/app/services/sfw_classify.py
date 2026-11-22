@@ -56,6 +56,7 @@ RATING_CLASSES: tuple[str, ...] = ('general', 'sensitive', 'questionable', 'expl
 
 SOURCE_MODEL = 'model'
 SOURCE_TAGS = 'tags'
+SOURCE_OVERRIDE = 'override'
 INSTALL_HINT = 'uv sync --extra tagger'
 
 _DOWNLOAD_CHUNK = 1 << 20
@@ -76,6 +77,8 @@ REASON_REGISTRY = 'registry'
 REASON_REGISTRY_CONFIRMED = 'registry_confirmed'
 #: Реестр сработал, но модель и детектор обнажённости не видят — вердикт понижен.
 REASON_REGISTRY_OVERRULED = 'registry_overruled'
+#: Вердикт пришёл из таблицы решений владельца, минуя все правила.
+REASON_OVERRIDE = 'owner_override'
 
 # ── Состояние рантайма (загружается лениво, один раз на процесс) ─────────────
 

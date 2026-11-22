@@ -369,9 +369,10 @@ class TestDowngradeRemovesIndexes:
         # (ix_comic_pages_file_path), d4f1a8c93b57 (post_date/post_id),
         # f1a7c3d90e42 (artist_feeds), a83f5d1c9e70 (content_kind),
         # c3e8a51d7b90 (artist_feeds.kind), b5f7c2d8a130 (pipeline_state +
-        # file_model_tags) и e7c41b9d5a23 (content_rating3 + уверенность) —
-        # чтобы снять индексы, откатываемся на 14 шагов.
-        command.downgrade(cfg, '-14')
+        # file_model_tags), e7c41b9d5a23 (content_rating3 + уверенность) и
+        # a7d3e1f60c92 (rating_override) — чтобы снять индексы, откатываемся на
+        # 15 шагов. Число растёт с КАЖДОЙ новой head выше c7e3a9f1b2d4.
+        command.downgrade(cfg, '-15')
 
         conn = sqlite3.connect(perf_db)
         idx_names = {

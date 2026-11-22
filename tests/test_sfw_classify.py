@@ -408,15 +408,20 @@ def _explode(*args, **kwargs):
     raise AssertionError('tagger_status must not run when there is nothing to classify')
 
 
-def _rows_of(rows: list[tuple[str, str, str]]):
-    async def _fake(force: bool = False, limit: int = 0) -> list[tuple[str, str, str]]:
-        return list(rows)
+def _rows_of(rows):
+    """Фейк очереди. 3-tuple достаточно: override дописывается пустым.
+
+    `_load_rows` отдаёт (path, tags, kind, override) с 2026-11-22 — четвёртым
+    элементом идёт решение владельца из `rating_override`.
+    """
+    async def _fake(force: bool = False, limit: int = 0):
+        return [(r[0], r[1], r[2], r[3] if len(r) > 3 else '') for r in rows]
 
     return _fake
 
 
-async def _three_missing_rows(force: bool = False, limit: int = 0) -> list[tuple[str, str, str]]:
-    return [(f'{_JOB_PREFIX}{index}.jpg', '', '') for index in range(3)]
+async def _three_missing_rows(force: bool = False, limit: int = 0):
+    return [(f'{_JOB_PREFIX}{index}.jpg', '', '', '') for index in range(3)]
 
 
 # ── Память: слишком большой кадр не должен ронять процесс ────────────────────

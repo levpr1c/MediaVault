@@ -60,18 +60,16 @@
    into the column as the column closes. A custom property is not animatable, so
    the class flip changes `--gsb-column` instantly and the `width` that reads it
    is what animates; that is the same mechanism the pre-overlay version of this
-   160 мс, не 350 (владелец, 2026-11-22: «она заторможенная»). Прежние 350 мс
-   читались как медленные сами по себе, а together с 200-мс дебаунсом стены давали
-   ~550 мс до перестройки — полсекунды, в которые не происходит ничего. Теперь
-   панель проезжает за 160, стена ждёт 90 (`debounceMs` в `GalleryGrid.vue`) и
-   пересчитывается под затемнением `data-rebuild`.
-
    file used, and it is why the transition below is on `width` and not on the
    variable.
 
-   `pointer-events: none` on the box and `auto` on the card inside it: the column
-   is the full row height and the card hugs its content, so the empty box below
-   the card would swallow every click that landed in it. */
+   160 мс, не 350 (владелец, 2026-11-22: «она заторможенная»). Прежние 350 мс
+   читались как медленные сами по себе, а вместе с 200-мс дебаунсом стены давали
+   ~550 мс до перестройки — полсекунды, в которые не происходит ничего. Теперь
+   панель проезжает за 160, а стена НАЧИНАЕТ свой полёт на кадре, в котором её
+   ширина сдвинулась (`resizeTick` в `GalleryGrid.vue`), то есть под самой панелью:
+   такт сокращён в `grid-transition-config.ts` (`rebuild`), пачка пишется под блюром,
+   и `data-rebuild` с погасанием больше нет. */
 .gv-sidebar {
   --gsb-inset: 16px;
   --gsb-column: calc(260px + var(--gsb-inset));

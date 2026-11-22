@@ -291,6 +291,29 @@ export interface GridLayout {
   readonly placements: Ref<readonly Placement[]>
   /** What the tile's `<img>` should use; the caller writes it into `style.objectFit`. */
   readonly objectFit: Ref<Fit>
+  /**
+   * Bumps ONCE per width observation that actually moved the box, and never for a
+   * height-only delivery or for the first measurement of a mounted element.
+   *
+   * ── WHY THE WALL NEEDS IT ──────────────────────────────────────────────────
+   * A re-layout is not an event the wall can see: the pack is committed 60 ms after the
+   * width has STOPPED moving (`fire()` refuses a width a running transition has not
+   * finished — measured on the live wall, 2026-11-22: 160 ms of panel, then the window,
+   * then the commit at ~260 ms after the click). This counter is the moment the box
+   * STARTED moving: the first observation past the rounding slack, which in Firefox on
+   * a software-rendered box arrived 1–4 frames after the click (85–191 ms, frame time
+   * 33–50 ms there) and is one frame at 60 Hz. It is what lets
+   * `use-grid-transition`'s `rebuild()` open its wait for the packer on the click's own
+   * frame (and mark the wall busy and snapshot what is on screen while the OLD pack is
+   * still the one on screen) instead of starting after the debounce window.
+   *
+   * It does NOT open a phase by itself: the pack decides which cards were rearranged,
+   * so the flight waits for it (`config.rebuild.packWait`) and only then paints.
+   *
+   * It carries no width: it is a tick, not a measurement. The pack still comes from
+   * `placements`, measured and coalesced, so no second opinion about geometry exists.
+   */
+  readonly resizeTick: Ref<number>
 }
 
 /**
@@ -309,6 +332,14 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
   const containerHeight = ref(0)
   const placements = shallowRef<readonly Placement[]>([])
   const objectFit = ref<Fit>('cover')
+  const resizeTick = ref(0)
+
+  /**
+   * Has this element been measured once? The observer's FIRST delivery repeats the
+   * width the template ref already handed us, so a tick there would open a rebuild
+   * flight for a wall that has not moved at all.
+   */
+  let primed = false
 
   const targetWidth: ComputedRef<number> = computed(() => resolveTargetWidth(options.density.value, targetWidths))
 
@@ -318,6 +349,24 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
   let flight: number | null = null
 
   function recompute(measuredWidth: number): void {
+    // ── A PACK IS NEVER PUBLISHED FOR A BOX THAT IS STILL MOVING ──────────────
+    // Measured on the live wall, 2026-11-22 (Firefox, 1440x900, `below`): the
+    // sidebar's 160 ms `width` transition re-wraps every tile's tag strip, the caption
+    // observer delivers the new heights four frames in, and this discrete watcher
+    // repacked the wall for the width it was passing THROUGH — 1322 of an eventual
+    // 1408, published **71 ms** into a collapse that was still running until ~150.
+    // The wall then stood in a 1322-wide pack inside a 1408 box, and the real pack
+    // arrived 160 ms later as a second, unexplained move.
+    //
+    // The `fire()` path already refuses exactly this (a stale width, or a width
+    // transition still running). This is the same rule applied to the OTHER two
+    // writers — the discrete option watcher and the caption map — so every commit goes
+    // through one gate. A refused commit is not lost: `schedule()` guarantees a
+    // `fire()` after the window, and `fire()` re-measures and publishes then.
+    if (isWidthStillMoving()) {
+      schedule()
+      return
+    }
     const geometry = computeGridGeometry({
       ratios: options.ratios.value,
       containerWidth: measuredWidth,
@@ -470,7 +519,15 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
   }
 
   const observer = new ResizeObserver((entries) => {
-    for (const entry of entries) pendingWidth = entry.contentRect.width
+    for (const entry of entries) {
+      const width = entry.contentRect.width
+      // A width-only change, past the rounding slack, and only once the element has
+      // been measured: that is the moment the wall's box started moving, which is the
+      // signal `resizeTick` exists to publish (see `GridLayout.resizeTick`). A height
+      // delivery carries the same width and bumps nothing.
+      if (primed && Math.abs(width - pendingWidth) > STALE_EPSILON_PX) resizeTick.value += 1
+      pendingWidth = width
+    }
     schedule()
   })
 
@@ -487,10 +544,13 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
   // The element arrives via template ref, after setup, so observation follows it.
   watch(containerRef, (element, previous) => {
     if (previous) observer.unobserve(previous)
+    primed = false
     if (!element) return
     pendingWidth = element.clientWidth
     observer.observe(element)
     recompute(pendingWidth)
+    // The first delivery repeats this width; the SECOND is the first real change.
+    primed = true
   })
 
   // Discrete changes land immediately; only resize coalesces.
@@ -505,5 +565,5 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
     () => recompute(pendingWidth),
   )
 
-  return { containerRef, columns, colWidth, containerHeight, placements, objectFit }
+  return { containerRef, columns, colWidth, containerHeight, placements, objectFit, resizeTick }
 }

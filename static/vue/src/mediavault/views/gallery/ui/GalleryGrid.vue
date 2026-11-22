@@ -46,7 +46,7 @@ import { deformStepFor, deformVectorFor } from '../core/transition/grid-transiti
 import { useGridLayout } from '../core/layout/use-grid-layout'
 import { runWhenIdle, warmIdle } from '../core/transition/preload-media'
 import { useGridTransition } from '../core/transition/use-grid-transition'
-import type { TransitionPhase, TransitionSlot } from '../core/transition/use-grid-transition'
+import type { OnScreenFrame, TransitionPhase, TransitionSlot } from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
 import { blurUrl } from '../core/data/media'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
@@ -321,7 +321,7 @@ function stripHeightFor(path: string): number | undefined {
  */
 watch([() => store.density, () => store.paged[0]?.path], () => invalidateCaptions(), { flush: 'pre' })
 
-const { containerRef, columns, containerHeight, placements, objectFit } = useGridLayout({
+const { containerRef, columns, containerHeight, placements, objectFit, resizeTick } = useGridLayout({
   ratios,
   gridMode: computed(() => store.gridMode),
   density: computed(() => store.density),
@@ -333,58 +333,39 @@ const { containerRef, columns, containerHeight, placements, objectFit } = useGri
    * «Она заторможенная, и мне не нравится вот это перемещение карточек». Замер по
    * коду: панель ехала 350 мс, а дебаунс 200 мс ПЕРЕЗАПУСКАЛСЯ на каждом кадре её
    * анимации — стена перестраивалась через ~550 мс после клика: полсекунды тишины,
-   * потом рывок. Панель теперь 160 мс (`GallerySidebar.css`), окно — 90 мс, так что
-   * пересчёт попадает ровно на остановку панели и проходит под затемнением.
+   * потом рывок. Панель теперь 160 мс (`GallerySidebar.css`), окно — 60 мс.
+   *
+   * И ГЛАВНОЕ: окно больше не решает, КОГДА НАЧИНАЕТСЯ ПЕРЕСТРОЙКА. Пачка приезжает
+   * после того, как ширина остановилась (измерено: ~260 мс после клика, и это
+   * правильно — боксы нельзя писать на глазок), и полёт ждёт её: только она говорит,
+   * какие карточки действительно перестроились (см. блок ниже). Задержка читается как
+   * ход панели, а не как пауза, — 160 мс её анимации всё это время на экране.
    */
   debounceMs: 60,
 })
 
 /**
- * ── ПЕРЕСТРОЙКА ПОД ЗАТЕМНЕНИЕМ ─────────────────────────────────────────────
- * Плитки позиционируются абсолютно, поэтому переезд — скачок; видеть его не нужно.
- * На время пересчёта стена гаснет до 25% (90 мс), плитки получают новые боксы, и
- * стена возвращается (120 мс). Только `opacity`: композитор, без layout. `filter:
- * blur()` здесь был бы дороже самого рывка — 90 плиток с гауссом на кадр.
- */
-const rebuilding = ref(false)
-let rebuildTimer: ReturnType<typeof setTimeout> | null = null
-
-watch(
-  () => [store.sidebarOpen, store.density, store.gridMode],
-  () => {
-    rebuilding.value = true
-    if (rebuildTimer !== null) clearTimeout(rebuildTimer)
-    // Страховка: если раскладка почему-то не пересчитается, затемнение всё равно
-    // снимется — «стена осталась полупрозрачной» хуже, чем видимый рывок.
-    rebuildTimer = setTimeout(() => {
-      rebuilding.value = false
-      rebuildTimer = null
-    }, 900)
-  },
-  { flush: 'sync' },
-)
-
-/**
- * Затемнение снимается ПО ФАКТУ, а не по таймеру.
+ * ── ПЕРЕСТРОЙКА: ТРИ ФАЗЫ, НО НИ ОДНА КАРТОЧКА НЕ ЕДЕТ ───────────────────────
+ * Здесь был `data-rebuild`: стена гасла до 25 % на 90 мс. Потом — тот же полёт, что
+ * у пагинации, с переносом каждой изменившейся карточки в новый бокс. Владелец
+ * (2026-11-22) отверг и то, и другое: «Сейчас оно что-то резкое… Всё блюрится — а
+ * блюриться должны фотографии, которые МЕНЯЮТСЯ. Всё ещё есть эффект, как будто
+ * карточки на игральной доске передвигаются — мне он не нужен.»
  *
- * Замер 2026-11-22 в Firefox: колонки пересчитываются через 292 мс после клика,
- * а плитки получают новые боксы через **397** — Vue перерисовывает ~90 плиток
- * отдельным проходом. Фиксированные 230 мс снимали затемнение за 160 мс ДО
- * переезда, то есть ровно тот рывок, который владелец и просил спрятать.
- * Поэтому ждём смену `placements` и держим затемнение ещё 90 мс после неё.
+ * Теперь это ВЗГЛЯД пагинации без её полёта: пока панель едет, полёт ждёт пачку;
+ * как только пачка известна, изменившиеся карточки (те, что потеряли своё место в
+ * упаковке — `rearrangedPlacement`) получают ту же выпеченную размытость, что и при
+ * смене страницы, пачка пишется под ней одним кадром, и карточки просто оказываются
+ * в новых боксах. Карточка, которая своего места не потеряла, не получает ничего:
+ * ни слоя, ни сокращения, ни transform — она пиксель-в-пиксель та же всё время
+ * жеста. Логика пачки и флагов — в `use-grid-transition.rebuild()`.
+ *
+ * `flush: 'sync'` на дискретных — чтобы `busy` (а с ним и снимок «что было на
+ * экране») встал ДО пересчёта упаковщика.
+ *
+ * САМИ ТРИГГЕРЫ — ниже, сразу после `useGridTransition`: `<script setup>` исполняется
+ * сверху вниз, и подписка выше бросила бы на TDZ (`rebuild` ещё не существует).
  */
-watch(placements, () => {
-  if (!rebuilding.value) return
-  if (rebuildTimer !== null) clearTimeout(rebuildTimer)
-  rebuildTimer = setTimeout(() => {
-    rebuilding.value = false
-    rebuildTimer = null
-  }, 150)
-})
-
-onBeforeUnmount(() => {
-  if (rebuildTimer !== null) clearTimeout(rebuildTimer)
-})
 
 /**
  * Template refs are auto-unwrapped in `<script setup>`, so binding `:ref`
@@ -395,13 +376,19 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
 }
 
-const { slots, wallHeight, busy, phase, vars: transitionVars, motion, config } = useGridTransition({
+const flight = useGridTransition({
   containerRef,
   items: computed(() => store.paged),
   placements,
   height: containerHeight,
   page: computed(() => store.page),
   onSettled: settleCaptions,
+  // WHAT WAS ON SCREEN on the pre-flight frame, for the rebuild's one per-tile
+  // question: a card that was NOT visible and whose new box lands in the band is an
+  // arrival and enters from outside the wall. Read once per flight, never at the swap
+  // (the frame it needs is the one before `leave`, which is the only one that is
+  // untransformed).
+  frame: () => flightFrame.value,
   // The wave the flight has to wait out, in milliseconds. Only this component knows
   // which tiles are on screen, so the span is computed here — and read by the flight
   // once per page change, right before it starts waiting on `leave`/`morph`.
@@ -412,6 +399,20 @@ const { slots, wallHeight, busy, phase, vars: transitionVars, motion, config } =
   // the 5 ms replacement tap (`swapStagger`).
   waveMs: () => waveStep.value * Math.max(0, visibleRanks.value.size - 1),
 })
+
+const { slots, wallHeight, busy, phase, vars: transitionVars, motion, kind, config } = flight
+
+/**
+ * THE REBUILD'S TWO TRIGGERS. Both land here rather than next to the layout call
+ * because `flight` has to exist first — see the note left beside `debounceMs`.
+ *
+ * A REBUILD IS NOT A PAGE CHANGE, and it is not a veil either: it is the same flight
+ * on the shorter clock the config owns. The click's own frame is when the wall takes
+ * its snapshot and starts waiting for the packer; the phases begin once the pack says
+ * which cards were rearranged. See `use-grid-transition.rebuild()`.
+ */
+watch(resizeTick, () => void flight.rebuild(), { flush: 'pre' })
+watch([() => store.density, () => store.gridMode], () => void flight.rebuild(), { flush: 'sync' })
 
 /**
  * The phase the predicate reads, bound the moment the flight exists. Everything above
@@ -486,12 +487,30 @@ const visibleRanks = shallowRef<ReadonlyMap<number, number>>(new Map())
  */
 const tileHeights = shallowRef<ReadonlyMap<number, number>>(new Map())
 
+/**
+ * WHAT WAS ON SCREEN on the pre-flight frame — the same sweep, kept as the one
+ * measurement a REBUILD reads.
+ *
+ * The rebuild's per-tile question is "was the reader already watching this card?": a
+ * card that was not, and whose new box lands inside the viewport band, is one the
+ * reflow brought INTO the frame and must enter from outside the wall rather than
+ * appear. Answering it needs the slot → rank map (which the sweep already builds) plus
+ * two numbers: the wall's top in viewport coordinates and the document's client
+ * height. Both are read HERE, on the pre-flight frame, because the swap frame must not
+ * read layout — the flight then tests a new box against the band with addition.
+ *
+ * `null` until the first flight: no flight, no arrival, and a wall that has never
+ * measured must not invent entrances.
+ */
+const flightFrame = shallowRef<OnScreenFrame | null>(null)
+
 function rankVisibleTiles(): void {
   const wall = containerRef.value
   const ranks = new Map<number, number>()
   const heights = new Map<number, number>()
   if (wall !== null) {
     const viewport = document.documentElement.clientHeight
+    const wallTop = wall.getBoundingClientRect().top
     let rank = 0
     wall.querySelectorAll<HTMLElement>('.gv-tile').forEach((tile, index) => {
       const rect = tile.getBoundingClientRect()
@@ -504,6 +523,9 @@ function rankVisibleTiles(): void {
         rank += 1
       }
     })
+    flightFrame.value = { visible: ranks, wallTop, viewportHeight: viewport }
+  } else {
+    flightFrame.value = null
   }
   visibleRanks.value = ranks
   tileHeights.value = heights
@@ -540,7 +562,9 @@ let cancelWarm: (() => void) | null = null
 let warmTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
- * How long after landing the warm burst is allowed to start, in ms.
+ * How long after landing the warm burst is allowed to start, in ms — the number now
+ * lives in `grid-transition-config.ts` (`defocusWarmDelay`) because this file owns no
+ * durations.
  *
  * Measured, not guessed: starting the queue on the landing frame put it inside the
  * same window as the gesture, and the burst's own decodes then showed up as a vsync
@@ -548,10 +572,18 @@ let warmTimer: ReturnType<typeof setTimeout> | null = null
  * with the layer hidden (50.3) and 16 ms worse than the same build with no warm
  * queue at all (34.2). The queue is work for the reader's REST, so it waits until
  * the landing's own re-raster (the backdrops coming back, the pager settling) is
- * over. Below ~300 ms it re-enters the flight's tail; the number is deliberately
- * one fraction of the gesture rather than zero.
+ * over. Below ~300 ms it re-enters the flight's tail.
+ *
+ * ── THE FIRST WARM IS NOT AFTER A LANDING, AND THAT IS THE COLD-PAGE FIX ────
+ * Before the wall has flown there is no landing tail to stay out of, and a reader who
+ * presses a pager in the first second gets a defocus layer with no bitmap under it —
+ * the layer paints nothing, the contraction happens over the card's plate and the swap
+ * is exposed. So the delay only applies AFTER a flight (`hasFlown`); the first pass,
+ * on mount, starts on the next idle callback.
  */
-const DEFOCUS_WARM_DELAY = 400
+function warnDelay(): number {
+  return hasFlown.value ? config.defocusWarmDelay : 0
+}
 
 function cancelDefocusWarm(): void {
   if (warmTimer !== null) {
@@ -584,7 +616,7 @@ function scheduleDefocusWarm(): void {
       })
       cancelWarm = warmIdle(urls)
     })
-  }, DEFOCUS_WARM_DELAY)
+  }, warnDelay())
 }
 
 watch(
@@ -668,6 +700,12 @@ const wallStyle = computed<Record<string, string>>(() => ({
  * size as a `scale` pair relative to the new box. The tile's `morph` animation inverts
  * itself to them and flies home (see THE BOX MORPH in this file's stylesheet).
  *
+ * A REBUILD WRITES NEITHER, and that is the owner's 2026-11-22 correction: a card that
+ * was rearranged by the reflow does not slide from its old box to its new one (the
+ * «карточки на игральной доске» read). `mergeRebuildSlots` never sets `fromPlacement`,
+ * so this branch cannot fire on a rebuild and the tile takes its new box in the swap
+ * frame. Only an ARRIVAL still writes `--gv-from-pos` there, from `enteredFrom`.
+ *
  * ── THE SHAPE IS INVERTED ON THE OCCUPIED BOX, NOT ON THE PHOTOGRAPH ────────
  * `Placement.height` is the MEDIA box. The `.gv-tile` that carries the animation is
  * taller than that in `below`, by exactly the caption band it reserved — so inverting
@@ -710,6 +748,15 @@ function tileStyle(index: number): Record<string, string> {
     style['--gv-fx-in'] = vectors.back
   }
   const slot = slots.value[index]
+  if (slot?.enteredFrom != null) {
+    // AN ARRIVAL, and it wins over any travel: the card was not on screen a moment
+    // ago, so the box it "came from" is off the wall entirely and flying from it would
+    // sweep the card across the pack. It starts `enter` px outside the wall instead,
+    // at its own size (`--gv-from-shape` is deliberately absent), and the tile's
+    // `data-enter` attribute is what gives it the fade.
+    style['--gv-from-pos'] = `${slot.enteredFrom.x}px ${slot.enteredFrom.y}px`
+    return style
+  }
   const from = slot?.fromPlacement ?? null
   if (slot !== undefined && from !== null) {
     const to = slot.placement
@@ -951,8 +998,8 @@ onBeforeUnmount(() => {
     data-slot="wall"
     role="list"
     :data-motion="motion"
+    :data-kind="kind"
     :data-phase="phase"
-    :data-rebuild="rebuilding ? 'true' : 'false'"
     :aria-busy="busy ? 'true' : 'false'"
     :inert="busy"
     :style="wallStyle"
@@ -961,6 +1008,8 @@ onBeforeUnmount(() => {
       <GalleryTile
         :class="{ 'gv-tile--ghost': slot.leaving }"
         :style="tileStyle(index)"
+        :data-enter="slot.enteredFrom !== null ? 'true' : 'false'"
+        :data-changed="slot.changed ? 'true' : 'false'"
         :item="slot.item"
         :ghost-src="slot.ghostSrc"
         :blur-src="defocusSrcFor(slot, index)"
@@ -1076,14 +1125,19 @@ onBeforeUnmount(() => {
   before that).
 
   `overflow-x: clip` is CONTAINMENT, and it is load-bearing. The tiles are
-  absolutely positioned at the widths the packer last measured, and the packer
-  repacks on a 200ms trailing debounce — so for the whole of a sidebar collapse
-  (the column's 260px width animating over 350ms) this box is narrower than the
-  layout inside it, by up to 260px. Measured in Chromium at 1280px: opening the
-  sidebar peaked the page's `scrollWidth` at 1564 on a 1280 viewport, and the
-  element at the far edge was a tile's `.gv-backdrop` — the whole page could be
-  panned sideways mid-animation, which is exactly what "the strip scrolls, not
-  the page" is written against.
+  absolutely positioned at the widths the packer last measured, and the pack
+  cannot commit a width mid-animation (`use-grid-layout`'s `fire()` refuses a
+  running `width` transition) — so for the whole of a sidebar collapse (the
+  column's 260px width animating over 160ms) this box is narrower than the layout
+  inside it, by up to 260px. Measured in Chromium at 1280px: opening the sidebar
+  peaked the page's `scrollWidth` at 1564 on a 1280 viewport, and the element at
+  the far edge was a tile's `.gv-backdrop` — the whole page could be panned
+  sideways mid-animation, which is exactly what "the strip scrolls, not the page"
+  is written against.
+
+  It is ALSO what makes an arrival read: a card entering from the left or the
+  right starts `config.rebuild.enter` px outside this box, so it emerges from the
+  clip edge instead of being seen on the page beside the wall.
 
   `clip` and not `hidden`: `clip` is the one overflow value that lets the other
   axis stay `visible`. With `hidden` the `visible` vertical would compute to
@@ -1457,14 +1511,32 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
 }
 
+/* ── …BUT NOT ON A CARD THE REBUILD LEFT ALONE ───────────────────────────────
+   A card that kept its slot in the pack is pixel-identical through a rebuild, and the
+   88 % plate above would be a visible darkening of its caption row for 430 ms — a
+   change with no motion to explain it. So the plate goes back to the tile's own
+   opaque value (`GalleryTile.vue`'s `below` rule, `--v2c-surface`), which is the
+   number that rule declares rather than a second opinion about it.
+
+   The reset below outweighs them on WEIGHT, not on order: it names `[data-kind]` and
+   `[data-changed]` as well, and nothing here depends on which sheet the bundler emits
+   first. */
+.gv-wall[data-kind='rebuild'][data-phase='leave'] :deep(.gv-tile[data-changed='false'][data-card-style='below'] .gv-meta),
+.gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile[data-changed='false'][data-card-style='below'] .gv-meta),
+.gv-wall[data-kind='rebuild'][data-phase='reveal'] :deep(.gv-tile[data-changed='false'][data-card-style='below'] .gv-meta) {
+  background: var(--v2c-surface, #1a1c26);
+}
+
 /* ── MORPH: the swap ────────────────────────────────────────────────────────
    The page is replaced on this phase's FIRST frame — new rows, new placements, and
    every surviving slot's `--gv-x` / `--gv-y` / inline `width` / `height` written in
    the same patch. THE PACK IS NOT INTERPOLATED: the new boxes are simply the boxes,
    painted under a picture that is at full blur and contracted. What travels is each
-   card's own rectangle, as a `translate` + `scale` paint — see THE BOX MORPH right
-   below. The travel this replaced interpolated `width` / `height` per tile and did
-   not hold in a browser: `transform` is interpolated on the compositor while
+   card's own rectangle, as a `translate` + `scale` paint (PAGE CHANGE only — a rebuild
+   takes its box in this frame; see the `[data-kind='rebuild']` leg further down) —
+   see THE BOX MORPH right below. The travel this replaced interpolated `width` /
+   `height` per tile and did not hold in a browser: `transform` is interpolated on the
+   compositor while
    `height` is a main-thread layout property, and at 90 tiles the two timelines part
    company when frames get expensive (measured in Firefox 158: 44 overlapping
    frame-samples, worst 102 px). No layout property is animated any more.
@@ -1530,6 +1602,12 @@ onBeforeUnmount(() => {
    a LEAVING slot keeps its own box and only fades. Neither grows a branch here —
    the absence of the custom property IS the branch.
 
+   A REBUILD USES NEITHER KEYFRAME. `mergeRebuildSlots` writes no `--gv-from-*` at
+   all, and the `[data-kind='rebuild']` leg above states the rest state for the whole
+   phase: a rearranged card takes its new box in the swap frame instead of sliding to
+   it. That is the owner's 2026-11-22 correction — the inversion reads as chess pieces
+   whenever the photograph does not change under it.
+
    THE WAVE DELAYS NOTHING HERE: `--gv-i` / `--gv-step` are read by the ghost's
    dissolve and the picture's resolve only. A box landing `n × 5 ms` after its
    neighbour would be the per-tile geometry delay the config forbids.
@@ -1550,6 +1628,71 @@ onBeforeUnmount(() => {
   to {
     scale: 1 1;
   }
+}
+
+/* ── THE ARRIVAL: A CARD THE REFLOW BROUGHT INTO THE FRAME ──────────────────
+   A rebuild that widens the wall gives the pack more columns, so cards that were
+   below the fold are pushed up into the viewport. They must not pop, and they must
+   not fly in from the box they used to occupy off screen — that box can be two
+   screens away, and a translation across the whole wall would sweep the card over its
+   neighbours.
+
+   So the composable hands such a slot `enteredFrom`: its own top-left, pushed
+   `config.rebuild.enter` px past the NEAREST wall edge (`enterEdgeFor`). The card
+   slides from there into its placed box — the same `gv-box-travel` every travelling
+   card uses, on the same clock — and fades in on the way, which is what reads as
+   "coming from outside" rather than as a card growing out of the gap it left.
+
+   `--gv-from-shape` is deliberately NOT written for these: an arrival is the size it
+   arrives at, so `gv-box-shape`'s fallback (`1 1`) is the whole of that leg, and this
+   rule declares `gv-box-travel` + the fade only. A card that is merely travelling
+   keeps the two-animation rule below and pays nothing for this one.
+
+   THE OPACITY RAMP IS THE ONLY NEW PROPERTY, and it is compositor work on a layer
+   that is already moving. There is no `filter` anywhere in it. */
+@keyframes gv-enter-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ── THE REBUILD TAKES ITS BOX; IT DOES NOT TRAVEL TO IT ─────────────────────
+   Owner, 2026-11-22: «Всё ещё есть эффект, как будто карточки на игральной доске
+   передвигаются — мне он не нужен.» The inversion below is the page change's FLIP —
+   a card is watched sliding from the box it had to the box it was given — and on a
+   reflow that has no arriving photograph to cover it, it can only read as chess
+   pieces being pushed around.
+
+   So a rebuild writes no `--gv-from-pos` / `--gv-from-shape` at all
+   (`mergeRebuildSlots`), and this leg states the rest state for the whole phase: the
+   card is at its NEW box (the inline `--gv-x` / `--gv-y` the packer just wrote), with
+   no animation to interpolate it. `translate: none` / `scale: none` are the reset the
+   generic `[data-phase='morph']` rule below performs with values — this leg states
+   the same composition the tile rests in, so the swap frame is a placement, not a
+   move.
+
+   SPECIFICITY AND ORDER: this is `(0,4,0)`, the same weight as the arrival rule that
+   follows it, so the arrival WINS on source order — an arrival still slides in from
+   the wall's edge and fades, which is the part of the gesture the owner kept. Do not
+   move this block below the arrival rule, and do not "strengthen" it with
+   `:not([data-enter])`: that `:not()` would count as an attribute and outrank the
+   entrance. */
+.gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {
+  transform: none;
+  transform-origin: 0 0;
+  translate: var(--gv-x) var(--gv-y);
+  scale: 1 1;
+  transition: none;
+  animation: none;
+}
+
+.gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true']) {
+  animation:
+    gv-box-travel var(--gv-morph, 150ms) var(--gv-ease-morph, ease-in-out) both,
+    gv-enter-fade var(--gv-morph, 150ms) var(--gv-ease-morph, ease-in-out) both;
 }
 
 .gv-wall[data-phase='morph'] :deep(.gv-tile) {
@@ -1641,6 +1784,27 @@ onBeforeUnmount(() => {
   transform: scale(1);
   transition: transform var(--gv-reveal, 320ms) var(--gv-ease-reveal, ease-out)
     calc(var(--gv-i, 0) * var(--gv-step, 5ms));
+}
+
+/* ── A REBUILD DOES NOT TOUCH THE CARD IT LEFT ALONE ────────────────────────
+   The three `[data-phase]` legs above and the two `[data-motion]` sets are written for
+   a PAGE CHANGE, where every photograph is replaced and every card may therefore be
+   contracted. On a rebuild the wall writes `data-changed="true"` only on the cards that
+   lost their slot in the pack, and the rest — the row-major top row, which keeps its
+   column and its `y = 0` — must be PIXEL-IDENTICAL through the whole gesture, not
+   merely un-blurred: the owner's «Первые четыре-пять фотографий блюрить не надо — они
+   не перестраиваются и остаются на месте».
+
+   So this leg states the rest state for the cards that were not rebuilt, in all three
+   phases: no contraction, no ramp. It is written LAST and with `[data-kind]` +
+   `[data-changed]` in the selector, so it outranks both gestures' phase rules on
+   weight without depending on source order — the bug class this file has shipped once
+   already (the reduced-motion veil gate that lost to a more specific phase rule). */
+.gv-wall[data-kind='rebuild'][data-phase='leave'] :deep(.gv-tile[data-changed='false'] .gv-media),
+.gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile[data-changed='false'] .gv-media),
+.gv-wall[data-kind='rebuild'][data-phase='reveal'] :deep(.gv-tile[data-changed='false'] .gv-media) {
+  transform: none;
+  transition: none;
 }
 
 /* ── DEFORM: THE PICTURE SLIDES HOME ────────────────────────────────────────
@@ -2005,12 +2169,23 @@ onBeforeUnmount(() => {
   .gv-wall :deep(.gv-video) {
     transition: none;
   }
-  .gv-wall[data-rebuild='true'],
-  .gv-wall[data-rebuild='false'] {
-    transition: none;
-    opacity: 1;
-  }
 
+  /* A REBUILD'S ARRIVAL. The entrance is a `translate` on the card plus an `opacity`
+     ramp, and the leg above already kills both for every tile — `animation: none` on
+     `:deep(.gv-tile)` and `translate: none` put the card in its new box in one frame.
+     Stated again on the attribute so the selectors match: `[data-enter]` is a class
+     away from the plain tile and this file has shipped a gate that LOST to a more
+     specific phase rule once (the reduced-motion veil, pass 1). */
+  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-tile[data-enter='true']),
+  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-tile[data-enter='true']),
+  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-tile[data-enter='true']) {
+    transform: translate3d(var(--gv-x), var(--gv-y), 0);
+    translate: none;
+    scale: none;
+    opacity: 1;
+    animation: none;
+    transition: none;
+  }
 }
 
 
@@ -2048,31 +2223,4 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--v2c-primary, #6366f1);
   outline-offset: 1px;
 }
-/* ── REBUILD: перестройка стены под затемнением ─────────────────────────────
-   См. `rebuilding` в `<script setup>`: 90 мс вниз, пересчёт раскладки, 120 мс
-   обратно. Только opacity — композитор, ни layout, ни blur. */
-.gv-wall[data-rebuild='true'] {
-  opacity: 0.25;
-  transition: opacity 90ms ease-out;
-}
-
-.gv-wall[data-rebuild='false'] {
-  transition: opacity 90ms ease-out;
-}
-
-
-/* ── REBUILD: перестройка стены под затемнением ─────────────────────────────
-   См. `rebuilding` в `<script setup>`: 90 мс вниз, пересчёт раскладки, 120 мс
-   обратно. Только opacity — композитор, ни layout, ни blur. Гейт — ОБЩИЙ блок
-   reduced-motion этого файла (второй блок здесь запрещён: два сьюта читают
-   «первый» и «последний» гейт файла соответственно). */
-.gv-wall[data-rebuild='true'] {
-  opacity: 0.25;
-  transition: opacity 90ms ease-out;
-}
-
-.gv-wall[data-rebuild='false'] {
-  transition: opacity 90ms ease-out;
-}
-
 </style>

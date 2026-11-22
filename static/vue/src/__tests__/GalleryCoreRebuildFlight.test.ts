@@ -1,0 +1,593 @@
+/**
+ * THE REBUILD — the flight the wall plays when its own box changes under it.
+ *
+ * ── WHAT THIS SUITE EXISTS FOR ───────────────────────────────────────────────
+ * The owner, 2026-11-22: «Я нажимаю на кнопку, которая убирает сайдбар, и в этот
+ * момент у меня начинает уже перестраиваться грид. Такая же анимация, как при
+ * переходе на новую страницу пагинации». The previous pass answered that with a
+ * wall-wide opacity fade that started only after the packer had committed; this pass
+ * answers it with the SAME three phases the page change plays, on a shorter clock, and
+ * with a per-tile decision. Four properties are therefore pinned here:
+ *
+ *   1. `enterEdgeFor` — the arrival direction, pure arithmetic on the packer's own
+ *      numbers (no rect, no viewport), so a card the reflow brought into the frame
+ *      enters from the edge nearest its own box.
+ *   2. `gridTransitionVars(config, 'rebuild')` — ONE set of CSS names, a different
+ *      `durations` block. If the rebuild ever grew a parallel `--gv-*-rebuild` token
+ *      set this is the test that fails.
+ *   3. `useGridTransition().rebuild()` — the pack is WAITED FOR before the first phase,
+ *      and then the per-tile branch: a card that lost its slot in the pack is defocused
+ *      (`changed`, `blurSrc`) and takes its new box in the swap frame with NO
+ *      `fromPlacement` (nothing travels), a card that kept its slot is untouched, the
+ *      arrival still enters, and the bail-out when the pack never moved plays no phase
+ *      at all. The reduced-motion path must not enter a phase either.
+ *   4. `useGridLayout().resizeTick` — the signal that lets the beat start on the
+ *      click's own frame. It must NOT fire for the first delivery after mount, or
+ *      every wall would open a flight for a box that never moved.
+ *
+ * ── WHAT HAPPY-DOM CANNOT PROVE ─────────────────────────────────────────────
+ * There is no layout engine and no compositor here: nothing below measures a rect, a
+ * frame or a paint. Geometry is reasoned about in the packer's units, and the live
+ * wall was watched in Firefox (see the change's report) — a green run is not a
+ * visual claim.
+ */
+
+import { nextTick, ref, shallowRef, type Ref } from 'vue'
+import { createApp, defineComponent, h } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  enterEdgeFor,
+  gridTransitionVars,
+  GRID_TRANSITION,
+} from '../mediavault/views/gallery/core/transition/grid-transition-config'
+import { useGridLayout, type GridLayout } from '../mediavault/views/gallery/core/layout/use-grid-layout'
+import {
+  useGridTransition,
+  rearrangedPlacement,
+  type GridTransition,
+  type OnScreenFrame,
+} from '../mediavault/views/gallery/core/transition/use-grid-transition'
+import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
+import type { GalleryFile } from '../mediavault/views/gallery/core/types'
+import { cssBlock, readUi, stripSfcComments } from './galleryCss'
+
+/* ─────────────────────────── 1 · the arrival edge ─────────────────────────── */
+
+describe('enterEdgeFor — a card enters from the nearest wall edge', () => {
+  const pack = { width: 1000, height: 800 }
+
+  it('picks the edge nearest the card’s own centre', () => {
+    // One card hugging each edge of a 1000x800 pack, far enough from the corners
+    // that the answer is not a tie.
+    expect(enterEdgeFor({ x: 400, y: 0, width: 100, height: 100 }, pack)).toBe('top')
+    expect(enterEdgeFor({ x: 900, y: 350, width: 100, height: 100 }, pack)).toBe('right')
+    expect(enterEdgeFor({ x: 450, y: 700, width: 100, height: 100 }, pack)).toBe('bottom')
+    expect(enterEdgeFor({ x: 0, y: 350, width: 100, height: 100 }, pack)).toBe('left')
+  })
+
+  it('measures from the CENTRE, not from the top-left corner', () => {
+    // A wide card hugging the top: its centre is what decides, and it is nearer the
+    // top edge than the left one even though its corner is at x = 0.
+    expect(enterEdgeFor({ x: 0, y: 0, width: 600, height: 60 }, pack)).toBe('top')
+    // A tall card hugging the left: centre at x = 50, so the left edge wins.
+    expect(enterEdgeFor({ x: 0, y: 0, width: 100, height: 700 }, pack)).toBe('left')
+  })
+
+  it('resolves a tie in a fixed order, so a card cannot flip between frames', () => {
+    // The exact centre of a square pack is equidistant from all four edges.
+    const square = { width: 500, height: 500 }
+    const centre = { x: 200, y: 200, width: 100, height: 100 }
+    expect(enterEdgeFor(centre, square)).toBe('top')
+    expect(enterEdgeFor(centre, square)).toBe(enterEdgeFor(centre, square))
+  })
+
+  it('is total: a zero-size pack, a card outside it, and a flat card all answer', () => {
+    expect(['top', 'right', 'bottom', 'left']).toContain(
+      enterEdgeFor({ x: 0, y: 0, width: 0, height: 0 }, { width: 0, height: 0 }),
+    )
+    expect(['top', 'right', 'bottom', 'left']).toContain(
+      enterEdgeFor({ x: 4000, y: 4000, width: 10, height: 10 }, { width: 100, height: 100 }),
+    )
+    expect(enterEdgeFor({ x: 0, y: 120, width: 300, height: 0 }, { width: 300, height: 240 })).toBe('top')
+  })
+})
+
+/* ─────────────────────── 2 · one token set, two clocks ────────────────────── */
+
+describe('the rebuild is a second clock, not a second set of tokens', () => {
+  const page = gridTransitionVars(GRID_TRANSITION)
+  const rebuild = gridTransitionVars(GRID_TRANSITION, 'rebuild')
+
+  it('publishes the SAME property names for both flights', () => {
+    expect(Object.keys(rebuild).sort()).toEqual(Object.keys(page).sort())
+  })
+
+  it('resolves the three phase clocks to the rebuild’s own durations', () => {
+    const { leave, morph, reveal } = GRID_TRANSITION.rebuild.durations
+    expect(rebuild['--gv-shrink']).toBe(`${leave}ms`)
+    expect(rebuild['--gv-morph']).toBe(`${morph}ms`)
+    expect(rebuild['--gv-reveal']).toBe(`${reveal}ms`)
+    // …and the page change is untouched by it.
+    expect(page['--gv-shrink']).toBe(`${GRID_TRANSITION.durations.leave}ms`)
+  })
+
+  it('is a SHORTER gesture than the page change, which is the whole request', () => {
+    const total = (d: { leave: number; morph: number; reveal: number }): number =>
+      d.leave + d.morph + d.reveal
+    expect(total(GRID_TRANSITION.rebuild.durations)).toBeLessThan(
+      total(GRID_TRANSITION.durations),
+    )
+    // The morph keeps the largest share in both: it is the beat the reader watches.
+    const d = GRID_TRANSITION.rebuild.durations
+    expect(d.morph).toBeGreaterThan(d.leave)
+    expect(d.morph).toBeGreaterThan(d.reveal)
+  })
+
+  it('owns the arrival distance and the pack wait as numbers, in the config', () => {
+    expect(GRID_TRANSITION.rebuild.enter).toBeGreaterThan(0)
+    expect(GRID_TRANSITION.rebuild.packWait).toBeGreaterThan(0)
+    // Both are whole pixels/milliseconds, not fractions a style string would round.
+    expect(Number.isInteger(GRID_TRANSITION.rebuild.enter)).toBe(true)
+    expect(Number.isInteger(GRID_TRANSITION.rebuild.packWait)).toBe(true)
+  })
+})
+
+/* ──────────────── 2b · which cards a rebuild is allowed to touch ──────────── */
+
+describe('rearrangedPlacement — the slot, not the rectangle', () => {
+  const at = (column: number, y: number): Placement => ({ index: 0, column, y, x: 0, width: 100, height: 150 })
+
+  it('answers NO for the top row, even though a column-count change resizes it', () => {
+    // A 5 → 6 column reflow gives every card a new width; card 0 keeps column 0 at
+    // y = 0, card 3 keeps column 3 at y = 0. Those are the cards the owner watches
+    // stay put («первые четыре-пять… остаются на месте»).
+    expect(rearrangedPlacement(at(0, 0), at(0, 0))).toBe(false)
+    expect(rearrangedPlacement(at(3, 0), at(3, 0))).toBe(false)
+  })
+
+  it('answers YES as soon as the card changes column or vertical position', () => {
+    expect(rearrangedPlacement(at(0, 412), at(4, 232))).toBe(true) // new column
+    expect(rearrangedPlacement(at(1, 0), at(1, 178))).toBe(true) // pushed down
+  })
+
+  it('does not look at x, width or height — the pack owns those', () => {
+    // Same slot, every pixel different: still the card that stayed put. That is the
+    // deliberate consequence, and the reason the whole wall does not blur.
+    const resized: Placement = { index: 0, column: 0, y: 0, x: 0, width: 218, height: 300 }
+    expect(rearrangedPlacement(at(0, 0), resized)).toBe(false)
+  })
+})
+
+/* ───────────── 2c · the stylesheet: no travel, no blur on a stayer ─────────── */
+
+describe('the stylesheet keys both halves off the two attributes', () => {
+  const GRID_SOURCE = readUi('GalleryGrid.vue')
+  const GRID_CSS = stripSfcComments(GRID_SOURCE)
+
+  it('the wall publishes the flight and each card publishes whether it was rebuilt', () => {
+    expect(GRID_SOURCE).toContain(':data-kind="kind"')
+    expect(GRID_SOURCE).toContain(':data-changed="slot.changed ? \'true\' : \'false\'"')
+  })
+
+  it('a rebuild morph states the rest state and animates NOTHING', () => {
+    const rule = cssBlock(
+      GRID_CSS,
+      ".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile)",
+    )
+    expect(rule, 'the rebuild has no morph rule').not.toBe('')
+    expect(rule).toMatch(/animation:\s*none/)
+    expect(rule).toMatch(/translate:\s*var\(--gv-x\) var\(--gv-y\)/)
+    expect(rule).toMatch(/scale:\s*1 1/)
+    // …and it is declared BEFORE the arrival rule, whose equal weight must win on
+    // source order — an arrival still slides in from the wall's edge.
+    expect(
+      GRID_CSS.indexOf(".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {"),
+    ).toBeLessThan(GRID_CSS.indexOf(".gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true']) {"))
+  })
+
+  it('the picture of a card that was NOT rebuilt is reset in every phase', () => {
+    for (const phase of ['leave', 'morph', 'reveal']) {
+      const selector = `.gv-wall[data-kind='rebuild'][data-phase='${phase}'] :deep(.gv-tile[data-changed='false'] .gv-media)`
+      const at = GRID_CSS.indexOf(selector)
+      expect(at, `no ${phase} reset for an unchanged card`).toBeGreaterThan(-1)
+      const start = GRID_CSS.indexOf('{', at) + 1
+      const body = GRID_CSS.slice(start, GRID_CSS.indexOf('}', start))
+      expect(body).toMatch(/transform:\s*none/)
+      expect(body).toMatch(/transition:\s*none/)
+    }
+  })
+})
+
+/* ───────────────────────── 3 · the flight itself ──────────────────────────── */
+
+function file(index: number): GalleryFile {
+  return {
+    path: `row-${String(index).padStart(3, '0')}.jpg`,
+    name: `row-${index}.jpg`,
+    tags: 'landscape',
+    type: 'image',
+    width: 1000,
+    height: 1500,
+    mtime: 1_700_000_000 + index,
+    source_site: null,
+    fetched: true,
+    rating: null,
+    content_kind: null,
+  }
+}
+
+/** Ten tiles in two columns of five, `width` × `width·1.5` each. */
+function packAt(offsetX: number, width = 100): readonly Placement[] {
+  // THE HEIGHT IS DERIVED FROM THE WIDTH, exactly as `masonry.ts` derives it from the
+  // ratio. That is not cosmetic: it is what makes the pack behave like the real one
+  // when the wall resizes — every card below the first row changes `y`, while the
+  // first row keeps `y = 0` and its column. A constant height here would make a
+  // width change look like a no-op to `rearrangedPlacement`.
+  const height = width * 1.5
+  const rowPitch = height + 12
+  return Array.from({ length: 10 }, (_, i) => ({
+    index: i,
+    column: i % 2,
+    x: offsetX + (i % 2) * (width + 12),
+    y: Math.floor(i / 2) * rowPitch,
+    width,
+    height,
+  }))
+}
+
+interface Harness {
+  readonly flight: GridTransition
+  readonly placements: Ref<readonly Placement[]>
+  readonly frame: Ref<OnScreenFrame | null>
+  unmount(): void
+}
+
+async function mountFlight(
+  config: Parameters<typeof useGridTransition>[0]['config'],
+  initial: readonly Placement[] = packAt(0),
+): Promise<Harness> {
+  const placements = shallowRef<readonly Placement[]>(initial)
+  const items = ref<readonly GalleryFile[]>(Array.from({ length: 10 }, (_, i) => file(i)))
+  const height = ref(1000)
+  const page = ref(1)
+  const containerRef = ref<HTMLElement | null>(null)
+  const frame = shallowRef<OnScreenFrame | null>({
+    visible: new Map(Array.from({ length: 10 }, (_, i) => [i, i])),
+    wallTop: 0,
+    viewportHeight: 900,
+  })
+
+  const created: GridTransition[] = []
+  const app = createApp(
+    defineComponent({
+      setup() {
+        const flight = useGridTransition({
+          containerRef,
+          items,
+          placements,
+          height,
+          page,
+          config,
+          frame: () => frame.value,
+        })
+        created.push(flight)
+        return () => h('div', { ref: (el: unknown) => { containerRef.value = el as HTMLElement } })
+      },
+    }),
+  )
+  const host = document.createElement('div')
+  document.body.append(host)
+  app.mount(host)
+  await nextTick()
+  // `snap()` runs from the placements watcher, and nothing has changed yet: a fresh
+  // array is what a mounted wall sees on its first page.
+  placements.value = packAt(0)
+  await nextTick()
+
+  const flight = created[0]
+  if (flight === undefined) throw new Error('the flight did not mount')
+  return { flight, placements, frame, unmount: () => app.unmount() }
+}
+
+/** Fast clocks: the shape of the flight is what is under test, not its wall-clock. */
+const FAST = {
+  durations: { leave: 1, morph: 1, reveal: 1 },
+  rebuild: { durations: { leave: 1, morph: 1, reveal: 1 }, packWait: 30, enter: 48 },
+}
+
+/** Poll a predicate with real timers — the flight waits on `setTimeout`. */
+async function waitFor(predicate: () => boolean, timeout = 3000): Promise<void> {
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > timeout) throw new Error('waitFor timed out')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+let mounted: Harness | null = null
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    onchange: null,
+    dispatchEvent: () => false,
+  }))
+})
+
+afterEach(() => {
+  mounted?.unmount()
+  mounted = null
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+describe('useGridTransition().rebuild() — the pack first, then the three phases', () => {
+  it('waits for the pack, then plays leave → morph → reveal and lands at rest', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    expect(flight.phase.value).toBe('idle')
+
+    void flight.rebuild()
+    await nextTick()
+    // The wall is busy from the click (it must snapshot what is on screen while the old
+    // pack is still the one on screen) but NOTHING is painted yet: the pack decides
+    // which cards may be defocused, so it comes first.
+    expect(flight.busy.value).toBe(true)
+    expect(flight.kind.value).toBe('rebuild')
+    expect(flight.phase.value).toBe('idle')
+
+    // The wall was widened by the panel going out: the pack changes.
+    placements.value = packAt(0, 80)
+
+    const seen: string[] = []
+    const started = Date.now()
+    while (Date.now() - started < 2000) {
+      if (seen.at(-1) !== flight.phase.value) seen.push(flight.phase.value)
+      if (flight.phase.value === 'idle' && seen.includes('morph')) break
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+
+    expect(seen, `phases seen: ${seen.join(' → ')}`).toContain('morph')
+    expect(seen).toContain('reveal')
+    expect(flight.phase.value).toBe('idle')
+    expect(flight.busy.value).toBe(false)
+    // The clock the stylesheet is handed is the REBUILD's, not the page change's.
+    expect(flight.kind.value).toBe('page')
+  })
+
+  it('rebuilds and defocuses ONLY the cards that lost their slot in the pack', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    expect(flight.slots.value).toHaveLength(10)
+
+    void flight.rebuild()
+    await nextTick()
+    placements.value = packAt(0, 80)
+
+    await waitFor(() => flight.phase.value === 'leave')
+    // The defocus is mounted on the changed cards before anything is painted — this is
+    // the frame the owner's «всё блюрится» turned into «блюрятся те, что меняются».
+    const duringLeave = flight.slots.value
+    expect(duringLeave[0]?.changed, 'the first row kept its column and its y = 0').toBe(false)
+    expect(duringLeave[1]?.changed, 'the first row kept its column and its y = 0').toBe(false)
+    expect(duringLeave[0]?.blurSrc).toBeNull()
+    expect(duringLeave[2]?.changed, 'row two was re-flowed').toBe(true)
+    expect(duringLeave[2]?.blurSrc).not.toBeNull()
+
+    await waitFor(() => flight.phase.value === 'morph')
+    const slots = flight.slots.value
+    // NOTHING TRAVELS on a rebuild: the box inversion is the page change's and the
+    // owner rejected it here («как будто карточки на игральной доске передвигаются»).
+    expect(slots.every((slot) => slot.fromPlacement === null)).toBe(true)
+    expect(slots[2]?.changed).toBe(true)
+    expect(slots[2]?.blurSrc).not.toBeNull()
+    expect(slots[0]?.changed).toBe(false)
+    expect(slots[0]?.blurSrc).toBeNull()
+    // No ghost anywhere: the arriving picture is the outgoing one.
+    expect(slots.every((slot) => slot.ghostSrc === null)).toBe(true)
+    await waitFor(() => flight.phase.value === 'idle')
+  })
+
+  it('makes a card the reflow brought into the frame ENTER, not travel', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements, frame } = mounted
+    // Only the first four cards were on screen before the reflow.
+    frame.value = {
+      visible: new Map<number, number>([
+        [0, 0],
+        [1, 1],
+        [2, 2],
+        [3, 3],
+      ]),
+      wallTop: 0,
+      viewportHeight: 900,
+    }
+
+    void flight.rebuild()
+    await nextTick()
+    placements.value = packAt(0, 80)
+    await waitFor(() => flight.phase.value === 'morph')
+
+    const slots = flight.slots.value
+    const arrival = slots.find((slot) => slot.key === 6)
+    expect(arrival, 'slot 6 was not in the pack').toBeDefined()
+    expect(arrival!.enteredFrom).not.toBeNull()
+    // …and NOT a travel: its old box was two screens away, and flying from it would
+    // sweep the card across the whole wall — a rebuild never writes `fromPlacement` at
+    // all, for an arrival or for anything else.
+    expect(arrival!.fromPlacement).toBeNull()
+    expect(arrival!.changed).toBe(false)
+    // A card that was already on screen is defocused where it stands instead.
+    expect(slots[0]?.enteredFrom).toBeNull()
+    expect(slots[0]?.changed).toBe(false) // first row: kept its column and its y = 0
+    expect(slots[2]?.changed, 'on screen and re-flowed: defocused in place').toBe(true)
+    await waitFor(() => flight.phase.value === 'idle')
+  })
+
+  it('arrivals carry no defocus layer — their bitmap is as cold as they are', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements, frame } = mounted
+    frame.value = { visible: new Map<number, number>([[0, 0]]), wallTop: 0, viewportHeight: 900 }
+    void flight.rebuild()
+    await nextTick()
+    placements.value = packAt(0, 80)
+    await waitFor(() => flight.phase.value === 'morph')
+    const arrival = flight.slots.value.find((slot) => slot.enteredFrom !== null)
+    expect(arrival).toBeDefined()
+    expect(arrival!.blurSrc).toBeNull()
+    await waitFor(() => flight.phase.value === 'idle')
+  })
+
+  it('releases without playing a phase when the pack never changes', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight } = mounted
+    void flight.rebuild()
+    await nextTick()
+    // The pack comes first, so the wall is busy but paints nothing while it waits.
+    expect(flight.phase.value).toBe('idle')
+    expect(flight.busy.value).toBe(true)
+    // `packWait` is 30 ms in this harness and nothing commits a pack.
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+    expect(flight.phase.value).toBe('idle')
+  })
+
+  it('queues a second rebuild instead of tearing the first one down', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    void flight.rebuild()
+    await nextTick()
+    // A second call while the first is airborne must not restart anything.
+    void flight.rebuild()
+    placements.value = packAt(0, 80)
+    await waitFor(() => flight.phase.value === 'morph')
+    expect(flight.busy.value).toBe(true)
+  })
+})
+
+describe('reduced motion: an instant repack, no phases at all', () => {
+  it('never enters a phase, stamps no defocus and invents no arrival', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    }))
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+
+    void flight.rebuild()
+    placements.value = packAt(0, 80)
+
+    const seen: string[] = []
+    const started = Date.now()
+    while (Date.now() - started < 500) {
+      seen.push(flight.phase.value)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(new Set(seen), `phases seen: ${[...new Set(seen)].join(', ')}`).toEqual(
+      new Set(['idle']),
+    )
+    expect(flight.busy.value).toBe(false)
+    expect(flight.slots.value.every((slot) => slot.blurSrc === null)).toBe(true)
+    expect(flight.slots.value.every((slot) => slot.enteredFrom === null)).toBe(true)
+  })
+})
+
+/* ───────────────────── 4 · the trigger: `resizeTick` ──────────────────────── */
+
+class FakeResizeObserver {
+  static last: FakeResizeObserver | null = null
+
+  disconnected = false
+  private readonly callback: (entries: readonly { contentRect: { width: number } }[]) => void
+
+  constructor(callback: (entries: readonly { contentRect: { width: number } }[]) => void) {
+    this.callback = callback
+    FakeResizeObserver.last = this
+  }
+
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {
+    this.disconnected = true
+  }
+
+  emit(width: number): void {
+    if (this.disconnected) return
+    this.callback([{ contentRect: { width } }])
+  }
+}
+
+describe('useGridLayout().resizeTick — the frame the wall began to move', () => {
+  let app: ReturnType<typeof createApp> | null = null
+
+  afterEach(() => {
+    app?.unmount()
+    app = null
+    Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+  })
+
+  it('bumps on a real width change and NOT on the delivery that repeats the mount width', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    // happy-dom has no layout, so `clientWidth` is 0 and the first delivery would look
+    // like a move. The real browser's first delivery repeats the ref's own width,
+    // which is what this stub reproduces.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 1000,
+    })
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    vi.stubGlobal('cancelAnimationFrame', () => undefined)
+
+    const created: GridLayout[] = []
+    app = createApp(
+      defineComponent({
+        setup() {
+          const layout = useGridLayout({
+            ratios: shallowRef([0.5, 1, 0.5, 1]),
+            gridMode: ref<'masonry' | 'fixed'>('masonry'),
+            density: ref<'s' | 'm' | 'l'>('m'),
+            fit: ref<'cover' | 'contain'>('cover'),
+          })
+          created.push(layout)
+          return () => h('div', { ref: layout.containerRef })
+        },
+      }),
+    )
+    const host = document.createElement('div')
+    document.body.append(host)
+    app.mount(host)
+    await nextTick()
+
+    const layout = created[0]
+    const observer = FakeResizeObserver.last
+    expect(layout).toBeDefined()
+    expect(observer).not.toBeNull()
+    expect(layout!.resizeTick.value).toBe(0)
+
+    // The first delivery repeats the width the template ref already measured: a tick
+    // here would open a rebuild flight for a wall that never moved.
+    observer!.emit(1000)
+    expect(layout!.resizeTick.value).toBe(0)
+
+    // A real move — and a sub-pixel wobble is not one.
+    observer!.emit(1000.2)
+    expect(layout!.resizeTick.value).toBe(0)
+    observer!.emit(1276)
+    expect(layout!.resizeTick.value).toBe(1)
+    observer!.emit(1276)
+    expect(layout!.resizeTick.value).toBe(1)
+    observer!.emit(1000)
+    expect(layout!.resizeTick.value).toBe(2)
+  })
+})

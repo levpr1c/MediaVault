@@ -125,6 +125,18 @@
 export type Direction = 'next' | 'prev'
 
 /**
+ * WHICH FLIGHT IS PLAYING. One skeleton, two triggers — the page change and the
+ * re-layout — and this is the only thing that differs between them at the config
+ * level: which `durations` block the phases read.
+ *
+ * It is NOT a second motion. Everything about the gesture — the contraction, the
+ * baked defocus, the box morph, the resolve — is the same code, the same CSS and
+ * the same three phases; a rebuild simply spends less time on each beat, because a
+ * collapse is a 160 ms panel and a page turn is a deliberate act.
+ */
+export type FlightKind = 'page' | 'rebuild'
+
+/**
  * WHICH page-change gesture the wall plays. One config, two gestures, and the
  * DEFAULT is the restored one.
  *
@@ -183,6 +195,102 @@ export interface DeformMotion {
   readonly scale: number
   /** The contraction + slide leg, in ms. Must fit inside `durations.leave`. */
   readonly shrink: number
+}
+
+/**
+ * The REBUILD's own numbers — the flight the wall plays when its own box changes
+ * under it, i.e. when the sidebar collapses (or a density / grid mode is picked).
+ *
+ * ── THE OWNER'S GESTURE, SECOND REVISION (2026-11-22) ───────────────────────
+ * «Сейчас оно что-то резкое, супер резкое. Можно чуть-чуть медленнее. Всё блюрится —
+ * а блюриться должны фотографии, которые МЕНЯЮТСЯ. Всё ещё есть эффект, как будто
+ * карточки на игральной доске передвигаются — мне он не нужен.»
+ *
+ * A repack is the page change's LOOK without its flight: the affected pictures
+ * defocus where they stand, the pack is written under that defocus, and they resolve
+ * in the new boxes. Three things are deliberately unlike a page change:
+ *
+ *   · NO TRAVEL — a card whose placement changes does NOT slide from its old box to
+ *     its new one. That inversion (`fromPlacement` → `--gv-from-pos` /
+ *     `--gv-from-shape` → the box keyframes) is the "chess pieces" read he rejects,
+ *     and a rebuild never writes it. The tile takes its new box in the swap frame.
+ *   · NO PER-TILE TREATMENT FOR A CARD THAT WAS NOT REARRANGED — a card that keeps
+ *     its slot in the pack is pixel-identical through the whole gesture: no defocus
+ *     layer, no contraction, no transform, no opacity. See "WHAT COUNTS AS
+ *     REARRANGED" below.
+ *   · no ghost — the arriving picture IS the outgoing one, so there is nothing to
+ *     dissolve into; the defocus covers the swap instead (`ghostSrc` stays null).
+ *
+ * ── WHAT COUNTS AS "REARRANGED" — the one per-tile question a rebuild asks ──
+ * The owner: «Первые четыре-пять фотографий блюрить не надо — они не перестраиваются
+ * и остаются на месте». A column-count change RESIZES every card, so a pixel-box
+ * comparison would answer "all of them" and blur the whole wall again — which is the
+ * complaint, not the fix. What he is describing is the pack's own notion of a card
+ * staying put: the row-major TOP ROW keeps its columns and its `y = 0`, while every
+ * card below is re-flowed into different columns and different vertical positions.
+ *
+ * So the test is on the SLOT IN THE PACK, not on the rectangle: `column` and `y` —
+ * the two numbers `masonry.ts` assigns — both unchanged (`use-grid-transition`'s
+ * `rearrangedPlacement`). A card that passes it keeps its place on screen and gets no
+ * defocus at all; everything else is treated as rebuilt.
+ *
+ * ── WHY THE PACK IS WAITED FOR BEFORE THE FIRST PHASE ───────────────────────
+ * The set of changed cards is not knowable until the packer commits: a column-count
+ * change resizes every card, and only the top row keeps its slot. So `rebuild()`
+ * waits for that commit BEFORE it opens `leave`, which is the only way the defocus
+ * can be mounted on the changed cards and withheld from the rest. The wait is spent
+ * while the panel is visibly sliding (160 ms) plus the packer's 60 ms window, so the
+ * reader is watching motion throughout — there is no beat of nothing.
+ */
+export interface RebuildMotion {
+  /**
+   * The three phase lengths used INSTEAD of {@link TransitionConfig.durations}
+   * while a rebuild flies. **110 / 180 / 140 = 430 ms** of gesture against the page
+   * change's 490 — same beats, still shorter, still one shared clock for every card.
+   *
+   * It was 90 / 150 / 110 = 350 and the owner's verdict on that was «супер резкое,
+   * можно чуть-чуть медленнее». The raise is proportional (≈ +23 %) and the order is
+   * the page change's: `morph` keeps the largest share because it is the beat the
+   * reader is asked to watch, and `leave` stays the shortest because a contraction
+   * plus a defocus is legible long before it ends.
+   */
+  readonly durations: {
+    /** The contraction + the defocus ramp. Must be legible; it is the "yes, I heard". */
+    readonly leave: number
+    /** The pack swap — the beat the reader is asked to watch. */
+    readonly morph: number
+    /** The resolve: the picture expands back and the defocus clears. */
+    readonly reveal: number
+  }
+  /**
+   * How long `rebuild()` may WAIT for the packer's new pack before giving up, in ms.
+   *
+   * The wait is not a phase: nothing is painted during it and the wall is simply
+   * `busy` while the panel slides. It exists because the pack cannot be committed
+   * until the width has STOPPED moving — `use-grid-layout`'s `fire()` refuses a
+   * width a running transition has not finished — and the pack is what says which
+   * cards were rearranged.
+   *
+   * 900 covers the sidebar's 160 ms + the 60 ms window + the window's own re-measure +
+   * observer slack: measured 2026-11-22, the commit lands ~260 ms after the click at
+   * 1440x900 and ~570 ms at 2560x1080. If it expires, NOTHING changed, and the flight
+   * releases without playing a single phase rather than repacking a wall that did not
+   * need it — which is why the ceiling is generous: a timeout here is not a shorter
+   * gesture, it is no gesture.
+   */
+  readonly packWait: number
+  /**
+   * Px a newly revealed card starts OUTSIDE its own box, along the wall edge it
+   * enters from.
+   *
+   * A widening wall pushes some cards that were below the fold up into the frame;
+   * they must not pop. The edge is chosen per card by {@link enterEdgeFor} — the
+   * nearest of the pack's four edges to the card's own centre — so a card arriving
+   * at the right of the wall slides in from the right and one that came up from
+   * below slides in from below, which is the owner's own description («она
+   * выезжает — скажем, сверху; для другой карточки может снизу»).
+   */
+  readonly enter: number
 }
 
 export interface TransitionConfig {
@@ -459,10 +567,50 @@ export interface TransitionConfig {
    * The budget for the next page's images to decode — AND for the document's web
    * fonts. It is spent as the tail of `leave`: the picture contracts whether or not
    * the page is ready, and the swap frame waits for the remainder. A cold disk can
-   * therefore only delay the swap, never let it paint undecoded pictures, and a font
+   * therefore only DELAY the swap, never let it paint undecoded pictures, and a font
    * that lands late can never move a caption row after the settle has read it.
+   *
+   * ── WHY 1000 AND NOT 420 (2026-11-22, the owner's cold-page report) ────────
+   * «Нажимаю перейти, и у меня фотография уменьшается, дублёр не вызывается, и
+   * перестройка алгоритма происходит очень резко». Measured against the live server
+   * with the incoming page's thumbnails delayed 900 ms (Firefox, 1440x900; one page
+   * change, sampled every frame): the outgoing ghost was painted for all 30 tiles,
+   * the defocus for the 16 on screen — and **0 of 30 arriving `.gv-img` elements had
+   * a decoded bitmap** from the swap frame until ~700 ms after the wall had landed.
+   * The ghost dissolved over empty boxes and the photographs then popped in.
+   *
+   * The hold is not a delay the reader sees as nothing: `leave`'s end pose is the
+   * contracted, defocused picture, which is exactly the beat the gesture is made of,
+   * so waiting there IS the animation. 420 ms was measured on a warm cache, where the
+   * decode resolves in the first frame and the number was never spent. On a cold page
+   * 30 on-demand thumbnails do not arrive in 270 ms.
+   *
+   * The price is bounded and one-sided: a page holding one genuinely slow file waits
+   * this long once (a failed decode is cached as settled, `warmImage`), and a warm
+   * page pays nothing at all. Nothing here is on the wall's landing path.
    */
   readonly preloadTimeout: number
+  /**
+   * The rebuild's numbers — the flight a sidebar collapse (or a density / grid
+   * mode pick) plays. Same phases, shorter budget, no ghost. See
+   * {@link RebuildMotion}.
+   */
+  readonly rebuild: RebuildMotion
+  /**
+   * How long after the wall comes to rest its VISIBLE defocused twins are fetched,
+   * in ms.
+   *
+   * This was `DEFOCUS_WARM_DELAY` in `ui/GalleryGrid.vue`; it lives here because it
+   * is a duration and this file owns every duration the wall reads. Measured: a
+   * burst started on the landing frame put its decodes inside the gesture's tail and
+   * measured a vsync per frame worse than no warm queue at all — so it waits for the
+   * landing's own re-raster to be over. Below ~300 ms it re-enters the flight.
+   *
+   * It does NOT apply to the first warm after mount: there is no landing to stay out
+   * of, and a reader who pages before it has run gets a defocus with no bitmap under
+   * it (the cold-page defect — see `preloadTimeout`).
+   */
+  readonly defocusWarmDelay: number
   /** Move focus to the first tile when the flight lands. */
   readonly focus: boolean
 }
@@ -503,7 +651,26 @@ export const GRID_TRANSITION: TransitionConfig = {
     shape: 'cubic-bezier(0.4, 0, 0.2, 1.25)',
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
-  preloadTimeout: 420,
+  preloadTimeout: 1000,
+  // 430 ms of gesture — the same three beats on a shorter clock than the page
+  // change's 490. See `RebuildMotion`: `leave` and `reveal` are the two beats a
+  // reader reads as "something happened", `morph` is the one they are asked to watch,
+  // so it keeps the largest share here exactly as it does in the page change.
+  //
+  // 110/180/140, up from 90/150/110: «супер резкое, можно чуть-чуть медленнее».
+  rebuild: {
+    durations: { leave: 110, morph: 180, reveal: 140 },
+    // 160 ms of panel + the packer's 60 ms window + observer slack + the window's own
+    // re-measure. Measured on the live wall, 2026-11-22: the commit lands ~260 ms after
+    // the click at 1440x900 and ~570 ms at 2560x1080, so this is a ceiling, not a
+    // budget. It matters because the wait now comes BEFORE the first phase: timing out
+    // is not a nicer version of the gesture, it is no gesture at all (a bare repack).
+    packWait: 900,
+    // Half a column gutter at the widest density — enough to read as "from outside",
+    // short enough that a card near the middle of the wall does not travel across it.
+    enter: 48,
+  },
+  defocusWarmDelay: 400,
   focus: true,
 }
 
@@ -515,6 +682,11 @@ export function resolveGridTransition(override?: Partial<TransitionConfig>): Tra
     durations: { ...GRID_TRANSITION.durations, ...override.durations },
     deform: { ...GRID_TRANSITION.deform, ...override.deform },
     easing: { ...GRID_TRANSITION.easing, ...override.easing },
+    rebuild: {
+      ...GRID_TRANSITION.rebuild,
+      ...override.rebuild,
+      durations: { ...GRID_TRANSITION.rebuild.durations, ...override.rebuild?.durations },
+    },
   }
 }
 
@@ -625,20 +797,30 @@ export function deformVectorFor(rank: number, config: TransitionConfig): DeformV
  * screen; publishing the unclamped `deform.step` here would hand CSS a longer wave
  * than the JS waits for, which is the defect the previous flight shipped (29 slots
  * at 24 ms = 696 ms of delay against a 500 ms wait).
+ *
+ * `kind` picks WHICH `durations` block the three clocks resolve to — the only
+ * difference between the page change and the rebuild. It is a parameter rather than
+ * a second set of tokens (`--gv-morph-rebuild`, …) on purpose: the stylesheet reads
+ * one name per phase, and a rebuild that published a parallel set would be a second
+ * place for the two to disagree.
  */
-export function gridTransitionVars(config: TransitionConfig): Record<string, string> {
+export function gridTransitionVars(
+  config: TransitionConfig,
+  kind: FlightKind = 'page',
+): Record<string, string> {
+  const durations = kind === 'rebuild' ? config.rebuild.durations : config.durations
   return {
     // FROZEN NAMES. `--gv-shrink` / `--gv-reveal` / `--gv-ease-out` /
     // `--gv-ease-reveal` predate the phase rename and are whitelisted by
     // `GalleryPortTokensAndBackground.test.ts`; the CSS reads them. The mapping to
     // the honest config keys is here, in one place, and nowhere else.
-    '--gv-shrink': `${config.durations.leave}ms`,
+    '--gv-shrink': `${durations.leave}ms`,
     // `--gv-morph` and `--gv-ease-morph` are back: they were dropped together with
     // the pass-2 hold, and `morph` is now both the swap AND the travel, so the
     // boxes, the wall's height and the ghost's fade all need the duration and the
     // curve the JS waits on.
-    '--gv-morph': `${config.durations.morph}ms`,
-    '--gv-reveal': `${config.durations.reveal}ms`,
+    '--gv-morph': `${durations.morph}ms`,
+    '--gv-reveal': `${durations.reveal}ms`,
     // The WAVE: `--gv-i` is a tile's rank among the tiles ON SCREEN, and this is
     // the gap between neighbours — owner's rule, 5 ms × the photo's number. It is
     // read by EXACTLY two rules: the ghost's dissolve in `morph` and the picture's
@@ -676,5 +858,54 @@ export function gridTransitionVars(config: TransitionConfig): Record<string, str
     '--gv-ease-shape': config.easing.shape,
     '--gv-ease-reveal': config.easing.reveal,
   }
+}
+
+/** The four walls a card can enter from. Fixed order, and it is the tie-break. */
+export type EnterEdge = 'top' | 'right' | 'bottom' | 'left'
+
+/** A rectangle in the wall's own coordinate space — the packer's units, no DOM. */
+export interface PackBox {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * WHICH EDGE OF THE PACK a newly revealed card enters from.
+ *
+ * A rebuild that WIDENS the wall (a sidebar collapse) gives the pack more columns,
+ * so cards that were below the fold are pushed up into the frame — and a freshly
+ * assembled pack must not simply appear. Each such card slides in from the wall edge
+ * NEAREST ITS OWN CENTRE, which is the reading the owner asked for («она выезжает —
+ * скажем, сверху; для другой карточки может снизу или с другой стороны, зависит от
+ * высоты экрана»): a card landing at the right of the wall enters from the right, one
+ * that came up from below enters from below, and the travel stays short enough to
+ * read as an arrival rather than as a flight across the wall.
+ *
+ * PURE, and that is the point: it takes the pack's own numbers (which `masonry.ts`
+ * produced) and the box's, and returns a name. No rect, no viewport, no measurement
+ * — so the swap frame reads nothing from the layout, and the rule is testable
+ * without a browser.
+ *
+ * Ties resolve in {@link EnterEdge} order (top, right, bottom, left), so a card dead
+ * centre in a square pack always enters from the top instead of flipping between
+ * frames.
+ */
+export function enterEdgeFor(box: PackBox, pack: { readonly width: number; readonly height: number }): EnterEdge {
+  const centreX = box.x + box.width / 2
+  const centreY = box.y + box.height / 2
+  const distances: Readonly<Record<EnterEdge, number>> = {
+    top: Math.abs(centreY),
+    right: Math.abs(pack.width - centreX),
+    bottom: Math.abs(pack.height - centreY),
+    left: Math.abs(centreX),
+  }
+  const order: readonly EnterEdge[] = ['top', 'right', 'bottom', 'left']
+  let best: EnterEdge = 'top'
+  for (const edge of order) {
+    if (distances[edge] < distances[best]) best = edge
+  }
+  return best
 }
 

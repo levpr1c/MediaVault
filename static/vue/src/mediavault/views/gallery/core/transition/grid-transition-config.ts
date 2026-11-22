@@ -343,6 +343,37 @@ export interface RebuildMotion {
    * выезжает — скажем, сверху; для другой карточки может снизу»).
    */
   readonly enter: number
+  /**
+   * MILLISECONDS BETWEEN TWO NEIGHBOURING CARDS' BLURRED GROUNDS COMING BACK, after
+   * the wall has landed — the one number that repairs the gesture's TAIL.
+   *
+   * ── THE TAIL WAS MEASURED, AND IT WAS NOT THE FLIGHT ────────────────────────
+   * The owner, 2026-11-23: «странная анимация… она дёрганая». A bare `rAF` heartbeat
+   * (no DOM reads) across one toggle at 1440x900, Firefox against the live build,
+   * four gestures: the flight itself is clean inside a frame or two, and then
+   * **183 / 167 / 133 ms** land 100–500 ms AFTER the wall has come to rest. Same
+   * string at 2560x1080: 350 / 300 ms in the tail. Instrumenting what starts on
+   * those frames named it exactly: at the landing frame 60 animations begin — the
+   * 30 cards' (no-op) `transform` transitions and, the expensive half, **30
+   * `.gv-backdrop` `opacity` transitions**, each of which brings back a
+   * `blur(16px) brightness(.5) saturate(.5)` filter layer at a NEW card size.
+   * Thirty of those re-rastered through one landing frame is the stall.
+   *
+   * Which of them costs was then measured as an overridden stylesheet, four gestures
+   * each, same session: hiding `.gv-backdrop` for good → worst frame **50 ms**;
+   * leaving it visible for the whole gesture → worst **417 ms** (the flight pays
+   * every frame instead, so hiding it during the air is correct and stays);
+   * `transition: none` on it, so all thirty come back in ONE frame → **400 ms**.
+   * And spreading them, which this number does, → worst **84 ms**.
+   *
+   * 48 ms is 3 frames apart at 120 Hz and ~2.9 at 60 Hz, i.e. at most one ground
+   * per painted frame: measured, that is what keeps the return under a frame while
+   * 30 cards take ~1.4 s to get their grounds back. Nothing is seen: the layer is
+   * fully occluded by the photograph (`.gv-media` is `inset: 0` over it and its
+   * `<img>` is opaque — that is why the hiding rule can exist at all), so the
+   * stagger is invisible and only the bill changes.
+   */
+  readonly groundStep: number
 }
 
 export interface TransitionConfig {
@@ -753,6 +784,9 @@ export const GRID_TRANSITION: TransitionConfig = {
     // Half a column gutter at the widest density — enough to read as "from outside",
     // short enough that a card near the middle of the wall does not travel across it.
     enter: 48,
+    // Three frames apart, so the blurred grounds come back one card per painted
+    // frame instead of thirty in the landing frame. See `groundStep`.
+    groundStep: 48,
   },
   defocusWarmDelay: 400,
   focus: true,
@@ -950,6 +984,12 @@ export function gridTransitionVars(
     '--gv-ease-shape':
       kind === 'rebuild' ? config.easing.rebuildShape : config.easing.shape,
     '--gv-ease-reveal': config.easing.reveal,
+    // THE GROUND'S RETURN CLOCK — read by ONE rule, `.gv-wall--flown[data-phase=
+    // 'idle'] :deep(.gv-backdrop)` in `ui/GalleryGrid.vue`, where it multiplies the
+    // tile's own index. It is a DELAY between cards, not a duration, which is why it
+    // is not in a `durations` block: nothing is animated, the grounds are merely
+    // allowed back one painted frame at a time. See `RebuildMotion.groundStep`.
+    '--gv-ground-step': `${config.rebuild.groundStep}ms`,
   }
 }
 

@@ -58,14 +58,22 @@ export function warmMedia(urls: readonly string[]): Promise<readonly boolean[]> 
  * The flight mounts a defocused `<img>` per visible tile on its `leave` frame. If
  * that bitmap is not decoded yet, the decode lands on the same frame as the pack
  * swap — the one frame this design refuses to spend work in — and the defocus
- * arrives a beat late over a picture that is already moving. So the visible page is
- * warmed while the wall is IDLE, in small batches.
+ * arrives a beat late over a picture that is already moving. So the pages the reader
+ * is about to look at are warmed while the wall is IDLE, in small batches.
  *
  * WHY NOT ALL AT ONCE: 30 requests issued together either starve the flight of
  * network/decoder time (it is the same main thread) or, on a cold server, hit the
  * SQLite read path with 30 concurrent cold-cache thumbnail generations. A handful
  * per idle callback keeps every batch off the critical path and lets the browser
  * cancel the tail if the reader pages before it is done.
+ *
+ * ── AND A BATCH WAITS FOR ITSELF (2026-11-23) ───────────────────────────────
+ * The cap is on requests IN FLIGHT, not on requests per callback. `perCallback`
+ * requests are issued, and the next idle callback is not armed until every one of them
+ * has settled — so the queue cannot stack batch on batch while the decoder is busy and
+ * end up with sixty open connections behind a reader who is only scrolling. The owner's
+ * constraint was «не много ресурсов воровать»: this is the whole of how that is honoured,
+ * beside the idle scheduling itself.
  *
  * Returns a cancel function. It is the caller's unmount hook and also what a flight
  * should call — a warm queue that keeps running during a gesture would be spending
@@ -83,11 +91,17 @@ export function warmIdle(urls: readonly string[], perCallback = 3): () => void {
   let cancel: (() => void) | null = null
   const step = (): void => {
     if (cancelled) return
+    const batch: Promise<boolean>[] = []
     for (let i = 0; i < perCallback && index < pending.length; i += 1) {
-      void warmImage(pending[index] as string)
+      batch.push(warmImage(pending[index] as string))
       index += 1
     }
-    if (index < pending.length) cancel = runWhenIdle(step)
+    if (index < pending.length) {
+      // Settled, not merely issued: see the header. A cancelled queue does not re-arm.
+      void Promise.all(batch).then(() => {
+        if (!cancelled) cancel = runWhenIdle(step)
+      })
+    }
   }
   cancel = runWhenIdle(step)
 

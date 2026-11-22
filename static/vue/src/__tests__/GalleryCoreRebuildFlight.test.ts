@@ -44,6 +44,8 @@ import {
 import { useGridLayout, type GridLayout } from '../mediavault/views/gallery/core/layout/use-grid-layout'
 import {
   useGridTransition,
+  packColumns,
+  packPermutes,
   rearrangedPlacement,
   type GridTransition,
   type OnScreenFrame,
@@ -51,7 +53,7 @@ import {
 } from '../mediavault/views/gallery/core/transition/use-grid-transition'
 import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
 import type { GalleryFile } from '../mediavault/views/gallery/core/types'
-import { cssBlock, readUi, stripSfcComments } from './galleryCss'
+import { cssBlock, declaration, readUi, stripSfcComments } from './galleryCss'
 
 /* ─────────────────────────── 1 · the arrival edge ─────────────────────────── */
 
@@ -254,11 +256,20 @@ describe('the stylesheet keys both halves off the two attributes', () => {
     // ── ONE MECHANISM, ONE CLOCK (2026-11-23) ─────────────────────────────────
     // The previous contract put the position in `leave` on a glide of its own and gated
     // `--gv-from-pos` to page changes. That split is what made a toggle read as a shift
-    // followed by a growth. There is one leg now, and it is the page change's:
-    expect(
-      GRID_CSS.indexOf(".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {"),
-      'a rebuild-only travel leg is back',
-    ).toBe(-1)
+    // followed by a growth. There is one leg now, and it is the page change's: no
+    // rebuild-scoped `morph` rule may carry a travel of its own.
+    //
+    // ASSERTED AS "NO TRAVEL", NOT AS "NO RULE", and the difference is measured. A
+    // rebuild-scoped morph rule DOES exist (`border-radius: 0`, the rounded clip that
+    // costs the scaling card its frame — see `GalleryGrid.vue`), and it is not a
+    // position leg. So the question is asked per property, over every rule whose
+    // selector names both attributes, which is the fact this pin is actually about.
+    const rebuildMorphRules = GRID_CSS.split('}')
+      .filter((chunk) => chunk.includes("data-kind='rebuild'") && chunk.includes("data-phase='morph'"))
+      .map((chunk) => chunk.slice(chunk.lastIndexOf('{') + 1))
+    for (const body of rebuildMorphRules) {
+      expect(body, 'a rebuild-only travel leg is back').not.toMatch(/(^|;)\s*(animation|translate|scale)\s*:/)
+    }
     // `--gv-from-pos` is written for ANY flight whose box moved — no `kind` gate.
     expect(GRID_SOURCE).toContain("if (from.x !== to.x || from.y !== to.y) {")
     expect(GRID_SOURCE).not.toContain("kind.value === 'page' && (from.x !== to.x")
@@ -430,7 +441,7 @@ async function mountFlight(
 /** Fast clocks: the shape of the flight is what is under test, not its wall-clock. */
 const FAST = {
   durations: { leave: 1, morph: 1, reveal: 1 },
-  rebuild: { durations: { leave: 1, morph: 1, reveal: 1 }, packWait: 30, enter: 48 },
+  rebuild: { durations: { leave: 1, morph: 1, reveal: 1 }, packWait: 30, enter: 48, groundStep: 48 },
 }
 
 /** Poll a predicate with real timers — the flight waits on `setTimeout`. */
@@ -529,7 +540,13 @@ describe('useGridTransition().rebuild() — the pack first, then the leg', () =>
     expect(flight.busy.value).toBe(false)
   })
 
-  it('defocuses ONLY the cards that changed CELL in the pack', async () => {
+  it('defocuses EVERY card that moves when the pack permutes — a density pick', async () => {
+    // ── THE CLASSIFICATION MOVED FROM THE TILE TO THE PACK (2026-11-23) ───────
+    // This used to assert that only the cards whose COLUMN changed were defocused, and the
+    // measured result was a wall half under the blur and half sharp while everything moved
+    // — the sharp crossers being the «шахматы» the owner rejected. A density pick changes
+    // the TRACK COUNT, so the flight is a permutation by construction and every card whose
+    // box changes is defocused. Only a card in a bit-identical box stays sharp.
     mounted = await mountFlight(FAST, packIn(5, 30, 230))
     const { flight, placements } = mounted
     expect(flight.slots.value).toHaveLength(30)
@@ -539,13 +556,12 @@ describe('useGridTransition().rebuild() — the pack first, then the leg', () =>
     placements.value = packIn(6, 30, 236.67)
 
     await waitFor(() => flight.phase.value === 'leave')
-    // The defocus is mounted on the changed cards before anything is painted — this is
-    // the frame the owner's «всё блюрится» turned into «блюрятся те, что меняются».
     const duringLeave = flight.slots.value
-    expect(duringLeave[0]?.changed, 'slot 0 keeps column 0').toBe(false)
-    expect(duringLeave[0]?.blurSrc).toBeNull()
-    expect(duringLeave[5]?.changed, 'slot 5 goes from column 0 to column 5').toBe(true)
-    expect(duringLeave[5]?.blurSrc).not.toBeNull()
+    // Every card's width changes with the track count, so every card is under the blur —
+    // including the top-left one, whose column happens to be the same as it was.
+    expect(duringLeave.every((slot) => slot.changed)).toBe(true)
+    expect(duringLeave.every((slot) => slot.blurSrc !== null)).toBe(true)
+    expect(duringLeave[0]?.blurSrc).not.toBeNull()
 
     await waitFor(() => flight.phase.value === 'morph')
     const slots = flight.slots.value
@@ -556,14 +572,34 @@ describe('useGridTransition().rebuild() — the pack first, then the leg', () =>
     // whose position is written "under full defocus".
     expect(slots.every((slot) => slot.fromPlacement !== null)).toBe(true)
     expect(slots[5]?.changed).toBe(true)
-    expect(slots[5]?.blurSrc).not.toBeNull()
     expect(slots[5]?.fromPlacement?.column).not.toBe(slots[5]?.placement.column)
-    // …and the card that kept its cell is sharp and unblurred while its own box grows.
-    expect(slots[0]?.changed).toBe(false)
-    expect(slots[0]?.blurSrc).toBeNull()
-    expect(slots[0]?.fromPlacement?.width).not.toBe(slots[0]?.placement.width)
     // No ghost anywhere: the arriving picture is the outgoing one.
     expect(slots.every((slot) => slot.ghostSrc === null)).toBe(true)
+    // And the audit says which gesture played: a permutation, five tracks to six.
+    await waitFor(() => flight.phase.value === 'idle')
+    expect(flight.audit.value?.permutes).toBe(true)
+    expect(flight.audit.value?.columnsFrom).toBe(5)
+    expect(flight.audit.value?.columnsTo).toBe(6)
+  })
+
+  it('leaves a card in a bit-identical box SHARP, even inside a permuting pack', async () => {
+    // The one exception is the box itself, not the cell: a defocus on a card that does not
+    // move is 640 ms of a picture going soft for no visible reason.
+    mounted = await mountFlight(FAST, packIn(3, 9, 100))
+    const { flight, placements } = mounted
+    const before = placements.value
+    void flight.rebuild()
+    await nextTick()
+    // Column 0 keeps its top card at (0, 0, 100, 150) while the track count changes.
+    const next = packIn(5, 9, 100)
+    expect(next[0]?.x).toBe(before[0]?.x)
+    expect(next[0]?.y).toBe(before[0]?.y)
+    placements.value = next
+    await waitFor(() => flight.phase.value === 'morph')
+    const slots = flight.slots.value
+    expect(slots[0]?.changed, 'slot 0 did not move a millimetre').toBe(false)
+    expect(slots[0]?.blurSrc).toBeNull()
+    expect(slots[4]?.changed, 'slot 4 moved to another track').toBe(true)
     await waitFor(() => flight.phase.value === 'idle')
   })
 
@@ -631,9 +667,10 @@ describe('useGridTransition().rebuild() — the pack first, then the leg', () =>
     // sweep the card across the whole wall.
     expect(arrival!.fromPlacement).toBeNull()
     expect(arrival!.changed).toBe(false)
-    // A card that was already on screen is defocused where it stands instead.
+    // A card that was already on screen is defocused where it stands instead — the pack
+    // went from two tracks to three, so this flight permutes and nothing travels sharp.
     expect(slots[0]?.enteredFrom).toBeNull()
-    expect(slots[0]?.changed).toBe(false) // kept column 0
+    expect(slots[0]?.changed).toBe(true)
     await waitFor(() => flight.phase.value === 'idle')
   })
 
@@ -668,6 +705,56 @@ describe('useGridTransition().rebuild() — the pack first, then the leg', () =>
     // `packWait` is 30 ms in this harness and nothing commits a pack.
     await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
     expect(flight.phase.value).toBe('idle')
+    // And the audit says nothing, because there was no gesture to record.
+    expect(flight.audit.value).toBeNull()
+  })
+
+  it('AUDITS the fallback path too: the pack it flew to, and the tracks it changed', async () => {
+    // A precomputed flight is audited against its target; this one has no target, so the
+    // record is "did the wall land on the pack it flew to?" — the pair the brief asks a
+    // density pick to be proved by.
+    mounted = await mountFlight(FAST, packIn(4, 12, 100))
+    const { flight, placements } = mounted
+    void flight.rebuild()
+    await nextTick()
+    placements.value = packIn(6, 12, 100)
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+
+    expect(flight.audit.value).not.toBeNull()
+    expect(flight.audit.value!.source).toBe('pack')
+    expect(flight.audit.value!.agreed).toBe(true)
+    expect(flight.audit.value!.maxDeltaPx).toBe(0)
+    expect(flight.audit.value!.permutes).toBe(true)
+    expect(flight.audit.value!.columnsFrom).toBe(4)
+    expect(flight.audit.value!.columnsTo).toBe(6)
+    // The final pack is the one on screen: every slot wears the six-track pack.
+    expect(flight.slots.value.every((slot) => slot.placement.width === 100)).toBe(true)
+    expect(flight.slots.value.filter((slot) => slot.placement.column === 5)).toHaveLength(2)
+  })
+
+  it('NEVER adopts a permuting pack in one frame — the late commit plays the gesture', async () => {
+    // ── THE ONE-FRAME WRITE THE CLASSIFICATION EXISTS TO FORBID ───────────────
+    // A density pick pressed while a toggle flight is in the air is refused by `busy`; the
+    // packer's answer for it then lands on the landing frame. `snap()` there would write a
+    // pack that reassigned cells in a single frame — the «все карточки моментально
+    // переставляются» report, arriving through the back door. So a permuting disagreement
+    // flies, and only a reflow is snapped.
+    //
+    // The proof is the audit: only a gesture writes `source: 'pack'`, so its presence means
+    // the second flight happened instead of a silent adoption.
+    mounted = await mountFlight(FAST)
+    const { flight, placements } = mounted
+    // The toggle's own pack: two tracks, wider cards. Same cells, so it is a reflow.
+    void flight.rebuild({ width: 1476, delta: 276, placements: packAt(0, 140), height: 1000 })
+    await waitFor(() => flight.phase.value === 'morph')
+    // The packer publishes a DENSITY-shaped pack instead: six tracks, cells reassigned.
+    placements.value = packIn(6, 10, 60)
+
+    await waitFor(() => flight.audit.value?.source === 'pack' && !flight.busy.value, 5000)
+    expect(flight.audit.value?.permutes).toBe(true)
+    expect(flight.audit.value?.columnsTo).toBe(6)
+    // The wall ends in the pack the packer published, not in the toggle's boxes.
+    expect(flight.slots.value.filter((slot) => slot.placement.column === 5)).toHaveLength(1)
   })
 
   it('queues a second rebuild instead of tearing the first one down', async () => {
@@ -683,8 +770,46 @@ describe('useGridTransition().rebuild() — the pack first, then the leg', () =>
   })
 })
 
-describe('the pack in hand — a rebuild that does not wait for the packer', () => {
-  /** The alternative pack `useGridLayout` would hand over: the toggled width's own pack. */
+describe('the flight is classified ONCE, on the pack — not per tile', () => {
+  it('reads the track count straight off a pack', () => {
+    expect(packColumns([])).toBe(0)
+    expect(packColumns(packIn(4, 12, 100))).toBe(4)
+    expect(packColumns(packIn(7, 12, 100))).toBe(7)
+    // A pack with fewer cards than tracks only OCCUPIES as many tracks as it has cards —
+    // the count is read off `column`, so it under-reports rather than guesses. The wall
+    // always packs a whole page into its tracks, so this cannot bite live; it is recorded
+    // because the function is total and a reader deserves to know which way it leans.
+    expect(packColumns(packIn(6, 4, 100))).toBe(4)
+  })
+
+  it('answers YES for a density pick, whatever the cards happened to keep', () => {
+    // The defect this replaces: on this pair a third of the wall keeps its column, so the
+    // per-tile predicate called those cards a reflow and left them travelling SHARP.
+    const s = packIn(7, 30, 100)
+    const l = packIn(4, 30, 200)
+    expect(packPermutes(l, s)).toBe(true)
+    expect(packPermutes(s, l)).toBe(true)
+    // …and the per-tile answer is the one that missed it.
+    const keptColumn = s.filter((placement, index) => placement.column === l[index]?.column)
+    expect(keptColumn.length).toBeGreaterThan(0)
+    expect(keptColumn.length).toBeLessThan(s.length)
+  })
+
+  it('answers NO for the sidebar toggle, which keeps every card in its cell', () => {
+    expect(packPermutes(packAt(0, 230), packAt(0, 275.2))).toBe(false)
+    expect(packPermutes(packIn(5, 30, 230), packIn(5, 30, 275.2))).toBe(false)
+  })
+
+  it('is total: empty packs, one-track packs and mismatched lengths all answer', () => {
+    expect(packPermutes([], [])).toBe(false)
+    expect(packPermutes([], packIn(3, 9, 100))).toBe(true)
+    expect(packPermutes(packIn(3, 9, 100), packIn(3, 9, 100))).toBe(false)
+    expect(packPermutes(packIn(1, 9, 100), packIn(1, 9, 100))).toBe(false)
+    expect(packPermutes(packIn(2, 9, 100), packIn(2, 4, 100))).toBe(false)
+  })
+})
+
+describe('the pack in hand — a rebuild that does not wait for the packer', () => {  /** The alternative pack `useGridLayout` would hand over: the toggled width's own pack. */
   function target(placements: readonly Placement[], width: number, delta: number): RebuildTarget {
     return { width, delta, placements, height: 1000 }
   }
@@ -722,15 +847,21 @@ describe('the pack in hand — a rebuild that does not wait for the packer', () 
     void flight.rebuild(target(packIn(3, 10, 80), 1476, 276))
     await waitFor(() => flight.phase.value === 'leave')
     const leaving = flight.slots.value
-    // Slot 0 keeps column 0, so it is not touched at all.
-    expect(leaving[0]?.changed).toBe(false)
-    expect(leaving[0]?.blurSrc).toBeNull()
-    // Slot 2 goes from column 0 to column 2: defocused where it stands.
+    // The pack changes the TRACK COUNT, so this flight permutes and every card whose box
+    // changed wears the defocus — including slot 0, which keeps column 0 but loses 20px of
+    // width to the narrower tracks. A wall that is part sharp while it moves is the
+    // «шахматы» read this classification removed.
+    expect(leaving[0]?.changed).toBe(true)
+    expect(leaving[0]?.blurSrc).not.toBeNull()
     expect(leaving[2]?.changed).toBe(true)
     expect(leaving[2]?.blurSrc).not.toBeNull()
     // …and it is still drawn in the OLD box: `leave` runs on the pack on screen.
     expect(leaving[2]?.placement.width).toBe(100)
     await waitFor(() => flight.phase.value === 'idle')
+    // The audit answers on the PRECOMPUTED path too, with the classification attached.
+    expect(flight.audit.value?.permutes).toBe(true)
+    expect(flight.audit.value?.columnsFrom).toBe(2)
+    expect(flight.audit.value?.columnsTo).toBe(3)
   })
 
   it('writes the PRECOMPUTED pack at the swap and lands wearing it', async () => {
@@ -1030,5 +1161,86 @@ describe('useGridLayout().resizeTick — the frame the wall began to move', () =
     expect(layout!.resizeTick.value).toBe(1)
     observer!.emit(1000)
     expect(layout!.resizeTick.value).toBe(2)
+  })
+})
+
+/* ────────────── 5 · the landing frame owns nothing ──────────────────────── */
+
+/**
+ * THE TAIL OF THE GESTURE, PINNED.
+ *
+ * The owner, 2026-11-23: «странная анимация после нажатия кнопки сайдбара всё ещё
+ * осталась, она дёрганая». Measured on the live wall with a bare `rAF` heartbeat
+ * (no DOM reads) across one toggle: the flight itself was fine and then
+ * **183 / 167 / 133 ms** frames landed 100–500 ms AFTER the wall had come to rest —
+ * at 2560x1080, 350 / 300. Three things were paying that bill, and all three were in
+ * the frame the pack LANDS on:
+ *
+ *   1. every card's `transform` went `none` → `translate3d(--gv-x, --gv-y)`, and the
+ *      tile's `transition: transform 120ms` animated it. All thirty cards read the
+ *      wall's own origin one frame after landing and slid diagonally back into their
+ *      boxes — the "chessboard" the owner kept seeing, arriving through a door nobody
+ *      was watching. The transition is on `scale` now, so that boundary is a snap
+ *      between two representations of the SAME rectangle and therefore invisible.
+ *   2. thirty `.gv-backdrop` opacity transitions began on the same frame, each one
+ *      bringing back a `blur(16px)` filter layer at a card size that had just
+ *      changed. They come back one card per painted frame now (`--gv-n` ×
+ *      `--gv-ground-step`).
+ *   3. the rounded clip on a SCALING card made the box morph main-thread raster work
+ *      instead of compositor work: 41 frames of the morph's 420 ms window at
+ *      2560x1080 with the radius, 80 without it. A rebuild's `morph` drops the radius.
+ *
+ * WHAT THIS SUITE CAN AND CANNOT PROVE: it reads the two stylesheets and the wall's
+ * source. It cannot measure a frame — the numbers above were measured in Firefox and
+ * are recorded here, not asserted.
+ */
+describe('the landing frame owns nothing', () => {
+  // Read locally: the flight suite's own `GRID_CSS` is scoped to the block above.
+  const TILE_CSS = stripSfcComments(readUi('GalleryTile.vue'))
+  const GRID_SOURCE = readUi('GalleryGrid.vue')
+  const GRID_CSS = stripSfcComments(GRID_SOURCE)
+
+  it('the card transition is on `scale`: returning to `transform` must not animate', () => {
+    const tile = cssBlock(TILE_CSS, '.gv-tile')
+    expect(declaration(tile, 'transition')).toBe('scale 120ms ease-out')
+    // The growth itself moved to the same property, or the rule above animates nothing.
+    const hover = cssBlock(TILE_CSS, '.gv-tile:hover')
+    expect(declaration(hover, 'scale')).toBe('1.02')
+    // …and the hover must NOT put the growth back inside `transform`, which would both
+    // double the scale (1.02 x 1.02) and re-arm the corner slide.
+    expect(declaration(hover, 'transform')).toMatch(/^translate3d\(var\(--gv-x\), var\(--gv-y\), 0\)$/)
+  })
+
+  it('the blurred ground comes back through the wall, one card per frame', () => {
+    const rule = cssBlock(GRID_CSS, ".gv-wall--flown[data-phase='idle'] :deep(.gv-backdrop)")
+    // A DISCRETE property with a delay: the value flips when the delay expires, so each
+    // card's re-raster lands in its own frame instead of all thirty in one.
+    expect(rule).toMatch(/transition:\s*visibility 0s linear/)
+    expect(rule).toContain('calc(var(--gv-n, 0) * var(--gv-ground-step, 48ms))')
+    // The number lives in the config, and only there.
+    expect(gridTransitionVars(GRID_TRANSITION, 'rebuild')['--gv-ground-step']).toBe(
+      `${GRID_TRANSITION.rebuild.groundStep}ms`,
+    )
+    expect(GRID_TRANSITION.rebuild.groundStep).toBeGreaterThan(0)
+    // The tile carries its own index, which is the only thing that makes the stagger a
+    // stagger. `--gv-i` cannot be it: that is a rank among the tiles ON SCREEN, and the
+    // grounds belong to the pack.
+    expect(GRID_SOURCE).toMatch(/'--gv-n': String\(index\)/)
+    expect(GRID_SOURCE).toMatch(/function tileStyle\(index: number\)/)
+  })
+
+  it('a rebuild drops the rounded clip while the cards scale — and nothing else', () => {
+    const rule = cssBlock(GRID_CSS, ".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile)")
+    expect(declaration(rule, 'border-radius')).toBe('0')
+    // The rule is a clip decision, not geometry: a second travel leg here is the
+    // defect the rest of this suite exists for.
+    expect(rule).not.toMatch(/(^|;)\s*(animation|translate|scale)\s*:/)
+    for (const property of ['width', 'height', 'left', 'top']) {
+      expect(rule, `${property} is touched by the rounded-clip leg`).not.toMatch(
+        new RegExp(`(^|;)\\s*${property}\\s*:`),
+      )
+    }
+    // Scoped to the REBUILD, so the page change keeps the behaviour it was measured with.
+    expect(cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile)")).not.toContain('border-radius')
   })
 })

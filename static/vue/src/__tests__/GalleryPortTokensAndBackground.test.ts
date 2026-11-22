@@ -176,6 +176,21 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-from-pos',
   '--gv-from-shape',
   '--gv-ease-shape',
+  // ── THE GROUND'S STAGGERED RETURN (2026-11-23) ─────────────────────────────
+  // `--gv-n` is written PER TILE by `ui/GalleryGrid.vue`'s `tileStyle()` — the card's
+  // INDEX in the pack, which is the number of card-sized rasters the wall owes after a
+  // flight. `--gv-ground-step` is written once on the wall by `gridTransitionVars()`
+  // (`RebuildMotion.groundStep`, 48 ms):
+  //
+  //   `.gv-wall--flown[data-phase='idle'] :deep(.gv-backdrop) {
+  //      transition: visibility 0s linear calc(var(--gv-n, 0) * var(--gv-ground-step, 48ms)) }`
+  //
+  // Both are DELAYS, not durations: they only decide in which frame each card's blurred
+  // ground is allowed back. The measured reason is in `grid-transition-config.ts` — all
+  // thirty returning through the landing frame was 183-350 ms frames, one per frame is
+  // under a frame. A `0` fallback returns every ground at once, i.e. the defect.
+  '--gv-n',
+  '--gv-ground-step',
   // ── AND NO POSITION LEG OF ITS OWN ON A REBUILD (2026-11-23) ───────────────
   // `--gv-to-pos` and `--gv-shift` used to sit here: a per-tile glide endpoint and the
   // sidebar panel's clock for it. A rebuild now flies position AND size from

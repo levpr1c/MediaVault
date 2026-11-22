@@ -1059,8 +1059,23 @@ const hitStyle = computed<Record<string, string>>(() => ({
   */
   background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
 
-  /* J5 — hover moves `transform` and nothing else. */
-  transition: transform 120ms ease-out;
+  /* J5 — hover moves `scale` and nothing else.
+     IT USED TO BE `transform`, AND THAT WAS A VISIBLE DEFECT AT THE END OF EVERY
+     GESTURE. The flight's `morph` clears `transform` and carries the placement on
+     `translate` + `scale` instead (see `GalleryGrid.vue`'s BOX MORPH), so when the
+     phase returned to `idle` this element's `transform` went from `none` back to
+     `translate3d(--gv-x, --gv-y)` — a CHANGE, which a `transition: transform` picks
+     up. Measured on the live wall (Firefox, 1440x900): one frame after landing, all
+     THIRTY cards read `left/top` of the wall's own origin and then slid diagonally
+     back into their boxes over 120 ms — 66 / 50 / 84 ms frames while the whole wall
+     re-rasterised in motion. That is the "дёрганая" the owner reported, and it was
+     nowhere near the gesture he was looking at.
+     The transition is therefore on `scale`, which is the only property hover moves.
+     `transform` still changes at that boundary and now snaps instead of animating —
+     which is invisible by construction, because the two representations describe the
+     same rectangle: `translate: x y` with `scale: 1` and `transform: translate3d(x, y)`
+     put the box in exactly the same place. */
+  transition: scale 120ms ease-out;
 
   /*
     THE CARD'S STACKING IS LOCAL TO ITSELF. `.gv-tile` creates an isolated context so
@@ -1090,7 +1105,13 @@ const hitStyle = computed<Record<string, string>>(() => ({
   so this rule is the only place that shadow is declared.
 */
 .gv-tile:hover {
-  transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1.02);
+  /* The placement is re-stated (this rule must beat the base one), and the GROWTH is
+     the `scale` property rather than a second function in `transform` — see the
+     transition note above. `transform-origin` is the default `50% 50%` at rest, so
+     the card still grows from its own centre; the flight is the only state that
+     changes the origin (to `0 0`), and it is `inert` while it does. */
+  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  scale: 1.02;
   outline-color: var(--v2c-primary, #6366f1);
   box-shadow: 0 2px 8px var(--v2c-shadow);
 }

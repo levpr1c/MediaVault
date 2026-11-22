@@ -403,12 +403,32 @@ export interface RebuildTarget {
 export interface RebuildAudit {
   /** `precomputed` flew to a pack in hand; `pack` waited for the packer (the old path). */
   readonly source: 'precomputed' | 'pack'
+  /**
+   * The pack the wall is about to wear, compared with the pack the flight FLEW TO
+   * (a precomputed target) or WITH THE PACK IT WORE WHEN IT STARTED (the fallback
+   * path, whose target did not exist until the packer spoke).
+   */
   readonly agreed: boolean | null
   /** The largest |Δ| over x, y, width and height across every slot, in px. */
   readonly maxDeltaPx: number
-  /** The width the pack was computed for. */
+  /** The width the pack was computed for. `0` on the `pack` path — nothing named a width. */
   readonly width: number
   readonly delta: number
+  /**
+   * DID THIS FLIGHT REASSIGN CELLS? — the one fact that decides which gesture it is
+   * (`packPermutes`). `true` is a density or grid-mode pick, which really does permute
+   * and therefore plays the travel form under a full defocus; `false` is a sidebar
+   * toggle, which keeps every card's cell and is one sharp leg.
+   *
+   * It is on the audit because it is the thing the reader SEES: two flights that move
+   * every card are not the same gesture, and "the wall landed on the pack it flew to"
+   * says nothing about which of the two played.
+   */
+  readonly permutes: boolean
+  /** Tracks across the pack the flight started on. */
+  readonly columnsFrom: number
+  /** Tracks across the pack it flew to. */
+  readonly columnsTo: number
 }
 
 /** See {@link GridTransitionOptions.frame}. Coordinates are viewport-relative. */
@@ -537,7 +557,16 @@ function syncPlacements(
   return slots.map((slot) => {
     if (slot.leaving) return slot
     const placement = live[slot.key]
-    if (placement === undefined || placement === slot.placement) return slot
+    if (placement === undefined) return slot
+    // BY VALUE, NOT BY IDENTITY, and the difference is a whole wall's worth of work.
+    // The packer hands back a NEW object per slot on every commit, so an identity test
+    // re-points all thirty slots even when not one number moved — and every re-point is
+    // a new prop on `GalleryTile`, i.e. a full re-render of thirty cards inside the
+    // flush that has to paint the first frame of the gesture. Measured on the live wall
+    // at 2560x1080, that flush was the one 66-67 ms frame left before the first painted
+    // frame. A slot whose box is bit-for-bit the one it already wears keeps its object,
+    // so the tile keeps its render.
+    if (placement === slot.placement || sameBox(placement, slot.placement)) return slot
     return { ...slot, placement }
   })
 }
@@ -599,10 +628,24 @@ function mergeRebuildSlots(
     packHeight = Math.max(packHeight, slot.placement.y + slot.placement.height)
   }
 
+  // ── THE FLIGHT IS CLASSIFIED ONCE, ON THE PACK (2026-11-23) ────────────────
+  // Not per tile. A density pick changes the track count, and then a card that happens to
+  // keep its column still moves hundreds of px because every row below it moved; asking
+  // the per-tile question left those cards travelling SHARP across the pack, which is the
+  // chess-piece read the owner rejects. `packPermutes` answers for the whole wall, so a
+  // permuting flight defocuses every card that moves and a reflow defocuses none.
+  const permutes = packPermutes(
+    from.map((slot) => slot.placement),
+    next.map((slot) => slot.placement),
+  )
+
   return next.map((slot) => {
     const outgoing = from[slot.key]
+    // A card in the same box does not change, so it is not blurred even when the pack it
+    // belongs to permutes: a defocus on a still card is 640 ms of a picture going soft
+    // and coming back for no reason.
     const changed =
-      outgoing !== undefined && rearrangedPlacement(outgoing.placement, slot.placement)
+      permutes && outgoing !== undefined && !sameBox(outgoing.placement, slot.placement)
     // With no measurement, treat every card as one the reader was already watching:
     // no arrival is invented, and the cards that were rearranged still defocus.
     const wasVisible = frame === null || frame.visible.has(slot.key)
@@ -662,6 +705,55 @@ function mergeRebuildSlots(
  */
 export function rearrangedPlacement(a: Placement, b: Placement): boolean {
   return a.column !== b.column
+}
+
+/**
+ * HOW MANY TRACKS a pack was laid out on — the pack-level number the flight is
+ * classified by.
+ *
+ * `Placement.column` is the cell, and `masonry.ts` assigns it as `index % columns`, so
+ * the largest `column + 1` in a pack IS the track count the wall was packed at. Read off
+ * the pack rather than recomputed from a width: the packer already decided, and a second
+ * opinion about geometry is the defect this file keeps out.
+ */
+export function packColumns(placements: readonly Placement[]): number {
+  let columns = 0
+  for (const placement of placements) columns = Math.max(columns, placement.column + 1)
+  return columns
+}
+
+/**
+ * ── THE FLIGHT'S OWN CLASSIFICATION: DID THE PACK REASSIGN A CELL? ──────────
+ * The owner, 2026-11-23: «когда я пытаюсь увеличить или уменьшить, происходит анимация,
+ * будто все карточки моментально переставляются в один момент — это надо убрать».
+ * "Enlarge or shrink" is the density control (S/M/L), and it is the one trigger that
+ * changes the TRACK COUNT — so `index % columns` no longer maps a card onto the cell it
+ * had, i.e. a permutation.
+ *
+ * THE PER-TILE QUESTION IS NOT ENOUGH TO ANSWER IT, and that was the defect: on a density
+ * pick a third of the wall keeps its column while its box moves hundreds of px (every row
+ * below the changed cell moved with it), so a per-tile answer defocused the crossers and
+ * left the rest travelling SHARP across the pack. A sharp card crossing the wall is
+ * exactly the chess piece the owner rejects, and a wall that is half sharp and half
+ * blurred while everything moves reads as a shuffle rather than as a change — measured at
+ * 1440x900 on 2026-11-23: S→L marked 22 of 30 cards, L→S marked 10, and the other cards
+ * travelled the same distance without a defocus layer.
+ *
+ * So the question is asked of the WHOLE PACK, once: a different track count means every
+ * card that moves is under the defocus (the travel form), and an equal track count means
+ * the pack is a reflow of the same cells and NOTHING is defocused (the one leg a sidebar
+ * toggle plays). The per-tile predicate still contributes, so a pack that keeps its track
+ * count but moves a card's column is not mistaken for a reflow.
+ */
+export function packPermutes(from: readonly Placement[], next: readonly Placement[]): boolean {
+  if (packColumns(from) !== packColumns(next)) return true
+  const length = Math.min(from.length, next.length)
+  for (let index = 0; index < length; index++) {
+    const before = from[index]
+    const after = next[index]
+    if (before !== undefined && after !== undefined && rearrangedPlacement(before, after)) return true
+  }
+  return false
 }
 
 function sameBox(a: Placement, b: Placement): boolean {
@@ -843,6 +935,11 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       maxDeltaPx,
       width: awaiting.target.width,
       delta: awaiting.target.delta,
+      // The classification is asked of the pack the wall is WEARING against the one the
+      // flight flew to, because that is the pair the reader watched.
+      permutes: packPermutes(awaiting.packAtStart, awaiting.target.placements),
+      columnsFrom: packColumns(awaiting.packAtStart),
+      columnsTo: packColumns(awaiting.target.placements),
     }
     awaiting = null
     return true
@@ -1215,6 +1312,34 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       await wait(config.rebuild.durations.reveal + FRAME_MS + wave)
     }
 
+    // ── THE AUDIT'S OTHER HALF: THE FLIGHT THAT WAITED FOR THE PACKER ─────────
+    // A precomputed flight is audited by `auditAgainstLive`; this one has no target to
+    // compare against, so the answer is "did the wall land on the pack it flew to?" —
+    // the worn boxes against the packer's own, which is the only pair that can disagree
+    // here. It makes `audit` answer on EVERY rebuild, which is what the brief asks a
+    // density pick to be proved by, and it carries the classification (`permutes`) so the
+    // record says which gesture played and how many tracks it moved between.
+    if (source.target === null) {
+      const live = options.placements.value
+      const maxDeltaPx = maxPackDelta(
+        worn.map((slot) => slot.placement),
+        live,
+      )
+      audit.value = {
+        source: 'pack',
+        agreed: maxDeltaPx <= TARGET_EPSILON_PX,
+        maxDeltaPx,
+        width: 0,
+        delta: 0,
+        permutes: packPermutes(
+          fromSlots.map((slot) => slot.placement),
+          worn.map((slot) => slot.placement),
+        ),
+        columnsFrom: packColumns(fromSlots.map((slot) => slot.placement)),
+        columnsTo: packColumns(worn.map((slot) => slot.placement)),
+      }
+    }
+
     land(worn, shownPage, wall, source.target === null ? undefined : { height, precomputed: true })
   }
 
@@ -1323,18 +1448,51 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       return
     }
 
-    // 2 · THE SET — the new pack, with `changed` decided per card by
-    //     `mergeRebuildSlots` and an entrance for the cards the reflow brought into
-    //     the frame. The flight itself is `playRebuild`'s, because a toggle and a
-    //     density pick are the same gesture with one branch in it.
+    // 2 · THE SET — the packer's pack, in hand at last. `busy` is already up (the wait
+    //     above was opened with it, so the wall took its "what was on screen" snapshot
+    //     while the OLD pack was the one on screen), so the gesture is `playRebuild`'s.
+    await playTo(fromSlots, wall, options.placements.value, { target: null, packAtStart })
+  }
+
+  /**
+   * ONE REBUILD TO A PACK THAT IS ALREADY IN HAND — the shared tail of every rebuild
+   * that does not have to wait for the packer, and the only way a rebuild is entered.
+   *
+   * Three callers, one body:
+   *   · `rebuild(target)` — the sidebar toggle, whose pack `useGridLayout.altPack`
+   *     computed before the click;
+   *   · `rebuild()` — the fallback, once `waitForPack` has resolved;
+   *   · the landing frame, when the packer's own pack PERMUTES against the one the
+   *     flight wore (see `land`), so a reassigned cell is always a gesture.
+   *
+   * `fromSlots` is what the wall is wearing right now. It is the only source of
+   * `--gv-from-pos`, so passing anything else teleports cards.
+   */
+  async function playTo(
+    fromSlots: readonly TransitionSlot[],
+    wall: HTMLElement,
+    pack: readonly Placement[],
+    source: { readonly target: RebuildTarget | null; readonly packAtStart: readonly Placement[] },
+  ): Promise<void> {
+    // A caller that already opened the flight (both `rebuild` entries do, before their
+    // `await nextTick()`) keeps its own opening: that tick is what lets the wall snapshot
+    // what is on screen while the OLD pack is still the one on screen. A caller arriving
+    // from the landing frame has none — the wall is at rest, drawing the pack the previous
+    // flight flew to — so the flight state is opened here, or the phases would run on the
+    // page-change clock (`kind` drives every duration the stylesheet reads).
+    if (!busy.value) {
+      busy.value = true
+      galleryTransitionBusy.value = true
+      kind.value = 'rebuild'
+      await nextTick()
+    }
     const nextSlots = mergeRebuildSlots(
       fromSlots,
-      buildSlots(options.items.value, options.placements.value, false),
+      buildSlots(options.items.value, pack, false),
       options.frame?.() ?? null,
       config.rebuild.enter,
     )
-
-    await playRebuild(nextSlots, fromSlots, wall, { target: null, packAtStart })
+    await playRebuild(nextSlots, fromSlots, wall, source)
   }
 
   /**
@@ -1376,7 +1534,16 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   ): Promise<void> {
     const packAtStart = options.placements.value
     awaiting = { target, packAtStart }
-    audit.value = { source: 'precomputed', agreed: null, maxDeltaPx: 0, width: target.width, delta: target.delta }
+    audit.value = {
+      source: 'precomputed',
+      agreed: null,
+      maxDeltaPx: 0,
+      width: target.width,
+      delta: target.delta,
+      permutes: packPermutes(packAtStart, target.placements),
+      columnsFrom: packColumns(packAtStart),
+      columnsTo: packColumns(target.placements),
+    }
 
     if (prefersReducedMotion()) {
       // AN INSTANT SWAP, and the wait for the packer is gone here too: no phase, no
@@ -1424,15 +1591,7 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     if (options.geometryLock !== undefined) options.geometryLock.value = true
     await nextTick()
 
-    // 1 · THE SET — decided from the pack in hand, before a single frame is painted.
-    const nextSlots = mergeRebuildSlots(
-      fromSlots,
-      buildSlots(options.items.value, target.placements, false),
-      options.frame?.() ?? null,
-      config.rebuild.enter,
-    )
-
-    await playRebuild(nextSlots, fromSlots, wall, { target, packAtStart })
+    await playTo(fromSlots, wall, target.placements, { target, packAtStart })
   }
 
   /**
@@ -1517,18 +1676,49 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
           // placements watcher runs it the moment it does, and the wall keeps the
           // target's height and boxes until then, because those are the boxes on screen.
           //
-          // Either way the ADOPTION is `snap()`: it rewrites the slots from the live
-          // pack with no phases — a no-op when the two agree (identical numbers produce
-          // identical inline styles) and one frame of adjustment when they do not. Never
-          // `rebuild()`, which would replay the whole flight for a caption line.
+          // ── AND A PACK THAT PERMUTES IS NEVER ADOPTED IN ONE FRAME (2026-11-23) ──
+          // `snap()` writes the packer's boxes with no phases, which is right for a
+          // sub-pixel correction and WRONG for a pack that reassigned cells: the reader
+          // would see the wall permute in one frame, which is the defect this whole
+          // gesture exists to remove. That pair is reachable — a density pick pressed
+          // while a toggle flight is still in the air is refused by `busy` above, and the
+          // packer's answer then lands on this frame. So a permuting disagreement plays
+          // the travel form to the pack the packer produced, exactly as if the click had
+          // been answered there, and only a reflow is snapped.
           auditAgainstLive()
-          if (audit.value !== null && audit.value.agreed !== null) snap()
+          const verdict = audit.value
+          if (verdict !== null && verdict.agreed !== null) {
+            const live = options.placements.value
+            // The question is asked against what the WALL IS WEARING, not against the
+            // target: `verdict.permutes` describes the flight that just landed (a toggle
+            // reflows, so it answers `false`), while what matters here is whether ADOPTING
+            // this pack reassigns the cells the reader is currently looking at.
+            if (verdict.agreed === false && packPermutes(nextSlots.map((slot) => slot.placement), live)) {
+              void playTo(slots.value, wall, live, { target: null, packAtStart: live })
+              return
+            }
+            snap()
+          }
           return
         }
-        // A pack that moved after this flight wrote one — a resize that landed during
-        // a page turn, or an observer delivery that followed the settle. One more
-        // rebuild answers it, through the same per-tile rules.
-        if (packIsStale(nextSlots)) void rebuild()
+        // A pack that moved after this flight wrote one — an observer delivery that
+        // followed the settle, or a resize that landed during the flight. It is answered
+        // through the same rules as the landing above: a pack that reassigns cells is a
+        // GESTURE (never a one-frame write, which is the «шахматы» the owner rejects),
+        // and a reflow of the same cells is a `snap()` — the boxes differ by a caption
+        // line, and replaying 640 ms of blur for that is a cost with no frame in it.
+        //
+        // The pack is already in hand here, so it is handed to `playTo` directly:
+        // `rebuild()` would wait for the packer's NEXT commit — the pack it needs to
+        // animate to is the one it would be waiting past.
+        if (packIsStale(nextSlots)) {
+          const live = options.placements.value
+          if (packPermutes(nextSlots.map((slot) => slot.placement), live)) {
+            void playTo(slots.value, wall, live, { target: null, packAtStart: live })
+            return
+          }
+          snap()
+        }
       })
       .catch(() => {
         busy.value = false

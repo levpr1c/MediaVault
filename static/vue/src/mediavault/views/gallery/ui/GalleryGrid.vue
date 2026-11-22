@@ -53,7 +53,7 @@ import type {
   TransitionSlot,
 } from '../core/transition/use-grid-transition'
 import { useLightboxBridge } from '../core/lightbox/bridge'
-import { blurUrl } from '../core/data/media'
+import { blurUrl, previewUrl } from '../core/data/media'
 import { getThumbRatio } from '../core/preview/thumb-ratio'
 import { DENSITY_TARGET_WIDTH, useGalleryStore } from '../../../stores/useGallery'
 import type { GalleryFile } from '../core/types'
@@ -666,22 +666,42 @@ watch(busy, (inFlight) => {
 })
 
 /**
- * ── THE DEFOCUS IS WARMED WHILE THE WALL IS IDLE ────────────────────────────
- * The flight mounts a defocused `<img>` per visible tile on its `leave` frame
- * (`use-grid-transition`'s `TransitionSlot.blurSrc`). That node is only free while
- * the bitmap is already decoded: a cold URL would put a decode in the swap frame,
- * which is the one frame this design refuses to spend work in.
+ * ── THE WALL WARMS WHAT THE NEXT GESTURE NEEDS, WHILE IT IS IDLE ────────────
+ * TWO things are needed before a gesture, and both are bitmaps:
  *
- * So the visible page's blurred variants are fetched on IDLE, a few per callback
- * (`warmIdle`), and never during a gesture — the watcher cancels the queue the
- * moment a flight starts, because a warm queue running under a flight is spending
- * exactly the frames the baked defocus exists to protect.
+ *   1. THE PAGES ON EITHER SIDE OF THE READER. This is the owner's own request
+ *      (2026-11-23): «про кэш — это для анимации пагинации: нажимаю на страничку, где ещё
+ *      не было, и анимация не супер красиво выглядит… подгрузку сделать в фоне, чтобы
+ *      одновременно не много [ресурсов] воровать». A page change to a page nobody has
+ *      visited is the cold-page defect `preloadTimeout` already documents, one page
+ *      further out: `fly()` warms the INCOMING page's previews and races them against a
+ *      1000 ms budget, so a cold disk holds the picture contracted and then pops. Warming
+ *      the neighbours means that page is already decoded when the reader jumps to it —
+ *      both its PREVIEWS (the arriving picture) and its BLURRED twins (the defocus and
+ *      ghost of the page he lands on and then leaves again).
+ *   2. THE CURRENT PAGE'S blurred twins — the layer `leave` mounts on every visible tile.
+ *      `warmIdle` is the same queue for both; there is no second cache, no second loader
+ *      and no second image pipeline, only a longer list handed to the one that exists.
+ *
+ * ── HOW MUCH, AND HOW POLITELY ─────────────────────────────────────────────
+ * A page is 30 tiles but only about twenty are on screen, and the ones below the fold are
+ * `loading="lazy"` for a reason: fetching them would be spending the reader's bandwidth on
+ * pictures the browser deliberately has not asked for. So the neighbours are warmed for the
+ * SAME BAND this page has on screen — measured here, off the same rect sweep, not guessed
+ * from a viewport height — and `warmIdle` keeps at most `perCallback` requests in flight,
+ * waiting for each batch to settle before it arms the next idle callback.
+ *
+ * ── AND NOTHING OF IT RUNS DURING A GESTURE ────────────────────────────────
+ * The watcher below cancels the queue the moment a flight starts, because a warm queue
+ * running under a flight is spending exactly the frames the baked defocus exists to
+ * protect. That is also the proof the reader gets: no warming request begins while the
+ * wall is in the air.
  *
  * THE SCAN IS IN THE SAME DEFERRAL AS THE REQUESTS (`runWhenIdle`): a
- * `getBoundingClientRect()` sweep over the mounted tiles is a layout read, and a
- * layout read is not something to do on the swap frame either. `flush: 'post'` so
- * the tiles are in the DOM; the idle callback runs after paint, so the rects are
- * the ones the reader sees.
+ * `getBoundingClientRect()` sweep over the mounted tiles is a layout read, and a layout
+ * read is not something to do on the swap frame either. `flush: 'post'` so the tiles are
+ * in the DOM; the idle callback runs after paint, so the rects are the ones the reader
+ * sees.
  *
  * Rects, not `visibleRanks`: that map is the snapshot taken for the wave of the
  * LAST flight. Warming is about what is on screen NOW.
@@ -713,7 +733,7 @@ function warnDelay(): number {
   return hasFlown.value ? config.defocusWarmDelay : 0
 }
 
-function cancelDefocusWarm(): void {
+function cancelIdleWarm(): void {
   if (warmTimer !== null) {
     clearTimeout(warmTimer)
     warmTimer = null
@@ -722,8 +742,31 @@ function cancelDefocusWarm(): void {
   cancelWarm = null
 }
 
-function scheduleDefocusWarm(): void {
-  cancelDefocusWarm()
+/**
+ * The URLs ONE neighbour page needs, for the band that would be on screen there.
+ *
+ * `band` is the count of tiles this page has on screen right now, so it is the frame's own
+ * capacity rather than a number of rows somebody guessed. The order is preview first, then
+ * its blurred twin: a reader who jumps gets the picture, a reader who then toggles or pages
+ * away gets the defocus of it.
+ */
+function neighbourPageUrls(page: number, band: number): string[] {
+  // A feed ("All") has no pages, so there is no neighbour to warm: the rows under the
+  // cursor are already the next chunk, and `appendFeed` warms nothing.
+  if (store.feedActive) return []
+  const per = store.perPage
+  if (typeof per !== 'number' || per <= 0) return []
+  if (page < 1 || page > store.pageCount) return []
+  const start = (page - 1) * per
+  const urls: string[] = []
+  for (const item of store.sorted.slice(start, start + Math.max(1, band))) {
+    urls.push(previewUrl(item), blurUrl(item))
+  }
+  return urls
+}
+
+function scheduleIdleWarm(): void {
+  cancelIdleWarm()
   if (phase.value !== 'idle') return
   warmTimer = setTimeout(() => {
     warmTimer = null
@@ -733,15 +776,25 @@ function scheduleDefocusWarm(): void {
       const byPath = new Map(store.paged.map((item) => [item.path, item] as const))
       const viewport = document.documentElement.clientHeight
       const urls: string[] = []
+      let onScreen = 0
       wall.querySelectorAll<HTMLElement>('.gv-tile').forEach((tile) => {
         const rect = tile.getBoundingClientRect()
         if (rect.bottom <= 0 || rect.top >= viewport) return
+        onScreen += 1
         const path = tile.dataset.path ?? ''
         const item = byPath.get(path)
         // `data-path` is the identity, never the sibling index — the same rule the
         // lightbox bridge and the SFW plate follow.
         if (item !== undefined) urls.push(blurUrl(item))
       })
+      // BOTH neighbours, in the order the pager offers them: forward is the common case
+      // and is therefore issued first. A wall that has measured nothing yet (`onScreen`
+      // is 0 in a harness or before the first layout) warms nothing beyond the current
+      // page's twins rather than guessing a band.
+      if (onScreen > 0) {
+        urls.push(...neighbourPageUrls(store.page + 1, onScreen))
+        urls.push(...neighbourPageUrls(store.page - 1, onScreen))
+      }
       cancelWarm = warmIdle(urls)
     })
   }, warnDelay())
@@ -750,13 +803,26 @@ function scheduleDefocusWarm(): void {
 watch(
   [phase, slots],
   () => {
-    if (phase.value === 'idle') scheduleDefocusWarm()
-    else cancelDefocusWarm()
+    if (phase.value === 'idle') scheduleIdleWarm()
+    else cancelIdleWarm()
   },
   { flush: 'post' },
 )
 
-onBeforeUnmount(cancelDefocusWarm)
+/**
+ * A page change moves WHICH neighbours matter, and the store's page is not part of the
+ * watcher above (a page change rewrites `slots` anyway, but only on the swap frame — the
+ * queue should be reconsidered for the page the reader landed on, and that is this tick).
+ */
+watch(
+  () => store.page,
+  () => {
+    if (phase.value === 'idle') scheduleIdleWarm()
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(cancelIdleWarm)
 
 /**
  * Which tiles get the defocus layer during a flight: THE ONES ON SCREEN.
@@ -875,7 +941,11 @@ const wallStyle = computed<Record<string, string>>(() => ({
 function tileStyle(index: number): Record<string, string> {
   const ranks = visibleRanks.value
   const rank = ranks.get(index) ?? ranks.size
-  const style: Record<string, string> = { '--gv-i': String(rank) }
+  // `--gv-n` is the tile's INDEX in the pack, not its rank in the visible wave: it is
+  // read by exactly one rule, the staggered return of the blurred grounds after a
+  // flight (`RebuildMotion.groundStep`), where the order of the cards on screen does
+  // not matter — only that thirty of them do not come back in the same frame.
+  const style: Record<string, string> = { '--gv-i': String(rank), '--gv-n': String(index) }
   if (motion === 'deform') {
     const vectors = deformVectorFor(rank, config)
     style['--gv-fx'] = vectors.out
@@ -2252,6 +2322,67 @@ onBeforeUnmount(() => {
   transition: none;
 }
 
+/* ── AND IT COMES BACK ONE CARD PER PAINTED FRAME, NOT THIRTY AT ONCE ────────
+   The hiding above is right and stays (a filter layer inside a box that animates is
+   re-rastered every frame — measured, and hiding it is worth ~40 frames per flight).
+   What was WRONG is the RETURN: the phase rule stops matching on the landing frame,
+   so all thirty grounds came back through one frame, each one a fresh
+   `blur(16px) brightness(.5) saturate(.5)` raster at a card size that had just
+   changed. Measured on the live wall (Firefox, 1440x900, bare rAF heartbeat, four
+   gestures): 183 / 167 / 133 / 116 ms, every one of them 100–500 ms AFTER the wall
+   had visibly stopped; at 2560x1080, 350 / 300 ms. The gesture was not jerky — its
+   LANDING was.
+
+   The stagger is the fix, and it is arithmetic rather than taste: one ground per
+   painted frame, `--gv-ground-step` apart (48 ms ⇒ ~1.4 s for thirty cards), which
+   measured worst 84 ms against 400 ms for all-at-once. NOTHING OF IT IS SEEN: the
+   ground is fully occluded (`.gv-media` is `inset: 0` over it with an opaque `<img>`
+   inside), so only the bill moves. A card whose thumbnail never paints is the one
+   exception, and it shows its plate for the length of its own delay — the same
+   fallback the flight already gives it for ~600 ms.
+
+   `visibility` is the property, and it is DISCRETE: duration `0s` with a delay means
+   the value flips when the delay expires, so each card's raster lands in its own
+   frame. `--gv-n` is the tile's index in the pack (`tileStyle`), not `--gv-i`: the
+   wave's rank is a fact about what was on screen, and this is a fact about how many
+   rasters there are.
+
+   THE FIRST MOUNT IS NOT STAGGERED — `.gv-wall--flown` is set by the first flight and
+   never cleared, so a wall that has never flown brings its grounds back as they mount,
+   which is the decode window they exist for. Under `prefers-reduced-motion` the flag
+   is never set (no flight, so `busy` never rises), and the gate at the bottom of this
+   sheet zeroes the delay anyway. */
+.gv-wall--flown[data-phase='idle'] :deep(.gv-backdrop) {
+  transition: visibility 0s linear calc(var(--gv-n, 0) * var(--gv-ground-step, 48ms));
+}
+
+/* ── THE CARD'S ROUNDED CLIP IS DROPPED WHILE IT SCALES, AND THAT IS A FRAME ──
+   A card being scaled by the box morph is compositor work ONLY while its clip is a
+   rectangle. `border-radius` turns that clip into a rounded path, which Firefox
+   cannot hand to the compositor: it re-rasters the card's whole subtree — the
+   photograph, the chips, the caption — at every step of the scale. Measured on the
+   live wall at 2560x1080, four gestures each, everything else equal: the morph
+   delivered **41 frames** of its 420 ms window with the radius in place and **80**
+   without it, worst frame 100 ms → 50 ms. At 1440x900 it is the difference between
+   4 and 1 frames over 50 ms. (The outline is a smaller second helping of the same
+   thing: 41 → 56 on its own.)
+
+   WHAT IT COSTS THE READER IS 8 PX OF CORNER for the 260 ms the cards are growing.
+   The photograph's own corners come from this same clip, so they are square too —
+   and the alternative was measured: putting the radius back on `.gv-media` instead
+   keeps the corners and gives back a third of the win (73 frames against 80). The
+   design's radius is unchanged everywhere the reader is still: this rule exists only
+   under `[data-kind='rebuild'][data-phase='morph']`, i.e. while the wall's own boxes
+   are in flight, and it is scoped to the REBUILD so a page change keeps the
+   behaviour it was measured with.
+
+   It is not a `will-change` hint and it is not `contain: paint`: both were measured
+   on this wall and neither moved a frame (80 vs 77, and 42 vs 41). The rounded clip
+   is the cost. */
+.gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {
+  border-radius: 0;
+}
+
 /*
   ONE gate for the whole flight, and it is an INSTANT SWAP rather than a quieter
   version of the gesture. `use-grid-transition.ts` never enters a phase in this mode
@@ -2368,6 +2499,15 @@ onBeforeUnmount(() => {
      it declares; here the control still answers, it just does not move. */
   .gv-sfw-reveal {
     transform: none;
+    transition: none;
+  }
+
+  /* The blurred ground's staggered return. This mode never flies — `use-grid-transition`
+     writes the pack in one frame and never enters a phase — so `--flown` is never set
+     and the stagger cannot apply. Kept as the guard for the reader whose system
+     setting arrives mid-session, and for any future path that sets the flag without a
+     flight: the grounds come back immediately rather than waiting out a stagger. */
+  .gv-wall--flown[data-phase='idle'] :deep(.gv-backdrop) {
     transition: none;
   }
 

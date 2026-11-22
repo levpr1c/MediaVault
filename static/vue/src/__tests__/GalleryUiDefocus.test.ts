@@ -376,8 +376,13 @@ describe('the visible page is warmed on idle, a few at a time', () => {
     expect(requested).toHaveLength(0)
     callbacks.shift()?.()
     expect(requested).toHaveLength(3)
+    // ── THE NEXT BATCH WAITS FOR THIS ONE TO SETTLE (2026-11-23) ──────────────
+    // The cap is on requests IN FLIGHT, so the queue only arms the next idle callback
+    // once the batch has resolved — a microtask turn after the stub's `onload`.
+    await new Promise((resolve) => setTimeout(resolve, 0))
     callbacks.shift()?.()
     expect(requested).toHaveLength(6)
+    await new Promise((resolve) => setTimeout(resolve, 0))
     callbacks.shift()?.()
     expect(requested).toHaveLength(7)
 
@@ -390,6 +395,7 @@ describe('the visible page is warmed on idle, a few at a time', () => {
     callbacks.shift()?.()
     expect(requested).toHaveLength(2)
     cancelSecond()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     callbacks.shift()?.()
     expect(requested).toHaveLength(2)
 
@@ -403,7 +409,12 @@ describe('the visible page is warmed on idle, a few at a time', () => {
     expect(GRID_SOURCE).toMatch(/runWhenIdle\(/)
     expect(GRID_CSS).toBeDefined()
     const script = withoutComments(GRID_SOURCE)
-    expect(script).toMatch(/if \(phase\.value === 'idle'\) scheduleDefocusWarm\(\)/)
-    expect(script).toMatch(/else cancelDefocusWarm\(\)/)
+    expect(script).toMatch(/if \(phase\.value === 'idle'\) scheduleIdleWarm\(\)/)
+    expect(script).toMatch(/else cancelIdleWarm\(\)/)
+    // The neighbours are what the pagination gesture needs, and they are warmed through
+    // the SAME queue — there is no second loader and no second cache.
+    expect(script).toMatch(/function neighbourPageUrls\(/)
+    expect(script).toMatch(/neighbourPageUrls\(store\.page \+ 1, onScreen\)/)
+    expect(script).toMatch(/neighbourPageUrls\(store\.page - 1, onScreen\)/)
   })
 })

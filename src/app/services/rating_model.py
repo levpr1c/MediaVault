@@ -707,7 +707,7 @@ def _failure(reason: str) -> dict:
     }
 
 
-def classify_file(path: str) -> dict:
+def classify_file(path: str, allow_region: bool = True) -> dict:
     """Рейтинг одного файла: классификатор + принуждение детектором. Не бросает.
 
     Возвращает ровно ``{'label', 'score', 'gap', 'scores', 'region', 'reason'}``:
@@ -746,7 +746,8 @@ def classify_file(path: str) -> dict:
         # права уронить прогон на 2900 строк.
         log.warning('rating_model: model error', file=os.path.basename(path), error=repr(e))
         return _failure(f'model_error:{type(e).__name__}')
-    return decide(scores, _region(path) if _needs_region(scores) else _no_region())
+    ask_region = allow_region and _needs_region(scores)
+    return decide(scores, _region(path) if ask_region else _no_region())
 
 
 def _needs_region(scores: dict[str, float]) -> bool:

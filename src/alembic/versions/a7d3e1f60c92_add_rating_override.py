@@ -42,14 +42,20 @@ depends_on = None
 #: Четыре строки, с которых таблица началась — вердикты владельца 2026-11-22.
 #: Пути относительны `media_dir`, как в `files.path`.
 SEED: tuple[tuple[str, str, str], ...] = (
-    ('Downloads/Rule34/8ca144b35662135597428c56ea49ba75.jpeg', 'explicit',
-     'соски сквозь одежду — прятать (решение владельца)'),
     ('Downloads/Rule34/19d0ebbcb4fcc301cd9a346a66653d88.jpeg', 'explicit',
      'порно, сиськи видны (решение владельца)'),
     ('Downloads/Rule34/8c387672b6d6b4811cabeea52e348d25.jpeg', 'explicit',
      'секс (решение владельца)'),
-    ('Downloads/Rule34/eab3b926a4abc3f8ea7f8f48ce8991b3.png', 'sensitive',
-     'показывать (решение владельца)'),
+)
+
+#: Снятые из таблицы в тот же день, потому что их теперь решают ПРАВИЛА:
+#: `8ca144b3…` (прозрачный лифон) закрывается токеном `see-through_clothing`, а
+#: `eab3b926…` (грудь в одежде) открывается подавлением детектора по тегу
+#: «сквозь одежду». Обе строки оставлены здесь как запись, а `upgrade` их удаляет,
+#: чтобы повторный прогон миграции на уже существующей базе не оставил мусор.
+RETIRED: tuple[str, ...] = (
+    'Downloads/Rule34/8ca144b35662135597428c56ea49ba75.jpeg',
+    'Downloads/Rule34/eab3b926a4abc3f8ea7f8f48ce8991b3.png',
 )
 
 
@@ -70,6 +76,8 @@ def upgrade() -> None:
             ),
             {'path': path, 'rating': rating, 'note': note, 'updated_at': int(time.time())},
         )
+    for path in RETIRED:
+        conn.execute(sa.text('DELETE FROM rating_override WHERE path = :path'), {'path': path})
 
 
 def downgrade() -> None:

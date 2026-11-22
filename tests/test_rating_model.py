@@ -385,7 +385,7 @@ async def test_art_rows_use_the_new_model_and_write_four_columns(media_files, mo
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}1.jpg', '', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda path: _verdict('r15', 0.8123, 0.5012))
+                        lambda path, *_a, **_k: _verdict('r15', 0.8123, 0.5012))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -405,7 +405,7 @@ async def test_nudenet_force_is_written_as_explicit(media_files, monkeypatch):
     _model_ok(monkeypatch)
     monkeypatch.setattr(
         rating_model, 'classify_file',
-        lambda path: _verdict('r18', 0.24, 0.85, rating_model.REASON_NUDENET,
+        lambda path, *_a, **_k: _verdict('r18', 0.24, 0.85, rating_model.REASON_NUDENET,
                               _region(True, 0.24)),
     )
 
@@ -424,7 +424,7 @@ async def test_unknown_keeps_the_row_in_the_queue_and_writes_gap(media_files, mo
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}3.jpg', '', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda path: _verdict(None, 0.42, 0.03, rating_model.REASON_UNKNOWN))
+                        lambda path, *_a, **_k: _verdict(None, 0.42, 0.03, rating_model.REASON_UNKNOWN))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -436,6 +436,33 @@ async def test_unknown_keeps_the_row_in_the_queue_and_writes_gap(media_files, mo
     status = job.get_status()
     assert status['unknown'] == 1
     assert status['errors'] == 0
+
+
+async def test_through_clothing_tag_silences_the_detector_but_not_the_model(media_files, monkeypatch):
+    """Тег «сквозь одежду» гасит принуждение детектора, модель по-прежнему решает.
+
+    Живой случай (владелец, 2026-11-22): `Rule34/eab3b926…` — «тут грудь в
+    одежде», детектор при этом дал FEMALE_BREAST_EXPOSED 0.577 и держал файл под
+    плашкой, хотя модель говорила r15 0.81. Подавление узкое: только принуждение,
+    не проверка реестра.
+    """
+    tags = 'nipples_visible_through_clothing,breasts'
+    _seed([('0.jpg', tags, 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}0.jpg', tags, 'art')]))
+    _model_ok(monkeypatch)
+    seen = {}
+
+    def _fake(path, allow_region=True):
+        seen['allow_region'] = allow_region
+        return _verdict('r15', 0.81, 0.6)
+
+    monkeypatch.setattr(rating_model, 'classify_file', _fake)
+
+    await job.start(limit=0, mode='model', force=True, trigger='manual')
+    await job._task
+
+    assert seen['allow_region'] is False
+    assert _stored('0.jpg')['rating'] == 'sensitive'
 
 
 async def test_owner_override_wins_over_every_rule(media_files, monkeypatch):
@@ -474,7 +501,7 @@ async def test_registry_is_confirmed_when_the_model_agrees(media_files, monkeypa
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}4.jpg', 'nude', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda _p: _verdict('r18', 0.91, 0.7))
+                        lambda _p, *_a, **_k: _verdict('r18', 0.91, 0.7))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -496,7 +523,7 @@ async def test_registry_is_overruled_when_model_and_detector_see_nothing(media_f
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}5.jpg', 'topless,clothed', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda _p: _verdict('r15', 0.82, 0.7))
+                        lambda _p, *_a, **_k: _verdict('r15', 0.82, 0.7))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -519,7 +546,7 @@ async def test_through_clothing_tag_is_verified_too(media_files, monkeypatch):
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}3.jpg', tags, 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda _p: _verdict('safe', 0.84, 0.7))
+                        lambda _p, *_a, **_k: _verdict('safe', 0.84, 0.7))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -535,7 +562,7 @@ async def test_registry_stands_when_the_model_is_undecided(media_files, monkeypa
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}6.jpg', 'nude', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda _p: _verdict(None, 0.5, 0.05, reason='unknown'))
+                        lambda _p, *_a, **_k: _verdict(None, 0.5, 0.05, reason='unknown'))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -559,7 +586,7 @@ async def test_rerun_overwrites_every_column(media_files, monkeypatch):
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}5.jpg', '', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda path: _verdict('safe', 0.61, 0.44))
+                        lambda path, *_a, **_k: _verdict('safe', 0.61, 0.44))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -575,7 +602,7 @@ async def test_model_failure_does_not_wipe_a_stored_rating(media_files, monkeypa
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}6.jpg', '', 'art')]))
     _model_ok(monkeypatch)
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda path: _verdict(None, 0.0, 0.0, 'model_error:OSError'))
+                        lambda path, *_a, **_k: _verdict(None, 0.0, 0.0, 'model_error:OSError'))
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
@@ -625,7 +652,7 @@ def test_dry_run_leaves_the_row_untouched(monkeypatch):
         conn.close()
 
     monkeypatch.setattr(rating_model, 'classify_file',
-                        lambda path: _verdict('safe', 0.9, 0.8))
+                        lambda path, *_a, **_k: _verdict('safe', 0.9, 0.8))
     monkeypatch.setitem(live_settings, 'media_dir', str(Path(_DB_PATH).parent))
     # Файла нет на диске → `not_found`, и это тоже ничего не пишет.
     verdict = script._verdict(f'{_PREFIX}7.jpg', '', 'art', live_settings, with_real=False)

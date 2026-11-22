@@ -77,9 +77,10 @@ RATING_EXPLICIT = 'explicit'
 #: 3 — в тот же день: владелец вычел `yuri` и `bondage` (ориентация и верёвки
 #: сами по себе не обнажённость, а `nude`/`bandage` рядом с ними обычно есть).
 #: 4 — 2026-11-22: добавлены `*_visible_through_clothing` и `erect_nipples`
-#: (случай владельца «соски выпирают из одежды»), и заведён
-#: `VERIFICATION_IMMUNE_TAGS` — список для шага проверки моделью.
-REGISTRY_VERSION = 4
+#: (случай владельца «соски выпирают из одежды»). Механизм «иммунитета к
+#: проверке» прожил один прогон и удалён в тот же день: владелец сформулировал
+#: очередь прямо — «если тег 18+ ЕСТЬ, то ВСЁ РАВНО ИДЁТ ДОП ПРОВЕРКА НЕЙРОНКОЙ».
+REGISTRY_VERSION = 5
 
 #: Явное порно: база классификатора плюс то, что реально встречается в корпусе.
 #: Вычтены по решению владельца (2026-11-16): `dildo`, `ahegao` и `bondage` —
@@ -105,38 +106,37 @@ EXPLICIT_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo', 'bondage'}) | 
     # уже были explicit по другим токенам — правило закрывает остаток.
     'nipples_visible_through_clothing', 'areolae_visible_through_clothing',
     'erect_nipples',
+    # ── ПРОЗРАЧНАЯ одежда: кожа видна сквозь ткань (владелец, 2026-11-22) ─────
+    # «а тут ПРОЗРАЧНЫЙ ЛИФОН» — про `Rule34/8ca144b3…`. Это сильнее, чем
+    # «соски сквозь одежду»: see-through значит видно тело, а не только рельеф.
+    # Живой корпус: `see-through` 20 строк (13 explicit / 6 sensitive / 1 general),
+    # `transparent_clothing` 2. Токен с дефисом — именно так его пишет боор.
+    'see-through', 'see-through_clothing', 'transparent_clothing',
     # ── гениталии крупным планом ────────────────────────────────────────────
     'erection', 'erect_penis', 'big_penis', 'huge_penis', 'large_penis',
     'veiny_penis',
 })
 
 
-#: Токены, которые МОДЕЛЬ ПРОВЕРИТЬ НЕ МОЖЕТ, и потому проверка их не касается.
+#: Теги, означающие «сквозь одежду» — рельеф или тело под тканью.
 #:
-#: `*_visible_through_clothing` описывает состояние ОДЕЖДЫ: обнажённой кожи на
-#: кадре нет, значит классификатор увидит `safe`/`r15` и детектор промолчит — не
-#: потому что тег врёт, а потому что смотреть не на что. Ровно поэтому владелец и
-#: просил их закрывать тегом (2026-11-22): «видно соски, но я не хочу добавлять
-#: тег nipples». Если пустить их через шаг проверки, правило отменило бы само
-#: себя, поэтому они в этом списке и реестр для них остаётся последним словом.
-VERIFICATION_IMMUNE_TAGS: frozenset[str] = frozenset({
+#: Роль у них узкая и измеренная: файл с таким тегом — это НЕ голая кожа, поэтому
+#: детектор, ищущий обнажённую грудь, на нём ошибается в сторону «exposed». Гасим
+#: ТОЛЬКО его принуждение; классификатор и проверка реестра продолжают работать.
+#:
+#: Живой пример (владелец, 2026-11-22): `Rule34/eab3b926…` — «тут грудь в одежде»,
+#: при этом детектор дал FEMALE_BREAST_EXPOSED 0.577 и держал файл под плашкой,
+#: хотя модель говорила r15 0.81. Подавление по тегу открыло файл.
+THROUGH_CLOTHING_TAGS: frozenset[str] = frozenset({
     'nipples_visible_through_clothing',
     'areolae_visible_through_clothing',
-    'erect_nipples',
+    'see-through', 'see-through_clothing', 'transparent_clothing',
 })
 
 
-def is_verification_immune(tags: str | list[str] | tuple[str, ...] | None) -> bool:
-    """Сработали ТОЛЬКО непроверяемые токены? Тогда проверку моделью не зовём.
-
-    True — если среди сработавших явных токенов есть хотя бы один из
-    :data:`VERIFICATION_IMMUNE_TAGS` И нет ни одного обычного: иначе обычный токен
-    (например `nude`) всё равно подлежит проверке, а он тут сильнее.
-    """
-    fired = tag_tokens(tags) & EXPLICIT_TAGS
-    if not fired:
-        return False
-    return bool(fired & VERIFICATION_IMMUNE_TAGS) and not (fired - VERIFICATION_IMMUNE_TAGS)
+def has_through_clothing(tags: str | list[str] | tuple[str, ...] | None) -> bool:
+    """Одежда просвечивает? Тогда детектору обнажённой груди верить нельзя."""
+    return bool((tag_tokens(tags) & EXPLICIT_TAGS) & THROUGH_CLOTHING_TAGS)
 
 
 def tag_tokens(tags: str | list[str] | tuple[str, ...] | None) -> set[str]:

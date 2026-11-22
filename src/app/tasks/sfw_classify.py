@@ -298,7 +298,9 @@ async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool,
         # одежду» без проверки — механизм прожил один прогон и удалён: на 39
         # разных файлах один тег глушил проверку там, где она была нужна
         # (`Rule34/38371a09…`, где модель на 83.5% говорит safe).
-        verified = await asyncio.to_thread(rating_model.classify_file, abs_path)
+        verified = await asyncio.to_thread(
+            rating_model.classify_file, abs_path,
+            not nsfw_tags.has_through_clothing(tags))
         label = verified.get('label')
         forced = bool((verified.get('region') or {}).get('hit'))
         if label == 'r18' or forced:
@@ -328,7 +330,9 @@ async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool,
             'source': sfw_classify.SOURCE_TAGS,
             'reason': sfw_classify.REASON_REGISTRY,
         }, MODEL_NAME_ART
-    result = await asyncio.to_thread(rating_model.classify_file, abs_path)
+    result = await asyncio.to_thread(
+        rating_model.classify_file, abs_path,
+        not nsfw_tags.has_through_clothing(tags))
     result['rating'] = rating_model.to_rating(result.get('label'))
     result['rating3'] = result.get('label')
     result['source'] = sfw_classify.SOURCE_MODEL

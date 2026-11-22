@@ -7,6 +7,7 @@ import { useViewportSize } from '../composables/useViewportSize'
 import { hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
 import { shellIsAdmin } from '../shared/perms'
+import { safeExternalUrl } from '../shared/url'
 import { isSfwMasked, revealFile } from '../shared/sfw'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
@@ -660,24 +661,74 @@ function goLast() {
  * the overlay would shift the word into the tag panel on the right.
  */
 const typeBuffer = ref('')
+/** The buffer is fading out before it is cleared — see `armTypeIdle`. */
+const typeLeaving = ref(false)
 const panelRef = ref<{ applyTypeMatch?: () => boolean } | null>(null)
 
 /** Past any real tag, and short enough that a stuck key cannot grow forever. */
 const TYPE_BUFFER_LIMIT = 32
 
+/**
+ * HOW LONG THE WORD STAYS AFTER THE LAST KEYSTROKE (owner, 2026-11-23: «ещё спустя
+ * 3 сек пускай текст уходит»).
+ *
+ * A reader who typed `cinus` and stopped was left staring at the word until they
+ * pressed Esc — the layer has no background, so it does not read as a control that
+ * is waiting for them, it reads as a defect. It now retires by itself: the word
+ * fades, the panel's match highlight goes with it, and the wall is clean again.
+ *
+ * The fade is deliberately shorter than the idle window and it sits on `opacity`
+ * only (`lb-typeahead--leaving`): the layer is centred over a photograph and a
+ * transform here would slide the word across the picture.
+ */
+const TYPE_IDLE_MS = 3000
+const TYPE_FADE_MS = 220
+let typeTimer: ReturnType<typeof setTimeout> | null = null
+
+function disarmTypeIdle(): void {
+  if (typeTimer !== null) {
+    clearTimeout(typeTimer)
+    typeTimer = null
+  }
+}
+
+/**
+ * Restart the countdown. Called on every EDIT of the buffer, never on a commit:
+ * a committed word is already gone, and re-arming there would fade an empty layer.
+ */
+function armTypeIdle(): void {
+  disarmTypeIdle()
+  typeLeaving.value = false
+  if (typeBuffer.value === '') return
+  typeTimer = setTimeout(() => {
+    typeLeaving.value = true
+    typeTimer = setTimeout(() => {
+      typeTimer = null
+      typeBuffer.value = ''
+      typeLeaving.value = false
+    }, TYPE_FADE_MS)
+  }, TYPE_IDLE_MS)
+}
+
 function onTypeAppend(char: string): void {
   if (typeBuffer.value.length >= TYPE_BUFFER_LIMIT) return
   typeBuffer.value += char
+  armTypeIdle()
 }
 function onTypeBackspace(): void {
   typeBuffer.value = typeBuffer.value.slice(0, -1)
+  armTypeIdle()
 }
 function onTypeClear(): void {
+  disarmTypeIdle()
+  typeLeaving.value = false
   typeBuffer.value = ''
 }
 /** Enter: apply the panel's best match, then forget the word either way. */
 function onTypeCommit(): void {
   panelRef.value?.applyTypeMatch?.()
+  disarmTypeIdle()
+  typeLeaving.value = false
   typeBuffer.value = ''
 }
 
@@ -795,15 +846,20 @@ function openSource(file?: LightboxFile): string | null {
   const f = file || currentFile.value
   if (!f) return null
   if (props.onOpenSource) {
-    const url = props.onOpenSource(f)
-    if (url) { window.open(url, '_blank'); return url }
-    return null
+    // Адрес приезжает из удалённого источника (HentaiChan отдаёт r.url, скрапер
+    // склеивает его через urljoin) — поэтому схему проверяет то же правило, что и
+    // на стене: только absolute http(s). Иначе window.open становится навигацией
+    // по javascript: в нашем origin.
+    const url = safeExternalUrl(props.onOpenSource(f) ?? '')
+    if (url === '') return null
+    window.open(url, '_blank', 'noopener,noreferrer')
+    return url
   }
   if (props.tagPanel && f.path) {
     const paths = _getVisualOrderFn()
     const orderParam = paths.length > 1 ? '&order=' + encodeURIComponent(paths.join('|')).slice(0, 8000) : ''
     const url = '/api/media?path=' + encodeURIComponent(f.path) + orderParam
-    window.open(url, '_blank')
+    window.open(url, '_blank', 'noopener,noreferrer')
     return url
   }
   return null
@@ -1110,6 +1166,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('resize', onResize)
   cancelHideTimer()
+  disarmTypeIdle()
   stopSlideshow()
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   contentRO?.disconnect()
@@ -1250,6 +1307,7 @@ onUnmounted(() => {
           <div
             v-if="typeBuffer && !isZoomed"
             class="lb-typeahead"
+            :class="{ 'lb-typeahead--leaving': typeLeaving }"
             data-testid="lightbox-typeahead"
             aria-live="polite"
           >
@@ -1504,8 +1562,12 @@ onUnmounted(() => {
        edge at small sizes, `0 2px 10px .72` to hold that read when the word is
        scaled up, and a wide `0 0 22px .55` halo to lift it off busy mid-tone
        detail. No `background`, no `backdrop-filter`. */
-.lb-typeahead{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:12;padding:24px}
-.lb-typeahead__text{max-width:100%;font-family:var(--font-display,Unbounded,'Medeo Sans',system-ui,sans-serif);font-size:clamp(28px,4.6vw,64px);font-weight:600;line-height:1.12;letter-spacing:.01em;text-align:center;overflow-wrap:anywhere;color:#fff;-webkit-text-stroke:1.5px rgba(0,0,0,.62);text-shadow:0 1px 2px rgba(0,0,0,.92),0 2px 10px rgba(0,0,0,.72),0 0 22px rgba(0,0,0,.55)}
+.lb-typeahead{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:12;padding:24px;transition:opacity 220ms ease-out}
+/* Уходит само через 3 с после последнего нажатия (`armTypeIdle`): только
+   прозрачность — слово стоит по центру ФОТОГРАФИИ, и любое движение здесь
+   поехало бы по картинке. */
+.lb-typeahead--leaving{opacity:0}
+.lb-typeahead__text{max-width:100%;font-family:var(--font-display,Unbounded,'Medeo Sans',system-ui,sans-serif);font-size:clamp(28px,4.6vw,64px);font-weight:600;line-height:1.12;letter-spacing:.01em;text-align:center;overflow-wrap:anywhere;color:#fff;-webkit-text-stroke:1.5px rgba(0,0,0,.62);paint-order:stroke fill;stroke-linejoin:round;text-shadow:0 1px 2px rgba(0,0,0,.92),0 2px 10px rgba(0,0,0,.72),0 0 22px rgba(0,0,0,.55)}
 /* Loading shimmer for lightbox images */
 .lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:4px}
 .lb-img-wrap::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.08) 50%,transparent 100%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;pointer-events:none;z-index:1}
@@ -1665,6 +1727,9 @@ onUnmounted(() => {
   .shared-lightbox .zoom-overlay video{transition:none}
 
   .lb-img-wrap img{transition:none}
+  /* The type-ahead retires by itself after 3 s; with no motion asked for, it goes
+     in one frame rather than fading. */
+  .lb-typeahead{transition:none}
   .shared-lightbox .lightbox-media{transition:background .4s ease,box-shadow .4s ease}
   .shared-lightbox .lightbox-media.nav-fading{opacity:0}
 }

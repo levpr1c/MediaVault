@@ -1261,6 +1261,66 @@ describe('Lightbox.vue · type-ahead drawn on the photograph', () => {
     wrapper.unmount()
   })
 
+  /*
+   * Owner, 2026-11-23: «ещё спустя 3 сек пускай текст уходит». The layer has no
+   * ground, so a word left standing after the reader stopped typing reads as a
+   * defect rather than as a prompt — it retires itself. Fake timers, because the
+   * contract is the NUMBER (3000 ms) and a real wait would make the suite slow and
+   * the assertion flaky.
+   */
+  it('the word retires on its own after 3 s of no typing', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountLb()
+      await nextTick()
+      key('c'); key('i'); key('n')
+      await nextTick()
+      expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('cin')
+
+      // One millisecond short of the window and it is still there.
+      vi.advanceTimersByTime(2999)
+      await nextTick()
+      expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(true)
+
+      // The window closes: it starts fading, and is still on screen while it does.
+      vi.advanceTimersByTime(1)
+      await nextTick()
+      expect(wrapper.find('.lb-typeahead--leaving').exists()).toBe(true)
+
+      // The fade is over: the layer is gone AND the buffer is empty, so the next
+      // keystroke starts a new word rather than continuing `cin`.
+      vi.advanceTimersByTime(220)
+      await nextTick()
+      expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(false)
+      key('a')
+      await nextTick()
+      expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('a')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a keystroke inside the window restarts it instead of letting the word die', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountLb()
+      await nextTick()
+      key('n')
+      await nextTick()
+      vi.advanceTimersByTime(2000)
+      key('a')
+      await nextTick()
+      // 2 s after `n` but 0 s after `a`: still alive, because the edit re-armed it.
+      vi.advanceTimersByTime(2500)
+      await nextTick()
+      expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('na')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('Enter marks the best matching chip — the same action as clicking it', async () => {
     const wrapper = mountLb({
       tagPanel: true,
@@ -1316,5 +1376,80 @@ describe('Lightbox.vue · type-ahead drawn on the photograph', () => {
     expect(shadow).toContain('0 1px 2px rgba(0,0,0,.92)')
     expect(shadow).toContain('0 2px 10px rgba(0,0,0,.72)')
     expect(shadow).toContain('0 0 22px rgba(0,0,0,.55)')
+  })
+
+  /* ─── Open source: the outbound URL guard ───
+   *
+   * Адрес приходит из удалённого источника, поэтому `openSource()` отдаёт его
+   * `safeExternalUrl` (`shared/url.ts`) перед `window.open`. Проверяется сам шов
+   * лайтбокса: чистые правила схемы уже покрыты `WallUrlGuard.test.ts`, здесь —
+   * что кнопка тулбара действительно доходит до гарда и что same-origin ветка
+   * `/api/media?path=` продолжает открываться.
+   */
+  describe('open source', () => {
+    // `openSource()` живёт в `<script setup>` без `defineExpose`, так что VTU
+    // достаёт его из setupState — это единственный способ увидеть возвращаемое
+    // значение, а не только побочный эффект `window.open`.
+    function openSourceOf(wrapper: VueWrapper): (file: LightboxFile) => string | null {
+      return (wrapper.vm as unknown as { openSource: (f: LightboxFile) => string | null }).openSource
+    }
+
+    it('refuses javascript: — no window.open, handler answers null', async () => {
+      const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+      const file: LightboxFile = { path: '/test/img1.png', name: 'img1.png' }
+      const wrapper = mountLb({ data: [file], onOpenSource: () => 'javascript:alert(1)' })
+      await nextTick()
+
+      await wrapper.find('#lbOpenSourceBtn').trigger('click')
+
+      expect(open).not.toHaveBeenCalled()
+      expect(openSourceOf(wrapper)(file)).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('refuses data: — no window.open, handler answers null', async () => {
+      const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+      const file: LightboxFile = { path: '/test/img1.png', name: 'img1.png' }
+      const wrapper = mountLb({
+        data: [file],
+        onOpenSource: () => 'data:text/html,<script>alert(1)</script>',
+      })
+      await nextTick()
+
+      await wrapper.find('#lbOpenSourceBtn').trigger('click')
+
+      expect(open).not.toHaveBeenCalled()
+      expect(openSourceOf(wrapper)(file)).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('opens a valid https URL with noopener,noreferrer', async () => {
+      const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+      const url = 'https://danbooru.donmai.us/posts/42'
+      const wrapper = mountLb({ onOpenSource: () => url })
+      await nextTick()
+
+      await wrapper.find('#lbOpenSourceBtn').trigger('click')
+
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(open).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer')
+      wrapper.unmount()
+    })
+
+    it('keeps the same-origin /api/media?path= branch opening', async () => {
+      const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+      const wrapper = mountLb({ tagPanel: true })
+      await nextTick()
+
+      await wrapper.find('#lbOpenSourceBtn').trigger('click')
+
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(open).toHaveBeenCalledWith(
+        '/api/media?path=' + encodeURIComponent('/test/img1.png'),
+        '_blank',
+        'noopener,noreferrer',
+      )
+      wrapper.unmount()
+    })
   })
 })

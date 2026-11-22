@@ -44,7 +44,9 @@ import {
 import { useGridLayout, type GridLayout } from '../mediavault/views/gallery/core/layout/use-grid-layout'
 import {
   useGridTransition,
+  columnPitch,
   rearrangedPlacement,
+  withinOneCell,
   type GridTransition,
   type OnScreenFrame,
   type RebuildTarget,
@@ -113,6 +115,19 @@ describe('the rebuild is a second clock, not a second set of tokens', () => {
     expect(page['--gv-shrink']).toBe(`${GRID_TRANSITION.durations.leave}ms`)
   })
 
+  it('hands the SIZE leg a different curve on a rebuild, under the same name', () => {
+    // ── THE ONE NUMBER THE REBUILD OVERRIDES (2026-11-23) ──────────────────────
+    // The page change's shape curve is an overshoot (the tail he asked for) and it puts
+    // the whole size change into the first fifth of the phase. A rebuild's size leg has
+    // no position travelling beside it, so that reads as a one-frame snap: measured on
+    // the live wall, the change was spent in ~50 ms of the 260 ms leg. So a rebuild
+    // publishes its own curve under the SAME token — one name per leg, no second set
+    // for the stylesheet to forget.
+    expect(page['--gv-ease-shape']).toBe(GRID_TRANSITION.easing.shape)
+    expect(rebuild['--gv-ease-shape']).toBe(GRID_TRANSITION.easing.rebuildShape)
+    expect(GRID_TRANSITION.easing.rebuildShape).not.toBe(GRID_TRANSITION.easing.shape)
+  })
+
   it('spends its longest beat on the TRAVEL, and may outrun the page change', () => {
     const total = (d: { leave: number; morph: number; reveal: number }): number =>
       d.leave + d.morph + d.reveal
@@ -146,6 +161,21 @@ describe('the rebuild is a second clock, not a second set of tokens', () => {
     expect(Number.isInteger(GRID_TRANSITION.rebuild.enter)).toBe(true)
     expect(Number.isInteger(GRID_TRANSITION.rebuild.packWait)).toBe(true)
   })
+
+  it('owns the position leg’s clock, and it must finish BEFORE the swap frame', () => {
+    // ── THE HAND-OVER INVARIANT (2026-11-23) ──────────────────────────────────
+    // The glide's endpoint is the same top-left the swap writes into the layout box,
+    // so anything the glide has not covered by then is a backwards jump. A CSS
+    // animation starts on the first paint after the rule applies and that paint can
+    // slip ~a frame, which is why the leg is deliberately SHORTER than `leave`
+    // (measured: 160 ms under a 180 ms `leave` left 37.5 px uncovered on one of three
+    // toggles at 2560x1080; 140 leaves the margin).
+    expect(GRID_TRANSITION.rebuild.shift).toBeGreaterThan(0)
+    expect(Number.isInteger(GRID_TRANSITION.rebuild.shift)).toBe(true)
+    expect(GRID_TRANSITION.rebuild.shift).toBeLessThanOrEqual(GRID_TRANSITION.rebuild.durations.leave)
+    // Published on its own name, and the stylesheet reads exactly one of it.
+    expect(rebuild['--gv-shift']).toBe(`${GRID_TRANSITION.rebuild.shift}ms`)
+  })
 })
 
 /* ──────────────── 2b · which cards a rebuild is allowed to touch ──────────── */
@@ -174,6 +204,54 @@ describe('rearrangedPlacement — the slot, not the rectangle', () => {
   })
 })
 
+/* ──────────── 2b′ · the two legs: which cards glide, which snap ───────────── */
+
+describe('withinOneCell — the line between the block and the pack write', () => {
+  it('reads the pitch off the pack itself', () => {
+    // 5 tracks of 230 with an 8 px gutter: `x` is `column · 238`, so the pitch is 238.
+    expect(columnPitch(packIn(5, 10, 230))).toBe(238)
+    expect(columnPitch(packIn(1, 4, 230))).toBe(0) // one track: no step to measure
+    expect(columnPitch([])).toBe(0)
+  })
+
+  it('answers YES for the top row of a column-count change, whose x barely moves', () => {
+    const before = packIn(5, 30, 230)
+    const after = packIn(6, 30, 236.67)
+    const step = Math.max(columnPitch(before), columnPitch(after))
+    // Card 0 keeps column 0 and y = 0; only the 6.7 px the track widened.
+    expect(withinOneCell(before[0]!, after[0]!, step)).toBe(true)
+    // Card 4 keeps column 4 at y = 0: 4 · 238 → 4 · 244.67.
+    expect(withinOneCell(before[4]!, after[4]!, step)).toBe(true)
+  })
+
+  it('answers YES for a card that falls back exactly one column and one row', () => {
+    const before = packIn(5, 30, 230)
+    const after = packIn(6, 30, 236.67)
+    const step = Math.max(columnPitch(before), columnPitch(after))
+    // Card 6: row two, column one → row two, column zero. |Δx| = one pitch,
+    // |Δy| = 9 px (one row, because the track widened under it).
+    expect(withinOneCell(before[6]!, after[6]!, step)).toBe(true)
+    expect(withinOneCell(before[9]!, after[9]!, step)).toBe(true)
+  })
+
+  it('answers NO for a card that crosses the wall', () => {
+    const before = packIn(5, 30, 230)
+    const after = packIn(6, 30, 236.67)
+    const step = Math.max(columnPitch(before), columnPitch(after))
+    // Card 5: left of row two → right of row one, five tracks across.
+    expect(withinOneCell(before[5]!, after[5]!, step)).toBe(false)
+    // Card 12: three tracks sideways and one row down.
+    expect(withinOneCell(before[12]!, after[12]!, step)).toBe(false)
+  })
+
+  it('is total: a one-track pack, a zero pitch and a card below itself all answer', () => {
+    const a: Placement = { index: 0, column: 0, y: 0, x: 0, width: 100, height: 150 }
+    expect(withinOneCell(a, a, 0)).toBe(true)
+    expect(withinOneCell(a, { ...a, y: 10_000 }, 0)).toBe(false)
+    expect(withinOneCell(a, { ...a, x: 10_000 }, 238)).toBe(false)
+  })
+})
+
 /* ───────────── 2c · the stylesheet: no travel, no blur on a stayer ─────────── */
 
 describe('the stylesheet keys both halves off the two attributes', () => {
@@ -183,26 +261,17 @@ describe('the stylesheet keys both halves off the two attributes', () => {
   it('the wall publishes the flight and each card publishes whether it was rebuilt', () => {
     expect(GRID_SOURCE).toContain(':data-kind="kind"')
     expect(GRID_SOURCE).toContain(':data-changed="slot.changed ? \'true\' : \'false\'"')
+    // THE POSITION LEG'S PER-CARD FLAG (2026-11-23). Its absence is the branch a far
+    // card takes: no glide, position written in the swap frame.
+    expect(GRID_SOURCE).toContain(':data-shift="slot.shiftTo !== null ? \'true\' : \'false\'"')
   })
 
-  it('a rebuild morph TRAVELS, through the page change’s own two keyframes', () => {
-    // ── THE INVERSION OF THE PREVIOUS CONTRACT, STATED AS A TEST ───────────────
-    // The rebuild used to own a leg that wrote `animation: none` here, so every box
-    // landed in one frame. That leg is DELETED (owner, third revision: the box change
-    // was invisible), and the generic `[data-phase='morph']` rule — the page change's
-    // FLIP — applies to a rebuild again. If a `[data-kind='rebuild']` override ever
-    // comes back, this is the test that fails.
-    expect(
-      GRID_CSS.indexOf(".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {"),
-      'the no-travel rebuild leg is back',
-    ).toBe(-1)
-
+  it('the size leg is the page change’s own keyframes, on every card that has a box', () => {
     const generic = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile)")
-    expect(generic, 'the travelling morph rule is gone').not.toBe('')
-    expect(generic).toMatch(/gv-box-travel/)
+    expect(generic, 'the size-leg morph rule is gone').not.toBe('')
     expect(generic).toMatch(/gv-box-shape/)
     expect(generic).toMatch(/translate:\s*var\(--gv-x\) var\(--gv-y\)/)
-    // Both legs run the SAME clock: a split between position and size is the 50-69 px
+    // Both legs share ONE clock: a split between position and size is the 50-69 px
     // overlap measured in `grid-transition-config.ts`.
     expect(generic.match(/var\(--gv-morph[^)]*\)/g)?.length).toBe(2)
     // The arrival keeps its own rule at higher weight, so it still slides in from the
@@ -210,15 +279,55 @@ describe('the stylesheet keys both halves off the two attributes', () => {
     const arrival = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true'])")
     expect(arrival).toMatch(/gv-box-travel/)
     expect(arrival).toMatch(/gv-enter-fade/)
+    // The size leg is written from `--gv-from-shape` on BOTH flights, and the source says
+    // so: the property is published whenever the box changed, with no `kind` gate on it.
+    expect(GRID_SOURCE).toMatch(/'--gv-from-shape'\] =/)
+    expect(GRID_SOURCE.match(/--gv-from-shape'\] =/)?.length).toBe(1)
+  })
+
+  it('the position leg runs in LEAVE, on the panel’s clock, and only for a shift card', () => {
+    // ── THE INVERSION OF THE PREVIOUS CONTRACT, STATED AS A TEST ───────────────
+    // Round three flew every card's POSITION in `morph` (`--gv-from-pos`, the page
+    // change's keyframes), and the owner read it as chess pieces twice. Variant B moves
+    // only the cards within one cell, in `leave`, with the panel.
+    //
+    // A rebuild still owns no `morph` leg of its own — the generic one above is what
+    // applies — and `--gv-from-pos` is gated on the page change in `tileStyle`.
+    expect(
+      GRID_CSS.indexOf(".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {"),
+      'the no-travel rebuild leg is back',
+    ).toBe(-1)
+    expect(GRID_SOURCE).toContain("if (kind.value === 'page' && (from.x !== to.x || from.y !== to.y))")
+
+    const shift = cssBlock(
+      GRID_CSS,
+      ".gv-wall[data-kind='rebuild'][data-phase='leave'] :deep(.gv-tile[data-shift='true'])",
+    )
+    expect(shift, 'the one-cell glide rule is gone').not.toBe('')
+    expect(shift).toMatch(/animation:\s*gv-rebuild-shift/)
+    expect(shift).toMatch(/var\(--gv-shift/)
+    // The glide hands the position over to `translate`, so the placement in `transform`
+    // has to go in the same frame or the card is seen at the layout origin.
+    expect(shift).toMatch(/transform:\s*none/)
+    // …and it must not touch a layout property: this leg is compositor work.
+    for (const property of ['width', 'height', 'left', 'top']) {
+      expect(shift, `${property} is animated in the position leg`).not.toMatch(
+        new RegExp(`(^|;)\\s*${property}\\s*:`),
+      )
+    }
+    // The keyframes start at the box the card is wearing, never at zero.
+    // `cssBlock` stops at the first `}`, which for a keyframes at-rule is the first
+    // nested block — so both legs are read off the sheet itself.
+    expect(GRID_CSS).toMatch(/@keyframes gv-rebuild-shift \{\s*from\s*\{\s*translate:\s*var\(--gv-x\) var\(--gv-y\);\s*\}/)
+    expect(GRID_CSS).toMatch(/@keyframes gv-rebuild-shift \{[\s\S]*?to\s*\{\s*translate:\s*var\(--gv-to-pos\);/)
   })
 
   it('a crossing card SNAPS: no opacity leg anywhere, and no travel either', () => {
     // ── THE CORRECTION, PINNED AS AN ABSENCE ───────────────────────────────────
     // The previous pass faded these cards out and back in. Measured with a screenshot:
     // half the wall was a hole for ~260 ms, because a blur hides POSITION and cannot hide
-    // ABSENCE. The mechanism is now the ABSENCE OF A FIELD — a slot with no
-    // `fromPlacement` gets no `--gv-from-*`, both keyframes fall back to their own
-    // `to` values and the box change lands in the swap frame at full opacity.
+    // ABSENCE. A far card now keeps its old box through `leave`, takes the new one in the
+    // swap frame at full opacity, and morphs its SIZE from there.
     //
     // So there is nothing to assert about a rule, and everything to assert about its
     // absence: if a dissolve ever comes back, this fails.
@@ -313,12 +422,16 @@ async function mountFlight(
   extra?: { readonly refreshTarget?: (target: RebuildTarget) => RebuildTarget | null },
 ): Promise<Harness> {
   const placements = shallowRef<readonly Placement[]>(initial)
-  const items = ref<readonly GalleryFile[]>(Array.from({ length: 10 }, (_, i) => file(i)))
+  const items = ref<readonly GalleryFile[]>(
+    Array.from({ length: Math.max(initial.length, 10) }, (_, i) => file(i)),
+  )
   const height = ref(1000)
   const page = ref(1)
   const containerRef = ref<HTMLElement | null>(null)
+  // The pre-flight snapshot must describe the pack that was handed in, or every slot
+  // beyond it is "not on screen" and turns into an ARRIVAL the test never intended.
   const frame = shallowRef<OnScreenFrame | null>({
-    visible: new Map(Array.from({ length: 10 }, (_, i) => [i, i])),
+    visible: new Map(Array.from({ length: Math.max(initial.length, 10) }, (_, i) => [i, i])),
     wallTop: 0,
     viewportHeight: 900,
   })
@@ -349,8 +462,10 @@ async function mountFlight(
   app.mount(host)
   await nextTick()
   // `snap()` runs from the placements watcher, and nothing has changed yet: a fresh
-  // array is what a mounted wall sees on its first page.
-  placements.value = packAt(0)
+  // array is what a mounted wall sees on its first page. Same boxes as the pack handed
+  // in — a harness that reseeded its own pack here would describe a wall that never
+  // existed and the per-tile decisions would be made against the wrong boxes.
+  placements.value = [...initial]
   await nextTick()
 
   const flight = created[0]
@@ -361,7 +476,7 @@ async function mountFlight(
 /** Fast clocks: the shape of the flight is what is under test, not its wall-clock. */
 const FAST = {
   durations: { leave: 1, morph: 1, reveal: 1 },
-  rebuild: { durations: { leave: 1, morph: 1, reveal: 1 }, packWait: 30, enter: 48 },
+  rebuild: { durations: { leave: 1, morph: 1, reveal: 1 }, shift: 1, packWait: 30, enter: 48 },
 }
 
 /** Poll a predicate with real timers — the flight waits on `setTimeout`. */
@@ -450,53 +565,93 @@ describe('useGridTransition().rebuild() — the pack first, then the three phase
 
     await waitFor(() => flight.phase.value === 'morph')
     const slots = flight.slots.value
-    // ── THE BOXES TRAVEL NOW, AND ONLY UNDER THE COMPLETED DEFOCUS ────────────
+    // ── TWO LEGS, AND THE FIELDS CARRY BOTH ───────────────────────────────────
     // At this instant the phase has just flipped to `morph` and the defocus ramp
-    // (`leave`) is over, so every card with an old box carries the placement it is
-    // flying FROM — the page change's FLIP, restored by the third revision.
+    // (`leave`) is over. Every card with an old box carries it, and that is the SIZE
+    // leg's input (`--gv-from-shape`): the card is watched changing shape for the whole
+    // phase. The POSITION is not flown here on a rebuild — a near card has already
+    // glided during `leave` (`shiftTo`), a far one took its box in the swap frame.
     expect(slots.every((slot) => slot.fromPlacement !== null)).toBe(true)
-    // The changed card travels out of the box the reader was looking at…
+    // The changed card is the one that lost its slot in the pack, and it morphs size…
     expect(slots[2]?.changed).toBe(true)
     expect(slots[2]?.blurSrc).not.toBeNull()
     expect(slots[2]?.fromPlacement?.y).not.toBe(slots[2]?.placement.y)
+    // …and it landed within one cell (y moved by 30 px), so it also glided there during
+    // `leave` instead of jumping in the swap frame.
+    expect(slots[2]?.shiftTo).toEqual({ x: slots[2]!.placement.x, y: slots[2]!.placement.y })
     // …and so does the card that did NOT change cell: its box moves with the column
     // width, and a wall whose top row snapped while everything else glided would tear.
     // It stays SHARP — that is the part of the old rule that was right.
     expect(slots[0]?.changed).toBe(false)
     expect(slots[0]?.blurSrc).toBeNull()
     expect(slots[0]?.fromPlacement).not.toBeNull()
+    // Slot 0 keeps its exact top-left (0, 0) here, so there is no glide to run at all.
+    expect(slots[0]?.shiftTo).toBeNull()
     // No ghost anywhere: the arriving picture is the outgoing one.
     expect(slots.every((slot) => slot.ghostSrc === null)).toBe(true)
     await waitFor(() => flight.phase.value === 'idle')
   })
 
-  it('TRAVELS every card whose box changes — no exception, no snap', async () => {
-    // ── THE CONTRACT, EIGHTH ROUND ─────────────────────────────────────────────
-    // Two versions of this test existed before. The first asserted that a card whose
-    // cell moved by more than one step was NOT handed a box to fly from (a dissolve, then
-    // a snap); the owner watched both and said the permutation itself was the problem:
-    // «Просто все карточки как шахматы передвигаются, но при этом есть анимация блюра на
-    // фото». So the assertion is now its own inverse — EVERY slot with an old box travels,
-    // 9 items going 2 → 3 tracks included, where cards 2 and 8 cross the wall.
-    mounted = await mountFlight(FAST, packIn(2))
+  it('TWO LEGS: a card within one cell GLIDES, a crossing card has its box written', async () => {
+    // ── THE CONTRACT, NINTH ROUND (2026-11-23), AND WHY IT INVERTS THE EIGHTH ────
+    // Round eight asserted that EVERY card with an old box travels its POSITION in
+    // `morph`, because the owner had rejected the instant permutation. He then watched
+    // the demo of variant B and said «в демо нету трансформации, там тупо квадратики»,
+    // and asked for the wall to move as ONE BLOCK with the panel instead: a card that
+    // lands within one cell glides there during `leave`, on the panel's clock, and a card
+    // that crosses the wall does not travel at all — its position is written in the swap
+    // frame, under full defocus, while its SIZE morphs.
+    //
+    // A realistic sidebar collapse at 1440x900: 30 tiles, 5 tracks of 230 px become 6 of
+    // 236.67 (the wall gains the panel's 260 px), gutter 8.
+    mounted = await mountFlight(FAST, packIn(5, 30, 230))
     const { flight } = mounted
-    void flight.rebuild({ width: 300, delta: 100, placements: packIn(3), height: 1000 })
+    void flight.rebuild({ width: 1476, delta: 276, placements: packIn(6, 30, 236.67), height: 1000 })
     await waitFor(() => flight.phase.value === 'morph')
 
     const slots = flight.slots.value
+    const near = slots.filter((slot) => slot.shiftTo !== null).map((slot) => slot.key)
+    const far = slots.filter((slot) => slot.shiftTo === null).map((slot) => slot.key)
+
+    // ── THE POSITION LEG: THE FIRST TWO ROWS ──────────────────────────────────
+    // The row-major top row keeps its column (Δx is the 6.7 px the track widened) and
+    // the second row's first four cards each fall back one column (Δx ≈ one pitch, Δy ≈
+    // one row). All eight are the rigid block, so all eight glide with the panel.
+    for (const key of [1, 2, 3, 4, 6, 7, 8, 9]) {
+      expect(near, `slot ${key} is not gliding (near: ${near.join(',')})`).toContain(key)
+    }
+    // …and every card that IS gliding really is within one cell of its old slot: the
+    // predicate is what decided, and this is the same arithmetic said the other way.
+    const pitch = Math.max(columnPitch(slots.map((slot) => slot.placement)), 1)
     for (const slot of slots) {
-      // No card is handed a "stay where you are" answer any more: the box it is leaving
-      // is written for every one of them, and the tile's own animation does the rest.
-      expect(slot.fromPlacement, `slot ${slot.key} has no box to fly from`).not.toBeNull()
-      // And none of them is a ghost, an arrival or a leftover flag from the deleted
-      // mechanisms: the slot model has exactly one way to move a card.
+      if (slot.shiftTo === null) continue
+      const from = slot.fromPlacement!
+      expect(Math.abs(slot.placement.x - from.x)).toBeLessThanOrEqual(pitch + 0.5)
+      expect(Math.abs(slot.placement.y - from.y)).toBeLessThanOrEqual(
+        Math.max(from.height, slot.placement.height) + 8 + 0.5,
+      )
+    }
+    // ── THE CROSSERS DO NOT FLY ────────────────────────────────────────────────
+    // Card 5 goes from the left of row two to the RIGHT of row one (five tracks), card 12
+    // from the third column of row three to the first of row four (two tracks, and — in
+    // px — more than one pitch): they are exactly what "crossing the wall diagonally"
+    // means, so their position is the swap frame's.
+    expect(far).toContain(5)
+    expect(far).toContain(12)
+    expect(slots.find((slot) => slot.key === 5)?.shiftTo).toBeNull()
+
+    // ── THE SIZE LEG: EVERY CARD WHOSE BOX CHANGED, WITHOUT EXCEPTION ─────────
+    // `fromPlacement` is what the size inversion is computed from, and the column got
+    // wider for every one of the thirty — so every slot carries it, glider or not.
+    for (const slot of slots) {
+      expect(slot.fromPlacement, `slot ${slot.key} has no size leg`).not.toBeNull()
+      expect(slot.fromPlacement!.width).not.toBe(slot.placement.width)
+    }
+    // …and none of them is a ghost, an arrival or a leftover flag from a deleted
+    // mechanism: the slot model has exactly two legs to move a card with.
+    for (const slot of slots) {
       expect(slot.ghostSrc).toBeNull()
       expect(slot.enteredFrom).toBeNull()
-    }
-    // The two cards that change row are travelling like the rest.
-    for (const key of [2, 8]) {
-      const slot = slots.find((candidate) => candidate.key === key)
-      expect(slot?.fromPlacement, `crossing card ${key}`).not.toBeNull()
     }
     await waitFor(() => flight.phase.value === 'idle')
   })
@@ -737,6 +892,9 @@ describe('the pack in hand — a rebuild that does not wait for the packer', () 
     expect(flight.slots.value[0]?.placement.width).toBe(80)
     expect(flight.slots.value.every((slot) => slot.blurSrc === null)).toBe(true)
     expect(flight.slots.value.every((slot) => slot.enteredFrom === null)).toBe(true)
+    // NO GLIDE EITHER: `shiftTo` is the position leg's endpoint, and this path never
+    // enters a phase, so nothing is stamped and the wall changes in one frame.
+    expect(flight.slots.value.every((slot) => slot.shiftTo === null)).toBe(true)
   })
 
   it('LOCKS the wall’s geometry for the flight and releases it on the landing frame', async () => {

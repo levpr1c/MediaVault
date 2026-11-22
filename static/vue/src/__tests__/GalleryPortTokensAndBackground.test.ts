@@ -176,6 +176,16 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-from-pos',
   '--gv-from-shape',
   '--gv-ease-shape',
+  // ── THE POSITION LEG OF A REBUILD (2026-11-23) ─────────────────────────────
+  // `--gv-to-pos` is written PER TILE by `tileStyle()` from `TransitionSlot.shiftTo` —
+  // the wall-local top-left a card within one cell glides to during `leave`.
+  // `--gv-shift` is written once on the wall by `gridTransitionVars()`
+  // (`RebuildMotion.shift`, the sidebar panel's own 160 ms), and `ui/GalleryGrid.vue`'s
+  // `gv-rebuild-shift` keyframes run `translate` from `--gv-x`/`--gv-y` to
+  // `--gv-to-pos` on it. Only `[data-kind='rebuild']` rules read either one; a page
+  // change never writes `--gv-to-pos` at all.
+  '--gv-to-pos',
+  '--gv-shift',
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',

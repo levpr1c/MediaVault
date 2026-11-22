@@ -47,6 +47,7 @@ import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/s
 
 import { originalUrl, previewUrl } from '../core/data/media'
 import type { Placement } from '../core/layout/masonry'
+import { planLongPagePan } from '../core/preview/long-page-pan'
 import { useHoverPreview } from '../core/preview/use-hover-preview'
 import type { Density, Fit, GalleryFile } from '../core/types'
 import {
@@ -427,16 +428,62 @@ const { originalSrc, originalState, videoActive, setVideo, setTile } = useHoverP
  */
 
 /**
+ * ── THE LONG-PAGE PAN (2026-11-23) ──────────────────────────────────────────
+ * OWNER: «навёл на мангу в гриде — и она прокручивается, типа как предпросмотр
+ * видео». A still taller than 21:9 was centre-cropped by the server, so its tile
+ * shows the first slice of a page and nothing else. While a pointer rests on it,
+ * the ORIGINAL pans from its top to its bottom and back, slowly, on a loop.
+ *
+ * IT REUSES THE HOVER PIPELINE RATHER THAN ADDING A LOADER. `planLongPagePan`
+ * decides "is this a page, how far, how long"; everything that gets the bytes
+ * there — the 200ms dwell, the staleness token, the crossfade, the page-wide
+ * decode cap — is `useHoverPreview` and `OriginalRegistry` unchanged. The pan is
+ * therefore only ever visible while `data-state === 'ready'`, which is the same
+ * condition that paints the full-resolution layer: no second trigger, no second
+ * decode, and the six pinned hover semantics are untouched by construction.
+ *
+ * IT IS ANIMATION, NOT LAYOUT. The distance and the duration are two custom
+ * properties; the travel itself is one `@keyframes` on `transform: translate3d`
+ * in the sheet below, inside a `prefers-reduced-motion: no-preference` gate, so
+ * a reduced-motion reader keeps the static crop and the browser never animates
+ * `top`, `object-position` or `filter`.
+ *
+ * `null` — no attribute, no properties, no animation — for a video, a normal
+ * picture, `0/0`, `fixed` + `contain` (the whole file already fits) and an
+ * overflow of zero. The returned plan is pure arithmetic over the `Placement`,
+ * so this performs no measurement and adds no ResizeObserver to the wall.
+ */
+const pan = computed(() =>
+  planLongPagePan(props.item, props.placement.width, props.placement.height, props.fit),
+)
+
+/**
  * The original layer's visibility is the CSS projection of one state value, so
  * the fade is a pure `opacity` transition on a node that already exists and is
  * already the size of its box. No `transform` is written here: the placement
  * transform and J5/J6 own that property on `.gv-tile`, and a third writer for
  * `transform` on the media box is exactly what the file header warns against.
+ *
+ * The two `--gv-pan-*` properties are written here rather than on `.gv-tile`
+ * because they describe THIS layer and a custom property inherits down the tree
+ * — the same reason `.gv-media` publishes the backdrop pair for its own
+ * `::before`. They are plain numbers in `px` / `ms`, never a transform: the
+ * animation below is the only writer of `transform` on this element, which is
+ * what keeps the pan on the compositor.
  */
-const originalStyle = computed<Record<string, string>>(() => ({
-  objectFit: props.fit,
-  objectPosition: 'top',
-}))
+const originalStyle = computed<Record<string, string>>(() => {
+  const plan = pan.value
+  return {
+    objectFit: props.fit,
+    objectPosition: 'top',
+    ...(plan === null
+      ? {}
+      : {
+          '--gv-pan-distance': `${plan.distancePx.toFixed(2)}px`,
+          '--gv-pan-duration': `${Math.round(plan.durationMs)}ms`,
+        }),
+  }
+})
 
 /**
  * The reserved caption row: `0` in `card` / `simple`, and in `below` exactly what
@@ -612,6 +659,7 @@ const hitStyle = computed<Record<string, string>>(() => ({
     :data-orientation="orientation ?? 'unknown'"
     :data-chip-lines="captionLines"
     :data-path="item.path"
+    :data-pan="pan === null ? undefined : 'long'"
     :data-sfw-mask="sfwMasked ? 'true' : 'false'"
     :style="box"
     :ref="setTile"
@@ -1362,6 +1410,86 @@ const hitStyle = computed<Record<string, string>>(() => ({
    `idle` and the preview visible. */
 .gv-original[data-state='ready'] {
   opacity: 1;
+}
+
+/*
+  ── THE LONG-PAGE PAN ────────────────────────────────────────────────────────
+  OWNER (2026-11-23): «навёл на мангу в гриде — и она прокручивается, типа как
+  предпросмотр видео». A still taller than 21:9 is centre-cropped by the server
+  (`services/thumbnail.py`), so its tile shows the first slice of a page. While a
+  pointer rests on it, the ORIGINAL pans from its top to its bottom and back.
+
+  WHY THE ORIGINAL AND NOT THE PREVIEW: the rest of the page is not in the
+  preview's bytes — the server cropped them away. The bytes are the ones the
+  hover pipeline already decodes, so this adds no request, no loader and no
+  second decode; `planLongPagePan` (`core/preview/long-page-pan.ts`) owns the
+  threshold, the distance and the duration, and this block owns the paint.
+
+  WHY `height: auto` AND `bottom: auto`. `translateY` can only reveal the page if
+  the element is as tall as the page. The shared rule above sizes the layer to the
+  box (`height: 100%`) with `object-fit: cover`, which is right for every other
+  still and crops this one; `height: auto` on a `width: 100%` image restores the
+  source's own ratio, and `object-fit: cover` then crops nothing because the box
+  and the bitmap agree. The TOP stays pinned (`inset: 0` gives `top: 0`), so the
+  frame the reader already sees at rest — the first slice — is exactly frame 0 of
+  the pan and the swap into it cannot jump. `bottom: auto` is restated because
+  `inset: 0` also sets it, and an over-constrained replaced element resolves
+  `height: auto` by rules nobody wants to depend on.
+
+  COMPOSITOR ONLY: one `translate3d` on `transform`. Never `top`, never
+  `object-position`, never `filter` — the last two are layout / rasterisation
+  work per frame, and this project has already paid for that mistake once
+  (`GalleryGrid.vue`'s VEIL block: a filtered surface inside an animating box is
+  re-rasterised every frame, and the price is the surface COUNT).
+
+  THE LOOP IS A PING-PONG, NOT A JUMP CUT: `alternate` reverses the leg, so the
+  strip travels down, holds, travels back up, holds, and repeats. A reset to the
+  top would read as a glitch at 200 px/s; the 4% tail at each end is a ~0.6s hold
+  on the corpus' typical 14s leg, which is what makes the turn look intended.
+  `infinite` is the requirement — a preview that stops halfway reads as a bug.
+
+  ON POINTER LEAVE THE PAN IS GONE, NOT REVERSED: `data-state` returns to `idle`
+  synchronously (`useHoverPreview.stopVideo` / `onLeave`), which removes this
+  selector, which drops the animation and restores `transform: none` — the top of
+  the page — in the same frame. That is also why nothing here declares a
+  `transition` on `transform`: a reverse animation is the one thing the owner
+  asked not to see, and the tile's motion-declaration count is pinned at 4 by
+  three suites.
+
+  REDUCED MOTION IS AN OPT-IN GATE, NOT A CANCELLATION. The rule lives inside
+  `@media (prefers-reduced-motion: no-preference)`, so a reduced-motion reader
+  never gets the declaration at all: no animation, no `height: auto`, the static
+  21:9 crop exactly as before. This is the opposite shape of the three `reduce`
+  gates further down and it is deliberate — default to the static state, opt in
+  to motion, rather than declaring motion and then cancelling it.
+
+  SFW-MASKED TILES DO NOT PAN. The mask puts a 22px `filter` on this very layer,
+  and animating a filtered surface re-rasterises it per frame — the cost this
+  project already measured and retired once. A blurred strip panning is also of
+  no use to the reader it is blurred for.
+
+  WHAT IT CANNOT BE MEASURED ON: `happy-dom` has no layout engine and no
+  animations, so `GalleryTileLongPagePan.test.ts` pins the NUMBER (the plan, the
+  custom properties, the attribute) and the SHEET, and the geometry was checked
+  in Firefox against the live server. Never quote the suite as visual proof.
+*/
+@keyframes gv-long-page-pan {
+  0%,
+  4% {
+    transform: translate3d(0, 0, 0);
+  }
+  96%,
+  100% {
+    transform: translate3d(0, calc(-1 * var(--gv-pan-distance, 0px)), 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gv-tile[data-pan='long']:not([data-sfw-mask='true']) .gv-original[data-state='ready'] {
+    height: auto;
+    bottom: auto;
+    animation: gv-long-page-pan var(--gv-pan-duration, 6000ms) linear infinite alternate;
+  }
 }
 
 /*

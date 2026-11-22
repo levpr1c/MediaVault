@@ -176,16 +176,13 @@ const RUNTIME_WRITTEN = new Set([
   '--gv-from-pos',
   '--gv-from-shape',
   '--gv-ease-shape',
-  // ── THE POSITION LEG OF A REBUILD (2026-11-23) ─────────────────────────────
-  // `--gv-to-pos` is written PER TILE by `tileStyle()` from `TransitionSlot.shiftTo` —
-  // the wall-local top-left a card within one cell glides to during `leave`.
-  // `--gv-shift` is written once on the wall by `gridTransitionVars()`
-  // (`RebuildMotion.shift`, the sidebar panel's own 160 ms), and `ui/GalleryGrid.vue`'s
-  // `gv-rebuild-shift` keyframes run `translate` from `--gv-x`/`--gv-y` to
-  // `--gv-to-pos` on it. Only `[data-kind='rebuild']` rules read either one; a page
-  // change never writes `--gv-to-pos` at all.
-  '--gv-to-pos',
-  '--gv-shift',
+  // ── AND NO POSITION LEG OF ITS OWN ON A REBUILD (2026-11-23) ───────────────
+  // `--gv-to-pos` and `--gv-shift` used to sit here: a per-tile glide endpoint and the
+  // sidebar panel's clock for it. A rebuild now flies position AND size from
+  // `--gv-from-pos` / `--gv-from-shape` on `--gv-morph`, so both names are gone from the
+  // wall, the stylesheet and the config. Listed deliberately as ABSENT: the tokens are
+  // still seen by the whitelist below, and a file that starts WRITING either one again is
+  // a second position mechanism coming back.
   '--gsb-column',
   '--gsb-inset',
   '--gsb-panel-width',
@@ -214,6 +211,21 @@ const RUNTIME_WRITTEN = new Set([
   // would be wrong on the first library it met; the `0px` fallback means a cell
   // that was never measured stays closed rather than jumping open at full width.
   '--gv-expand-w',
+  // ── THE LONG-PAGE PAN (2026-11-23) ─────────────────────────────────────────
+  // `--gv-pan-distance` / `--gv-pan-duration` are written PER TILE by
+  // `ui/GalleryTile.vue`'s `originalStyle` from `planLongPagePan()`
+  // (`core/preview/long-page-pan.ts`) — the overflow of the RENDERED image in
+  // CSS pixels and the length of one leg in ms. They are read by ONE keyframe in
+  // the same file, `gv-long-page-pan`, which is the only writer of `transform`
+  // on `.gv-original`.
+  //
+  // They are numbers rather than design tokens, for the same reason the caption
+  // band's note gives: both are a function of the tile's `Placement` and of the
+  // file's own aspect, so a design token would be a constant describing a page
+  // it has never seen. Each carries a `0px` / `6000ms` fallback, so a tile whose
+  // plan was dropped animates to a standstill instead of losing the declaration.
+  '--gv-pan-distance',
+  '--gv-pan-duration',
 ])
 
 /** Tokens that are still genuinely unresolved — a documented, reported debt. */

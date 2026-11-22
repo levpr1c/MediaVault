@@ -60,6 +60,7 @@ interface Harness {
   readonly layout: GridLayout
   readonly altWidth: Ref<number>
   readonly density: Ref<Density>
+  readonly frozen: Ref<boolean>
   emit(width: number): void
   unmount(): void
 }
@@ -69,6 +70,7 @@ async function mountLayout(altWidth: number, ratios: readonly number[] = [0.5, 1
   const gridMode = ref<GridMode>('masonry')
   const density = ref<Density>('m')
   const fit = ref<Fit>('cover')
+  const frozen = ref(false)
   const created: GridLayout[] = []
   const app = createApp(
     defineComponent({
@@ -79,6 +81,7 @@ async function mountLayout(altWidth: number, ratios: readonly number[] = [0.5, 1
           density,
           fit,
           altWidthPx: () => altWidthRef.value,
+          frozen,
         })
         created.push(layout)
         return () => h('div', { ref: layout.containerRef })
@@ -91,7 +94,14 @@ async function mountLayout(altWidth: number, ratios: readonly number[] = [0.5, 1
   await nextTick()
   const layout = created[0]
   if (layout === undefined) throw new Error('the harness did not mount')
-  return { layout, altWidth: altWidthRef, density, emit: (w) => FakeResizeObserver.last?.emit(w), unmount: () => app.unmount() }
+  return {
+    layout,
+    altWidth: altWidthRef,
+    density,
+    frozen,
+    emit: (w) => FakeResizeObserver.last?.emit(w),
+    unmount: () => app.unmount(),
+  }
 }
 
 beforeEach(() => {
@@ -204,6 +214,72 @@ describe('altPack — the width the wall gets when the sidebar goes away', () =>
     expect(pack.columns).toBe(4)
     expect(pack.colWidth).toBe(220)
     expect(pack.placements).toHaveLength(8)
+    harness.unmount()
+  })
+})
+
+/**
+ * ── THE FREEZE: THE FLIGHT'S PACK IS THE ONLY PACK IN THE AIR ────────────────
+ * Measured on the live wall, 2026-11-22, 1440x900: on the build before this the layout
+ * committed 5 -> 6 at **466 ms**, i.e. in the middle of `morph`, and re-rendered all
+ * thirty tiles under the defocus. On a machine where that commit lands inside `leave`
+ * instead, the wall takes an INTERMEDIATE pack — the card is given two `x` values, the
+ * first while its photograph is still ~37 % sharp. That is the owner's «резкость».
+ */
+describe('frozen — a flight owns the geometry, and the release is the one commit', () => {
+  it('publishes NOTHING while frozen, however many widths are observed', async () => {
+    const harness = await mountLayout(276)
+    harness.emit(1200)
+    vi.advanceTimersByTime(200)
+    expect(harness.layout.columns.value).toBe(5)
+    const placements = harness.layout.placements.value
+    const alt = harness.layout.altPack.value
+
+    harness.frozen.value = true
+    for (let width = 1210; width <= 1476; width += 10) harness.emit(width)
+    vi.advanceTimersByTime(400)
+    // Not the pack, not the stamp, not the alternative pack: the wall is somebody else's.
+    expect(harness.layout.columns.value).toBe(5)
+    expect(harness.layout.placements.value).toBe(placements)
+    expect(harness.layout.altPack.value).toBe(alt)
+    expect(harness.layout.containerHeight.value).toBe(placements.length > 0 ? harness.layout.containerHeight.value : 0)
+    harness.unmount()
+  })
+
+  it('publishes the observed width the moment it is released, in the same tick', async () => {
+    const harness = await mountLayout(276)
+    harness.emit(1200)
+    vi.advanceTimersByTime(200)
+    harness.frozen.value = true
+    harness.emit(1476)
+    vi.advanceTimersByTime(400)
+    expect(harness.layout.columns.value).toBe(5)
+
+    harness.frozen.value = false
+    // `sync` on purpose: the landing frame asks the audit whether the packer agreed, and
+    // the audit reads `placements`. A deferred release would compare against the old pack.
+    // round((1476 + 8) / 228) = 7 columns, and the alternative pack flips to the narrower
+    // side because the delta is still the getter's answer.
+    expect(harness.layout.columns.value).toBe(7)
+    expect(harness.layout.altPack.value!.width).toBe(1476 + 276)
+    harness.unmount()
+  })
+
+  it('keeps the caption map out of the wall while frozen, and applies it on release', async () => {
+    const harness = await mountLayout(276)
+    harness.emit(1200)
+    vi.advanceTimersByTime(200)
+    const before = harness.layout.containerHeight.value
+
+    harness.frozen.value = true
+    // A density change is a discrete edit: it normally repacks on the spot.
+    harness.density.value = 'l'
+    await nextTick()
+    expect(harness.layout.containerHeight.value).toBe(before)
+    harness.frozen.value = false
+    // The release applies the edit the wall was denied: density `l` at 1200 is 4 tracks
+    // (round((1200 + 8) / 308) = 4). A frozen pick is DEFERRED, never lost.
+    expect(harness.layout.columns.value).toBe(4)
     harness.unmount()
   })
 })

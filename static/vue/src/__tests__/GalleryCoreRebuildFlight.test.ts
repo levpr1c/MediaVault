@@ -119,10 +119,21 @@ describe('the rebuild is a second clock, not a second set of tokens', () => {
     expect(total(GRID_TRANSITION.rebuild.durations)).toBeLessThan(
       total(GRID_TRANSITION.durations),
     )
-    // The morph keeps the largest share in both: it is the beat the reader watches.
+    // The HOLD is the shortest beat in a rebuild. This is the opposite of the page
+    // change, on purpose: a page change's `morph` is where the new photographs
+    // travel into place, so it is the beat the reader watches; a rebuild's boxes
+    // change in ONE frame, so its `morph` is a hold with nothing in it. Measured
+    // 2026-11-22: as the longest beat it left the wall stably blurred for ~200 ms
+    // and the gesture read as two jerks with a freeze between them. `leave` (the
+    // defocus ramp) and `reveal` (the picture returning) are the two beats a
+    // reader actually reads, so they carry the clock.
     const d = GRID_TRANSITION.rebuild.durations
-    expect(d.morph).toBeGreaterThan(d.leave)
-    expect(d.morph).toBeGreaterThan(d.reveal)
+    expect(d.morph).toBeLessThan(d.leave)
+    expect(d.morph).toBeLessThan(d.reveal)
+    // The defocus ramp must FINISH on the swap frame, not before it: the swap is
+    // the one geometry change of a rebuild, and a swap that lands while the wall
+    // is still partly sharp is the visible jump this clock exists to hide.
+    expect(d.leave).toBeGreaterThanOrEqual(d.morph)
   })
 
   it('owns the arrival distance and the pack wait as numbers, in the config', () => {
@@ -241,6 +252,8 @@ interface Harness {
   readonly flight: GridTransition
   readonly placements: Ref<readonly Placement[]>
   readonly frame: Ref<OnScreenFrame | null>
+  /** The wall's geometry lock — `useGridLayout`'s `frozen`. */
+  readonly lock: Ref<boolean>
   unmount(): void
 }
 
@@ -260,6 +273,7 @@ async function mountFlight(
     viewportHeight: 900,
   })
 
+  const lock = ref(false)
   const created: GridTransition[] = []
   const app = createApp(
     defineComponent({
@@ -273,6 +287,7 @@ async function mountFlight(
           config,
           frame: () => frame.value,
           refreshTarget: extra?.refreshTarget,
+          geometryLock: lock,
         })
         created.push(flight)
         return () => h('div', { ref: (el: unknown) => { containerRef.value = el as HTMLElement } })
@@ -290,7 +305,7 @@ async function mountFlight(
 
   const flight = created[0]
   if (flight === undefined) throw new Error('the flight did not mount')
-  return { flight, placements, frame, unmount: () => app.unmount() }
+  return { flight, placements, frame, lock, unmount: () => app.unmount() }
 }
 
 /** Fast clocks: the shape of the flight is what is under test, not its wall-clock. */
@@ -627,6 +642,52 @@ describe('the pack in hand — a rebuild that does not wait for the packer', () 
     expect(flight.slots.value[0]?.placement.width).toBe(80)
     expect(flight.slots.value.every((slot) => slot.blurSrc === null)).toBe(true)
     expect(flight.slots.value.every((slot) => slot.enteredFrom === null)).toBe(true)
+  })
+
+  it('LOCKS the wall’s geometry for the flight and releases it on the landing frame', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, lock } = mounted
+    expect(lock.value).toBe(false)
+
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await nextTick()
+    // Locked on the click's own tick — BEFORE the observer can deliver the panel's first
+    // frame of width. Measured on the live wall: that commit would otherwise re-render
+    // thirty tiles in the middle of `morph` (`data-column-count` 5 -> 6 at 466 ms).
+    expect(lock.value).toBe(true)
+    await nextTick()
+    expect(lock.value).toBe(true)
+
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+    expect(lock.value).toBe(false)
+  })
+
+  it('does NOT lock the wall on the fallback path, which has no pack to own', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, lock } = mounted
+    void flight.rebuild()
+    await nextTick()
+    // The fallback waits for the packer, so the packer keeps writing: nothing to own.
+    expect(lock.value).toBe(false)
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+  })
+
+  it('AUDITS the pack that arrives AFTER the release, so the freeze cannot hide a disagreement', async () => {
+    mounted = await mountFlight(FAST)
+    const { flight, placements, lock } = mounted
+    void flight.rebuild(target(packAt(0, 80), 1476, 276))
+    await waitFor(() => flight.phase.value === 'idle' && !flight.busy.value)
+    // The packer had not spoken by the landing frame, and the lock is already back with
+    // the layout: the commit that follows is the one the audit was armed for.
+    expect(lock.value).toBe(false)
+    expect(flight.audit.value!.agreed).toBeNull()
+    placements.value = packAt(0, 63)
+    await nextTick()
+    expect(flight.audit.value!.agreed).toBe(false)
+    // The worst box: the last row's `y`, 4 · (80·1.5 + 12) = 528 against 4 · (63·1.5 + 12)
+    // = 426. A disagreement is reported in PIXELS, not as a boolean, which is what makes
+    // a sub-pixel rounding difference distinguishable from a caption line.
+    expect(flight.audit.value!.maxDeltaPx).toBe(102)
   })
 
   it('FALLS BACK to waiting for the packer when no target is given (the cold start)', async () => {

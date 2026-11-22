@@ -335,6 +335,23 @@ export interface GridTransitionOptions {
    * the reader watched through `leave`, and a card cannot un-blur mid-air.
    */
   readonly refreshTarget?: (target: RebuildTarget) => RebuildTarget | null
+  /**
+   * THE WALL'S GEOMETRY, LOCKED WHILE A FLIGHT WEARING A PRECOMPUTED PACK IS IN THE AIR.
+   *
+   * The flight sets it the moment it takes the pack in hand and clears it on the landing
+   * frame; `useGridLayout` refuses every commit while it is set (see
+   * `GridLayoutOptions.frozen`, which carries the measurement). Two things this buys,
+   * and the second is the one the reader sees:
+   *
+   *   · no intermediate pack can ever reach the wall, on any machine — a commit that
+   *     lands during `leave` would give a card two `x` values, the first while its
+   *     photograph is still partly sharp;
+   *   · the commit that WOULD have landed mid-`morph` re-renders thirty tiles under the
+   *     defocus; without it the swap and the ramp get the frames to themselves.
+   *
+   * Absent (a harness) means the wall is never locked, which is the old behaviour.
+   */
+  readonly geometryLock?: Ref<boolean>
 }
 
 /**
@@ -1255,9 +1272,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
 
     // `busy` opens on the click's own frame, which is what lets the wall snapshot what
     // is on screen (`rankVisibleTiles`) while the OLD pack is still the one on screen.
+    // The geometry lock goes with it, in the same tick, BEFORE the observer can deliver
+    // the panel's first frame of width: from here until `land()` the packer's commits are
+    // refused and this flight is the only thing that writes a box.
     busy.value = true
     galleryTransitionBusy.value = true
     kind.value = 'rebuild'
+    if (options.geometryLock !== undefined) options.geometryLock.value = true
     await nextTick()
 
     // 1 · THE SET — decided from the pack in hand, before a single frame is painted.
@@ -1377,6 +1398,12 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
         wallHeight.value = rest?.height ?? options.height.value
         busy.value = false
         galleryTransitionBusy.value = false
+        // THE RELEASE, in the landing tick and BEFORE the audit's tick: `useGridLayout`
+        // publishes the observed pack synchronously (its release watcher is `sync`), so
+        // by the time the audit runs below, `placements` IS the packer's answer. That is
+        // what lets the check compare the pack the flight flew to with the pack the wall
+        // is about to be handed, instead of with the one it wore before the click.
+        if (options.geometryLock !== undefined) options.geometryLock.value = false
         shownPage = nextPage
         return nextTick()
       })
@@ -1413,6 +1440,9 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       .catch(() => {
         busy.value = false
         galleryTransitionBusy.value = false
+        // A flight that threw still hands the geometry back, or the wall would be frozen
+        // for the life of the page.
+        if (options.geometryLock !== undefined) options.geometryLock.value = false
       })
   }
 

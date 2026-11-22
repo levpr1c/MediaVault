@@ -322,6 +322,30 @@ export interface GridLayoutOptions {
    * frame of the panel's transition.
    */
   readonly altWidthPx?: () => number
+  /**
+   * THE WALL'S GEOMETRY IS SOMEBODY ELSE'S FOR THE DURATION OF A FLIGHT.
+   *
+   * While this is `true` NO commit is published — not from an observation, not from the
+   * debounce, not from the caption map, not from a density pick. `pendingWidth` keeps
+   * tracking the box (the release commits it), and nothing else about the composable
+   * changes: the pack it is already holding simply stays the pack on record.
+   *
+   * ── WHY, MEASURED (2026-11-22) ──────────────────────────────────────────────
+   * A rebuild with a precomputed pack writes its boxes ONCE, at the `leave -> morph`
+   * boundary. The sidebar's 160 ms `width` transition and this composable's 60 ms window
+   * do not know that: measured on the live wall at 1440x900, `data-column-count` — which
+   * ONLY a commit writes — moved 5 -> 6 at **466 ms**, i.e. in the middle of `morph`,
+   * and the commit re-rendered all thirty tiles under the defocus. On a machine where
+   * that commit lands inside `leave` instead (the owner's trace) the wall takes an
+   * INTERMEDIATE pack: the card is given two `x` values and the first one arrives while
+   * the photograph is still 37 % sharp. That is the «резкость» — a pack nobody asked
+   * for, painted under a blur that has not closed yet.
+   *
+   * So the flight owns the geometry while it is in the air (`use-grid-transition`'s
+   * `geometryLock`), and the observed width takes over on the landing frame — which is
+   * also the moment `audit` compares the two and `snap()` absorbs a sub-pixel difference.
+   */
+  readonly frozen?: Ref<boolean>
 }
 
 export interface GridLayout {
@@ -427,6 +451,12 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
   let flight: number | null = null
 
   function recompute(measuredWidth: number): void {
+    // ── AND NO PACK IS PUBLISHED AT ALL WHILE A FLIGHT OWNS THE GEOMETRY ──────
+    // See {@link GridLayoutOptions.frozen}. This is the FIRST gate, ahead of the
+    // still-moving-width one, because a frozen commit must not even reschedule: the
+    // release below publishes the width the box has ended up at, and there is nothing
+    // for a timer to do in between.
+    if (options.frozen?.value === true) return
     // ── A PACK IS NEVER PUBLISHED FOR A BOX THAT IS STILL MOVING ──────────────
     // Measured on the live wall, 2026-11-22 (Firefox, 1440x900, `below`): the
     // sidebar's 160 ms `width` transition re-wraps every tile's tag strip, the caption
@@ -636,6 +666,9 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
    */
   function fire(): void {
     timer = null
+    // A frozen wall has no commit to make: the flight is wearing its own pack and the
+    // release (`watch` below) publishes the observed width on the landing frame.
+    if (options.frozen?.value === true) return
     if (isWidthStillMoving()) {
       schedule()
       return
@@ -683,6 +716,28 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
     // The first delivery repeats this width; the SECOND is the first real change.
     primed = true
   })
+
+  /**
+   * THE RELEASE — the one commit a frozen wall defers.
+   *
+   * `sync` on purpose. The landing frame clears the lock and then, in the SAME tick,
+   * asks `audit` whether the packer agreed with the pack the flight flew to. The audit
+   * reads `placements`, so the observed pack has to be published BEFORE it runs; a
+   * flush-deferred publish would make the audit compare the target against the pack the
+   * wall wore before the click and report a disagreement that does not exist.
+   */
+  watch(
+    () => options.frozen?.value === true,
+    (isFrozen) => {
+      if (isFrozen) {
+        if (timer !== null) clearTimeout(timer)
+        timer = null
+        return
+      }
+      recompute(pendingWidth)
+    },
+    { flush: 'sync' },
+  )
 
   // Discrete changes land immediately; only resize coalesces.
   watch(

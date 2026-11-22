@@ -327,6 +327,19 @@ function stripHeightFor(path: string): number | undefined {
  */
 watch([() => store.density, () => store.paged[0]?.path], () => invalidateCaptions(), { flush: 'pre' })
 
+/**
+ * ── THE GEOMETRY LOCK: THE FLIGHT'S PACK IS THE ONLY PACK IN THE AIR ─────────
+ * Set by `use-grid-transition` on the click's own tick when it takes a precomputed pack,
+ * cleared on the landing frame; `useGridLayout` refuses every commit while it is set.
+ *
+ * Without it the wall chases the panel: the sidebar's 160 ms `width` transition and the
+ * packer's 60 ms window keep committing, and a commit that lands inside `leave` hands a
+ * card a second `x` while its photograph is still 37 % sharp — the owner's `резкость`.
+ * Even a commit that lands in `morph` (measured: `data-column-count` 5 -> 6 at 466 ms)
+ * re-renders thirty tiles under the defocus.
+ */
+const geometryLock = ref(false)
+
 const {
   containerRef,
   columns,
@@ -370,6 +383,7 @@ const {
    * упаковщик. Это и есть холодный старт: первые кадры после монтирования.
    */
   altWidthPx: sidebarToggleDelta,
+  frozen: geometryLock,
 })
 
 /**
@@ -456,6 +470,7 @@ const flight = useGridTransition({
   //
   // The WIDTH is the target's own, carried across the click: asking the sidebar again
   // would describe the state it has already left.
+  geometryLock,
   refreshTarget: (target) => {
     const pack = packForWidth(target.width)
     // A pack that is bit-for-bit the one already in hand is NOT a correction: in the two

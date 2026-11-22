@@ -762,6 +762,12 @@ function defocusSrcFor(slot: TransitionSlot, index: number): string | null {
   if (slot.blurSrc === null) return null
   const ranks = visibleRanks.value
   if (ranks.size === 0) return slot.blurSrc
+  // AN ARRIVAL IS THE EXCEPTION, and it is the owner's: «те которые выезжают — тоже под
+  // блюром». It was not in the pre-flight snapshot (that is what makes it an arrival), so
+  // the snapshot alone would refuse it the layer — but it is arriving INTO the frame, and
+  // during `morph` it is a card travelling across visible space. Its bitmap is cold: the
+  // idle warm queue only ever fetched tiles that were on screen.
+  if (slot.enteredFrom !== null) return slot.blurSrc
   return ranks.has(index) ? slot.blurSrc : null
 }
 
@@ -1599,6 +1605,29 @@ onBeforeUnmount(() => {
   transition: opacity var(--gv-reveal, 140ms) var(--gv-ease-reveal, ease-out);
 }
 
+/* ── AND ON A TRAVELLING CARD IT COVERS THE CAPTION TOO ─────────────────────
+   The strip is `z-index: 1` and comes later in the DOM than the defocus layer, so it
+   normally paints ABOVE it — by design, and it is the right call for a page change: the
+   card holds still, and its tags are as readable mid-flight as at rest.
+
+   A rebuild's cards do not hold still. They cross each other — a column-count change
+   re-flows `index % columns`, so card 5 can fly from the left of row two to the right of
+   row one, over cards that are still sharp — and thirty sharp caption rows moving across
+   each other is not a soft reshuffle, it is noise: MEASURED on the live wall at 1440x900,
+   four tag rows legible at once on four overlapping cards, mid-travel.
+
+   So for the travel leg of a REBUILD only, the layer is lifted over the strip — and it
+   stays lifted through `reveal`, which is what makes the tags come back GRADUALLY: the
+   layer is fading to 0 across that phase, so the caption is uncovered under it instead of
+   popping back at a frame boundary. The tags are never faded, hidden or unmounted; they
+   are simply behind a layer that is on its way out. Nothing here touches the
+   page change, and nothing here is a second stacking rule: `z-index: 2` is the badge's
+   own level, one above the picture button. */
+.gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-defocus),
+.gv-wall[data-kind='rebuild'][data-phase='reveal'] :deep(.gv-defocus) {
+  z-index: 2;
+}
+
 /* ── `below`: THE CAPTION BAND'S AREA IS PART OF THE SAME PLACE ───────────────
    In `card` / `simple` the strip is an overlay on the photograph, so the defocus
    above already covers its ground. `below` is the one mode where the caption is a
@@ -1715,11 +1744,13 @@ onBeforeUnmount(() => {
    a LEAVING slot keeps its own box and only fades. Neither grows a branch here —
    the absence of the custom property IS the branch.
 
-   A REBUILD USES NEITHER KEYFRAME. `mergeRebuildSlots` writes no `--gv-from-*` at
-   all, and the `[data-kind='rebuild']` leg above states the rest state for the whole
-   phase: a rearranged card takes its new box in the swap frame instead of sliding to
-   it. That is the owner's 2026-11-22 correction — the inversion reads as chess pieces
-   whenever the photograph does not change under it.
+   A REBUILD USES BOTH KEYFRAMES, ON A DIFFERENT CLOCK. `mergeRebuildSlots` writes
+   `fromPlacement` for every card that has an old box, so a repack travels exactly the
+   way a page change does — but only AFTER its own defocus has reached 1.0 (`leave` is
+   the ramp, `morph` is the travel, and the config owns both numbers). The inversion was
+   retired once because the trace had a card moving at 37 % defocus; serialising the
+   beats is what makes it legal again, and the travel is the thing the owner could not
+   see in the single-frame swap («Изменения карточки НЕ происходит»).
 
    THE WAVE DELAYS NOTHING HERE: `--gv-i` / `--gv-step` are read by the ghost's
    dissolve and the picture's resolve only. A box landing `n × 5 ms` after its
@@ -1762,7 +1793,15 @@ onBeforeUnmount(() => {
    keeps the two-animation rule below and pays nothing for this one.
 
    THE OPACITY RAMP IS THE ONLY NEW PROPERTY, and it is compositor work on a layer
-   that is already moving. There is no `filter` anywhere in it. */
+   that is already moving. There is no `filter` anywhere in it.
+
+   IT ARRIVES UNDER THE DEFOCUS TOO (owner, third revision: «те которые выезжают — тоже
+   под блюром»). `mergeRebuildSlots` therefore stamps `blurSrc` on an arrival as well,
+   and `defocusSrcFor` mounts the layer even though the card was not in the pre-flight
+   visibility snapshot — it is arriving INTO the frame, which is the one case where a
+   tile outside that snapshot is worth a layer. The bitmap is cold (the card was off
+   screen, so the idle warm queue never fetched it); if the decode misses the ramp the
+   card slides in sharp, which is exactly what shipped before this pass. */
 @keyframes gv-enter-fade {
   from {
     opacity: 0;
@@ -1772,36 +1811,31 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ── THE REBUILD TAKES ITS BOX; IT DOES NOT TRAVEL TO IT ─────────────────────
-   Owner, 2026-11-22: «Всё ещё есть эффект, как будто карточки на игральной доске
-   передвигаются — мне он не нужен.» The inversion below is the page change's FLIP —
-   a card is watched sliding from the box it had to the box it was given — and on a
-   reflow that has no arriving photograph to cover it, it can only read as chess
-   pieces being pushed around.
+/* ── THE REBUILD NOW TRAVELS, AND THIS IS WHERE THE OLD "NO TRAVEL" LEG STOOD ──
+   Owner, second revision: «Всё ещё есть эффект, как будто карточки на игральной доске
+   передвигаются — мне он не нужен.» That leg stated the rest state for the whole phase —
+   `animation: none`, `translate: var(--gv-x)` — so a repack put every card in its new box
+   in ONE FRAME.
 
-   So a rebuild writes no `--gv-from-pos` / `--gv-from-shape` at all
-   (`mergeRebuildSlots`), and this leg states the rest state for the whole phase: the
-   card is at its NEW box (the inline `--gv-x` / `--gv-y` the packer just wrote), with
-   no animation to interpolate it. `translate: none` / `scale: none` are the reset the
-   generic `[data-phase='morph']` rule below performs with values — this leg states
-   the same composition the tile rests in, so the swap frame is a placement, not a
-   move.
+   Owner, third revision, after watching that build: «Изменения карточки (сдвиг рамки у
+   фото) НЕ происходит. Блюр есть, и под блюром анимка есть… грид 5 столбцов отъезжает
+   влево, и ещё один ОДНОВРЕМЕННО столбец подъезжает». A correct single-frame swap is an
+   INVISIBLE one, so the leg is deleted rather than re-tuned and the generic
+   `[data-phase='morph']` rule below — the page change's FLIP — now applies to a rebuild
+   as well.
 
-   SPECIFICITY AND ORDER: this is `(0,4,0)`, the same weight as the arrival rule that
-   follows it, so the arrival WINS on source order — an arrival still slides in from
-   the wall's edge and fades, which is the part of the gesture the owner kept. Do not
-   move this block below the arrival rule, and do not "strengthen" it with
-   `:not([data-enter])`: that `:not()` would count as an attribute and outrank the
-   entrance. */
-.gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {
-  transform: none;
-  transform-origin: 0 0;
-  translate: var(--gv-x) var(--gv-y);
-  scale: 1 1;
-  transition: none;
-  animation: none;
-}
+   THE REASON THE OLD LEG EXISTED IS ANSWERED, NOT IGNORED. What made the inversion read
+   as chess pieces was the ORDER: the trace that earned the verdict had the card moving at
+   37 % defocus, i.e. a photograph watched sliding while still sharp. The rebuild's beats
+   are now serialised — the defocus ramps to 1.0 with nothing moving (`leave`), THEN the
+   boxes fly (`morph`), THEN the blur clears (`reveal`) — so every travelling card is a
+   soft rectangle for the whole leg. The two `[data-kind='rebuild']` resets that remain
+   (above) keep a card that did not change cell SHARP and uncontracted while it glides
+   with the pack, which is the part of the old rule that was right.
 
+   The arrival rule follows immediately, at equal weight, so an arrival still wins on
+   source order: it slides in from the wall's edge and fades, under the same defocus.
+   */
 .gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true']) {
   animation:
     gv-box-travel var(--gv-morph, 150ms) var(--gv-ease-morph, ease-in-out) both,

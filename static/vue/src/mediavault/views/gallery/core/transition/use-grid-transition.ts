@@ -523,33 +523,36 @@ function syncPlacements(
 }
 
 /**
- * The REBUILD's swap: the same items, a new pack.
+ * The REBUILD's swap: the same items, a new pack — and now the boxes TRAVEL.
  *
- * Three outcomes per slot, and the absence of a field is the branch in every case:
+ * Three outcomes per slot, and the fields carry the branch:
  *
- *   slot unchanged       — `changed` stays `false`, so no defocus layer is mounted and
- *                          no stylesheet rule touches the card: it is pixel-identical
- *                          through the whole gesture, at its new box, in the swap
- *                          frame. This is the owner's rule «первая, вторая, третья не
- *                          меняются» — see `rearrangedPlacement`.
- *   slot changed, was on screen
- *                        — `changed: true`: the defocus is mounted from the picture that
- *                          is already there and ramps up under `leave`; the card takes
- *                          its new box in the swap frame, WITHOUT travelling there.
- *                          `fromPlacement` is deliberately NOT written: that field is
- *                          the page change's FLIP inversion and the "chess pieces"
- *                          slide the owner rejects on a repack.
+ *   slot unchanged       — `changed` stays `false`: no defocus layer, no contraction.
+ *                          It still TRAVELS (`fromPlacement` = its old box), because its
+ *                          box moves with the column width and a wall whose top row
+ *                          snapped while everything else glided would tear along that
+ *                          seam. Sharp and gliding is what "this card did not change"
+ *                          means — see `rearrangedPlacement`.
+ *   slot changed         — `changed: true`: the defocus is mounted from the picture that
+ *                          is already there and ramps to 1.0 across `leave`; then it
+ *                          inverts its new box back to `fromPlacement` and flies home
+ *                          across `morph`. Both legs are the page change's own keyframes
+ *                          (`--gv-from-pos` / `--gv-from-shape`), so a rebuild does not
+ *                          own a second travel mechanism.
  *   was NOT on screen, is now
  *                        — an ARRIVAL: `enteredFrom` is its box pushed `enter` px past
- *                          the nearest wall edge, the tile fades in while it slides
- *                          home, and it is `changed: false` — a card that had no place
- *                          a moment ago cannot be "rearranged".
+ *                          the nearest wall edge, and it slides in from there with a
+ *                          fade. It carries a defocus too now (the owner: «те которые
+ *                          выезжают — тоже под блюром»), which is a COLD bitmap — the
+ *                          card was not on screen, so `warmIdle` never fetched its
+ *                          blurred twin. The layer is mounted anyway: a decode that
+ *                          misses the 180 ms ramp shows a sharp card sliding in, which
+ *                          is what shipped before this pass, and a decode that lands
+ *                          shows the beat he asked for.
  *
  * `ghostSrc` is `null` throughout, and that is the one place a rebuild is genuinely
  * cheaper than a page change: the arriving picture IS the outgoing one, so there is
- * nothing to cross-dissolve. The baked defocus covers the swap instead, and the cards
- * that are entering get none — their bitmap is as cold as they are, and a blurred twin
- * of an unloaded picture is a blank layer.
+ * nothing to cross-dissolve. The defocus covers the swap instead.
  */
 function mergeRebuildSlots(
   from: readonly TransitionSlot[],
@@ -577,7 +580,7 @@ function mergeRebuildSlots(
       return {
         ...slot,
         ghostSrc: null,
-        blurSrc: null,
+        blurSrc: blurUrl(slot.item),
         fromPlacement: null,
         enteredFrom: entryPointFor(slot.placement, packWidth, packHeight, enter),
         changed: false,
@@ -588,7 +591,15 @@ function mergeRebuildSlots(
       ...slot,
       ghostSrc: null,
       blurSrc: changed ? blurUrl(slot.item) : null,
-      fromPlacement: null,
+      // ── THE TRAVEL, RESTORED ────────────────────────────────────────────────
+      // The box this card is LEAVING. `ui/GalleryGrid.vue` publishes it as
+      // `--gv-from-pos` / `--gv-from-shape` and the tile inverts its new rectangle back
+      // to it, then flies home across `morph` — at defocus 1.0, which is what makes the
+      // inversion legible instead of the "chess pieces" read that retired it.
+      //
+      // A LEAVING slot (a shorter page) is the one exception and is handled by
+      // `syncPlacements`, which never moves it.
+      fromPlacement: outgoing === undefined ? null : outgoing.placement,
       enteredFrom: null,
       changed,
     }

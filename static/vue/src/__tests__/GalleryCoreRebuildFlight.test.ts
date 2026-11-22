@@ -113,27 +113,30 @@ describe('the rebuild is a second clock, not a second set of tokens', () => {
     expect(page['--gv-shrink']).toBe(`${GRID_TRANSITION.durations.leave}ms`)
   })
 
-  it('is a SHORTER gesture than the page change, which is the whole request', () => {
+  it('spends its longest beat on the TRAVEL, and may outrun the page change', () => {
     const total = (d: { leave: number; morph: number; reveal: number }): number =>
       d.leave + d.morph + d.reveal
-    expect(total(GRID_TRANSITION.rebuild.durations)).toBeLessThan(
-      total(GRID_TRANSITION.durations),
-    )
-    // The HOLD is the shortest beat in a rebuild. This is the opposite of the page
-    // change, on purpose: a page change's `morph` is where the new photographs
-    // travel into place, so it is the beat the reader watches; a rebuild's boxes
-    // change in ONE frame, so its `morph` is a hold with nothing in it. Measured
-    // 2026-11-22: as the longest beat it left the wall stably blurred for ~200 ms
-    // and the gesture read as two jerks with a freeze between them. `leave` (the
-    // defocus ramp) and `reveal` (the picture returning) are the two beats a
-    // reader actually reads, so they carry the clock.
     const d = GRID_TRANSITION.rebuild.durations
-    expect(d.morph).toBeLessThan(d.leave)
-    expect(d.morph).toBeLessThan(d.reveal)
-    // The defocus ramp must FINISH on the swap frame, not before it: the swap is
-    // the one geometry change of a rebuild, and a swap that lands while the wall
-    // is still partly sharp is the visible jump this clock exists to hide.
-    expect(d.leave).toBeGreaterThanOrEqual(d.morph)
+
+    // ── THE CONTRACT, THIRD REVISION (2026-11-22) ──────────────────────────────
+    // This test used to require "shorter than the page change" and "`morph` is the
+    // SHORTEST beat", and both of those encoded a single-frame box swap. The owner
+    // watched that build and said the box change does not happen at all («Изменения
+    // карточки (сдвиг рамки у фото) НЕ происходит») — a correct swap is an invisible
+    // one. So `morph` is now the TRAVEL leg and the beat the reader is asked to watch,
+    // exactly as it is on a page change, and the total is ALLOWED to exceed 490.
+    expect(d.morph).toBeGreaterThan(d.leave)
+    expect(d.morph).toBeGreaterThan(d.reveal)
+    expect(total(d)).toBeGreaterThan(total(GRID_TRANSITION.durations))
+
+    // The two things that must still hold, and they are the order of the beats:
+    //  · the defocus ramp IS `leave` (`--gv-shrink`), so the wall is at 1.0 on the
+    //    frame the travel begins — nothing moves at a partial opacity;
+    //  · the ramp is at least as long as the page change's contraction, because it has
+    //    the wall to itself and is the only thing telling the reader "yes, I heard".
+    expect(d.leave).toBeGreaterThan(0)
+    expect(d.leave).toBeGreaterThanOrEqual(GRID_TRANSITION.durations.leave)
+    expect(d.leave + d.morph + d.reveal).toBeGreaterThan(0)
   })
 
   it('owns the arrival distance and the pack wait as numbers, in the config', () => {
@@ -182,20 +185,31 @@ describe('the stylesheet keys both halves off the two attributes', () => {
     expect(GRID_SOURCE).toContain(':data-changed="slot.changed ? \'true\' : \'false\'"')
   })
 
-  it('a rebuild morph states the rest state and animates NOTHING', () => {
-    const rule = cssBlock(
-      GRID_CSS,
-      ".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile)",
-    )
-    expect(rule, 'the rebuild has no morph rule').not.toBe('')
-    expect(rule).toMatch(/animation:\s*none/)
-    expect(rule).toMatch(/translate:\s*var\(--gv-x\) var\(--gv-y\)/)
-    expect(rule).toMatch(/scale:\s*1 1/)
-    // …and it is declared BEFORE the arrival rule, whose equal weight must win on
-    // source order — an arrival still slides in from the wall's edge.
+  it('a rebuild morph TRAVELS, through the page change’s own two keyframes', () => {
+    // ── THE INVERSION OF THE PREVIOUS CONTRACT, STATED AS A TEST ───────────────
+    // The rebuild used to own a leg that wrote `animation: none` here, so every box
+    // landed in one frame. That leg is DELETED (owner, third revision: the box change
+    // was invisible), and the generic `[data-phase='morph']` rule — the page change's
+    // FLIP — applies to a rebuild again. If a `[data-kind='rebuild']` override ever
+    // comes back, this is the test that fails.
     expect(
       GRID_CSS.indexOf(".gv-wall[data-kind='rebuild'][data-phase='morph'] :deep(.gv-tile) {"),
-    ).toBeLessThan(GRID_CSS.indexOf(".gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true']) {"))
+      'the no-travel rebuild leg is back',
+    ).toBe(-1)
+
+    const generic = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile)")
+    expect(generic, 'the travelling morph rule is gone').not.toBe('')
+    expect(generic).toMatch(/gv-box-travel/)
+    expect(generic).toMatch(/gv-box-shape/)
+    expect(generic).toMatch(/translate:\s*var\(--gv-x\) var\(--gv-y\)/)
+    // Both legs run the SAME clock: a split between position and size is the 50-69 px
+    // overlap measured in `grid-transition-config.ts`.
+    expect(generic.match(/var\(--gv-morph[^)]*\)/g)?.length).toBe(2)
+    // The arrival keeps its own rule at higher weight, so it still slides in from the
+    // wall's edge and fades instead of playing the shape legs.
+    const arrival = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true'])")
+    expect(arrival).toMatch(/gv-box-travel/)
+    expect(arrival).toMatch(/gv-enter-fade/)
   })
 
   it('the picture of a card that was NOT rebuilt is reset in every phase', () => {
@@ -400,13 +414,21 @@ describe('useGridTransition().rebuild() — the pack first, then the three phase
 
     await waitFor(() => flight.phase.value === 'morph')
     const slots = flight.slots.value
-    // NOTHING TRAVELS on a rebuild: the box inversion is the page change's and the
-    // owner rejected it here («как будто карточки на игральной доске передвигаются»).
-    expect(slots.every((slot) => slot.fromPlacement === null)).toBe(true)
+    // ── THE BOXES TRAVEL NOW, AND ONLY UNDER THE COMPLETED DEFOCUS ────────────
+    // At this instant the phase has just flipped to `morph` and the defocus ramp
+    // (`leave`) is over, so every card with an old box carries the placement it is
+    // flying FROM — the page change's FLIP, restored by the third revision.
+    expect(slots.every((slot) => slot.fromPlacement !== null)).toBe(true)
+    // The changed card travels out of the box the reader was looking at…
     expect(slots[2]?.changed).toBe(true)
     expect(slots[2]?.blurSrc).not.toBeNull()
+    expect(slots[2]?.fromPlacement?.y).not.toBe(slots[2]?.placement.y)
+    // …and so does the card that did NOT change cell: its box moves with the column
+    // width, and a wall whose top row snapped while everything else glided would tear.
+    // It stays SHARP — that is the part of the old rule that was right.
     expect(slots[0]?.changed).toBe(false)
     expect(slots[0]?.blurSrc).toBeNull()
+    expect(slots[0]?.fromPlacement).not.toBeNull()
     // No ghost anywhere: the arriving picture is the outgoing one.
     expect(slots.every((slot) => slot.ghostSrc === null)).toBe(true)
     await waitFor(() => flight.phase.value === 'idle')
@@ -448,7 +470,11 @@ describe('useGridTransition().rebuild() — the pack first, then the three phase
     await waitFor(() => flight.phase.value === 'idle')
   })
 
-  it('arrivals carry no defocus layer — their bitmap is as cold as they are', async () => {
+  it('arrivals carry a defocus layer TOO — they arrive under the blur', async () => {
+    // Owner, third revision: «те которые выезжают — тоже под блюром». The layer's bitmap
+    // is cold (the card was off screen, so the idle warm queue never fetched it), and
+    // that is a known cost, not a reason to withhold the beat: a decode that misses the
+    // ramp shows a sharp card sliding in, which is what shipped before this pass.
     mounted = await mountFlight(FAST)
     const { flight, placements, frame } = mounted
     frame.value = { visible: new Map<number, number>([[0, 0]]), wallTop: 0, viewportHeight: 900 }
@@ -458,7 +484,9 @@ describe('useGridTransition().rebuild() — the pack first, then the three phase
     await waitFor(() => flight.phase.value === 'morph')
     const arrival = flight.slots.value.find((slot) => slot.enteredFrom !== null)
     expect(arrival).toBeDefined()
-    expect(arrival!.blurSrc).toBeNull()
+    expect(arrival!.blurSrc).not.toBeNull()
+    // It still does NOT travel from an old box: `enteredFrom` is off the wall entirely.
+    expect(arrival!.fromPlacement).toBeNull()
     await waitFor(() => flight.phase.value === 'idle')
   })
 

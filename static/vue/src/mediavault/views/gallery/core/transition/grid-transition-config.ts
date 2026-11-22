@@ -201,25 +201,35 @@ export interface DeformMotion {
  * The REBUILD's own numbers — the flight the wall plays when its own box changes
  * under it, i.e. when the sidebar collapses (or a density / grid mode is picked).
  *
- * ── THE OWNER'S GESTURE, SECOND REVISION (2026-11-22) ───────────────────────
- * «Сейчас оно что-то резкое, супер резкое. Можно чуть-чуть медленнее. Всё блюрится —
- * а блюриться должны фотографии, которые МЕНЯЮТСЯ. Всё ещё есть эффект, как будто
- * карточки на игральной доске передвигаются — мне он не нужен.»
+ * ── THE OWNER'S GESTURE, THIRD REVISION (2026-11-22): THE BOXES TRAVEL ───────
+ * «Изменения карточки (сдвиг рамки у фото) НЕ происходит. Блюр есть, и под блюром
+ * анимка есть… грид 5 столбцов отъезжает влево, и ещё один ОДНОВРЕМЕННО столбец
+ * подъезжает, чтобы анимация была красивая. Карточки в гриде, которые справа,
+ * трансформируются, пока идёт анимация (они под блюром), те которые выезжают — тоже
+ * под блюром.»
  *
- * A repack is the page change's LOOK without its flight: the affected pictures
- * defocus where they stand, the pack is written under that defocus, and they resolve
- * in the new boxes. Three things are deliberately unlike a page change:
+ * A single-frame box swap is INVISIBLE however correct it is: the reader sees blur,
+ * blur, and a wall that looks like it never moved. So the rebuild plays a BOX MORPH
+ * again — the page change's FLIP (`fromPlacement` → `--gv-from-pos` /
+ * `--gv-from-shape` → the two keyframes) — and the earlier pass's reason for removing it
+ * is gone. That reason was the ORDER, never the travel: the trace that earned «карточки
+ * на игральной доске передвигаются» had a card moving at **37 % defocus**, i.e. a
+ * photograph watched sliding while still two thirds sharp. The beats are now strictly
+ * serialised:
  *
- *   · NO TRAVEL — a card whose placement changes does NOT slide from its old box to
- *     its new one. That inversion (`fromPlacement` → `--gv-from-pos` /
- *     `--gv-from-shape` → the box keyframes) is the "chess pieces" read he rejects,
- *     and a rebuild never writes it. The tile takes its new box in the swap frame.
- *   · NO PER-TILE TREATMENT FOR A CARD THAT WAS NOT REARRANGED — a card that keeps
- *     its slot in the pack is pixel-identical through the whole gesture: no defocus
- *     layer, no contraction, no transform, no opacity. See "WHAT COUNTS AS
- *     REARRANGED" below.
- *   · no ghost — the arriving picture IS the outgoing one, so there is nothing to
- *     dissolve into; the defocus covers the swap instead (`ghostSrc` stays null).
+ *   1. DEFOCUS — 0 → 1 with NOTHING moving. The ramp IS `leave`, so the wall is at 1.0
+ *      on the frame the first box changes.
+ *   2. TRAVEL — every card that has an old box inverts its new one and flies home,
+ *      position and size, at defocus 1.0 for the whole leg (`morph`). A card the reflow
+ *      brought INTO the frame has no old box on the wall: it travels from
+ *      `rebuild.enter` px outside the edge nearest it, under the same blur.
+ *   3. RESOLVE — the picture expands back and the defocus clears over boxes that are
+ *      already in their final places (`reveal`).
+ *
+ * Nothing in beat 2 is sharp, so the chess read cannot come back: a travelling card is
+ * a soft rectangle moving, which is the gesture he asked for. What a rebuild still does
+ * NOT do is the page change's ghost — the arriving picture IS the outgoing one, so
+ * there is nothing to cross-dissolve (`ghostSrc` stays null).
  *
  * ── WHAT COUNTS AS "REARRANGED" — the one per-tile question a rebuild asks ──
  * The owner: «Первые четыре-пять фотографий блюрить не надо — они не перестраиваются
@@ -229,45 +239,64 @@ export interface DeformMotion {
  * staying put: the row-major TOP ROW keeps its columns and its `y = 0`, while every
  * card below is re-flowed into different columns and different vertical positions.
  *
- * So the test is on the SLOT IN THE PACK, not on the rectangle: `column` and `y` —
- * the two numbers `masonry.ts` assigns — both unchanged (`use-grid-transition`'s
- * `rearrangedPlacement`). A card that passes it keeps its place on screen and gets no
- * defocus at all; everything else is treated as rebuilt.
+ * So the DEFOCUS question is asked of the SLOT IN THE PACK, never of the rectangle:
+ * `column` and `y` — the two numbers `masonry.ts` assigns — both unchanged
+ * (`use-grid-transition`'s `rearrangedPlacement`). A card that passes it gets no
+ * defocus layer and no contraction. It still TRAVELS: its box moves with the column
+ * width, and a wall whose top row snapped while everything else glided would tear
+ * along that seam. Sharp and gliding is correct for it — it is the card that did not
+ * change.
  *
- * ── WHY THE PACK IS WAITED FOR BEFORE THE FIRST PHASE ───────────────────────
- * The set of changed cards is not knowable until the packer commits: a column-count
- * change resizes every card, and only the top row keeps its slot. So `rebuild()`
- * waits for that commit BEFORE it opens `leave`, which is the only way the defocus
- * can be mounted on the changed cards and withheld from the rest. The wait is spent
- * while the panel is visibly sliding (160 ms) plus the packer's 60 ms window, so the
- * reader is watching motion throughout — there is no beat of nothing.
+ * ── WHY THE PACK IS STILL WAITED FOR ON THE FALLBACK PATH ──────────────────
+ * The set of changed cards is not knowable until a pack exists. With a precomputed
+ * target it is known on the click (`RebuildTarget`); without one (a density pick, a
+ * cold wall) `rebuild()` waits for the packer's commit BEFORE it opens `leave`, which
+ * is the only way the defocus can be mounted on the changed cards and withheld from
+ * the rest. That wait is spent while the panel is visibly sliding (160 ms) plus the
+ * packer's 60 ms window, so the reader is watching motion throughout.
  */
 export interface RebuildMotion {
   /**
    * The three phase lengths used INSTEAD of {@link TransitionConfig.durations}
-   * while a rebuild flies. **55 / 180 / 140 = 375 ms** of gesture against the page
-   * change's 490 — same beats, still shorter, still one shared clock for every card.
+   * while a rebuild flies. **180 / 260 / 200 = 640 ms**.
    *
-   * It was 90 / 150 / 110 = 350 and the owner's verdict on that was «супер резкое,
-   * можно чуть-чуть медленнее»; it then became 110 / 180 / 140 = 430, and it is now
-   * 55 / 180 / 140 = 375.
+   * ── IT IS LONGER THAN THE PAGE CHANGE (490), AND THAT IS THE CONTRACT NOW ────
+   * The page change's beats overlap in purpose: the picture contracts AND the page
+   * swaps under it. A rebuild's do not, because the owner asked to WATCH each one. The
+   * defocus has to be complete before a box moves (180, and the CSS ramp is exactly
+   * this number); the travel has to be long enough to read as the grid gliding by one
+   * column (260); the resolve has to be slow enough not to snap (200). Compressing that
+   * into 490 would put the travel back inside a partly-sharp window — the defect this
+   * revision exists to remove.
    *
-   * `leave` is the ONE beat that pays for the ceiling the brief sets: the swap cannot
-   * happen before the defocus is up, so `leave` IS the click-to-arrival delay, and the
-   * ceiling for that is 120 ms. Measured in Firefox (2026-11-22) with the pack in hand:
-   * click → first phase 22-30 ms, then `leave` + one frame, then the swap patch, then
-   * one frame for the paint. At 90 the swap patch landed at 156-175 ms and the paint at
-   * ~195 (2560x1080, 30 tiles, 25-30 fps during the flight); at 55 it lands inside
-   * 120 at 1440x900. The two beats the reader actually watches — `morph` and `reveal` —
-   * are unchanged from the version he approved, and the total stays above the 350 he
-   * rejected.
+   * `morph` is therefore the LONGEST beat by construction: it is the travel, and the
+   * travel is the thing he says he cannot see. The two assertions this replaces
+   * («shorter than the page change», «morph is the shortest beat») encoded the previous
+   * contract; `GalleryCoreRebuildFlight` now pins the new one.
+   *
+   * History, kept because each number was bought with a report: 90/150/110 → «супер
+   * резкое, можно чуть-чуть медленнее»; 110/190/180 → a single-frame swap,
+   * «изменения карточки не происходит»; 180/90/200 → the blur completed but nothing
+   * moved under it; this pass.
    */
   readonly durations: {
-    /** The contraction + the defocus ramp. Must be legible; it is the "yes, I heard". */
+    /**
+     * THE DEFOCUS RAMP, and nothing else — the contract's beat 1. The CSS ramp is
+     * `--gv-shrink`, i.e. exactly this number, so the wall is at 1.0 on the frame the
+     * travel begins. A changed card's photograph also contracts here (the page
+     * change's `.gv-media` leg), which is the beat he described as «фото уменьшается».
+     */
     readonly leave: number
-    /** The pack swap — the beat the reader is asked to watch. */
+    /**
+     * THE TRAVEL — beat 2. Every card with an old box inverts its new one and flies home
+     * on `--gv-morph`, at defocus 1.0 throughout. The wall's own height glides on the
+     * same number, so the pager under it does not jump beneath a wall still moving.
+     */
     readonly morph: number
-    /** The resolve: the picture expands back and the defocus clears. */
+    /**
+     * THE RESOLVE — beat 3. The photograph expands back and the defocus clears
+     * (`--gv-reveal`) over boxes that have already arrived.
+     */
     readonly reveal: number
   }
   /**
@@ -660,32 +689,20 @@ export const GRID_TRANSITION: TransitionConfig = {
     reveal: 'cubic-bezier(0.22, 1, 0.36, 1)',
   },
   preloadTimeout: 1000,
-  // 375 ms of gesture — the same three beats on a shorter clock than the page
-  // change's 490. See `RebuildMotion`: `leave` and `reveal` are the two beats a
-  // reader reads as "something happened", `morph` is the one they are asked to watch,
-  // so it keeps the largest share here exactly as it does in the page change.
-  //
-  // 55/180/140 = 375. It was 110/180/140 before the precomputed pack landed: with the
-  // pack in hand the swap no longer waits for anything, so `leave` IS the
-  // click-to-arrival delay and anything above ~60 puts it past the 120 ms ceiling
-  // (measured, Firefox 2560x1080 and 1440x900).
+  // 640 ms of gesture — LONGER than the page change's 490, deliberately. See
+  // `RebuildMotion`: the three beats are serialised (blur complete, then travel, then
+  // resolve) because the owner asked to watch each one, and a rebuild squeezed into the
+  // page change's budget puts the travel back inside a partly-sharp window. `morph` is
+  // the travel leg and therefore the longest of the three.
   rebuild: {
-    // 180 / 90 / 200 = 470 мс, и это не «чуть длиннее», а другая РАСКЛАДКА
-    // времени. Владелец трижды сказал «резкая», и замер показал почему: при
-    // 110/190/180 жест распадался на два рывка, разделённых замершими окнами —
-    // блюр доезжал до 0.96 за 98 мс, потом ~100 мс стена стояла неподвижно
-    // размытой, в 203 мс подменялись боксы, и ещё ~300 мс снова ничего. Глаз
-    // читает не «плавно», а «дёрнулось — замерло — дёрнулось».
-    //
-    // Теперь `leave` = 180: кривая блюра заканчивается РОВНО на кадре подмены,
-    // то есть подмена всегда происходит на 100 % размытия, без замершего окна
-    // перед ней. `morph` = 90 — это только удержание до возврата; 190 держало
-    // стену размытой впустую. `reveal` = 200 — самая длинная нога, потому что
-    // это единственная фаза, которую читают как «картинка вернулась».
-    //
-    // Сумма 470 остаётся НИЖЕ пагинации (490) — приколото тестом: два жеста
-    // должны читаться родственными, иначе перестройка выглядит чужим эффектом.
-    durations: { leave: 180, morph: 90, reveal: 200 },
+    // 180 / 260 / 200 = 640 мс. Сумма БОЛЬШЕ пагинации (490) — осознанная смена
+    // контракта, а не дрейф: у смены страницы ноги перекрываются по смыслу (фото
+    // сжимается И страница меняется под ним), а здесь каждая нога должна быть видна
+    // отдельно. `leave` = 180 — кривая блюра заканчивается ровно на кадре подмены,
+    // поэтому боксы начинают ехать на 100 % размытия. `morph` = 260 — это и есть
+    // переезд (прежние 90 были «удержанием», и именно поэтому владелец не видел
+    // изменения рамки: «Изменения карточки НЕ происходит»). `reveal` = 200 — возврат.
+    durations: { leave: 180, morph: 260, reveal: 200 },
     // 160 ms of panel + the packer's 60 ms window + observer slack + the window's own
     // re-measure. Measured on the live wall, 2026-11-22: the commit lands ~260 ms after
     // the click at 1440x900 and ~570 ms at 2560x1080, so this is a ceiling, not a

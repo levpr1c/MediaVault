@@ -90,6 +90,29 @@ export interface MasonryOptions {
   /** Gutter override; omit for {@link WALL_GAP}. */
   readonly gap?: number
   /**
+   * HOW MANY TRACKS, when the caller already knows and the width must not decide.
+   * Omit it and {@link columnCount} answers from `containerWidth`, as it always
+   * has; pass it and that number is used VERBATIM, while `colWidth` is still
+   * derived from the REAL `containerWidth` — which is the whole trick: the same
+   * tracks, the same cards, a wider box, so every card grows in place.
+   *
+   * ── WHY THIS FIELD EXISTS (2026-11-23) ──────────────────────────────────────
+   * The sidebar toggle hands the wall ~276px without asking it to re-plan its
+   * tracks. Counting columns from the wider box answered "one more track", which
+   * reassigns `index % columns` for 25 of 30 cards — the owner's «эффект шахматной
+   * перестановки» exactly: every card below the top row takes a different cell, so
+   * the wall reads as pieces being moved instead of cards changing size. With the
+   * count pinned (5 at 1440 instead of 5 → 6) the same cards keep their track and
+   * the freed width goes into the cards: 221.6 → 275.2 px, +24 %.
+   *
+   * It is a PASS-THROUGH, not a policy: which count a wall should keep is
+   * `use-grid-layout`'s question, because it is the only side that knows the
+   * sidebar's column. This function stays pure and total — a non-finite,
+   * non-integer or `≤ 0` value falls back to {@link columnCount} rather than
+   * reaching a style string.
+   */
+  readonly columns?: number
+  /**
    * Per-item height occupied BELOW that item's own box, in DOM order — the
    * `show_gallery_tags: 'below'` caption (`ui/use-gallery-card-style.ts`).
    *
@@ -199,10 +222,36 @@ export function columnCount(containerWidth: number, targetWidth: number, gap: nu
  * are NOT equal once the ratios differ. That spread is the layout, not noise:
  * `containerHeight` is the tallest one, which is the only figure that has to be
  * correct, because it is the element's own height.
+ *
+ * `options.columns` overrides the COUNT and nothing else: the tracks still divide
+ * this same `containerWidth`, so the wall still exactly fills its box and the only
+ * visible difference is that each card is wider than the density target asked for.
+ * That is the sidebar toggle's whole geometry — see {@link MasonryOptions.columns}.
  */
+/**
+ * The number of tracks to pack into: the caller's, when it has one, else
+ * {@link columnCount}'s answer for this box.
+ *
+ * Total, with the same two-part guard every dimension in this module uses — not
+ * finite OR not positive — plus the integer test, because a column count is a
+ * count: `new Array<number>(4.5)` is a `RangeError` and `4.5` in a style string is
+ * a dropped declaration. Anything unusable therefore falls back to the width's
+ * own answer rather than to `1`: a caller with a broken override is asking for
+ * the normal wall, not for a single column.
+ */
+function resolveColumns(
+  override: number | undefined,
+  containerWidth: number,
+  targetWidth: number,
+  gap: number,
+): number {
+  if (override !== undefined && Number.isInteger(override) && override > 0) return override
+  return columnCount(containerWidth, targetWidth, gap)
+}
+
 export function computeMasonry(ratios: readonly number[], options: MasonryOptions): MasonryLayout {
   const gap = options.gap ?? WALL_GAP
-  const columns = columnCount(options.containerWidth, options.targetWidth, gap)
+  const columns = resolveColumns(options.columns, options.containerWidth, options.targetWidth, gap)
   const colWidth = (options.containerWidth - gap * (columns - 1)) / columns
 
   // `columnTops[c]` is where the NEXT item in column c starts, i.e. the previous

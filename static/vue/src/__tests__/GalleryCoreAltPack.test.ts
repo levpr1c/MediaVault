@@ -65,7 +65,11 @@ interface Harness {
   unmount(): void
 }
 
-async function mountLayout(altWidth: number, ratios: readonly number[] = [0.5, 1, 0.5, 1, 1, 0.5, 1, 0.5]): Promise<Harness> {
+async function mountLayout(
+  altWidth: number,
+  ratios: readonly number[] = [0.5, 1, 0.5, 1, 1, 0.5, 1, 0.5],
+  gain?: () => number,
+): Promise<Harness> {
   const altWidthRef = ref(altWidth)
   const gridMode = ref<GridMode>('masonry')
   const density = ref<Density>('m')
@@ -81,6 +85,7 @@ async function mountLayout(altWidth: number, ratios: readonly number[] = [0.5, 1
           density,
           fit,
           altWidthPx: () => altWidthRef.value,
+          wallGainPx: gain,
           frozen,
         })
         created.push(layout)
@@ -119,24 +124,31 @@ afterEach(() => {
 })
 
 describe('altPack — the width the wall gets when the sidebar goes away', () => {
-  it('packs the observed width PLUS the column, with the live packer’s own arithmetic', async () => {
+  it('packs the observed width PLUS the column, keeping the LIVE track count', async () => {
     const harness = await mountLayout(276)
     harness.emit(1200)
     vi.advanceTimersByTime(200)
 
-    // The live pack is untouched: 5 columns of 233.6px in a 1200 box.
+    // The live pack: 5 columns of 233.6px in a 1200 box — and the count comes from the
+    // NARROWER of the two widths the toggle can produce (here the observed 1200), which is
+    // why the wide state is still 5 tracks.
     expect(harness.layout.columns.value).toBe(5)
     const alt = harness.layout.altPack.value
     expect(alt).not.toBeNull()
     expect(alt!.width).toBe(1476)
     expect(alt!.delta).toBe(276)
-    // round((1476 + 8) / 228) = round(6.508…) = 7 columns, and they exactly fill the box:
-    // 7·204 + 6·8 = 1428 + 48 = 1476.
-    expect(alt!.columns).toBe(7)
-    expect(alt!.placements[0]?.width).toBe(204)
-    expect(alt!.placements[6]?.x).toBe(6 * (204 + 8))
+    // ── THE ONE THING THAT MUST NOT BE RE-DERIVED (2026-11-23) ─────────────────
+    // `round((1476 + 8) / 228) = 7` is what the packer WOULD answer for this width, and
+    // that answer reassigns `index % columns` for 25 of 30 cards — the owner's «эффект
+    // шахматной перестановки». The alternative pack therefore carries the live count:
+    // SAME 5 tracks, and the whole 276px the panel handed over goes into the cards.
+    expect(alt!.columns).toBe(5)
+    // (1476 − 4·8) / 5 = 288.8 px per card, against 233.6 while the panel is out: +23.6 %.
+    expect(alt!.placements[0]?.width).toBeCloseTo(288.8, 5)
+    expect(alt!.placements[4]?.x).toBeCloseTo(4 * (288.8 + 8), 5)
     // The height is the packer's answer for THAT width, not a copy of the live one.
     expect(alt!.height).not.toBe(harness.layout.containerHeight.value)
+    expect(alt!.height).toBeGreaterThan(harness.layout.containerHeight.value)
     harness.unmount()
   })
 
@@ -149,6 +161,44 @@ describe('altPack — the width the wall gets when the sidebar goes away', () =>
     expect(alt!.delta).toBe(-276)
     // round((924 + 8) / 228) = round(4.088) = 4 columns.
     expect(alt!.columns).toBe(4)
+    harness.unmount()
+  })
+
+  it('derives the count from the width WITH the panel, on every frame of the hand-over', async () => {
+    // ── THE INVARIANT THE TOGGLE RESTS ON (2026-11-23) ─────────────────────────
+    // The panel hands its column over GRADUALLY (160 ms of `width`), so mid-animation the
+    // wall's own width is a number that belongs to neither state. The count must not
+    // follow it: it is derived from the width the wall has with the panel PRESENT, which
+    // is `wallWidth − gain` and is the same 1200 on every frame. Measured at 1440x900 the
+    // same arithmetic is 1132 + 0 = 1408 + 276, i.e. one reference whether the panel is
+    // out, in, or half-way — and that is why no card ever changes column.
+    let gain = 0
+    const harness = await mountLayout(276, undefined, () => gain)
+    harness.emit(1200)
+    vi.advanceTimersByTime(200)
+    expect(harness.layout.columns.value).toBe(5)
+
+    // The panel starts moving: the wall widens AND the gain grows with it, frame by frame.
+    for (const p of [0.25, 0.5, 0.75]) {
+      gain = 276 * p
+      harness.emit(1200 + 276 * p)
+      vi.advanceTimersByTime(200)
+      expect(harness.layout.columns.value, `count followed the panel at ${p}`).toBe(5)
+      expect(harness.layout.colWidth.value).toBeGreaterThan(233)
+    }
+
+    // Fully collapsed: the container measures `now` and answers the opposite sign, exactly
+    // as `sidebarToggleDelta` does the moment the column reaches 0. Same count, and the
+    // whole column is in the cards.
+    gain = 276
+    harness.altWidth.value = -276
+    harness.emit(1476)
+    vi.advanceTimersByTime(200)
+    expect(harness.layout.columns.value).toBe(5)
+    expect(harness.layout.colWidth.value).toBeCloseTo((1476 - 4 * 8) / 5, 5)
+    // …and the alternative pack still says where the wall would go back to.
+    expect(harness.layout.altPack.value!.width).toBe(1476 - 276)
+    expect(harness.layout.altPack.value!.columns).toBe(5)
     harness.unmount()
   })
 
@@ -166,12 +216,16 @@ describe('altPack — the width the wall gets when the sidebar goes away', () =>
     const harness = await mountLayout(276)
     harness.emit(1200)
     vi.advanceTimersByTime(200)
-    expect(harness.layout.altPack.value!.columns).toBe(7)
+    // Ladder target 220 on a 1200 reference: round(1208 / 228) = 5 tracks.
+    expect(harness.layout.altPack.value!.columns).toBe(5)
 
     harness.density.value = 's'
     await nextTick()
-    // Ladder target 160: round((1476 + 8) / 168) = round(8.83) = 9 columns.
-    expect(harness.layout.altPack.value!.columns).toBe(9)
+    // Ladder target 160 on the SAME reference: round(1208 / 168) = 7 tracks — and the
+    // alternative pack follows the density because it is packed from the live inputs,
+    // with the live count, not because it counts for itself.
+    expect(harness.layout.columns.value).toBe(7)
+    expect(harness.layout.altPack.value!.columns).toBe(7)
     harness.unmount()
   })
 
@@ -204,16 +258,21 @@ describe('altPack — the width the wall gets when the sidebar goes away', () =>
     harness.unmount()
   })
 
-  it('packs an arbitrary width through the SAME function, for the swap-frame re-pack', async () => {
+  it('packs an arbitrary width through the SAME function, at the worn track count', async () => {
     const harness = await mountLayout(276)
     harness.emit(1200)
     vi.advanceTimersByTime(200)
-    // The exact tuple `GalleryCoreGridLayout.test.ts` pins for the live packer:
-    // 904 with a 220 target is 4 columns of e.g. 220px.
+    // ── THE SWAP-FRAME RE-PACK MUST NOT RE-COUNT EITHER ────────────────────────
+    // This is the call `refreshTarget` makes after the caption settle, for the width the
+    // flight is heading to. Counting for itself would answer `round((904 + 8) / 228) = 4`
+    // and move every card in the pack the flight is already flying to; the count the wall
+    // is wearing is 5, so it lays 5 tracks and only the boxes move.
     const pack = harness.layout.packForWidth(904)
-    expect(pack.columns).toBe(4)
-    expect(pack.colWidth).toBe(220)
+    expect(pack.columns).toBe(5)
+    expect(pack.colWidth).toBeCloseTo((904 - 4 * 8) / 5, 5)
     expect(pack.placements).toHaveLength(8)
+    // An explicit count still wins, because the same function is the packer's seam.
+    expect(harness.layout.packForWidth(904, 4).columns).toBe(4)
     harness.unmount()
   })
 })

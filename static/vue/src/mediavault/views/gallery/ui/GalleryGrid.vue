@@ -62,7 +62,7 @@ import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
 import { galleryCaptionLinesFor, useGalleryCardStyle } from './use-gallery-card-style'
-import { sidebarToggleDelta } from './use-gallery-sidebar-geometry'
+import { sidebarColumn, sidebarToggleDelta } from './use-gallery-sidebar-geometry'
 import { t } from './gallery-i18n'
 
 const store = useGalleryStore()
@@ -383,6 +383,21 @@ const {
    * упаковщик. Это и есть холодный старт: первые кадры после монтирования.
    */
   altWidthPx: sidebarToggleDelta,
+  /**
+   * ── НАСКОЛЬКО СТЕНА ШИРЕ, ЧЕМ С ПАНЕЛЬЮ В РЯДУ (2026-11-23) ─────────────────
+   * `open − now` из того же замера: `0`, пока панель в ряду, вся колонка, когда она
+   * ушла, и любое значение между ними за 160 мс её собственного перехода.
+   *
+   * Это опора счёта колонок: `wallWidth − wallGain` — ширина стены С ПАНЕЛЬЮ, одна и
+   * та же на каждом кадре тумблера, поэтому `columns` не меняется никогда и ни одна
+   * карточка не меняет ячейку. Знакового `altWidthPx` для этого мало: `min(w, w+delta)`
+   * верен только в покое, а на промежуточной ширине даёт число, которого нет ни в одном
+   * состоянии, — и без `frozen` (reduced motion) стена успевала мигнуть чужой пачкой.
+   */
+  wallGainPx: () => {
+    const column = sidebarColumn()
+    return Math.max(0, column.open - column.now)
+  },
   frozen: geometryLock,
 })
 
@@ -886,22 +901,21 @@ function tileStyle(index: number): Record<string, string> {
     // writes it for near cards, far cards and the sharp top row alike — a card whose
     // width or height differs is watched morphing it.
     if (scaleX !== 1 || scaleY !== 1) style['--gv-from-shape'] = `${scaleX} ${scaleY}`
-    // ── THE POSITION LEG IS THE PAGE CHANGE'S, AND ONLY ITS ──────────────────
-    // On a rebuild the position never flies in `morph`: a card within one cell has
-    // already glided there during `leave` (`--gv-to-pos` below), and a farther one has
-    // its box written in the swap frame. Writing this on a rebuild would fly the card a
-    // second time — the chess read — or undo the glide with a jump back.
-    if (kind.value === 'page' && (from.x !== to.x || from.y !== to.y)) {
+    // ── THE POSITION LEG, ON BOTH FLIGHTS, ON THE SAME CLOCK AS THE SIZE ──────
+    // `--gv-from-pos` is the old top-left and `--gv-from-shape` the old size; the two
+    // keyframes invert this card's rectangle to that box and fly both home across
+    // `morph`. A rebuild writes this exactly like a page change does — since 2026-11-23
+    // there is no separate one-cell glide on the panel's clock and no second frame in
+    // which a card's position is written: ONE leg, position and size together.
+    //
+    // What makes that legal on a rebuild is the pack, not a rule here: the toggled wall is
+    // packed at its current track count, so a card's new box is its own cell grown and no
+    // card crosses another. A card that DID change column (a density or mode pick) travels
+    // under the defocus `leave` has just ramped up, which is the same deal a page change
+    // gets.
+    if (from.x !== to.x || from.y !== to.y) {
       style['--gv-from-pos'] = `${from.x}px ${from.y}px`
     }
-  }
-  // ── THE ONE-CELL GLIDE'S ENDPOINT, FOR THE LEAVE FRAME ONLY ────────────────
-  // The tile runs `gv-rebuild-shift` from `--gv-x`/`--gv-y` (still the OLD box during
-  // `leave`) to this, on `--gv-shift` — the sidebar panel's own clock. The pack is then
-  // written with these same numbers, so the layout box takes over exactly where the
-  // glide stopped.
-  if (slot?.shiftTo != null) {
-    style['--gv-to-pos'] = `${slot.shiftTo.x}px ${slot.shiftTo.y}px`
   }
   return style
 }
@@ -1146,7 +1160,7 @@ onBeforeUnmount(() => {
         :style="tileStyle(index)"
         :data-enter="slot.enteredFrom !== null ? 'true' : 'false'"
         :data-changed="slot.changed ? 'true' : 'false'"
-        :data-shift="slot.shiftTo !== null ? 'true' : 'false'"
+
         :item="slot.item"
         :ghost-src="slot.ghostSrc"
         :blur-src="defocusSrcFor(slot, index)"
@@ -1396,66 +1410,6 @@ onBeforeUnmount(() => {
 .gv-wall[data-phase='leave'] :deep(.gv-tile) {
   transform: translate3d(var(--gv-x), var(--gv-y), 0);
   animation: none;
-}
-
-/* ── THE REBUILD'S POSITION LEG: THE WALL IS ONE RIGID BLOCK ─────────────────
-   THIS IS VARIANT B, AS THE OWNER APPROVED IT (2026-11-23). The wall's LEFT EDGE is
-   already moving with the sidebar — it is a flex row, so the panel's 160 ms `width`
-   transition drags the wall's box with it and every absolutely-positioned card moves
-   left for free. What that leaves behind is a one-cell SNAP at the swap for the cards
-   whose column changes by one, and a multi-cell teleport for the cards that cross the
-   wall. The snap is the "square blocks jumping" read.
-
-   So a card that lands within one cell of its old slot glides its OWN delta here, while
-   the panel is still sliding, on the panel's clock (`--gv-shift`, `RebuildMotion.shift`
-   = 140 ms: the panel's 160 minus the margin the hand-over needs).
-   Two motions, one block: the card is carried left by the wall's edge AND travels its
-   own one-cell step, so it arrives where the pack will put it on the exact frame the
-   pack puts it there. Nothing crosses the wall diagonally, and nothing moves after the
-   panel has stopped.
-
-   A CARD THAT LANDS FURTHER OUT HAS NO `--gv-to-pos` AND NO `data-shift`, so it keeps
-   the old leave rule above, is carried by the wall's edge alone, and has its position
-   written in the swap frame at defocus 1.0. `mergeRebuildSlots` decides; the field's
-   absence IS the branch.
-
-   THE KEYFRAMES START AT THE CARD'S OWN BOX, not at zero. The placement lives in
-   `transform` at rest and in this phase, so the glide has to hand the position over to
-   the individual `translate` property in the SAME frame — a `transition` from `none`
-   would start at the layout origin and the card would be seen at the wall's top-left
-   corner for one frame.
-
-   `translate: var(--gv-to-pos)` is also the resting value of this rule (fill `both`,
-   and the property is declared as well), so a browser that skips the animation lands in
-   the right place instead of at the old box.
-
-   NOTHING HERE IS A LAYOUT PROPERTY: `translate` is compositor-owned, and the card's
-   width/height are not touched at all in this phase — they morph in `morph`
-   (`gv-box-shape`), one cell or not. */
-@keyframes gv-rebuild-shift {
-  from {
-    translate: var(--gv-x) var(--gv-y);
-  }
-  to {
-    translate: var(--gv-to-pos);
-  }
-}
-
-/* Specificity `(0,6,0)` — two classes, four attributes, the wall's scope id included.
-   It outranks the shared `leave` rule above `(0,4,0)` and the `.gv-tile:hover` scale
-   `(0,2,0)`, and it is why the reduced-motion gate carries its OWN `[data-shift]` leg:
-   a gate written for a bare `:deep(.gv-tile)` is `(0,5,0)` and would LOSE to this. */
-.gv-wall[data-kind='rebuild'][data-phase='leave'] :deep(.gv-tile[data-shift='true']) {
-  transform: none;
-  translate: var(--gv-to-pos);
-  /* THE HOVER TRANSITION HAS TO GO, and it is not tidying. `.gv-tile` declares
-     `transition: transform 120ms ease-out` for its hover lift (`GalleryTile.vue`), so
-     moving the placement out of `transform` would ANIMATE the removal: measured in
-     Firefox at 1440x900, the card was painted at `wall + old x + old x` on the first
-     leave frame (748 px where 520 was correct) and converged for ~120 ms while the glide
-     ran underneath. One transition, one owner. */
-  transition: none;
-  animation: gv-rebuild-shift var(--gv-shift, 140ms) var(--gv-ease-morph, ease-in-out) both;
 }
 
 /* ── VEIL: contract + sink in one move ───────────────────────────────────────
@@ -1930,13 +1884,16 @@ onBeforeUnmount(() => {
    as well.
 
    THE REASON THE OLD LEG EXISTED IS ANSWERED, NOT IGNORED. What made the inversion read
-   as chess pieces was the ORDER: the trace that earned the verdict had the card moving at
-   37 % defocus, i.e. a photograph watched sliding while still sharp. The rebuild's beats
-   are now serialised — the defocus ramps to 1.0 with nothing moving (`leave`), THEN the
-   boxes fly (`morph`), THEN the blur clears (`reveal`) — so every travelling card is a
-   soft rectangle for the whole leg. The two `[data-kind='rebuild']` resets that remain
-   (above) keep a card that did not change cell SHARP and uncontracted while it glides
-   with the pack, which is the part of the old rule that was right.
+   as chess pieces was the two conditions together: a pack that REASSIGNED CELLS, and a
+   card moving where a reader could see it sharply. Both are answered, and neither by
+   ordering. The cell reassignment is gone from a sidebar toggle altogether — the pack is
+   built at the wall's current track count, so every card's new box is its own cell grown
+   (`use-grid-layout`) — and what is left is a monotone grow in place, which is the change
+   the reader is supposed to watch. A pack that DOES permute (a density or mode pick) still
+   opens with `leave` and closes with `reveal`, so its crossing cards travel inside a
+   defocus that is already at 1.0. The two `[data-kind='rebuild']` resets that remain
+   (above) keep a card that did not change cell SHARP and uncontracted while it travels,
+   which is the part of the old rule that was right.
 
    The arrival rule follows immediately, at equal weight, so an arrival still wins on
    source order: it slides in from the wall's edge and fades, under the same defocus.
@@ -2196,7 +2153,7 @@ onBeforeUnmount(() => {
    The `.gv-tile.gv-tile--ghost` form (two classes) is what outranks the phase rules
    above regardless of source order, and the transition list here is `opacity` and
    ONLY `opacity` — replacing, not extending, the geometry transitions, so a leaving
-   slot cannot be dragged through the glide its neighbours are running even if a
+   slot cannot be dragged through the travel its neighbours are running even if a
    placement were ever written to it. */
 .gv-tile--ghost {
   pointer-events: none;
@@ -2439,20 +2396,6 @@ onBeforeUnmount(() => {
     transition: none;
   }
 
-  /* A REBUILD'S ONE-CELL GLIDE. `(0,6,0)` in the flight rules above, so the bare
-     `:deep(.gv-tile)` leg cannot reach it; the selector repeats every phase it has to
-     override plus `[data-shift]`, and this block is LAST in the sheet, so it wins on
-     weight and on order. `translate: none` puts the card back in the box its layout
-     already holds — reduced motion is about the motion, never about the layout. */
-  .gv-wall[data-motion][data-phase='leave'] :deep(.gv-tile[data-shift='true']),
-  .gv-wall[data-motion][data-phase='morph'] :deep(.gv-tile[data-shift='true']),
-  .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-tile[data-shift='true']) {
-    transform: translate3d(var(--gv-x), var(--gv-y), 0);
-    translate: none;
-    scale: none;
-    animation: none;
-    transition: none;
-  }
 }
 
 

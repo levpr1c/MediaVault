@@ -201,59 +201,51 @@ export interface DeformMotion {
  * The REBUILD's own numbers — the flight the wall plays when its own box changes
  * under it, i.e. when the sidebar collapses (or a density / grid mode is picked).
  *
- * ── THE OWNER'S GESTURE, FOURTH REVISION (2026-11-23): TWO LEGS, ONE BLOCK ───
- * «В демо нету трансформации, там тупо квадратики.» Round three put every card on the
- * page change's FLIP — position AND size, both in `morph` — and that is exactly what he
- * rejected twice before as chess pieces: a card whose cell changes row crosses the whole
- * wall while it flies. Variant B of the approved demo drops the crossing and keeps the
- * order: the WALL moves as ONE BLOCK with the panel, and the new pack is written under
- * full defocus. What the demo could not show — its cells are a fixed size — is the part
- * the real wall does and he asked to see: every card whose box changes MORPHS ITS SIZE.
+ * ── THE OWNER'S GESTURE, FIFTH REVISION (2026-11-23): ONE LEG, BOTH HALVES ───
+ * «Всё ещё есть эффект шахматной перестановки, а не изменения карточек.» The previous
+ * revision kept the page change's FLIP for the position and only morphed the size, and it
+ * still read as pieces being moved — because the PACK changed which cell each card was
+ * in. That is a GEOMETRY bug and the fix is in `use-grid-layout`: the toggled wall is
+ * packed at the track count it already wears, so no card changes column and no card ever
+ * changes cell. What is left is a card's own cell getting wider — and a masonry card's
+ * height follows its width, so its `y` moves with it. A reflow, not a permutation.
  *
- * So a rebuild now flies TWO LEGS, and they are different legs on purpose:
+ * So the beats are now:
  *
- *   POSITION (during `leave`, `rebuild.shift` = 160 ms — the panel's own clock).
- *     Only for a card that lands WITHIN ONE CELL of where it was
- *     (`use-grid-transition`'s `withinOneCell`: |Δx| ≤ one column pitch and |Δy| ≤ one
- *     row pitch, both read off the packs). Those cards glide their own one-cell delta
- *     while the panel slides, so the wall reads as a rigid block shifting left and
- *     nothing crosses the wall diagonally. A card that changes MORE than one cell does
- *     NOT travel: its position is written in the swap frame, under full defocus.
+ *   1. DEFOCUS (only when a card DID change cell — a density or mode pick, which really
+ *      does permute) — 0 → 1 across `leave` (180) with nothing moving, so a permutation is
+ *      never watched sharp. A sidebar toggle skips this beat entirely: with no cell
+ *      reassigned there is nothing to hide, and `use-grid-transition`'s `playRebuild`
+ *      opens straight on the leg. The wall is then watched CHANGING, which is the whole
+ *      point.
+ *   2. THE LEG — `morph` (260). The pack is written in one frame with every card still
+ *      carrying its old box, and each card inverts its new rectangle to that box and flies
+ *      POSITION AND SIZE home together, on `--gv-morph`, with `gv-box-travel` +
+ *      `gv-box-shape` — the page change's own pair, not a rebuild-only mechanism. On a
+ *      toggle this is the only beat the reader sees: cards grow ~24 % in place while the
+ *      rightmost column travels right with the wall.
+ *   3. RESOLVE (`reveal`, 200) — the picture expands back and the defocus clears. Skipped
+ *      with the defocus: with no blur on the wall there is nothing to resolve, and holding
+ *      a finished gesture `inert` for another 200 ms is a cost with no frame in it.
  *
- *   SIZE (during `morph`, `rebuild.durations.morph` = 260 ms, for EVERY card whose box
- *     changes — near, far, travelled or not). The page change's `gv-box-shape` leg,
- *     unchanged: the pack is written in one frame and each card inverts its own new box
- *     back to the old size and morphs home. That is the transformation, and it is the
- *     one beat a rebuild may not shorten away: under the defocus the card's rectangle is
- *     a soft plate changing width and height for 260 ms.
+ * ── WHY A TWO-CLOCK SPLIT WAS RETIRED, NOT TUNED ────────────────────────────
+ * Between the fourth and fifth revisions the position ran in `leave` on the panel's clock
+ * and the size in `morph`. Two motions for one change of shape: the reader saw a shift and
+ * then a growth, with a frame between them where the pack was written. One leg is not a
+ * simplification, it is the requirement — «изменения карточки» has to be visible as ONE
+ * change.
  *
- * The beats are therefore:
- *
- *   1. DEFOCUS — 0 → 1 across `leave` (180), with the near cards' one-cell glide running
- *      underneath it on the panel's 160. Nothing is at a partial opacity when a box is
- *      WRITTEN: the pack still waits for the swap frame, and that frame is at 1.0.
- *   2. SWAP + SIZE — the pack is written in one frame at defocus 1.0. A far card's new
- *      position lands here; every changed card inverts its new size and morphs home
- *      across `morph` (260).
- *   3. RESOLVE — the picture expands back and the defocus clears (`reveal`, 200).
- *
- * The demo is the reference for the ORDER and for the block; the size leg is the part it
- * could not carry. What a rebuild still does NOT do is the page change's ghost — the
- * arriving picture IS the outgoing one, so there is nothing to cross-dissolve
- * (`ghostSrc` stays null).
+ * What a rebuild still does NOT do is the page change's ghost: the arriving picture IS
+ * the outgoing one, so there is nothing to cross-dissolve (`ghostSrc` stays null).
  *
  * ── WHAT COUNTS AS "REARRANGED" — the one per-tile question a rebuild asks ──
  * The owner: «Первые четыре-пять фотографий блюрить не надо — они не перестраиваются
- * и остаются на месте». A column-count change RESIZES every card, so a pixel-box
- * comparison would answer "all of them" and blur the whole wall again — which is the
- * complaint, not the fix. What he is describing is the pack's own notion of a card
- * staying put: the row-major TOP ROW keeps its columns and its `y = 0`, while every
- * card below is re-flowed into different columns and different vertical positions.
- *
- * So the DEFOCUS question is asked of the SLOT IN THE PACK, never of the rectangle:
- * `column` and `y` — the two numbers `masonry.ts` assigns — both unchanged
- * (`use-grid-transition`'s `rearrangedPlacement`). A card that passes it gets no
- * defocus layer and no contraction, and it stays SHARP while its box glides.
+ * и остаются на месте». The question is asked of the SLOT IN THE PACK, never of the
+ * rectangle: `column` alone (`use-grid-transition`'s `rearrangedPlacement`). A resize
+ * gives every card a new width and every card below the top row a new `y`, so a rectangle
+ * comparison answers "all of them" and blurs the wall again — the complaint, not the fix.
+ * `column` is exactly the cell, and vertical order inside a column cannot change under a
+ * reflow, so it is sufficient as well as necessary.
  *
  * ── WHY THE PACK IS STILL WAITED FOR ON THE FALLBACK PATH ──────────────────
  * The set of changed cards is not knowable until a pack exists. With a precomputed
@@ -266,84 +258,62 @@ export interface DeformMotion {
 export interface RebuildMotion {
   /**
    * The three phase lengths used INSTEAD of {@link TransitionConfig.durations}
-   * while a rebuild flies. **180 / 260 / 200 = 640 ms**.
+   * while a rebuild flies. **180 / 260 / 200 = 640 ms at most, and 260 on a toggle.**
    *
-   * ── IT IS LONGER THAN THE PAGE CHANGE (490), AND THAT IS THE CONTRACT NOW ────
-   * The page change's beats overlap in purpose: the picture contracts AND the page
-   * swaps under it. A rebuild's do not, because the owner asked to WATCH each one. The
-   * defocus has to be complete before a box is written (180, and the CSS ramp is exactly
-   * this number); the size morph has to be long enough to read as the card's frame
-   * changing shape (260); the resolve has to be slow enough not to snap (200).
-   * Compressing that into 490 would put the size morph back inside a partly-sharp
-   * window — the defect this revision exists to remove.
+   * ── WHICH BEATS A REBUILD ACTUALLY PLAYS, AND WHY IT IS NOT ALWAYS THREE ────
+   * `leave` and `reveal` exist for the DEFOCUS: `leave` ramps it in and `reveal` clears
+   * it. Both are played only when a card changed CELL in the pack — a density or grid-mode
+   * pick. A sidebar toggle changes no card's cell (the wall is packed at its current track
+   * count), so there is no blur to ramp and nothing to clear: the gesture is `morph`
+   * alone, 260 ms, one leg, position and size together, sharp. Holding the wall `inert`
+   * for 640 ms behind a 260 ms gesture that has visibly finished is a cost with no frame
+   * in it, so the two beats are skipped rather than shrunk.
    *
-   * `morph` is therefore the LONGEST beat by construction: it is the size leg, and the
-   * size leg is the transformation he says he cannot see. The two assertions this
-   * replaces («shorter than the page change», «morph is the shortest beat») encoded the
-   * previous contract; `GalleryCoreRebuildFlight` now pins the new one.
+   * `morph` is the LONGEST beat by construction: it is the leg, and the leg is the
+   * transformation he says he cannot see («изменения карточки»). 260 is what reads as a
+   * frame changing shape rather than as a cut — 190 measured as «изменения карточки не
+   * происходит» on the previous revision.
    *
    * History, kept because each number was bought with a report: 90/150/110 → «супер
    * резкое, можно чуть-чуть медленнее»; 110/190/180 → a single-frame swap,
    * «изменения карточки не происходит»; 180/90/200 → the blur completed but nothing
    * moved under it; 180/260/200 with the FLIP on every card → «в демо нету
-   * трансформации» had become chess pieces again; this pass splits the legs.
+   * трансформации»; 180/260/200 with the position in `leave` and the size in `morph` →
+   * «эффект шахматной перестановки, а не изменения карточек». The numbers stayed through
+   * the last two revisions; what changed is which beats run and how many cards move.
    *
-   * ── THE ONE THING THE SIZE-ONLY LEG CANNOT DO, MEASURED ─────────────────────
-   * A card's size morphs about its own top-left, so at the swap frame (t = 0 of `morph`)
-   * card `i` is painted at its NEW `y` with its OLD height. It can therefore reach into
-   * the gap above the next card in its column only while `oldHeight − newHeight > WALL_GAP
-   * (8)`. On a sidebar toggle the column width moves by 233.6 → 236.7 px at 1440x900 and
-   * 10 → 11 tracks at 2560x1080, i.e. a height delta of ~5-7 px on the tallest card in the
-   * corpus (ratio 0.4286) — under the 8 px gutter, so **0 px of overlap**, which is why
-   * the position of a far card can be written in the swap frame at all. A DENSITY change
-   * moves the column by 27 % and its height delta is ~120 px, so stacked cards DO overlap
-   * for the length of the leg on that trigger. That is recorded, not hidden: the owner
-   * asked for this gesture on the sidebar, and a density repack already recomputes every
-   * box under the same defocus.
+   * ── THE SIZE LEG CANNOT OVERLAP ITS NEIGHBOUR, AND THAT IS ARITHMETIC ────────
+   * Position and size run the SAME duration on purpose (see the BOX MORPH in
+   * `ui/GalleryGrid.vue`): with one shared `t`, the gap between two stacked cards
+   * interpolates between two non-negative numbers and cannot fall below `WALL_GAP`. That
+   * was measured over a live page change — no same-column pair ever overlapped in any
+   * frame — and it is the reason the two properties are one animation rather than two.
    */
   readonly durations: {
     /**
-     * THE DEFOCUS RAMP — beat 1, and the clock the near cards' one-cell glide shares
-     * with the panel. The CSS ramp is `--gv-shrink`, i.e. exactly this number, so the
-     * wall is at 1.0 on the frame the pack is written. A changed card's photograph also
-     * contracts here (the page change's `.gv-media` leg), which is the beat he described
-     * as «фото уменьшается».
+     * THE DEFOCUS RAMP — beat 1, played ONLY when a card changed cell in the pack (a
+     * density or mode pick). The CSS ramp is `--gv-shrink`, i.e. exactly this number, so
+     * the wall is at 1.0 on the frame the pack is written. A changed card's photograph
+     * also contracts here (the page change's `.gv-media` leg), which is the beat he
+     * described as «фото уменьшается».
      */
     readonly leave: number
     /**
-     * THE SIZE LEG — beat 2. The pack is written on its first frame (a far card's
-     * position lands there, under full defocus) and every card whose size changed inverts
-     * its new box and morphs home on `--gv-morph` / `gv-box-shape`. The wall's own height
-     * glides on the same number, so the pager under it does not jump beneath a wall still
-     * moving.
+     * THE SIZE LEG — beat 2, and on a toggle the ONLY beat. The pack is written on its
+     * first frame with every card still carrying its old box; each card then inverts its
+     * new rectangle to that box and flies POSITION AND SIZE home together on `--gv-morph`
+     * (`gv-box-travel` + `gv-box-shape`). The wall's own height glides on the same number,
+     * so the pager under it does not jump beneath a wall still moving.
      */
     readonly morph: number
     /**
-     * THE RESOLVE — beat 3. The photograph expands back and the defocus clears
-     * (`--gv-reveal`) over boxes that have already arrived.
+     * THE RESOLVE — beat 3, and SKIPPED when nothing was defocused. The photograph
+     * expands back and the defocus clears (`--gv-reveal`) over boxes that have already
+     * arrived; with no defocus on the wall (a sidebar toggle) the beat is not played at
+     * all and the wall lands on the frame the leg ends.
      */
     readonly reveal: number
   }
-  /**
-   * THE POSITION LEG'S CLOCK, in ms — the near cards' one-cell glide, and the reason it
-   * is a separate number rather than `durations.leave`.
-   *
-   * It is the SIDEBAR PANEL's own width transition (`GallerySidebar.css`, `width 0.16s`),
-   * because the whole point of variant B is that the wall moves WITH the panel: a card
-   * that lands one cell away must not arrive after the panel has stopped, and it must not
-   * move while the pack is being written either. Publishing it as `--gv-shift` lets the
-   * stylesheet run the leg on the panel's clock instead of borrowing `leave`.
-   *
-   * 140, NOT 160, and the 20 ms is the measurement. The leg has to be OVER on the swap
-   * frame, because that frame writes the SAME top-left into the layout box: whatever the
-   * glide has not covered is the distance the card jumps backwards. A CSS animation starts
-   * on the first paint after the rule applies, and that paint can slip a frame behind the
-   * click that started the phase — measured in Firefox at 2560x1080, a 160 ms leg under a
-   * 180 ms `leave` left **37.5 px** of the glide uncovered on one of three toggles (a
-   * ~40 ms slip). At 140 the same slip lands inside the margin and the hand-over measures
-   * 0 px at both widths, which is what the whole leg exists for.
-   */
-  readonly shift: number
   /**
    * How long `rebuild()` may WAIT for the packer's new pack before giving up, in ms.
    *
@@ -773,8 +743,6 @@ export const GRID_TRANSITION: TransitionConfig = {
     durations: { leave: 180, morph: 260, reveal: 200 },
     // 140 ms — the panel's own 160 ms, minus the 20 ms of margin the hand-over needs:
     // the glide has to be FINISHED on the swap frame or the pack write cuts it mid-curve
-    // and the card jumps backwards by the remainder (see `shift`).
-    shift: 140,
     // 160 ms of panel + the packer's 60 ms window + observer slack + the window's own
     // re-measure. Measured on the live wall, 2026-11-22: the commit lands ~260 ms after
     // the click at 1440x900 and ~570 ms at 2560x1080, so this is a ceiling, not a
@@ -937,12 +905,6 @@ export function gridTransitionVars(
     // curve the JS waits on.
     '--gv-morph': `${durations.morph}ms`,
     '--gv-reveal': `${durations.reveal}ms`,
-    // THE POSITION LEG'S CLOCK (2026-11-23) — the near cards' one-cell glide during a
-    // rebuild's `leave`, published so the stylesheet runs it on the PANEL's clock. It is
-    // one number for both flights (`RebuildMotion.shift` is read-only state, there is no
-    // page-change equivalent), and only `[data-kind='rebuild']` rules read it: a page
-    // change has no `--gv-to-pos` and no shift keyframes.
-    '--gv-shift': `${config.rebuild.shift}ms`,
     // The WAVE: `--gv-i` is a tile's rank among the tiles ON SCREEN, and this is
     // the gap between neighbours — owner's rule, 5 ms × the photo's number. It is
     // read by EXACTLY two rules: the ghost's dissolve in `morph` and the picture's

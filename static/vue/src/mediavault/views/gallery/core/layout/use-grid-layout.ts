@@ -68,11 +68,15 @@
  *
  * {@link GridLayout.altPack} is the answer: the SAME packer, run a second time for
  * the width the wall would have if the sidebar were toggled — the measured width
- * plus or minus the sidebar's own column. The size of that column is not guessed
- * here: it arrives through {@link GridLayoutOptions.altWidthPx}, which the caller
- * measures off the sidebar element (`ui/use-gallery-sidebar-geometry.ts`), and a
- * delta of `0` — an unmeasured sidebar, the drawer below the breakpoint — means
- * there is no alternative pack at all.
+ * plus or minus the sidebar's own column — and packed with the track count the wall
+ * is ALREADY wearing, never one re-counted for the wider box. That one argument is
+ * what makes the toggle a change of card SIZE instead of a change of cells: the
+ * wider box is divided into the same tracks, so `index % columns` cannot reassign a
+ * single card (see {@link GridLayout.altPack} and `publishAlt`). The size of the
+ * sidebar column is not guessed here: it arrives through
+ * {@link GridLayoutOptions.altWidthPx}, which the caller measures off the sidebar
+ * element (`ui/use-gallery-sidebar-geometry.ts`), and a delta of `0` — an unmeasured
+ * sidebar, the drawer below the breakpoint — means there is no alternative pack at all.
  *
  * It is recomputed inside {@link recompute}, i.e. on the same debounced cadence as
  * the live pack and never per observed frame, and it costs one pure arithmetic pass
@@ -84,7 +88,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 
 import { DENSITY_TARGET_WIDTH } from './density'
-import { WALL_GAP, computeMasonry, extraHeightAt, type Placement } from './masonry'
+import { WALL_GAP, columnCount, computeMasonry, extraHeightAt, type Placement } from './masonry'
 import type { Density, Fit, GridMode } from '../types'
 
 /*
@@ -149,6 +153,19 @@ export interface GridGeometryInput {
   readonly targetWidth: number
   readonly fit: Fit
   readonly gap?: number
+  /**
+   * HOW MANY TRACKS, when the caller has decided and the width must not. Omitted
+   * means the packer's own density rule, exactly as before.
+   *
+   * THIS IS THE SIDEBAR TOGGLE'S LOCK, and it exists because of one measured
+   * number. Handing the wall the sidebar's 276px and letting it re-count its
+   * tracks answered "one more track" (5 → 6 at 1440), and `index % columns`
+   * reassigns 25 of 30 cards: that is the owner's «эффект шахматной перестановки»
+   * — cards taking each other's cells — not cards changing size. Packed at the
+   * count it already has, the same wall gives every card +24 % width in place.
+   * See {@link useGridLayout}'s `recompute` for where the number comes from.
+   */
+  readonly columns?: number
   /**
    * Per-item height occupied below that item's box — the `below` caption. See
    * {@link MasonryOptions.extraHeights}; it reaches both branches here, because a
@@ -287,6 +304,7 @@ export function computeGridGeometry(input: GridGeometryInput): GridGeometry {
     containerWidth,
     targetWidth: input.targetWidth,
     gap: input.gap ?? WALL_GAP,
+    columns: input.columns,
     extraHeights: input.extraHeights,
   })
   return { ...packed, objectFit: 'cover' }
@@ -322,6 +340,32 @@ export interface GridLayoutOptions {
    * frame of the panel's transition.
    */
   readonly altWidthPx?: () => number
+  /**
+   * HOW MUCH WIDER THE WALL IS THAN IT WOULD BE WITH THE PANEL IN THE ROW — `0` while the
+   * panel is out, the whole column once it is away, and every value in between for the
+   * 160 ms its `width` animates.
+   *
+   * THE COLUMN COUNT IS DERIVED FROM THIS, and that is the whole reason it exists. The
+   * count has to be the one the wall would have with the panel PRESENT — the same number
+   * in both states, so a toggle changes card sizes and nothing else — and the honest way
+   * to say that is `wallWidth − wallGain`, because the panel hands that width over
+   * gradually and takes it back gradually. Measured at 1440x900: `1132 + 0 = 1408 + 276
+   * = 1408` on every frame, so the reference is 1132 throughout and the count is 5
+   * whether the panel is out, in, or half-way.
+   *
+   * ── WHY A SIGNED DELTA ALONE IS NOT ENOUGH (MEASURED) ──────────────────────
+   * `altWidthPx` says which WAY the wall is about to move and by how much, and
+   * `min(w, w + delta)` reproduces the reference AT REST. Mid-animation it does not:
+   * with the panel half-way (`w` 1270, still "open") the minimum is 1270, which is
+   * neither state's width, and a commit landing there packed the wall at a count that
+   * belongs to no width the reader can name. On the animated path the geometry lock
+   * hides that window; with `prefers-reduced-motion` there is no lock, and the flash of
+   * an intermediate pack was visible for a frame.
+   *
+   * A getter, read once per commit, exactly like {@link altWidthPx}. Absent falls back
+   * to the delta rule, so a caller with no DOM to measure still gets the at-rest answer.
+   */
+  readonly wallGainPx?: () => number
   /**
    * THE WALL'S GEOMETRY IS SOMEBODY ELSE'S FOR THE DURATION OF A FLIGHT.
    *
@@ -393,6 +437,9 @@ export interface GridLayout {
    * It is a PACK, not a preview: the same `Placement` objects the packer would publish,
    * for `width` (which {@link GridAltPack} carries, because the flight has to keep
    * packing for that width after the sidebar has already moved).
+   *
+   * ITS `columns` IS THE LIVE PACK'S, always. This pack exists to change how big the
+   * cards are, never which cell a card sits in — see `publishAlt`.
    */
   readonly altPack: Ref<GridAltPack | null>
   /**
@@ -402,8 +449,12 @@ export interface GridLayout {
    * measured there, in the same unpainted frame, so the pack that first paints is the
    * measured one and the wall does not earn a second, unexplained move 60ms later. Same
    * arithmetic as the live pack — one packer, no second opinion.
+   *
+   * The TRACK COUNT defaults to the one the wall is wearing, so the re-pack re-lays the
+   * cells the flight is already flying to instead of re-counting them for the target
+   * width — which is the same defect {@link GridAltPack} had one level up.
    */
-  readonly packForWidth: (width: number) => GridGeometry
+  readonly packForWidth: (width: number, columns?: number) => GridGeometry
 }
 
 /** See {@link GridLayout.altPack}. */
@@ -475,7 +526,7 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
       schedule()
       return
     }
-    const geometry = packForWidth(measuredWidth)
+    const geometry = packForWidth(measuredWidth, liveColumns(measuredWidth))
     columns.value = geometry.columns
     colWidth.value = geometry.colWidth
     containerHeight.value = geometry.containerHeight
@@ -490,8 +541,13 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
    * The pack for any width, from the CURRENT inputs. `containerWidth` is sanitised by
    * {@link computeGridGeometry} itself, so a `0` or a `NaN` degrades to one column
    * instead of reaching a style string.
+   *
+   * `columns` defaults to the count the wall is WEARING — the flight's swap-frame
+   * re-pack therefore re-lays the same tracks for the width the flight is heading to,
+   * which is the same count the precomputed target used. Omit it only for a pack that
+   * is allowed to choose its own.
    */
-  function packForWidth(width: number): GridGeometry {
+  function packForWidth(width: number, trackCount: number = columns.value): GridGeometry {
     return computeGridGeometry({
       ratios: options.ratios.value,
       containerWidth: width,
@@ -499,8 +555,52 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
       targetWidth: targetWidth.value,
       fit: options.fit.value,
       gap: options.gap,
+      columns: trackCount,
       extraHeights: options.extraHeights?.value,
     })
+  }
+
+  /**
+   * ── THE COLUMN COUNT IS A PROPERTY OF THE WORKSPACE, NOT OF THE PANEL ───────
+   * How many tracks a wall that measures `width` packs, in EITHER sidebar state — the
+   * same answer in both, which is what makes a toggle a change of card SIZE and nothing
+   * else:
+   *
+   *   1440×900, open:   wall 1132, gain 0   → ref 1132 → round(1140/228) = 5 tracks
+   *                     → colWidth 221.6
+   *   1440×900, closed: wall 1408, gain 276 → ref 1408−276 = 1132 → 5 tracks
+   *                     → colWidth 275.2  (+25 %)
+   *
+   * Counting on the wall's own width instead answers 6 while the panel is out — 182px
+   * cards, i.e. the density setting silently violated in the state the reader spends most
+   * of their time in — and, worse, `index % columns` then reassigns 25 of 30 cards on the
+   * toggle: the owner's «эффект шахматной перестановки». Counting on the reference costs
+   * the wide state its density target and buys both states the same cells.
+   *
+   * WHY IT IS NOT A "LOCK": a window resize still re-derives, because the wall and the
+   * occupancy are both measured and the workspace changes with the window. Only a toggle
+   * — the one gesture that moves the INNER width without moving the workspace — is
+   * invisible to it. A drawer below the breakpoint hands over nothing to measure, so the
+   * reference is the wall's own width and the packer's density rule answers exactly as it
+   * did before any of this existed.
+   *
+   * See {@link columnReferenceWidth} for the arithmetic and for what happens when the
+   * caller cannot tell us the occupancy.
+   */
+  function liveColumns(width: number): number {
+    return columnCount(columnReferenceWidth(width), targetWidth.value, options.gap ?? WALL_GAP)
+  }
+
+  function columnReferenceWidth(width: number): number {
+    const gain = options.wallGainPx?.() ?? Number.NaN
+    if (Number.isFinite(gain) && gain >= 0) {
+      const reference = width - gain
+      if (Number.isFinite(reference) && reference > 0) return reference
+    }
+    const delta = options.altWidthPx?.() ?? 0
+    const alternate = width + delta
+    if (!Number.isFinite(alternate) || !(alternate > 0)) return width
+    return Math.min(width, alternate)
   }
 
   /**
@@ -512,6 +612,15 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
    * reads `null` as "fall back to waiting for the packer", and a pack that is merely a
    * copy of the live one would make the difference between "precomputed" and "not yet
    * known" invisible to it.
+   *
+   * ── AND IT PACKS THE LIVE TRACK COUNT, NOT ONE OF ITS OWN ───────────────────
+   * `columns.value` is passed explicitly. That is the whole fix for the gesture this
+   * pack exists to serve: re-counting the tracks for the wider box answered "one more
+   * column" (5 → 6 at 1440), `masonry.ts` reassigns `index % columns`, and 25 of 30
+   * cards took a different cell under the blur — a permutation, which is the one thing
+   * the owner says he can still see. The same count over the wider box is the same
+   * cards in the same cells, 24 % wider. See {@link useGridLayout}'s `liveColumns` for
+   * why the live count itself no longer reacts to the panel.
    */
   function publishAlt(measuredWidth: number): void {
     const delta = options.altWidthPx?.() ?? 0
@@ -524,7 +633,7 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
       altPack.value = null
       return
     }
-    const geometry = packForWidth(width)
+    const geometry = packForWidth(width, columns.value)
     const previous = altPack.value
     if (
       previous !== null &&
@@ -554,11 +663,11 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
    * hand. Both are compared before writing, or every recompute fires a mutation
    * record.
    */
-  function stampContainer(columnCount: number): void {
+  function stampContainer(count: number): void {
     const element = containerRef.value
     if (!element) return
     const next: Readonly<Record<string, string>> = {
-      'data-column-count': String(columnCount),
+      'data-column-count': String(count),
       'data-grid-mode': options.gridMode.value,
     }
     for (const [name, value] of Object.entries(next)) {
@@ -725,6 +834,19 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
    * reads `placements`, so the observed pack has to be published BEFORE it runs; a
    * flush-deferred publish would make the audit compare the target against the pack the
    * wall wore before the click and report a disagreement that does not exist.
+   *
+   * ── AND IT RE-MEASURES, BECAUSE A LOCK CAN END EARLY (2026-11-23) ──────────
+   * `pendingWidth` is the last OBSERVATION, and an observation is a frame behind the
+   * layout: the observer delivers at the end of a frame, while a flight can end inside
+   * one. The two are interchangeable while nothing else is moving — which is the animated
+   * path's landing, 300+ ms after a 160 ms panel — but not when the lock is short: with
+   * `prefers-reduced-motion: reduce` the release lands ~2 frames after the click, and
+   * measured at 1440x900 it published the OLD width together with the NEW handed-over
+   * column. That pair describes a workspace that does not exist, and the arithmetic said
+   * four tracks of 277 px on a 1408 px wall for ~100 ms.
+   *
+   * So the release reads the box, exactly as `fire()` does before it commits: one
+   * measurement per flight, on the frame the wall becomes its own again.
    */
   watch(
     () => options.frozen?.value === true,
@@ -734,6 +856,8 @@ export function useGridLayout(options: GridLayoutOptions): GridLayout {
         timer = null
         return
       }
+      const live = liveContentWidth()
+      if (live > 0) pendingWidth = live
       recompute(pendingWidth)
     },
     { flush: 'sync' },

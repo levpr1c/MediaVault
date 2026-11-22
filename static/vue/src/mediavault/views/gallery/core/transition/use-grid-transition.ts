@@ -3,19 +3,25 @@
  *
  * ── TWO TRIGGERS, ONE GESTURE ────────────────────────────────────────────────
  * `transitionTo` / the page watcher play the PAGE CHANGE, described below.
- * `rebuild()` plays the same three beats when the wall's OWN BOX changes under it —
- * a sidebar collapse, a density or grid-mode pick — on the shorter clock in
+ * `rebuild()` plays the same beats when the wall's OWN BOX changes under it — a
+ * sidebar collapse, a density or grid-mode pick — on the shorter clock in
  * `config.rebuild` and with no ghost, because the arriving picture is the outgoing
  * one. It differs from the page change in exactly three ways, all the owner's:
- * NO CARD FLIES A POSITION IN `morph` (a card that lands within one cell glides there
- * during `leave`, on the panel's clock, from `TransitionSlot.shiftTo`; a card that lands
- * further has its position written in the swap frame, under full defocus); only the cards
- * that lost their slot in the pack are defocused at all (`TransitionSlot.changed`); and
- * EVERY card whose box changes still morphs its width and height (`fromPlacement` →
- * `--gv-from-shape`), because the size change is the transformation he asked for.
- * The rebuild adds one outcome a page change does not have — a card the reflow brought
- * INTO the viewport enters from outside the wall instead of appearing
- * (`mergeRebuildSlots`).
+ * the defocus is mounted ONLY on the cards that changed CELL in the pack
+ * (`TransitionSlot.changed`), a card the reflow brought INTO the viewport enters from
+ * outside the wall instead of appearing (`mergeRebuildSlots`), and — since
+ * 2026-11-23 — the position and the size of every card are ONE leg: both come out of
+ * `fromPlacement`, both run across `morph`, and there is no separate position beat
+ * anywhere in the gesture.
+ *
+ * ── AND A SIDEBAR TOGGLE PERMUTES NOTHING, BY CONSTRUCTION ──────────────────
+ * `use-grid-layout` packs the toggled wall with the track count it already wears, so
+ * `index % columns` cannot reassign a card: not one card changes column, so not one
+ * card is `changed`, so nothing is defocused and the wall is watched GROWING its
+ * cards by ~24 % instead of watched being reshuffled. That is the whole of the last
+ * revision — «эффект шахматной перестановки, а не изменения карточек» is a geometry
+ * bug, and the geometry is where it was fixed. A density or mode pick genuinely does
+ * reassign cells, and that path still defocuses, because it still permutes.
  *
  * ── WHAT HAPPENS (the `veil` gesture, which is the default) ──────────────────
  * The pictures contract; the page swaps under the outgoing picture, held as an
@@ -93,7 +99,7 @@
 import { computed, nextTick, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 
 import { blurUrl, previewUrl } from '../data/media'
-import { WALL_GAP, type Placement } from '../layout/masonry'
+import type { Placement } from '../layout/masonry'
 import type { GalleryFile } from '../types'
 import {
   enterEdgeFor,
@@ -128,13 +134,14 @@ export interface TransitionSlot {
    * Both numbers are wall-local placements, so no `getBoundingClientRect()` is read and
    * no layout is measured — `masonry.ts` already answered the question twice.
    *
-   * ── ON A REBUILD IT IS THE SIZE LEG, AND ONLY THAT ─────────────────────────
-   * A rebuild never writes `--gv-from-pos` from this field (the 2026-11-23 split): a card
-   * that lands within one cell glides there during `leave` from {@link
-   * TransitionSlot.shiftTo}, and a card that lands further out has its position written
-   * in the swap frame. What survives here is the SIZE: `fromPlacement` is what the size
-   * inversion is computed from, so every card whose box changes keeps `--gv-from-shape`
-   * and is watched changing shape for the whole of `morph`.
+   * ── AND ON A REBUILD IT IS BOTH LEGS TOO (2026-11-23) ──────────────────────
+   * A rebuild used to travel in `leave` on a separate one-cell glide and morph only its
+   * SIZE in `morph`, which put two motions on two clocks for one change of shape. Since
+   * the sidebar toggle keeps its column count, a card's new box is the same cell wider
+   * and lower — a monotone grow in place, with no crossings — so the pair of legs is one
+   * leg: `morph` reads `--gv-from-pos` AND `--gv-from-shape` from this field and runs
+   * both on `--gv-morph`, exactly as a page change does. What is left of the difference
+   * is the DEFOCUS (only cards that changed cell get one) and the ARRIVAL.
    *
    * Four writers, and the distinction is the flight's:
    *   created (`snap`)  — `null`: the wall is at rest, there is nothing to fly from.
@@ -145,30 +152,6 @@ export interface TransitionSlot {
    *                     from, so the card simply appears — see `mergeSlots`.
    */
   readonly fromPlacement: Placement | null
-  /**
-   * THE ONE-CELL GLIDE OF A REBUILD — the placement a card inside one cell of its old
-   * slot travels to during `leave`, or `null` when its position is not animated at all.
-   *
-   * ── WHY THIS IS A SEPARATE FIELD FROM `fromPlacement` ────────────────────
-   * The approved variant B (2026-11-23) moves the wall as ONE BLOCK with the sidebar
-   * panel: the cards that land within one cell glide their own delta WHILE the panel
-   * slides, so nothing crosses the wall diagonally and nothing arrives after the panel
-   * has stopped. A card that changes more than one cell does not travel — its position is
-   * written in the swap frame, under full defocus — and its size still morphs.
-   *
-   * The endpoint is a WALL-LOCAL top-left, exactly like `Placement.x` / `.y`. The wall
-   * publishes it as `--gv-to-pos` and the tile runs the `gv-rebuild-shift` keyframes from
-   * `--gv-x`/`--gv-y` (still the OLD box during `leave`) to this value, on
-   * `--gv-shift` — the panel's own clock. The pack is written on the swap frame with the
-   * same numbers, so the card's layout box takes over the position the glide already
-   * reached and the hand-over is invisible.
-   *
-   * Three writers: `null` at rest and on every page change (`buildSlots`); the card's
-   * NEW placement on a rebuild, when `withinOneCell` says it is a rigid-block card; and
-   * `null` for a rebuild's far cards and for its arrivals (an arrival enters from
-   * outside the wall and has a place it never had).
-   */
-  readonly shiftTo: { readonly x: number; readonly y: number } | null
   /**
    * The OUTGOING photograph — the layer that dissolves out from under the blur.
    *
@@ -233,16 +216,17 @@ export interface TransitionSlot {
    * thing that draws the line between "the reader's card was rearranged" and "the
    * reader's card stayed where it was".
    *
-   * `true` only on a rebuild, and only for a card that lost its slot in the pack
-   * (`rearrangedPlacement`). Such a card is the ONLY one that gets a baked defocus
-   * layer and the only one the stylesheet contracts; every other card on the wall is
-   * pixel-identical through the whole gesture. It reaches CSS as `data-changed` on the
-   * tile, and every rule that reads it is scoped to `[data-kind='rebuild']`, so a page
-   * change is untouched by it.
+   * `true` only on a rebuild, and only for a card that changed COLUMN in the pack
+   * (`rearrangedPlacement`) — a permutation, not a reflow. Such a card is the ONLY one
+   * that gets a baked defocus layer and the only one the stylesheet contracts; every
+   * other card on the wall stays sharp and unblurred while its own box grows. It reaches
+   * CSS as `data-changed` on the tile, and every rule that reads it is scoped to
+   * `[data-kind='rebuild']`, so a page change is untouched by it.
    *
-   * `false` everywhere else: a page change rewrites every photograph, so it blurs all
-   * of them; a card the reflow brought into the frame ARRIVES instead (`enteredFrom`)
-   * and has no old place to be rearranged from.
+   * A sidebar toggle therefore marks NOTHING: the toggled wall keeps its track count, so
+   * no card changes cell. `false` everywhere else, too — a page change rewrites every
+   * photograph, so it blurs all of them, and a card the reflow brought into the frame
+   * ARRIVES instead (`enteredFrom`) and has no old place to be rearranged from.
    */
   readonly changed: boolean
   /**
@@ -528,8 +512,6 @@ function buildSlots(
       placement,
       fromPlacement: null,
       ghostSrc: ghost ? previewUrl(item) : null,
-      // At rest the card is not gliding anywhere: the one-cell shift belongs to a flight.
-      shiftTo: null,
       // At rest there is no flight, so there is no defocus layer to keep.
       blurSrc: null,
       // Neither is there an arrival: a card in a pack nobody moved is where it is.
@@ -561,45 +543,48 @@ function syncPlacements(
 }
 
 /**
- * The REBUILD's swap: the same items, a new pack — TWO LEGS, and the fields carry both.
+ * The REBUILD's swap: the same items, a new pack — ONE LEG, and `fromPlacement` carries
+ * it.
  *
- * The approved variant B (2026-11-23) replaced "every card FLIPs from its old box to its
- * new one" with:
+ * ── WHAT THE LEG IS (2026-11-23, the sixth revision of this gesture) ─────────
+ * A rebuild hands every card that has an old box its `fromPlacement`, and
+ * `ui/GalleryGrid.vue` publishes that as BOTH `--gv-from-pos` and `--gv-from-shape`, so
+ * `morph` flies the card's top-left AND its size home in one animation on one clock.
+ * That is the whole change from the previous revision, which ran the position in `leave`
+ * on a separate one-cell glide and only the size in `morph`: two motions, two clocks,
+ * and a swap frame between them that a reader could see. There is no second beat now and
+ * nothing is written "under full defocus" for its position.
  *
- *   POSITION — a card that lands WITHIN ONE CELL of its old slot glides there during
- *              `leave`, on the panel's own clock (`TransitionSlot.shiftTo`). That is the
- *              rigid block shift: the wall moves with the sidebar and nothing crosses
- *              the wall diagonally. A card that lands FURTHER does not travel at all —
- *              its position is written in the swap frame, under full defocus.
- *   SIZE     — every card whose box changes keeps `fromPlacement`, i.e. `--gv-from-shape`,
- *              and morphs its width and height across `morph`. That is the part the demo
- *              could not show and the whole reason this pass exists.
+ * What makes one leg legal is the GEOMETRY, not a rule in here: `use-grid-layout` packs
+ * the toggled wall with its current track count, so every card keeps its column and its
+ * new box is its own cell grown — no card crosses another, and the travel is monotone.
+ * A density or mode pick, which DOES permute, still gets the `leave` ramp before the
+ * write (see `rebuildToTarget`); a toggle never does, because nothing is rearranged.
  *
  * Three outcomes per slot, and the fields carry the branch:
  *
- *   slot unchanged       — `changed` stays `false`: no defocus layer, no contraction.
- *                          Its box still changes (a column-count change resizes every
- *                          card), so it gets whichever legs its delta earns and stays
- *                          SHARP through both — see `rearrangedPlacement`.
- *   slot changed         — `changed: true`: the defocus is mounted from the picture that
- *                          is already there and ramps to 1.0 across `leave`. Its one-cell
- *                          glide runs underneath that ramp, and its SIZE inverts and
- *                          morphs home across `morph`.
+ *   slot kept its cell   — `changed` stays `false`: no defocus layer, no contraction.
+ *                          Its box still changes (the tracks grew), so it travels and
+ *                          morphs its size, and it does both SHARP — see
+ *                          `rearrangedPlacement`.
+ *   slot changed column  — `changed: true`: the defocus is mounted from the picture that
+ *                          already exists and ramps to 1.0 across `leave`, then the
+ *                          travel and the size morph run under it.
  *   was NOT on screen, is now
  *                        — an ARRIVAL: `enteredFrom` is its box pushed `enter` px past
  *                          the nearest wall edge, and it slides in from there with a
- *                          fade. No shift and no size leg: a place it never had is not a
+ *                          fade. No size leg: a place it never had is not a
  *                          transformation. It carries a defocus too (the owner: «те
  *                          которые выезжают — тоже под блюром»), which is a COLD bitmap —
  *                          the card was not on screen, so `warmIdle` never fetched its
  *                          blurred twin. The layer is mounted anyway: a decode that
  *                          misses the 180 ms ramp shows a sharp card sliding in, which is
- *                          what shipped before this pass, and a decode that lands shows
+ *                          what shipped before that pass, and a decode that lands shows
  *                          the beat he asked for.
  *
  * `ghostSrc` is `null` throughout, and that is the one place a rebuild is genuinely
  * cheaper than a page change: the arriving picture IS the outgoing one, so there is
- * nothing to cross-dissolve. The defocus covers the swap instead.
+ * nothing to cross-dissolve. The defocus covers the swap instead — when there is one.
  */
 function mergeRebuildSlots(
   from: readonly TransitionSlot[],
@@ -613,8 +598,6 @@ function mergeRebuildSlots(
     packWidth = Math.max(packWidth, slot.placement.x + slot.placement.width)
     packHeight = Math.max(packHeight, slot.placement.y + slot.placement.height)
   }
-  // ONE pitch for the whole pack: the step a "one cell" move is measured against.
-  const pitch = columnPitch(next.map((slot) => slot.placement))
 
   return next.map((slot) => {
     const outgoing = from[slot.key]
@@ -631,109 +614,54 @@ function mergeRebuildSlots(
         ghostSrc: null,
         blurSrc: blurUrl(slot.item),
         fromPlacement: null,
-        shiftTo: null,
         enteredFrom: entryPointFor(slot.placement, packWidth, packHeight, enter),
         changed: false,
       }
     }
 
-    // ── THE POSITION LEG, AND THE ONE PER-TILE DECISION IT IS ───────────────────
-    // A card that lands within one cell glides its own delta while the panel slides;
-    // a card that lands further out keeps its old box through `leave` and takes the new
-    // one in the swap frame. `shiftTo` is the endpoint of the glide, in the packer's own
-    // coordinates — the same numbers the swap will write, so the hand-over is invisible.
-    //
-    // The endpoint is NOT `fromPlacement`'s inverse: the page change flies a card from
-    // its old box as a PAINT during `morph`, and a rebuild must not do that at all
-    // (`tileStyle` gates `--gv-from-pos` on `kind === 'page'`). What survives
-    // `fromPlacement` here is the SIZE leg — see the interface.
-    const moved =
-      outgoing !== undefined &&
-      (outgoing.placement.x !== slot.placement.x || outgoing.placement.y !== slot.placement.y)
-    const shiftTo =
-      moved && withinOneCell(outgoing.placement, slot.placement, pitch)
-        ? { x: slot.placement.x, y: slot.placement.y }
-        : null
-
+    // ── THE LEG, AND THERE IS EXACTLY ONE OF IT ────────────────────────────────
+    // `fromPlacement` is the card's own old box: the two keyframes invert the new
+    // rectangle to it (a `translate` to the old top-left, a `scale` to the old size) and
+    // then fly both home on `--gv-morph`. The same field drives the same pair on a page
+    // change, which is the point — one mechanism, one clock, and a rebuild can no longer
+    // be "position first, size after".
     return {
       ...slot,
       ghostSrc: null,
       blurSrc: changed ? blurUrl(slot.item) : null,
       fromPlacement: outgoing === undefined ? null : outgoing.placement,
-      shiftTo,
       enteredFrom: null,
       changed,
     }
   })
 }
-
 /**
- * THE PACK'S COLUMN PITCH, in px — the step between two neighbouring tracks, read off the
- * placements themselves so nothing here needs the packer's target width or a viewport.
- *
- * `x` is `column · pitch` (`masonry.ts`), so the pitch is the distance between the
- * leftmost and the rightmost column divided by the number of gaps between them. A pack
- * with fewer than two columns, or one whose x values do not describe a row, answers `0`,
- * and {@link withinOneCell} then treats any horizontal move as "more than one cell" —
- * the conservative direction, since a card that is not shifted simply takes its box in
- * the swap frame like any other far card.
- */
-export function columnPitch(placements: readonly Placement[]): number {
-  let columns = 0
-  for (const placement of placements) columns = Math.max(columns, placement.column + 1)
-  if (columns < 2) return 0
-  let left = Number.POSITIVE_INFINITY
-  let right = Number.NEGATIVE_INFINITY
-  for (const placement of placements) {
-    if (placement.column === 0) left = Math.min(left, placement.x)
-    if (placement.column === columns - 1) right = Math.max(right, placement.x)
-  }
-  if (!Number.isFinite(left) || !Number.isFinite(right)) return 0
-  const pitch = (right - left) / (columns - 1)
-  return Number.isFinite(pitch) && pitch > 0 ? pitch : 0
-}
-
-/**
- * DOES THIS CARD LAND WITHIN ONE CELL OF WHERE IT WAS? The rebuild's second per-tile
- * question, and the one that draws the line between "the wall moved as a block" and
- * "the pack was rewritten under it".
- *
- * Both axes are the PACK's numbers, never a rect:
- *   horizontal — `|Δx| ≤ one column pitch` ({@link columnPitch}), i.e. the card moved at
- *                most one track sideways;
- *   vertical   — `|Δy| ≤ one row`, and a row is this card's own box plus the gutter: in a
- *                masonry column the next slot starts one `height + WALL_GAP` below, so
- *                that IS the row pitch of the card being placed.
- *
- * `TARGET_EPSILON_PX` of slack, because the second row of a two-column pack sits EXACTLY
- * one row below the first and a float comparison would answer "more than one" on it.
- */
-export function withinOneCell(a: Placement, b: Placement, pitch: number): boolean {
-  const horizontal = Math.abs(b.x - a.x)
-  const vertical = Math.abs(b.y - a.y)
-  const columnStep = Math.max(pitch, 1) + TARGET_EPSILON_PX
-  const rowStep = Math.max(a.height, b.height) + WALL_GAP + TARGET_EPSILON_PX
-  return horizontal <= columnStep && vertical <= rowStep
-}
-
-/**
- * WAS THIS CARD REARRANGED BY THE NEW PACK? The rebuild's one per-tile question, and
- * it is asked of the SLOT, never of the rectangle.
+ * DID THIS CARD CHANGE CELL? The rebuild's one per-tile question, and it is asked of
+ * the SLOT, never of the rectangle.
  *
  * The owner, 2026-11-22: «Первые четыре-пять фотографий блюрить не надо — они не
- * перестраиваются и остаются на месте». A column-count change (5 → 6 when the sidebar
- * folds) gives every card a new WIDTH, so a rectangle comparison answers "all of them"
- * and the whole wall blurs again — the complaint, not the fix. What he is describing
- * is the pack's own notion of a card staying put: `masonry.ts` places card `i` in
- * `column = i % columns` at that column's cursor `y`, so the row-major TOP ROW keeps
- * its column and its `y = 0` while every card below lands in a different column at a
- * different height.
+ * перестраиваются и остаются на месте». A toggle gives every card a new WIDTH — and,
+ * because a masonry card's height follows its width, a new `y` for everything below the
+ * top row too — so a rectangle comparison answers "all of them" and the whole wall blurs
+ * again: the complaint, not the fix. What he is describing is the pack's own notion of a
+ * card staying put, and since 2026-11-23 that notion is exactly one number:
  *
- * Hence: same `column` AND same `y` ⇒ not rearranged. Pure, total, and no DOM: both
- * numbers came out of the packer, so this needs no rect and no viewport.
+ *   `column` — `masonry.ts` places card `i` in `column = i % columns`. A pack packed at
+ *              the SAME track count gives every card the same `column` it had, and the
+ *              card's new box is its own cell grown: a reflow, not a rearrangement.
+ *
+ * `y` is deliberately NOT part of the question any more (it was until 2026-11-23).
+ * Including it made a pinned-count toggle answer "rearranged" for every row below the
+ * first — the wall went under the defocus for a pure size change, which is the one thing
+ * the reader is supposed to watch. Vertical order inside a column cannot change under a
+ * reflow (`index % columns` and the running cursor both preserve it), so `column` is
+ * sufficient as well as necessary: a card that keeps its column has kept its place.
+ *
+ * Pure, total, and no DOM: both numbers came out of the packer, so this needs no rect
+ * and no viewport.
  */
 export function rearrangedPlacement(a: Placement, b: Placement): boolean {
-  return a.column !== b.column || a.y !== b.y
+  return a.column !== b.column
 }
 
 function sameBox(a: Placement, b: Placement): boolean {
@@ -923,24 +851,6 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   /** The caller's re-pack, or the target unchanged when it has no opinion. */
   function refreshTargetOf(target: RebuildTarget): RebuildTarget {
     return options.refreshTarget?.(target) ?? target
-  }
-
-  /**
-   * Slot key → the endpoint of its ONE-CELL GLIDE, for the `leave` frame of a rebuild.
-   *
-   * `mergeRebuildSlots` decided which cards are the rigid block (`shiftTo`) and which take
-   * their box in the swap frame; this is that decision in the shape the `leave` patch
-   * needs, because `leave` renders the OLD slots (`fromSlots`) while the decision was made
-   * on the NEW ones (`nextSlots`). A card absent from this map is not gliding.
-   */
-  function shiftTargets(
-    next: readonly TransitionSlot[],
-  ): ReadonlyMap<number, { readonly x: number; readonly y: number }> {
-    const out = new Map<number, { readonly x: number; readonly y: number }>()
-    for (const slot of next) {
-      if (slot.shiftTo !== null) out.set(slot.key, slot.shiftTo)
-    }
-    return out
   }
 
   /**
@@ -1195,6 +1105,120 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
   }
 
   /**
+   * ONE REBUILD GESTURE, TWO TRIGGERS, ONE BRANCH — the beats themselves.
+   *
+   * Callers differ only in where the pack came from: `rebuildToTarget` has it in hand on
+   * the click (a sidebar toggle, from `useGridLayout.altPack`), `rebuild()` waits for the
+   * packer's commit (a density pick, a grid-mode pick, a cold wall). Everything after
+   * "here is the pack" is this function.
+   *
+   * ── THE BRANCH IS "WAS ANY CELL REASSIGNED?" ────────────────────────────────
+   * `changed` is now `column` alone (`rearrangedPlacement`), and a sidebar toggle cannot
+   * trip it: the toggled wall is packed with the track count it already wears, so every
+   * card keeps its column and its new box is its own cell grown — a card's height follows
+   * its width, so `y` moves too, and that is the reflow, not a rearrangement.
+   *
+   *   NOTHING CHANGED CELL — no `leave` at all. There is no defocus to ramp, no picture to
+   *   contract and no permutation to hide, so the gesture is ONE sharp leg: the boxes are
+   *   written with each card's old box still on it, and `morph` flies position and size
+   *   home together on `--gv-morph`. This is the owner's «карточки меняются на месте».
+   *
+   *   A CELL DID CHANGE — a density or mode pick, which genuinely permutes. `leave` ramps
+   *   the baked defocus on exactly the cards that changed cell, with nothing moving; then
+   *   the same one leg runs under it. That is not a second gesture, it is the same one
+   *   with a beat in front, and it exists because a permutation seen sharp is the
+   *   chessboard the owner rejected.
+   *
+   * ── AND THE WRITE, THE SETTLE AND THE RE-PACK ARE ALL ONE UNPAINTED FRAME ────
+   * `slots` is written first, then the caption strips of the toggled width are measured
+   * (`onSettled`, synchronous — it forces layout and must not be awaited across a
+   * macrotask), then `refreshTarget`/`syncPlacements` re-points the boxes. `nextTick()` is
+   * a microtask, so no paint can slip between them: the animation's `from` and `to` are
+   * both resolved on the frame it starts, which is why the re-pack moves the target
+   * WITHOUT moving a card the reader can see.
+   *
+   * The wall's HEIGHT is written on the same patch as the `morph` flip, never earlier: the
+   * `[data-phase='morph']` rule owns the transition, and a height written under `idle` is
+   * a jump the pager inherits.
+   */
+  async function playRebuild(
+    planned: readonly TransitionSlot[],
+    fromSlots: readonly TransitionSlot[],
+    wall: HTMLElement,
+    source: { readonly target: RebuildTarget | null; readonly packAtStart: readonly Placement[] },
+  ): Promise<void> {
+    const rebuilding = new Set(planned.filter((slot) => slot.changed).map((slot) => slot.key))
+    const wave = Math.max(0, options.waveMs?.() ?? 0)
+    const leaveWave = config.motion === 'deform' ? wave : 0
+
+    // 1 · LEAVE, AND ONLY IF SOMETHING WAS REARRANGED. The OLD pack, the OLD boxes, the
+    //     defocus going up on the cards that lost their cell — and nothing moving yet.
+    if (rebuilding.size > 0) {
+      slots.value = fromSlots.map((slot) => ({
+        ...slot,
+        ghostSrc: null,
+        blurSrc: rebuilding.has(slot.key) ? blurUrl(slot.item) : null,
+        enteredFrom: null,
+        changed: rebuilding.has(slot.key),
+      }))
+      phase.value = 'leave'
+      await nextTick()
+      await wait(config.rebuild.durations.leave + FRAME_MS + leaveWave)
+    }
+
+    // 2 · THE WRITE — the pack, every card still carrying `fromPlacement`, i.e. its old
+    //     box. No paint can land between this patch and the `morph` flip below (three
+    //     microtasks), so the cards are never seen at the new box un-inverted.
+    let worn = planned
+    slots.value = worn
+    await nextTick()
+
+    // 2a · THE SETTLE — the caption heights of the toggled width, read synchronously and
+    //      untransformed. Still no paint, so the pack that first paints is the measured
+    //      one and the wall does not earn a second, unexplained move 60 ms later.
+    options.onSettled?.()
+    await nextTick()
+
+    // 2b · THE RE-PACK. A target in hand is re-packed from the measured captions — one
+    //      chip that gains a line is 18 px — and the audit stays armed against the
+    //      refreshed numbers, not the original ones. The fallback path simply follows the
+    //      packer, which has committed by now.
+    let height: number
+    if (source.target === null) {
+      height = options.height.value
+      worn = syncPlacements(worn, options.placements.value)
+    } else {
+      const refreshed = refreshTargetOf(source.target)
+      if (refreshed !== source.target) {
+        awaiting = { target: refreshed, packAtStart: source.packAtStart }
+      }
+      height = refreshed.height
+      worn = syncPlacements(worn, refreshed.placements)
+    }
+    slots.value = worn
+
+    // 3 · MORPH — THE ONE LEG. Every card inverts its new rectangle to the old one
+    //     (`--gv-from-pos` + `--gv-from-shape`) and flies both home on `--gv-morph`; the
+    //     arrivals slide in from the wall's edge; the wall's height glides on the same
+    //     clock, which is what keeps the pager under a moving wall.
+    wallHeight.value = height
+    phase.value = 'morph'
+    await nextTick()
+    await wait(config.rebuild.durations.morph + FRAME_MS + wave)
+
+    // 4 · REVEAL, AND ONLY IF THERE IS A DEFOCUS TO CLEAR. With no blur on the wall there
+    //     is nothing to resolve, and holding the wall `inert` for another 200 ms after a
+    //     gesture that has visibly finished is a cost with no frame in it.
+    if (rebuilding.size > 0) {
+      phase.value = 'reveal'
+      await nextTick()
+      await wait(config.rebuild.durations.reveal + FRAME_MS + wave)
+    }
+
+    land(worn, shownPage, wall, source.target === null ? undefined : { height, precomputed: true })
+  }
+
+  /**
    * THE REBUILD — the wall answering its own box changing under it.
    *
    * ── THE PACK COMES FIRST, AND THAT IS THE 2026-11-22 REVISION ───────────────
@@ -1215,19 +1239,19 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
    * ── THE FOUR THINGS A REBUILD DOES NOT DO ───────────────────────────────────
    *   · it stamps NO ghost: the arriving picture is the outgoing one, so there is
    *     nothing to dissolve (`mergeRebuildSlots`);
-   *   · it FLIES NO POSITION IN `morph` — no `--gv-from-pos` is ever written from a
-   *     rebuild (`ui/GalleryGrid.vue`'s `tileStyle` gates it on `kind === 'page'`). A
-   *     card within one cell glides during `leave` (`shiftTo`); a farther one takes its
-   *     box in the swap frame, under full defocus;
-   *   · it does NOTHING to the PICTURE of a card that kept its slot (no defocus, no
-   *     contraction), though its box still takes whichever legs its delta earns;
+   *   · it does NOTHING to the PICTURE of a card that kept its cell (no defocus, no
+   *     contraction), though its box still travels and morphs;
+   *   · it never opens `leave` unless a card actually changed COLUMN in the pack: with
+   *     no cell reassigned there is nothing to hide, so the gesture is one sharp leg
+   *     (`playRebuild`);
    *   · it runs NO phases under `prefers-reduced-motion`: the pack is written in one
    *     frame, the settle runs, and the wall is at rest in the next.
    *
-   * WHAT IT DOES DO, AND WHAT THIS PASS EXISTS FOR: every card whose box changes morphs
-   * its SIZE across `morph` (`fromPlacement` → `--gv-from-shape` → `gv-box-shape`). The
-   * owner watched the demo and said «в демо нету трансформации, там тупо квадратики» —
-   * the real wall's cells change size, and that change is now on screen for 260 ms.
+   * WHAT IT DOES DO: every card whose box changes travels AND morphs its size in ONE
+   * animation across `morph` (`fromPlacement` → `--gv-from-pos` + `--gv-from-shape` →
+   * `gv-box-travel` + `gv-box-shape`). The owner watched the demo and said «в демо нету
+   * трансформации, там тупо квадратики» — the real wall's cells change size, and that
+   * change is the only thing on screen for 260 ms.
    */
   async function rebuild(target?: RebuildTarget): Promise<void> {
     if (busy.value) {
@@ -1301,70 +1325,16 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
 
     // 2 · THE SET — the new pack, with `changed` decided per card by
     //     `mergeRebuildSlots` and an entrance for the cards the reflow brought into
-    //     the frame. Written into the slots we are about to hold, but with the OLD
-    //     placements still in place: `leave` must run on the pack the reader is
-    //     looking at.
+    //     the frame. The flight itself is `playRebuild`'s, because a toggle and a
+    //     density pick are the same gesture with one branch in it.
     const nextSlots = mergeRebuildSlots(
       fromSlots,
       buildSlots(options.items.value, options.placements.value, false),
       options.frame?.() ?? null,
       config.rebuild.enter,
     )
-    const rebuilding = new Set(nextSlots.filter((slot) => slot.changed).map((slot) => slot.key))
-    const shifting = shiftTargets(nextSlots)
-    // The visible wave, read ONCE for the whole rebuild — the same number `fly()`
-    // reads and for the same reason: the resolve is staggered by the tile's rank
-    // (`calc(var(--gv-i) * var(--gv-step))`), so a phase that ends at its own duration
-    // leaves the last visible tiles still expanding, and the flip to `idle` snaps
-    // them. In `deform` the wave is long enough to govern `leave` as well.
-    const wave = Math.max(0, options.waveMs?.() ?? 0)
-    const leaveWave = config.motion === 'deform' ? wave : 0
 
-    // 3 · LEAVE — the SAME beat a page change opens with, on the rebuild's clock, for
-    //     the cards that were rearranged and for nobody else: those cards get the
-    //     baked defocus of the picture already on screen, ramped up by the stylesheet,
-    //     and a `data-changed` flag every other card on the wall does not carry. The
-    //     pack is untouched here, so nothing has moved yet.
-    slots.value = fromSlots.map((slot) => ({
-      ...slot,
-      ghostSrc: null,
-      blurSrc: rebuilding.has(slot.key) ? blurUrl(slot.item) : null,
-      // THE POSITION LEG'S ENDPOINT, stamped here because `leave` is the frame it runs
-      // on: the pack is still the OLD one, so `--gv-x`/`--gv-y` hold the box the reader
-      // is looking at and `--gv-to-pos` holds the box it glides to. `null` for a card
-      // that changes more than one cell — its position lands in the swap frame instead.
-      shiftTo: shifting.get(slot.key) ?? null,
-      enteredFrom: null,
-      changed: rebuilding.has(slot.key),
-    }))
-    phase.value = 'leave'
-    await nextTick()
-    await wait(config.rebuild.durations.leave + FRAME_MS + leaveWave)
-
-    // 4 · THE SWAP — the new pack, written under the defocus and BEFORE the phase
-    //     flips, so the settle below still reads an untransformed card. NO card is
-    //     handed a `fromPlacement`: the box it is leaving is not a place it flies
-    //     from, it is simply gone in this frame.
-    slots.value = nextSlots
-    await nextTick()
-    options.onSettled?.()
-    await nextTick()
-    const settled = syncPlacements(nextSlots, options.placements.value)
-    slots.value = syncPlacements(slots.value, options.placements.value)
-
-    // 5 · MORPH — every card sits in its new box; the arriving ones slide in from the
-    //     wall's edge; the wall's own height glides on the same clock.
-    wallHeight.value = options.height.value
-    phase.value = 'morph'
-    await nextTick()
-    await wait(config.rebuild.durations.morph + FRAME_MS + wave)
-
-    // 6 · REVEAL — the picture expands back and the defocus clears.
-    phase.value = 'reveal'
-    await nextTick()
-    await wait(config.rebuild.durations.reveal + FRAME_MS + wave)
-
-    land(settled, shownPage, wall)
+    await playRebuild(nextSlots, fromSlots, wall, { target: null, packAtStart })
   }
 
   /**
@@ -1377,19 +1347,20 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
    * window, so the first phase could not open until ~220-570 ms after the click.
    *
    * Here the target is `useGridLayout.altPack` — the same packer, already run for the
-   * width the wall is about to have — so `leave` opens in the CLICK'S OWN TICK and the
-   * swap writes that pack while the packer is still silent. Everything else is the
-   * gesture the reader already knows: the cards that lost their slot in the pack
-   * defocus where they stand, the ones within one cell glide with the panel, every box
-   * that changed morphs its size, and a card the reflow brings into the frame enters
-   * from the wall's nearest edge.
+   * width the wall is about to have, and packed at the LIVE track count — so the gesture
+   * opens in the CLICK'S OWN TICK and writes that pack while the packer is still silent.
+   * Everything else is the gesture the reader already knows: a card that lost its cell in
+   * the pack defocuses where it stands, every box travels and morphs together, and a card
+   * the reflow brings into the frame enters from the wall's nearest edge. On a toggle no
+   * card loses its cell at all, so the defocus and the `leave` beat simply do not happen
+   * — see `playRebuild`.
    *
    * ── WHAT REPLACES THE WAIT, AND WHY IT CANNOT BE A GUESS ────────────────────
    * The pack is precomputed from the observed width plus the sidebar's measured column,
    * which is exact arithmetic, but it is packed from the caption heights of the wall the
    * reader is LOOKING AT. Those re-wrap at the new width, so the target is re-packed
-   * once in the swap frame (`refreshTarget`, between the settle and the `morph` flip —
-   * two microtasks, no paint), and whatever still differs is measured at landing
+   * once before the `morph` flip (`refreshTarget`, between the settle and the phase flip
+   * — two microtasks, no paint), and whatever still differs is measured at landing
    * (`auditAgainstLive`) and adopted in ONE frame instead of a second gesture.
    *
    * ── AND NOTHING IS SYNCED AGAINST THE LIVE PACK MID-FLIGHT ──────────────────
@@ -1411,6 +1382,18 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       // AN INSTANT SWAP, and the wait for the packer is gone here too: no phase, no
       // defocus, no entrance, no `busy`. The reader asked for no motion, so the only
       // thing left is the layout — and it is known.
+      //
+      // ── AND THE GEOMETRY IS STILL FROZEN, WHICH IS NOT MOTION ─────────────────
+      // No `busy` and no phase, but the SAME lock: without it the packer keeps
+      // committing while the panel's box moves under it, and a commit whose width and
+      // whose handed-over column disagree publishes a pack that belongs to no width the
+      // reader can name. Measured with `prefers-reduced-motion: reduce` at 1440x900: one
+      // such commit put four tracks of 346px on the wall for ~100 ms before the correct
+      // five of 275.2 replaced it — an intermediate state, in the one mode that is
+      // supposed to have none. The lock makes the pack below the only pack on screen, and
+      // the release at the end publishes the observed width — measured, settled, agreement
+      // checked by the audit — exactly as `land()` does for an animated flight.
+      if (options.geometryLock !== undefined) options.geometryLock.value = true
       const first = refreshTargetOf(target)
       slots.value = buildSlots(options.items.value, first.placements, false)
       wallHeight.value = first.height
@@ -1420,7 +1403,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       const second = refreshTargetOf(first)
       slots.value = syncPlacements(slots.value, second.placements)
       wallHeight.value = second.height
+      if (options.geometryLock !== undefined) options.geometryLock.value = false
       auditAgainstLive()
+      // The observed pack is published by the release, in the same tick; adopting it is a
+      // no-op when the two agree and one frame of adjustment when they do not — the same
+      // pair `land()` runs for an animated flight. A packer that has not spoken yet leaves
+      // the audit open and this wall in the target's boxes, which are the ones on screen.
+      if (audit.value !== null && audit.value.agreed !== null) snap()
       return
     }
 
@@ -1442,64 +1431,8 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
       options.frame?.() ?? null,
       config.rebuild.enter,
     )
-    const rebuilding = new Set(nextSlots.filter((slot) => slot.changed).map((slot) => slot.key))
-    const shifting = shiftTargets(nextSlots)
-    const wave = Math.max(0, options.waveMs?.() ?? 0)
-    const leaveWave = config.motion === 'deform' ? wave : 0
 
-    // 2 · LEAVE — the same beat, on the same clock, for the same cards: only the ones
-    //     that lost their slot in the pack, and nothing moves yet.
-    //
-    slots.value = fromSlots.map((slot) => ({
-      ...slot,
-      ghostSrc: null,
-      blurSrc: rebuilding.has(slot.key) ? blurUrl(slot.item) : null,
-      // THE POSITION LEG'S ENDPOINT, stamped here because `leave` is the frame it runs
-      // on: the pack is still the OLD one, so `--gv-x`/`--gv-y` hold the box the reader
-      // is looking at and `--gv-to-pos` holds the box it glides to. `null` for a card
-      // that changes more than one cell — its position lands in the swap frame instead.
-      shiftTo: shifting.get(slot.key) ?? null,
-      enteredFrom: null,
-      changed: rebuilding.has(slot.key),
-    }))
-    phase.value = 'leave'
-    await nextTick()
-    await wait(config.rebuild.durations.leave + FRAME_MS + leaveWave)
-
-    // 3 · THE SWAP — the precomputed pack, written under the defocus and BEFORE the
-    //     phase flips, so the settle still reads an untransformed card. The wall's
-    //     height is written here rather than at `morph` because the position of every
-    //     card is already final: this is the one frame where both halves change.
-    let worn = nextSlots
-    slots.value = worn
-    wallHeight.value = target.height
-    await nextTick()
-    options.onSettled?.()
-    await nextTick()
-
-    // 3b · THE RE-PACK — the caption heights of the toggled width are now measured, and
-    //      this is the last unpainted frame before the swap becomes visible. Only the
-    //      boxes move; the flags were decided above and describe what `leave` showed.
-    const refreshed = refreshTargetOf(target)
-    if (refreshed !== target) {
-      awaiting = { target: refreshed, packAtStart }
-      worn = syncPlacements(worn, refreshed.placements)
-      slots.value = syncPlacements(slots.value, refreshed.placements)
-      wallHeight.value = refreshed.height
-    }
-
-    // 4 · MORPH — every card sits in its new box; the arrivals slide in from the wall's
-    //     edge; the wall's height glides on the same clock.
-    phase.value = 'morph'
-    await nextTick()
-    await wait(config.rebuild.durations.morph + FRAME_MS + wave)
-
-    // 5 · REVEAL — the picture expands back and the defocus clears.
-    phase.value = 'reveal'
-    await nextTick()
-    await wait(config.rebuild.durations.reveal + FRAME_MS + wave)
-
-    land(worn, shownPage, wall, { height: refreshed.height, precomputed: true })
+    await playRebuild(nextSlots, fromSlots, wall, { target, packAtStart })
   }
 
   /**
@@ -1549,10 +1482,6 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
           blurSrc: null,
           leaving: false,
           fromPlacement: null,
-          // The glide's endpoint goes with the rest of the flight state: at rest the
-          // card's position IS its placement, and a stale `--gv-to-pos` would be a
-          // second, older opinion about where it belongs.
-          shiftTo: null,
           enteredFrom: null,
           // The rebuild's per-tile flag goes with the rest of the flight state: a card
           // is not "being rebuilt" while the wall is at rest, and a stale `true` would

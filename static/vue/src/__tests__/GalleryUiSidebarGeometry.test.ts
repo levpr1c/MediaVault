@@ -174,12 +174,12 @@ describe('sidebar geometry · the desktop sidebar is a column, not an overlay', 
 
   it('animates `width` on the COLUMN, and never `width` on the card', () => {
     const column = desktopSidebarRules().find((b) => /transition/.test(b))!
-    expect(declaration(column, 'transition')).toMatch(/width\s+0\.35s/)
+    expect(declaration(column, 'transition')).toMatch(/width\s+0\.16s/)
 
     const panel = (/\.gv-panel\s*(?![\w-])[^{}]*\{([^}]*)\}/.exec(desktopSheet()) ?? [])[1] as string
     expect(declaration(panel, 'transition')).not.toMatch(/(^|[\s,])width\s/)
     // It transitions TRANSFORM instead — the collapse moves the card, not its box.
-    expect(declaration(panel, 'transition')).toContain('transform 0.35s')
+    expect(declaration(panel, 'transition')).toContain('transform 0.16s')
     expect(declaration(panel, 'width')).toBe('var(--gsb-panel-width)')
   })
 

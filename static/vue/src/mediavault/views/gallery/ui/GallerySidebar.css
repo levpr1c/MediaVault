@@ -60,6 +60,12 @@
    into the column as the column closes. A custom property is not animatable, so
    the class flip changes `--gsb-column` instantly and the `width` that reads it
    is what animates; that is the same mechanism the pre-overlay version of this
+   160 мс, не 350 (владелец, 2026-11-22: «она заторможенная»). Прежние 350 мс
+   читались как медленные сами по себе, а together с 200-мс дебаунсом стены давали
+   ~550 мс до перестройки — полсекунды, в которые не происходит ничего. Теперь
+   панель проезжает за 160, стена ждёт 90 (`debounceMs` в `GalleryGrid.vue`) и
+   пересчитывается под затемнением `data-rebuild`.
+
    file used, and it is why the transition below is on `width` and not on the
    variable.
 
@@ -75,7 +81,7 @@
   min-width: 0;
   width: var(--gsb-column);
   pointer-events: none;
-  transition: width 0.35s var(--ease-out);
+  transition: width 0.16s var(--ease-out);
 }
 
 /* ---------- toggle ----------
@@ -279,12 +285,12 @@
   opacity: 1;
   visibility: hidden;
   transition:
-    transform 0.35s var(--ease-out),
-    opacity 0.35s var(--ease-out),
+    transform 0.16s var(--ease-out),
+    opacity 0.16s var(--ease-out),
     background-color 0.25s,
     box-shadow 0.3s,
     border-color 0.3s,
-    visibility 0s linear 0.35s;
+    visibility 0s linear 0.16s;
 }
 
 /* Expanding: `visibility` lands with no delay, so the panel is already visible
@@ -295,7 +301,7 @@
 }
 
 /* ---------- the desktop collapse ----------
-   TWO halves of one gesture, both on the same 0.35s curve, and they are the two
+   TWO halves of one gesture, both on the same 0.16s curve, and they are the two
    halves of this file's whole contract:
 
 1. the column's `width` animates from 276px to 0, which is what hands the wall

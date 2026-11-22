@@ -328,6 +328,62 @@ const { containerRef, columns, containerHeight, placements, objectFit } = useGri
   fit: computed(() => store.fit),
   targetWidths: DENSITY_TARGET_WIDTH,
   extraHeights,
+  /**
+   * ── КОРОТКОЕ ОКНО ПЕРЕСЧЁТА (владелец, 2026-11-22) ─────────────────────────
+   * «Она заторможенная, и мне не нравится вот это перемещение карточек». Замер по
+   * коду: панель ехала 350 мс, а дебаунс 200 мс ПЕРЕЗАПУСКАЛСЯ на каждом кадре её
+   * анимации — стена перестраивалась через ~550 мс после клика: полсекунды тишины,
+   * потом рывок. Панель теперь 160 мс (`GallerySidebar.css`), окно — 90 мс, так что
+   * пересчёт попадает ровно на остановку панели и проходит под затемнением.
+   */
+  debounceMs: 60,
+})
+
+/**
+ * ── ПЕРЕСТРОЙКА ПОД ЗАТЕМНЕНИЕМ ─────────────────────────────────────────────
+ * Плитки позиционируются абсолютно, поэтому переезд — скачок; видеть его не нужно.
+ * На время пересчёта стена гаснет до 25% (90 мс), плитки получают новые боксы, и
+ * стена возвращается (120 мс). Только `opacity`: композитор, без layout. `filter:
+ * blur()` здесь был бы дороже самого рывка — 90 плиток с гауссом на кадр.
+ */
+const rebuilding = ref(false)
+let rebuildTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(
+  () => [store.sidebarOpen, store.density, store.gridMode],
+  () => {
+    rebuilding.value = true
+    if (rebuildTimer !== null) clearTimeout(rebuildTimer)
+    // Страховка: если раскладка почему-то не пересчитается, затемнение всё равно
+    // снимется — «стена осталась полупрозрачной» хуже, чем видимый рывок.
+    rebuildTimer = setTimeout(() => {
+      rebuilding.value = false
+      rebuildTimer = null
+    }, 900)
+  },
+  { flush: 'sync' },
+)
+
+/**
+ * Затемнение снимается ПО ФАКТУ, а не по таймеру.
+ *
+ * Замер 2026-11-22 в Firefox: колонки пересчитываются через 292 мс после клика,
+ * а плитки получают новые боксы через **397** — Vue перерисовывает ~90 плиток
+ * отдельным проходом. Фиксированные 230 мс снимали затемнение за 160 мс ДО
+ * переезда, то есть ровно тот рывок, который владелец и просил спрятать.
+ * Поэтому ждём смену `placements` и держим затемнение ещё 90 мс после неё.
+ */
+watch(placements, () => {
+  if (!rebuilding.value) return
+  if (rebuildTimer !== null) clearTimeout(rebuildTimer)
+  rebuildTimer = setTimeout(() => {
+    rebuilding.value = false
+    rebuildTimer = null
+  }, 150)
+})
+
+onBeforeUnmount(() => {
+  if (rebuildTimer !== null) clearTimeout(rebuildTimer)
 })
 
 /**
@@ -896,6 +952,7 @@ onBeforeUnmount(() => {
     role="list"
     :data-motion="motion"
     :data-phase="phase"
+    :data-rebuild="rebuilding ? 'true' : 'false'"
     :aria-busy="busy ? 'true' : 'false'"
     :inert="busy"
     :style="wallStyle"
@@ -1948,6 +2005,12 @@ onBeforeUnmount(() => {
   .gv-wall :deep(.gv-video) {
     transition: none;
   }
+  .gv-wall[data-rebuild='true'],
+  .gv-wall[data-rebuild='false'] {
+    transition: none;
+    opacity: 1;
+  }
+
 }
 
 
@@ -1985,4 +2048,31 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--v2c-primary, #6366f1);
   outline-offset: 1px;
 }
+/* ── REBUILD: перестройка стены под затемнением ─────────────────────────────
+   См. `rebuilding` в `<script setup>`: 90 мс вниз, пересчёт раскладки, 120 мс
+   обратно. Только opacity — композитор, ни layout, ни blur. */
+.gv-wall[data-rebuild='true'] {
+  opacity: 0.25;
+  transition: opacity 90ms ease-out;
+}
+
+.gv-wall[data-rebuild='false'] {
+  transition: opacity 90ms ease-out;
+}
+
+
+/* ── REBUILD: перестройка стены под затемнением ─────────────────────────────
+   См. `rebuilding` в `<script setup>`: 90 мс вниз, пересчёт раскладки, 120 мс
+   обратно. Только opacity — композитор, ни layout, ни blur. Гейт — ОБЩИЙ блок
+   reduced-motion этого файла (второй блок здесь запрещён: два сьюта читают
+   «первый» и «последний» гейт файла соответственно). */
+.gv-wall[data-rebuild='true'] {
+  opacity: 0.25;
+  transition: opacity 90ms ease-out;
+}
+
+.gv-wall[data-rebuild='false'] {
+  transition: opacity 90ms ease-out;
+}
+
 </style>

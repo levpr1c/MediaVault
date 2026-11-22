@@ -244,7 +244,7 @@ describe('accessibility floor · the collapsed sidebar leaves the tab order', ()
     expect(panel).not.toBe('')
     expect(panel).toMatch(/visibility\s*:\s*hidden/)
     expect(declaration(panel, 'display')).toBeNull()
-    expect(panel).toMatch(/visibility\s+0s\s+linear\s+0\.35s/)
+    expect(panel).toMatch(/visibility\s+0s\s+linear\s+0\.16s/)
   })
 
   it('the open state flips it back to visible with no delay', () => {
@@ -341,11 +341,11 @@ describe('accessibility floor · the sidebar is a column beside the wall, and th
     // translated, never resized. The width is on the COLUMN, and it is supposed to
     // be there — that is what hands the wall its 260px back.
     const column = rule('.gv-sidebar')
-    expect(declaration(column, 'transition')).toMatch(/width\s+0\.35s/)
+    expect(declaration(column, 'transition')).toMatch(/width\s+0\.16s/)
 
     const motion = declaration(rule('.gv-panel'), 'transition')
-    expect(motion).toMatch(/transform\s+0\.35s\s+var\(--ease-out\)/)
-    expect(motion).toMatch(/opacity\s+0\.35s\s+var\(--ease-out\)/)
+    expect(motion).toMatch(/transform\s+0\.16s\s+var\(--ease-out\)/)
+    expect(motion).toMatch(/opacity\s+0\.16s\s+var\(--ease-out\)/)
     // The regression this row is here for: an animating width ON THE CARD is what
     // squeezes a 14px-radius card through zero. Asserted on the TRANSITION VALUE,
     // not on the whole rule — the panel legitimately has a 20px padding, and a

@@ -432,21 +432,85 @@ async def test_unknown_keeps_the_row_in_the_queue_and_writes_gap(media_files, mo
     assert status['errors'] == 0
 
 
-async def test_registry_beats_the_new_model(media_files, monkeypatch):
-    """Тег сильнее модели (решение владельца 2026-11-14) — и на новом пути тоже."""
+async def test_registry_is_confirmed_when_the_model_agrees(media_files, monkeypatch):
+    """Шаг проверки (2026-11-22): тег сработал, модель ТОЖЕ говорит r18 → explicit.
+
+    Порядок «реестр первым» остался, но из непогрешимого он стал подтверждаемым:
+    модель теперь спрашивают и на тег-строках, кроме непроверяемых тегов.
+    """
     _seed([('4.jpg', 'nude', 'art', '', '')])
     monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}4.jpg', 'nude', 'art')]))
     _model_ok(monkeypatch)
+    monkeypatch.setattr(rating_model, 'classify_file',
+                        lambda _p: _verdict('r18', 0.91, 0.7))
 
-    def _explode(*_a, **_kw):
-        raise AssertionError('the tag registry must win before the model runs')
+    await job.start(limit=0, mode='model', force=True, trigger='manual')
+    await job._task
+
+    stored = _stored('4.jpg')
+    assert stored['rating'] == 'explicit'
+    # raw3 пишется: теперь мы ЗНАЕМ, что сказала модель, и это часть вердикта.
+    assert stored['raw3'] == 'r18'
+
+
+async def test_registry_is_overruled_when_model_and_detector_see_nothing(media_files, monkeypatch):
+    """Тег врёт, модель говорит r15, детектор молчит → sensitive, а не explicit.
+
+    Именно эти строки владелец и просил открыть: 72 из 538, где реестр решал
+    в одиночку и оба других источника не подтверждали (`topless` рядом с
+    `clothed`, `pussy` рядом с `clothed`).
+    """
+    _seed([('5.jpg', 'topless,clothed', 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}5.jpg', 'topless,clothed', 'art')]))
+    _model_ok(monkeypatch)
+    monkeypatch.setattr(rating_model, 'classify_file',
+                        lambda _p: _verdict('r15', 0.82, 0.7))
+
+    await job.start(limit=0, mode='model', force=True, trigger='manual')
+    await job._task
+
+    stored = _stored('5.jpg')
+    assert stored['rating'] == 'sensitive'
+    assert stored['raw3'] == 'r15'
+
+
+async def test_registry_stands_when_the_model_is_undecided(media_files, monkeypatch):
+    """Модель не решилась (`unknown`) → реестр сильнее нерешительности, как и был."""
+    _seed([('6.jpg', 'nude', 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}6.jpg', 'nude', 'art')]))
+    _model_ok(monkeypatch)
+    monkeypatch.setattr(rating_model, 'classify_file',
+                        lambda _p: _verdict(None, 0.5, 0.05, reason='unknown'))
+
+    await job.start(limit=0, mode='model', force=True, trigger='manual')
+    await job._task
+
+    stored = _stored('6.jpg')
+    assert stored['rating'] == 'explicit'
+
+
+async def test_through_clothing_tag_skips_the_verification(media_files, monkeypatch):
+    """Тег СКВОЗЬ ОДЕЖДУ проверить нечем: модель не зовут вовсе.
+
+    `nipples_visible_through_clothing` описывает состояние одежды — кожи не
+    видно, детектор промолчит, модель скажет r15. Если пустить такой тег через
+    проверку, правило отменит само себя и файл откроется. Поэтому он в
+    `VERIFICATION_IMMUNE_TAGS` и решает сам (просьба владельца 2026-11-22).
+    """
+    tags = 'nipples_visible_through_clothing,3d'
+    _seed([('7.jpg', tags, 'art', '', '')])
+    monkeypatch.setattr(job, '_load_rows', _rows_of([(f'{_PREFIX}7.jpg', tags, 'art')]))
+    _model_ok(monkeypatch)
+
+    def _explode(_p):
+        raise AssertionError('непроверяемый тег не должен звать модель')
 
     monkeypatch.setattr(rating_model, 'classify_file', _explode)
 
     await job.start(limit=0, mode='model', force=True, trigger='manual')
     await job._task
 
-    stored = _stored('4.jpg')
+    stored = _stored('7.jpg')
     assert stored['rating'] == 'explicit'
     assert stored['raw3'] is None
 

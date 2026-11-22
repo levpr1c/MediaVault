@@ -76,7 +76,10 @@ RATING_EXPLICIT = 'explicit'
 #: `SUGGESTIVE_TAGS` удалён, а обнажённость дописана вариантами боорного словаря.
 #: 3 — в тот же день: владелец вычел `yuri` и `bondage` (ориентация и верёвки
 #: сами по себе не обнажённость, а `nude`/`bandage` рядом с ними обычно есть).
-REGISTRY_VERSION = 3
+#: 4 — 2026-11-22: добавлены `*_visible_through_clothing` и `erect_nipples`
+#: (случай владельца «соски выпирают из одежды»), и заведён
+#: `VERIFICATION_IMMUNE_TAGS` — список для шага проверки моделью.
+REGISTRY_VERSION = 4
 
 #: Явное порно: база классификатора плюс то, что реально встречается в корпусе.
 #: Вычтены по решению владельца (2026-11-16): `dildo`, `ahegao` и `bondage` —
@@ -97,10 +100,43 @@ EXPLICIT_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo', 'bondage'}) | 
     'nude_male', 'naked_male', 'topless', 'topless_female', 'bottomless',
     'no_panties', 'nipples', 'breasts_out', 'exposed_breasts', 'bare_breasts',
     'pussy', 'spread_pussy',
+    # ── обнажённость СКВОЗЬ одежду (владелец, 2026-11-22) ────────────────────
+    # «когда соски выпирают сильно из одежды»: 28 и 7 живых строк, из них 26 и 6
+    # уже были explicit по другим токенам — правило закрывает остаток.
+    'nipples_visible_through_clothing', 'areolae_visible_through_clothing',
+    'erect_nipples',
     # ── гениталии крупным планом ────────────────────────────────────────────
     'erection', 'erect_penis', 'big_penis', 'huge_penis', 'large_penis',
     'veiny_penis',
 })
+
+
+#: Токены, которые МОДЕЛЬ ПРОВЕРИТЬ НЕ МОЖЕТ, и потому проверка их не касается.
+#:
+#: `*_visible_through_clothing` описывает состояние ОДЕЖДЫ: обнажённой кожи на
+#: кадре нет, значит классификатор увидит `safe`/`r15` и детектор промолчит — не
+#: потому что тег врёт, а потому что смотреть не на что. Ровно поэтому владелец и
+#: просил их закрывать тегом (2026-11-22): «видно соски, но я не хочу добавлять
+#: тег nipples». Если пустить их через шаг проверки, правило отменило бы само
+#: себя, поэтому они в этом списке и реестр для них остаётся последним словом.
+VERIFICATION_IMMUNE_TAGS: frozenset[str] = frozenset({
+    'nipples_visible_through_clothing',
+    'areolae_visible_through_clothing',
+    'erect_nipples',
+})
+
+
+def is_verification_immune(tags: str | list[str] | tuple[str, ...] | None) -> bool:
+    """Сработали ТОЛЬКО непроверяемые токены? Тогда проверку моделью не зовём.
+
+    True — если среди сработавших явных токенов есть хотя бы один из
+    :data:`VERIFICATION_IMMUNE_TAGS` И нет ни одного обычного: иначе обычный токен
+    (например `nude`) всё равно подлежит проверке, а он тут сильнее.
+    """
+    fired = tag_tokens(tags) & EXPLICIT_TAGS
+    if not fired:
+        return False
+    return bool(fired & VERIFICATION_IMMUNE_TAGS) and not (fired - VERIFICATION_IMMUNE_TAGS)
 
 
 def tag_tokens(tags: str | list[str] | tuple[str, ...] | None) -> set[str]:

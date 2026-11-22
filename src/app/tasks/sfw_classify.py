@@ -264,9 +264,47 @@ async def _classify_row(abs_path: str, tags: str, kind: str, use_model: bool) ->
         return result, MODEL_NAME
     registry = nsfw_tags.rating_for_tags(tags)
     if registry:
-        # Тег сильнее модели: вердикт, но без 3-классового сырого значения и без
-        # уверенности (score 1.0 у реестра означает «термин найден», а не
-        # вероятность — см. `sfw_classify.classify_tags`).
+        # ── ШАГ ПРОВЕРКИ (владелец, 2026-11-22) ──────────────────────────────
+        # «Если модель может по этому тегу проверить — пускай проверяет».
+        # Реестр остаётся ПЕРВЫМ и по-прежнему сильнее нерешительности модели;
+        # он перестаёт быть непогрешимым только там, где и модель, и детектор
+        # говорят «ничего не вижу». Замер на живой базе: из 538 строк, решённых
+        # только реестром, такое совпадение случается в 72 (13.4%) — и это ровно
+        # те случаи, где тег противоречит сам себе (`topless` рядом с `clothed`).
+        #
+        # Исключение — теги СКВОЗЬ ОДЕЖДУ: их проверить нечем (кожи на кадре нет),
+        # поэтому они пропускают проверку и решают сами (см. `nsfw_tags`).
+        if nsfw_tags.is_verification_immune(tags):
+            return {
+                'rating': registry,
+                'score': 1.0,
+                'source': sfw_classify.SOURCE_TAGS,
+                'reason': sfw_classify.REASON_REGISTRY,
+            }, MODEL_NAME_ART
+        verified = await asyncio.to_thread(rating_model.classify_file, abs_path)
+        label = verified.get('label')
+        forced = bool((verified.get('region') or {}).get('hit'))
+        if label == 'r18' or forced:
+            # Реестр подтверждён — второй подписью модели или детектора.
+            return {
+                'rating': registry,
+                'rating3': label if label in rating_model.RATING3_LABELS else None,
+                'score': verified.get('score'),
+                'gap': verified.get('gap'),
+                'source': sfw_classify.SOURCE_TAGS,
+                'reason': sfw_classify.REASON_REGISTRY_CONFIRMED,
+            }, MODEL_NAME_ART
+        if label in ('safe', 'r15'):
+            # Реестр опровергнут: ни модель, ни детектор обнажённости не видят.
+            return {
+                'rating': rating_model.to_rating(label),
+                'rating3': label,
+                'score': verified.get('score'),
+                'gap': verified.get('gap'),
+                'source': sfw_classify.SOURCE_MODEL,
+                'reason': sfw_classify.REASON_REGISTRY_OVERRULED,
+            }, MODEL_NAME_ART
+        # Модель не решилась — реестр сильнее нерешительности, как и раньше.
         return {
             'rating': registry,
             'score': 1.0,

@@ -72,6 +72,10 @@ _EXPLICIT_HINTS: frozenset[str] = nsfw_tags.EXPLICIT_TAGS
 
 #: `reason` в результате, когда рейтинг пришёл из реестра, а не из модели.
 REASON_REGISTRY = 'registry'
+#: Реестр сработал, и модель (или детектор) это подтвердили — шаг проверки.
+REASON_REGISTRY_CONFIRMED = 'registry_confirmed'
+#: Реестр сработал, но модель и детектор обнажённости не видят — вердикт понижен.
+REASON_REGISTRY_OVERRULED = 'registry_overruled'
 
 # ── Состояние рантайма (загружается лениво, один раз на процесс) ─────────────
 

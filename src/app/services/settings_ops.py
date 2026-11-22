@@ -206,6 +206,11 @@ def apply_settings_update(data: dict[str, Any], *, is_admin: bool) -> dict[str, 
         applied.append(k)
     if 'deployment' in data:
         s['deployment'] = data['deployment'] if data['deployment'] in _SETUP_DEPLOYMENT_MODES else 'personal'
+        # `session_https_only` — производное от deployment (config.load_settings),
+        # а `s` пришёл из load_settings уже с флагом ПРЕЖНЕГО режима; ниже словарь
+        # пишется целиком, так что без пересчёта settings.json заморозил бы его и
+        # вывод перестал бы действовать (cookie без `Secure` на публичной установке).
+        s['session_https_only'] = s['deployment'] == 'public'
     eff_in: dict[str, Any] = dict(data)
     if 'effects_level' in data:
         level = _coerce_int(data['effects_level'], 'effects_level', rejected)

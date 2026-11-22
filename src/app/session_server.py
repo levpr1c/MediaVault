@@ -1,7 +1,8 @@
 """Серверные сессии: непрозрачный токен в cookie, состояние в таблице `sessions`.
 
 Экспорт: ServerSession, ServerSessionMiddleware,
-         SESSION_COOKIE, SESSION_TTL_SECONDS, row_id_for
+         SESSION_COOKIE, SESSION_TTL_SECONDS, row_id_for,
+         invalidate_user_sessions
 
 Зачем. До этой правки состояние сессии целиком ехало в подписанной cookie
 (`starlette.middleware.sessions.SessionMiddleware`): клиент видел
@@ -260,6 +261,27 @@ async def _delete_row(row_id: str) -> None:
     async with get_async_session() as session:
         await session.execute(text('DELETE FROM sessions WHERE id = :id'), {'id': row_id})
         await session.commit()
+
+
+async def invalidate_user_sessions(user_id: int) -> int:
+    """Удалить ВСЕ серверные сессии пользователя; вернуть число удалённых строк.
+
+    Авторитет (`role` и `user_id`) — это снимок в `data` строки `sessions`,
+    сделанный при логине; `require_admin` читает его из сессии, а не из БД.
+    Поэтому смена роли/пароля/2FA или удаление аккаунта обязана стирать строки
+    цели: иначе старый снимок живёт до истечения TTL (сутки) и сохраняет
+    прежние права. `user_id` здесь — настоящая колонка `sessions.user_id`
+    (копия `data['user_id']`), поэтому pending-2FA строки (`user_id IS NULL`)
+    не затрагиваются, и это правильно.
+    """
+    async with get_async_session() as session:
+        result = await session.execute(
+            text('DELETE FROM sessions WHERE user_id = :uid'), {'uid': user_id}
+        )
+        deleted = result.rowcount if result.rowcount and result.rowcount > 0 else 0
+        await session.commit()
+    log.info('user sessions invalidated', user_id=user_id, deleted=deleted)
+    return deleted
 
 
 async def _insert_row(

@@ -6,11 +6,15 @@ their own deliberately token-less `TestClient` for the rejection cases, because
 that is what a cross-origin page can produce: a request with no custom header.
 """
 
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import ensure_session_secret
+from app.auth import _invalidate_users_cache
+from app.config import _DB_PATH, ensure_session_secret
 from app.csrf import (
+    BOOTSTRAP_PATHS,
     CSRF_COOKIE,
     CSRF_HEADER,
     EXEMPT_PATHS,
@@ -121,7 +125,13 @@ def test_second_factor_step_is_exempt(raw_client):
 
 
 def test_setup_flow_is_outside_the_check(raw_client):
-    """`POST /setup` is not under /api/ — it must reach the route (303 → /login), not 403."""
+    """`POST /setup` carries no token by design — but it is not open either.
+
+    A request with neither `Origin` nor `Sec-Fetch-Site` is not a browser
+    (curl, a setup script, this TestClient), so it still reaches the route:
+    303 → /login here because conftest already seeded a user. The cross-origin
+    cases, which is what a hostile page can produce, are asserted below.
+    """
     resp = raw_client.post('/setup', json={'username': 'god', 'password': '12345678'}, follow_redirects=False)
     assert resp.status_code == 303
     assert resp.headers['location'] == '/login'
@@ -163,6 +173,169 @@ def test_second_factor_siblings_are_not_exempt_by_prefix(raw_client, path):
     raw_client.get('/api/auth_status')  # installs the signed `csrf` cookie
     resp = raw_client.post(path, json={})
     assert resp.status_code == 403, f'{path} reached auth, not CSRF: {resp.status_code} {resp.text}'
+    assert resp.json() == {'error': 'csrf_failed'}
+
+
+# ── 2b. Bootstrap paths outside /api/ ──────────────────────
+#
+# `POST /setup` создаёт первого god-аккаунта и НЕ может требовать токен: страницу
+# отдают до появления сессии. Поэтому решение принимается по same-origin
+# evidence — `Origin` / `Sec-Fetch-Site`, которые браузер ставит сам.
+#
+# `/setup` работает только при нуле пользователей, а conftest seed-ит admin,
+# поэтому тестам нужен снимок `users` → DELETE → восстановление. Паттерн взят
+# из tests/test_setup.py: DROP TABLE запрещён правилом проекта.
+
+
+def _users_snapshot() -> list[tuple]:
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        return conn.execute(
+            'SELECT username, password_hash, role, permissions, created_at FROM users'
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def _users_usernames() -> list[str]:
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        return [row[0] for row in conn.execute('SELECT username FROM users').fetchall()]
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def empty_users():
+    """Ноль пользователей на время теста — вход в `/setup` открыт."""
+    rows = _users_snapshot()
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute('DELETE FROM users')
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate_users_cache()
+    yield
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute('DELETE FROM users')
+        conn.executemany(
+            'INSERT INTO users (username, password_hash, role, permissions, created_at) '
+            'VALUES (?, ?, ?, ?, ?)',
+            rows,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate_users_cache()
+
+
+#: Полное тело, которое СОЗДАЛО бы god-аккаунт, если бы guard не сработал.
+_ATTACKER_SETUP = {'username': 'attacker', 'password': 'attackerpass', 'deployment': 'personal'}
+
+
+def test_bootstrap_path_list_is_exact():
+    """Только `/setup`, и никаких хвостовых слэшей: иначе правило станет префиксом."""
+    assert set(BOOTSTRAP_PATHS) == {'/setup'}
+    for path in BOOTSTRAP_PATHS:
+        assert not path.endswith('/')
+        assert not path.startswith('/api/')
+
+
+def test_cross_origin_setup_post_is_403_and_creates_nobody(raw_client, empty_users):
+    """`<form method=post enctype=text/plain action=http://victim/setup>` — вот это.
+
+    `request.json()` в хендлере не смотрит на Content-Type, так что text/plain
+    тело разбирается как JSON. Без guard'а аккаунт был бы создан атакующему,
+    и настоящий владелец получил бы `already_setup` навсегда.
+    """
+    resp = raw_client.post(
+        '/setup',
+        content=b'{"username":"attacker","password":"attackerpass"}',
+        headers={'Origin': 'https://evil.example', 'Content-Type': 'text/plain'},
+    )
+    assert resp.status_code == 403
+    assert resp.json() == {'error': 'csrf_failed'}
+    assert _users_usernames() == [], 'guard must reject BEFORE the handler writes a god account'
+
+
+def test_cross_site_fetch_metadata_is_403(raw_client, empty_users):
+    """`Origin` от чужой страницы + `Sec-Fetch-Site: cross-site` — двойное доказательство."""
+    resp = raw_client.post(
+        '/setup',
+        json=_ATTACKER_SETUP,
+        headers={'Origin': 'https://evil.example', 'Sec-Fetch-Site': 'cross-site'},
+    )
+    assert resp.status_code == 403
+    assert resp.json() == {'error': 'csrf_failed'}
+    assert _users_usernames() == []
+
+
+def test_cross_site_without_origin_is_403(raw_client, empty_users):
+    """`Sec-Fetch-Site` есть, `Origin` нет — всё равно чужой инициатор, не «не-браузер»."""
+    resp = raw_client.post('/setup', json=_ATTACKER_SETUP, headers={'Sec-Fetch-Site': 'cross-site'})
+    assert resp.status_code == 403
+    assert resp.json() == {'error': 'csrf_failed'}
+    assert _users_usernames() == []
+
+
+def test_null_origin_is_403(raw_client, empty_users):
+    """`Origin: null` (sandboxed iframe / file://) не совпадает ни с каким origin."""
+    resp = raw_client.post('/setup', json=_ATTACKER_SETUP, headers={'Origin': 'null'})
+    assert resp.status_code == 403
+    assert resp.json() == {'error': 'csrf_failed'}
+    assert _users_usernames() == []
+
+
+def test_same_origin_origin_header_passes_the_guard(raw_client, empty_users):
+    """Свой origin проходит guard и падает уже на валидации хендлера (400), не на CSRF."""
+    resp = raw_client.post(
+        '/setup',
+        json={'username': 'god', 'password': 'short'},  # <8 символов → invalid_input
+        headers={'Origin': 'http://testserver'},
+    )
+    assert resp.status_code == 400
+    assert resp.json() == {'error': 'invalid_input'}
+
+
+@pytest.mark.parametrize('fetch_site', ['same-origin', 'none'])
+def test_sec_fetch_site_alone_passes_the_guard(raw_client, empty_users, fetch_site):
+    """Современный браузер шлёт `Sec-Fetch-Site` и без `Origin`."""
+    resp = raw_client.post(
+        '/setup',
+        json={'username': 'god', 'password': 'short'},
+        headers={'Sec-Fetch-Site': fetch_site},
+    )
+    assert resp.status_code == 400
+    assert resp.json() == {'error': 'invalid_input'}
+
+
+def test_no_origin_and_no_fetch_site_passes_the_guard(raw_client, empty_users):
+    """curl / setup-скрипт / тестовый клиент: браузерных заголовков нет вовсе."""
+    resp = raw_client.post('/setup', json={'username': 'god', 'password': 'short'})
+    assert resp.status_code == 400
+    assert resp.json() == {'error': 'invalid_input'}
+
+
+def test_get_setup_is_untouched_by_the_bootstrap_rule(raw_client, empty_users):
+    """Решает МЕТОД: чтение страницы setup не гейтится даже с чужим `Origin`."""
+    resp = raw_client.get('/setup', headers={'Origin': 'https://evil.example'})
+    assert resp.status_code == 200
+
+
+def test_bootstrap_rule_does_not_open_any_api_path(raw_client):
+    """Same-origin `Origin` не заменяет токен под `/api/`: правило точечное.
+
+    Это регрессия на саму форму фикса — соблазн «принять `Origin` вместо
+    токена» разом открыл бы все мутации API.
+    """
+    raw_client.get('/api/auth_status')  # cookie установлена, заголовка нет
+    resp = raw_client.post(
+        '/api/logout',
+        headers={'Origin': 'http://testserver', 'Sec-Fetch-Site': 'same-origin'},
+    )
+    assert resp.status_code == 403
     assert resp.json() == {'error': 'csrf_failed'}
 
 

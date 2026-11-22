@@ -109,6 +109,12 @@ async def setup_submit(request: Request):
 
     s = load_settings()
     s['deployment'] = deployment
+    # `load_settings` материализовал `session_https_only` для ПРЕЖНЕГО режима
+    # (на первом запуске — 'personal'), а ниже словарь сохраняется целиком.
+    # Пересчитываем флаг вместе с deployment, иначе setup публичной установки
+    # запишет False в settings.json и он навсегда перекроет вывод: cookie поедет
+    # без `Secure`. Флаг — производное от deployment (config.load_settings).
+    s['session_https_only'] = deployment == 'public'
     media_dir = str(data.get('media_dir') or '').strip()
     if media_dir:
         s['media_dir'] = os.path.expanduser(media_dir)

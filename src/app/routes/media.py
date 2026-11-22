@@ -60,6 +60,13 @@ REFERER_MAP = {
 # ── SSRF hardening (R1b) ──
 _MAX_REDIRECTS = 5
 
+# ── External media proxy (`/api/media?path=http…`) ──
+# The MOST bytes one proxied external object may put in this process's RAM.
+# Enforced while streaming (routes/media.py `_read_bounded`), never by a slice
+# applied after the fact: `content[:cap]` on a fully read body bounded nothing.
+_EXTERNAL_PROXY_MAX_BYTES = 10 * 1024 * 1024
+_EXTERNAL_PROXY_CHUNK_BYTES = 64 * 1024
+
 # ── Danbooru CDN display proxy ──
 # Browser <img> bytes bypass the server-side outbound proxy, and cdn.donmai.us
 # is IP-blocked for direct clients — so Danbooru card/lightbox images go
@@ -127,7 +134,36 @@ def _cdn_cap_for_content_type(content_type: str) -> int:
 
 
 class _BlockedAddressError(httpx.HTTPError):
-    """Raised when a proxy target resolves to a private/multicast/loopback address."""
+    """Raised when a proxy target resolves to a non-global (not publicly routable) address."""
+
+
+class _UpstreamTooLargeError(httpx.HTTPError):
+    """Upstream declared a body above the proxy cap — refused before a single byte is read."""
+
+
+class _BoundedUpstream:
+    """Snapshot of one upstream response whose body is capped at construction time.
+
+    The previous code returned a live ``httpx.Response`` and sliced ``.content``
+    in the caller, i.e. only AFTER the whole object (a multi-GB CDN file
+    included) had been materialised in RAM. This type cannot hold more than
+    ``_EXTERNAL_PROXY_MAX_BYTES``, so the limit holds on every path.
+    """
+
+    __slots__ = ('status_code', 'headers', 'content', 'reason_phrase')
+
+    def __init__(
+        self,
+        status_code: int,
+        headers: httpx.Headers,
+        content: bytes,
+        reason_phrase: str = '',
+    ) -> None:
+        self.status_code = status_code
+        self.headers = headers
+        self.content = content
+        self.reason_phrase = reason_phrase
+
 
 def _resolve_host(hostname: str) -> list[str]:
     """Resolve hostname to list of IP strings via socket.getaddrinfo. Returns [] on failure."""
@@ -137,19 +173,27 @@ def _resolve_host(hostname: str) -> list[str]:
     except (socket.gaierror, OSError):
         return []
 
+
 def _is_private_ip(ip: str) -> bool:
-    """True if IP is private/loopback/link-local/unspecified/multicast. ValueError → True (fail closed)."""
+    """True unless the address is globally routable unicast; ValueError → True (fail closed).
+
+    ``is_global`` replaces the hand-picked flag list because that list LEAKED
+    shared address space: ``ipaddress`` reports ``is_private is False`` for
+    CGNAT ``100.64.0.0/10``, so ``http://100.64.0.1/...`` used to pass this gate.
+    It also covers the old cases (private, loopback, link-local, unspecified)
+    plus reserved / benchmarking ranges (``192.0.0.0/24``, ``198.18.0.0/15``).
+
+    Multicast is checked SEPARATELY: ``is_global`` is True for ``224.0.0.1``, so
+    ``not is_global`` alone would re-open a range the old predicate blocked.
+
+    Семантика ОБЯЗАНА совпадать с копией в ``services/download_original.py`` —
+    это два гейта одного SSRF-контура, и они держатся в синхроне.
+    """
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return True
-    return bool(
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_unspecified
-        or addr.is_multicast
-    )
+    return addr.is_multicast or not addr.is_global
 
 
 def _compute_referer(netloc: str, scheme: str) -> str:
@@ -162,12 +206,79 @@ def _compute_referer(netloc: str, scheme: str) -> str:
     return referer
 
 
-async def _fetch_once(url: str, referer: str, timeout: float) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, headers=PROXY_HEADERS, **proxy_client_kwargs()) as client:
-        return await client.get(url, headers={**PROXY_HEADERS, "Referer": referer})
+async def _read_bounded(upstream: httpx.Response, url: str) -> _BoundedUpstream:
+    """Drain a streaming upstream response, holding at most ``_EXTERNAL_PROXY_MAX_BYTES``.
+
+    Two oversize policies, both bounded:
+
+    * a declared ``Content-Length`` above the cap is REFUSED before reading a
+      byte (``_UpstreamTooLargeError`` → 502 by the caller) — the size is known
+      up front, so downloading any of it would be pure waste;
+    * an undeclared body (chunked upstream) is TRUNCATED at the cap with a
+      warning, which keeps the observable contract the old ``.content[:cap]``
+      slice had. Turning that case into an error would be a behaviour change
+      for upstreams that simply omit Content-Length.
+
+    Отказ вместо усечения там, где размер ИЗВЕСТЕН заранее: 502 честнее
+    обрезанного 200, потому что усечённый JPEG/MP4 не декодируется, а браузер
+    ещё и закэширует «битый» ответ. Ту же политику «отказ, а не усечение»
+    держит `/api/cdn` (`api_cdn_proxy` → `response_too_large`).
+    """
+    declared = upstream.headers.get('content-length', '')
+    if declared.isdigit() and int(declared) > _EXTERNAL_PROXY_MAX_BYTES:
+        log.warning(
+            'api_media: upstream declared body above proxy cap — refusing',
+            url=url,
+            declared=int(declared),
+            cap=_EXTERNAL_PROXY_MAX_BYTES,
+        )
+        raise _UpstreamTooLargeError(
+            f'upstream body declared {declared} bytes, proxy cap is {_EXTERNAL_PROXY_MAX_BYTES}',
+        )
+    body = bytearray()
+    async for chunk in upstream.aiter_bytes(_EXTERNAL_PROXY_CHUNK_BYTES):
+        if not chunk:
+            continue
+        remaining = _EXTERNAL_PROXY_MAX_BYTES - len(body)
+        if len(chunk) > remaining:
+            body.extend(chunk[:remaining])
+            log.warning(
+                'api_media: upstream body crossed proxy cap — truncating',
+                url=url,
+                cap=_EXTERNAL_PROXY_MAX_BYTES,
+            )
+            break
+        body.extend(chunk)
+    return _BoundedUpstream(
+        upstream.status_code,
+        upstream.headers,
+        bytes(body),
+        upstream.reason_phrase,
+    )
 
 
-async def _proxy_with_retry(url: str, max_retries: int = 5) -> httpx.Response:
+async def _fetch_once(url: str, referer: str, timeout: float) -> _BoundedUpstream:
+    """One upstream GET, streamed and bounded — the body is never fully buffered.
+
+    ``client.stream`` keeps the body lazy, so the first over-cap chunk ends the
+    read instead of the whole object having been loaded into memory already.
+    The context manager closes the response (and its connection) on EVERY exit:
+    success, cap, upstream error and cancellation alike.
+    """
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=False,
+        headers=PROXY_HEADERS,
+        **proxy_client_kwargs(),
+    ) as client, client.stream(
+        'GET',
+        url,
+        headers={**PROXY_HEADERS, 'Referer': referer},
+    ) as upstream:
+        return await _read_bounded(upstream, url)
+
+
+async def _proxy_with_retry(url: str, max_retries: int = 5) -> _BoundedUpstream:
     timeouts = [5, 10, 15, 20, 30]  # seconds — total budget ~80s
     current_url = url
     for _redirect_idx in range(_MAX_REDIRECTS + 1):
@@ -249,8 +360,9 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                 # (cannot return httpx.Response — FastAPI jsonable_encoder hits TransportSocket).
                 # Never relay the upstream document type: an error page served
                 # inline on our origin is the same hazard as I1.
+                # `content` is already capped by `_read_bounded`, so no extra slice.
                 return Response(
-                    content=upstream.content[:10 * 1024 * 1024],
+                    content=upstream.content,
                     status_code=upstream.status_code,
                     media_type='text/plain',
                 )
@@ -277,8 +389,10 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
         headers = {}
         if not inline:
             headers['Content-Disposition'] = 'attachment'
-        _PROXY_MAX_BYTES = 10 * 1024 * 1024
-        body = upstream.content[:_PROXY_MAX_BYTES]
+        # `_proxy_with_retry` already returned a body bounded at
+        # `_EXTERNAL_PROXY_MAX_BYTES`; slicing here again would only hide a
+        # future regression in that guarantee.
+        body = upstream.content
         if is_head:
             return Response(
                 content=b'',

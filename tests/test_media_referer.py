@@ -25,6 +25,20 @@ from app.routes.media import _proxy_with_retry
 _JR_CDN_URL = 'https://img10.joyreactor.cc/pics/post/x-1.jpg'
 
 
+class _FakeStream:
+    """Async context manager standing in for httpx's ``client.stream(...)``."""
+
+    def __init__(self, response):
+        self._response = response
+
+    async def __aenter__(self):
+        return self._response
+
+    async def __aexit__(self, *exc):
+        await self._response.aclose()
+        return False
+
+
 def _install_fake_client(monkeypatch, *, fail_first: int = 0) -> list:
     """Replace httpx.AsyncClient with a double recording outgoing requests.
 
@@ -44,11 +58,11 @@ def _install_fake_client(monkeypatch, *, fail_first: int = 0) -> list:
         async def __aexit__(self, *exc):
             return False
 
-        async def get(self, url, headers=None):
+        def stream(self, method, url, headers=None):
             captured.append({'url': url, 'headers': dict(headers or {}), 'timeout': self._timeout})
             if len(captured) <= fail_first:
                 raise httpx.TimeoutException('simulated timeout', request=None)
-            return httpx.Response(200)
+            return _FakeStream(httpx.Response(200))
 
     monkeypatch.setattr(media_module.httpx, 'AsyncClient', FakeAsyncClient)
     return captured

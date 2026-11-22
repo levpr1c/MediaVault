@@ -7,6 +7,7 @@ Export: content_search_router
 """
 
 import os
+import re
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -38,6 +39,11 @@ from .admin import require_permission, require_server_download
 log = get_logger(__name__)
 
 content_search_router = APIRouter()
+
+# Идентификатор поста JoyReactor — только цифры. Он уходит в имя каталога
+# загрузки (tasks/content_search_dl_joyreactor.py), поэтому `..`, `/` и прочее
+# отвергаются здесь, на границе.
+_POST_ID_RE = re.compile(r'[0-9]+')
 
 
 @content_search_router.get('/api/content-mgmt/search', response_model=dict)
@@ -202,9 +208,12 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
         user=user.get('username', ''),
     )
 
-    if not post_id:
-        log.debug('[ContentSearch] download_joyreactor: missing post_id, returning 400')
-        return JSONResponse(status_code=400, content={'error': 'missing post id'})
+    if not post_id or not _POST_ID_RE.fullmatch(post_id):
+        # Пустой id и любой нечисловой (в т.ч. `1e5`, `-1`, `../../etc`) — один
+        # отказ: id участвует в пути каталога поста, а путь от вызывающего не
+        # принимается.
+        log.debug('[ContentSearch] download_joyreactor: invalid post_id, returning 400', post_id=post_id)
+        return JSONResponse(status_code=400, content={'error': 'invalid_id'})
 
     settings = load_settings()
     media_dir = settings.get('media_dir', '')

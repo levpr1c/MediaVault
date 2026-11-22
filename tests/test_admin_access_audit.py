@@ -184,13 +184,25 @@ def test_admin_cannot_demote_self(auth_client, second_admin):
 
 
 def test_admin_can_still_change_own_permissions_without_demotion(auth_client, second_admin):
-    """Смена СВОИХ прав без смены роли — по-прежнему разрешена."""
+    """Смена СВОИХ прав без смены роли — по-прежнему разрешена.
+
+    Побочный эффект новой инвалидации сессий: успешная мутация гасит строки
+    актора (снимок роли/прав в сессии устарел), поэтому «остаться в системе»
+    после неё нельзя — проверка продолжается новым входом.
+    """
     me = second_admin['id']
     resp = auth_client.post(
         f'/api/admin/access/{me}/role',
         json={'role': 'admin', 'permissions': {'view': True, 'admin': True}},
     )
     assert resp.status_code == 200, resp.text
+    assert auth_client.get('/api/admin/access').status_code == 401, (
+        'смена собственных прав должна разлогинить актора (намеренно)'
+    )
+    relogin = auth_client.post('/api/login', json={
+        'username': second_admin['username'], 'password': 'pass1234',
+    })
+    assert relogin.status_code == 200, relogin.text
     assert json.loads(_get_user(auth_client, me)['permissions']) == {'view': True, 'admin': True}
 
 

@@ -37,21 +37,24 @@ log = get_logger(__name__)
 
 
 def _is_private_ip(ip: str) -> bool:
-    """True if IP is private/loopback/link-local/unspecified/multicast. ValueError → True (fail closed).
+    """True unless *ip* is a globally routable unicast address. ValueError → True (fail closed).
 
-    Same semantics as the guard in routes/media.py (SSRF hardening).
+    Решается через `is_global`, а не через перечень «плохих» флагов: перечень
+    пропускал shared address space `100.64.0.0/10` (CGNAT: `is_private` = False,
+    `is_global` = False), то есть `http://100.64.0.1/...` проходил гейт, сервер
+    скачивал тело в `media_dir`, и тот же пользователь читал его через
+    `/api/media`. Multicast исключён отдельно: `224.0.0.1` в Python отдаёт
+    `is_global` = True.
+
+    Гейт ИДЕНТИЧЕН копии `_is_private_ip` в `routes/media.py` и держится с ней в
+    синхроне (SSRF hardening); обе стороны обязаны отвечать на один и тот же
+    адрес одинаково.
     """
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return True
-    return bool(
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_unspecified
-        or addr.is_multicast
-    )
+    return addr.is_multicast or not addr.is_global
 
 
 def _is_public_url(url: str) -> bool:

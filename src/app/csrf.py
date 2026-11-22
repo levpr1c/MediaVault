@@ -38,13 +38,20 @@
 
 ## Что проверяется
 
-Метод в `POST/PUT/PATCH/DELETE` И путь начинается с `/api/`. `GET`/`HEAD` не
-трогаются никогда — на них висят `/api/media`, `/api/cdn`, `/api/thumbnail`,
-SSE `/api/realtime/*`, которые обязаны работать без заголовка.
+Правил два.
 
-Порядок проверок: подпись cookie → наличие заголовка → побайтовое равенство
-cookie и заголовка. Подпись первой, чтобы подделанная cookie не могла
-«совпасть» с присланным заголовком.
+1. **Токен.** Метод в `POST/PUT/PATCH/DELETE` И путь начинается с `/api/`.
+   Порядок проверок: подпись cookie → наличие заголовка → побайтовое равенство
+   cookie и заголовка. Подпись первой, чтобы подделанная cookie не могла
+   «совпасть» с присланным заголовком.
+2. **Same-origin evidence.** Метод мутирующий И путь в `BOOTSTRAP_PATHS`.
+   Токена там быть не может (см. комментарий к константе), поэтому решение
+   принимается по тому, что браузер сообщает о самом запросе:
+   `Sec-Fetch-Site` / `Origin`.
+
+`GET`/`HEAD` не трогаются никогда — на них висят `/api/media`, `/api/cdn`,
+`/api/thumbnail`, SSE `/api/realtime/*`, которые обязаны работать без заголовка,
+и страница `/setup`.
 
 ## Исключения
 
@@ -60,8 +67,12 @@ cookie и заголовка. Подпись первой, чтобы подде
 
 Остальное не требует исключений by construction:
 
-* `POST /setup` и `/login` живут ВНЕ `/api/`, а проверка смотрит только на
-  `/api/` — первичная настройка и логин-страница не задеты.
+* `/login` живёт ВНЕ `/api/`, а проверка токена смотрит только на `/api/` —
+  страница логина не задета.
+* `POST /setup` тоже вне `/api/`, но он мутирующий и создаёт первый god-аккаунт,
+  поэтому у него ЕСТЬ собственное правило — `BOOTSTRAP_PATHS` ниже. Токен
+  там неприменим, а `Origin`/`Sec-Fetch-Site` применимы: страница setup
+  отдаётся до появления какой-либо сессии, и cookie-токен некому зеркалить.
 * Статика (`/static/*`, `/thumbs/*`, `/favicon.ico`) — тоже вне `/api/`.
 * `/api/logout`, `/api/theme`, `/api/effects` и прочие мутации под токеном,
   как и всё остальное: cookie выпускается на загрузке страницы, так что
@@ -87,6 +98,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import HTTPConnection
@@ -112,8 +124,22 @@ CSRF_MAX_AGE = 604800
 #: Только эти методы мутируют состояние.
 MUTATING_METHODS = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
 
-#: Проверка применяется только к API: HTML-страницы, статика и /setup не в счёт.
+#: Проверка токена применяется только к API: HTML-страницы, статика и /setup не в счёт.
 API_PREFIX = '/api/'
+
+#: Мутирующие пути ВНЕ `/api/`, которые выдают власть с нуля. Они охраняются
+#: НЕ токеном (страница отдаётся до существования какой-либо сессии, значит
+#: cookie `csrf` ещё некому зеркалить в заголовок), а same-origin evidence:
+#: `Sec-Fetch-Site` и `Origin` браузер ставит на любой запрос сам, и подделать
+#: их со сторонней страницы нельзя. Без этого правила `POST /setup` принимал
+#: бы тело от чужой формы и создавал первого god-аккаунта в пользу атакующего
+#: (`request.json()` не смотрит на Content-Type, так что text/plain-форма
+#: проходит). Список — точные пути, без префиксов.
+BOOTSTRAP_PATHS: frozenset[str] = frozenset({'/setup'})
+
+#: `Sec-Fetch-Site`, при которых инициатор — сам документ этого origin
+#: (`none` — прямой ввод адреса/закладка) либо не браузер.
+_SAME_ORIGIN_FETCH_SITES = frozenset({'same-origin', 'none'})
 
 #: Полные пути-исключения и причина для каждой записи. Никаких префиксов.
 EXEMPT_PATHS: dict[str, str] = {
@@ -153,6 +179,43 @@ def token_is_valid(secret: str, value: str | None) -> bool:
         _sign(secret, nonce).encode('latin-1', 'replace'),
         signature.encode('latin-1', 'replace'),
     )
+
+
+# ── Same-origin evidence для bootstrap-путей ───────────────
+
+
+def _has_same_origin_evidence(scope: Scope) -> bool:
+    """Инициатор запроса — не сторонняя страница?
+
+    Три приёма по убыванию силы:
+
+    * `Sec-Fetch-Site: same-origin | none` — браузер сам сообщает, что запрос
+      пошёл из документа этого же origin (или набран в адресной строке);
+      подделать это со страницы нельзя, заголовок ставит браузер.
+    * `Origin` есть и совпадает с origin запроса — тот же вывод без
+      Sec-Fetch-Site (старые браузеры шлют только `Origin`).
+    * Нет ни `Origin`, ни `Sec-Fetch-Site` — это не браузер: curl, setup-скрипт,
+      тестовый клиент. Браузер на мутирующий запрос шлёт хотя бы одно из двух,
+      поэтому «оба пусты» означает не-browser инициатора, а ему CSRF-угроза
+      (чужой документ) не применима.
+    """
+    headers = Headers(scope=scope)
+    fetch_site = headers.get('sec-fetch-site')
+    origin = headers.get('origin')
+
+    if fetch_site in _SAME_ORIGIN_FETCH_SITES:
+        return True
+    if origin:
+        # Сравниваем ХОСТ, а не всю строку origin: за TLS-терминирующим прокси
+        # `scope['scheme']` — http, а браузер честно пришлёт `https://host`, и
+        # сравнение scheme отвергло бы законную настройку. Подделать `Origin`
+        # со сторонней страницы нельзя (его ставит браузер), а совпадение хоста
+        # означает, что документ был отдан этим же сервером.
+        parsed = urlsplit(origin.rstrip('/').lower())
+        host = (headers.get('host') or '').lower()
+        return bool(host) and parsed.netloc == host
+    return fetch_site is None
+
 
 
 # ── ASGI middleware ────────────────────────────────────────
@@ -212,11 +275,20 @@ class CsrfMiddleware:
         method = str(scope.get('method') or 'GET').upper()
         path = str(scope.get('path') or '')
 
-        if (
-            method not in MUTATING_METHODS
-            or not path.startswith(API_PREFIX)
-            or path in EXEMPT_PATHS
-        ):
+        if method not in MUTATING_METHODS:
+            await self.app(scope, receive, send_wrapper)
+            return
+
+        # Bootstrap-путь вне `/api/`: токена нет by construction, решает
+        # same-origin evidence (см. `BOOTSTRAP_PATHS` и `_has_same_origin_evidence`).
+        if path in BOOTSTRAP_PATHS:
+            if not _has_same_origin_evidence(scope):
+                await self._reject(scope, send_wrapper, 'cross_origin')
+                return
+            await self.app(scope, receive, send_wrapper)
+            return
+
+        if not path.startswith(API_PREFIX) or path in EXEMPT_PATHS:
             await self.app(scope, receive, send_wrapper)
             return
 

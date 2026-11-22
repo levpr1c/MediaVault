@@ -271,6 +271,7 @@ async def test_update_unknown_source_leaves_column_untouched(tmp_path):
 
 
 async def test_single_file_async_twin_passes_raw_source(tmp_path, monkeypatch):
+    from app.services import download_original as guard_module
     from app.services import download_post as shared
     from app.tasks import content_search_dl_file as mod
 
@@ -279,6 +280,9 @@ async def test_single_file_async_twin_passes_raw_source(tmp_path, monkeypatch):
     monkeypatch.setattr(shared, 'find_file_in_db', _no_existing)
     monkeypatch.setattr(mod, 'load_settings', lambda: _tmp_settings(tmp_path))
     monkeypatch.setattr(shared.httpx, 'AsyncClient', _FakeSingleClient)
+    # The live path now asks the SSRF gate (a request-body URL); `http://x/…`
+    # has no DNS answer here, and the gate itself is pinned by its own suite.
+    monkeypatch.setattr(guard_module, '_validate_download_url', lambda url: True)
 
     res = await mod.bg_download_file('http://x/f.jpg', 'dan', 'tag1', {})
     assert res['tags_saved'] is True

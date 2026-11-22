@@ -145,12 +145,15 @@ async def test_gap2_find_originals_carries_tag_info_and_stores(install_transport
 
 async def test_gap4_e621_buckets_persisted_on_bg_twin(install_transport, tmp_path, monkeypatch):
     """Given e621 buckets, When bg_download_file runs, Then source='e621' rows."""
+    from app.services import download_original as guard_module
     from app.tasks import content_search_dl_file as mod
 
     def handler(request):
         return httpx.Response(200, content=b'r34cg-e621-bg-bytes')
 
     install_transport(handler)
+    # The live path asks the SSRF gate now; `http://x/…` has no DNS answer here.
+    monkeypatch.setattr(guard_module, '_validate_download_url', lambda url: True)
     tmp_path.joinpath('.keep').write_text('mounted', encoding='utf-8')
     monkeypatch.setattr(mod, 'load_settings', lambda: {
         'media_dir': str(tmp_path), 'downloads_dir': 'Downloads',
@@ -166,12 +169,15 @@ async def test_gap4_e621_buckets_persisted_on_bg_twin(install_transport, tmp_pat
 
 async def test_gap4_realbooru_stays_heuristic_only(install_transport, tmp_path, monkeypatch):
     """Given realbooru buckets, When the live bg download runs, Then no typed rows invented."""
+    from app.services import download_original as guard_module
     from app.tasks import content_search_dl_file as mod
 
     def handler(request):
         return httpx.Response(200, content=b'r34cg-rb-bytes')
 
     install_transport(handler)
+    # The live path asks the SSRF gate now; `http://x/…` has no DNS answer here.
+    monkeypatch.setattr(guard_module, '_validate_download_url', lambda url: True)
     tmp_path.joinpath('.keep').write_text('mounted', encoding='utf-8')
     monkeypatch.setattr(mod, 'load_settings', lambda: {
         'media_dir': str(tmp_path), 'downloads_dir': 'Downloads',
@@ -187,6 +193,7 @@ async def test_gap4_realbooru_stays_heuristic_only(install_transport, tmp_path, 
 
 async def test_gap6_bg_download_honors_post_id(install_transport, tmp_path, monkeypatch):
     """Given a post_id, When the live bg download runs, Then by-id lookup categorizes."""
+    from app.services import download_original as guard_module
     from app.tasks import content_search_dl_file as mod
 
     seen_urls = []
@@ -203,6 +210,8 @@ async def test_gap6_bg_download_honors_post_id(install_transport, tmp_path, monk
         return httpx.Response(200, content=b'r34cg-get-bytes')
 
     install_transport(handler)
+    # The live path asks the SSRF gate now; `http://x/…` has no DNS answer here.
+    monkeypatch.setattr(guard_module, '_validate_download_url', lambda url: True)
     tmp_path.joinpath('.keep').write_text('mounted', encoding='utf-8')
     monkeypatch.setattr(mod, 'load_settings', lambda: {
         'media_dir': str(tmp_path), 'downloads_dir': 'Downloads',

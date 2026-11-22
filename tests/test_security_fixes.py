@@ -11,9 +11,14 @@ import tempfile
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.config import _safe_media_path
 from app.routes import media as media_module
+
+# Captured before any test monkeypatches `httpx.AsyncClient` (which is the same
+# attribute `media_module.httpx.AsyncClient` points at).
+_RealAsyncClient = httpx.AsyncClient
 
 
 @pytest.fixture
@@ -218,15 +223,38 @@ def test_settings_none_loads_settings(empty_settings, monkeypatch):
         ('192.168.1.1', True),
         ('172.16.0.1', True),
         ('169.254.1.1', True),
+        ('169.254.169.254', True),
+        # Shared address space (CGNAT): `is_private` is False for this range,
+        # which is exactly how the old hand-picked predicate leaked it.
+        ('100.64.0.1', True),
+        ('0.0.0.0', True),
+        ('192.0.0.1', True),
+        ('198.18.0.1', True),
+        ('192.0.2.1', True),
+        # Multicast: Python reports `is_global == True` for 224.0.0.1, so the
+        # guard checks `is_multicast` explicitly.
+        ('224.0.0.1', True),
         ('::1', True),
+        ('fd00::1', True),
         ('fe80::1', True),
+        ('::ffff:127.0.0.1', True),
+        # Not an address at all → fail closed.
+        ('not-an-ip', True),
+        ('', True),
         ('8.8.8.8', False),
         ('1.1.1.1', False),
     ],
 )
 def test_is_private_ip(ip, expected):
-    """_is_private_ip correctly classifies private/public IPs."""
+    """_is_private_ip rejects everything not globally routable (`not is_global`)."""
     assert media_module._is_private_ip(ip) is expected
+
+
+async def test_shared_address_space_blocked(monkeypatch):
+    """CGNAT 100.64.0.0/10 must be blocked before any network call."""
+    monkeypatch.setattr(media_module, '_resolve_host', lambda hostname: ['100.64.0.1'])
+    with pytest.raises(media_module._BlockedAddressError):
+        await media_module._proxy_with_retry('http://cgnat.example.com/image.jpg')
 
 
 async def test_resolve_host_returns_ips(monkeypatch):
@@ -275,6 +303,20 @@ async def test_ssrf_ipv6_loopback_blocked(monkeypatch):
         await media_module._proxy_with_retry('http://[::1]/secret')
 
 
+class _FakeStream:
+    """Async context manager standing in for httpx's ``client.stream(...)``."""
+
+    def __init__(self, response):
+        self._response = response
+
+    async def __aenter__(self):
+        return self._response
+
+    async def __aexit__(self, *exc):
+        await self._response.aclose()
+        return False
+
+
 async def test_ssrf_redirect_to_private_blocked(monkeypatch):
     """R1b: redirect (302) to private IP is blocked after re-resolution."""
     call_count = [0]
@@ -297,10 +339,12 @@ async def test_ssrf_redirect_to_private_blocked(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
-        async def get(self, url, headers=None):
-            return httpx.Response(
-                302,
-                headers={'location': 'http://169.254.169.254/latest/meta-data/'},
+        def stream(self, method, url, headers=None):
+            return _FakeStream(
+                httpx.Response(
+                    302,
+                    headers={'location': 'http://169.254.169.254/latest/meta-data/'},
+                )
             )
 
     monkeypatch.setattr(media_module.httpx, 'AsyncClient', FakeAsyncClient)
@@ -323,8 +367,8 @@ async def test_ssrf_public_ip_allowed(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
-        async def get(self, url, headers=None):
-            return httpx.Response(200, content=b'OK', headers={'content-type': 'image/jpeg'})
+        def stream(self, method, url, headers=None):
+            return _FakeStream(httpx.Response(200, content=b'OK', headers={'content-type': 'image/jpeg'}))
 
     monkeypatch.setattr(media_module.httpx, 'AsyncClient', FakeAsyncClient)
 
@@ -348,9 +392,9 @@ async def test_ssrf_blocked_address_no_retry(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
-        async def get(self, url, headers=None):
+        def stream(self, method, url, headers=None):
             call_count[0] += 1
-            return httpx.Response(200)
+            return _FakeStream(httpx.Response(200))
 
     monkeypatch.setattr(media_module.httpx, 'AsyncClient', FakeAsyncClient)
 
@@ -376,11 +420,13 @@ async def test_ssrf_too_many_redirects(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
-        async def get(self, url, headers=None):
+        def stream(self, method, url, headers=None):
             redirect_count[0] += 1
-            return httpx.Response(
-                302,
-                headers={'location': f'http://cdn.example.com/redirect{redirect_count[0]}'},
+            return _FakeStream(
+                httpx.Response(
+                    302,
+                    headers={'location': f'http://cdn.example.com/redirect{redirect_count[0]}'},
+                )
             )
 
     monkeypatch.setattr(media_module.httpx, 'AsyncClient', FakeAsyncClient)
@@ -389,6 +435,118 @@ async def test_ssrf_too_many_redirects(monkeypatch):
         await media_module._proxy_with_retry('http://cdn.example.com/start')
     # Should have attempted _MAX_REDIRECTS + 1 = 6 fetches before giving up
     assert redirect_count[0] == 6
+
+
+# ── External media proxy: bounded buffering (never the whole upstream) ───
+
+
+def _mock_client_factory(handler):
+    """Patch target for ``media_module.httpx.AsyncClient`` backed by a MockTransport.
+
+    ``media_module.httpx`` IS the httpx module, so the real class must be kept
+    aside before monkeypatching that attribute — otherwise this factory calls
+    itself.
+    """
+    real_client = _RealAsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs['transport'] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    return factory
+
+
+async def test_external_proxy_stream_is_bounded(monkeypatch):
+    """A 50 MiB upstream body is streamed: the proxy returns <= 10 MiB, not 50."""
+    chunk = b'\0' * (1024 * 1024)
+    produced = [0]
+
+    async def body():
+        for _ in range(50):
+            produced[0] += len(chunk)
+            yield chunk
+
+    def handler(request):
+        return httpx.Response(200, headers={'content-type': 'image/jpeg'}, content=body())
+
+    monkeypatch.setattr(media_module, '_resolve_host', lambda hostname: ['93.184.216.34'])
+    monkeypatch.setattr(media_module.httpx, 'AsyncClient', _mock_client_factory(handler))
+
+    resp = await media_module._proxy_external('https://cdn.donmai.us/huge.jpg', False)
+
+    assert resp.status_code == 200
+    assert len(resp.body) <= media_module._EXTERNAL_PROXY_MAX_BYTES
+    assert len(resp.body) == media_module._EXTERNAL_PROXY_MAX_BYTES
+    # The read stopped at the cap: at most one chunk was pulled past it.
+    assert produced[0] <= media_module._EXTERNAL_PROXY_MAX_BYTES + len(chunk)
+    assert produced[0] < 50 * len(chunk)
+
+
+async def test_external_proxy_refuses_declared_oversize(monkeypatch):
+    """Declared Content-Length above the cap → 502 before a single body byte is read."""
+    produced = [0]
+
+    async def body():
+        produced[0] += 1
+        yield b'\0' * 1024
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={'content-type': 'image/jpeg', 'content-length': str(50 * 1024 * 1024)},
+            content=body(),
+        )
+
+    monkeypatch.setattr(media_module, '_resolve_host', lambda hostname: ['93.184.216.34'])
+    monkeypatch.setattr(media_module.httpx, 'AsyncClient', _mock_client_factory(handler))
+
+    with pytest.raises(HTTPException) as excinfo:
+        await media_module._proxy_external('https://cdn.donmai.us/huge.jpg', False)
+
+    assert excinfo.value.status_code == 502
+    assert produced[0] == 0
+
+
+async def test_external_proxy_head_keeps_shape(monkeypatch):
+    """HEAD still answers empty body + Content-Length, now derived from the bounded read."""
+    chunk = b'\0' * (1024 * 1024)
+
+    async def body():
+        for _ in range(50):
+            yield chunk
+
+    def handler(request):
+        return httpx.Response(200, headers={'content-type': 'image/jpeg'}, content=body())
+
+    monkeypatch.setattr(media_module, '_resolve_host', lambda hostname: ['93.184.216.34'])
+    monkeypatch.setattr(media_module.httpx, 'AsyncClient', _mock_client_factory(handler))
+
+    resp = await media_module._proxy_external('https://cdn.donmai.us/huge.jpg', True)
+
+    assert resp.status_code == 200
+    assert resp.body == b''
+    assert resp.headers['content-length'] == str(media_module._EXTERNAL_PROXY_MAX_BYTES)
+
+
+async def test_external_proxy_small_body_passes_through(monkeypatch):
+    """Happy path: a body under the cap is relayed byte-for-byte."""
+    payload = b'\xff\xd8' + b'jpeg' * 1024
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={'content-type': 'image/jpeg', 'content-length': str(len(payload))},
+            content=payload,
+        )
+
+    monkeypatch.setattr(media_module, '_resolve_host', lambda hostname: ['93.184.216.34'])
+    monkeypatch.setattr(media_module.httpx, 'AsyncClient', _mock_client_factory(handler))
+
+    resp = await media_module._proxy_external('https://cdn.donmai.us/small.jpg', False)
+
+    assert resp.status_code == 200
+    assert resp.body == payload
+    assert resp.headers['content-type'] == 'image/jpeg'
 
 
 # ── C1: /api/remove-duplicates path containment ──
@@ -942,6 +1100,232 @@ def test_session_https_only_explicit_overrides_public(app):
         assert _session_https_only(app2) is False
     finally:
         _state.settings = original_settings
+
+
+# ── F-9 (real path): the DERIVED default survives load_settings ───────────
+#
+# The four tests above hand `create_app` a dict with the key missing, which is
+# the branch `__init__.py` was written for. In production that branch was dead:
+# `load_settings()` did `setdefault('session_https_only', False)`, so the key was
+# ALWAYS present and a public deployment never carried `Secure`. These tests go
+# through the settings FILE, i.e. the path that actually runs.
+
+
+def _csrf_https_only(app):
+    """Return the https_only option of the app's CSRF middleware (None if absent)."""
+    from app.csrf import CsrfMiddleware
+
+    for entry in app.user_middleware:
+        if getattr(entry, 'cls', None) is CsrfMiddleware:
+            kwargs = getattr(entry, 'kwargs', None) or {}
+            options = getattr(entry, 'options', None) or {}
+            return {**kwargs, **options}.get('https_only', False)
+    return None
+
+
+@pytest.fixture
+def settings_file_writer():
+    """Write the shared `settings.json` and restore it afterwards.
+
+    `load_settings` keys its 5 s cache on the file mtime, so a rewrite
+    invalidates it without poking the private cache.
+    """
+    import json
+
+    import app.config as _cfg
+
+    path = _cfg.SETTINGS_FILE
+    existed = os.path.exists(path)
+    original = None
+    if existed:
+        with open(path) as f:
+            original = f.read()
+
+    def write(overrides):
+        import app.state as _state
+
+        payload = {k: v for k, v in _state.settings.items() if k != 'session_https_only'}
+        payload.update(overrides)
+        with open(path, 'w') as f:
+            json.dump(payload, f)
+        return _cfg.load_settings()
+
+    yield write
+
+    if existed:
+        with open(path, 'w') as f:
+            f.write(original)
+    elif os.path.exists(path):
+        os.remove(path)
+    _cfg._settings_cache = None
+
+
+def test_public_deployment_derives_secure_session_and_csrf_cookies(app, settings_file_writer):
+    """deployment=public + no explicit key → Secure on BOTH cookies (file path)."""
+    from fastapi.testclient import TestClient
+
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        loaded = settings_file_writer({'deployment': 'public'})
+        assert loaded['session_https_only'] is True, 'load_settings must derive the default from deployment'
+
+        public_app = create_app(settings=loaded)
+        assert _session_https_only(public_app) is True
+        assert _csrf_https_only(public_app) is True
+
+        with TestClient(public_app) as c:
+            resp = c.post('/api/login', json={'username': 'admin', 'password': 'admin123'})
+            assert resp.status_code == 200
+            cookies = [h.lower() for h in resp.headers.get_list('set-cookie')]
+            session_cookie = next(h for h in cookies if h.startswith('session='))
+            csrf_cookie = next(h for h in cookies if h.startswith('csrf='))
+            assert 'secure' in session_cookie, 'public deployment must mark the session cookie Secure'
+            assert 'secure' in csrf_cookie, 'public deployment must mark the csrf cookie Secure'
+    finally:
+        _state.settings = original_settings
+
+
+def test_personal_deployment_keeps_cookies_insecure(app, settings_file_writer):
+    """deployment=personal + no explicit key → no Secure on either cookie."""
+    from fastapi.testclient import TestClient
+
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        loaded = settings_file_writer({'deployment': 'personal'})
+        assert loaded['session_https_only'] is False
+
+        personal_app = create_app(settings=loaded)
+        assert _session_https_only(personal_app) is False
+        assert _csrf_https_only(personal_app) is False
+
+        with TestClient(personal_app) as c:
+            resp = c.post('/api/login', json={'username': 'admin', 'password': 'admin123'})
+            assert resp.status_code == 200
+            cookies = [h.lower() for h in resp.headers.get_list('set-cookie')]
+            session_cookie = next(h for h in cookies if h.startswith('session='))
+            csrf_cookie = next(h for h in cookies if h.startswith('csrf='))
+            assert 'secure' not in session_cookie
+            assert 'secure' not in csrf_cookie
+    finally:
+        _state.settings = original_settings
+
+
+def test_explicit_false_in_settings_file_overrides_public(app, settings_file_writer):
+    """Explicit `session_https_only: false` on disk wins over deployment=public."""
+    import app.state as _state
+    from app import create_app
+
+    original_settings = _state.settings
+    try:
+        loaded = settings_file_writer({'deployment': 'public', 'session_https_only': False})
+        assert loaded['session_https_only'] is False
+
+        public_app = create_app(settings=loaded)
+        assert _session_https_only(public_app) is False
+        assert _csrf_https_only(public_app) is False
+    finally:
+        _state.settings = original_settings
+
+
+def test_setup_public_deployment_persists_consistent_flag(app, settings_file_writer, monkeypatch):
+    """`/setup` is the ONLY path that creates a public deployment — and it saves
+    the whole loaded dict. The flag must be recomputed for the deployment the
+    user just chose, not frozen at the 'personal' default it was loaded with.
+    """
+    import json
+
+    from fastapi.testclient import TestClient
+
+    import app.auth as _auth
+    import app.config as _cfg
+    import app.routes.misc as _misc
+    import app.state as _state
+    from app import create_app
+
+    class _Result:
+        def fetchone(self):
+            return None
+
+    class _Session:
+        async def execute(self, *args, **kwargs):
+            return _Result()
+
+        async def commit(self):
+            return None
+
+    class _Ctx:
+        async def __aenter__(self):
+            return _Session()
+
+        async def __aexit__(self, *exc_info):
+            return False
+
+    async def _no_users():
+        return False
+
+    # The shared temp DB already has users, so the real /setup would answer
+    # `already_setup`. Both the user-table read/write and the cache reset are
+    # faked; nothing else in the handler touches the DB.
+    monkeypatch.setattr(_misc, 'get_async_session', lambda: _Ctx())
+    monkeypatch.setattr(_auth, '_has_users', _no_users)
+    monkeypatch.setattr(_auth, '_invalidate_users_cache', lambda: None)
+
+    original_settings = _state.settings
+    try:
+        settings_file_writer({'deployment': 'personal'})
+        setup_app = create_app(settings=_cfg.load_settings())
+        with TestClient(setup_app) as c:
+            resp = c.post('/setup', json={
+                'username': 'godsetup',
+                'password': 'setup-pass-1',
+                'deployment': 'public',
+            })
+        assert resp.status_code == 200, resp.text
+
+        with open(_cfg.SETTINGS_FILE) as f:
+            on_disk = json.load(f)
+        assert on_disk['deployment'] == 'public'
+        assert on_disk['session_https_only'] is True, (
+            'setup must persist the flag derived from the chosen deployment'
+        )
+
+        secure_app = create_app(settings=_cfg.load_settings())
+        assert _session_https_only(secure_app) is True
+        assert _csrf_https_only(secure_app) is True
+    finally:
+        _state.settings = original_settings
+
+
+def test_deployment_change_via_settings_api_rederives_flag(app, settings_file_writer):
+    """`POST /api/settings {deployment: 'public'}` must flip the derived flag too."""
+    import app.config as _cfg
+    import app.state as _state
+    from app import create_app
+    from app.services.settings_ops import apply_settings_update
+
+    original_settings = _state.settings
+    snapshot = dict(_state.settings)
+    try:
+        settings_file_writer({'deployment': 'personal'})
+        result = apply_settings_update({'deployment': 'public'}, is_admin=True)
+        assert isinstance(result, dict) and result.get('ok') is True
+
+        assert _cfg.load_settings()['deployment'] == 'public'
+        assert _cfg.load_settings()['session_https_only'] is True
+
+        public_app = create_app(settings=_cfg.load_settings())
+        assert _session_https_only(public_app) is True
+        assert _csrf_https_only(public_app) is True
+    finally:
+        _state.settings = original_settings
+        _state.settings.clear()
+        _state.settings.update(snapshot)
 
 
 # ── F-2: /api/browse confined to media_dir root ─────────────────────────

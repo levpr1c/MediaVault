@@ -234,7 +234,10 @@ _DEFAULT_SETTINGS = {
     'metrics_snapshot_interval_sec': 300, 'metrics_retention_days': 7,
     'metrics_token': '',
     'proxy_url': '',
-    'session_https_only': False,
+    # `session_https_only` здесь НЕТ намеренно: это производное от `deployment`
+    # (публичная установка = Secure cookie), и дефолт выводит `load_settings`.
+    # Жёсткий False в этом словаре снова сделал бы вывод неотличимым от явной
+    # настройки — именно так F-9 и не срабатывал.
     # Режим развёртывания (выбирается на /setup): 'personal' | 'public' (binding run.py не меняет)
     'deployment': 'personal',
     'download_device_preset': dict(DEFAULT_DEVICE_DOWNLOAD_PRESET),
@@ -307,8 +310,14 @@ def load_settings() -> dict:
     s.setdefault('metrics_retention_days', 7)
     s.setdefault('metrics_token', '')
     s.setdefault('proxy_url', '')
-    s.setdefault('session_https_only', False)
     s.setdefault('deployment', 'personal')
+    # `session_https_only` — ПРОИЗВОДНОЕ от `deployment`, а не независимый ключ:
+    # `setdefault(..., False)` здесь делал ветку «deployment == 'public'» в
+    # `create_app` мёртвой (ключ всегда был в словаре), поэтому публичная
+    # установка ехала БЕЗ `Secure`. Явно заданное значение (ручная правка
+    # settings.json) перекрывает вывод.
+    if 'session_https_only' not in s:
+        s['session_https_only'] = s.get('deployment', 'personal') == 'public'
     s.setdefault('download_device_preset', dict(DEFAULT_DEVICE_DOWNLOAD_PRESET))
     s.setdefault('download_server_roles', list(DEFAULT_SERVER_DOWNLOAD_ROLES))
     s.setdefault('show_gallery_tags', False)

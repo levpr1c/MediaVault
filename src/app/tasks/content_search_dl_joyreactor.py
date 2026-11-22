@@ -20,6 +20,44 @@ from backends.joyreactor.factory import get_joyreactor_client
 
 log = get_logger(__name__)
 
+# Числовой id поста — только цифры. `int()` для этого не годится: он принимает
+# пробелы, `+`/`-`, `1_0` и юникод-цифры, а id попадает в путь каталога.
+_POST_ID_RE = re.compile(r'[0-9]+')
+
+
+def _numeric_post_id(post_id, fallback_numeric):
+    """Числовой id поста, пригодный для пути и имени файла.
+
+    Роут валидирует id (routes/content_search.py), но задача не доверяет
+    вызывающему: `post_id` идёт и в имя каталога поста, и в имена файлов.
+    Поэтому строка принимается только если это сплошные цифры, иначе берётся
+    числовой id уже загруженного поста.
+    """
+    text = str(post_id).strip() if post_id is not None else ''
+    if _POST_ID_RE.fullmatch(text):
+        return int(text)
+    try:
+        return int(fallback_numeric)
+    except (TypeError, ValueError):
+        raise ValueError(f'No numeric post id (got {post_id!r})') from None
+
+
+def _contained_path(root, candidate):
+    """`candidate` обязан лежать внутри `root`, иначе ``ValueError``.
+
+    Сравниваются realpath'ы (сегменты `..`, абсолютные компоненты и симлинки
+    уже разрешены), а не сырые строки: префиксная проверка без разделителя
+    пропустила бы `/vault/JoyReactor-evil` мимо `/vault/JoyReactor`.
+    """
+    real_root = os.path.realpath(root)
+    real_path = os.path.realpath(candidate)
+    if real_path != real_root and not real_path.startswith(real_root + os.sep):
+        raise ValueError(
+            f'Refusing to write outside JoyReactor directory: {candidate!r} '
+            f'is not inside {root!r}'
+        )
+    return candidate
+
 
 def _joyreactor_slug(client, post, title=''):
     """Build a CDN-compatible filename slug from post tags/author.
@@ -67,10 +105,9 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     if not contents:
         raise ValueError(f'Post {post_id} has no downloadable content')
 
-    try:
-        post_numeric = int(post_id)
-    except (TypeError, ValueError):
-        post_numeric = details.post.numeric_id
+    # Числовой id выводится ДО построения пути: `post_id` приходит от
+    # вызывающего и в каталог попадать не должен (см. `_numeric_post_id`).
+    post_numeric = _numeric_post_id(post_id, details.post.numeric_id)
 
     # ── Create target directory ──
     dl_dir = settings.get('downloads_dir', 'Downloads')
@@ -81,10 +118,14 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     joy_dir = os.path.join(media_dir, dl_dir, 'JoyReactor')
     if mode == 'set':
         safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80] if title else ''
-        folder_name = f'{safe_title}_{post_id}' if safe_title else str(post_id)
-        target_dir = os.path.join(joy_dir, folder_name)
+        # В имя каталога идёт ЧИСЛОВОЙ id, а не строка вызывающего: по ней уже
+        # проходила валидация в роуте, но обход роута не должен давать `..`.
+        folder_name = f'{safe_title}_{post_numeric}' if safe_title else str(post_numeric)
+        target_dir = _contained_path(joy_dir, os.path.join(joy_dir, folder_name))
     else:
-        target_dir = joy_dir
+        target_dir = _contained_path(joy_dir, joy_dir)
+    # metadata.json лежит там же и проверяется той же границей до записи в ФС.
+    metadata_path = _contained_path(joy_dir, os.path.join(target_dir, 'metadata.json'))
     os.makedirs(target_dir, exist_ok=True)
 
     # ── Build tags ──
@@ -192,7 +233,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
                 'cover': files[0] if files else None,
                 'download_date': int(time.time()),
             }
-            with open(os.path.join(target_dir, 'metadata.json'), 'w', encoding='utf-8') as mf:
+            with open(metadata_path, 'w', encoding='utf-8') as mf:
                 json.dump(metadata, mf, ensure_ascii=False, indent=2)
             log.info('[BgTask] joyreactor: metadata.json created', post=post_id)
         except Exception as e:

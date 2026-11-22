@@ -40,8 +40,17 @@ def start_background_task(task_type, fn, *args, **kwargs):
                 result = result[0]
             async with download_tasks_lock:
                 t = download_tasks[task_id]
-                t['status'] = 'completed'
-                t['result_data'] = result if isinstance(result, dict) else None
+                if isinstance(result, dict) and result.get('error'):
+                    # `{'error': snake}` — the app-wide failure shape — is how a
+                    # task reports a refusal it decided on itself (the SSRF gate
+                    # answering `blocked_url`). It is a FAILED task with the
+                    # reason in `message`, not a "completed" one whose payload
+                    # happens to carry an error: the page polls status+message.
+                    t['status'] = 'failed'
+                    t['message'] = str(result['error'])
+                else:
+                    t['status'] = 'completed'
+                    t['result_data'] = result if isinstance(result, dict) else None
             log.info('[BgTask] completed', task_id=task_id, type=task_type)
         except Exception as e:
             async with download_tasks_lock:

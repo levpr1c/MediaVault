@@ -17,6 +17,7 @@ from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..schemas import (AdminUsersResponse, DashboardResponse, OkResult, RolePresetsResponse,
                        ScanLaunchResponse)
+from ..session_server import invalidate_user_sessions
 
 admin_router = APIRouter()
 
@@ -398,6 +399,9 @@ async def api_admin_delete_user(user_id: int, request: Request, user: dict = Dep
             await session.execute(text('DELETE FROM users WHERE id = :uid'), {'uid': user_id})
             await session.commit()
         _invalidate_users_cache()
+        # Аккаунта больше нет, а строки `sessions` живут ещё сутки: без этой
+        # уборки удалённый пользователь продолжал бы работать до истечения TTL.
+        await invalidate_user_sessions(user_id)
         return {'ok': True}
     except Exception as e:
         log.error('[Admin] delete user failed', target_user_id=user_id, error=e)
@@ -441,6 +445,11 @@ async def api_admin_set_role(user_id: int, request: Request, user: dict = Depend
             {'role': role, 'permissions': permissions, 'uid': user_id})
         await session.commit()
     _invalidate_users_cache()
+    # Роль в сессии — снимок на момент логина (`require_admin` читает её из
+    # сессии, а не из БД), поэтому понижение роли без стирания строк оставило
+    # бы прежние admin-права до конца TTL. Само-демоция тем самым разлогинивает
+    # самого актора — это намеренно: иначе он сохранил бы власть до истечения сессии.
+    await invalidate_user_sessions(user_id)
     return {'ok': True}
 
 
@@ -466,6 +475,9 @@ async def api_admin_set_password(user_id: int, request: Request, user: dict = De
                               {'phash': generate_password_hash(password), 'uid': user_id})
         await session.commit()
     _invalidate_users_cache()
+    # Сброс пароля — событие безопасности: строки цели стираются, чтобы админ,
+    # знавший старый пароль, не мог продолжить работу по уже открытой сессии.
+    await invalidate_user_sessions(user_id)
     return {'ok': True}
 
 
@@ -490,6 +502,10 @@ async def api_admin_reset_2fa(user_id: int, request: Request, user: dict = Depen
             {'uid': user_id},
         )
         await session.commit()
+    # Сброс 2FA — событие безопасности: сессии цели стираются, чтобы сброс
+    # (эскап-хатч при потере авторизатора) не оставил живого доступа по старой
+    # сессии. Новый вход, как и раньше, пройдёт без второго фактора.
+    await invalidate_user_sessions(user_id)
     return {'ok': True}
 
 

@@ -360,3 +360,56 @@ def test_the_pool_path_delegates_instead_of_reimplementing():
         '_THUMB_Q_NORMAL', '_THUMB_Q_CROPPED', '_VIDEO_EXTS',
         'Image', 'Resampling', 'subprocess', 'tempfile',
     }), f'the pool path still carries its own copy: {sorted(names)}'
+
+# ── The crop is anchored at the LEADING edge (owner, 2026-11-23) ──────────
+
+
+def _marker_source(tmp_path, w, h, name):
+    """A source whose every horizontal band is a DIFFERENT colour.
+
+    Anchors cannot be asserted from `img.size`: a centre crop and a top crop of a
+    tall source have the same dimensions. The only honest check is a pixel — the
+    colour at the top of the thumbnail must be the colour at the top of the
+    source, and a centre crop would give a middle band instead.
+    """
+    img = Image.new('RGB', (w, h))
+    bands = 12
+    for i in range(bands):
+        top = (h * i) // bands
+        bottom = (h * (i + 1)) // bands
+        img.paste((i * 20, 255 - i * 20, i * 10), (0, top, w, bottom))
+    path = tmp_path / name
+    img.save(path)
+    return path, bands
+
+
+def test_a_tall_source_keeps_its_top_not_its_middle(tmp_path):
+    path, bands = _marker_source(tmp_path, 400, 4000, 'tall.png')  # h/w = 10
+    img, cropped = thumbnail_mod._prepare_image_thumb(Image.open(path).convert('RGB'))
+    assert cropped is True
+    # The crop kept h/w == 21/9 exactly, which is the bound, not the source aspect.
+    assert img.size[1] / img.size[0] == pytest.approx(
+        app_config._THUMB_RATIO_LIMIT, rel=0.02
+    )
+    # Band 0 of the source is the first 1/12 of the height; the crop is ~1/10 of
+    # it, so the top of the crop is inside band 0 and a centre crop would land in
+    # band 4 or 5. Compare against the colour, not against a coordinate.
+    assert img.getpixel((img.size[0] // 2, 1)) == (0, 255, 0), (
+        'the tall crop did not start at the top of the source'
+    )
+    assert bands  # the fixture's own shape is part of the contract
+
+
+def test_a_wide_source_keeps_its_left_not_its_middle(tmp_path):
+    path = tmp_path / 'wide.png'
+    img = Image.new('RGB', (4000, 400))  # w/h = 10
+    for i in range(12):
+        left = (4000 * i) // 12
+        img.paste((i * 20, 255 - i * 20, i * 10), (left, 0, (4000 * (i + 1)) // 12, 400))
+    img.save(path)
+    out, cropped = thumbnail_mod._prepare_image_thumb(Image.open(path).convert('RGB'))
+    assert cropped is True
+    assert out.getpixel((1, out.size[1] // 2)) == (0, 255, 0), (
+        'the wide crop did not start at the left edge of the source'
+    )
+

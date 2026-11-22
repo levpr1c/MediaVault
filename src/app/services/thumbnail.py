@@ -37,25 +37,49 @@ log = get_logger(__name__)
 
 
 def _prepare_image_thumb(img: Image.Image) -> tuple[Image.Image, bool]:
-    """Centre-crop to 21/9 past the bound, then fit the preview box.
+    """Crop to 21/9 past the bound FROM THE START, then fit the preview box.
 
     Единственная реализация: `workers._generate_thumbnail_sync` вызывает её же.
     Обе точки писали в ОДИН кэш `thumbnail_cache` по path+mtime, так что при
     расхождении зритель получал бы байты того маршрута, который отдал их первым.
 
-    Обоснование бокса и требуемых 700px — в `config.py` над константами.
-    Возвращает признак сработавшего кропа: по нему выбирается качество AVIF.
+    ── CROP FROM THE LEADING EDGE, NOT FROM THE MIDDLE (owner, 2026-11-23)
+    «Если это длинный файл, сейчас в гриде берётся кроп по центру и картинка
+    обрезается к 21:9. Я же хочу, чтобы осталось самое НАЧАЛО.» A long manga
+    strip centre-cropped shows its middle: not the top of the page, not the
+    panel that opens it, nothing a reader recognises the page by. So a tall
+    source keeps its TOP (`0, 0, w, new_h`) and a wide one keeps its LEFT
+    (`0, 0, new_w, h`) — the same rule on both axes: the leading edge survives.
+
+    THE COST, stated rather than discovered later: the tile no longer shows what
+    is around the centre, and for a tall page the interesting panel is often in
+    the middle. That is the trade the owner asked for; the full page is one
+    lightbox click away, and the tile now reads as "this is the beginning".
+
+    ⚠ СМЕНА КРОПА НЕ СБРАСЫВАЕТ КЭШ САМА. `thumbnail_cache` ключуется парой
+    path+mtime, а кроп mtime не меняет: после этой правки (2026-11-23) строки
+    файлов ВНЕ полосы [9/21, 21/9] надо снять руками, иначе они продолжат
+    отдавать свои старые центральные байты:
+        DELETE FROM thumbnail_cache
+         WHERE path IN (SELECT path FROM files WHERE width > 0 AND height > 0
+                        AND (height * 9.0 / width > 21.0 OR width * 9.0 / height > 21.0));
+    Строки блюра — тем же условием по части пути до `#blur`. Стирать ВЕСЬ кэш
+    нельзя: это ~90 МБ и полная регенерация библиотеки на первом открытии.
+
+    Вернувшийся `cropped` — не косметика: по нему выбирается качество AVIF
+    (`_THUMB_Q_CROPPED`), потому что кроп — это единственный случай, когда
+    источник был заметно больше превью.
     """
     w, h = img.size
     cropped = False
     if w > 0 and h > 0:
         if h / w > _THUMB_RATIO_LIMIT:
             new_h = int(w * _THUMB_RATIO_LIMIT)
-            img = img.crop((0, (h - new_h) // 2, w, (h - new_h) // 2 + new_h))
+            img = img.crop((0, 0, w, new_h))
             cropped = True
         elif w / h > _THUMB_RATIO_LIMIT:
             new_w = int(h * _THUMB_RATIO_LIMIT)
-            img = img.crop(((w - new_w) // 2, 0, (w - new_w) // 2 + new_w, h))
+            img = img.crop((0, 0, new_w, h))
             cropped = True
     img.thumbnail((_THUMB_LARGE, _THUMB_LONG), Image.Resampling.LANCZOS)
     if img.mode in ('RGBA', 'P'):

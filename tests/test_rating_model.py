@@ -165,19 +165,28 @@ def test_detections_below_the_force_threshold_never_fire(monkeypatch):
     assert region['label'] == 'FEMALE_BREAST_EXPOSED'
 
 
-def test_buttocks_never_force_r18(monkeypatch):
-    """Ягодицы исключены из форсирования: точность 47–53% на любом пороге.
+def test_buttocks_force_at_the_owners_threshold(monkeypatch):
+    """Ягодицы форсируют только с 0.80 — это правило ВКУСА владельца, не точности.
 
-    На разметке владельца включение ягодиц дало +44 ложных закрытия ради +2
-    верных; `Rule34/13a65964…` (ягодицы 0.804, правда r15) закрывался именно так.
+    2026-11-22, дословно: «я бы лучше скрывал этот файл: там просто жопа настолько
+    большая» (про `Rule34/13a65964…`, ягодицы 0.804) + «давай для всей галереи
+    правило: если больше 80 процентов — скрыть». Замер при этом говорит, что
+    точность класса 47–53% на любом пороге, и на разметке включение ягодиц дало
+    +3 верных закрытия ценой ~80 ложных. Оба факта верны одновременно: тест держит
+    ПОРОГ, а не оправдание.
     """
     monkeypatch.setattr(rating_model, '_get_region_runtime',
                         lambda: {'session': _FakeSession(), 'input': 'i', 'output': 'o', 'side': 320})
     monkeypatch.setattr(rating_model, '_prepare_region', lambda path, side: None)
+
     monkeypatch.setattr(rating_model, '_detections',
-                        lambda raw: [{'class': 'BUTTOCKS_EXPOSED', 'score': 0.99}])
+                        lambda raw: [{'class': 'BUTTOCKS_EXPOSED', 'score': 0.79}])
     assert rating_model._region('/x.jpg')['hit'] is False
-    assert 'BUTTOCKS_EXPOSED' not in rating_model.REGION_FORCE_BY_CLASS
+
+    monkeypatch.setattr(rating_model, '_detections',
+                        lambda raw: [{'class': 'BUTTOCKS_EXPOSED', 'score': 0.80}])
+    assert rating_model._region('/x.jpg')['hit'] is True
+    assert rating_model.REGION_FORCE_BY_CLASS['BUTTOCKS_EXPOSED'] == 0.80
 
 
 def test_thresholds_are_per_class(monkeypatch):
@@ -771,7 +780,6 @@ def test_prepare_classifier_stretches_to_square_and_normalizes(tmp_path):
 
 def test_prepare_region_pads_to_square_with_zeros(tmp_path):
     """Паддинг СПРАВА и СНИЗУ нулями (не по центру): `/255`, CHW, сторона 320."""
-    import numpy as np
     from PIL import Image
 
     path = tmp_path / 'a.png'

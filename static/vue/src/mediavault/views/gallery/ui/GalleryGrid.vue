@@ -1774,6 +1774,27 @@ onBeforeUnmount(() => {
   }
 }
 
+/* ── A CARD THAT CROSSES CELLS SNAPS, AND IT STAYS VISIBLE WHILE IT DOES ────
+   Owner, sixth round: «эффект, будто карточки на игральной доске передвигаются». Cause is
+   arithmetic: `masonry.ts` assigns cells row-major, so a column-count change re-derives
+   every cell, and the cards that change ROW would have to cross the wall to get where
+   they now belong. `use-grid-transition`'s `crossedCell` finds exactly those cards and
+   gives them no `fromPlacement`.
+
+   THERE IS NO RULE HERE, AND THAT IS THE MECHANISM. A tile with no `--gv-from-pos` /
+   `--gv-from-shape` falls through both keyframes' own fallbacks — `var(--gv-x)` for the
+   position and `1 1` for the shape — so `gv-box-travel` and `gv-box-shape` are exact
+   no-ops and the new box (written in the swap frame, with every other box) simply is the
+   box. At that frame the defocus is at 1.0, so what the reader sees of the change is a
+   blurred smudge that is suddenly elsewhere: unreadable, and that is the point.
+
+   THE PREVIOUS VERSION DISSOLVED THEM AND IT WAS WRONG. It faded them out across `leave`
+   and back in across `morph`. MEASURED at 1440x900, 250 ms into a collapse, with a
+   screenshot the owner then looked at: half the wall was a HOLE — fourteen tiles at
+   opacity 0 on their own dark plates for ~260 ms. A blur hides POSITION; it cannot hide
+   ABSENCE. So a snapping card keeps its medium, its plate and its caption at full
+   strength, and only its box moves. Do not reintroduce an opacity leg here.
+
 /* ── THE ARRIVAL: A CARD THE REFLOW BROUGHT INTO THE FRAME ──────────────────
    A rebuild that widens the wall gives the pack more columns, so cards that were
    below the fold are pushed up into the viewport. They must not pop, and they must

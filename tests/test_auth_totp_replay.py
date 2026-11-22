@@ -59,6 +59,14 @@ def _stored_step(user_id: int) -> int | None:
         conn.close()
 
 
+def _totp_enabled(user_id: int) -> int:
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        return conn.execute('SELECT totp_enabled FROM users WHERE id = ?', [user_id]).fetchone()[0]
+    finally:
+        conn.close()
+
+
 def _login(client, user: dict):
     return client.post('/api/login', json={'username': 'totp_replay_user', 'password': user['password']})
 
@@ -157,16 +165,32 @@ def test_claim_is_atomic_under_concurrency(client, replay_user, monkeypatch):
 # ── Сброс шага: disable + повторная регистрация ──────────────────────────
 
 
-def test_disable_then_reenrol_accepts_first_code(client, replay_user):
-    """Re-enrol с НОВЫМ секретом, но в том же окне — первый код обязан пройти."""
-    assert _login(client, replay_user).json()['twofa'] is True
-    used = pyotp.TOTP(replay_user['secret']).now()
-    assert client.post('/api/auth/2fa/verify', json={'code': used}).status_code == 200
-    assert _stored_step(replay_user['id']) is not None
+def test_disable_then_reenrol_accepts_first_code(client, replay_user, monkeypatch):
+    """Disable гасит шаг, а повторная регистрация принимает первый код.
 
-    # disable принимает тот же код: операция не логин и не гардится повтором.
-    assert client.post('/api/auth/2fa/disable', json={'code': used}).status_code == 200
+    Код, потраченный на ВХОД, disable больше не принимает: иначе подсмотренный
+    (или перехваченный) код отключал бы 2FA, то есть гард обходился бы через
+    соседний эндпоинт. Сначала проверяем сам отказ, затем — свежий шаг.
+    """
+    _pin_step(monkeypatch, 1_000_000)
+    assert _login(client, replay_user).json()['twofa'] is True
+    used = _code_at(replay_user['totp'], 1_000_000)
+    assert client.post('/api/auth/2fa/verify', json={'code': used}).status_code == 200
+    assert _stored_step(replay_user['id']) == 1_000_000
+
+    # Replay: тот же код — 401, 2FA остаётся включённой.
+    assert client.post('/api/auth/2fa/disable', json={'code': used}).status_code == 401
+    assert _totp_enabled(replay_user['id']) == 1
+    assert _stored_step(replay_user['id']) == 1_000_000
+
+    # Свежий шаг принимается и обнуляет сохранённый.
+    _pin_step(monkeypatch, 1_000_001)
+    fresh = _code_at(replay_user['totp'], 1_000_001)
+    assert client.post('/api/auth/2fa/disable', json={'code': fresh}).status_code == 200
     assert _stored_step(replay_user['id']) is None, 'disable обязан сбросить шаг'
+
+    # Дальше — реальное время: enable проверяет код напрямую через pyotp.
+    monkeypatch.undo()
 
     # повторная регистрация (новый секрет) + первый код
     new_secret = client.post('/api/auth/2fa/setup').json()['secret']

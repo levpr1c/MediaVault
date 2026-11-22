@@ -263,8 +263,8 @@ async def _delete_row(row_id: str) -> None:
         await session.commit()
 
 
-async def invalidate_user_sessions(user_id: int) -> int:
-    """Удалить ВСЕ серверные сессии пользователя; вернуть число удалённых строк.
+async def invalidate_user_sessions(user_id: int, *, keep_row_id: str | None = None) -> int:
+    """Удалить серверные сессии пользователя; вернуть число удалённых строк.
 
     Авторитет (`role` и `user_id`) — это снимок в `data` строки `sessions`,
     сделанный при логине; `require_admin` читает его из сессии, а не из БД.
@@ -273,14 +273,24 @@ async def invalidate_user_sessions(user_id: int) -> int:
     прежние права. `user_id` здесь — настоящая колонка `sessions.user_id`
     (копия `data['user_id']`), поэтому pending-2FA строки (`user_id IS NULL`)
     не затрагиваются, и это правильно.
+
+    `keep_row_id` — строка, которая должна выжить (id = SHA-256 от cookie).
+    Нужен самопользовательской смене пароля: чужие сессии гаснут, а вкладка,
+    из которой пароль только что сменили, остаётся залогиненной. Админские
+    вызовы параметр не передают, то есть их семантика не изменилась —
+    «стереть всё».
     """
+    if keep_row_id is None:
+        sql = 'DELETE FROM sessions WHERE user_id = :uid'
+        params: dict[str, Any] = {'uid': user_id}
+    else:
+        sql = 'DELETE FROM sessions WHERE user_id = :uid AND id != :keep'
+        params = {'uid': user_id, 'keep': keep_row_id}
     async with get_async_session() as session:
-        result = await session.execute(
-            text('DELETE FROM sessions WHERE user_id = :uid'), {'uid': user_id}
-        )
+        result = await session.execute(text(sql), params)
         deleted = result.rowcount if result.rowcount and result.rowcount > 0 else 0
         await session.commit()
-    log.info('user sessions invalidated', user_id=user_id, deleted=deleted)
+    log.info('user sessions invalidated', user_id=user_id, deleted=deleted, kept=bool(keep_row_id))
     return deleted
 
 

@@ -9,7 +9,7 @@
     сессия НЕ открывается; verify/recovery завершают вход.
   - Троттлинг (D4): /api/login ≥5 неудач → 429; verify/recovery ≥10 попыток → lock.
   - Recovery-коды (D5): 10 шт., одноразовые, сжигаются.
-  - Disable: валидный TOTP ИЛИ recovery-код.
+  - Disable: валидный TOTP (шаг, которого юзер ещё не тратил) ИЛИ recovery-код.
   - Admin reset-2fa (эскап-хатч lockout): сбрасывает и позволяет логин без кода.
 
 Использует выделенных пользователей (2fa_user / 2fa_admin), чтобы не задеть
@@ -17,11 +17,13 @@
 """
 
 import sqlite3
+from datetime import UTC, datetime
 
 import pyotp
 import pytest
 from werkzeug.security import generate_password_hash
 
+from app.services import totp_replay
 from tests.conftest import _test_db_path
 
 
@@ -90,6 +92,15 @@ def twofa_admin(client):
 
 def _login(client, username: str, password: str):
     return client.post('/api/login', json={'username': username, 'password': password})
+
+
+def _code_at(totp, step: int) -> str:
+    """Код, который pyotp выдал бы на шаге `step` (тот же at(), что в verify)."""
+    return totp.at(datetime.fromtimestamp(step * totp_replay.STEP_SECONDS, tz=UTC))
+
+
+def _pin_step(monkeypatch, step: int) -> None:
+    monkeypatch.setattr(totp_replay, 'current_step', lambda now=None: step)
 
 
 # ── Setup / Enable ────────────────────────────────────────────────────────
@@ -271,10 +282,18 @@ def test_recovery_10_attempts_locks(client, twofa_user):
 # ── Disable (D2) ──────────────────────────────────────────────────────────
 
 
-def test_disable_with_totp(client, twofa_user):
+def test_disable_with_totp(client, twofa_user, monkeypatch):
+    secret = twofa_user['secret']
+    totp = pyotp.TOTP(secret)
+    _pin_step(monkeypatch, 3_000_000)
     _login(client, '2fa_user', 'pass123')
-    client.post('/api/auth/2fa/verify', json={'code': pyotp.TOTP(twofa_user['secret']).now()})
-    resp = client.post('/api/auth/2fa/disable', json={'code': pyotp.TOTP(twofa_user['secret']).now()})
+    assert client.post(
+        '/api/auth/2fa/verify', json={'code': _code_at(totp, 3_000_000)}
+    ).status_code == 200
+    # Шаг, потраченный на вход, disable больше не принимает (replay guard):
+    # отключение требует СВЕЖЕГО кода, то есть следующего окна.
+    _pin_step(monkeypatch, 3_000_001)
+    resp = client.post('/api/auth/2fa/disable', json={'code': _code_at(totp, 3_000_001)})
     assert resp.status_code == 200
     assert resp.json()['ok'] is True
     row = _get_user(twofa_user['id'])

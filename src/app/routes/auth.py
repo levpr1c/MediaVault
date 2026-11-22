@@ -23,6 +23,7 @@ from ..logging_setup import get_logger
 from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
                        TwoFASetupResponse, TwoFAStatusResponse)
 from ..services.totp_replay import CLAIM_TOTP_STEP_SQL, matched_step
+from ..session_server import invalidate_user_sessions
 from .. import state as _state
 from ..state import LOGIN_FAIL_TTL, login_failures, spawn_task
 
@@ -270,7 +271,9 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
     password = data.get('password', '')
-    if len(password) < 4:
+    # Пол — 8, как у /setup (routes/misc.py) и админского сброса (routes/admin.py):
+    # самопользовательский путь был единственным, где проходило «1234».
+    if len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'password_too_short'})
     async with get_async_session() as session:
         row = (
@@ -291,6 +294,13 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
             },
         )
         await session.commit()
+    # Смена пароля обязана погасить ЧУЖИЕ сессии: украденная cookie иначе живёт
+    # до конца TTL (сутки) и переживает ровно ту меру, которую принимают при
+    # утечке. Свою строку оставляем — иначе пользователь вылетает из вкладки,
+    # в которой только что менял пароль (`row_id` — SHA-256 от своей cookie).
+    await invalidate_user_sessions(
+        request.session['user_id'], keep_row_id=request.session.row_id
+    )
     return {'ok': True}
 
 
@@ -330,6 +340,10 @@ async def api_account_change_username(request: Request, user: dict = Depends(req
             {'username': username, 'id': request.session['user_id']},
         )
         await session.commit()
+    # Имя не участвует в гейте: require_auth/require_admin читают `authenticated`
+    # и `role` из снимка сессии, а `username` только отдаётся наружу. Поэтому
+    # переименование чужие сессии не отзывает (это не смена авторитета) — своя
+    # строка обновляется здесь же.
     request.session['username'] = username
     return {'ok': True}
 
@@ -539,6 +553,16 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
         return JSONResponse(status_code=400, content={'error': 'no data'})
     code = data.get('code', '')
     user_id = request.session['user_id']
+    ip = _client_ip(request)
+    # Бюджет попыток — на сессию, как `pending_2fa_attempts` у входа: эндпоинт
+    # уже требует аутентификации, поэтому счётчик живёт не дольше права его
+    # предъявить. Прочный per-account счётчик в `users` (общий для всех сессий
+    # пользователя) — известный follow-up отдельной находки; здесь он намеренно
+    # не заводится, чтобы не появляться вторым механизмом рядом с этим.
+    attempts = request.session.get('disable_2fa_attempts', 0)
+    if attempts >= VERIFY_MAX_ATTEMPTS:
+        return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
+    now = time.time()
     async with get_async_session() as session:
         row = (
             await session.execute(
@@ -550,9 +574,32 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
             return JSONResponse(status_code=404, content={'error': 'user_not_found'})
         if not row[1]:
             return JSONResponse(status_code=400, content={'error': 'not_enabled'})
-        valid_totp = bool(row[0]) and pyotp.TOTP(row[0]).verify(code)
-        valid_recovery = _check_recovery_code(row[2], code.strip().upper())
-        if not valid_totp and not valid_recovery:
+        # Replay guard тот же, что у входа: код обязан принадлежать шагу, которого
+        # этот пользователь ещё не тратил. Раньше `verify()` без `matched_step`
+        # принимал код, которым только что вошли, — то есть отключить 2FA мог
+        # тот, кто подсмотрел уже использованный код. Recovery-код шага не
+        # занимает, и оба пути покрывает ОДИН счётчик попыток выше, так что
+        # recovery не становится дешёвым обходом.
+        step = matched_step(pyotp.TOTP(row[0]), code, now=now) if row[0] else None
+        claimed = False
+        if step is not None:
+            result = await session.execute(
+                text(CLAIM_TOTP_STEP_SQL), {'step': step, 'id': user_id}
+            )
+            claimed = result.rowcount == 1
+        valid_recovery = not claimed and _check_recovery_code(row[2], code.strip().upper())
+        if not claimed and not valid_recovery:
+            # Тот же неотличимый 401, что и у входа: «уже использован» и
+            # «неверен» клиент различить не должен. Сам код в лог не попадает.
+            log.warning(
+                'totp_code_rejected',
+                user_id=user_id,
+                reason='replay' if step is not None else 'no_step_match',
+                step=step,
+                ip=ip,
+                context='2fa_disable',
+            )
+            request.session['disable_2fa_attempts'] = attempts + 1
             return JSONResponse(status_code=401, content={'error': 'invalid_code'})
         await session.execute(
             text(
@@ -562,4 +609,5 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
             {'id': user_id},
         )
         await session.commit()
+    request.session.pop('disable_2fa_attempts', None)
     return {'ok': True}

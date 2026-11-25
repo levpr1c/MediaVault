@@ -1181,37 +1181,125 @@ describe('Lightbox.vue', () => {
 })
 
 /* ═══════════════════════════════════════════════════════════════════
- * THE FULLSCREEN GATE AND THE TYPE-AHEAD (2026-11-22)
+ * THE MAP IS LIVE IN BOTH STATES, AND THE TYPE-AHEAD STILL SPELLS
+ * (2026-11-22, amended 2026-11-25)
  *
- * Owner, in four parts: the navigation map is «только в полноэкранном режиме»;
- * typing spells a tag whose word is drawn ON the photograph («по центру
- * фотографии, именно по центру … под ним нету никакой сплошной штуки»).
- * The shell's own dispatch is pinned in `LightboxShell.test.ts`; these
- * assertions are about the VIEWER: what reaches the screen, what Escape does to
- * an in-progress word, and that Enter marks the chip.
+ * Owner, 2026-11-22: the navigation map «только в полноэкранном режиме»; typing
+ * spells a tag whose word is drawn ON the photograph («по центру фотографии,
+ * именно по центру … под ним нету никакой сплошной штуки»). Then, 2026-11-25:
+ * «почему у меня не работают стрелочки? Не работает увеличение, уменьшение …
+ * ни плюс, ни минус, ни стрелочки» — the gate was what suppressed them in the
+ * window, so the map is state-independent now. The shell's own dispatch is
+ * pinned in `LightboxShell.test.ts`; these assertions are about the VIEWER:
+ * what reaches the screen, what Escape does to an in-progress word, and that
+ * Enter marks the chip.
  * ═══════════════════════════════════════════════════════════════════ */
 
 function key(k: string, init: KeyboardEventInit = {}): void {
   document.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true, ...init }))
 }
 
-describe('Lightbox.vue · the keyboard map is fullscreen-only', () => {
-  it('windowed, ArrowRight does not navigate; fullscreen, it does', async () => {
+describe('Lightbox.vue · the keyboard map is live windowed and in fullscreen', () => {
+  it('windowed: ArrowRight navigates — the gate that suppressed it is gone', async () => {
     setFullscreen(false)
-    const windowed = mountLb({ currentIndex: 0 })
+    const wrapper = mountLb({ currentIndex: 0 })
     await nextTick()
     key('ArrowRight')
     await nextTick()
-    expect(windowed.emitted('update:currentIndex')).toBeFalsy()
-    windowed.unmount()
+    expect(wrapper.emitted('update:currentIndex')?.[0]).toEqual([1])
+    wrapper.unmount()
+  })
 
-    setFullscreen(true)
-    const full = mountLb({ currentIndex: 0 })
+  it('windowed: + opens the zoom overlay, and - / 0 drive it', async () => {    setFullscreen(false)
+    const wrapper = mountLb({ currentIndex: 0 })
     await nextTick()
-    key('ArrowRight')
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(false)
+
+    key('+')
     await nextTick()
-    expect(full.emitted('update:currentIndex')?.[0]).toEqual([1])
-    full.unmount()
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+    expect(wrapper.find('.zoom-level').text()).toBe('100%')
+
+    key('+')
+    await nextTick()
+    expect(wrapper.find('.zoom-level').text()).toBe('140%')
+
+    key('-')
+    await nextTick()
+    expect(wrapper.find('.zoom-level').text()).toBe('100%')
+
+    key('+')
+    await nextTick()
+    key('0')
+    await nextTick()
+    expect(wrapper.find('.zoom-level').text()).toBe('100%')
+    wrapper.unmount()
+  })
+
+  it('windowed: a typed word still takes the keyboard, and - / 0 edit it', async () => {
+    setFullscreen(false)
+    const wrapper = mountLb({ currentIndex: 0 })
+    await nextTick()
+
+    key('s'); key('c'); key('i')
+    await nextTick()
+    key('-'); key('0')
+    await nextTick()
+    // `sci-fi` / `0_0` are real tags: an open word keeps the characters.
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('sci-0')
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(false)
+
+    key('Escape')
+    await nextTick()
+    // Empty buffer again: the same keys are the map's.
+    key('0')
+    await nextTick()
+    expect(wrapper.emitted('update:isOpen')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  it('entering zoom drops the word, so Esc exits the overlay on the first press', async () => {
+    vi.useFakeTimers()
+    try {
+      setFullscreen(false)
+      const wrapper = mountLb({ currentIndex: 0 })
+      await nextTick()
+      key('c'); key('i'); key('n')
+      await nextTick()
+      expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('cin')
+
+      key('+')
+      await nextTick()
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+
+      key('Escape')
+      await nextTick()
+      // The buffer is gone: Escape goes straight to the map and closes the zoom
+      // (exitZoom's 200 ms fade is the only thing between here and `false`).
+      vi.advanceTimersByTime(250)
+      await nextTick()
+      expect(wrapper.find('.zoom-overlay').exists()).toBe(false)
+      expect(wrapper.emitted('update:isOpen')).toBeFalsy()
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Shift+F asks for fullscreen; bare f is still a tag letter', async () => {
+    setFullscreen(false)
+    const wrapper = mountLb({ currentIndex: 0 })
+    await nextTick()
+    // happy-dom has no fullscreen stack: the handler must bail, not throw.
+    key('F', { shiftKey: true })
+    await nextTick()
+    expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').exists()).toBe(false)
+
+    key('f')
+    await nextTick()
+    expect(wrapper.find('[data-testid="lightbox-typeahead"]').text()).toBe('f')
+    wrapper.unmount()
   })
 
   it('the toolbar carries the door: a corners button that asks for fullscreen', async () => {
@@ -1224,7 +1312,25 @@ describe('Lightbox.vue · the keyboard map is fullscreen-only', () => {
     expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  /* The zoom overlay renders its OWN toolbar; the fullscreen button on it used
+     to be wired to nothing (`@fullscreen-toggle` was missing), so the corners
+     icon was dead exactly while the reader was inspecting pixels. */
+  it('the zoom overlay toolbar wires its corners button too', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+    const btn = wrapper.findAll('#lbFullscreenBtn')
+    expect(btn.length).toBe(1)
+    await btn[0]!.trigger('click')
+    // No throw and the viewer is still standing: the handler ran and bailed.
+    expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
+    wrapper.unmount()
+  })
 })
+
 
 describe('Lightbox.vue · type-ahead drawn on the photograph', () => {
   it('typing draws the word in the centred layer, and Backspace edits it', async () => {

@@ -25,9 +25,11 @@ function mountShell(props: Record<string, unknown> = {}): VueWrapper {
       mode: 'manga',
       isVideo: false,
       isZoomed: false,
-      // The whole navigation map is fullscreen-gated (owner, 2026-11-22), so a
-      // shell mounted here IS in fullscreen unless a test says otherwise — the
-      // gate has its own block at the foot of this file.
+      // `isFullscreen` is the READER's state (`document.fullscreenElement`),
+      // no longer a gate on the map: since 2026-11-25 the map is live in the
+      // window too, and both states have their own block at the foot of this
+      // file. Fullscreen is the default here because that is the case the
+      // toolbar's corners button produces.
       isFullscreen: true,
       typeBuffer: '',
       ...props,
@@ -408,54 +410,98 @@ describe('LightboxShell focus restoration', () => {
 })
 
 /* ═══════════════════════════════════════════════════════════════════
- * THE FULLSCREEN GATE AND THE TYPE-AHEAD PRECEDENCE (2026-11-22)
+ * THE MAP RUNS IN BOTH STATES, AND THE ZOOM TRIO vs THE TYPE-AHEAD
+ * (2026-11-22, amended 2026-11-25)
  *
- * Owner: «Клавиатура — окей, добавим, но только в полноэкранном режиме», and
- * for the type-ahead: «Arrow keys must NOT steal from the type-ahead». The two
- * blocks below are the contract for both halves — the map is OFF outside
- * fullscreen, and a non-empty buffer owns the keyboard while it exists.
+ * Owner, 2026-11-22: «Arrow keys must NOT steal from the type-ahead». The
+ * 2026-11-22 pass read his earlier «только в полноэкранном режиме» as a switch
+ * on the whole map and shipped it gated — and on 2026-11-25 he reported exactly
+ * what that did: «почему у меня не работают стрелочки? Не работает увеличение,
+ * уменьшение … ни плюс, ни минус, ни стрелочки». The blocks below are the
+ * contract for BOTH halves: the map is state-independent, the buffer still owns
+ * a word that is already open, and `-`/`0` are the only keys that have to be
+ * arbitrated between the two.
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('LightboxShell fullscreen gate', () => {
-  it('windowed: arrows do NOT navigate (the map is off)', () => {
-    const wrapper = mountShell({ isFullscreen: false, mode: 'default' })
-    fireKey('ArrowRight')
-    fireKey('PageDown')
-    expect(wrapper.emitted('navigate-next')).toBeFalsy()
-    wrapper.unmount()
-  })
+describe('LightboxShell · the map runs windowed AND in fullscreen', () => {
+  for (const isFullscreen of [false, true]) {
+    const where = isFullscreen ? 'fullscreen' : 'windowed'
 
-  it('windowed: a printable key still feeds the type-ahead, and ? still explains the map', () => {
-    const wrapper = mountShell({ isFullscreen: false, mode: 'default' })
-    fireKey('n')
-    expect(wrapper.emitted('type-append')).toEqual([['n']])
-    fireKey('?')
-    expect(wrapper.emitted('toggle-help')).toHaveLength(1)
-    wrapper.unmount()
-  })
+    it(`${where}: arrows and PageUp/PageDown navigate`, () => {
+      const wrapper = mountShell({ isFullscreen, mode: 'default' })
+      fireKey('ArrowRight')
+      fireKey('PageDown')
+      expect(wrapper.emitted('navigate-next')).toHaveLength(2)
+      fireKey('ArrowLeft')
+      fireKey('PageUp')
+      expect(wrapper.emitted('navigate-prev')).toHaveLength(2)
+      wrapper.unmount()
+    })
 
-  it('fullscreen: arrows navigate again', () => {
-    const wrapper = mountShell({ isFullscreen: true, mode: 'default' })
-    fireKey('ArrowRight')
-    expect(wrapper.emitted('navigate-next')).toHaveLength(1)
-    wrapper.unmount()
-  })
+    /* The page behind the viewer must not scroll: with the map gated off the
+       arrows fell through to the browser's default action, which is a scroll. */
+    it(`${where}: arrow / Page keys preventDefault so the page behind cannot scroll`, () => {
+      const wrapper = mountShell({ isFullscreen, mode: 'default' })
+      for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'PageDown', 'PageUp', 'Home', 'End', ' ']) {
+        expect(fireKey(k).defaultPrevented, k).toBe(true)
+      }
+      wrapper.unmount()
+    })
+
+    it(`${where}: + / - / 0 zoom the photo`, () => {
+      const wrapper = mountShell({ isFullscreen, mode: 'default' })
+      fireKey('+')
+      fireKey('=')
+      expect(wrapper.emitted('zoom-in')).toHaveLength(2)
+      fireKey('-')
+      fireKey('_')
+      expect(wrapper.emitted('zoom-out')).toHaveLength(2)
+      fireKey('0')
+      expect(wrapper.emitted('zoom-reset')).toHaveLength(1)
+      expect(wrapper.emitted('type-append')).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it(`${where}: Home/End and ? keep the map`, () => {
+      const wrapper = mountShell({ isFullscreen, mode: 'default' })
+      fireKey('Home')
+      fireKey('End')
+      expect(wrapper.emitted('go-first')).toHaveLength(1)
+      expect(wrapper.emitted('go-last')).toHaveLength(1)
+      fireKey('?')
+      expect(wrapper.emitted('toggle-help')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it(`${where}: Shift+F toggles fullscreen, bare f still starts a word`, () => {
+      const wrapper = mountShell({ isFullscreen, mode: 'default' })
+      fireKey('F', { shiftKey: true })
+      expect(wrapper.emitted('toggle-fullscreen')).toHaveLength(1)
+      fireKey('f')
+      expect(wrapper.emitted('type-append')).toEqual([['f']])
+      expect(wrapper.emitted('toggle-fullscreen')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it(`${where}: manga arrows flip spreads and Page keys change the file`, () => {
+      const wrapper = mountShell({ isFullscreen, mode: 'manga' })
+      fireKey('ArrowRight')
+      fireKey('ArrowLeft')
+      expect(wrapper.emitted('navigate-next')).toHaveLength(1)
+      expect(wrapper.emitted('navigate-prev')).toHaveLength(1)
+      fireKey('PageDown')
+      fireKey('PageUp')
+      expect(wrapper.emitted('page-down')).toHaveLength(1)
+      expect(wrapper.emitted('page-up')).toHaveLength(1)
+      wrapper.unmount()
+    })
+  }
 
   it('fullscreen: `s` is a TAG LETTER now, not a slideshow toggle', () => {
     const wrapper = mountShell({ isFullscreen: true, mode: 'default' })
     fireKey('s')
     expect(wrapper.emitted('type-append')).toEqual([['s']])
     expect(wrapper.emitted('toggle-slideshow')).toBeFalsy()
-    wrapper.unmount()
-  })
-
-  it('fullscreen: + and ? keep the map and never enter the buffer', () => {
-    const wrapper = mountShell({ isFullscreen: true, mode: 'default' })
-    fireKey('+')
-    expect(wrapper.emitted('zoom-in')).toHaveLength(1)
-    fireKey('?')
-    expect(wrapper.emitted('toggle-help')).toHaveLength(1)
-    expect(wrapper.emitted('type-append')).toBeFalsy()
     wrapper.unmount()
   })
 
@@ -480,9 +526,46 @@ describe('LightboxShell fullscreen gate', () => {
     expect(wrapper.emitted('zoom-pan')).toEqual([['up', 120]])
     wrapper.unmount()
   })
+
+  /* A text field still owns its keys, and that includes the zoom trio. */
+  it('the tag input swallows + / - / 0 and the arrows', () => {
+    const overlay = buildOverlay()
+    const text = document.createElement('input')
+    text.type = 'text'
+    overlay.appendChild(text)
+    const wrapper = mountShell({ mode: 'default' })
+    text.focus()
+    fireKeyOn(text, '+')
+    fireKeyOn(text, 'ArrowRight')
+    expect(wrapper.emitted('zoom-in')).toBeFalsy()
+    expect(wrapper.emitted('navigate-next')).toBeFalsy()
+    wrapper.unmount()
+  })
 })
 
-describe('LightboxShell type-ahead precedence', () => {
+describe('LightboxShell · zoom trio vs an open type-ahead buffer', () => {
+  /* `+`/`=` can never be part of a tag, so the map keeps them unconditionally. */
+  it('+ zooms even mid-word and never enters the buffer', () => {
+    const wrapper = mountShell({ typeBuffer: 'naru', mode: 'default' })
+    fireKey('+')
+    fireKey('=')
+    expect(wrapper.emitted('zoom-in')).toHaveLength(2)
+    expect(wrapper.emitted('type-append')).toBeFalsy()
+    wrapper.unmount()
+  })
+
+  /* `-` and `0` DO occur in tags (`sci-fi`, `0_0`): a word that is already
+     open keeps them as text, a fresh press is the map's. */
+  it('- and 0 edit an open word instead of zooming', () => {
+    const wrapper = mountShell({ typeBuffer: 'sci', mode: 'default' })
+    fireKey('-')
+    fireKey('0')
+    expect(wrapper.emitted('type-append')).toEqual([['-'], ['0']])
+    expect(wrapper.emitted('zoom-out')).toBeFalsy()
+    expect(wrapper.emitted('zoom-reset')).toBeFalsy()
+    wrapper.unmount()
+  })
+
   it('a non-empty buffer swallows the arrows — they cannot navigate away', () => {
     const wrapper = mountShell({ typeBuffer: 'naru', mode: 'default' })
     const ev = fireKey('ArrowRight')
@@ -498,8 +581,6 @@ describe('LightboxShell type-ahead precedence', () => {
     fireKey('1')
     fireKey('_')
     expect(wrapper.emitted('type-append')).toEqual([['u'], ['1'], ['_']])
-    // The reserved trio still belongs to the map, buffer or no buffer.
-    expect(wrapper.emitted('zoom-in')).toBeFalsy()
     wrapper.unmount()
   })
 
@@ -522,11 +603,12 @@ describe('LightboxShell type-ahead precedence', () => {
     wrapper.unmount()
   })
 
-  it('the buffer outranks the map outside fullscreen too', () => {
-    const wrapper = mountShell({ typeBuffer: 'x', isFullscreen: false, mode: 'default' })
-    fireKey('ArrowRight')
-    expect(wrapper.emitted('navigate-next')).toBeFalsy()
-    expect(wrapper.emitted('type-append')).toBeFalsy()
+  it('the empty buffer hands Esc back to the map', () => {
+    const wrapper = mountShell({ typeBuffer: '' })
+    fireKey('Escape')
+    expect(wrapper.emitted('escape')).toHaveLength(1)
+    expect(wrapper.emitted('type-clear')).toBeFalsy()
     wrapper.unmount()
   })
 })
+

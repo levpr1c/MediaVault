@@ -898,6 +898,11 @@ function onShellEscape() {
 /* ───────── Open / Close ───────── */
 function doOpen(_index: number) {
   resetZoom()
+  // The help sheet belongs to the viewer it was opened over: closing the viewer
+  // with it up must not leave it standing over the next photo. (The component
+  // is NOT unmounted on close — `mount.ts` only flips `isOpen` — so this state
+  // outlived a close/open cycle until 2026-11-25.)
+  showShortcutsHelp.value = false
   toolbarHidden.value = true
   // Every open starts silent, including a re-open of the same file.
   resetVideoAudio()
@@ -1095,6 +1100,18 @@ watch(() => props.isOpen, (open) => {
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
+  /**
+   * ── THE DIALOG TAKES THE KEYBOARD ON OPEN (2026-11-25) ────────────────────
+   * Focus used to be left wherever the page had it. Opening from the gallery's
+   * sidebar search box therefore left the caret in a `type="search"` input, and
+   * the shell's text-entry guard did its job — it swallowed EVERY key, so the
+   * whole map (arrows, `+`, `-`, Esc) looked broken while the caret sat in a
+   * field the reader could not see. `role="dialog" aria-modal="true"` already
+   * promised focus ownership; this makes it true. Only on a closed→open
+   * transition: navigation re-runs `doOpen` and must never yank focus out of the
+   * tag editor the reader is typing in.
+   */
+  nextTick(() => { overlayRef.value?.focus?.() })
 })
 watch(() => props.currentIndex, () => {
   typeBuffer.value = ''
@@ -1106,6 +1123,16 @@ watch(() => props.currentIndex, () => {
   if (props.isOpen) doOpen(props.currentIndex)
 })
 watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
+/**
+ * A word half-spelled cannot survive INTO the zoom overlay: the layer that draws
+ * it is hidden there (`v-if="typeBuffer && !isZoomed"`), typing is off while
+ * zoomed, and the leftover buffer would swallow the reader's first Escape
+ * (Escape clears the buffer before it exits the overlay) — a key that looks
+ * broken. Measured in the browser on 2026-11-25: `cin-0`, `+`, `Esc` left the
+ * overlay standing. Dropping the buffer on entry costs nothing: the reader
+ * cannot continue the word there anyway.
+ */
+watch(isZoomed, (zoomedNow) => { if (zoomedNow) onTypeClear() })
 watch(() => props.zoomMode, (val) => {
   if (val && props.isOpen && !isZoomed.value) {
     nextTick(() => {
@@ -1216,6 +1243,7 @@ onUnmounted(() => {
       role="dialog"
       aria-modal="true"
       :aria-label="ariaLabel"
+      tabindex="-1"
       @click="onOverlayClick"
       @mousemove="resetHideTimer"
     >
@@ -1463,6 +1491,7 @@ onUnmounted(() => {
         @zoom-out="zoomOut"
         @zoom-reset="resetZoomToOriginal"
         @slideshow-toggle="toggleSlideshow"
+        @fullscreen-toggle="toggleDocFullscreen"
         @download="handleToolbarDownload"
         @open-source="openSource"
         @video-toggle-play="toggleVideoPlay"
@@ -1515,13 +1544,14 @@ onUnmounted(() => {
             <div class="lb-shortcut"><kbd>0</kbd><span>Reset zoom</span></div>
             <div class="lb-shortcut"><kbd>A</kbd>&ndash;<kbd>Z</kbd><kbd>0</kbd>&ndash;<kbd>9</kbd><span>Type a tag: the word appears on the photo, matching tags light up, Enter marks the best one</span></div>
             <div class="lb-shortcut"><kbd>?</kbd><span>Show this help</span></div>
+            <div class="lb-shortcut"><kbd>Shift</kbd>+<kbd>F</kbd><span>Fullscreen</span></div>
             <div class="lb-shortcut"><kbd>Esc</kbd><span>Clear the word / Exit zoom / Close</span></div>
             <div class="lb-shortcut"><kbd>Home</kbd><span>First item</span></div>
             <div class="lb-shortcut"><kbd>End</kbd><span>Last item</span></div>
           </div>
           <p class="lb-shortcuts-note">
-            Navigation keys work in fullscreen (the toolbar&rsquo;s corners button).
-            Typing works everywhere.
+            These keys work both in the window and in fullscreen. Bare letters
+            type a tag, which is why fullscreen is Shift+F.
           </p>
         </div>
       </div>
@@ -1534,6 +1564,10 @@ onUnmounted(() => {
 .shared-lightbox{position:fixed;top:0;left:0;width:100%;height:100%;z-index:10001;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;transform:scale(.96)}
 .shared-lightbox.open{opacity:1;pointer-events:auto;transform:scale(1)}
 .shared-lightbox.closing{opacity:0;transform:scale(.96)}
+/* The dialog is focusable (`tabindex="-1"`) so opening it takes the keyboard
+   away from whatever text field the page had focused — see the isOpen watcher.
+   It is not a Tab stop and it must not draw a ring when focused. */
+.shared-lightbox:focus{outline:none}
 .shared-lightbox.initial-open{transform:none!important;transition:opacity .18s ease!important}
 .shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:rgba(0,0,0,.3);border:none;color:#fff;width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .shared-lightbox .lightbox-close:hover{background:rgba(255,255,255,.2)}

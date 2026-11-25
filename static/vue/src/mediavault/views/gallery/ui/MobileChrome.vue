@@ -37,12 +37,17 @@
 // overlay (`natural-interactions`: controls "must also appear on keyboard focus
 // and be visible by default on devices without hover").
 //
-// ── THE SHEET IS A `<dialog>` ────────────────────────────────────────────────
+// ── THE SHEET IS A `<dialog>`, DRIVEN BY THE SHARED MODAL SURFACE ─────────────
 // A modal `<dialog>` gives focus trapping, Escape and focus restoration natively,
 // so none of that is re-implemented (`navigation-drawer` applies the same rule to
-// a drawer: use the element that already carries the modality). The sheet only
-// mounts the SAME `SettingsToolbar` the desktop row is, with `variant="sheet"`,
-// so the page-size setting keeps its ONE owner in source and on a phone.
+// a drawer: use the element that already carries the modality). But "natively" is
+// a browser promise only: the suite's DOM implements `showModal()` as
+// `setAttribute('open')`, and the drawer on this same screen is not a `<dialog>`
+// at all. So BOTH surfaces call `shared/modal/useModalSurface.ts` — one contract
+// for inert, Tab, Escape and the Back marker — with the native dialog as this
+// surface's container. The sheet only mounts the SAME `SettingsToolbar` the
+// desktop row is, with `variant="sheet"`, so the page-size setting keeps its ONE
+// owner in source and on a phone.
 //
 // ── THE SEARCH FIELD IS AN ENTRY POINT, NOT A SECOND BOX ────────────────────
 // There is no second `<input>`: `GallerySidebarSearch.vue` hard-codes its listbox
@@ -56,6 +61,7 @@ import { PhList, PhMagnifyingGlass, PhSlidersHorizontal } from '@phosphor-icons/
 
 import type { KindFilter } from '../core/store/prefs'
 import { KIND_FILTERS, useGalleryStore } from '../../../stores/useGallery'
+import { useModalSurface } from '@/shared/modal/useModalSurface'
 import SettingsToolbar from './SettingsToolbar.vue'
 import { t } from './gallery-i18n'
 import { useGalleryChromeAutohide } from './use-gallery-chrome-autohide'
@@ -106,25 +112,13 @@ async function openSearch(): Promise<void> {
 }
 
 function openSheet(): void {
-  const el = sheetEl.value
-  if (el === null) return
+  if (sheetEl.value === null) return
   sheetOpen.value = true
-  // `showModal` is the whole modality contract; the attribute fallback exists for
-  // engines that ship `<dialog>` without the method (and for happy-dom, where the
-  // suites mount this at phone width but never open the sheet).
-  if (typeof el.showModal === 'function') {
-    if (!el.open) el.showModal()
-  } else {
-    el.setAttribute('open', '')
-  }
 }
 
+/** The one close path: state first, so the element's `@close` cannot outlive it. */
 function closeSheet(): void {
-  const el = sheetEl.value
-  sheetOpen.value = false
-  if (el === null) return
-  if (typeof el.close === 'function' && el.open) el.close()
-  else el.removeAttribute('open')
+  if (sheetOpen.value) sheetOpen.value = false
 }
 
 function toggleSheet(): void {
@@ -141,6 +135,19 @@ function onSheetClose(): void {
 function onSheetPress(event: MouseEvent): void {
   if (event.target === sheetEl.value) closeSheet()
 }
+
+/*
+ * THE ONE MODALITY CONTRACT. `root` and `panel` are the same element here: the
+ * `<dialog>` IS the overlay. The hook shows it modally, makes the rest of the page
+ * inert, traps Tab, closes on Escape and owns the history marker, so this
+ * component keeps only the sheet's own gesture (`toggleSheet`, backdrop press).
+ */
+useModalSurface({
+  open: () => sheetOpen.value,
+  close: closeSheet,
+  root: sheetEl,
+  initialFocus: () => sheetEl.value?.querySelector<HTMLElement>('[autofocus]') ?? null,
+})
 </script>
 
 <template>

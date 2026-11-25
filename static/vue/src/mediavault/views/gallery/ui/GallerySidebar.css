@@ -298,6 +298,56 @@
   transition-delay: 0s;
 }
 
+/* ---------- the drawer's head (phone only) ----------
+   The drawer is modal on a phone (see `GallerySidebar.vue`), and a modal needs a
+   name and a visible way out. The bar's own toggle is behind the inert layer
+   while the drawer is open, so the close control lives INSIDE the dialog, and it
+   mirrors the filter sheet's head — title on the left, a 44px button on the
+   right — because the two overlays now share one modality contract.
+
+   The heading takes `--font-display` for the same reason `.gv-heading` does: it
+   is one of the gallery's heading surfaces, and the owner's two-family decision
+   (`mediavault/AGENTS.md`) puts Unbounded on headings only. The button is 44×44,
+   the phone's touch floor (`MobileChrome.css`), with the pager/toolbar's 2px
+   accent ring rather than `outline: none`. It only ever renders below 599.98px,
+   so nothing here reaches the desktop column. */
+.gv-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+
+.gv-drawer-title {
+  margin: 0;
+  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--v2c-on-surface);
+}
+
+.gv-drawer-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--v2c-primary, #6366f1);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 24%, transparent);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.gv-drawer-close:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+
 /* ---------- the desktop collapse ----------
    TWO halves of one gesture, both on the same 0.16s curve, and they are the two
    halves of this file's whole contract:

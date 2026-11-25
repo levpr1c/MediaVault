@@ -394,7 +394,10 @@ describe('accessibility floor · the sidebar is a column beside the wall, and th
 describe('accessibility floor · the ARIA contract is still declared', () => {
   it('the sidebar panel is addressable, and carries the seam id a toggle would target', () => {
     const s = SHEETS['GallerySidebar.vue'] ?? ''
-    expect(s).toMatch(/<aside id="gv-sidebar-panel"/)
+    // The tag now spans lines because the panel carries the modal contract's
+    // `role`/`aria-modal` bindings; what must not change is that it is still the
+    // `<aside>` with the seam id, not a bare div.
+    expect(s).toMatch(/<aside[\s\S]{0,200}?id="gv-sidebar-panel"/)
     expect(s).toMatch(/class="gv-panel"/)
     expect(s).toMatch(/data-slot="sidebar"/)
     // No toggle lives in the gallery (the header is not ported), so the panel must

@@ -69,9 +69,12 @@
 //   prop-driven component would need a second edit to that file. `GalleryGrid`
 //   already reads the store directly; so does this.
 
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, useTemplateRef } from 'vue'
+import { PhX } from '@phosphor-icons/vue'
 
 import { useGalleryStore } from '../../../stores/useGallery'
+import { useMediaQuery } from '../../../../composables/useMediaQuery'
+import { useModalSurface } from '@/shared/modal/useModalSurface'
 import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/shared/tagSelect'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
@@ -86,6 +89,55 @@ import {
 const store = useGalleryStore()
 const open = computed<boolean>(() => store.sidebarOpen)
 const groups = computed(() => sidebarGroups(store.items, store.categories))
+
+/*
+ * ── THE DRAWER IS A MODAL SURFACE, AND IT IS THE SHEET'S CONTRACT ────────────
+ * On a phone this panel is an overlay, not a column: it wears a scrim, it covers
+ * the wall, and the reader is meant to deal with it before the wall. Until this
+ * pass it was only *drawn* as one — a `position: fixed` box with no role, no
+ * `aria-modal`, no inert background and no Tab trap, so a keyboard walked straight
+ * into the tiles behind it, and Back left the gallery while the drawer stayed on
+ * the screen it belonged to.
+ *
+ * The fix reuses the contract the filter sheet already calls
+ * (`shared/modal/useModalSurface.ts`) instead of inventing a second mechanism:
+ *   · `role="dialog" aria-modal="true"` while the drawer is modal (phone + open),
+ *     so the panel announces itself as the modal it now is;
+ *   · the page behind gets `inert` for exactly as long as it is open;
+ *   · Tab cycles the panel, Escape closes, focus returns to the trigger;
+ *   · `useOverlayHistory` pushes ONE marker on open and consumes it on a UI
+ *     close, so browser Back closes the drawer instead of the gallery.
+ *
+ * WHY THE `phone` QUERY LIVES HERE AND NOT AS A PROP. This component takes no
+ * props by contract (see the header), and `use-gallery-mobile-view.ts` is a HOOK
+ * WITH A WRITE — it closes a drawer restored from desktop prefs. Calling it a
+ * second time would be a second consumer of that write for no gain. This is a
+ * read of the SAME media query, never a second holder of the drawer state: the
+ * store still owns `sidebarOpen` and `use-gallery-sidebar-toggle.ts` is still the
+ * only reader/writer seam.
+ *
+ * DESKTOP IS UNTOUCHED: above 599.98px `drawerModal` is false, so no role, no
+ * aria-modal, no inert, no history marker, and the in-flow column behaves exactly
+ * as it did.
+ */
+const phone = useMediaQuery('(max-width: 599.98px)', false)
+const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
+const panelEl = useTemplateRef<HTMLElement>('panel')
+const drawerModal = computed<boolean>(() => phone.value && open.value)
+
+/** Close only — never a toggle, so a stray Back cannot reopen a closed drawer. */
+function closeDrawer(): void {
+  if (open.value) store.toggleSidebar()
+}
+
+useModalSurface({
+  open: () => drawerModal.value,
+  close: closeDrawer,
+  root: sidebarRoot,
+  panel: panelEl,
+  initialFocus: () =>
+    panelEl.value?.querySelector<HTMLElement>('[data-testid="sidebar-search"]') ?? null,
+})
 
 /*
  * ── THE PANEL OWNS THE MIRROR, AND IT IS ONE HOOK ───────────────────────────
@@ -161,10 +213,12 @@ function onChipClick(tag: string): void {
     `GallerySidebar.css`.
   -->
   <div
+    ref="sidebarRoot"
     class="gv-sidebar"
     :class="{ 'gv-sidebar--collapsed': !open }"
     data-slot="sidebar"
     :data-open="open"
+    :data-modal="drawerModal ? 'true' : undefined"
   >
     <!--
       Drawer scrim. `display: none` above 600px — the sidebar is a column beside
@@ -172,6 +226,10 @@ function onChipClick(tag: string): void {
       that wall to dismiss nothing — so it costs nothing and intercepts nothing
       outside the drawer. It is rendered only while the panel is open, so it
       cannot outlive the state it exists for; `GallerySidebar.css` owns the rest.
+
+      It sits INSIDE the modal surface's root and OUTSIDE the dialog box: the
+      inert walk starts at `.gv-sidebar`, so the scrim stays clickable while the
+      page behind it is inert, and the Tab ring stays on the panel.
     -->
     <button
       v-if="open"
@@ -179,10 +237,38 @@ function onChipClick(tag: string): void {
       type="button"
       data-testid="sidebar-scrim"
       :aria-label="t('mv.gallery.sidebarClose')"
-      @click="store.toggleSidebar()"
+      @click="closeDrawer"
     />
 
-    <aside id="gv-sidebar-panel" class="gv-panel" data-testid="sidebar-panel">
+    <aside
+      id="gv-sidebar-panel"
+      ref="panel"
+      class="gv-panel"
+      data-testid="sidebar-panel"
+      :role="drawerModal ? 'dialog' : undefined"
+      :aria-modal="drawerModal ? 'true' : undefined"
+      :aria-labelledby="drawerModal ? 'gv-drawer-title' : undefined"
+    >
+      <!--
+        THE DRAWER'S HEAD, PHONE ONLY. A modal needs a name and a way out that is
+        not the browser's Back button; the bar's own toggle is behind the inert
+        layer while this is open, so the one control that can close it has to live
+        inside the dialog. It mirrors the filter sheet's head (title + a 44px
+        button), which is the same modality on the same screen.
+      -->
+      <div v-if="phone" class="gv-drawer-head">
+        <h2 id="gv-drawer-title" class="gv-drawer-title">{{ t('mv.gallery.tagsTitle') }}</h2>
+        <button
+          class="gv-drawer-close"
+          type="button"
+          data-testid="drawer-close"
+          :aria-label="t('mv.gallery.sidebarClose')"
+          @click="closeDrawer"
+        >
+          <PhX :size="18" aria-hidden="true" focusable="false" />
+        </button>
+      </div>
+
       <GallerySidebarSearch />
 
       <p v-if="groups.length === 0" class="gv-empty" data-testid="sidebar-empty">{{ t('mv.gallery.tagsEmpty') }}</p>

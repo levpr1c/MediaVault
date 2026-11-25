@@ -50,6 +50,9 @@ function mountApp(pinia?: Pinia) {
   })
 }
 
+/** Restored between tests — the layout suite swaps `window.matchMedia` out. */
+let restoreMatchMedia: (() => void) | null = null
+
 beforeEach(() => {
   // Серверный shell: #mv-settings с data-settings (как в templates/settings.html)
   document.body.innerHTML =
@@ -63,6 +66,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  restoreMatchMedia?.()
+  restoreMatchMedia = null
   document.body.innerHTML = ''
   document.documentElement.lang = 'en'
   delete document.documentElement.dataset.effectsLevel
@@ -363,6 +368,84 @@ describe('SettingsApp gallery chrome', () => {
       wrapper.unmount()
       localStorage.clear()
     }
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════
+ * LAYOUT — two columns on a desktop, ONE on a phone.
+ *
+ * The failure this guards is the one the two-column pass invites: the desktop
+ * losing its second track (back to a 720px strip) or the phone gaining one (the
+ * 360–390 horizontal scroll the 2026-11-25 layout fix removed). `happy-dom` has
+ * no layout engine, so a `getComputedStyle` of a media query would prove nothing;
+ * instead the component publishes the track list itself (`layoutStyle`), driven
+ * by the same `matchMedia` flag the real page uses, and the distribution is read
+ * off the column wrappers. Wide → two tracks and the right groups in them;
+ * narrow → one track and the three groups still in DOM order.
+ * ═══════════════════════════════════════════════════════════ */
+describe('SettingsApp — two columns on a desktop, one on a phone', () => {
+  const DESKTOP_QUERY = '(min-width: 900px)'
+
+  /** Report `matches` for the desktop query only, as a real viewport would. */
+  function stubViewport(desktop: boolean): void {
+    const original = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === DESKTOP_QUERY ? desktop : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+    restoreMatchMedia = () => {
+      window.matchMedia = original
+    }
+  }
+
+  function tracks(wrapper: ReturnType<typeof mountApp>): string {
+    return (wrapper.get('.st-settings').element as HTMLElement).style.getPropertyValue('grid-template-columns')
+  }
+
+  it('desktop: two equal tracks, appearance+gallery left, account right', async () => {
+    stubViewport(true)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
+    const wrapper = mountApp()
+    await flushPromises()
+
+    const grid = wrapper.get('.st-settings')
+    expect(grid.attributes('data-layout')).toBe('columns')
+    // Two tracks, not one: this is the assertion that dies if the second column
+    // is dropped for a single 720px column.
+    expect(tracks(wrapper)).toBe('repeat(2, minmax(0, 1fr))')
+
+    const columns = wrapper.findAll('.st-col')
+    expect(columns).toHaveLength(2)
+    expect(columns.map((c) => c.findAll('.st-section-title').map((h) => h.text()))).toEqual([
+      ['Appearance', 'Gallery'],
+      ['Account'],
+    ])
+  })
+
+  it('phone: one track and no second column, groups keep their order', async () => {
+    stubViewport(false)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
+    const wrapper = mountApp()
+    await flushPromises()
+
+    const grid = wrapper.get('.st-settings')
+    expect(grid.attributes('data-layout')).toBe('single')
+    // A single track: nothing to put side by side, so nothing can scroll sideways.
+    expect(tracks(wrapper)).toBe('minmax(0, 1fr)')
+    // Both wrappers still exist (the DOM does not change with the width); they
+    // stack, and the reading order is the page order at every width.
+    expect(wrapper.findAll('.st-col')).toHaveLength(2)
+    expect(wrapper.findAll('.st-section-title').map((h) => h.text())).toEqual([
+      'Appearance',
+      'Gallery',
+      'Account',
+    ])
   })
 })
 

@@ -70,9 +70,19 @@
   --accent-glow:rgba(74,144,217,0.12);
 }
 
+/* The canvas is painted by `html` ONLY, and `body` deliberately stays unpainted.
+   The page's ground plate (`.st-ground` in SettingsApp.vue) is a fixed layer at
+   `z-index: -1`; a body background paints in the in-flow background layer, which
+   is ABOVE every negative-z layer, so an opaque body hid the plate completely
+   (measured 2026-11-25: a red plate did not show until body went transparent).
+   mediavault's gallery plate survives for the same reason — its canvas is the
+   root element's background. */
+html {
+  background: var(--bg);
+}
+
 html, body {
   height: 100%;
-  background: var(--bg);
   color: var(--text);
   transition: background var(--theme-transition), color var(--theme-transition);
   font-family: 'Medeo Sans', sans-serif;

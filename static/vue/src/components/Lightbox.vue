@@ -17,6 +17,7 @@ import LightboxManga from './LightboxManga.vue'
 import LightboxGallery from './LightboxGallery.vue'
 import LightboxToolbar from './LightboxToolbar.vue'
 import LightboxPanel from './LightboxPanel.vue'
+import LightboxMobile from './LightboxMobile.vue'
 import SfwPlate from '../shared/sfw/SfwPlate.vue'
 
 /* ───────── Types ───────── */
@@ -368,6 +369,29 @@ const isMultiPage = computed(() => false)
    мобильный режим показывает только текущий файл, desktop — соседний в спреде. */
 const isMobileView = useMediaQuery('(max-width: 768px)', false)
 const isDesktop = computed(() => !isMobileView.value)
+/**
+ * ───────── THE MOBILE VIEWER'S BREAKPOINT (2026-11-25) ───────────────────────
+ * A PHONE OR A TABLET, not "a narrow window": the pointer tells us the device
+ * (`pointer: coarse` is the PRIMARY pointer — a touch laptop with a trackpad
+ * stays desktop), and the width catches the small-screen case where a mouse may
+ * still be the primary pointer. A narrow desktop window gets the mobile viewer
+ * too, and it stays usable there: taps work, drags are reserved for touch.
+ *
+ * `form-factor-adaptation` says exactly this: keep media queries for "what a
+ * container can't know: the input device". Everything the layout needs to know
+ * about SIZE stays in CSS. This query only decides WHICH viewer is mounted, so
+ * the desktop markup, its keyboard map and its FLIP zoom stay byte-identical.
+ *
+ * The default is resolved at setup time — not after `onMounted` — so a phone
+ * does not paint the desktop chrome for one frame before flipping.
+ */
+const MOBILE_VIEWER_QUERY = '(max-width: 599.98px), (pointer: coarse)'
+const isMobileViewer = useMediaQuery(
+  MOBILE_VIEWER_QUERY,
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(MOBILE_VIEWER_QUERY).matches
+    : false,
+)
 /* Волна F1: reactive viewport size (ResizeObserver на documentElement) —
    заменяет innerWidth/innerHeight в sizeLb/initSizeBox. */
 const viewport = useViewportSize()
@@ -643,6 +667,30 @@ function goLast() {
   emit('update:currentIndex', props.data.length - 1)
 }
 
+/* ───────── Mobile viewer bridge (2026-11-25) ─────────
+ * The phone viewer pages itself (native scroll-snap) and owns its own pinch
+ * zoom, so the only things it needs from this file are: the SAME navigation
+ * pipeline every other surface uses (so `onNavigate` fires and the wall keeps
+ * up), the SAME close path, and a way for the `zoomMode` prop to reach it. */
+const mobileRef = ref<{
+  resetZoom: () => void
+  zoomAtCenter: () => void
+  isZoomed: boolean
+} | null>(null)
+
+function onMobileIndex(next: number): void {
+  if (next === props.currentIndex || next < 0 || next >= props.data.length) return
+  if (slideshowActive.value) scheduleSlideshowNext()
+  stopVideoPlayback()
+  // No `navFading` here: the phone viewer's own pager owns the transition, and a
+  // fade flag set on mobile would never be cleared by `onMediaLoad` (that
+  // listener belongs to the desktop media column) — it would dim the photo the
+  // moment the window is widened into the desktop branch.
+  const dir = next > props.currentIndex ? 1 : -1
+  emit('update:currentIndex', next)
+  if (props.onNavigate) props.onNavigate(dir, props.data[next])
+}
+
 /* ───────── Type-ahead: spelling a tag ON the picture (2026-11-22) ─────────
  * The owner, verbatim: «Я открыл лайтбокс и могу написать, к примеру, „Наруто“,
  * и у меня выделится тег Наруто, который тут есть… по центру фотографии, именно
@@ -711,11 +759,17 @@ function armTypeIdle(): void {
 }
 
 function onTypeAppend(char: string): void {
+  // Typing is a DESKTOP affordance (owner, 2026-11-22): a phone has no keyboard,
+  // and the mobile viewer draws no buffer — so the mobile path must not collect
+  // one either, or a stray hardware key would leave an invisible word that
+  // swallows the next Escape.
+  if (isMobileViewer.value) return
   if (typeBuffer.value.length >= TYPE_BUFFER_LIMIT) return
   typeBuffer.value += char
   armTypeIdle()
 }
 function onTypeBackspace(): void {
+  if (isMobileViewer.value) return
   typeBuffer.value = typeBuffer.value.slice(0, -1)
   armTypeIdle()
 }
@@ -726,6 +780,7 @@ function onTypeClear(): void {
 }
 /** Enter: apply the panel's best match, then forget the word either way. */
 function onTypeCommit(): void {
+  if (isMobileViewer.value) return
   panelRef.value?.applyTypeMatch?.()
   disarmTypeIdle()
   typeLeaving.value = false
@@ -887,6 +942,10 @@ function onImgLoad(i: number, e: Event) {
 /* ───────── Shell escape dispatch ───────── */
 function onShellEscape() {
   if (showShortcutsHelp.value) { showShortcutsHelp.value = false; return }
+  if (isMobileViewer.value && mobileRef.value?.isZoomed) {
+    mobileRef.value.resetZoom()
+    return
+  }
   if (isZoomed.value) {
     exitZoom()
     return
@@ -1138,6 +1197,9 @@ watch(() => props.zoomMode, (val) => {
     nextTick(() => {
       if (mode.value === 'manga' || mode.value === 'gallery') {
         isZoomed.value = true
+      } else if (isMobileViewer.value) {
+        // The phone viewer's own zoom layer, not the desktop FLIP overlay.
+        mobileRef.value?.zoomAtCenter()
       } else {
         toggleZoom()
       }
@@ -1238,7 +1300,7 @@ onUnmounted(() => {
       :id="p + 'Overlay'"
       ref="overlayRef"
       class="shared-lightbox"
-      :class="{ open: isOpenReady }"
+      :class="{ open: isOpenReady, 'lb-mobile': isMobileViewer, 'lb-zoomed': isZoomed }"
       :data-sfw-mask="sfwMasked ? 'true' : 'false'"
       role="dialog"
       aria-modal="true"
@@ -1254,6 +1316,14 @@ onUnmounted(() => {
         <PhX :size="20" weight="bold" />
       </button>
 
+      <!--
+        ── THE DESKTOP VIEWER (unchanged) ─────────────────────────────────────
+        Everything from here to the zoom overlay toolbar is the desktop surface,
+        byte-identical to before 2026-11-25. It is wrapped — not rewritten — so
+        the phone can mount its own viewer instead; a mouse/trackpad device that
+        matches the 600px window query still gets exactly this.
+      -->
+      <template v-if="!isMobileViewer">
       <!-- Content area -->
       <div ref="contentRef" class="lightbox-content" :class="{ 'lb-pulse': pulseActive, 'lb-tall': tallFit }">
         <!-- Media area -->
@@ -1407,6 +1477,85 @@ onUnmounted(() => {
         />
       </div>
 
+      </template>
+
+      <!--
+        ── THE PHONE VIEWER ───────────────────────────────────────────────────
+        One photo per screen, native scroll-snap paging, a peeking sheet, pinch
+        around the midpoint, double-tap at the tap point and swipe-down dismiss.
+        See `LightboxMobile.vue` for the gesture contract.
+
+        The tag panel is NOT re-implemented: it travels into the sheet through
+        the `panel` slot, so the identical component (and every `data-testid` it
+        carries) exists on the phone, wired to the identical handlers. Manga and
+        gallery spreads travel through `spread` for the same reason.
+      -->
+      <LightboxMobile
+        v-else
+        ref="mobileRef"
+        :files="data"
+        :index="currentIndex"
+        :mode="mode"
+        :position-text="positionText"
+        :current-file="currentFile"
+        :name-fn="_nameFn"
+        :media-url-fn="_mediaUrlFn"
+        :can-download="!!panelOnDownload"
+        :can-open-source="showOpenSource"
+        :is-video="isVideo"
+        @update:index="onMobileIndex"
+        @close="doClose"
+        @download="handleDownload"
+        @open-source="openSource"
+        @video-toggle-play="toggleVideoPlay"
+      >
+        <template v-if="mode === 'manga'" #spread>
+          <LightboxManga
+            ref="mangaRef"
+            :pageUrls :pageTypes :pagePosters :title="galleryTitle"
+            @toggle-zoom="toggleZoom"
+            @toggle-help="showShortcutsHelp = !showShortcutsHelp"
+            @update:current-spread="currentSpreadIndex = $event"
+            @media-loaded="onMangaMediaLoaded"
+            @media-error="onMangaMediaError"
+          />
+        </template>
+        <template v-else-if="mode === 'gallery'" #spread>
+          <LightboxGallery
+            :pageUrls :pageTypes :pagePosters :title="galleryTitle"
+            @page-up="navigatePrev"
+            @page-down="navigateNext"
+          />
+        </template>
+        <template v-if="tagPanel" #panel>
+          <LightboxPanel
+            ref="panelRef"
+            :file="currentFile"
+            :readonly
+            :hexToRgba="_hexToRgba"
+            :getCatListFn="_getCatListFn"
+            :getTagCategoryNameFn="_getTagCategoryNameFn"
+            :getFilteredDataFn="_getFilteredDataFn"
+            :downloadLabelFn
+            :nameFn="_nameFn"
+            :onDownload="panelOnDownload"
+            :onOpenSource
+            :onTagClick
+            :onSearchByTag
+            :gallerySetSearchFn
+            :galleryApplyFilterFn
+            :typeQuery="typeBuffer"
+            :prefix="p"
+            :isAdmin
+            :tagsByCategory="currentTagsByCategory"
+            @add-tag="addTag"
+            @remove-tag="removeTag"
+            @download="handleDownload"
+            @open-source="openSource"
+          />
+        </template>
+      </LightboxMobile>
+
       <!-- Zoom overlay (FLIP zoom, unified for all modes) -->
       <div
         v-if="isZoomed"
@@ -1521,7 +1670,7 @@ onUnmounted(() => {
       <div
         v-if="sfwMasked"
         class="lb-sfw-layer"
-        :class="{ 'lb-sfw-layer--panel': tagPanel && isDesktop && !isZoomed }"
+        :class="{ 'lb-sfw-layer--panel': tagPanel && isDesktop && !isZoomed && !isMobileViewer }"
         data-testid="lightbox-sfw"
       >
         <SfwPlate @reveal="revealCurrent" />
@@ -1734,7 +1883,11 @@ onUnmounted(() => {
 .shared-lightbox[data-sfw-mask='true'] .lightbox-media img,
 .shared-lightbox[data-sfw-mask='true'] .lightbox-media video,
 .shared-lightbox[data-sfw-mask='true'] .zoom-overlay img,
-.shared-lightbox[data-sfw-mask='true'] .zoom-overlay video{filter:blur(26px) saturate(.8)}
+.shared-lightbox[data-sfw-mask='true'] .zoom-overlay video,
+.shared-lightbox[data-sfw-mask='true'] .lbm-slide img,
+.shared-lightbox[data-sfw-mask='true'] .lbm-slide video,
+.shared-lightbox[data-sfw-mask='true'] .lbm-spread img,
+.shared-lightbox[data-sfw-mask='true'] .lbm-spread video{filter:blur(26px) saturate(.8)}
 
 /* The mask's blur ARRIVES AND LEAVES on one short ramp instead of popping. The
    base selectors carry no `[data-sfw-mask]`, and that is the whole mechanism:

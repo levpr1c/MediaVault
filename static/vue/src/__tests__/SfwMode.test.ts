@@ -440,15 +440,16 @@ describe('sfw · keyboard reaches the plate and the tile', () => {
 
 /* ── 6 · TAGS: LEGIBLE, AND THE OWNER ASKED FOR IT ──────────────────────── */
 
-describe('sfw · the gallery masks the photo, never the tags', () => {
+describe('contract snapshot: sfw · the gallery masks the photo, never the tags', () => {
   /**
    * OWNER, 2026-11-06: «хештеги можно показывать в gallery». The tag rows used to
    * be frosted with `filter: blur(6px)` — metrics intact, unreadable — on both the
    * tile's caption strip and the panel's chips. Both rules are gone, and the
    * assertions below are ABSENCE assertions on purpose: prose in this repo quotes
-   * the code it explains, so they run against comment-stripped source.
+   * the code it explains, so they run against comment-stripped source. The mounted
+   * row at the end proves the positive half (labels readable while masked).
    */
-  it('the tile caption chips carry no mask rule at all', () => {
+  it('contract snapshot: the tile caption chips carry no mask rule at all', () => {
     expect(TILE_CSS, 'the masked-chip rule came back').not.toContain(
       ".gv-tile[data-sfw-mask='true'] .gv-chip",
     )
@@ -456,7 +457,7 @@ describe('sfw · the gallery masks the photo, never the tags', () => {
     expect(TILE_CSS).toContain(".gv-tile[data-sfw-mask='true'] .gv-img,")
   })
 
-  it('the sidebar chips carry no mask rule, and the panel no longer mirrors the flag', () => {
+  it('contract snapshot: the sidebar chips carry no mask rule, and the panel no longer mirrors the flag', () => {
     expect(SIDEBAR_CSS, "the sidebar's masked-chip rule came back").not.toContain(
       "[data-sfw='true'] .gv-chip",
     )
@@ -468,7 +469,7 @@ describe('sfw · the gallery masks the photo, never the tags', () => {
     expect(declaration(cssBlock(SIDEBAR_CSS, '.gv-chip'), 'transition')).toBe('opacity 0.15s ease')
   })
 
-  it('no chip blur is left anywhere in the gallery UI sheets', () => {
+  it('contract snapshot: no chip blur is left anywhere in the gallery UI sheets', () => {
     const offenders: string[] = []
     for (const [file, src] of readUiDir()) {
       for (const rule of stripComments(src).matchAll(/([^{}]*\.gv-chip[^{}]*)\{([^}]*)\}/g)) {
@@ -772,7 +773,7 @@ describe('sfw · the shared lightbox is masked on its own surface', () => {
     expect(isSfwMasked(PATH_A, 'tile'), 'the wall keeps its own answer').toBe(true)
   })
 
-  it('the PHOTO is blurred and the tag chips are not — the rule is scoped to pixels', () => {
+  it('contract snapshot: the PHOTO is blurred and the tag chips are not — the rule is scoped to pixels', () => {
     // The media rule is a selector LIST, so the shared `cssBlock` (which wants the
     // selector immediately before `{`) does not apply; read the block directly.
     const mediaGroup = /data-sfw-mask='true'\] \.lightbox-media img,([\s\S]*?)\}/.exec(LIGHTBOX_CSS)?.[1] ?? ''
@@ -841,19 +842,11 @@ describe('sfw · the header button is the one switch', () => {
     // content-mgmt brings its own toggle in the #actions slot.
     expect(mountHeader().find('[data-testid="sfw-toggle"]').exists()).toBe(false)
   })
-
-  it('the sidebar no longer carries a second switch, nor a copy of the mask', () => {
-    expect(SIDEBAR_SFC).not.toContain('role="switch"')
-    expect(SIDEBAR_SFC).not.toContain('sidebar-sfw')
-    // It does not mirror the flag at all any more: the chips are legible in SFW
-    // mode (owner, 2026-11-06), so there is nothing for a `data-sfw` to feed.
-    expect(SIDEBAR_SFC).not.toContain('data-sfw')
-  })
 })
 
 /* ── 10 · THE BLUR RAMPS, AND REDUCED MOTION KILLS THE RAMP ─────────────── */
 
-describe('sfw · the mask arrives and leaves instead of popping', () => {
+describe('contract snapshot: sfw · the mask arrives and leaves instead of popping', () => {
   it('the wall transitions `filter` on the layers the mask blurs', () => {
     const group = cssBlock(
       GRID_CSS,
@@ -1073,7 +1066,7 @@ const PLATE_SFC = stripSfcComments(
   readFileSync(join(process.cwd(), 'src', 'shared', 'sfw', 'SfwPlate.vue'), 'utf8'),
 )
 
-describe('sfw · the plate is a gallery toolbar control', () => {
+describe('contract snapshot: sfw · the plate is a gallery toolbar control', () => {
   it('the card is the pager/menu material: surface, hairline, radius, shadow stack', () => {
     const root = cssBlock(PLATE_SFC, '.sfw-plate')
     expect(root, 'no plate rule').not.toBe('')
@@ -1150,7 +1143,7 @@ describe('sfw · the plate is a gallery toolbar control', () => {
  * the replacement as CSS DECLARATIONS and as the ABSENCE of the slide machinery;
  * happy-dom paints nothing, so they prove the numbers, never the pixels.
  */
-describe('sfw · the lightbox photo swap is a short fade, not a slide', () => {
+describe('contract snapshot: sfw · the lightbox photo swap is a short fade, not a slide', () => {
   /** Everything before the reduced-motion gate — where the ramps are declared. */
   function beforeGate(src: string): string {
     const at = src.indexOf('@media (prefers-reduced-motion')

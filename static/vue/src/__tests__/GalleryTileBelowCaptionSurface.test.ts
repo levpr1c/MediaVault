@@ -114,8 +114,7 @@ function px(value: string | null): number {
 
 /* ── 1 · THE CLIP ────────────────────────────────────────────────── */
 
-describe('below · the caption is a row on the tile, a SIBLING of the picture button', () => {
-  it('the caption is NOT nested inside .gv-media — the structural fix, not a clip exception', () => {
+describe('below · the caption is a row on the tile, a SIBLING of the picture button', () => {  it('the caption is NOT nested inside .gv-media — the structural fix, not a clip exception', () => {
     const wrapper = mountTile('below')
     const media = wrapper.get('.gv-media').element
     // 2026-11-09: the chips are `<button aria-pressed>`s, so the strip cannot be a
@@ -134,7 +133,7 @@ describe('below · the caption is a row on the tile, a SIBLING of the picture bu
     expect(media.querySelector('.gv-backdrop')).toBeNull()
   })
 
-  it('the media box clips in EVERY mode — the `below` exception is deleted with its cause', () => {
+  it('contract snapshot: the media box clips in EVERY mode — the `below` exception is deleted with its cause', () => {
     // `card` / `simple` depend on this clip: the scrim IS an overlay inside the
     // image box. `below` used to relax it per-mode because the caption lived
     // inside; it does not any more, and a rule that relaxes a clip nothing
@@ -164,7 +163,7 @@ describe('below · the caption is a row on the tile, a SIBLING of the picture bu
 
 /* ── 2 · THE SURFACE ──────────────────────────────────────────────── */
 
-describe('below · the caption sits on an opaque plate, never on blur(16px)', () => {
+describe('contract snapshot: below · the caption sits on an opaque plate, never on blur(16px)', () => {
   const plate = cssBlock(TILE_CSS, ".gv-tile[data-card-style='below'] .gv-meta")
 
   it('the plate is a solid surface, not a gradient and not a translucent mix', () => {
@@ -214,23 +213,22 @@ describe('the backdrop stops at the image edge in `below`, and only there', () =
   /** The bleed the sheet bleeds by, read back out of the sheet itself. */
   const sheetBleed = Math.abs(px(declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'inset')))
 
-  it('the sheet still bleeds on all four sides for the unbounded case', () => {
+  it('contract snapshot: the sheet still bleeds on all four sides for the unbounded case', () => {
     expect(declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'inset')).toBe('-30px')
     expect(sheetBleed).toBe(30)
   })
 
-  it('the bound is `image + the SAME bleed`, so the two spellings cannot drift', () => {
-    const bleed = /BACKDROP_BLEED = (\d+)/.exec(BACKDROP)?.[1]
-    expect(bleed, 'TileBackdrop must carry the bleed as a number').toBeDefined()
-    expect(Number(bleed)).toBe(sheetBleed)
-    expect(BACKDROP).toMatch(/props\.mediaHeight > 0 \? \{ height: `\$\{props\.mediaHeight \+ BACKDROP_BLEED\}px` \}/)
-  })
-
   it('`below` hands it the IMAGE height; `card` and `simple` hand it 0', () => {
-    expect(TILE).toMatch(/:media-height="mediaBoxHeight"/)
-    expect(TILE).toMatch(
-      /const mediaBoxHeight = computed<number>\(\(\) =>\s*captionHeight\.value > 0 \? props\.placement\.height : 0,/,
-    )
+    // The bound is a PROP, not a selector: the layer never learns the mode name.
+    // Mounted, because this is the wiring that decides whether the blur reaches the
+    // caption — the defect the suite exists for.
+    const below = mountTile('below').get('.gv-backdrop').attributes('style') ?? ''
+    expect(below).toContain(`height: ${IMAGE_HEIGHT + sheetBleed}px`)
+    for (const mode of ['card', 'simple'] as const) {
+      const style = mountTile(mode).get('.gv-backdrop').attributes('style') ?? ''
+      expect(style, `${mode} must publish no height`).not.toContain('height')
+      expect(style).toContain('--gv-backdrop-image')
+    }
   })
 
   it('THE ARITHMETIC — a bounded backdrop ends on the image bottom, above the caption', () => {
@@ -249,19 +247,18 @@ describe('the backdrop stops at the image edge in `below`, and only there', () =
   })
 
   it('an UNBOUNDED backdrop (card / simple) is byte-for-byte the legacy layer', () => {
+    // `mediaHeight` defaults to 0, so an unwired caller gets the legacy bleed
+    // rather than a 0px-tall or unbound layer.
     for (const mode of ['card', 'simple'] as const) {
       const style = mountTile(mode).get('.gv-backdrop').attributes('style') ?? ''
       expect(style, `${mode} must publish no height`).not.toContain('height')
       expect(style).toContain('--gv-backdrop-image')
     }
-    // `mediaHeight` defaults to 0, so an unwired caller gets the legacy bleed
-    // rather than a 0px-tall or unbound layer.
-    expect(BACKDROP).toMatch(/\{\s*mediaHeight:\s*0\s*\}/)
     expect(mountBackdrop(0).get('.gv-backdrop').attributes('style') ?? '').not.toContain('height')
     expect(mountBackdrop(IMAGE_HEIGHT).get('.gv-backdrop').attributes('style') ?? '').toContain('height')
   })
 
-  it('the bound is a PROP, not a selector — the backdrop never learns the mode name', () => {
+  it('contract snapshot: the bound is a PROP — the backdrop never learns the mode name', () => {
     expect(BACKDROP_CSS).not.toContain('data-card-style')
   })
 })
@@ -269,50 +266,32 @@ describe('the backdrop stops at the image edge in `below`, and only there', () =
 /* ── 4 · THE BANS THAT SURVIVE ────────────────────────────────────── */
 
 describe('the caption row changed no project ban', () => {
-  it('no new blur: the backdrop keeps the pre-existing `filter`, nothing gained a backdrop-filter', () => {
+  it('contract snapshot: no new blur — the backdrop keeps `blur(16px)` and nothing gains a backdrop-filter', () => {
     // STALE-PIN REWRITE, 2026-10-14. This row pinned the filter to the literal
     // `blur(16px)`, which is now only its FIRST function: the layer also carries
     // vision2f's `brightness(0.5) saturate(0.5)` (`HomeVision2f.vue:541-543`).
-    // The invariant this row protects is unchanged and is now stated in two halves,
-    // because "no NEW blur" and "no new BLUR RADIUS" are different claims:
-    //
-    //   · the radius is still 16px — legibility is a luminance problem, not a
-    //     detail-frequency one, so widening the blur would cost paint on every tile
-    //     in the wall and move no contrast;
-    //   · the only additions are the two pointwise recolouring functions, which
-    //     touch this layer's own pixels and are not a resample of anything behind
-    //     it — which is the distinction from `backdrop-filter` the whole design rests
-    //     on, and which the two absence assertions below re-check.
-    //
-    // Both are arithmetic in `GalleryTileCaptionLegibility.test.ts`; this row stays
-    // the one that says which FUNCTION names are allowed to exist here at all.
+    // "No NEW blur" and "no new BLUR RADIUS" are different claims: the radius is still
+    // 16px, and the only additions recolour this layer's own pixels rather than
+    // resampling what is behind it — the distinction from `backdrop-filter` that the
+    // whole design rests on. The contrast cost is measured in
+    // `GalleryTileCaptionLegibility.test.ts`.
     const filter = declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'filter') ?? ''
     expect(filter).toContain('blur(16px)')
     expect(filter).toBe('blur(16px) brightness(0.5) saturate(0.5)')
+    // The project-wide bans are asserted here; `window.innerWidth` /
+    // `prefers-color-scheme` / `9999px` are already guarded by
+    // `GalleryTileCaptionBlurSurface`, `GalleryUiStyleTokens` and `MediaVaultCorners`.
     expect(TILE_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
     expect(BACKDROP_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
   })
 
-  it('the tile still clips itself, still has no width cap, and still reads no viewport width', () => {
+  it('contract snapshot: the tile still clips itself and still has no width cap', () => {
     const tile = cssBlock(TILE_CSS, '.gv-tile')
     expect(declaration(tile, 'overflow')).toBe('hidden')
     expect(declaration(tile, 'max-width')).toBeNull()
-    expect(TILE_CSS).not.toMatch(/innerWidth/)
-    expect(TILE_CSS).not.toMatch(/prefers-color-scheme/)
-    expect(TILE_CSS).not.toContain('9999px')
   })
 
-  it('both files keep exactly the reduced-motion gates they had', () => {
-    // Counted on comment-stripped source, the way `GalleryUiFxMotionGates`
-    // does: a WHY paragraph quoting the literal is not a gate, and quoting it
-    // is a live trap at `GalleryTile.vue:807`.
-    const gates = (src: string): number =>
-      (src.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).length
-    expect(gates(TILE_CSS)).toBe(3)
-    expect(gates(BACKDROP_CSS)).toBe(1)
-  })
-
-  it('`card` / `simple` are still distinguished from each other and from `below`', () => {
+  it('contract snapshot: `card` / `simple` are still distinguished from each other and from `below`', () => {
     expect(declaration(cssBlock(TILE_CSS, ".gv-tile[data-card-style='card'] .gv-meta"), 'opacity')).toBe('1')
     expect(declaration(cssBlock(TILE_CSS, ".gv-tile[data-card-style='simple'] .gv-meta"), 'opacity')).toBe('0')
     // The overlap is won by the packer, not by paint order — a `z-index` here

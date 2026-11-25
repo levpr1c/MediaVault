@@ -19,6 +19,14 @@
  * was in this environment, and it is the form the mockup itself used for the
  * values happy-dom cannot resolve.
  *
+ * ── TIER (see `README-gates.md`) ──────────────────────────────────────────────
+ * This suite is a CONTRACT SNAPSHOT by subject: a silhouette's fill, hairline,
+ * filter and a pager's radius are stylesheet artefacts with no component
+ * behaviour behind them. Every describe below therefore says
+ * `contract snapshot:`. The rows that CAN be mounted are mounted: the shape
+ * count, its `aria-hidden` / `focusable`, the toolbar's control order, and the
+ * presence of the `below-wall` pager in the rendered tree.
+ *
  * ── THE SIBLING CHANGED ───────────────────────────────────────────────────────
  * The mockup compared the silhouette against `.gv-header` in `AppHeader.css`.
  * That component was NOT ported: MediaVault's shell already renders the only
@@ -130,7 +138,7 @@ function root(): Element {
   return wrapper.element as Element
 }
 
-describe('surface geometry · the silhouette wears the card the other two wear', () => {
+describe('contract snapshot: surface geometry · the silhouette wears the card the other two wear', () => {
   it('carries the same fill and hairline as the sidebar card, in the SVG\'s own words', () => {
     mountView()
     const fill = cssBlock(chromeCss, '.gv-chrome__fill')
@@ -238,7 +246,7 @@ describe('surface geometry · the silhouette wears the card the other two wear',
   })
 })
 
-describe('surface geometry · the pager joined the chrome, and did not fork it', () => {
+describe('contract snapshot: surface geometry · the pager joined the chrome, and did not fork it', () => {
   /**
    * The top seam has no surface at all now, and that is the contract rather than an
    * exception to it: it is drawn on the silhouette, in the same path as the toolbar,
@@ -265,6 +273,10 @@ describe('surface geometry · the pager joined the chrome, and did not fork it',
   })
 
   it('the below pager is still the floating card, on its own 13px radius', () => {
+    mountView()
+    // Mounted half: the pager is really rendered in its `below-wall` slot, so the
+    // sheet rows below describe a card the DOM actually contains.
+    expect(root().querySelector('.gv-pagination[data-placement="below-wall"]')).not.toBeNull()
     const below = cssBlock(paginationCss, ".gv-pagination[data-placement='below-wall']")
     const panel = cssBlock(panelCss, '.gv-panel')
 
@@ -309,7 +321,7 @@ describe('surface geometry · the pager joined the chrome, and did not fork it',
   })
 })
 
-describe('surface geometry · the card changed, the controls did not', () => {
+describe('contract snapshot: surface geometry · the card changed, the controls did not', () => {
   it('keeps every control, in the reference\'s own order', () => {
     mountView()
     const groups = [...root().querySelectorAll('[data-slot="toolbar"] [data-group]')].map(

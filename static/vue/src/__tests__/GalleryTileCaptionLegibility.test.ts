@@ -82,12 +82,20 @@ import {
  * still exactly `var(--v2c-surface, …)` and its contrast is whatever
  * it always was. Rows 4 and 5 exist to prove that this work cannot
  * reach it.
+ *
+ * ── TIER (see `README-gates.md`) ────────────────────────────────
+ * This is a CONTRACT SNAPSHOT suite by design: the claim is a numeric
+ * property of the shipped stylesheet (WCAG contrast of the declared
+ * scrim + chip mixes), and there is no component behaviour that can
+ * stand in for it — happy-dom resolves neither colour nor layout.
+ * Every describe says `contract snapshot:`. What that buys is a real
+ * gate: the sessions below lower a scrim stop or a `--cat-*` token and
+ * the floor goes red. The rows that were only source-shape greps have
+ * been deleted (see `README-gates.md`).
  * ═══════════════════════════════════════════════════════════════ */
 
 const TILE = readUi('GalleryTile.vue')
 const TILE_CSS = stripSfcComments(TILE)
-const BACKDROP = readUi('TileBackdrop.vue')
-const BACKDROP_CSS = stripSfcComments(BACKDROP)
 const STYLES = readFileSync(join(import.meta.dirname, '..', 'mediavault', 'style.css'), 'utf8')
 
 const AA = 4.5
@@ -290,7 +298,7 @@ const ROWS = [1, 2, 3, 4] as const
 
 /* ── 1 · THE DARKENING CONTRACT ─────────────────────────────────────────────── */
 
-describe('caption legibility · the ink is never left over a bare photograph', () => {
+describe('contract snapshot: caption legibility · the ink is never left over a bare photograph', () => {
   it('the strip geometry and the family list the maths uses are the real ones', () => {
     expect(MARGIN).toBe(GALLERY_CAPTION_STRIP_MARGIN)
     expect(ROW).toBe(GALLERY_CHIP_ROW_HEIGHT)
@@ -337,7 +345,7 @@ describe('caption legibility · the ink is never left over a bare photograph', (
 
 /* ── 2 · THE SCRIM IS SCOPED TO THE CAPTION SURFACE ─────────────────────────── */
 
-describe('caption legibility · the darkness stays on the caption, not on the picture', () => {
+describe('contract snapshot: caption legibility · the darkness stays on the caption, not on the picture', () => {
   it('the scrim is `.gv-meta` and nothing else — no rule dims the media box or the tile', () => {
     for (const selector of ['.gv-tile', '.gv-media', '.gv-img', '.gv-original', '.gv-video']) {
       expect(declaration(cssBlock(TILE_CSS, selector), 'filter'), `${selector} must not dim`).toBeNull()
@@ -362,7 +370,7 @@ describe('caption legibility · the darkness stays on the caption, not on the pi
 
 /* ── 3 · `below` IS NOT DARKENED, ONLY LEFT ALONE ──────────────────────────── */
 
-describe('caption legibility · `below` paints on a plate, and a plate is not darkened', () => {
+describe('contract snapshot: caption legibility · `below` paints on a plate, and a plate is not darkened', () => {
   const plate = cssBlock(TILE_CSS, ".gv-tile[data-card-style='below'] .gv-meta")
 
   it('the plate is still the opaque surface token — no scrim stop reached this mode', () => {
@@ -403,7 +411,7 @@ describe('caption legibility · `below` paints on a plate, and a plate is not da
  * §4's last row sweeps it: the band's percentage arms resolve against the tile,
  * so a tall tile and a short one do not put the blur under the same rows.
  */
-describe('caption legibility · the strip sits on a blurred copy, not on the photograph', () => {
+describe('contract snapshot: caption legibility · the strip sits on a blurred copy, not on the photograph', () => {
   /** The blurred copy's own rule, found by the property only it declares. */
   function blurRule(): string {
     for (const rule of TILE_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -591,29 +599,7 @@ describe('caption legibility · the strip sits on a blurred copy, not on the pho
 
 /* ── 5 · NOTHING ELSE MOVED ────────────────────────────────────────────────── */
 
-describe('caption legibility · no transition, no gate, no truncation, no ban', () => {
-  it('zero new transitions in either file', () => {
-    // `GalleryUiFxMotionGates` pins the per-file gate COUNT in `ui/` exactly, and
-    // `GalleryCoreHoverPreview` reads the LAST gate in `GalleryTile.vue` with
-    // `lastIndexOf` and asserts it is the `.gv-original` one. A scrim that faded in
-    // would need a fourth gate and would break that read — so the scrim is applied
-    // at the same alpha the chips are revealed at, with no transition of its own.
-    // The `transition: none` of a gate is NOT motion and is not counted here, which
-    // is why the value is captured and filtered rather than guarded by a lookahead:
-    // `\s*` backtracks out of the way and lets `none` through.
-    const motions = (src: string): number =>
-      [...src.matchAll(/(?:^|[;{\s])transition\s*:([^;]*)/g)].filter((m) => !/^\s*none\b/.test(m[1] ?? ''))
-        .length
-    expect(motions(TILE_CSS)).toBe(4)
-    expect(motions(BACKDROP_CSS)).toBe(1)
-  })
-
-  it('the reduced-motion gate counts are untouched', () => {
-    const gates = (src: string): number => (src.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).length
-    expect(gates(TILE_CSS)).toBe(3)
-    expect(gates(BACKDROP_CSS)).toBe(1)
-  })
-
+describe('contract snapshot: caption legibility · wrap, geometry and model preconditions', () => {
   it('the chip still wraps rather than truncating a tag', () => {
     const chip = cssBlock(TILE_CSS, '.gv-chip')
     expect(declaration(chip, 'max-width')).toBe('100%')
@@ -623,27 +609,14 @@ describe('caption legibility · no transition, no gate, no truncation, no ban', 
     expect(declaration(chip, 'text-overflow')).toBeNull()
   })
 
-  it('the four-slot order, the per-family colours and the chip geometry are as the sidebar leaves them', () => {
-    // STALE-PIN REWRITE, the owner reversed the vision2f pill: «теги делай не
-    // pills, а как в сайдбаре». The three values below are now the SIDEBAR's —
-    // `corners.css:60-71`, which reproduces `static/css/base.css:241` verbatim —
-    // and this file's arithmetic above re-ran against them: `line-height 12 +
-    // padding 4 + margin 2 = 18` (`GALLERY_CHIP_ROW_HEIGHT`) instead of
-    // `12 + 4 + 4 = 20`. That RAISED the scrim's alpha where the ink sits (a
-    // shorter strip puts the same 80% plateau closer to the top chip row), so
-    // every contrast number in §1 is a floor that moved the right way and the
-    // measured worst case is now a blurred copy at `brightness(0.5)` rather than
-    // the photograph itself — darker, so the model over-estimates rather than
-    // flatters. `GalleryTileChipSidebarGeometry.test.ts` owns the geometry.
-    const chip = cssBlock(TILE_CSS, '.gv-chip')
-    expect(declaration(chip, 'border-radius')).toBe('4px')
-    expect(declaration(chip, 'padding')).toBe('2px 6px')
-    expect(declaration(chip, 'line-height')).toBe('12px')
-    expect(declaration(chip, 'margin')).toBe('1px 5px 1px 1px')
-    expect(TILE).toContain('slotPaint(chip)')
-    // The three identity slots and the popular slot's own family, in render order,
-    // live in `use-gallery-priority-tags.ts`.
-    expect(readUi('use-gallery-priority-tags.ts')).toContain('IDENTITY_SLOTS')
+  it('the chip geometry is the one the arithmetic above was run against', () => {
+    // The three numbers the model reads (`PAD`, `MARGIN`, `ROW`) are re-derived from
+    // the sheet at the top of this file and asserted against the hook's constants;
+    // `GalleryTileChipSidebarGeometry.test.ts` owns the full geometry contract, so
+    // only the row height is restated here — it is the divisor of every alpha above.
+    expect(declaration(cssBlock(TILE_CSS, '.gv-chip'), 'line-height')).toBe('12px')
+    // …and the row the model actually divides by is the strip's own line box.
+    expect(ROW).toBe(GALLERY_CHIP_ROW_HEIGHT)
   })
 
   it('the maths still describes the sheet: both chip mixes are the ones this test read', () => {

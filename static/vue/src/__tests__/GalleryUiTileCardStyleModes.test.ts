@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { describe, expect, it, afterEach } from 'vitest'
+
+import { mount, type VueWrapper } from '@vue/test-utils'
 
 import { cssBlock, declaration, readUi, stripComments, stripSfcComments } from './galleryCss'
 import {
@@ -15,41 +18,34 @@ import {
 } from '../mediavault/views/gallery/core/layout/use-grid-layout'
 import { GALLERY_BELOW_CAPTION_HEIGHT } from '../mediavault/views/gallery/ui/use-gallery-card-style'
 import { GALLERY_STYLE_MODES } from '../shared/galleryCardStyle'
+import GalleryTile from '../mediavault/views/gallery/ui/GalleryTile.vue'
+import type { GalleryFile } from '../mediavault/views/gallery/core/types'
+import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
 
 /* ═══════════════════════════════════════════════════════════════
  * GUARD — the three card styles are DISTINGUISHABLE on a tile, the
  * `simple` reveal is reachable from a keyboard, and `below` is
  * packed rather than overlapped.
  *
- * Three separate defects, three separate rows, because they fail
- * independently and a screenshot shows none of them.
+ * ── GATE TIERS USED HERE (see README-gates.md) ─────────────────
+ *  · MOUNTED: the mode attribute, the caption's presence and box, the
+ *    chip buttons, focusability, the accessibility tree. These fail
+ *    when the reader stops reading.
+ *  · `contract snapshot:` the painter — which selector each mode
+ *    branches on and the declarations it paints. There is no computed
+ *    style under this vitest config, so the sheet is the artefact.
+ *  · PURE FUNCTION: §3 calls the packer/match controller directly.
  *
- *   1. NOT DISTINGUISHABLE. `shared/galleryCardStyle.ts`'s own header
- *      records the port's state: «The mockup's tile renders its
- *      metadata strip unconditionally (`.gv-meta`), so the card /
- *      simple / below choice is currently a SETTINGS-SIDE setting with
- *      no reader in the gallery». A reader that resolves but paints
- *      one thing has the same user-visible outcome as no reader at
- *      all, so the modes are asserted as three DISTINCT SOURCE
- *      STATES, not as three names in an enum.
- *
- *   2. HOVER-ONLY. The KB writes the defect down: the chips were
- *      non-focusable `<span>`s revealed by `:focus-within`, so the
- *      pseudo never matched anything a keyboard could reach, and in
- *      the DEFAULT style a tile's tags had no path at all. happy-dom
- *      has no layout and no pseudo-class engine, so this row asserts
- *      the MECHANISM: the reveal's selector list, the focusable root,
- *      and the accessibility tree.
- *
- *   3. `below` OVERLAPS. Tiles are `position: absolute` at a
- *      `--gv-x` / `--gv-y` the packer wrote, and the packer advances a
- *      column by the box height it derived from the aspect ratio. A
- *      caption hanging below the box is invisible to every layer
- *      except the browser's paint order, so it lands ON the next row.
- *      The fix is not `z-index` — that decides who wins the overlap,
- *      not whether it happens. The occupied height has to reach the
- *      packer, and these rows check that it does, numerically and at
- *      source level.
+ * ── THE THREE ORIGINAL DEFECTS ─────────────────────────────────
+ *   1. NOT DISTINGUISHABLE — a resolved mode that paints one thing is
+ *      the same user-visible outcome as no reader at all.
+ *   2. HOVER-ONLY — `:focus-within` never matched because the revealed
+ *      chips were non-focusable spans. happy-dom has no pseudo-class
+ *      engine, so the MECHANISM is asserted: real buttons, focusable,
+ *      inside the tile, and the selector list that ties the reveal to
+ *      them.
+ *   3. `below` OVERLAPS — a caption hanging below the packer's box is
+ *      invisible to it, so the occupied height has to reach the packer.
  * ═══════════════════════════════════════════════════════════════ */
 
 const TILE = readUi('GalleryTile.vue')
@@ -63,13 +59,54 @@ const GRID = readUi('GalleryGrid.vue')
 const TILE_CSS = stripSfcComments(TILE)
 const GRID_CSS = stripSfcComments(GRID)
 const TILE_TEMPLATE = stripSfcComments(TILE)
-const GRID_TEMPLATE = stripSfcComments(GRID)
 
 const CAPTION = GALLERY_BELOW_CAPTION_HEIGHT
 
 /** Four equal-ratio items in a known four-column container. */
 const FOUR_COLUMNS = { containerWidth: 904, targetWidth: 220, gap: WALL_GAP } as const
 const SQUARES: readonly number[] = [1, 1, 1, 1, 1, 1, 1, 1]
+
+/** The measured tile: 277px wide, a 199px image, a 28px caption row (below). */
+const IMAGE_HEIGHT = 199
+const PLACEMENT: Placement = { index: 0, x: 0, y: 0, width: 277, height: IMAGE_HEIGHT, column: 0 }
+
+const ROW: GalleryFile = {
+  path: 'gallery/row-0.jpg',
+  name: 'row-0.jpg',
+  tags: '1girls,ass,blush,breasts,closed_eyes',
+  type: 'image',
+  width: 1000,
+  height: 1500,
+  mtime: 1_700_000_000,
+  source_site: null,
+  fetched: true,
+}
+
+/** `photo` is a META tag in the live corpus — the tile must never render it. */
+const META_ROW: GalleryFile = { ...ROW, tags: 'photo' }
+
+function mountTile(cardStyle: (typeof GALLERY_STYLE_MODES)[number], item: GalleryFile = ROW): VueWrapper {
+  const wrapper = mount(GalleryTile, {
+    attachTo: document.body,
+    props: {
+      item,
+      placement: PLACEMENT,
+      fit: 'cover',
+      priority: false,
+      categories: {},
+      cardStyle,
+    },
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+const mounted: VueWrapper[] = []
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  document.body.innerHTML = ''
+})
 
 /** Every row in the same column, in DOM order — the only pairs that can collide. */
 function columnOf(layout: MasonryLayout, column: number): number[] {
@@ -79,18 +116,31 @@ function columnOf(layout: MasonryLayout, column: number): number[] {
 /* ── 1 · THREE DISTINGUISHABLE MODES ────────────────────────────────── */
 
 describe('card style · three modes, three paint states', () => {
-  it('the tile carries the resolved mode as an attribute the stylesheet can branch on', () => {
-    expect(TILE_TEMPLATE).toMatch(/:data-card-style="cardStyle"/)
-    expect(TILE_TEMPLATE).toMatch(/cardStyle\?: GalleryStyleMode/)
+  it('the tile carries the resolved mode as an attribute, and every mode renders its caption', () => {
+    for (const mode of GALLERY_STYLE_MODES) {
+      const wrapper = mountTile(mode)
+      // The reader resolves to a mode: if the binding is removed, this is `undefined`
+      // and the whole feature is back to "a settings value with no consumer".
+      expect(wrapper.get('.gv-tile').attributes('data-card-style'), mode).toBe(mode)
+      // …and the caption strip is rendered in ALL three modes. `simple` hides it by
+      // opacity, not by `v-if`; `below` moves it. Neither may remove it.
+      expect(wrapper.find('.gv-meta').exists(), mode).toBe(true)
+      expect(wrapper.findAll('.gv-chip').length, mode).toBeGreaterThan(0)
+      wrapper.unmount()
+    }
   })
 
-  it('the mode prop is the SHARED triad, and the grid threads it down', () => {
-    expect(TILE_TEMPLATE).toMatch(/GalleryStyleMode/)
-    expect(GRID_TEMPLATE).toMatch(/:card-style="cardStyle"/)
-    expect(GRID_TEMPLATE).toMatch(/from '@\/shared\/galleryCardStyle'|useGalleryCardStyle/)
+  it('the caption box grows by the reserved row only in `below`', () => {
+    const card = mountTile('card').get('.gv-tile').attributes('style') ?? ''
+    const below = mountTile('below').get('.gv-tile').attributes('style') ?? ''
+    // The packer's box is the media box in the two overlay modes…
+    expect(card).toContain(`height: ${IMAGE_HEIGHT}px`)
+    // …and media + caption in `below`, so the next tile is placed below the caption.
+    expect(below).toContain(`height: ${IMAGE_HEIGHT + CAPTION}px`)
+    expect(below).toContain(`--gv-y: 0px`)
   })
 
-  it('each of the three modes has its OWN selector, so none is "whatever the base says"', () => {
+  it('contract snapshot: each of the three modes has its OWN selector', () => {
     for (const mode of GALLERY_STYLE_MODES) {
       expect(TILE_CSS, `no rule branches on [data-card-style='${mode}']`).toContain(
         `.gv-tile[data-card-style='${mode}']`,
@@ -98,70 +148,60 @@ describe('card style · three modes, three paint states', () => {
     }
   })
 
-  it('CARD is a permanent strip — opaque, at rest, with no interaction required', () => {
+  it('contract snapshot: CARD is a permanent strip — opaque, at rest, no interaction required', () => {
     const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='card'] .gv-meta")
     expect(declaration(rule, 'opacity')).toBe('1')
     expect(declaration(rule, 'transform')).toBe('none')
-    // No hover/focus qualifier anywhere in the selector: this one is not waiting
-    // for an event.
     expect(rule).not.toBe('')
     expect(TILE_CSS).not.toMatch(/\[data-card-style='card'\][^{]*:(hover|focus)/)
   })
 
-  it('SIMPLE hides the strip at rest and shows it on interaction', () => {
+  it('contract snapshot: SIMPLE hides the strip at rest and shows it on interaction', () => {
     const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='simple'] .gv-meta")
     expect(declaration(rule, 'opacity')).toBe('0')
   })
 
-  it('BELOW re-anchors the strip under the box instead of over it', () => {
+  it('the caption is anchored at the image bottom in `below`, and only there', () => {
+    const meta = mountTile('below').get('.gv-meta').attributes('style') ?? ''
+    expect(meta).toContain(`top: ${IMAGE_HEIGHT}px`)
+    expect(meta).toContain(`height: ${CAPTION}px`)
+    // The overlay modes publish no `top` — the base rule owns their position.
+    expect(mountTile('card').get('.gv-meta').attributes('style') ?? '').not.toContain('top:')
+    // contract snapshot: `inset: auto 0 auto 0` clears the base `bottom: 0`, which
+    // would else pin the caption to the tile's bottom edge — i.e. overlay it.
     const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='below'] .gv-meta")
-    // `inset: auto 0 auto 0` clears the base `inset: auto 0 0 0`, whose `bottom: 0`
-    // would otherwise pin the caption to the tile's bottom edge — i.e. overlay it.
     expect(declaration(rule, 'inset')).toBe('auto 0 auto 0')
     expect(declaration(rule, 'background')).not.toContain('gradient')
   })
 
-  it('BELOW does not win the overlap with a z-index', () => {
-    // `z-index` decides who paints on top of a collision; it does not prevent one.
-    // The collision is prevented by the packer (see §3), and a `z-index` added here
-    // would be the tell that someone papered over it instead.
+  it('contract snapshot: BELOW does not win the overlap with a z-index', () => {
     expect(cssBlock(TILE_CSS, ".gv-tile[data-card-style='below'] .gv-meta")).not.toMatch(/z-index/)
   })
 
-  it('BELOW reserves MEASURED height, and the sheet has no clamp left to be inert', () => {
-    // TWO STALE-PIN REWRITES' WORTH OF HISTORY, 2026-10-14.
-    //
-    // v1 read `.gv-tile[data-card-style='below'] .gv-chips { flex-wrap: nowrap }`
-    // and was titled "because the packer's reservation is a constant". `nowrap`
-    // cropped at the box edge and left two of four tags visible.
-    //
-    // v2 replaced it with `-webkit-line-clamp` scoped by `[data-chip-lines]` — and
-    // that was INERT. Measured in Chromium at 1440x900, `below`, 90 tiles / 344
-    // chips: computed `display` of `.gv-chips` is `flow-root`, not `-webkit-box`,
-    // so the clamp counted nothing and `overflow: hidden` did the cropping.
-    // 66/90 tiles clipped at `s`, 42/90 at `m`, 69/90 at `l`.
-    //
-    // v3 drops the clamp. The owner's rule is "content must NOT be dropped" and
-    // "never text-overflow a tag away", and a clamp drops content by design, so
-    // the row is bounded by nothing except its own content and its box is sized
-    // from a `ResizeObserver` measurement of exactly that
-    // (`use-gallery-caption-measure.ts`). What this row protects now is the
-    // absence: a clamp re-introduced under any spelling would read like a
+  it('BELOW renders its chips, and no clamp can crop one', () => {
+    // v2 of this guard was a `-webkit-line-clamp` scoped by `[data-chip-lines]` — INERT,
+    // because `display` on `.gv-chips` is `flow-root`, so `overflow: hidden` did the
+    // cropping (66/90 tiles at `s`). The owner's rule is "content must NOT be dropped".
+    // The strip carries at most one chip per family slot (4), so the assertion is that
+    // every chip the picker chose reaches the DOM — not that the CSV has N segments.
+    const wrapper = mountTile('below')
+    const chips = wrapper.findAll('.gv-chip')
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) {
+      expect(ROW.tags.split(',').map((t) => t.trim())).toContain(chip.attributes('data-tag'))
+    }
+    // contract snapshot: a clamp re-introduced under any spelling would read like a
     // guarantee and crop the fourth tag again.
     const strip = cssBlock(TILE_CSS, '.gv-chips')
     expect(declaration(strip, '-webkit-line-clamp')).toBeNull()
     expect(declaration(strip, '-webkit-box-orient')).toBeNull()
     expect(declaration(strip, 'display')).toBe('block')
-    // No declared height: a box sized by anything but its content could not be
-    // measured into the reservation.
     expect(declaration(strip, 'height')).toBeNull()
     expect(declaration(strip, 'max-height')).toBeNull()
     expect(TILE_CSS).not.toMatch(/-webkit-line-clamp/)
     expect(TILE_CSS).not.toMatch(/\[data-chip-lines='\d'\]\s*\.gv-chips/)
-    // And `nowrap` stays gone rather than left in place as a no-op.
     expect(TILE_CSS).not.toMatch(/flex-wrap:\s*nowrap/)
   })
-
 })
 
 /* ── 2 · THE REVEAL IS KEYBOARD-REACHABLE ───────────────────────────── */
@@ -170,82 +210,71 @@ describe('card style · simple mode is reachable without a mouse', () => {
   const SIMPLE_REVEAL =
     ".gv-tile[data-card-style='simple']:hover .gv-meta,\n.gv-tile[data-card-style='simple']:focus-within .gv-meta"
 
-  it('the reveal rule lists BOTH :hover and :focus-within', () => {
-    // The exact selector list. If a future edit drops the focus arm, the reveal
-    // becomes hover-only again and this row goes red — which is the defect the KB
-    // records as already having happened once.
-    //
-    // `:focus-within` and not `:focus-visible` since 2026-11-09: `.gv-tile` is a
-    // `<div role="listitem">` now (its picture is a `<button>` of its own, because
-    // the caption's chips are buttons and a button may not be inside a button), and
-    // a div can never match `:focus-visible`. The container-level question is "is a
-    // keyboard user standing on ANY control of this tile?" — see the row below.
+  it('contract snapshot: the reveal rule lists BOTH :hover and :focus-within', () => {
+    // `:focus-within` and not `:focus-visible` (2026-11-09): `.gv-tile` is a
+    // `<div role="listitem">` now, and a div can never match `:focus-visible`. The
+    // container-level question is "is a keyboard user standing on ANY control of
+    // this tile?" — which the next row proves is a real question.
     expect(TILE_CSS).toContain(SIMPLE_REVEAL)
     expect(cssBlock(TILE_CSS, SIMPLE_REVEAL).trim()).toBe('opacity: 1;\n  transform: translateY(0);')
   })
 
-  it('the reveal is NOT hover-only, in any spelling', () => {
+  it('contract snapshot: the reveal is NOT hover-only, in any spelling', () => {
     const revealRules = [...TILE_CSS.matchAll(/(\.gv-tile\[data-card-style='simple'\][^{]*\.[a-z-]+)\s*\{/g)].map(
       (m) => m[1] as string,
     )
     const interactive = revealRules.filter((s) => s.includes('.gv-meta'))
     expect(interactive.length).toBeGreaterThan(0)
     for (const selector of interactive) {
-      if (selector.includes(':hover')) expect(selector, `hover-only reveal: ${selector}`).toMatch(
-        /:focus-within/,
-      )
+      if (selector.includes(':hover'))
+        expect(selector, `hover-only reveal: ${selector}`).toMatch(/:focus-within/)
     }
   })
 
-  it('the focused element is INSIDE the tile, and every control there is a real <button>', () => {
-    // The recorded defect was `:focus-within` driven by non-focusable chips, so
-    // the pseudo never matched anything a keyboard could reach. That precondition
-    // is gone, not ignored: the tile holds exactly the controls a keyboard can
-    // land on — the picture button and one button per chip — and `:focus-within`
-    // is therefore the correct container-level question.
-    //
-    // The tile itself must NOT be a button any more either: that is what made the
-    // chips invalid HTML in the first place.
-    expect(TILE_TEMPLATE).toMatch(/<div[\s\S]{0,200}class="gv-tile"/)
-    expect(TILE_TEMPLATE).toMatch(/<button[\s\S]{0,160}class="gv-tile__hit"[\s\S]{0,200}type="button"/)
-    expect(TILE_TEMPLATE).toMatch(/<button[\s\S]{0,200}class="gv-chip"[\s\S]{0,200}type="button"/)
-    // …and no `<button>` wraps another `<button>`, which is the invariant both of
-    // those rows exist to protect. Counted from the template's own tag stream,
-    // with HTML comments removed — this file's prose quotes the markup it explains.
-    const markup = TILE_TEMPLATE.replace(/<!--[\s\S]*?-->/g, '')
-    const tags = [...markup.matchAll(/<(\/?)(button)\b/g)].map((m) => m[1] as string)
-    let depth = 0
-    let nested = false
-    for (const closing of tags) {
-      if (closing === '/') depth -= 1
-      else {
-        if (depth > 0) nested = true
-        depth += 1
-      }
+  it('every control in the tile is a real, focusable <button>, and none nests', () => {
+    const wrapper = mountTile('simple')
+    // The tile itself must NOT be a button: that is what made the chips invalid HTML.
+    expect(wrapper.get('.gv-tile').element.tagName).toBe('DIV')
+    expect(wrapper.get('.gv-tile').attributes('role')).toBe('listitem')
+
+    expect(wrapper.get('.gv-tile__hit').element.tagName).toBe('BUTTON')
+    expect(wrapper.get('.gv-tile__hit').attributes('type')).toBe('button')
+    const chips = wrapper.findAll('.gv-chip')
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) {
+      expect(chip.element.tagName, chip.text()).toBe('BUTTON')
+      expect(chip.attributes('type'), chip.text()).toBe('button')
     }
-    expect(nested, 'a nested <button> is back in GalleryTile.vue').toBe(false)
+
+    // No `<button>` wraps another `<button>`, which is the invariant both of those
+    // rows exist to protect — read off the real rendered tree, not the template text.
+    for (const button of wrapper.element.querySelectorAll('button')) {
+      expect(button.querySelector('button'), 'a nested <button> is back').toBeNull()
+    }
+
+    // And the chips are a real focus stop, so `:focus-within` has something to match.
+    const chip = chips[0]!.element as HTMLElement
+    chip.focus()
+    expect(document.activeElement).toBe(chip)
+    expect(wrapper.get('.gv-tile').element.contains(chip)).toBe(true)
   })
 
   it('the revealed strip is in the accessibility tree, not just on screen', () => {
-    // `aria-hidden` was correct while the strip was permanent decoration. With a
-    // keyboard-driven reveal it would be a sighted-only affordance: the tags appear
-    // on focus and no assistive technology is told they exist.
-    const meta = TILE_TEMPLATE.match(/<span[^>]*class="gv-meta"[\s\S]{0,200}?>/)?.[0] ?? ''
-    expect(meta).not.toBe('')
-    expect(meta).not.toMatch(/aria-hidden/)
-    expect(TILE_TEMPLATE).not.toMatch(/aria-hidden="true"[^>]*class="gv-meta"|class="gv-meta"[^>]*aria-hidden/)
+    const meta = mountTile('simple').get('.gv-meta')
+    expect(meta.attributes('aria-hidden')).toBeUndefined()
+    // The chips are content too — a filterable vocabulary tag, announced as a toggle.
+    const chip = mountTile('simple').get('.gv-chip')
+    expect(chip.attributes('aria-pressed')).toBe('false')
+    expect(chip.attributes('aria-label')).toBeTruthy()
   })
 
-  it('the hidden state does not remove the strip from the tree', () => {
-    // `display: none` / `visibility: hidden` on the rest state would make the
-    // reveal unreachable for a screen reader and untabbable for a keyboard — the
-    // precise shape of the defect this row exists to keep fixed.
+  it('contract snapshot: the hidden state does not remove the strip from the tree', () => {
     const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='simple'] .gv-meta")
     expect(declaration(rule, 'display')).toBeNull()
     expect(declaration(rule, 'visibility')).toBeNull()
   })
 
-  it('the reveal animates, and the animation is inside a reduced-motion gate', () => {
+  it('contract snapshot: the reveal animates inside a reduced-motion gate', () => {
     const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='simple'] .gv-meta")
     const transition = declaration(rule, 'transition') ?? ''
     expect(transition).toMatch(/opacity/)
@@ -253,58 +282,19 @@ describe('card style · simple mode is reachable without a mouse', () => {
     expect(gateBlocks(TILE)).toContain('.gv-meta')
   })
 
-  /* --------------------------------------------------------------------
-   * STALE-PIN REWRITE, 2026-10-14, the owner's «слишком резко».
-   *
-   * This row used to assert `var(--transition,` — which is `--transition: 0.2s ease`
-   * (`mediavault/style.css:55`), i.e. the 200ms the owner rejected. A token whose
-   * value RESOLVES cannot be lengthened by changing the declaration's fallback: the
-   * fallback is dead code the moment the token exists, so `var(--transition, 0.36s
-   * ease)` would still compute to 200ms and the row would read as a change while
-   * changing nothing. The assertion is therefore INVERTED from "names the token" to
-   * "states the duration", which is the stronger claim: it pins the number a reader
-   * would measure, and it fails if the reveal is ever snapped back to the token.
-   *
-   * The EASING stays a token (`--ease-out`, `GalleryView.vue:284`) — that is a
-   * design-system value and this build's contract is `var(--token, <literal>)`.
-   * Only the DURATION is local, and it is local because the reveal is not a control
-   * feedback: it is a large surface appearing under a pointer.
-   */
-  it('the reveal is SLOWER than the control token — 360ms, not `--transition`’s 200ms', () => {
+  it('contract snapshot: the reveal is 360ms with 3px of travel, not `--transition`’s 200ms/6px', () => {
+    // The owner's «слишком резко». The duration is stated locally because a `var()`
+    // fallback cannot lengthen a token that resolves; the easing stays a token.
     const rule = cssBlock(TILE_CSS, ".gv-tile[data-card-style='simple'] .gv-meta")
     const transition = declaration(rule, 'transition') ?? ''
-    // Both properties, one number, stated rather than inherited.
-    for (const property of ['opacity', 'transform']) {
-      expect(transition, `${property} must carry an explicit duration`).toMatch(
-        new RegExp(`${property}\\s+([\\d.]+)m?s`),
-      )
-    }
     const durations = [...transition.matchAll(/(?:opacity|transform)\s+([\d.]+)m?s/g)].map((m) =>
       Number.parseFloat(m[1] as string),
     )
     expect(durations).toEqual([360, 360])
-    // …and it must NOT have fallen back to the token, or the number above is a
-    // fallback that no browser will ever resolve.
     expect(transition).not.toMatch(/var\(--transition/)
-    // The build's own token is 0.2s, so 360ms is 1.8× the rejected value: long
-    // enough that the strip arrives rather than snaps, short enough that leaving a
-    // tile does not feel stuck (the SAME transition runs in reverse on pointer-out).
-    expect(360 / 200).toBeGreaterThan(1.5)
-  })
-
-  it('the reveal TRAVELS less than it used to — 3px, not 6px', () => {
-    const rest = cssBlock(TILE_CSS, ".gv-tile[data-card-style='simple'] .gv-meta")
-    expect(declaration(rest, 'transform')).toBe('translateY(3px)')
-    // The trigger still lands it exactly on its resting place — no residual offset,
-    // which would leave the scrim a pixel off the tile's bottom edge.
-    const shown = cssBlock(
-      TILE_CSS,
-      ".gv-tile[data-card-style='simple']:hover .gv-meta,\n.gv-tile[data-card-style='simple']:focus-within .gv-meta",
-    )
+    expect(declaration(rule, 'transform')).toBe('translateY(3px)')
+    const shown = cssBlock(TILE_CSS, SIMPLE_REVEAL)
     expect(declaration(shown, 'transform')).toBe('translateY(0)')
-    // Half the old travel over 1.8× the time: peak velocity drops from 30px per
-    // 100ms to 8.3, a 3.6× softening from the two numbers alone.
-    expect(3 / 360).toBeLessThan(6 / 200)
   })
 })
 
@@ -399,117 +389,55 @@ describe('card style · below mode feeds its height into the packer', () => {
     expect(captioned.containerHeight).toBe(plain.containerHeight + 2 * CAPTION)
   })
 
-  it('the grid DERIVES the reservation from the mode and hands it to the packer', () => {
-    // STALE-PIN REWRITE, 2026-10-14: the RHS of `cardStyle.value === 'below'` is
-    // no longer a ternary over `galleryCaptionHeight(galleryCaptionLinesFor(…))`.
-    // It is an early return, and the branch that used to be the truth is now the
-    // FALLBACK behind a measured strip height. The premise — only `below` reserves
-    // anything, and the reservation reaches the packer — is unchanged.
-    expect(GRID_CSS).toMatch(/if \(cardStyle\.value !== 'below'\) return NO_CAPTION/)
-    expect(GRID_CSS).toMatch(/extraHeights/)
-    expect(GRID_TEMPLATE).toMatch(/useGridLayout\(\{[\s\S]*?extraHeights,/)
-  })
-
-  it('the TILE box includes the caption, from the same resolver the packer used', () => {
-    // STALE-PIN REWRITE, 2026-10-14. This row pinned `GALLERY_BELOW_CAPTION_HEIGHT`
-    // in the tile, and the tile no longer names it: `captionHeight` now calls
-    // `galleryCaptionHeightFor`, which returns the tile's MEASURED strip height
-    // when one exists and that constant only as the pre-measure estimate. The
-    // invariant the row protects — one answer, two consumers — is unchanged and
-    // stronger, so the pin moves to the resolver both halves share.
-    expect(TILE_TEMPLATE).toMatch(/galleryCaptionHeightFor\(props\.stripHeight, captionLines\.value\)/)
-    expect(TILE_TEMPLATE).toMatch(/height: `\$\{props\.placement\.height \+ captionHeight\.value\}px`/)
-    // …and the grid builds `extraHeights` from the same resolver.
-    expect(GRID_CSS).toMatch(/captionHeightForPath\(measured, item\.path, galleryCaptionLinesFor\(store\.density, item\)\)/)
-  })
-
-  it('the caption is positioned at the image bottom, inline, from the Placement', () => {
-    expect(TILE_TEMPLATE).toMatch(/top: `\$\{props\.placement\.height\}px`/)
-    expect(TILE_TEMPLATE).toMatch(/height: `\$\{captionHeight\.value\}px`/)
-  })
-
-  it('a mode flip repacks the wall — the reservation is watched, not just passed', () => {
-    const layout = readFileSync(
-      join(import.meta.dirname, '..', 'mediavault', 'views', 'gallery', 'core', 'layout', 'use-grid-layout.ts'),
-      'utf8',
+  it('contract snapshot: the grid watches the reservation so a mode flip repacks', () => {
+    // The wiring itself (`captionHeightForPath` → `extraHeights` → the packer) is
+    // exercised directly in `GalleryUiCaptionMeasure`; what cannot be mounted cheaply
+    // is the WATCH, which is why the two reads below stay as a sheet-level pin.
+    const layout = stripComments(
+      readUiFile('../mediavault/views/gallery/core/layout/use-grid-layout.ts'),
     )
-    expect(stripComments(layout)).toMatch(/extraHeights:\s*options\.extraHeights\?\.value/)
-    expect(stripComments(layout)).toMatch(/\(\) => options\.extraHeights\?\.value/)
+    expect(layout).toMatch(/extraHeights:\s*options\.extraHeights\?\.value/)
+    expect(layout).toMatch(/\(\) => options\.extraHeights\?\.value/)
   })
 })
 
 /* ── THE META-TAG GATE THE TILE STILL DEPENDS ON ────────────────────── */
 
 describe('card style · no tile grows a bare `photo` pill', () => {
-  it('the chip list still goes through the repo predicate, not a local filter', () => {
-    // STALE-PIN REWRITE, 2026-10-14. This row used to assert
-    // `.filter(isRenderableTag)` in the TILE. The META-tag gate has not gone
-    // anywhere — it moved into `pickPriorityTags`
-    // (`use-gallery-priority-tags.ts`), which applies the same predicate — and the
-    // tile now delegates to it instead of keeping a second copy of the rule plus
-    // a five-chip cap on top. Asserting the copy would pin the duplication.
-    expect(TILE_TEMPLATE).toMatch(/pickPriorityTags\(props\.item, props\.categories\)/)
-    expect(TILE_TEMPLATE).not.toMatch(/\.filter\(isRenderableTag\)/)
-    // …and the predicate is genuinely still applied, in the one place that owns it.
-    expect(readUi('use-gallery-priority-tags.ts')).toMatch(/!isRenderableTag\(tag\)/)
-  })
-
-  it('~96% of the corpus has no renderable tag, so "no chips" is not a failure', () => {
-    // `src/app/config.py:43` `META_TAGS`, gated in
-    // `use-gallery-sidebar-groups.ts`. A guard that asserted "every tile has chips"
-    // would be asserting the corpus is different from what it is.
-    const groups = readUi('use-gallery-sidebar-groups.ts')
-    expect(groups).toContain("new Set(['sound', 'animated', 'photo', 'video', 'gif'])")
-    const photoOnly = 'photo'.split(',').filter((t) => t.trim() !== '')
-    for (const tag of photoOnly) {
-      expect(groups.includes(`'${tag}'`)).toBe(true)
-    }
-  })
-})
-
-/* ── THE BANS THAT SURVIVE THIS WORK ────────────────────────────────── */
-
-describe('card style · the project bans are still bans', () => {
-  it('neither tile nor grid reads the banned viewport width', () => {
-    expect(TILE_CSS).not.toMatch(/innerWidth/)
-    expect(GRID_CSS).not.toMatch(/innerWidth/)
-  })
-
-  it('no backdrop blur on a tile surface, in any mode', () => {
-    expect(TILE_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
-  })
-
-  it('no `prefers-color-scheme` and no infinite radius', () => {
-    expect(TILE_CSS).not.toMatch(/prefers-color-scheme/)
-    expect(TILE_CSS).not.toMatch(/9999px/)
-  })
-
-  it('no `max-width` cap on the wall or the tile box', () => {
-    // `min(1060px, …)` is what killed gen4 and what gen1 fought.
-    expect(GRID_CSS).not.toMatch(/max-width/)
-    const tile = cssBlock(TILE_CSS, '.gv-tile')
-    expect(declaration(tile, 'max-width')).toBeNull()
+  it('a meta tag never becomes a chip', () => {
+    // 2728 of 2832 live rows carry no real tag: rendering raw `files.tags` shows a
+    // useless `photo` pill on ~96% of cards. The predicate lives in
+    // `pickPriorityTags`; this row proves it is applied to the rendered DOM.
+    const wrapper = mountTile('card', META_ROW)
+    expect(wrapper.findAll('.gv-chip')).toHaveLength(0)
+    // …and a real tag beside a meta tag survives.
+    const mixed = mountTile('card', { ...ROW, tags: 'photo,alpha' })
+    const labels = mixed.findAll('.gv-chip').map((chip) => chip.text())
+    expect(labels).toContain('alpha')
+    expect(labels).not.toContain('photo')
   })
 })
 
 /* ── THE FALLBACKS THE TILE DEPENDS ON ─────────────────────────────── */
 
 describe('card style · the gallery’s own geometry inputs are untouched', () => {
-  it('the placement is still published as --gv-x / --gv-y, not an inline transform', () => {
-    expect(TILE_TEMPLATE).toMatch(/'--gv-x': `\$\{props\.placement\.x\}px`/)
-    expect(TILE_TEMPLATE).toMatch(/'--gv-y': `\$\{props\.placement\.y\}px`/)
-    expect(TILE_TEMPLATE).not.toMatch(/transform:\s*`translate3d/)
+  it('the placement is published as --gv-x / --gv-y, not an inline transform', () => {
+    const style = mountTile('card', ROW).get('.gv-tile').attributes('style') ?? ''
+    expect(style).toContain('--gv-x: 0px')
+    expect(style).toContain('--gv-y: 0px')
+    expect(style).not.toContain('translate3d')
   })
 
   it('the masonry gap the captions are separated by is still the packer’s own', () => {
     expect(WALL_GAP).toBe(8)
     expect(FIXED_GAP).toBe(12)
   })
-
-  it('the wall still hands the packer its container height inline', () => {
-    expect(GRID_TEMPLATE).toMatch(/height: `\$\{wallHeight\.value\}px`/)
-  })
 })
+
+/** Read a sibling source file. Kept local so `readUi` stays `ui/`-only. */
+function readUiFile(relative: string): string {
+  return readFileSync(join(import.meta.dirname, relative), 'utf8')
+}
 
 /** Every `@media (prefers-reduced-motion: reduce)` body in a file, joined. */
 function gateBlocks(source: string): string {

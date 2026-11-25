@@ -1,5 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ s.get('theme', 'dark') }}">
+{# `lang` is injected by `render_template` (`__init__.py:83`) from the user's
+   locale; hardcoding `en` was why every word the SPA builds client-side came out
+   English on a Russian profile — measured on the mobile lightbox sheet, which
+   showed «Source / PATH / Tags / Add tag» while the rest of the app was Russian. #}
+<html lang="{{ lang or 'en' }}" data-theme="{{ s.get('theme', 'dark') }}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">

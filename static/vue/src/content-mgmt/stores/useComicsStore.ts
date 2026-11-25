@@ -15,9 +15,7 @@ import { ref } from 'vue'
 
 import {
   ComicsApiError,
-  addComic,
   deleteComic,
-  importCbzArchive,
   listComics,
   mergeComics,
   splitComic,
@@ -25,9 +23,7 @@ import {
   uploadComicFile,
 } from '../api/comics'
 import type {
-  AddComicPayload,
   ComicListItem,
-  ImportCbzResult,
   MergeResult,
   SplitResult,
   UpdateComicPayload,
@@ -57,19 +53,6 @@ export const useComicsStore = defineStore('comics', () => {
       error.value = toMessage(err)
     } finally {
       loading.value = false
-    }
-  }
-
-  /** Create a comic from page paths; returns the new id. */
-  async function create(payload: AddComicPayload): Promise<number> {
-    error.value = null
-    try {
-      const result = await addComic(payload)
-      await load()
-      return result.id
-    } catch (err) {
-      error.value = toMessage(err)
-      throw err
     }
   }
 
@@ -134,28 +117,15 @@ export const useComicsStore = defineStore('comics', () => {
     }
   }
 
-  /** Import a .cbz archive; returns naturally sorted page paths. */
-  async function importCbz(file: File): Promise<ImportCbzResult> {
-    error.value = null
-    try {
-      return await importCbzArchive(file)
-    } catch (err) {
-      error.value = toMessage(err)
-      throw err
-    }
-  }
-
   return {
     comics,
     loading,
     error,
     load,
-    create,
     update,
     remove,
     split,
     merge,
     uploadFile,
-    importCbz,
   }
 })

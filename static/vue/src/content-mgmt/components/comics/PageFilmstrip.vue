@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * PageFilmstrip — vertical filmstrip of comic pages, shared by the creation
- * wizard (step 2 preview) and the editor modal (right pane).
+ * PageFilmstrip — vertical filmstrip of comic pages, used by the editor
+ * modal (right pane); the creation wizard that also mounted it was removed
+ * on 2026-11-25.
  *
  * BINDING layout decision (user decision 12): thumbnail with info BELOW is
  * NOT used here — the strip is a vertical list where each row carries the
@@ -122,8 +123,8 @@ function onImgLoad(event: Event, id: number): void {
       <button
         class="pfs-thumb"
         type="button"
-        :title="t('cm.wizard.pickCover')"
-        :aria-label="t('cm.wizard.pickCover')"
+        :title="t('cm.editor.pickCover')"
+        :aria-label="t('cm.editor.pickCover')"
         @click.stop="emit('pickCover', item)"
       >
         <img
@@ -135,7 +136,7 @@ function onImgLoad(event: Event, id: number): void {
         >
         <span v-if="isCover(item, idx)" class="pfs-cover-badge">
           <PhBookmarkSimple :size="10" weight="fill" :aria-hidden="true" />
-          {{ t('cm.wizard.coverBadge') }}
+          {{ t('cm.editor.coverBadge') }}
         </span>
       </button>
 

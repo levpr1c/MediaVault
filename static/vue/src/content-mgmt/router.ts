@@ -32,11 +32,6 @@ export function createContentMgmtRouter(history: RouterHistory = createWebHistor
         component: () => import('./views/ComicsEditorView.vue'),
       },
       {
-        path: '/comics/wizard',
-        name: 'comics-wizard',
-        component: () => import('./views/ComicsWizardView.vue'),
-      },
-      {
         path: '/tagfetch',
         name: 'tagfetch',
         component: () => import('./views/TagFetchView.vue'),

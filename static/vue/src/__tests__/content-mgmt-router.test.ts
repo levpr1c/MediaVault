@@ -3,7 +3,7 @@ import { createMemoryHistory } from 'vue-router'
 import { createContentMgmtRouter } from '../content-mgmt/router'
 
 /* ═══════════════════════════════════════════════════════════════
- * Роутер content-mgmt: 7 ленивых маршрутов + редирект '/' → '/tags',
+ * Роутер content-mgmt: 6 ленивых маршрутов + редирект '/' → '/tags',
  * база истории /content-mgmt. Статические контракты проверяем через
  * getRoutes()/resolve(); живая навигация — только по лёгкому
  * /tag-categories и по редиректу (щедрый таймаут на lazy-импорт).
@@ -13,18 +13,17 @@ const NAMED_ROUTES: Array<{ path: string; name: string }> = [
   { path: '/tags', name: 'tags' },
   { path: '/tag-categories', name: 'tag-categories' },
   { path: '/comics', name: 'comics' },
-  { path: '/comics/wizard', name: 'comics-wizard' },
   { path: '/tagfetch', name: 'tagfetch' },
   { path: '/tagfetch/manual', name: 'tagfetch-manual' },
   { path: '/tagfetch/auto', name: 'tagfetch-auto' },
 ]
 
 describe('content-mgmt router — статические контракты', () => {
-  it('содержит ровно 7 именованных маршрутов + корневой редирект', () => {
+  it('содержит ровно 6 именованных маршрутов + корневой редирект', () => {
     const router = createContentMgmtRouter(createMemoryHistory())
     const records = router.getRoutes()
 
-    expect(records).toHaveLength(8)
+    expect(records).toHaveLength(7)
 
     for (const expected of NAMED_ROUTES) {
       const record = records.find((r) => r.path === expected.path)
@@ -43,7 +42,7 @@ describe('content-mgmt router — статические контракты', ()
     expect(root!.name).toBeUndefined()
   })
 
-  it('все 7 view подключены лениво (component = функция-импорт)', () => {
+  it('все 6 view подключены лениво (component = функция-импорт)', () => {
     const router = createContentMgmtRouter(createMemoryHistory())
 
     for (const { path } of NAMED_ROUTES) {

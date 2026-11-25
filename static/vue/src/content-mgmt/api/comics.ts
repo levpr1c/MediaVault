@@ -2,7 +2,8 @@
  * Typed API client for the comics backend (src/app/routes/comics.py).
  *
  * Ground truth for payload shapes: the raw text() SQL responses in comics.py.
- * Task 21 endpoints (upload-file / import-cbz / split / merge) included.
+ * Task 21 endpoints (upload-file / split / merge) included; import-cbz was
+ * removed together with the comics creation wizard (2026-11-25).
  * First module of the content-mgmt api/ layer — keep it fetch-only, no Vue
  * imports, so both components and Pinia stores can consume it.
  */
@@ -32,11 +33,6 @@ export interface ComicDetail {
   pages: ComicPageRef[]
 }
 
-export interface AddComicResult {
-  id: number
-  title: string
-}
-
 export interface MutationOk {
   ok: true
 }
@@ -45,11 +41,6 @@ export interface MutationOk {
 export interface UploadFileResult {
   path: string
   name: string
-}
-
-/** POST /api/comics/import-cbz — naturally sorted, media_dir-relative paths. */
-export interface ImportCbzResult {
-  paths: string[]
 }
 
 /** POST /api/comics/{id}/split — tail pages moved into a new '{title} (II)' comic. */
@@ -81,14 +72,6 @@ export interface MetadataImportOk extends MutationOk {
 }
 
 // ─── Request payloads ────────────────────────────────────────────────────────
-
-export interface AddComicPayload {
-  title: string
-  paths: string[]
-  cover_path?: string
-  source?: string
-  source_id?: string
-}
 
 export interface UpdateComicPayload {
   id: number
@@ -135,20 +118,12 @@ export function getComic(id: number): Promise<ComicDetail> {
   return postJson<ComicDetail>('/api/comics/get', { id })
 }
 
-export function addComic(payload: AddComicPayload): Promise<AddComicResult> {
-  return postJson<AddComicResult>('/api/comics/add', payload)
-}
-
 export function updateComic(payload: UpdateComicPayload): Promise<MutationOk> {
   return postJson<MutationOk>('/api/comics/update', payload)
 }
 
 export function deleteComic(id: number): Promise<MutationOk> {
   return postJson<MutationOk>('/api/comics/delete', { id })
-}
-
-export function setComicTags(comicId: number, tags: string): Promise<MutationOk> {
-  return postJson<MutationOk>(`/api/comics/${comicId}/tags`, { tags })
 }
 
 export function splitComic(comicId: number, atPage: number): Promise<SplitResult> {
@@ -161,10 +136,6 @@ export function mergeComics(ids: [number, number]): Promise<MergeResult> {
 
 export function uploadComicFile(file: File): Promise<UploadFileResult> {
   return postMultipart<UploadFileResult>('/api/comics/upload-file', file)
-}
-
-export function importCbzArchive(file: File): Promise<ImportCbzResult> {
-  return postMultipart<ImportCbzResult>('/api/comics/import-cbz', file)
 }
 
 export function exportMetadata(comicId: number): Promise<MetadataExportOk> {

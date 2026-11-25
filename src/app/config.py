@@ -209,9 +209,8 @@ _THUMB_BLUR_Q = 40
 # ── Лимиты загрузки комиксов (task 21) ──
 
 _COMICS_UPLOAD_MAX_BYTES = 20 * 1024 * 1024   # cap одного изображения (upload-file)
-_CBZ_MAX_ENTRIES = 500                        # максимум записей в архиве
-_CBZ_MAX_TOTAL_BYTES = 200 * 1024 * 1024      # суммарный uncompressed-размер архива
-_CBZ_MAX_ENTRY_BYTES = 20 * 1024 * 1024       # uncompressed-размер одной записи
+# Лимиты CBZ-импорта удалены 2026-11-25 вместе с мастером комиксов: endpoint
+# /api/comics/import-cbz был его единственным потребителем.
 
 
 # ── Настройки (load/save) ──

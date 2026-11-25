@@ -3,7 +3,7 @@
  * ComicsEditorView — A-base editor home (user hybrid decision): comic grid +
  * EDIT MODAL with a vertical filmstrip (motion-v Reorder DnD on stable ids),
  * incremental page add/remove, cover & title editing, split-at-page and
- * two-comic merge. CREATION moved to the wizard route (/comics/wizard).
+ * two-comic merge.
  *
  * Backend surface (src/app/routes/comics.py + admin.py + media.py):
  *   GET  /api/comics/list                     → grid items (store.load)
@@ -32,7 +32,6 @@ import {
   PhImages,
   PhMagnifyingGlass,
   PhPencilSimple,
-  PhPlus,
   PhScissors,
   PhSparkle,
   PhStack,
@@ -524,14 +523,6 @@ defineExpose({ openPageViewer, comicThumb })
           <PhArrowsMerge v-else :size="14" :aria-hidden="true" />
           {{ t('cm.editor.merge') }}
         </button>
-        <RouterLink
-          to="/comics/wizard"
-          class="action-btn action-btn-primary"
-          data-testid="create-wizard-link"
-        >
-          <PhPlus :size="14" :aria-hidden="true" />
-          {{ t('cm.comics.create') }}
-        </RouterLink>
       </div>
     </div>
 
@@ -680,7 +671,7 @@ defineExpose({ openPageViewer, comicThumb })
                 class="cmce-title-input"
                 type="text"
                 :placeholder="t('cm.comics.titlePlaceholder')"
-                :aria-label="t('cm.wizard.titleLabel')"
+                :aria-label="t('cm.editor.titleLabel')"
               >
               <button
                 class="cmce-icon-btn"

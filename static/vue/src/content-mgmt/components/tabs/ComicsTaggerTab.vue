@@ -18,9 +18,7 @@
  * presentation + event wiring.
  */
 import { onMounted } from 'vue'
-import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { PhPlusCircle } from '@phosphor-icons/vue'
 import MasonryWall from '../../../components/masonry-wall.vue'
 import ComicPageViewer from '../ComicPageViewer.vue'
 import { isSfwMasked, revealFile } from '../../../shared/sfw'
@@ -150,14 +148,6 @@ onMounted(() => {
     <!-- M3 segmented switch, projected by the shell -->
     <slot name="tabs"></slot>
 
-    <!-- Nav entry point: creation lives in the wizard SPA route -->
-    <div class="tm-comics-actions">
-      <RouterLink to="/comics/wizard" class="action-btn action-btn-primary">
-        <PhPlusCircle :size="14" :aria-hidden="true" />
-        {{ t('cm.comics.create') }}
-      </RouterLink>
-    </div>
-
     <div v-if="comicsError" class="tm-state tm-state--error">{{ comicsError }}</div>
     <div v-else-if="comicsLoading" class="tm-state">{{ t('cm.common.loading') }}</div>
     <div v-else-if="comics.length === 0" class="tm-state">{{ t('cm.tags.comicsEmpty') }}</div>
@@ -230,12 +220,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* ── Wizard entry row ── */
-.tm-comics-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
 /* ── Grid states ── */
 .tm-state {
   flex: 1;

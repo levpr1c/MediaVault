@@ -1,11 +1,10 @@
 """Comics shared seams: settings/safe-path wrappers, filename helpers, upload caps.
 
 Экспорт: _settings, _safe_media_path, _COMICS_IMAGE_EXTS, _sanitize_filename,
-_natural_key, _read_bounded
+_read_bounded
 """
 
 import os
-import re
 
 from fastapi import UploadFile
 
@@ -28,11 +27,6 @@ def _sanitize_filename(name: str) -> str:
     """Strip directory components from a client-supplied filename (traversal neutralizer)."""
     base = os.path.basename(name.replace('\\', '/')).strip().lstrip('.')
     return base or 'upload'
-
-
-def _natural_key(s: str) -> list[str | int]:
-    """Natural sort key: digit runs compare numerically ('p2' < 'p10')."""
-    return [int(c) if c.isdigit() else c.lower() for c in re.split(r'(\d+)', s)]
 
 
 async def _read_bounded(file: UploadFile, cap: int) -> bytes:

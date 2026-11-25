@@ -104,8 +104,8 @@ content-mgmt (`<AppHeader app="cm" chrome>`); mediavault и settings ренде�
 
 Экраны комиксов (`views/ComicsEditorView.vue`, `components/ComicPageViewer.vue`) переведены на визуальный язык
 мокапа tagfetch — **без его рельса**: навигация этой сборки живёт в шапке (`ContentMgmtApp.vue:138`, слот `#nav`
-над `headerNavItems`), второй шелл не вводился и пункт навигации не переезжал. `ComicsWizardView.vue` НЕ тронут:
-`PageFilmstrip.vue` общий с визардом, поэтому он тоже не менялся.
+над `headerNavItems`), второй шелл не вводился и пункт навигации не переезжал. `ComicsWizardView.vue` удалён 2026-11-25 вместе с маршрутом /comics/wizard;
+`PageFilmstrip.vue` общий с редактором и остался.
 
 Что перенято: панель вида = один `.glass-panel` с `--radius-panel`; капсовый заголовок секции (15px, `--font-heading`,
 `letter-spacing .06em`) над волосяной линией; count-бейджи — пилюли на `--surface2`, НИКОГДА не заливка акцентом;
@@ -174,7 +174,6 @@ content-mgmt (`<AppHeader app="cm" chrome>`); mediavault и settings ренде�
 | `/tags` | `tags` | `TagManagerView.vue` | 282 |
 | `/tag-categories` | `tag-categories` | `TagCategoriesView.vue` | 331 |
 | `/comics` | `comics` | `ComicsEditorView.vue` | 1419 |
-| `/comics/wizard` | `comics-wizard` | `ComicsWizardView.vue` | 1197 |
 | `/tagfetch` | `tagfetch` | `TagFetchView.vue` | 136 |
 | `/tagfetch/manual` | `tagfetch-manual` | `TagFetchManualView.vue` | 1149 |
 | `/tagfetch/auto` | `tagfetch-auto` | `TagFetchAutoView.vue` | 271 |
@@ -188,26 +187,25 @@ content-mgmt (`<AppHeader app="cm" chrome>`); mediavault и settings ренде�
 | Таблица тегов + табы | `TagManagerView.vue` + `components/tabs/` (`FilesTab.vue` 775, `ComicsTaggerTab.vue` 338, `TabSwitcher.vue` 123) |
 | CRUD категорий | `TagCategoriesView.vue` 331 |
 | Сетка комиксов + редактор | `ComicsEditorView.vue` + `ComicPageViewer.vue` 627, `comics/PageFilmstrip.vue` 346, `TagsSidebarPanel.vue` 261 |
-| Визард загрузки (ingest) | `ComicsWizardView.vue` + `useWizardSteps.ts` (3 шага: source / preview / meta) |
 | Ручной fetch | `TagFetchManualView.vue` + `tagfetch/FileBrowser.vue` 444 |
 | Автопакет + SSE | `TagFetchAutoView.vue` + `tagfetch/{AutoResultsGrid,AutoFolderPicker,AutoScanProgress}.vue` 431/399/233 |
-| Типизированный клиент комиксов | `api/comics.ts` 207, 18 эндпоинтов; инжектит `ComicsApiError extends ApiError` на `:126-136` |
+| Типизированный клиент комиксов | `api/comics.ts` 152, 9 экспортируемых функций; инжектит `ComicsApiError extends ApiError` на `:126-136` |
 | Цвета чипов | `components/tagfetch/categoryColors.ts` реэкспортирует `chipBg`/`chipStyle` из `src/shared/color` |
 | Локальные хелперы | `utils.ts` 62: `errorText`, `notify`, `readApiError`; реэкспортирует `hexToRgba`/`esc`/`parseTags` |
 
-Композаблы: `useAutoScan` 377, `useComicsTagging` 333, `useFileFilters` 207, `useFolderTree` 156, `useManualSave` 145, `useComicsJob` 96, `fx/ripple` 69, `useMergeSelection` 55, `useWizardSteps` 46, `useHoverPopup` 42. `fx/ripple.ts` — почти копия `admin/composables/fx/ripple.ts`; файлы РАЗЛИЧАЮТСЯ, не считай их синхронными.
+Композаблы: `useAutoScan` 377, `useComicsTagging` 333, `useFileFilters` 207, `useFolderTree` 156, `useManualSave` 145, `useComicsJob` 96, `fx/ripple` 69, `useMergeSelection` 55, `useHoverPopup` 42. `fx/ripple.ts` — почти копия `admin/composables/fx/ripple.ts`; файлы РАЗЛИЧАЮТСЯ, не считай их синхронными.
 
 ## СОГЛАШЕНИЯ
 
 - Цвета чипов всегда через `chipBg` / `chipStyle` из `categoryColors.ts`. Никогда не хардкодь цвет категории, hex акцента или радиус поверх шкалы.
 - Потоки комиксов ходят через `api/comics.ts`. Tagfetch и потоки тегов — НЕ через него (см. анти-паттерны, прежде чем «чинить»).
 - `stores/useComicsStore.ts` — эталон, задающий паттерн: `defineStore` в стиле setup, типизированный клиент `api/`, никакого `any`. Читающие экшены записывают `error` и разруливаются; мутирующие ставят `error` И перебрасывают исключение.
-- Разбивай по существующим швам: поллинг — в `useComicsJob`, модалки — в `components/comics/`, шаги визарда — в `useWizardSteps` + по источникам. `ComicsEditorView` держит `defineExpose({ openPageViewer, comicThumb })` на `:446` — при выносе держи имена и проп-ы модалок стабильными.
+- Разбивай по существующим швам: поллинг — в `useComicsJob`, модалки — в `components/comics/`. `ComicsEditorView` держит `defineExpose({ openPageViewer, comicThumb })` на `:446` — при выносе держи имена и проп-ы модалок стабильными.
 - `FileBrowser.vue` остаётся самостоятельным; `TagFetchManualView` делится только по швам hover-popup / сохранения. `TagManagerView` уже разбит на `components/tabs/`; не трогай.
 
 ## АНТИ-ПАТТЕРНЫ
 
-- **«Никакого голого `fetch` во вьюхах» — ЛОЖЬ.** ~40 мест вызова «голого» `fetch` внутри самого content-mgmt (`useComicsTagging` 6, `useManualSave` 4, по 2-3 в `TagManagerView`, `TagFetchManualView`, `TagCategoriesView`, `ComicsEditorView`, `useAutoScan`, `ComicsWizardView`, `useComicsJob`, `FileBrowser`, `AutoFolderPicker`, `FilesTab`). Переноси поток осознанно; не утверждай blanket-правило, которое не соответствует действительности.
+- **«Никакого голого `fetch` во вьюхах» — ЛОЖЬ.** ~40 мест вызова «голого» `fetch` внутри самого content-mgmt (`useComicsTagging` 6, `useManualSave` 4, по 2-3 в `TagManagerView`, `TagFetchManualView`, `TagCategoriesView`, `ComicsEditorView`, `useAutoScan`, `useComicsJob`, `FileBrowser`, `AutoFolderPicker`, `FilesTab`). Переноси поток осознанно; не утверждай blanket-правило, которое не соответствует действительности.
 - Не хардкодь цвета чипов, hex акцентов или радиусы; используй `categoryColors.ts` + янтарные токены + задокументированную шкалу радиусов.
 - Не вешай `backdrop-filter` / `backdrop-blur` на `.arg-card` или что-либо внутри `AutoResultsGrid.vue` — см. секцию GLASS выше и `__tests__/AutoResultsGridNoGlass.test.ts`.
 - Не добавляй путь роутера без синка `_LIVE_CM_SPA_PATHS`; гейт на `pages.py:315` отдаёт 404.

@@ -6,20 +6,19 @@ import ContentMgmtApp from '../content-mgmt/ContentMgmtApp.vue'
 import { createContentMgmtRouter } from '../content-mgmt/router'
 
 /* ═══════════════════════════════════════════════════════════════
- * Роутер content-mgmt после полного рерайта: 7 чистых маршрутов +
+ * Роутер content-mgmt после полного рерайта: 6 чистых маршрутов +
  * редирект / → /tags. Легаси-алиасов НЕТ (/tags-manage, /comics-tags,
  * /comics-edit, /tags-group удалены), мёртвых /search и /search-legacy
  * тоже нет, /tag-aliases удалён вместе с фичей алиасов. Навигация
  * (сайдбар + хедер) рендерит ссылки на все живые разделы.
  * ═══════════════════════════════════════════════════════════════ */
 
-/** Все path-записи роутера: 7 чистых маршрутов + редирект корня. */
+/** Все path-записи роутера: 6 чистых маршрутов + редирект корня. */
 const ACTIVE_ROUTES = [
   '/',
   '/tags',
   '/tag-categories',
   '/comics',
-  '/comics/wizard',
   '/tagfetch',
   '/tagfetch/manual',
   '/tagfetch/auto',

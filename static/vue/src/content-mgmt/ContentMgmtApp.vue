@@ -99,7 +99,6 @@ const navGroups: NavGroup[] = [
         labelKey: 'cm.nav.comics',
         items: [
           { path: '/comics', labelKey: 'cm.nav.comicsEditor', glyph: 'bookOpen' },
-          { path: '/comics/wizard', labelKey: 'cm.nav.comicsWizard', glyph: 'plusCircle' },
         ],
       },
     ],

@@ -161,10 +161,6 @@ class UploadResult(BaseModel):
     name: str = ''
 
 
-class ImportCbzResult(BaseModel):
-    paths: list[str] = []
-
-
 class TagsMutateResult(BaseModel):
     ok: bool = True
     tags: str = ''

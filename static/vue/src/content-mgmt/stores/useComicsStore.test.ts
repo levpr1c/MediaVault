@@ -116,15 +116,4 @@ describe('useComicsStore', () => {
     await expect(store.remove(9)).rejects.toBeInstanceOf(ComicsApiError)
     expect(store.error).toBe('forbidden')
   })
-
-  it('importCbz returns naturally sorted paths from the backend', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { paths: ['cbz-import/X/p1.jpg'] }))
-    const store = useComicsStore()
-    const file = new File(['zip'], 'X.cbz', { type: 'application/zip' })
-
-    const result = await store.importCbz(file)
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/comics/import-cbz')
-    expect(result.paths).toEqual(['cbz-import/X/p1.jpg'])
-  })
 })

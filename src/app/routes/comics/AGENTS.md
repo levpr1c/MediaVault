@@ -1,17 +1,17 @@
 # src/app/routes/comics/ — сабпакет каталога комиксов
 
 ## ОБЗОР
-5 `.py` в git / 885 LOC, 0 подкаталогов, 16 декораторов эндпоинтов (`git ls-files` + `grep -c`). СУБПАКЕТ:
+5 `.py` в git / 849 LOC, 0 подкаталогов, 16 декораторов эндпоинтов (`git ls-files` + `grep -c`). СУБПАКЕТ:
 `__init__.py` строит один `comics_router` и ре-инклюдит три голых `router = APIRouter()`.
 `src/app/routes/AGENTS.md` насчитывает 17 роутеров верхнего уровня и никогда не упоминает эти три.
 
 ```
 src/app/routes/comics/            # 5 tracked .py / 885 LOC (git ls-files)
-├── __init__.py                   # 153 — comics_router + upload-file + import-cbz
+├── __init__.py                   # 101 — comics_router + upload-file + _secure_write_bytes
 ├── crud.py                       # 319 — 8 endpoints: search/list/add/delete/get/update/split/merge
 ├── tags.py                       # 217 — 4 endpoints: page tag/untag, comic tags, reorder
 ├── metadata.py                   # 148 — 2 endpoints: metadata-export / metadata-import
-└── common.py                     #  48 — 0 endpoints: settings wrappers + filename/caps helpers
+└── common.py                     #  42 — 0 endpoints: settings wrappers + filename/caps helpers
 ```
 
 ## ГДЕ ИСКАТЬ
@@ -20,8 +20,8 @@ src/app/routes/comics/            # 5 tracked .py / 885 LOC (git ls-files)
 |---|---|
 | Каталог: `search` · `list` · `get` · `add` · `delete` · `update` · `split` · `merge` | `crud.py:26`, `:53`, `:128`, `:77`, `:111`, `:161`, `:213`, `:269` |
 | Тег/антег страницы · теги комикса · переупорядочивание страниц | `tags.py:32`, `:120`, `:162`, `:183` |
-| Сборка роутера + швы · `/upload-file` · `/import-cbz` · `_secure_write_bytes` | `__init__.py:42-45`, `:74`, `:102`, `:48-71` |
-| Лимиты загрузки (20 MB/img · 500 записей · 200 MB · 20 MB/запись) · схемы · ORM-пути | `config.py:152-155`, `schemas.py:90-124`, `models.py:218`, `:251` |
+| Сборка роутера + швы · `/upload-file` · `_secure_write_bytes` | `__init__.py:41-44`, `:76`, `:47-70` |
+| Лимит загрузки (20 MB/img) · схемы · ORM-пути | `config.py:211`, `schemas.py:90-124`, `models.py:218`, `:251` |
 
 ## СВОИ ТАБЛИЦЫ, СВОЙ ПУТЬ ЗАПРОСА
 
@@ -51,10 +51,10 @@ src/app/routes/comics/            # 5 tracked .py / 885 LOC (git ls-files)
   + `text(...)` + явный коммит.
 - Авторизация только через `Depends`: `require_admin` (crud add/delete/update, весь tags, оба
   metadata-эндпоинта), `require_auth` (search/list/get), `require_permission('comics-edit')` (split, merge,
-  оба upload-роута). Никаких sync-тел `_admin_required(request)` здесь.
+  upload-file). Никаких sync-тел `_admin_required(request)` здесь.
 - Тела читаются сырыми (`await request.json()`) и валидируются руками; `bool` отвергается там, где
   нужен `int` (`crud.py:224`, `:277`), поскольку `isinstance(True, int)`. `common.py` и `__init__.py`
-  держат швы на уровне модуля, чтобы тесты могли патчить `_settings` и лимиты `_CBZ_*`.
+  держат швы на уровне модуля, чтобы тесты могли патчить `_settings` и `_COMICS_UPLOAD_MAX_BYTES`.
 
 ## АНТИ-ПАТТЕРНЫ (ЭТОТ ПРОЕКТ)
 
@@ -78,10 +78,10 @@ uv run pytest tests/ -k comics -v   # 4 comics test files; ruff lints tests/ onl
 
 ## ЗАМЕТКИ
 
-- `__init__.py:5-9`: upload-роуты, `_secure_write_bytes` и имена `_CBZ_*`/`_COMICS_IMAGE_EXTS`
+- `__init__.py:5-9`: upload-роут, `_secure_write_bytes` и имена `_COMICS_UPLOAD_MAX_BYTES`/`_COMICS_IMAGE_EXTS`
   должны оставаться разрешимыми из глобсов `__init__` в момент запроса — именно это патчат тесты.
-- CBZ-импорт отвергает ВЕСЬ архив на одной плохой записи — абсолютный путь, буква диска, `..` или
-  symlink-запись (`__init__.py:135-140`). Частичное извлечение враждебного архива хуже.
-- `import-cbz` пишет в `cbz-import/<stem>/` (`:148`), `upload-file` — в `<comics_dir>/uploads/`
+- **`import-cbz` УДАЛЁН 2026-11-25** вместе с мастером комиксов (`ComicsWizardView.vue`) — wizard был
+  единственным потребителем; ушли endpoint, схема `ImportCbzResult`, `_CBZ_*` и `_natural_key`.
+- `upload-file` пишет в `<comics_dir>/uploads/`
   (`:94`). `metadata-export` возвращает `{path}` или `{metadata}` (`metadata.py:83-84`); обрабатывайте оба.
 - Замер 2026-10-03 на грязном дереве, на `7704f5d`; счётчики по `git ls-files`.

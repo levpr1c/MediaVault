@@ -1,10 +1,8 @@
-"""Task 21 backend-prep: comics hybrid endpoints (upload / CBZ import / split / merge).
+"""Task 21 backend-prep: comics hybrid endpoints (upload / split / merge).
 
-Failing-first tests for four new comics endpoints:
+Failing-first tests for three comics endpoints:
   - POST /api/comics/upload-file        — single image upload (ext whitelist, size cap,
                                           traversal-neutralizing filename handling)
-  - POST /api/comics/import-cbz         — CBZ archive import (zip-slip, absolute paths,
-                                          symlink entries, entry-count/size bombs)
   - POST /api/comics/{id}/split         — split BEFORE at_page; tail becomes a new comic
   - POST /api/comics/merge              — append b's pages to a, delete b
 
@@ -12,11 +10,8 @@ Security tests follow tests/test_security_fixes.py conventions. All writes MUST 
 through _safe_media_path containment proof (config.py).
 """
 
-import io
 import os
 import sqlite3
-import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -50,8 +45,6 @@ _PNG_1X1 = bytes.fromhex(
     '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
     '0000000d49444154789c626001000000ffff03000006000557bfabd40000000049454e44ae426082'
 )
-
-_JPG_BYTES = b'\xff\xd8\xff\xe0fake-jpeg-payload'
 
 
 def _seed_comic(auth_client, rel_paths: list[str], title: str = 'T21') -> int:
@@ -87,31 +80,10 @@ def _comic_row(comic_id: int) -> tuple[int, str, str | None]:
         conn.close()
 
 
-def _mkcbz(entries: dict[str, bytes | str], symlink_names: set[str] | None = None) -> bytes:
-    """Build an in-memory CBZ (zip). symlink_names get S_IFLNK external attrs."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_STORED) as zf:
-        for name, data in entries.items():
-            info = zipfile.ZipInfo(name)
-            if symlink_names and name in symlink_names:
-                info.external_attr = (0o120777 << 16)  # S_IFLNK | 0777
-                zf.writestr(info, data)
-            else:
-                zf.writestr(info, data)
-    return buf.getvalue()
-
-
 def _upload(auth_client, filename: str, data: bytes, mime: str = 'image/png'):
     return auth_client.post(
         '/api/comics/upload-file',
         files={'file': (filename, data, mime)},
-    )
-
-
-def _import_cbz(auth_client, filename: str, data: bytes):
-    return auth_client.post(
-        '/api/comics/import-cbz',
-        files={'file': (filename, data, 'application/zip')},
     )
 
 
@@ -164,107 +136,7 @@ class TestUploadFile:
         assert resp.status_code == 403
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# B. CBZ IMPORT
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestImportCbz:
-    def test_happy_path_natural_sort_skips_non_images(self, auth_client, comic_media):
-        cbz = _mkcbz({
-            'p10.png': _PNG_1X1,
-            'p2.png': _PNG_1X1,
-            'p1.jpg': _JPG_BYTES,
-            'notes.txt': b'ignore me',
-            'sub/p3.webp': _PNG_1X1,
-        })
-        resp = _import_cbz(auth_client, 'My Comic.cbz', cbz)
-        assert resp.status_code == 200, resp.text
-        paths = resp.json()['paths']
-        # notes.txt skipped; natural sort by full path: flat p1 < p2 < p10, then sub/
-        assert [os.path.basename(p) for p in paths] == ['p1.jpg', 'p2.png', 'p10.png', 'p3.webp']
-        stem_dir = None
-        for rel in paths:
-            assert not os.path.isabs(rel) and '..' not in rel
-            abs_path = os.path.join(str(comic_media), rel)
-            assert os.path.isfile(abs_path), f'missing {abs_path}'
-            parts = Path(rel).parts
-            assert parts[0] == 'cbz-import'
-            stem_dir = stem_dir or parts[1]
-        assert stem_dir == 'My Comic'
-
-    def test_nested_safe_paths_preserved(self, auth_client, comic_media):
-        cbz = _mkcbz({'sub/dir/page.png': _PNG_1X1})
-        resp = _import_cbz(auth_client, 'nested.cbz', cbz)
-        assert resp.status_code == 200, resp.text
-        rel = resp.json()['paths'][0]
-        assert 'sub/dir/page.png' in rel
-        assert os.path.isfile(os.path.join(str(comic_media), rel))
-
-    def test_rejects_non_cbz_extension(self, auth_client):
-        resp = _import_cbz(auth_client, 'archive.zip', _mkcbz({'a.png': _PNG_1X1}))
-        assert resp.status_code == 400
-
-    def test_rejects_bad_archive(self, auth_client):
-        resp = _import_cbz(auth_client, 'broken.cbz', b'not a zip at all')
-        assert resp.status_code == 400
-
-    def test_zip_slip_entry_rejected(self, auth_client, comic_media):
-        cbz = _mkcbz({'../evil.png': _PNG_1X1, 'ok.png': _PNG_1X1})
-        resp = _import_cbz(auth_client, 'slip.cbz', cbz)
-        assert resp.status_code == 400
-        assert not (comic_media / 'cbz-import').exists()
-
-    def test_absolute_path_entry_rejected(self, auth_client):
-        cbz = _mkcbz({'/tmp/evil.png': _PNG_1X1})
-        resp = _import_cbz(auth_client, 'abs.cbz', cbz)
-        assert resp.status_code == 400
-
-    def test_symlink_entry_rejected(self, auth_client):
-        cbz = _mkcbz(
-            {'link.png': '/etc/passwd', 'ok.png': _PNG_1X1},
-            symlink_names={'link.png'},
-        )
-        resp = _import_cbz(auth_client, 'links.cbz', cbz)
-        assert resp.status_code == 400
-
-    def test_double_ext_entry_skipped_not_extracted(self, auth_client, comic_media):
-        cbz = _mkcbz({'page.png.exe': b'MZ...', 'real.png': _PNG_1X1})
-        resp = _import_cbz(auth_client, 'dbl.cbz', cbz)
-        assert resp.status_code == 200, resp.text
-        paths = resp.json()['paths']
-        assert len(paths) == 1
-        assert paths[0].endswith('real.png')
-
-    def test_entry_count_cap(self, auth_client, monkeypatch):
-        monkeypatch.setattr(comics_module, '_CBZ_MAX_ENTRIES', 3)
-        cbz = _mkcbz({f'p{i}.png': _PNG_1X1 for i in range(4)})
-        resp = _import_cbz(auth_client, 'many.cbz', cbz)
-        assert resp.status_code == 400
-
-    def test_total_uncompressed_cap(self, auth_client, monkeypatch):
-        monkeypatch.setattr(comics_module, '_CBZ_MAX_TOTAL_BYTES', 100)
-        cbz = _mkcbz({'a.png': b'x' * 60, 'b.png': b'x' * 60})
-        resp = _import_cbz(auth_client, 'fat.cbz', cbz)
-        assert resp.status_code == 400
-
-    def test_per_entry_cap(self, auth_client, monkeypatch):
-        monkeypatch.setattr(comics_module, '_CBZ_MAX_ENTRY_BYTES', 50)
-        cbz = _mkcbz({'huge.png': b'x' * 51, 'ok.png': b'x' * 10})
-        resp = _import_cbz(auth_client, 'bomb.cbz', cbz)
-        assert resp.status_code == 400
-
-    def test_requires_auth(self, client):
-        resp = client.post('/api/comics/import-cbz')
-        assert resp.status_code in (401, 403)
-
-    def test_forbidden_for_user_role(self, user_client):
-        resp = _import_cbz(user_client, 'x.cbz', _mkcbz({'a.png': _PNG_1X1}))
-        assert resp.status_code == 403
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# C. SPLIT + MERGE
+# B. SPLIT + MERGE
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -389,9 +261,6 @@ class TestMerge:
 
 def test_upload_cap_constants_exist():
     assert comics_module._COMICS_UPLOAD_MAX_BYTES == 20 * 1024 * 1024
-    assert comics_module._CBZ_MAX_ENTRIES == 500
-    assert comics_module._CBZ_MAX_TOTAL_BYTES == 200 * 1024 * 1024
-    assert comics_module._CBZ_MAX_ENTRY_BYTES > 0
 
 
 @pytest.mark.parametrize('ext', ['.jpg', '.jpeg', '.png', '.webp', '.gif'])

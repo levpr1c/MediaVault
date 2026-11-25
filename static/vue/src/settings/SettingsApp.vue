@@ -385,7 +385,7 @@ function cancelDisable2fa(): void {
                   <span class="st-label">{{ t('settings.account.newPassword') }}</span>
                   <input id="st-pw-new" v-model="pwNew" type="password" autocomplete="new-password" class="st-input">
                 </label>
-                <label class="st-field">
+                <label class="st-field st-field-span">
                   <span class="st-label">{{ t('settings.account.confirmPassword') }}</span>
                   <input id="st-pw-confirm" v-model="pwConfirm" type="password" autocomplete="new-password" class="st-input">
                 </label>
@@ -569,7 +569,16 @@ function cancelDisable2fa(): void {
 
 /* A column is a stack of groups — wrappers rather than `grid-row: span 2`,
    because a spanning item stretches the row it shares and would push the Gallery
-   group away from Appearance. */
+   group away from Appearance.
+
+   WHICH GROUP GOES WHERE IS SETTLED BY MEASUREMENT, not taste. At 1440×900 the
+   groups are appearance 328, gallery 125, account 688. Appearance + gallery on
+   the left against account on the right is 485 / 688 — the CLOSEST the three can
+   get, because the only other assignments are [appearance] | [gallery + account]
+   = 328 / 845 and [appearance + account] | [gallery] = 1048 / 125 (which also
+   breaks the reading order). The left column therefore ends ~200px higher than
+   the right, and that is the floor: no group is split across columns, no card is
+   stretched and no filler is added to close it. */
 .st-col {
   display: flex;
   flex-direction: column;
@@ -706,6 +715,24 @@ function cancelDisable2fa(): void {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
   padding-bottom: 12px;
+}
+
+/* In a two-column layout a form gets ~440px of card, so `auto-fit` seats two
+   fields per row and the third one lands alone at HALF width — a hole beside it,
+   which reads as a layout mistake rather than a wrap. A lone field therefore
+   takes the whole row: the pair stays on top, `Confirm new password` finishes
+   the block at full width, and the "Change username" pair keeps the same two
+   tracks. Wide single-column layouts (561–899px) keep their three-across form
+   untouched, and below 560px the form is one track anyway, where this is a
+   no-op. `.st-form-2` never has a third field, so it needs no span.
+
+   WHY NOT ONE FULL-WIDTH FIELD PER ROW? Measured at 1440×900 on the same
+   revision: stacking all three takes the account column 688 → 846 and the page
+   768 → 926, so the 2FA card falls below the fold at 1440×900 and the column
+   imbalance goes 203 → 361. Spanning the lone field keeps the page inside the
+   viewport and leaves every field a usable 213px on the top row. */
+.st-settings[data-layout='columns'] .st-field-span {
+  grid-column: 1 / -1;
 }
 
 /* ---------- buttons ---------- */

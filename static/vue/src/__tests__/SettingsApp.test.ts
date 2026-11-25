@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, type Pinia } from 'pinia'
 import i18n from '../i18n'
@@ -446,6 +448,46 @@ describe('SettingsApp — two columns on a desktop, one on a phone', () => {
       'Gallery',
       'Account',
     ])
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════
+ * The account forms: one deliberate block, no orphan field.
+ *
+ * `auto-fit` left `Confirm new password` alone on a half-width row with a hole
+ * beside it. The fix is one span class, and `happy-dom` cannot lay a grid out —
+ * so the guard reads what the DOM and the stylesheet must BOTH say: exactly one
+ * field carries the span, it is the confirm field, the "Change username" pair
+ * stays a pair, and the rule the class depends on still exists in the SFC
+ * (a class with no rule is inert and would repaint the orphan).
+ * ═══════════════════════════════════════════════════════════ */
+describe('SettingsApp — the password block has no orphan field', () => {
+  it('confirm spans the row, the pair above it keeps both tracks', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
+    const wrapper = mountApp()
+    await flushPromises()
+
+    // `.st-form-2` also carries `.st-form`, so the password card is reached
+    // through one of its own inputs rather than by a class selector.
+    const passwordForm = wrapper.find('#st-pw-current').element.closest('.st-form') as HTMLElement
+    expect(passwordForm.querySelectorAll('.st-field')).toHaveLength(3)
+    const spanning = Array.from(passwordForm.querySelectorAll('.st-field-span'))
+    expect(spanning).toHaveLength(1)
+    // The span is on the LAST field, and it is the confirm one.
+    expect(spanning[0]!.querySelector('#st-pw-confirm')).not.toBeNull()
+    expect(passwordForm.lastElementChild!.classList.contains('st-field-span')).toBe(true)
+
+    // The two-field card is the same grammar: two fields, no span.
+    const usernameForm = wrapper.find('#st-username-new').element.closest('.st-form') as HTMLElement
+    expect(usernameForm).not.toBe(passwordForm)
+    expect(usernameForm.querySelectorAll('.st-field')).toHaveLength(2)
+    expect(usernameForm.querySelectorAll('.st-field-span')).toHaveLength(0)
+  })
+
+  it('the span class has a rule, and only in the two-column layout', () => {
+    const sfc = readFileSync(join(__dirname, '..', 'settings', 'SettingsApp.vue'), 'utf8')
+    expect(sfc).toContain('.st-settings[data-layout=\'columns\'] .st-field-span')
+    expect(sfc).toContain('grid-column: 1 / -1;')
   })
 })
 

@@ -1,41 +1,35 @@
 <script setup lang="ts">
 /**
- * TagFetchView — THE PORTAL. One page, five intents.
+ * TagFetchView — one page, four tools.
  *
- * WHAT CHANGED AND WHY. The old landing was two cards, «Ручной» and «Авто» —
- * names of TOOLS, which is why the screen had nothing to say. This one asks «что
- * сделать с файлами?» and answers with five intents built from what already
- * exists: the content search (01), the IQDB lookup that never had a UI (02), the
- * untagged queue (03), the folder-scope auto-scan (04), and the queue of running
- * jobs (05) as a DOCK rather than a route — because work started by any mode has
- * to stay visible from every mode.
+ * WHAT THIS IS NOW. The previous revision opened on a five-card board titled
+ * «Что сделать с файлами?» — a question the reader did not ask, answered with
+ * paragraphs about how the modes work. The board is gone: the page opens on the
+ * tab strip and the default mode, and each mode says only what it does.
  *
- * A MODE IS A LENS, NOT A ROUTE. Picking an intent collapses the board into a
- * tab strip; «← Все способы» and Esc put it back. The only URL state is
- * `?mode=search|iqdb|auto|bulk`, so a deep link still opens the right lens
- * without five SPA paths in `_LIVE_CM_SPA_PATHS`.
+ * A MODE IS A LENS, NOT A ROUTE. The only URL state is `?mode=`, so a deep link
+ * still opens the right tool without adding five SPA paths to
+ * `_LIVE_CM_SPA_PATHS`. Unknown values fall back to the default.
  *
- * OWNERSHIP. This root creates the three long-lived pieces in its own setup, so
- * their lifetimes are the portal's, not a mode's:
- *   · `useUntagged()` — the queue singleton (list + counts + retry poll);
+ * OWNERSHIP. This root creates the two long-lived pieces in its own setup, so
+ * their lifetimes are the page's, not a mode's:
+ *   · `useUntagged()` — the untagged queue (list + counts + retry poll);
  *   · `initTagfetchJobs()` — the dock registry and the auto-scan runner, which
- *     needs `media_dir` from `/api/settings` and must outlive mode 04;
+ *     needs `media_dir` from `/api/settings` and must outlive the folder mode;
  *   · the dock height published as `--tfp-dock-h`.
- *
- * The `/tagfetch/manual` per-file screen is deliberately untouched and still
- * reachable: it is the one flow with no obvious home among the five (mockup
- * open question 2), and deleting it would delete capability, not just a screen.
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import TagFetchLanding, { type PortalMode } from '../components/tagfetch/portal/TagFetchLanding.vue'
 import TagFetchModeBar from '../components/tagfetch/portal/TagFetchModeBar.vue'
 import TagFetchJobDock from '../components/tagfetch/portal/TagFetchJobDock.vue'
 import TagFetchSearchMode from '../components/tagfetch/portal/TagFetchSearchMode.vue'
 import TagFetchIqdbMode from '../components/tagfetch/portal/TagFetchIqdbMode.vue'
 import TagFetchQueueMode from '../components/tagfetch/portal/TagFetchQueueMode.vue'
 import TagFetchBulkMode from '../components/tagfetch/portal/TagFetchBulkMode.vue'
+import TagFetchLibraryStrip from '../components/tagfetch/portal/TagFetchLibraryStrip.vue'
+import { DEFAULT_MODE, PORTAL_MODES } from '../components/tagfetch/portal/modes'
+import type { PortalMode } from '../components/tagfetch/portal/modes'
 import { useUntagged } from '../composables/useUntagged'
 import { initTagfetchJobs, useTagfetchJobs } from '../composables/useTagfetchJobs'
 import { errorText } from '../utils'
@@ -44,22 +38,20 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const MODES: readonly PortalMode[] = ['search', 'iqdb', 'auto', 'bulk']
-
 function modeFromQuery(raw: unknown): PortalMode | null {
-  return typeof raw === 'string' && (MODES as readonly string[]).includes(raw)
+  return typeof raw === 'string' && (PORTAL_MODES as readonly string[]).includes(raw)
     ? (raw as PortalMode)
     : null
 }
 
-const mode = ref<PortalMode | null>(modeFromQuery(route.query.mode))
+const mode = ref<PortalMode>(modeFromQuery(route.query.mode) ?? DEFAULT_MODE)
 
-// The queue singleton: created here so its poll binds to the portal's lifetime.
-const { counts, folders, loading: queueLoading, error: queueError, load } = useUntagged()
+// The queue singleton: created here so its poll binds to the page's lifetime.
+const { counts, loading: queueLoading, error: queueError, load } = useUntagged()
 
 const { jobs, running } = useTagfetchJobs()
 
-// ── /api/settings → media_dir (only mode 04 needs it, the scan runner wants it) ─
+// ── /api/settings → media_dir (only the folder mode needs it, the runner wants it)
 
 const mediaDir = ref('')
 const settingsError = ref('')
@@ -75,8 +67,7 @@ async function loadSettings(): Promise<void> {
   }
 }
 
-// ── library size. `total` from the gallery endpoint is a COUNT, not a guess;
-//    the untagged numbers keep coming from their own endpoint. ────────────────
+// ── library size: `/api/gallery` answers `total` as a COUNT, not a guess. ─────
 
 const filesTotal = ref<number | null>(null)
 
@@ -87,7 +78,7 @@ async function loadFilesTotal(): Promise<void> {
     const data = (await resp.json()) as { total?: number }
     if (typeof data.total === 'number') filesTotal.value = data.total
   } catch {
-    // The header simply omits the figure; it never prints an estimate.
+    // The strip simply omits the figure; it never prints an estimate.
   }
 }
 
@@ -108,48 +99,12 @@ function onDockHeight(px: number): void {
 
 // ── mode switching (query-synced, no new route) ─────────────────────────────
 
-function setMode(next: PortalMode | null): void {
+function setMode(next: PortalMode): void {
   mode.value = next
-  const query = { ...route.query }
-  if (next === null) delete query.mode
-  else query.mode = next
-  void router.replace({ query })
+  void router.replace({ query: { ...route.query, mode: next } })
 }
-
-function onBack(): void {
-  setMode(null)
-}
-
-function onEsc(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
-  if (mode.value === null) return
-  // Esc inside a text field belongs to the field first.
-  const target = event.target as HTMLElement | null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
-  setMode(null)
-}
-
-const scopeLine = computed(() => {
-  switch (mode.value) {
-    case 'search':
-      return t('cm.tagfetch.portal.intents.search.desc')
-    case 'iqdb':
-      return t('cm.tagfetch.portal.intents.iqdb.desc')
-    case 'auto':
-      return t('cm.tagfetch.portal.scope.auto', {
-        all: counts.value.all,
-        never: counts.value.never_fetched,
-        miss: counts.value.no_match,
-      })
-    case 'bulk':
-      return t('cm.tagfetch.portal.intents.bulk.desc')
-    default:
-      return ''
-  }
-})
 
 onMounted(async () => {
-  window.addEventListener('keydown', onEsc)
   void load()
   void loadFilesTotal()
   await loadSettings()
@@ -158,40 +113,32 @@ onMounted(async () => {
     t: (key, params) => (params ? t(key, params) : t(key)),
   })
 })
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', onEsc)
-})
 </script>
 
 <template>
   <div class="tfp" :style="pageStyle">
-    <TagFetchLanding
-      v-if="mode === null"
-      :counts="counts"
-      :folders="folders"
-      :files-total="filesTotal"
-      :queue-loading="queueLoading"
-      :queue-error="queueError"
-      :jobs="jobs"
-      :running="running"
-      @open="setMode"
-      @show-dock="showDock"
+    <header class="tfp-head">
+      <h1 class="tfp-title">{{ t('cm.tagfetch.portal.title') }}</h1>
+      <TagFetchModeBar :mode="mode" @go="setMode" />
+      <button type="button" class="tfp-queue" @click="showDock">
+        {{ t('cm.tagfetch.portal.dock.title') }}
+        <b v-if="running > 0">{{ running }}</b>
+      </button>
+    </header>
+
+    <TagFetchLibraryStrip :counts="counts" :files-total="filesTotal" :error="queueError" />
+
+    <!-- `v-show` on the untagged mode would keep its poll alive in every other
+         mode; the queue singleton lives above, so a remount reads the same
+         objects and loses nothing. -->
+    <TagFetchBulkMode
+      v-if="mode === 'bulk'"
+      :media-dir="mediaDir"
+      :settings-error="settingsError"
     />
-
-    <template v-else>
-      <TagFetchModeBar :mode="mode" :scope="scopeLine" @back="onBack" @go="setMode" />
-
-      <TagFetchSearchMode v-if="mode === 'search'" />
-      <TagFetchIqdbMode v-else-if="mode === 'iqdb'" @open-auto="setMode('auto')" />
-      <TagFetchQueueMode v-else-if="mode === 'auto'" />
-      <TagFetchBulkMode
-        v-else
-        :media-dir="mediaDir"
-        :settings-error="settingsError"
-        :folders="folders"
-      />
-    </template>
+    <TagFetchQueueMode v-else-if="mode === 'auto'" />
+    <TagFetchIqdbMode v-else-if="mode === 'iqdb'" />
+    <TagFetchSearchMode v-else />
 
     <TagFetchJobDock ref="dockRef" :jobs="jobs" :running="running" @height="onDockHeight" />
   </div>
@@ -203,10 +150,65 @@ onUnmounted(() => {
   min-height: 100%;
 }
 
+.tfp-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+}
+
+.tfp-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.tfp-queue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition);
+}
+
+.tfp-queue:hover {
+  color: var(--text);
+  border-color: var(--border-light);
+}
+
+.tfp-queue b {
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.tfp-queue:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 @media (max-width: 760px) {
   .tfp {
     padding-left: 16px;
     padding-right: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tfp-queue {
+    transition: none !important;
   }
 }
 </style>

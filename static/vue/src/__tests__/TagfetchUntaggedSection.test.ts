@@ -12,8 +12,8 @@
  *     list is paginated, so a page can never be the set;
  *   · every retry body is either `paths` OR `state`+`folder`, never both — the
  *     backend treats `paths` as the authority, and a retry-all that ignored the
- *     folder filter would quietly enqueue the whole corpus. `include_comics`
- *     rides on both shapes (the section's «Учитывать комиксы» switch).
+ *     folder filter would quietly enqueue the whole corpus. `include_comics` is
+ *     `false` on BOTH shapes, because the list can never show a comic page;
  *   · a finished job re-reads the list, which is what makes a matched row leave
  *     the section;
  *   · masked rows carry `data-sfw-mask` + the shared veil, like every other
@@ -27,7 +27,6 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import i18n from '../i18n'
 import en from '../i18n/locales/en.json'
 import UntaggedSection from '../content-mgmt/components/tagfetch/UntaggedSection.vue'
-import { resetIncludeComicsForTests } from '../content-mgmt/components/tagfetch/includeComics'
 import { resetUntaggedForTests } from '../content-mgmt/composables/useUntagged'
 import { resetSfwForTests, setSfwEnabled } from '../shared/sfw'
 
@@ -79,6 +78,10 @@ function listing(overrides: Record<string, unknown> = {}): Record<string, unknow
 
 type Call = { url: string; init?: RequestInit }
 
+function param(url: string, name: string): string {
+  return new URL(url, 'http://localhost').searchParams.get(name) ?? ''
+}
+
 function installFetch(routes: {
   list?: () => Record<string, unknown>
   retry?: () => Record<string, unknown>
@@ -123,7 +126,6 @@ let wrapper: VueWrapper | null = null
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   resetSfwForTests()
-  resetIncludeComicsForTests()
   // The queue is a module singleton since the portal gave it three readers; a
   // fresh mount must start from a fresh instance, not from the previous test's.
   resetUntaggedForTests()
@@ -153,6 +155,16 @@ describe('UntaggedSection — the two states', () => {
     // Two items on the page, five in the set.
     expect(w.findAll('.tu-row')).toHaveLength(2)
     expect(w.find('[data-testid="tu-retry-all"]').text()).toContain('Retry all 2')
+  })
+
+  it('never asks for comic pages, and offers no switch that could', async () => {
+    const calls = installFetch()
+    const w = await mountSection()
+
+    // «тут не должны быть страницы комиксов»: the scope is a constant, not a
+    // user choice, so the request states it and the screen has no control for it.
+    expect(param(calls[0]!.url, 'include_comics')).toBe('false')
+    expect(w.find('[data-testid="tu-include-comics"]').exists()).toBe(false)
   })
 
   it('filters by state on the server when a count tile is clicked', async () => {

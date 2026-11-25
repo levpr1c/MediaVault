@@ -1,19 +1,19 @@
 <script setup lang="ts">
 /**
- * TagFetchIqdbMode — 02 «Найти по файлу». The first UI for
+ * TagFetchIqdbMode — «По файлу»: the first UI for
  * `POST /api/samples/{id}/iqdb`.
  *
  * THE THREE OUTCOMES ARE THE SCREEN. «Нашлось», «сайт ответил — нет» and «сайт не
- * ответил» are three different empty-ish states with their own icon, wording and
+ * ответил» are three different empty-ish states with their own wording and
  * action, because collapsing them into one empty box is exactly the lie the
  * endpoint's own reason taxonomy exists to prevent. `no_matches` is success.
  *
- * THE PICKER IS SAMPLE-SCOPED, AND SAYS SO. The endpoint addresses a preview by
- * a digest of its path and only knows files the sample walk finds, so there is no
- * drop zone here: a control that accepted an arbitrary file would 404. Writing
- * the tags it finds goes through `POST /api/save_file` (`source: 'tag_editor'`)
- * after an explicit confirmation row — model or site output never lands on a file
- * silently, and here it is site output anyway.
+ * THE PICKER IS SAMPLE-SCOPED, AND THE ONE LINE ABOVE IT SAYS SO. The endpoint
+ * addresses a preview by a digest of its path and only knows files the sample
+ * walk finds, so there is no drop zone here: a control that accepted an
+ * arbitrary file would 404. Writing the tags it finds goes through
+ * `POST /api/save_file` (`source: 'tag_editor'`) after an explicit confirmation
+ * row — nothing lands on a file silently.
  */
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -216,7 +216,6 @@ onMounted(() => {
         <div v-if="outcome === 'matches'" class="tiq-outcome">
           <div class="tiq-outcome-head">
             <TagfetchStatePill state="ready" :label="t('cm.tagfetch.portal.iqdb.foundN', { n: matches.length })" />
-            <span class="tiq-hint">{{ t('cm.tagfetch.portal.iqdb.foundHint') }}</span>
           </div>
 
           <ul class="tiq-matches">
@@ -339,8 +338,8 @@ onMounted(() => {
           </div>
         </div>
 
-        <p v-else-if="!searching" class="tiq-state">{{ t('cm.tagfetch.portal.iqdb.idle') }}</p>
-        <p v-else class="tiq-state">
+        <!-- while the one request is in flight -->
+        <p v-else-if="searching" class="tiq-state">
           <PhCircleNotch :size="16" class="tiq-spin" />
           <span>{{ t('cm.tagfetch.portal.iqdb.asking') }} {{ t('cm.tagfetch.portal.iqdb.waitHint') }}</span>
         </p>
@@ -470,10 +469,12 @@ onMounted(() => {
   background: var(--surface2);
 }
 
+/* Fit, never crop: the picker exists so the reader can recognise the file, and a
+   covered 44px box hides exactly the part that identifies it. */
 .tiq-thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -524,7 +525,7 @@ onMounted(() => {
 .tiq-picked-thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -683,7 +684,7 @@ onMounted(() => {
 .tiq-match-thumb {
   width: 56px;
   height: 56px;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: var(--radius-chip);
   background: var(--surface2);
 }

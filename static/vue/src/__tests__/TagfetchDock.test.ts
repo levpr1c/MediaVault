@@ -25,7 +25,6 @@ import {
   initTagfetchJobs,
 } from '../content-mgmt/composables/useTagfetchJobs'
 import { resetUntaggedForTests, useUntagged } from '../content-mgmt/composables/useUntagged'
-import { resetIncludeComicsForTests } from '../content-mgmt/components/tagfetch/includeComics'
 import { ref } from 'vue'
 
 type Call = { url: string; init?: RequestInit }
@@ -95,7 +94,6 @@ function mountDock(): VueWrapper {
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   calls = []
-  resetIncludeComicsForTests()
   resetUntaggedForTests()
   resetTagfetchJobsForTests()
   stubFetch()

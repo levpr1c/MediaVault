@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * TagFetchJobDock — 05 «Очередь задач», fixed at the bottom of the page.
+ * TagFetchJobDock — «Очередь», fixed at the bottom of the page.
  *
  * WHY A DOCK AND NOT A ROUTE: the queue is where work becomes visible, and it
  * has to be visible from every mode. It is the only surface in this portal that
@@ -86,11 +86,10 @@ onBeforeUnmount(() => {
     ref="rootRef"
     class="tfd"
     :class="{ 'tfd--shut': !open }"
-    :aria-label="t('cm.tagfetch.portal.intents.queue.title')"
+    :aria-label="t('cm.tagfetch.portal.dock.title')"
   >
     <div class="tfd-head">
-      <span class="tfd-num">05</span>
-      <h2 class="tfd-title">{{ t('cm.tagfetch.portal.intents.queue.title') }}</h2>
+      <h2 class="tfd-title">{{ t('cm.tagfetch.portal.dock.title') }}</h2>
       <span v-if="running > 0" class="tfd-count">
         <i aria-hidden="true" />
         <span>{{ queueWord }}</span>
@@ -118,7 +117,6 @@ onBeforeUnmount(() => {
       <div v-else class="tfd-jobs">
         <article v-for="job in jobs" :key="job.id" class="tfd-job" :data-kind="job.kind">
           <div class="tfd-job-head">
-            <span class="tfd-tag">{{ job.mode }}</span>
             <span class="tfd-job-title" :title="job.title">{{ job.title }}</span>
             <span class="tfd-metrics">
               <span v-if="job.total > 0"><b>{{ job.done }}</b> / {{ job.total }}</span>
@@ -182,17 +180,6 @@ onBeforeUnmount(() => {
   gap: 11px;
   height: 42px;
   padding: 0 24px;
-}
-
-.tfd-num {
-  padding: 1px 6px;
-  border-radius: var(--radius-chip);
-  background: var(--accent-glow);
-  color: var(--accent);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  font-variant-numeric: tabular-nums;
 }
 
 .tfd-title {
@@ -324,17 +311,6 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 9px;
   margin-bottom: 8px;
-}
-
-.tfd-tag {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--surface2);
-  color: var(--text2);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  font-variant-numeric: tabular-nums;
 }
 
 .tfd-job-title {

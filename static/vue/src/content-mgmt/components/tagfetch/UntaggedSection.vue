@@ -20,12 +20,10 @@
  * other content-mgmt surface (`data-sfw-mask` on the cell, the veil inside a
  * positioned parent, reveal on the control underneath). No second mask.
  *
- * COMIC PAGES: the «Учитывать комиксы» switch (`IncludeComicsToggle`) is the
- * section's scope control. It is deliberately ABOVE the two count tiles: the
- * tiles read `counts` from the same response the rows came in, so flipping the
- * switch re-reads the set and the numbers move with it — there is no local
- * recount anywhere in this file, and there must never be one. The flag also
- * rides on every retry body, including per-row retries.
+ * COMIC PAGES ARE OUT, ALWAYS (owner's call, 2026-11-25: «тут не должны быть
+ * страницы комиксов»). They are pages of an archive, not standalone files, so
+ * `useUntagged` now sends `include_comics=false` and there is no switch to widen
+ * the set back. A page that needs tagging is tagged as part of its archive.
  */
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -34,7 +32,6 @@ import SfwVeil from '../../../shared/sfw/SfwVeil.vue'
 import { isSfwMasked, revealFile, sfwCopy } from '../../../shared/sfw'
 import { useUntagged } from '../../composables/useUntagged'
 import type { UntaggedFilter, UntaggedItem } from '../../composables/useUntagged'
-import IncludeComicsToggle from './IncludeComicsToggle.vue'
 
 const { t } = useI18n()
 
@@ -113,8 +110,7 @@ function stateLabel(item: UntaggedItem): string {
 }
 
 function foundLabel(item: UntaggedItem): string {
-  if (!item.found_at) return t('cm.tagfetch.untagged.neverAsked')
-  return new Date(item.found_at * 1000).toLocaleDateString()
+  return item.found_at ? new Date(item.found_at * 1000).toLocaleDateString() : ''
 }
 
 function onRetryOne(item: UntaggedItem): void {
@@ -146,12 +142,6 @@ function onRetryAll(): void {
 
     <p class="tu-hint">{{ t('cm.tagfetch.untagged.hint') }}</p>
 
-    <!-- Scope control. It sits above the counts because it is what they
-         describe: flipping it re-reads the set, so the two numbers below move
-         on their own. Nothing is filtered here — the flag is a query param on
-         the list and on the retry body. -->
-    <IncludeComicsToggle />
-
     <!-- The two states. Clicking one is the filter for it. -->
     <div class="tu-states" role="group" :aria-label="t('cm.tagfetch.untagged.title')">
       <button
@@ -176,12 +166,6 @@ function onRetryAll(): void {
         <span class="tu-state-l">{{ t(option.labelKey) }}</span>
       </button>
     </div>
-
-    <p class="tu-state-hint">
-      {{ filter === 'no_match'
-        ? t('cm.tagfetch.untagged.noMatchHint')
-        : t('cm.tagfetch.untagged.neverFetchedHint') }}
-    </p>
 
     <!-- Folder scope -->
     <label v-if="folderOptions.length > 0" class="tu-folder">
@@ -257,7 +241,7 @@ function onRetryAll(): void {
           <span class="tu-sub">
             <span class="tu-pill">{{ stateLabel(item) }}</span>
             <span v-if="item.folder" class="tu-folder-name">{{ item.folder }}</span>
-            <span class="tu-when">{{ foundLabel(item) }}</span>
+            <span v-if="item.found_at" class="tu-when">{{ foundLabel(item) }}</span>
           </span>
         </div>
 
@@ -383,12 +367,6 @@ function onRetryAll(): void {
   color: var(--text2);
 }
 
-.tu-state-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text2);
-}
-
 /* ── Folder scope ── */
 .tu-folder {
   display: inline-flex;
@@ -486,9 +464,11 @@ function onRetryAll(): void {
   background: var(--surface2);
 }
 
-/* Fixed frame + cover: /api/thumbnail serves a 21/9 crop for out-of-range
-   aspects and the untouched original otherwise, so the served aspect differs
-   from the payload's. `object-fit: cover` is mandatory here, not decorative. */
+/* A fixed 96×56 frame the picture FITS INTO, not fills: /api/thumbnail serves a
+   21/9 crop for out-of-range aspects and the untouched original otherwise, so the
+   served aspect differs from the payload's. `cover` cropped a tall page down to a
+   strip; `contain` letterboxes it on the frame's own surface, and nothing is
+   stretched because both axes are constrained. */
 .tu-thumb {
   position: relative;
   display: block;
@@ -510,7 +490,7 @@ button.tu-thumb {
 .tu-thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 

@@ -292,11 +292,7 @@ const pickerOpen = ref(false)
 <template>
   <div class="nww-page">
     <header class="nww-head">
-      <div class="nww-head-text">
-        <p class="nww-eyebrow">{{ t('mv.wall.eyebrow') }}</p>
-        <h1 class="nww-title">{{ t('mv.new.title') }}</h1>
-        <p class="nww-sub">{{ t('mv.wall.subtitle') }}</p>
-      </div>
+      <h1 class="nww-title">{{ t('mv.new.title') }}</h1>
       <div class="nww-head-actions">
         <button class="nww-pick-open" type="button" data-testid="nww-pick-open" @click="pickerOpen = true">
           <PhPlus :size="13" weight="bold" aria-hidden="true" />
@@ -358,7 +354,7 @@ const pickerOpen = ref(false)
       </span>
     </p>
 
-    <!-- ── no selection: the page explains itself instead of drawing an empty box ── -->
+    <!-- ── no selection: one sentence and the button that changes it ── -->
     <section v-if="selection.length === 0" class="nww-state" data-testid="nww-empty">
       <PhImages :size="22" class="nww-state-icon" aria-hidden="true" />
       <h2 class="nww-state-title">{{ t('mv.wall.emptyTitle') }}</h2>
@@ -476,42 +472,19 @@ const pickerOpen = ref(false)
 /* ---------- head ---------- */
 .nww-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
   flex-wrap: wrap;
 }
 
-.nww-head-text {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.nww-eyebrow {
-  font-family: var(--font-display);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
 .nww-title {
   font-family: var(--font-display);
-  font-size: clamp(26px, 3vw, 38px);
+  font-size: clamp(22px, 2.4vw, 30px);
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -0.02em;
   color: var(--text);
-}
-
-.nww-sub {
-  max-width: 72ch;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--text2);
 }
 
 .nww-head-actions {

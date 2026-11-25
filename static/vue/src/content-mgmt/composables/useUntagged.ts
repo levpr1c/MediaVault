@@ -12,15 +12,13 @@
  * as `items` (services/tagfetch_ops.list_untagged), which is why the two numbers
  * in the section headline cannot contradict the rows underneath them.
  *
- * COMIC PAGES (`include_comics`): 1251 rows in the live corpus are pages inside
- * a comic archive, and only the `comic_pages` table tells them apart — 1200 of
- * them sit under `Downloads/HentaiChan/…` with `source_site` NULL. They are
- * excluded by default (see `components/tagfetch/includeComics.ts` for the bit's
- * home and persistence), and the flag is sent on BOTH wires: the listing, so the
- * rows and `counts` describe the same filtered set, and the retry, so a run
- * cannot quietly enqueue pages the reader just hid. Flipping it re-reads page 1
- * with the new scope instead of filtering anything locally — a client-side
- * subtraction would make `counts` and `total` disagree with the rows.
+ * COMIC PAGES ARE ALWAYS EXCLUDED (owner's call, 2026-11-25: «тут не должны быть
+ * страницы комиксов»). 1251 rows in the live corpus are pages inside a comic
+ * archive, and only the `comic_pages` table tells them apart — 1200 of them sit
+ * under `Downloads/HentaiChan/…` with `source_site` NULL. A page is tagged by its
+ * archive, not as a standalone file, so the query states `include_comics: false`
+ * on both wires (the listing AND the retry body) and there is no switch that can
+ * widen it: the request that states its scope cannot drift from the screen.
  *
  * WHY POLLING AND NOT SSE: the retry can accept thousands of paths and the
  * backend answers immediately with a task id, because a POST that streams would
@@ -37,9 +35,8 @@
  * binds to the portal and the poll stops when the owner leaves tagfetch — not
  * when a strip or a mode happens to unmount.
  */
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import type { Ref } from 'vue'
-import { useIncludeComics } from '../components/tagfetch/includeComics'
 
 export type UntaggedState = 'never_fetched' | 'no_match'
 export type UntaggedFilter = 'all' | UntaggedState
@@ -141,8 +138,6 @@ function createUntagged() {
   const job = ref<RetryJob | null>(null)
   const retryError = ref<string>('')
   const retryPending = ref<boolean>(false)
-  /** Shared with `IncludeComicsToggle` — one bit, no prop drilling. */
-  const includeComics = useIncludeComics()
 
   let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -173,9 +168,9 @@ function createUntagged() {
     const params = new URLSearchParams({
       page: String(page.value),
       per_page: String(PER_PAGE),
-      // Explicit in both directions: the backend default is `false`, but a
-      // request that states its scope cannot drift from the switch on screen.
-      include_comics: String(includeComics.value),
+      // Explicit in both directions: the backend default is `false`, and this
+      // screen never asks for pages of a comic archive.
+      include_comics: 'false',
     })
     if (filter.value !== 'all') params.set('state', filter.value)
     if (folder.value) params.set('folder', folder.value)
@@ -250,12 +245,10 @@ function createUntagged() {
    * «перезапустить все N» retries the N rows on screen. Never both: the backend
    * treats `paths` as the authority and ignores `state` when it is non-empty.
    *
-   * `include_comics` rides along with the scope shape, so «перезапустить все N»
-   * covers exactly the rows the list is showing — a retry-all while the switch
-   * is off must not enqueue the comic pages the reader cannot see. (The backend
-   * takes an explicit `paths` list as given and ignores the flag there; sending
-   * it on both shapes keeps the body uniform and keeps the flag honest the day
-   * explicit paths stop ignoring it.)
+   * `include_comics: false` is on both shapes. The list cannot show a comic page,
+   * so a retry-all must not enqueue one either. (The backend takes an explicit
+   * `paths` list as given and ignores the flag there; sending it on both keeps
+   * the body uniform.)
    */
   async function retry(scope: { paths?: string[]; state?: UntaggedFilter; folder?: string } = {}): Promise<void> {
     if (retryPending.value || jobActive.value) return
@@ -265,8 +258,8 @@ function createUntagged() {
     retryError.value = ''
     try {
       const body = paths
-        ? { paths, include_comics: includeComics.value }
-        : { state, folder: scope.folder ?? folder.value, include_comics: includeComics.value }
+        ? { paths, include_comics: false }
+        : { state, folder: scope.folder ?? folder.value, include_comics: false }
       const resp = await fetch('/api/tagfetch/retry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -300,15 +293,6 @@ function createUntagged() {
 
   onUnmounted(stopPolling)
 
-  /**
-   * A scope flip is a different set, not a different view of this one: the
-   * counts, `total` and `pages` all have to be re-read, so page 1 it is.
-   */
-  watch(includeComics, () => {
-    page.value = 1
-    void load()
-  })
-
   return {
     items,
     counts,
@@ -318,7 +302,6 @@ function createUntagged() {
     page,
     filter,
     folder,
-    includeComics,
     loading,
     error,
     job,

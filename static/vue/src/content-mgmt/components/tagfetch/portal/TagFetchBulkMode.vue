@@ -1,24 +1,20 @@
 <script setup lang="ts">
 /**
- * TagFetchBulkMode — 04 «Прогнать по папкам».
+ * TagFetchBulkMode — «Прогнать по папкам».
  *
- * The existing folder-scope auto-scan, unchanged in behaviour: the same
- * `AutoFolderPicker` tree, the same `POST /api/auto_scan` body (`folders` +
- * `scan_type`), the same `useAutoScan` state machine, the same save paths
- * (`/api/save_all_fetched`, `/api/save_all_fetched` from `auto_scanned_paths`),
- * the same abort-then-persist cancel. What moved is the PROGRESS: the bar lives
- * in the dock now, because a scan started here is still running when the owner
- * walks over to mode 03.
+ * THE FLOW, IN ORDER: pick a category (gallery or comics), tick folders, press
+ * «Прогнать». Results fill the wall below, progress goes to the dock because a
+ * scan started here is still running when the reader switches tabs.
  *
- * The runner itself is created once by `initTagfetchJobs()` from the portal root,
- * so a mode switch cannot kill the stream. This component only binds the scope
- * refs and calls the runner's own methods.
+ * The previous revision wrapped those three controls in an aside titled «Что
+ * будет сделано» with three bullets about MD5, and a note explaining how comics
+ * are governed by their archive. The controls were the whole content; the prose
+ * around them answered a question nobody asked.
  *
- * `scan_type` IS the comics scope here, and it is a DIFFERENT switch from mode
- * 03's «Учитывать комиксы»: `/api/auto_scan` has no `include_comics` field — it
- * has `gallery` (comics excluded by membership) and `comics` (comics only).
- * Two screens, two backend switches, and the rail says which is which instead of
- * pretending they are one control.
+ * `scan_type` IS the category: `/api/auto_scan` has no `include_comics` field —
+ * `gallery` means comics excluded by archive membership, `comics` means comics
+ * only. The runner is created once by `initTagfetchJobs()` in the page root, so
+ * a tab switch cannot kill the stream.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -41,16 +37,16 @@ import {
   startScanJob,
 } from '../../../composables/useTagfetchJobs'
 import type { ScanType } from '../../../composables/useAutoScan'
-import type { UntaggedFolderTotal } from '../../../composables/useUntagged'
+import { useUntagged } from '../../../composables/useUntagged'
 
 const props = defineProps<{
   mediaDir: string
   settingsError: string
-  /** Top-level untagged buckets — the only per-folder numbers the API gives. */
-  folders: UntaggedFolderTotal[]
 }>()
 
 const { t } = useI18n()
+
+const { folders } = useUntagged()
 
 const saving = computed(() => (scanReady.value ? getScanRunner()?.isSaving.value ?? false : false))
 const scanning = computed(() => (scanReady.value ? getScanRunner()?.isScanning.value ?? false : false))
@@ -69,8 +65,8 @@ const canStart = computed(() => scanReady.value && !busy.value)
 
 const selectedCount = computed(() => scanFolders.value.filter((f) => f !== '').length)
 
-/** Folders whose untagged count is non-zero — what «отметить все» can honestly mean. */
-const untaggedFolders = computed(() => props.folders.filter((f) => f.folder !== '' && f.count > 0))
+/** Folders whose untagged count is non-zero — what «mark» can honestly mean. */
+const untaggedFolders = computed(() => folders.value.filter((f) => f.folder !== '' && f.count > 0))
 
 function setScanType(next: ScanType): void {
   if (busy.value) return
@@ -98,7 +94,7 @@ function onRescan(): void {
   getScanRunner()?.rescan()
 }
 
-/** Same status vocabulary `AutoScanProgress` renders, without its bar. */
+/** The status vocabulary `AutoScanProgress` renders, without its bar. */
 function statusText(): string {
   const raw = status.value
   if (raw === 'reconnecting') return t('cm.tagfetch.reconnecting')
@@ -120,17 +116,39 @@ function statusText(): string {
   return ''
 }
 
-/* No `teardown()` here on purpose: the stream belongs to the portal root, so
-   walking to another mode must not abort a scan. See `useTagfetchJobs`. */
+/* No `teardown()` here on purpose: the stream belongs to the page root, so
+   switching tabs must not abort a scan. See `useTagfetchJobs`. */
 </script>
 
 <template>
   <div class="tbk">
     <section class="tbk-panel">
-      <div class="tbk-head">
-        <h2 class="tbk-head-title">{{ t('cm.tagfetch.selectedFolders') }}</h2>
-        <span class="tbk-badge">{{ selectedCount }}</span>
+      <div class="tbk-bar">
+        <div class="tbk-scope" role="group" :aria-label="t('cm.tagfetch.category')">
+          <button
+            type="button"
+            class="tbk-seg"
+            :class="{ 'tbk-seg--on': scanType === 'gallery' }"
+            :disabled="busy"
+            @click="setScanType('gallery')"
+          >
+            <PhImages :size="13" />
+            {{ t('cm.tagfetch.gallery') }}
+          </button>
+          <button
+            type="button"
+            class="tbk-seg"
+            :class="{ 'tbk-seg--on': scanType === 'comics' }"
+            :disabled="busy"
+            @click="setScanType('comics')"
+          >
+            <PhBookOpen :size="13" />
+            {{ t('cm.tagfetch.comics') }}
+          </button>
+        </div>
+
         <span class="tbk-spacer" />
+
         <button
           type="button"
           class="tbk-link"
@@ -139,6 +157,7 @@ function statusText(): string {
         >
           {{ t('cm.tagfetch.portal.bulk.markUntagged', { n: untaggedFolders.length }) }}
         </button>
+        <span class="tbk-badge">{{ selectedCount }}</span>
       </div>
 
       <p v-if="settingsError" class="tbk-warn">
@@ -159,58 +178,13 @@ function statusText(): string {
         v-else
         v-model="scanFolders"
         :disabled="busy"
-        :media-dir="mediaDir"
+        :media-dir="props.mediaDir"
       />
 
-      <p class="tbk-note">
-        <PhWarningCircle :size="14" />
-        <span>{{ t('cm.tagfetch.portal.bulk.comicsNote') }}</span>
-      </p>
+      <p class="tbk-note">{{ t('cm.tagfetch.scanHint') }}</p>
     </section>
 
-    <aside class="tbk-panel tbk-sum">
-      <h2 class="tbk-head-title">{{ t('cm.tagfetch.portal.bulk.whatWillHappen') }}</h2>
-
-      <p class="tbk-big">
-        <b>{{ selectedCount }}</b>
-        <span>{{ t('cm.tagfetch.portal.bulk.foldersSelected', { n: selectedCount }) }}</span>
-      </p>
-
-      <div class="tbk-scope" role="group" :aria-label="t('cm.tagfetch.scanHint')">
-        <button
-          type="button"
-          class="tbk-seg"
-          :class="{ 'tbk-seg--on': scanType === 'gallery' }"
-          :disabled="busy"
-          @click="setScanType('gallery')"
-        >
-          <PhImages :size="13" />
-          {{ t('cm.tagfetch.gallery') }}
-        </button>
-        <button
-          type="button"
-          class="tbk-seg"
-          :class="{ 'tbk-seg--on': scanType === 'comics' }"
-          :disabled="busy"
-          @click="setScanType('comics')"
-        >
-          <PhBookOpen :size="13" />
-          {{ t('cm.tagfetch.comics') }}
-        </button>
-      </div>
-
-      <ul class="tbk-points">
-        <li>{{ t('cm.tagfetch.portal.bulk.pointMd5') }}</li>
-        <li>{{ t('cm.tagfetch.portal.bulk.pointTagsOnly') }}</li>
-        <li>{{ t('cm.tagfetch.portal.bulk.pointVerdict') }}</li>
-      </ul>
-
-      <p v-if="stats" class="tbk-stats">
-        <span><b>{{ stats.saved }}</b> {{ t('cm.tagfetch.saved') }}</span>
-        <span><b>{{ stats.skipped }}</b> {{ t('cm.tagfetch.skipped') }}</span>
-        <span><b>{{ stats.errors }}</b> {{ t('cm.tagfetch.errors') }}</span>
-      </p>
-
+    <aside class="tbk-run">
       <button
         type="button"
         class="tbk-primary"
@@ -252,11 +226,15 @@ function statusText(): string {
         </button>
       </div>
 
+      <p v-if="stats" class="tbk-stats">
+        <span><b>{{ stats.saved }}</b> {{ t('cm.tagfetch.saved') }}</span>
+        <span><b>{{ stats.skipped }}</b> {{ t('cm.tagfetch.skipped') }}</span>
+        <span><b>{{ stats.errors }}</b> {{ t('cm.tagfetch.errors') }}</span>
+      </p>
+
       <p v-if="statusText()" class="tbk-status" :class="{ 'tbk-status--warn': state === 'error' }">
         {{ statusText() }}
       </p>
-
-      <p class="tbk-hint">{{ t('cm.tagfetch.portal.bulk.dockHint') }}</p>
     </aside>
 
     <section class="tbk-finds">
@@ -270,8 +248,6 @@ function statusText(): string {
         </label>
       </div>
 
-      <!-- Only once there is something to look at: an empty wall under the picker
-           reads as a broken panel, and the dock already carries the counters. -->
       <AutoResultsGrid v-if="results.length > 0" :results="results" :auto-scroll="autoScroll" />
       <p v-else class="tbk-empty">{{ t('cm.tagfetch.portal.bulk.resultsHint') }}</p>
     </section>
@@ -281,21 +257,21 @@ function statusText(): string {
 <style scoped>
 .tbk {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
   gap: 16px;
   align-items: start;
-  margin-top: 22px;
+  margin-top: 18px;
 }
 
 .tbk-panel {
   min-width: 0;
-  padding: 18px 20px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
-.tbk-head {
+.tbk-bar {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -350,35 +326,7 @@ function statusText(): string {
   cursor: default;
 }
 
-/* ── summary aside ── */
-.tbk-sum {
-  position: sticky;
-  top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.tbk-big {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-}
-
-.tbk-big b {
-  font-size: 38px;
-  line-height: 1;
-  font-weight: 750;
-  letter-spacing: -0.04em;
-  font-variant-numeric: tabular-nums;
-  color: var(--text);
-}
-
-.tbk-big span {
-  font-size: 12.5px;
-  color: var(--text2);
-}
-
+/* ── category ── */
 .tbk-scope {
   display: inline-flex;
   gap: 2px;
@@ -386,7 +334,6 @@ function statusText(): string {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
-  align-self: flex-start;
 }
 
 .tbk-seg {
@@ -414,32 +361,13 @@ function statusText(): string {
   cursor: default;
 }
 
-.tbk-points {
+/* ── run column ── */
+.tbk-run {
+  position: sticky;
+  top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tbk-points li {
-  position: relative;
-  padding-left: 16px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text2);
-}
-
-.tbk-points li::before {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 6px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--border-light);
+  gap: 10px;
 }
 
 .tbk-stats {
@@ -533,33 +461,12 @@ function statusText(): string {
   color: var(--warning);
 }
 
-.tbk-hint {
+/* The one fact the picker cannot show: what leaves the machine. */
+.tbk-note {
+  margin-top: 10px;
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text2);
-}
-
-.tbk-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 14px;
-  padding: 9px 11px;
-  border: 1px dashed color-mix(in srgb, var(--accent) 32%, transparent);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: #f7b955;
-}
-
-[data-theme='light'] .tbk-note {
-  color: #9a5b00;
-}
-
-.tbk-note svg {
-  flex: none;
-  margin-top: 1px;
 }
 
 .tbk-warn {
@@ -630,7 +537,7 @@ function statusText(): string {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .tbk-sum {
+  .tbk-run {
     position: static;
   }
 }
@@ -638,7 +545,8 @@ function statusText(): string {
 @media (prefers-reduced-motion: reduce) {
   .tbk-seg,
   .tbk-primary,
-  .tbk-ghost {
+  .tbk-ghost,
+  .tbk-link {
     transition: none !important;
   }
 

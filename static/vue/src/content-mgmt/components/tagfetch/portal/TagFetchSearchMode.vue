@@ -1,22 +1,20 @@
 <script setup lang="ts">
 /**
- * TagFetchSearchMode — 01 «Найти по тегам на сайтах».
+ * TagFetchSearchMode — «По тегам»: search the booru sites by tag.
  *
- * The content search that already existed, in the new frame: source pills, a tag
- * field with chips, a result wall, and per-result actions. The logic lives in
- * `useTagfetchSearch`; this file is the screen.
+ * Source pills, a tag field with chips, a result wall, per-result actions. The
+ * logic lives in `useTagfetchSearch`; this file is the screen.
  *
- * Two things it will NOT do, both on purpose:
- *  · it does not offer a page-size selector (30/60/90) — the endpoint has no such
- *    parameter, and a control that changes nothing is a lie;
- *  · it does not silently drop the sources it cannot finish. The comics and
+ * Two things it will not do, both on purpose:
+ *  · no page-size selector (30/60/90) — the endpoint has no such parameter, and a
+ *    control that changes nothing is a lie;
+ *  · it does not silently drop the sources it cannot cover. Comics and
  *    multi-file sources are named in the rail with a link to `/mediavault/search`,
- *    where their readers and post downloads live. A pill that answered with an
- *    empty wall would be worse than a sentence.
+ *    where their readers and post downloads live.
  *
  * SFW: remote posts are masked exactly like every other tile in this build —
- * `isSfwMasked(source:id, 'tile')` + `SfwVeil`, first activation lifts the plate.
- * Tags stay readable (the owner's call, 2026-11-06).
+ * `isSfwMasked(source:id, 'tile')` + `SfwVeil`. Tags stay readable (owner's call,
+ * 2026-11-06).
  */
 import { onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -154,7 +152,6 @@ onMounted(() => {
           @keydown="onDraftKeydown"
         >
       </div>
-      <p class="tsm-hint">{{ t('cm.tagfetch.portal.search.tagsHint') }}</p>
 
       <label class="tsm-ai">
         <input v-model="aiFilter" type="checkbox">
@@ -171,7 +168,6 @@ onMounted(() => {
         <PhMagnifyingGlass v-else :size="15" />
         {{ t('cm.tagfetch.portal.search.run', { n: selectedSources.length }) }}
       </button>
-      <p class="tsm-hint tsm-hint--center">{{ t('cm.tagfetch.portal.search.runHint') }}</p>
     </aside>
 
     <section class="tsm-panel tsm-panel--flush">
@@ -215,7 +211,6 @@ onMounted(() => {
       <div v-else-if="searched && hits.length === 0 && !error" class="tsm-state tsm-state--col">
         <PhMagnifyingGlass :size="20" />
         <strong>{{ t('cm.tagfetch.portal.search.empty') }}</strong>
-        <span>{{ t('cm.tagfetch.portal.search.emptyHint') }}</span>
       </div>
 
       <ul v-else-if="hits.length > 0" class="tsm-grid">
@@ -283,8 +278,6 @@ onMounted(() => {
         >
           {{ t('cm.tagfetch.portal.search.next') }}
         </button>
-        <span class="tsm-spacer" />
-        <span class="tsm-hint">{{ t('cm.tagfetch.portal.search.footHint') }}</span>
       </div>
     </section>
   </div>
@@ -488,17 +481,6 @@ onMounted(() => {
 
 .tsm-input:focus {
   outline: none;
-}
-
-.tsm-hint {
-  margin-top: 8px;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text2);
-}
-
-.tsm-hint--center {
-  text-align: center;
 }
 
 .tsm-ai {

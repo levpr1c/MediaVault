@@ -95,6 +95,16 @@ export interface GalleryFacets {
 /** Everything one load produces: the whole collection, plus its facets. */
 export interface GalleryCollection extends GalleryFacets {
   readonly items: readonly GalleryFile[]
+  /**
+   * Rows the walk RECEIVED and refused, i.e. every `toGalleryFile` → `null`.
+   *
+   * Counted rather than swallowed. A row with no `path` is unusable (see that
+   * function's doc), but a walk that drops rows silently turns a malformed
+   * payload into a slightly smaller gallery that nothing can notice — and the
+   * reader cannot tell that apart from "the server has fewer files". Measured
+   * live: 0 of 3017. This field is what makes a non-zero one visible.
+   */
+  readonly dropped: number
 }
 
 /** One row as the wire delivers it: every field optional, everything nullable. */
@@ -235,9 +245,18 @@ function coloursOf(raw: unknown): Record<string, string> {
  * throw: a truncated gallery is a better state than an empty one, and the
  * failure is observable in the row count. A failure on the FIRST page leaves an
  * empty collection, which is exactly the store's pre-load state.
+ *
+ * ── WHAT THIS FUNCTION DOES *NOT* DROP, AND WHAT THAT MEANS FOR THE PAGER ────
+ * Measured live 2026-11-25 against :5050: 16 requests return 3017 rows with
+ * **3017 unique `path`s, 0 duplicates and 0 rejected by `toGalleryFile`**. So a
+ * pager that covers fewer than 3017 rows is NOT losing them here, and there is
+ * no dedupe in this module to blame — the gap is `filtered`, downstream, and it
+ * is a FILTER (the store's `coverage` readout names it). This note exists because
+ * the opposite was assumed once and the walk was innocent.
  */
 export async function fetchGalleryCollection(): Promise<GalleryCollection> {
   const items: GalleryFile[] = []
+  let dropped = 0
   let facets: GalleryFacets = { folderCounts: {}, siteCounts: {}, categories: {} }
 
   for (let page = 1; ; page += 1) {
@@ -266,6 +285,7 @@ export async function fetchGalleryCollection(): Promise<GalleryCollection> {
     for (const row of rows) {
       const file = toGalleryFile(row)
       if (file !== null) items.push(file)
+      else dropped += 1
     }
 
     const pageCount = toNumber(data.pages)
@@ -274,7 +294,7 @@ export async function fetchGalleryCollection(): Promise<GalleryCollection> {
     if (rows.length === 0) break
   }
 
-  return { items, ...facets }
+  return { items, dropped, ...facets }
 }
 
 /**

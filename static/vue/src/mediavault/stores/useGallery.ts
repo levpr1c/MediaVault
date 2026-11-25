@@ -150,6 +150,43 @@ export interface GalleryFeed {
 }
 
 /**
+ * How much of the fetched library the PAGER is currently describing.
+ *
+ * ── THE DEFECT THIS EXISTS FOR (measured 2026-11-25 against :5050) ───────────
+ * The walk is lossless — 16 requests, 3017 rows, 3017 unique paths, 0 rejected —
+ * and yet the pager tops out at **45 pages at 30/page** (15 at 90). That is
+ * `ceil(1329 / 30)`, and 1329 is `filtered.length`, because the resting folder
+ * axis is `all`, which by the owner's own rule (2026-11-04) means «everything
+ * that is NOT comics» — 1688 of those 3017 rows are `hentaichan` (1200) and
+ * `nhentai` (488), and the backend agrees to the row:
+ * `/api/gallery?folder=all` → `total: 1329`. 1329 + 1688 = 3017.
+ *
+ * So no row is unreachable — the comics set is one chip press away — but the
+ * COUNT that would say so did not exist anywhere on screen. `All` renders with no
+ * badge (it is the one `folder` value whose badge is suppressed), and the pager's
+ * `Page 7 of 42 · 1260 items` sentence was deleted at the owner's request. The
+ * only honest conclusion a reader could draw from "45 pages" beside a
+ * 3017-row library was that a quarter to a half of it had been lost.
+ *
+ * `loaded`, `matching` and `hidden` are read off the arrays themselves, so the
+ * readout cannot drift from them the way a second counter would — the same rule
+ * `GalleryFeed` follows. `hidden` is deliberately general (it is whatever the
+ * ACTIVE filters exclude, not "comics"): with default prefs it is exactly the
+ * comics population, and with a tag chip on it is that population plus the tags.
+ *
+ * Rendering it is the chrome's job, not this store's; this is the number it needs
+ * so that `All` can stop reading as «the library» when it has never meant that.
+ */
+export interface GalleryCoverage {
+  /** Every row the walk produced — `items.length`. */
+  readonly loaded: number
+  /** Rows the ACTIVE filters keep — `filtered.length`, the set the pager divides. */
+  readonly matching: number
+  /** `loaded - matching`: rows behind a chip the reader has not pressed. */
+  readonly hidden: number
+}
+
+/**
  * Column TARGET width per density, in px. Legacy's ladder — 160 / 220 / 300,
  * sourced and justified in `core/layout/density.ts`.
  *
@@ -459,6 +496,29 @@ export const useGalleryStore = defineStore('gallery', () => {
     }
   })
 
+  /**
+   * The pager's own honesty check, in one object — see `GalleryCoverage`.
+   *
+   * `loaded` / `matching` are the lengths of the two arrays the pipeline already
+   * holds, so this can be neither stale nor wrong: `hidden` is by construction the
+   * rest of the collection. It is 0 only when every fetched row survives the
+   * filters, which is the one case where "the pager's last page × page size" is
+   * allowed to equal the library.
+   */
+  const coverage = computed<GalleryCoverage>(() => {
+    const loaded = items.value.length
+    const matching = filtered.value.length
+    return { loaded, matching, hidden: loaded - matching }
+  })
+
+  /**
+   * Rows the walk received and `toGalleryFile` refused (no usable `path`) — see
+   * `GalleryCollection.dropped`. Non-zero means a malformed payload, and it is
+   * published rather than left inside `load()`: a silent drop is indistinguishable
+   * from a server that has fewer files. Measured live: 0 of 3017.
+   */
+  const dropped = ref(0)
+
   /** Whether an append would add anything. The single guard `appendFeed` needs. */
   const canAppend = computed(() => feedActive.value && !feed.value.complete)
 
@@ -490,6 +550,7 @@ export const useGalleryStore = defineStore('gallery', () => {
   async function load(): Promise<void> {
     const collection = await fetchGalleryCollection()
     items.value = collection.items
+    dropped.value = collection.dropped
     categories.value = collection.categories
     folderCounts.value = collection.folderCounts
     siteCounts.value = collection.siteCounts
@@ -689,6 +750,8 @@ export const useGalleryStore = defineStore('gallery', () => {
     pageCount,
     paged,
     feed,
+    coverage,
+    dropped,
     feedActive,
     canAppend,
     appendFeed,

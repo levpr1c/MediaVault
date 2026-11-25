@@ -49,13 +49,40 @@
    box keeps its space, so the wall's first row never moves — measured, not
    argued: the row's y offset is identical with the bar shown and with it away.
 
-   `top: 0` and not `16px` (the sidebar card's own rest position). The bar spans
-   the WALL, and a bar pinned 16px down leaves a 16px band above itself through
-   which the tiles visibly travel — the card never has that problem because its
-   column carries no wall. Pinned at 0 it covers the wall's full width from the
-   scroller's own top edge. The price is 16px of travel before it pins (its rest
-   position is `.gv-main`'s 16px padding), and that price is paid exactly once,
-   on the way out.
+   ── THE DROP: 8px, AND WHY IT IS NOT 0 (2026-11-25) ─────────────────────────
+   The owner's screenshot showed the bar's top edge welded to the app header's
+   bottom edge the moment it pinned, and asked for it «чуть ниже» — a small drop,
+   not a redesign. Two declarations carry it, and they carry the SAME number:
+
+     · `top: 8px` — how far the silhouette keeps from the scroller's own top edge
+       while pinned, i.e. from the header's underside (`.mv-main` begins there).
+       It was `0`, which is exactly why the two boxes touched.
+     · `margin-top: 8px` — the same 8px AT REST, on top of `.gv-main`'s own 16px
+       gutter, so a fresh page load reads 24px under the header rather than 16.
+       Neither one alone is the fix: `top` alone leaves the rest state where it
+       was, `margin-top` alone leaves the pinned state flush.
+
+   WHY 8 AND NOT 4 / 12 / 16. The silhouette's own shadow reaches 8px below its
+   box (`0 4px 8px`) and its hairline is 1px. 4 is on the ladder but a 4px slit
+   reads as that shadow's own ring rather than as a gap; 16 doubles the gutter
+   that already separates the bar from the first tile row and stops being «чуть».
+   8 is the step that is legible as intent and still reads as a nudge, which is
+   the whole instruction.
+
+   THE PRICE, AND IT IS PAID HONESTLY. A pinned bar 8px down leaves an 8px band
+   above itself through which the wall travels — the trade this paragraph used to
+   record for `top: 16px`, and at 0 the band was 0. Measured in Chromium at
+   1440x900: at 8 the band reads as a hairline under the header; at 24 the tiles
+   behind it stayed legible enough to look like the bar was overlapping them, and
+   that is why the pinned number is not the rest number.
+
+   MEASURED, both states, 1440x900 and 2560x1080 (Chromium, live server). The
+   sidebar toggle's own y, BEFORE → AFTER: at rest 75 → 83; pinned 59 → 67. The
+   header is 56px at both widths, so the two viewports produce identical rows —
+   the number that changed is the gap under the header, 16 → 24 at rest and
+   0 (flush) → 8 pinned. Hidden and shown at an identical `scrollTop` still read
+   the SAME `offsetTop` (908 at 1440, 597 at 2560), because the 8px is layout and
+   not a transform: no tile row moves when the bar leaves or comes back.
 
    `z-index: 1` is load-bearing and is NOT a ladder entry. The chrome comes BEFORE
    the wall in the DOM, and both are positioned, so at `z-index: auto` the wall's
@@ -91,7 +118,10 @@
    lines, and they sit two rules apart. */
 .gv-chrome {
   position: sticky;
-  top: 0;
+  /* THE PINNED GAP — 8px from the scroller's top edge, i.e. from the header's
+     underside. Was `0`, and that is the whole of the owner's «чуть ниже». See
+     THE DROP in the header block for why 8 and what it costs. */
+  top: 8px;
   z-index: 1;
   display: flex;
   flex-direction: column;
@@ -122,6 +152,12 @@
      860, 600, 375 and 320. */
   min-height: var(--gv-chrome-height, 0px);
   /*
+     THE SAME 8px, AT REST. `.gv-main`'s 16px gutter is the bar's rest offset, so
+     without this the bar would still read as welded to the header on a fresh
+     load and only the pinned state would have moved. 24px under the header at
+     rest, 8px pinned, one number declared twice because the two states are two
+     different questions and only `top` answers the pinned one.
+
      THE GAP BELOW THE NOTCH. The owner pointed at the notch's underside meeting the
      wall and asked for «отступ» — measured, the figure and the first row of tiles were
      touching at exactly 0px, so the notch's bottom corners had nothing to read
@@ -130,6 +166,7 @@
      wall without moving the figure, which is the reverse of what is wanted. 16px is
      `.gv-main`'s own padding — the spacing ladder already in the file, not a new number.
   */
+  margin-top: 8px;
   margin-bottom: 16px;
 }
 

@@ -112,12 +112,15 @@
 //
 // THE MECHANISM, IN THREE PARTS, AND EACH ONE LIVES WHERE IT BELONGS:
 //
-//   1. WHERE IT SITS. `GalleryChrome.css` makes this box `position: sticky; top: 0`
-//      and gives it a `z-index` that lifts it over the wall as the wall passes
-//      under it. Sticky, not fixed: a fixed bar would stop being a child of
+//   1. WHERE IT SITS. `GalleryChrome.css` makes this box `position: sticky;
+//      top: 8px` and gives it a `z-index` that lifts it over the wall as the wall
+//      passes under it. Sticky, not fixed: a fixed bar would stop being a child of
 //      `.mv-main`'s flow, which is what keeps the FIRST TILE ROW where it is —
 //      the row's y position is the chrome's in-flow height and a `fixed` bar would
 //      give those 98px + 16px back to the wall and move every tile up by a row.
+//      The 8px is the owner's «чуть ниже» (2026-11-25): the bar hung 16px under
+//      the header at rest and pinned flush to it; now it hangs 24px at rest and
+//      8px pinned. `GalleryChrome.css` carries the argument and the numbers.
 //
 //   2. WHETHER IT IS AWAY. `useGalleryChromeAutohide` finds the scroll container
 //      above this element (`.mv-main`, never by name), listens to it, and resolves

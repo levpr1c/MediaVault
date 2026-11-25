@@ -30,7 +30,11 @@ describe('auto-hide · where the bar sits while the wall scrolls under it', () =
   it('is STICKY, not fixed — the wall keeps the space the bar occupies', () => {
     const root = cssBlock(CHROME_CSS, '.gv-chrome')
     expect(declaration(root, 'position')).toBe('sticky')
-    expect(declaration(root, 'top')).toBe('0')
+    // 8px, was 0. The bar pinned flush to the app header, and the owner asked for
+    // it «чуть ниже» (2026-11-25); `GalleryChrome.css`'s THE DROP carries the
+    // arithmetic and the measurement. The assertion keeps its job — the bar is
+    // pinned INSIDE the scroller rather than attached to the viewport.
+    expect(declaration(root, 'top')).toBe('8px')
     // `fixed` is the answer that would move the wall: it leaves the flow, and the
     // first tile row would rise by the bar's own 101px + 16px the moment the page
     // stops being at the top.

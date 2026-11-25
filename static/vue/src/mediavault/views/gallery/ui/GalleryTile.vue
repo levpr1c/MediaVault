@@ -2336,17 +2336,21 @@ const hitStyle = computed<Record<string, string>>(() => ({
   packer's per-tile translate.
 
   So this is not literally `pageFadeIn`, and it is not named as though it were.
-  The `from` keyframe RE-STATES the placement, for the same reason `:hover`
-  does — but here because ANIMATION declarations outrank normal author
-  declarations, including this stylesheet's own `transform`. Omit the translate
-  and every tile would animate from the container's ORIGIN to its packed
-  position: a 30-tile wall where all thirty sweep across the screen at once.
+
+  IT ANIMATES `scale`, NOT `transform` — and that is a bug fix, not a tidy-up.
+  The tile's placement lives in `translate: var(--gv-x) var(--gv-y)` (see the
+  `.gv-tile` rule), and individual transform properties compose
+  translate → rotate → scale → transform. A keyframe that restated the offset as
+  `transform: translate3d(...)` therefore applied it TWICE: measured on the live
+  wall at 1440×900, every tile landed on a 456 px pitch in a 228 px grid for the
+  first ~2 seconds of a load — the owner's «один, пропуск, два, пропуск».
+  Animating `scale` alone leaves the placement where the packer put it.
 */
 @keyframes gv-page-fade-in {
   from {
     opacity: 0;
     filter: blur(14px);
-    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(0.9);
+    scale: 0.9;
   }
   55% {
     opacity: 1;
@@ -2354,7 +2358,7 @@ const hitStyle = computed<Record<string, string>>(() => ({
   to {
     opacity: 1;
     filter: blur(0);
-    transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(1);
+    scale: 1;
   }
 }
 

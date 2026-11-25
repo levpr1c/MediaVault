@@ -1460,6 +1460,64 @@ onBeforeUnmount(() => {
   transition: height var(--gv-morph, 320ms) var(--gv-ease-morph, ease-in-out);
 }
 
+/* ── THE ENTRANCE ANIMATES `scale`, NOT A SECOND COPY OF THE PLACEMENT ───────
+   THE DEFECT THIS REPLACES IS THE OWNER'S FIRST-PAINT REPORT
+   («между файлами есть пространство под фотографию, через секунду всё
+   загружается»), and it is not the packer: measured in Firefox at 1440x900, the
+   wall's first observation was already the final one (`contentRect` 1132,
+   `data-column-count` 5) and the settled pack never moved. What WAS wrong is the
+   entrance keyframe in `GalleryTile.vue`, whose `from`/`to` restate the placement
+   as `transform: translate3d(var(--gv-x), var(--gv-y), 0) scale(s)`. The tile's
+   resting placement is the individual `translate` property, individual transforms
+   compose (translate → rotate → scale → transform), so for the whole animation the
+   offset was applied TWICE: five 220px columns sat at x = 292 / 748 / 1204 / 1660
+   / 2116 — 456px apart, exactly double the packed 228 — with a 0.9 scale, and only
+   returned one tile at a time as each tile's own delay (up to 216ms) plus 460ms
+   ran out. That is the "one photo of space between two cards" he sees for about
+   half a second after every mount, and it is the same class of defect as `leave`
+   and `reveal` above.
+
+   THE FIX IS A LOCAL KEYFRAME, on purpose. The tile's own file is not this file's
+   to edit from here and its keyframe sits 400 lines of context away; the placement
+   contract, though, IS this file's — every `:deep(.gv-tile)` geometry rule in the
+   gallery lives below this line. So the entrance is re-declared here with the same
+   body, curve, duration and `--gv-enter-delay` (the shorthand in `GalleryTile.vue`
+   still supplies all of them; only `animation-name` is overridden) and the
+   placement is left alone.
+
+   `transform: scale()` and not `scale:` — deliberately. The `scale` property is
+   the tile's own hover channel (`transition: scale 120ms`), so animating it here
+   would outrank that hover for the length of the entrance; `transform` is free, it
+   is the channel the old keyframe used, and `transform: scale(s)` about the tile's
+   own centre is the same rectangle as the old `translate3d(...) scale(s)` once the
+   doubled offset is gone.
+
+   THE `no-preference` GATE, not a second `reduce` block: this file has exactly one
+   `reduce` gate and `GalleryUiFxMotionGates.test.ts` pins that count. Under
+   `reduce` nothing here applies, so the tile's own `animation: none` stands and a
+   reduced-motion reader still gets no entrance at all. */
+@keyframes gv-tile-enter {
+  from {
+    opacity: 0;
+    filter: blur(14px);
+    transform: scale(0.9);
+  }
+  55% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gv-wall :deep(.gv-tile) {
+    animation-name: gv-tile-enter;
+  }
+}
+
 /* ── LEAVE: the picture leaves the card, the card does not move ──────────────
    `.gv-tile` gets NO geometry here. It restates its placement transform and
    nothing else, for two reasons that are both about not trusting an attribute:
@@ -1478,7 +1536,31 @@ onBeforeUnmount(() => {
    per frame, which is the price of blurring the photograph itself instead of a copy
    of it laid over the card. */
 .gv-wall[data-phase='leave'] :deep(.gv-tile) {
-  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  /* ── THE PLACEMENT IS RESTATED IN `translate`, NEVER IN `transform` ─────────
+     This rule used to read `transform: translate3d(var(--gv-x), var(--gv-y), 0)`,
+     and that was correct only while the tile's resting placement WAS its
+     `transform`. Since the tile moved the placement onto the individual
+     `translate` property (so a `scale` composes INSIDE it instead of multiplying
+     the card's own coordinates — see the box header in `GalleryTile.vue`), the
+     two declarations COMPOSE: individual transforms apply as translate → rotate
+     → scale → transform, so writing the offset in both applied it twice.
+
+     MEASURED, and this is not the entrance animation: a page change in Firefox at
+     1440x900 with five 220px columns put the wall at x = 292 / 748 / 1204 / 1660 /
+     2116 for the WHOLE of `leave` and again for the whole of `reveal` — a 456px
+     pitch against the packed 228px, i.e. double — and then snapped back at the
+     swap and at `land()`. The owner's «между файлами есть пространство под
+     фотографию» is that; the first paint has the same defect from the entrance
+     keyframe, which is fixed beside this rule.
+
+     `transform: none` is the reset a previous phase may have left. `scale` and
+     `transition` keep the two things the transform used to keep for this phase: a
+     hovering pointer cannot grow a card that is a member of the pack, and nothing
+     snaps when it stops. */
+  transform: none;
+  translate: var(--gv-x) var(--gv-y);
+  scale: 1 1;
+  transition: none;
   animation: none;
 }
 
@@ -2054,7 +2136,13 @@ onBeforeUnmount(() => {
    the `reveal` wait by the span too, or the phase would flip to `idle` with the
    last tiles still sharpening. */
 .gv-wall[data-phase='reveal'] :deep(.gv-tile) {
-  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  /* Same property as the resting rule and the same reason as `leave` above: a
+     `transform: translate3d(--gv-x, --gv-y)` here COMPOSES with the tile's own
+     `translate`, doubling the offset for the whole phase (measured 456px of pitch
+     against a packed 228 at 1440x900, snapped back on the `land()` frame). */
+  transform: none;
+  translate: var(--gv-x) var(--gv-y);
+  scale: 1 1;
   transition: none;
   animation: none;
 }

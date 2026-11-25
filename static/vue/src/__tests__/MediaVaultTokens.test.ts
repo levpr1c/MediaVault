@@ -87,6 +87,13 @@ const PORTAL_ONLY =
 const FALLBACK_READ = new Set([
   'v2c-primary', 'v2c-primary-container', 'v2c-bg', 'v2c-surface',
   'v2c-surface-container', 'v2c-on-surface',
+  /* 2026-11-25 — the comics surfaces. `shared/viewer/ComicViewer.vue` is mounted by
+     FOUR builds and only two of them declare this scale, so its controls, plates and
+     loading chip now read these four with the mediavault literal as the fallback:
+     `v2c-shadow`, `v2c-surface-container-high`, `v2c-on-surface-variant`,
+     `v2c-on-primary-container`. Four fewer "bare" anchors is the measured result,
+     exactly as the 2026-11-09 ComicViewer pass recorded for the first six. */
+  'v2c-surface-container-high', 'v2c-on-surface-variant', 'v2c-on-primary-container', 'v2c-shadow',
 ])
 const NO_FALLBACK = [...V2C.filter((name) => !FALLBACK_READ.has(name)), ...GLASS, ...INPUT]
 const UNFALLBACKED: Record<string, string> =
@@ -96,21 +103,23 @@ const UNFALLBACKED: Record<string, string> =
    по тому же списку. */
 const FALLBACK_OF = [
   'v2c-primary', 'v2c-primary-container', 'v2c-bg', 'v2c-surface',
-  'v2c-surface-container', 'v2c-on-surface',
+  'v2c-surface-container', 'v2c-surface-container-high', 'v2c-on-surface',
+  'v2c-on-surface-variant', 'v2c-on-primary-container', 'v2c-shadow',
   ...TILE_SHADOW, 'font-display', 'font',
 ]
 
 const SOURCE = sourcesUnder(SRC_DIR)
 
 /** Замер на 2026-10-08, пересчитан 2026-10-11 на порте галереи, пересчитан
- *  2026-11-09 после `ComicViewer`-фолбэков. Расхождение с ним — падение, а не
- *  молчаливая правка. */
+ *  2026-11-09 после `ComicViewer`-фолбэков, пересчитан 2026-11-25 после того, как
+ *  читалки комиксов и их управление перешли на форму `var(--x, <литерал>)`.
+ *  Расхождение с ним — падение, а не молчаливая правка. */
 const MEASURED: Record<string, Kind> = {
   'v2c-primary': 'fallback', 'v2c-primary-container': 'fallback', 'v2c-bg': 'fallback',
   'v2c-surface': 'fallback', 'v2c-surface-container': 'fallback',
-  'v2c-surface-container-high': 'bare', 'v2c-on-surface': 'fallback',
-  'v2c-on-surface-variant': 'bare', 'v2c-on-primary-container': 'bare',
-  'v2c-shadow': 'bare', 'glass-bg': 'bare', 'glass-border': 'bare',
+  'v2c-surface-container-high': 'fallback', 'v2c-on-surface': 'fallback',
+  'v2c-on-surface-variant': 'fallback', 'v2c-on-primary-container': 'fallback',
+  'v2c-shadow': 'fallback', 'glass-bg': 'bare', 'glass-border': 'bare',
   'input-bg': 'bare', 'input-border': 'bare', 'font-display': 'fallback', font: 'fallback',
   'tile-shadow': 'fallback', 'tile-shadow-hover': 'fallback',
 }

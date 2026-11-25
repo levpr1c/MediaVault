@@ -13,7 +13,9 @@ shared/
 ├── fx/themeWave.ts       94   the single theme-wave transition
 ├── modal/ModalShell.vue  61   overlay + panel + opt-in Esc/backdrop/scroll-lock
 ├── notify/               270   index.ts 3 + useNotify.ts 38 + NotifyHost.vue 229
-└── viewer/               782   ComicViewer.vue 710 + spreadLayout.ts 52 + types.ts 20
+└── viewer/               ComicViewer.vue 995 + spreadLayout.ts 52 + types.ts 20 +
+                              mobileFocal.ts 127 + holdFirstPage.ts 52 (the decode hold: the
+                              reader's first frame is the page, not an empty plate)
 ```
 
 ## РАДИУС ПОРАЖЕНИЯ — ДО НЕГО ДОТЯГИВАЮТСЯ ВСЕ ШЕСТЬ, очень неравномерно
@@ -59,7 +61,8 @@ shared/
 - Никогда не отфоркивай заново `ModalShell`, `NotifyHost`, `themeWave`, `perms.ts`, `color.ts`, `tags.ts` или читалку в папку SPA. `themeWave.ts:25-27` записывает, что идентичные копии в `admin/composables/fx/` и `content-mgmt/composables/fx/` уже удалялись ровно по этой причине.
 - Никогда не давай общему модулю импортировать из `admin/ mediavault/ content-mgmt/ settings/ portal/ lightbox/`.
 - Никогда не добавляй импорт `src/composables/*` в `shared/*`, не проверив, какие сборки теперь его тянут.
-- Никогда не считай, что размеры страницы приходят от читалки. У `ComicViewer.vue` НОЛЬ `aspect-ratio` и НОЛЬ `naturalWidth`; страницы — `max-width:100%; height:auto`. Размеры узнаются только в лайтбоксе, через `img.onload`. Не добавляй ни то, ни другое здесь.
+- Никогда не считай, что размеры страницы приходят от читалки. У `ComicViewer.vue` НОЛЬ `aspect-ratio` и НОЛЬ `naturalWidth`; страницы — `max-width/height:100%; height:auto`, а размер бокса задаёт ПЛАТА (`.cv-lightbox`, `inset: 0` внутри `.cv-stage`). Резерв первого кадра — не пропорция, а задержка: `holdFirstPage.ts` держит поверхность, пока целевая страница не декодируется (вызывающие — `ComicReaderView` и `ComicViewerModal` — ждут её ПЕРЕД `state='ready'`). Не добавляй `aspect-ratio`/`naturalWidth` сюда.
+- `ComicViewer.vue` больше НЕ `position: fixed`: он заполняет `.cv-root`-бокс вызывающего (absolute + `inset: 0`), потому что fixed-корень убегал из любой модалки и из колонки страницы. Каждый вызывающий обязан дать позиционированный бокс (`mediavault`: `.cmv-body` / `.cr-stage`); без него absolute падает на fixed-подложку модалки — ровно то, что admin и content-mgmt делают сегодня.
 
 ## КОМАНДЫ
 

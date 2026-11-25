@@ -32,10 +32,10 @@ mediavault/
 │                        + useMediaVaultStore.ts 67
 ├── utils/               shellAuth.ts 161 (fails OPEN by design)
 ├── hooks/               useSearch 385 / useDownload 241 / usePlugins 82
-├── components/          ComicViewerModal.vue 370 + 5x ContentSearch*.vue + gallery/
+├── components/          ComicViewerModal.vue 437 + 5x ContentSearch*.vue + gallery/
 │   └── gallery/         density.ts 103 + useLightboxBridge.ts 444 - both still tracked-and-present
 └── views/
-    ├── ComicsCatalogView.vue 613, ComicReaderView.vue 261
+    ├── ComicsCatalogView.vue 1193, ComicReaderView.vue 346
     ├── search/          SearchView.vue 10 + ContentSearchShared.ts 53
     └── gallery/         THE ONLY Vue gallery - 33 files - tracked since d24c926
         ├── GalleryView.vue     21   re-export only

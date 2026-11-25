@@ -407,7 +407,7 @@ onUnmounted(() => {
 
       <span class="cv-counter">{{ currentPage }} / {{ totalPages }}</span>
 
-      <div v-if="mode !== 'scroll'" class="cv-tool-group">
+      <div v-if="mode !== 'scroll'" class="cv-tool-group cv-tool-group--zoom">
         <button
           class="cv-tool-btn"
           type="button"
@@ -432,10 +432,41 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* ─── THE READER FILLS ITS CONTAINER, AND NEVER THE VIEWPORT (2026-11-25) ──────
+   This was `position: fixed; inset: 0; z-index: 200`, i.e. a viewport overlay no
+   matter who mounted it. Every one of the four mount sites (mediavault's reader
+   modal AND its `/comics/:id` route, admin's file viewer, content-mgmt's comic
+   preview) renders it inside a panel or a page column, so the fixed box escaped
+   all four. Measured in Firefox at 1440x900 against the live server:
+
+     · modal open, t=168ms — `.cv-root` measured 894x47, because the modal panel
+       carries motion-v's enter `transform` and a transformed ancestor becomes the
+       containing block for a fixed descendant. The 100vw/100vh plate inside it
+       was clipped to that 47px strip and the toolbar sat MID-SCREEN over the
+       dimmed catalogue;
+     · t=684ms, the panel's transform is dropped — the reader re-anchored to the
+       viewport in one frame: page 716,494 -> 449,68, toolbar y 416 -> 842. Two
+       layouts in 516ms, neither of them broken on its own, which is exactly the
+       «на секунду он наполовину сломанный» the owner reported;
+     · the settled reader covered the modal header, so "Open as page" and the
+       close button were painted over and unreachable;
+     · on `/comics/:id` the settled reader covered `.cr-bar` (`.elementFromPoint`
+       at the bar's centre returned `cv-page-img`), so the back button was gone.
+
+   `absolute` + `inset: 0` is the fix, and it is deliberate rather than a
+   rename: mediavault's two surfaces give it a positioned box (`.cmv-body`,
+   `.cr-stage`), so the reader is exactly the space it was given, at any size, and
+   it travels WITH the panel's entrance animation instead of re-anchoring when that
+   animation ends. Measured empirically first (a positioned parent inside a
+   transformed grandparent): the nearer positioned ancestor wins, the transform only
+   scales the whole subtree — so no snap. Where a caller offers no positioned box
+   (admin, content-mgmt at the time of writing) the box falls to that modal's own
+   fixed backdrop, which is exactly what those two builds do today: no regression,
+   no edit outside this lane. `z-index` stays inside the caller's stacking context. */
 .cv-root {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 200;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   /* `ComicViewer` is mounted by FOUR builds, but the `--v2c-*` M3 scale is
@@ -492,28 +523,48 @@ onUnmounted(() => {
 }
 
 /* ─── Lightbox-режим ─── */
+/*
+   ── THE PLATE IS THE STAGE, NOT THE VIEWPORT ────────────────────────────────
+   `height: 100vh; width: 100vw` was the other half of the same defect: inside the
+   modal panel that is a 1440x900 box inside a 894x47 one. `inset: 0` against
+   `.cv-stage` (this component's own positioned box) means the plate is exactly the
+   space the reader was given, at any size, in any build, during the panel's
+   entrance animation and after it.
+   `border-radius: 0` — the plate is the surface here, and a rounded full-bleed
+   rectangle only reveals the root's background at its four corners.
+   The ground is the GALLERY's (a static vignette over `--v2c-bg`, transcribed from
+   `views/gallery/ui/GalleryBackground.vue`), so the reader and the wall are the
+   same room; the old 135deg two-stop gradient is gone with the viewport box. */
 .cv-lightbox {
-  position: relative;
-  height: 100vh;
-  width: 100vw;
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 48px;
-  background:
-    radial-gradient(1200px 700px at 50% -5%, var(--v2c-primary-container, rgba(99, 102, 241, 0.12)), transparent 70%),
-    linear-gradient(135deg, var(--v2c-bg, #0f1119) 25%, var(--v2c-surface-container, #1e2030) 100%);
-  border-radius: 28px;
+  /* The bottom inset is the toolbar's own footprint (44 + 14 + 8), so a page can
+     never slide under the controls; the top/side insets are the lightbox's
+     breathing room and are the ladder's 16/24/40 rather than a fixed 48. */
+  padding: 24px 24px calc(66px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--v2c-bg, #0f1119);
+  background-image: radial-gradient(
+    112% 92% at 50% 24%,
+    transparent 34%,
+    rgba(0, 0, 0, 0.52) 100%
+  );
   overflow: hidden;
 }
 
 .cv-page-img {
-  max-width: 95vw;
-  max-height: 85vh;
+  /* The plate owns the box now, so the media is bounded by it rather than by the
+     viewport. `max-width: 95vw` was the same viewport assumption the plate had. */
+  max-width: 100%;
+  max-height: 100%;
   width: auto;
   height: auto;
   object-fit: contain;
-  border-radius: 28px;
+  /* The lightbox's own page wrap is 4px (`.lb-img-wrap`), not 28 — a page is a
+     page in both viewers. */
+  border-radius: 4px;
   box-shadow: 0 12px 60px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
   cursor: zoom-in;
   user-select: none;
@@ -523,10 +574,10 @@ onUnmounted(() => {
 /* Видео-страница (F1): та же рамка, что у картинки, но без cursor: zoom-in */
 .cv-page-video {
   max-width: 100%;
-  max-height: calc(100vh - 160px);
+  max-height: 100%;
   width: auto;
   height: auto;
-  border-radius: 28px;
+  border-radius: 4px;
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
   background: #000;
   animation: cvPageIn 160ms ease-out;
@@ -549,13 +600,29 @@ onUnmounted(() => {
   }
 }
 
+/* The loading indicator is a CHIP, not a veil.
+   It used to be `inset: 0` with a 25% black wash, which made every page change
+   look like a layout failure for as long as the image took. The plate is already
+   the right size and the right colour before the page arrives, so the only thing
+   missing is the page itself — one small control-sized chip says that, and it sits
+   where the toolbar is not. */
 .cv-page-shimmer {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.25);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow, rgba(0, 0, 0, 0.45)),
+    0 4px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
+  pointer-events: none;
   animation: cvShimmerIn 200ms ease;
 }
 
@@ -584,17 +651,23 @@ onUnmounted(() => {
 
 /* ─── Spread-режим (развороты) ─── */
 .cv-spread {
-  position: relative;
-  height: 100%;
-  min-height: 320px;
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 12px 64px;
-  background:
-    radial-gradient(1200px 500px at 50% -10%, var(--accent-glow), transparent 60%),
-    var(--bg);
+  /* 64px was the arrow gutter at full width; at 390 that leaves 262px for a whole
+     spread. 16px clears a 44px arrow at every width the reader runs at, because
+     the arrows are 14px from the edge and 44 wide. */
+  padding: 16px 16px calc(66px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--v2c-bg, #0f1119);
+  background-image: radial-gradient(
+    112% 92% at 50% 24%,
+    transparent 34%,
+    rgba(0, 0, 0, 0.52) 100%
+  );
+  overflow: hidden;
 }
 
 .cv-spread-img {
@@ -628,33 +701,35 @@ onUnmounted(() => {
   max-width: 100%;
 }
 
-/* ─── Навигационные круги ─── */
+/* ─── Навигационные круги ───
+   44px at every width. The old 42 was neither a pointer target nor a finger one;
+   the gallery's own rule for a control a finger has to hit is 44 (`MobileChrome.css`),
+   and a 2px difference buys nothing on a pointer. Surface and hairline are the
+   toolbar's, so the two control groups are the same material. */
 .cv-nav {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
   z-index: 10;
-  width: 42px;
-  height: 42px;
-  border: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--surface2);
-  color: var(--text);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
+  color: var(--v2c-on-surface, #e2e3ee);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow, rgba(0, 0, 0, 0.45)),
+    0 4px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
   cursor: pointer;
-  transition: background var(--transition), transform var(--transition);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .cv-nav:hover {
-  background: var(--surface3);
-  transform: translateY(-50%) scale(1.06);
-}
-
-.cv-nav:active {
-  transform: translateY(-50%) scale(0.96);
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 96%, transparent);
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
 }
 
 .cv-nav-prev {
@@ -706,24 +781,32 @@ onUnmounted(() => {
   background: #000;
 }
 
-/* ─── Плавающий тулбар ─── */
+/* ─── Плавающий тулбар ───
+   The gallery's control strip, value for value: the 88% `--v2c-surface` fill, the
+   8% accent hairline and the two-layer `--v2c-shadow` are what `GalleryPagination`
+   and the chrome wear (`views/gallery/ui/GalleryPagination.css`), and the selected
+   control is the pager's tonal plate — `--v2c-primary-container` with
+   `--v2c-on-primary-container` — not a saturated accent fill. A tool that reads as
+   "current" and a page number that reads as "current" are the same statement. */
 .cv-toolbar {
   position: absolute;
-  bottom: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 9999;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px;
-  background: var(--surface);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--border);
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
   border-radius: 999px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow, rgba(0, 0, 0, 0.45)),
+    0 4px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
   animation: cvToolbarIn 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  /* The strip is chrome: it never scrolls with a webtoon column. */
+  pointer-events: auto;
 }
 
 @keyframes cvToolbarIn {
@@ -744,7 +827,7 @@ onUnmounted(() => {
 }
 
 .cv-tool-group + .cv-tool-group {
-  border-left: 1px solid var(--border);
+  border-left: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
   padding-left: 6px;
 }
 
@@ -757,20 +840,29 @@ onUnmounted(() => {
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: var(--text2);
+  color: var(--v2c-on-surface-variant, #9395a6);
   cursor: pointer;
-  transition: background var(--transition), color var(--transition);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 .cv-tool-btn:hover {
-  background: var(--surface3);
-  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--v2c-on-surface, #e2e3ee);
 }
 
+/* The pager's own selected treatment: the M3 tonal plate, not a full-strength
+   accent fill (`GalleryPagination.css`, `[aria-current='page']`). */
 .cv-tool-btn--active,
 .cv-tool-btn--active:hover {
-  background: var(--accent);
-  color: #0b0b0b;
+  background: var(--v2c-primary-container, rgba(99, 102, 241, 0.12));
+  color: var(--v2c-on-primary-container, #d6d7ff);
+}
+
+.cv-tool-btn:focus-visible,
+.cv-nav:focus-visible,
+.cv-zoom-close:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
 }
 
 .cv-counter {
@@ -779,7 +871,7 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--text2);
+  color: var(--v2c-on-surface-variant, #9395a6);
 }
 
 /* ─── Зум-оверлей ─── */
@@ -839,6 +931,54 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.15);
 }
 
+/* ─── Phone: one row, 44px targets, no horizontal scroll ───────────────────────
+   MEASURED at 390x844: the strip is six 32px controls plus a 64px counter — 320px
+   of content inside a 390px screen once the 14px insets are paid, and the gallery's
+   44px touch target would have made it 434. So the ZOOM PAIR leaves the strip on a
+   phone: both buttons only act on the zoom overlay, and that overlay has its own
+   entry (`Full screen`) and its own close, so nothing becomes unreachable. What is
+   left is four 44px controls and the counter, 252px wide. */
+@media (max-width: 599.98px) {
+  .cv-toolbar {
+    gap: 4px;
+    padding: 4px 6px;
+    max-width: calc(100% - 16px);
+  }
+
+  .cv-tool-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .cv-tool-group--zoom {
+    display: none;
+  }
+
+  .cv-counter {
+    min-width: 52px;
+    font-size: 12px;
+  }
+
+  .cv-nav-prev {
+    left: 6px;
+  }
+
+  .cv-nav-next {
+    right: 6px;
+  }
+
+  /* The page's own breathing room is smaller than the desktop plate's, and the
+     bottom inset still reserves the toolbar. */
+  .cv-lightbox {
+    padding: 8px 8px calc(66px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .cv-zoom-close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cv-page-img,
   .cv-page-video,
@@ -847,6 +987,9 @@ onUnmounted(() => {
   .cv-scroll-item,
   .cv-toolbar,
   .cv-zoom-overlay,
+  .cv-nav,
+  .cv-tool-btn,
+  .cv-page-shimmer,
   .cv-spin {
     animation: none !important;
     transition: none !important;

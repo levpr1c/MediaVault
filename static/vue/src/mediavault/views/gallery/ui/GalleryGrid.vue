@@ -2473,9 +2473,14 @@ onBeforeUnmount(() => {
   .gv-wall[data-motion][data-phase='leave'] :deep(.gv-tile),
   .gv-wall[data-motion][data-phase='morph'] :deep(.gv-tile),
   .gv-wall[data-motion][data-phase='reveal'] :deep(.gv-tile) {
-    transform: translate3d(var(--gv-x), var(--gv-y), 0);
+    /* The placement stays on `translate` — the same property the resting rule and
+       `morph` use — so this block changes nothing about where a card is. Writing
+       `transform: translate3d(...)` here (as it did) moved the placement into the
+       OTHER property, which multiplied the hover's `scale` by the card's own
+       coordinates once the phase returned to `idle`. */
+    transform: none;
     transform-origin: 50% 50%;
-    translate: none;
+    translate: var(--gv-x) var(--gv-y);
     scale: none;
     animation: none;
     transition: none;

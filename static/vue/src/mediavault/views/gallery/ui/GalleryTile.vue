@@ -1020,7 +1020,19 @@ const hitStyle = computed<Record<string, string>>(() => ({
     in any screenshot. `width` / `height` stay inline because nothing overrides
     them.
   */
-  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  /*
+    THE PLACEMENT IS `translate`, NOT `transform` — and that is load-bearing, not
+    style. Individual transform properties compose as
+    translate → rotate → scale → transform, i.e. the placement matrix is OUTERMOST,
+    so a `scale` on this element grows the card about its own centre. When the
+    placement lived in `transform` instead, the hover's `scale: 1.02` composed
+    OUTSIDE the translation and multiplied it: a card at x=912, y=516 moved
+    +18 px right and +10 px down on hover, and the further down the wall it sat the
+    further it flew — the owner's «чем ниже фотография, тем страннее она себя
+    ведёт… уезжает вниз и вправо». Measured before this fix at 1440x900: hover on a
+    card at (1204, 702) moved it to (1220, 709).
+  */
+  translate: var(--gv-x) var(--gv-y);
   display: block;
   padding: 0;
   overflow: hidden;
@@ -1105,12 +1117,14 @@ const hitStyle = computed<Record<string, string>>(() => ({
   so this rule is the only place that shadow is declared.
 */
 .gv-tile:hover {
-  /* The placement is re-stated (this rule must beat the base one), and the GROWTH is
-     the `scale` property rather than a second function in `transform` — see the
-     transition note above. `transform-origin` is the default `50% 50%` at rest, so
-     the card still grows from its own centre; the flight is the only state that
-     changes the origin (to `0 0`), and it is `inert` while it does. */
-  transform: translate3d(var(--gv-x), var(--gv-y), 0);
+  /* The GROWTH is the `scale` property and nothing else. The placement is NOT
+     re-stated here: it lives in `translate` on the base rule, which composes
+     outside `scale`, so the card grows from its own centre and stays where it is.
+     Re-stating a `transform` here would put the scale back inside the placement
+     matrix and multiply the card's own coordinates by 1.02 — the fly-away this
+     rule exists to prevent. `transform-origin` stays the default `50% 50%`; the
+     flight is the only state that moves it (to `0 0`) and it is `inert` while it
+     does. */
   scale: 1.02;
   outline-color: var(--v2c-primary, #6366f1);
   box-shadow: 0 2px 8px var(--v2c-shadow);

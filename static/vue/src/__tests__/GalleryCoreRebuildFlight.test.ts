@@ -1206,9 +1206,17 @@ describe('the landing frame owns nothing', () => {
     // The growth itself moved to the same property, or the rule above animates nothing.
     const hover = cssBlock(TILE_CSS, '.gv-tile:hover')
     expect(declaration(hover, 'scale')).toBe('1.02')
-    // …and the hover must NOT put the growth back inside `transform`, which would both
-    // double the scale (1.02 x 1.02) and re-arm the corner slide.
-    expect(declaration(hover, 'transform')).toMatch(/^translate3d\(var\(--gv-x\), var\(--gv-y\), 0\)$/)
+    // …and the hover must NOT declare a `transform` at all. It used to restate the
+    // placement there, which put the placement INSIDE the scale's matrix: individual
+    // transform properties compose translate → rotate → scale → transform, so a
+    // `scale` multiplied the card's own coordinates and a card low on the wall flew
+    // down and right on hover (owner, 2026-11-25: «чем ниже фотография, тем страннее
+    // она себя ведёт»). The placement lives in `translate` on the base rule, which
+    // composes OUTSIDE `scale`, so the growth is about the card's own centre.
+    expect(declaration(hover, 'transform')).toBeNull()
+    expect(declaration(cssBlock(TILE_CSS, '.gv-tile'), 'translate')).toBe(
+      'var(--gv-x) var(--gv-y)',
+    )
   })
 
   it('the blurred ground comes back through the wall, one card per frame', () => {
